@@ -4,6 +4,7 @@
 #include "bytecode/bytecode.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
+#include "memory/scoped_root.h"
 #include "object_model/attr.h"
 #include "object_model/function.h"
 #include "runtime/exception_propagation.h"
@@ -37,21 +38,37 @@ namespace cl
                                 Value receiver, Value rhs)
     {
         assert(plan.is_descriptor_set() || plan.is_descriptor_delete());
-        if(!has_native_layout<Function>(plan.descriptor_hook))
+        const bool is_set = plan.is_descriptor_set();
+        Value result;
+        if(has_native_layout<Function>(plan.descriptor_hook))
         {
-            return Expected<void>::raise_exception(
-                L"TypeError",
-                plan.is_descriptor_set()
-                    ? L"descriptor __set__ requires a plain function"
-                    : L"descriptor __delete__ requires a plain function");
+            auto hook =
+                TValue<Function>::from_value_assumed(plan.descriptor_hook);
+            result = is_set
+                         ? thread.call_clovervm_function(hook, plan.descriptor,
+                                                         receiver, rhs)
+                         : thread.call_clovervm_function(hook, plan.descriptor,
+                                                         receiver);
         }
-
-        auto hook = TValue<Function>::from_value_assumed(plan.descriptor_hook);
-        Value result = plan.is_descriptor_set()
-                           ? thread.call_clovervm_function(
-                                 hook, plan.descriptor, receiver, rhs)
-                           : thread.call_clovervm_function(
-                                 hook, plan.descriptor, receiver);
+        else
+        {
+            Value descriptor = plan.descriptor;
+            ScopedRoot descriptor_root(thread, HeapReferenceSlot(&descriptor));
+            ScopedRoot receiver_root(thread, HeapReferenceSlot(&receiver));
+            ScopedRoot rhs_root(thread, HeapReferenceSlot(&rhs));
+            auto name = interned_string(is_set ? L"__set__" : L"__delete__");
+            auto read =
+                resolve_special_method_read_descriptor(descriptor, name);
+            assert(read.is_found());
+            Value hook = execute_attribute_read(thread, descriptor, read);
+            if(hook.is_exception_marker())
+            {
+                return Expected<void>::propagate_exception();
+            }
+            ScopedRoot hook_root(thread, HeapReferenceSlot(&hook));
+            const Value args[] = {receiver, rhs};
+            result = thread.call_value_positional(hook, args, is_set ? 2 : 1);
+        }
         if(result.is_exception_marker())
         {
             return Expected<void>::propagate_exception();
