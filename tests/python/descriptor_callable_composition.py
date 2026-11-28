@@ -16,6 +16,25 @@ assert HasDescriptor.x == (descriptor, None, HasDescriptor)
 assert getattr(obj, "x") == (descriptor, obj, HasDescriptor)
 assert hasattr(obj, "x")
 
+
+def raw_static_getter(descriptor, obj, owner):
+    assert descriptor is static_descriptor
+    assert obj is static_receiver
+    assert owner is StaticHolder
+    return 42
+
+class StaticGetterDescriptor:
+    __get__ = staticmethod(raw_static_getter)
+
+static_descriptor = StaticGetterDescriptor()
+
+class StaticHolder:
+    x = static_descriptor
+
+static_receiver = StaticHolder()
+assert static_receiver.x == 42
+assert getattr(static_receiver, "x") == 42
+
 events = []
 
 class FinalCallable:

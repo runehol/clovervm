@@ -1669,6 +1669,7 @@ namespace cl
                                        L"object",
                                        L"isinstance",
                                        L"__clover_method_type__",
+                                       L"staticmethod",
                                        L"TypeError",
                                        L"ValueError",
                                        L"UnicodeEncodeError",
@@ -1799,6 +1800,7 @@ namespace cl
         install_tuple_python_methods(this, implementation_module);
         install_enumerate_python_methods(this, implementation_module);
         install_bound_method_class_methods(this, implementation_module);
+        install_static_method_python_methods(this, implementation_module);
         install_property_python_methods(this, implementation_module);
         install_zip_python_methods(this, implementation_module);
         install_slice_python_methods(this, implementation_module);

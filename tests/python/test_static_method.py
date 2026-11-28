@@ -6,6 +6,36 @@ wrapper = staticmethod(function)
 assert wrapper.__func__ is function
 assert wrapper.__get__(object()) is function
 assert wrapper.__get__(None, object) is function
+assert callable(wrapper)
+assert wrapper(3, extra=4) == 7
+assert wrapper(*(4,), **{"extra": 5}) == 9
+assert wrapper.__call__(5, extra=6) == 11
+
+class Target:
+    def __call__(self, value, /, **kwargs):
+        return value, kwargs["self"]
+
+nested = staticmethod(staticmethod(Target()))
+assert nested(3, self=4) == (3, 4)
+
+noncallable = staticmethod(7)
+assert callable(noncallable)
+try:
+    noncallable()
+    assert False
+except TypeError:
+    pass
+
+class Lookalike:
+    pass
+
+other = Lookalike()
+other.__func__ = function
+try:
+    staticmethod.__call__(other, 8)
+    assert False
+except TypeError:
+    pass
 
 try:
     wrapper.__get__(None)

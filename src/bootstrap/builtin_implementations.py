@@ -699,6 +699,13 @@ def _clover_method_eq(self, other, /):
     return self.__self__ is other.__self__
 
 
+def _clover_staticmethod_call(self, /, *args, **kwargs):
+    if not isinstance(self, staticmethod):
+        raise TypeError("staticmethod.__call__ expects a staticmethod receiver")
+    target = self.__func__
+    return target(*args, **kwargs)
+
+
 def _clover_property_new(cls, /, *args, **kwargs):
     return _clover_property_allocate(cls)
 

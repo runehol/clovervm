@@ -7,6 +7,8 @@
 
 namespace cl
 {
+    class ModuleObject;
+
     class StaticMethod : public InlineSlotObject
     {
     public:
@@ -32,6 +34,8 @@ namespace cl
 
     BuiltinClassDefinition make_static_method_class(VirtualMachine *vm);
     void install_static_method_class_methods(VirtualMachine *vm);
+    void install_static_method_python_methods(VirtualMachine *vm,
+                                              ModuleObject *module);
 }  // namespace cl
 
 #endif  // CL_STATIC_METHOD_H

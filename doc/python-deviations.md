@@ -363,8 +363,9 @@ Use `f = staticmethod(f)` or `f = classmethod(f)` inside the class body. Static
 methods return the wrapped value unchanged. Class methods bind the lookup
 class, including a subclass that inherits the descriptor. Save the result of
 the read before calling it, since direct method-call instructions do not yet
-execute descriptor getters. Calling a static method wrapper itself, subclassing
-either wrapper, metadata forwarding, and decorator syntax are deferred.
+execute descriptor getters. Static method wrappers also forward direct calls
+to their wrapped value. Subclassing either wrapper, metadata forwarding, and
+decorator syntax are deferred.
 
 ### Descriptor protocol execution is partial
 
