@@ -805,18 +805,19 @@ namespace cl
                         reflected_dunder,
                         OperatorStepApplicability::
                             IfArithmeticReflectedPriority,
-                        2),
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing, 2),
                     OperatorStep::call_binary(
-                        normal_dunder,
-                        OperatorStepApplicability::IfMethodFound),
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::raise_unsupported(),
                     OperatorStep::call_binary(
-                        normal_dunder,
-                        OperatorStepApplicability::IfMethodFound),
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::call_binary_reflected(
                         reflected_dunder,
                         OperatorStepApplicability::
-                            IfMethodFoundAndOperands01TypesDiffer),
+                            IfMethodFoundAndOperands01TypesDiffer,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::raise_unsupported(),
                 }};
 
@@ -836,18 +837,19 @@ namespace cl
                         reflected_dunder,
                         OperatorStepApplicability::
                             IfArithmeticReflectedPriority,
-                        2),
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing, 2),
                     OperatorStep::call_ternary(
-                        normal_dunder,
-                        OperatorStepApplicability::IfMethodFound),
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::raise_unsupported(),
                     OperatorStep::call_ternary(
-                        normal_dunder,
-                        OperatorStepApplicability::IfMethodFound),
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::call_ternary_reflected(
                         reflected_dunder,
                         OperatorStepApplicability::
-                            IfMethodFoundAndOperands01TypesDiffer),
+                            IfMethodFoundAndOperands01TypesDiffer,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::raise_unsupported(),
                 }};
 
@@ -981,33 +983,35 @@ namespace cl
                                           dunder_contains, dunder_iter,
                                           dunder_getitem);
 
-        auto install_rich_compare_table = [this](
-                                              OperatorDispatchTableId table_id,
-                                              String *normal_dunder,
-                                              String *reflected_dunder,
-                                              OperatorStep fallback) {
-            auto &steps =
-                operator_dispatch_steps_[static_cast<size_t>(table_id)];
-            steps = {{
-                OperatorStep::call_binary_reflected(
-                    reflected_dunder,
-                    OperatorStepApplicability::
-                        IfRichComparisonReflectedPriority,
-                    2),
-                OperatorStep::call_binary(
-                    normal_dunder, OperatorStepApplicability::IfMethodFound),
-                fallback,
-                OperatorStep::call_binary(
-                    normal_dunder, OperatorStepApplicability::IfMethodFound),
-                OperatorStep::call_binary_reflected(
-                    reflected_dunder, OperatorStepApplicability::IfMethodFound),
-                fallback,
-            }};
+        auto install_rich_compare_table =
+            [this](OperatorDispatchTableId table_id, String *normal_dunder,
+                   String *reflected_dunder, OperatorStep fallback) {
+                auto &steps =
+                    operator_dispatch_steps_[static_cast<size_t>(table_id)];
+                steps = {{
+                    OperatorStep::call_binary_reflected(
+                        reflected_dunder,
+                        OperatorStepApplicability::
+                            IfRichComparisonReflectedPriority,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing, 2),
+                    OperatorStep::call_binary(
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
+                    fallback,
+                    OperatorStep::call_binary(
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
+                    OperatorStep::call_binary_reflected(
+                        reflected_dunder,
+                        OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
+                    fallback,
+                }};
 
-            operator_dispatch_tables_[static_cast<size_t>(table_id)] =
-                OperatorDispatchTable{steps.data(),
-                                      static_cast<uint8_t>(steps.size())};
-        };
+                operator_dispatch_tables_[static_cast<size_t>(table_id)] =
+                    OperatorDispatchTable{steps.data(),
+                                          static_cast<uint8_t>(steps.size())};
+            };
 
         install_rich_compare_table(OperatorDispatchTableId::CompareEq,
                                    dunder_eq, dunder_eq,

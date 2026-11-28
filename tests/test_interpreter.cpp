@@ -3051,7 +3051,7 @@ TEST(Interpreter, operator_eq_dispatch_found_non_callable_raises_call_error)
                         L"TypeError", L"object is not callable");
 }
 
-TEST(Interpreter, DISABLED_operator_eq_dispatch_descriptor_lookup_exceptions)
+TEST(Interpreter, operator_eq_dispatch_descriptor_lookup_exceptions)
 {
     expect_python_error(L"class RaisesFromLookup:\n"
                         L"    class Descriptor:\n"

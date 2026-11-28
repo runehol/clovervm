@@ -6,6 +6,7 @@
 #include "object_model/shape_key.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
+#include "runtime/interpreter.h"
 #include "runtime/operator_dispatch.h"
 #include "util/compiler.h"
 #include <cstdint>
@@ -28,6 +29,15 @@ namespace cl
     {
         ReturnValue,
         ContinueWalk,
+    };
+
+    struct OperatorWalkCallbacks
+    {
+        Value *fp;
+        const uint8_t *pc;
+        CodeObject *code;
+        Value accumulator;
+        NotImplementedPolicy policy;
     };
 
     enum class OperatorWalkStatus
@@ -67,9 +77,9 @@ namespace cl
     OperatorWalkDescriptor walk_operator_table_impl(
         ThreadState *thread, OperatorDispatchTableId table_id,
         uint32_t start_index, OperatorCacheability cacheability, Value operand0,
-        Value operand1, Value operand2);
+        Value operand1, Value operand2, OperatorWalkCallbacks *callbacks);
 
-    // Policy describes how the caller completes a returned NotImplemented.
+    // Selection-only callers handle the returned descriptor themselves.
     template <NotImplementedPolicy Policy>
     ALWAYSINLINE OperatorWalkDescriptor
     walk_operator_table(ThreadState *thread, OperatorDispatchTableId table_id,
@@ -78,7 +88,25 @@ namespace cl
     {
         return walk_operator_table_impl(thread, table_id, start_index,
                                         cacheability, operand0, operand1,
-                                        operand2);
+                                        operand2, nullptr);
+    }
+    template <NotImplementedPolicy Policy>
+    ALWAYSINLINE OperatorWalkDescriptor walk_operator_table(
+        ThreadState *thread, OperatorDispatchTableId table_id,
+        uint32_t start_index, OperatorCacheability cacheability, Value operand0,
+        Value operand1, Value operand2, OperatorCallbackFrame frame)
+    {
+        // Keep callback root slots separate from live opcode variables so
+        // taking their addresses does not spill interpreter state on hits.
+        OperatorWalkCallbacks callbacks{frame.fp, frame.pc, frame.code,
+                                        frame.accumulator, Policy};
+        OperatorWalkDescriptor descriptor = walk_operator_table_impl(
+            thread, table_id, start_index, cacheability, operand0, operand1,
+            operand2, &callbacks);
+        frame.pc = callbacks.pc;
+        frame.code = callbacks.code;
+        frame.accumulator = callbacks.accumulator;
+        return descriptor;
     }
 }  // namespace cl
 

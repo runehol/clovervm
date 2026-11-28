@@ -2494,14 +2494,18 @@ namespace cl
             }
         }
 
+        const auto continuation_offset = continuation_pc - pc;
+        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
                 thread, table_id, 0,
                 OperatorCacheability::CacheableMaybeReflected, operand0,
-                operand1, Value::not_present());
+                operand1, Value::not_present(),
+                {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, continuation_pc, next_pc, &cache);
+            operand0, operand1, descriptor, pc + continuation_offset,
+            pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2540,15 +2544,17 @@ namespace cl
             }
         }
 
+        const auto continuation_offset = continuation_pc - pc;
+        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
                 thread, table_id, 0,
                 OperatorCacheability::CacheableMaybeReflected, operand0,
-                operand1, operand2);
+                operand1, operand2, {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, continuation_pc, next_pc,
-            &cache);
+            operand0, operand1, operand2, descriptor, pc + continuation_offset,
+            pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2583,13 +2589,16 @@ namespace cl
             }
         }
 
+        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ReturnValue>(
                 thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-                operand0, operand1, Value::not_present());
+                operand0, operand1, Value::not_present(),
+                {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, next_pc, next_pc, &cache);
+            operand0, operand1, descriptor, pc + next_offset, pc + next_offset,
+            &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2626,13 +2635,16 @@ namespace cl
             }
         }
 
+        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ReturnValue>(
                 thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-                operand0, operand1, operand2);
+                operand0, operand1, operand2,
+                {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, next_pc, next_pc, &cache);
+            operand0, operand1, operand2, descriptor, pc + next_offset,
+            pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_unary_operator(
@@ -2665,13 +2677,15 @@ namespace cl
             }
         }
 
+        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ReturnValue>(
                 thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-                operand0, Value::not_present(), Value::not_present());
+                operand0, Value::not_present(), Value::not_present(),
+                {fp, pc, code_object, accumulator});
         return dispatch_unary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            descriptor, next_pc, &cache);
+            descriptor, pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_membership_operator(
@@ -2730,14 +2744,17 @@ namespace cl
         read_binary_operator_continuation_operands(fp, prefix_reg, operand0,
                                                    operand1);
 
+        const auto continuation_offset = continuation_pc - pc;
+        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
                 thread, table_id, resume_index,
                 OperatorCacheability::Uncacheable, operand0, operand1,
-                Value::not_present());
+                Value::not_present(), {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, continuation_pc, next_pc, nullptr);
+            operand0, operand1, descriptor, pc + continuation_offset,
+            pc + next_offset, nullptr);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2757,15 +2774,17 @@ namespace cl
         read_ternary_operator_continuation_operands(fp, prefix_reg, operand0,
                                                     operand1, operand2);
 
+        const auto continuation_offset = continuation_pc - pc;
+        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ContinueWalk>(
                 thread, table_id, resume_index,
-                OperatorCacheability::Uncacheable, operand0, operand1,
-                operand2);
+                OperatorCacheability::Uncacheable, operand0, operand1, operand2,
+                {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, continuation_pc, next_pc,
-            nullptr);
+            operand0, operand1, operand2, descriptor, pc + continuation_offset,
+            pc + next_offset, nullptr);
     }
 
     enum class AttributeLoadPlanStatus : uint8_t

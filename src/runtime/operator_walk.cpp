@@ -325,10 +325,64 @@ namespace cl
         __builtin_unreachable();
     }
 
+    enum class GenericStepFlow
+    {
+        Return,
+        Advance,
+        Raise,
+    };
+
+    struct GenericStepResult
+    {
+        GenericStepFlow flow;
+        Value value;
+    };
+
+    [[nodiscard]] NOINLINE static GenericStepResult run_generic_operator_step(
+        ThreadState &thread, OperatorWalkCallbacks &callbacks,
+        const AttributeReadDescriptor &selected, OperatorOperandOrder order,
+        uint32_t n_user_args, OperatorBindingErrorPolicy binding_errors,
+        Value &operand0, Value &operand1, Value &operand2)
+    {
+        std::array<Value, 3> operands{operand0, operand1, operand2};
+        OperatorCallbackFrame frame{callbacks.fp, callbacks.pc, callbacks.code,
+                                    callbacks.accumulator};
+        OperatorCallResult call = invoke_operator_candidate_slow(
+            thread, frame, selected, operands, order, n_user_args);
+        operand0 = operands[0];
+        operand1 = operands[1];
+        operand2 = operands[2];
+
+        if(call.outcome == OperatorCallOutcome::BindingFailed &&
+           binding_errors ==
+               OperatorBindingErrorPolicy::AttributeErrorAsMissing &&
+           thread.pending_exception_kind() == PendingExceptionKind::Object &&
+           is_subclass_of(thread.pending_exception_object()
+                              .raw_value()
+                              .get_ptr()
+                              ->get_shape()
+                              ->get_class(),
+                          thread.class_for_builtin_name(L"AttributeError")))
+        {
+            thread.clear_pending_exception();
+            return {GenericStepFlow::Advance, Value::not_present()};
+        }
+        if(call.outcome != OperatorCallOutcome::Returned)
+        {
+            return {GenericStepFlow::Raise, Value::exception_marker()};
+        }
+        if(callbacks.policy == NotImplementedPolicy::ContinueWalk &&
+           call.value.is_not_implemented_singleton())
+        {
+            return {GenericStepFlow::Advance, Value::not_present()};
+        }
+        return {GenericStepFlow::Return, call.value};
+    }
+
     OperatorWalkDescriptor walk_operator_table_impl(
         ThreadState *thread, OperatorDispatchTableId table_id,
         uint32_t start_index, OperatorCacheability cacheability, Value operand0,
-        Value operand1, Value operand2)
+        Value operand1, Value operand2, OperatorWalkCallbacks *callbacks)
     {
         VirtualMachine *vm = thread->get_machine();
         const OperatorDispatchTable &table =
@@ -460,31 +514,50 @@ namespace cl
                         MethodCallTargetStatus target_status =
                             prepare_method_call_target_from_descriptor(
                                 receiver, method_descriptor, callable, self);
-                        if(target_status ==
-                           MethodCallTargetStatus::RequiresDescriptorDispatch)
+                        assert(target_status !=
+                               MethodCallTargetStatus::Missing);
+                        const bool needs_descriptor =
+                            target_status ==
+                            MethodCallTargetStatus::RequiresDescriptorDispatch;
+                        if(needs_descriptor ||
+                           !has_native_layout<Function>(callable))
                         {
-                            return operator_walk_raise_type_error(
-                                thread, L"descriptor __get__ requires "
-                                        L"interpreter dispatch");
-                        }
-                        if(target_status == MethodCallTargetStatus::Missing)
-                        {
-                            assert(false && "applicable operator method "
-                                            "missing after selection");
+                            if(callbacks == nullptr)
+                            {
+                                return operator_walk_raise_type_error(
+                                    thread,
+                                    needs_descriptor
+                                        ? L"descriptor __get__ requires "
+                                          L"interpreter dispatch"
+                                        : L"object is not callable");
+                            }
+                            GenericStepResult result =
+                                run_generic_operator_step(
+                                    *thread, *callbacks, method_descriptor,
+                                    OperatorOperandOrder::Normal, 0,
+                                    step.binding_errors, operand0, operand1,
+                                    operand2);
+                            switch(result.flow)
+                            {
+                                case GenericStepFlow::Return:
+                                    return OperatorWalkDescriptor::
+                                        native_result(result.value);
+                                case GenericStepFlow::Raise:
+                                    return OperatorWalkDescriptor::
+                                        propagate_pending_exception();
+                                case GenericStepFlow::Advance:
+                                    // A callback may change later lookups. A
+                                    // successful continuation cannot be cached.
+                                    cacheability =
+                                        OperatorCacheability::Uncacheable;
+                                    operand0_shape_key =
+                                        ShapeKey::from_value(operand0);
+                                    operand1_shape_key =
+                                        ShapeKey::from_value(operand1);
+                                    ++index;
+                                    continue;
+                            }
                             __builtin_unreachable();
-                        }
-                        if(!callable.is_ptr())
-                        {
-                            return operator_walk_raise_type_error(
-                                thread, L"object is not callable");
-                        }
-
-                        Object *callable_object = callable.get_ptr();
-                        if(callable_object->native_layout_id() !=
-                           NativeLayoutId::Function)
-                        {
-                            return operator_walk_raise_type_error(
-                                thread, L"object is not callable");
                         }
 
                         TValue<Function> function =
@@ -585,10 +658,11 @@ namespace cl
                             reflected ? OperatorOperandOrder::Reflected
                                       : OperatorOperandOrder::Normal;
                         Value receiver = reflected ? operand1 : operand0;
-                        bool ternary =
+                        const bool ternary =
                             step.action == OperatorStepAction::CallTernary ||
                             step.action ==
                                 OperatorStepAction::CallTernaryReflected;
+                        const uint32_t n_user_args = ternary ? 2 : 1;
                         TrustedHandlerArity requested_arity =
                             ternary ? TrustedHandlerArity::Ternary
                                     : TrustedHandlerArity::Binary;
@@ -610,37 +684,55 @@ namespace cl
                         MethodCallTargetStatus target_status =
                             prepare_method_call_target_from_descriptor(
                                 receiver, method_descriptor, callable, self);
-                        if(target_status ==
-                           MethodCallTargetStatus::RequiresDescriptorDispatch)
+                        assert(target_status !=
+                               MethodCallTargetStatus::Missing);
+                        const bool needs_descriptor =
+                            target_status ==
+                            MethodCallTargetStatus::RequiresDescriptorDispatch;
+                        if(needs_descriptor ||
+                           !has_native_layout<Function>(callable))
                         {
-                            return operator_walk_raise_type_error(
-                                thread, L"descriptor __get__ requires "
-                                        L"interpreter dispatch");
-                        }
-                        if(target_status == MethodCallTargetStatus::Missing)
-                        {
-                            assert(false && "applicable operator method "
-                                            "missing after selection");
+                            if(callbacks == nullptr)
+                            {
+                                return operator_walk_raise_type_error(
+                                    thread,
+                                    needs_descriptor
+                                        ? L"descriptor __get__ requires "
+                                          L"interpreter dispatch"
+                                        : L"object is not callable");
+                            }
+                            GenericStepResult result =
+                                run_generic_operator_step(
+                                    *thread, *callbacks, method_descriptor,
+                                    operand_order, n_user_args,
+                                    step.binding_errors, operand0, operand1,
+                                    operand2);
+                            switch(result.flow)
+                            {
+                                case GenericStepFlow::Return:
+                                    return OperatorWalkDescriptor::
+                                        native_result(result.value);
+                                case GenericStepFlow::Raise:
+                                    return OperatorWalkDescriptor::
+                                        propagate_pending_exception();
+                                case GenericStepFlow::Advance:
+                                    // A callback may change later lookups. A
+                                    // successful continuation cannot be cached.
+                                    cacheability =
+                                        OperatorCacheability::Uncacheable;
+                                    operand0_shape_key =
+                                        ShapeKey::from_value(operand0);
+                                    operand1_shape_key =
+                                        ShapeKey::from_value(operand1);
+                                    ++index;
+                                    continue;
+                            }
                             __builtin_unreachable();
-                        }
-                        if(!callable.is_ptr())
-                        {
-                            return operator_walk_raise_type_error(
-                                thread, L"object is not callable");
-                        }
-
-                        Object *callable_object = callable.get_ptr();
-                        if(callable_object->native_layout_id() !=
-                           NativeLayoutId::Function)
-                        {
-                            return operator_walk_raise_type_error(
-                                thread, L"object is not callable");
                         }
 
                         TValue<Function> function =
                             TValue<Function>::from_value_assumed(callable);
                         bool has_self = !self.is_not_present();
-                        uint32_t n_user_args = ternary ? 2 : 1;
                         uint32_t n_args = n_user_args + (has_self ? 1 : 0);
                         if(!function.extract()
                                 ->accepts_positional_only_call_arity(n_args))
