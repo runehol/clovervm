@@ -1642,7 +1642,7 @@ namespace cl::jit
         uint32_t conversion_pc = fixture.code_builder.emit_to_bool(0).value();
         fixture.code_builder.emit_return(0).value();
         CodeObject *code = fixture.code_builder.finalize().value();
-        auto selected = walk_operator_table(
+        auto selected = walk_operator_table<NotImplementedPolicy::ReturnValue>(
             fixture.context.thread(), OperatorDispatchTableId::Truthiness, 0,
             OperatorCacheability::CacheableDirectOnly, value.value(),
             Value::not_present(), Value::not_present());

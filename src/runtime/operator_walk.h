@@ -7,6 +7,7 @@
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "runtime/operator_dispatch.h"
+#include "util/compiler.h"
 #include <cstdint>
 
 namespace cl
@@ -21,6 +22,12 @@ namespace cl
     {
         Normal,
         Reflected,
+    };
+
+    enum class NotImplementedPolicy
+    {
+        ReturnValue,
+        ContinueWalk,
     };
 
     enum class OperatorWalkStatus
@@ -57,11 +64,22 @@ namespace cl
             ValidityCell *operand1_lookup_validity_cell);
     };
 
-    OperatorWalkDescriptor
+    OperatorWalkDescriptor walk_operator_table_impl(
+        ThreadState *thread, OperatorDispatchTableId table_id,
+        uint32_t start_index, OperatorCacheability cacheability, Value operand0,
+        Value operand1, Value operand2);
+
+    // Policy describes how the caller completes a returned NotImplemented.
+    template <NotImplementedPolicy Policy>
+    ALWAYSINLINE OperatorWalkDescriptor
     walk_operator_table(ThreadState *thread, OperatorDispatchTableId table_id,
                         uint32_t start_index, OperatorCacheability cacheability,
-                        Value operand0, Value operand1, Value operand2);
-
+                        Value operand0, Value operand1, Value operand2)
+    {
+        return walk_operator_table_impl(thread, table_id, start_index,
+                                        cacheability, operand0, operand1,
+                                        operand2);
+    }
 }  // namespace cl
 
 #endif

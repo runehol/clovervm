@@ -325,10 +325,10 @@ namespace cl
         __builtin_unreachable();
     }
 
-    OperatorWalkDescriptor
-    walk_operator_table(ThreadState *thread, OperatorDispatchTableId table_id,
-                        uint32_t start_index, OperatorCacheability cacheability,
-                        Value operand0, Value operand1, Value operand2)
+    OperatorWalkDescriptor walk_operator_table_impl(
+        ThreadState *thread, OperatorDispatchTableId table_id,
+        uint32_t start_index, OperatorCacheability cacheability, Value operand0,
+        Value operand1, Value operand2)
     {
         VirtualMachine *vm = thread->get_machine();
         const OperatorDispatchTable &table =

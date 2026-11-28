@@ -2494,9 +2494,11 @@ namespace cl
             }
         }
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, 0, OperatorCacheability::CacheableMaybeReflected,
-            operand0, operand1, Value::not_present());
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+                thread, table_id, 0,
+                OperatorCacheability::CacheableMaybeReflected, operand0,
+                operand1, Value::not_present());
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
             operand0, operand1, descriptor, continuation_pc, next_pc, &cache);
@@ -2538,9 +2540,11 @@ namespace cl
             }
         }
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, 0, OperatorCacheability::CacheableMaybeReflected,
-            operand0, operand1, operand2);
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+                thread, table_id, 0,
+                OperatorCacheability::CacheableMaybeReflected, operand0,
+                operand1, operand2);
         return dispatch_ternary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
             operand0, operand1, operand2, descriptor, continuation_pc, next_pc,
@@ -2579,9 +2583,10 @@ namespace cl
             }
         }
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-            operand0, operand1, Value::not_present());
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
+                operand0, operand1, Value::not_present());
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
             operand0, operand1, descriptor, next_pc, next_pc, &cache);
@@ -2621,9 +2626,10 @@ namespace cl
             }
         }
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-            operand0, operand1, operand2);
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
+                operand0, operand1, operand2);
         return dispatch_ternary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
             operand0, operand1, operand2, descriptor, next_pc, next_pc, &cache);
@@ -2659,9 +2665,10 @@ namespace cl
             }
         }
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-            operand0, Value::not_present(), Value::not_present());
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
+                operand0, Value::not_present(), Value::not_present());
         return dispatch_unary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, operand0,
             descriptor, next_pc, &cache);
@@ -2698,9 +2705,10 @@ namespace cl
         }
 
         OperatorWalkDescriptor descriptor =
-            walk_operator_table(thread, OperatorDispatchTableId::Contains, 0,
-                                OperatorCacheability::CacheableDirectOnly,
-                                container, needle, Value::not_present());
+            walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                thread, OperatorDispatchTableId::Contains, 0,
+                OperatorCacheability::CacheableDirectOnly, container, needle,
+                Value::not_present());
         return dispatch_membership_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, container,
             needle, descriptor, next_pc, &cache);
@@ -2722,9 +2730,11 @@ namespace cl
         read_binary_operator_continuation_operands(fp, prefix_reg, operand0,
                                                    operand1);
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, resume_index, OperatorCacheability::Uncacheable,
-            operand0, operand1, Value::not_present());
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+                thread, table_id, resume_index,
+                OperatorCacheability::Uncacheable, operand0, operand1,
+                Value::not_present());
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
             operand0, operand1, descriptor, continuation_pc, next_pc, nullptr);
@@ -2747,9 +2757,11 @@ namespace cl
         read_ternary_operator_continuation_operands(fp, prefix_reg, operand0,
                                                     operand1, operand2);
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, resume_index, OperatorCacheability::Uncacheable,
-            operand0, operand1, operand2);
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+                thread, table_id, resume_index,
+                OperatorCacheability::Uncacheable, operand0, operand1,
+                operand2);
         return dispatch_ternary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
             operand0, operand1, operand2, descriptor, continuation_pc, next_pc,
@@ -4939,10 +4951,11 @@ namespace cl
         }
         else
         {
-            auto selected = walk_operator_table(
-                thread, OperatorDispatchTableId::Truthiness, 0,
-                OperatorCacheability::CacheableDirectOnly, receiver,
-                Value::not_present(), Value::not_present());
+            auto selected =
+                walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                    thread, OperatorDispatchTableId::Truthiness, 0,
+                    OperatorCacheability::CacheableDirectOnly, receiver,
+                    Value::not_present(), Value::not_present());
             if(selected.status == OperatorWalkStatus::PropagatePendingException)
             {
                 MUSTTAIL return propagate_pending_exception(ARGS);

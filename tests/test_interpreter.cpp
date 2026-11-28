@@ -2625,9 +2625,11 @@ TEST(Interpreter, operator_add_walk_uses_arithmetic_reflected_priority)
     Value left = load_global_from_module_for_test(code_obj, left_name);
     Value right = load_global_from_module_for_test(code_obj, right_name);
 
-    OperatorWalkDescriptor descriptor = walk_operator_table(
-        test_context.thread(), OperatorDispatchTableId::Add, 0,
-        OperatorCacheability::Uncacheable, left, right, Value::not_present());
+    OperatorWalkDescriptor descriptor =
+        walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+            test_context.thread(), OperatorDispatchTableId::Add, 0,
+            OperatorCacheability::Uncacheable, left, right,
+            Value::not_present());
 
     ASSERT_EQ(OperatorWalkStatus::CallUntrustedFunction, descriptor.status);
     EXPECT_EQ(OperatorStepAction::CallBinaryReflected, descriptor.action);
@@ -2770,9 +2772,11 @@ TEST(Interpreter, operator_add_walk_uses_reflected_fallback_for_different_types)
     Value left = load_global_from_module_for_test(code_obj, left_name);
     Value right = load_global_from_module_for_test(code_obj, right_name);
 
-    OperatorWalkDescriptor descriptor = walk_operator_table(
-        test_context.thread(), OperatorDispatchTableId::Add, 4,
-        OperatorCacheability::Uncacheable, left, right, Value::not_present());
+    OperatorWalkDescriptor descriptor =
+        walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+            test_context.thread(), OperatorDispatchTableId::Add, 4,
+            OperatorCacheability::Uncacheable, left, right,
+            Value::not_present());
 
     ASSERT_EQ(OperatorWalkStatus::CallUntrustedFunction, descriptor.status);
     EXPECT_EQ(OperatorStepAction::CallBinaryReflected, descriptor.action);
@@ -10585,7 +10589,7 @@ TEST(Interpreter, int_bool_resolver_registers_allocation_free_exact_handlers)
 static OperatorWalkDescriptor
 walk_truthiness_for_test(test::VmTestContext &context, Value receiver)
 {
-    return walk_operator_table(
+    return walk_operator_table<NotImplementedPolicy::ReturnValue>(
         context.thread(), OperatorDispatchTableId::Truthiness, 0,
         OperatorCacheability::CacheableDirectOnly, receiver,
         Value::not_present(), Value::not_present());
@@ -10658,7 +10662,7 @@ TEST(Interpreter,
         EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
     }
     Owned<Value> receiver(context.run_file(L"object()\n"));
-    auto uncached = walk_operator_table(
+    auto uncached = walk_operator_table<NotImplementedPolicy::ReturnValue>(
         context.thread(), OperatorDispatchTableId::Truthiness, 0,
         OperatorCacheability::Uncacheable, receiver.value(),
         Value::not_present(), Value::not_present());
