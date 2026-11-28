@@ -9,6 +9,7 @@
 #include "util/compiler.h"
 #include <cassert>
 #include <cstdint>
+#include <optional>
 
 namespace cl
 {
@@ -103,8 +104,20 @@ namespace cl
         ReceiverBinding receiver_binding = ReceiverBinding::None;
     };
 
-    [[nodiscard]] Expected<CallTargetDescriptor>
+    // An empty result requests uncached resolution. Only an exception result
+    // signals Python failure.
+    [[nodiscard]] Expected<std::optional<CallTargetDescriptor>>
     resolve_call_target(Value callable);
+
+    struct ResolvedCallTarget
+    {
+        TValue<Function> function;
+        Value receiver = Value::not_present();
+    };
+
+    [[nodiscard]] Expected<ResolvedCallTarget>
+    resolve_call_slow(ThreadState &thread, Value callable);
+
     class CallResolutionScope
     {
     public:

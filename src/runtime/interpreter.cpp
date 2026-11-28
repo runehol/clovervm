@@ -437,6 +437,14 @@ namespace cl
         return Expected<void>::ok();
     }
 
+    [[nodiscard]] static Expected<void>
+    lookup_guarded_call_target(Value callable,
+                               std::optional<CallTargetDescriptor> &out)
+    {
+        out = CL_TRY(resolve_call_target(callable));
+        return Expected<void>::ok();
+    }
+
     NOINLINE INTERP_CC Value descriptor_dispatch_error(PARAMS)
     {
         ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
@@ -569,6 +577,16 @@ namespace cl
         auto result = callback();
         pc = code_object->interpreted_pc_for_offset(offset);
         return result;
+    }
+
+    [[nodiscard]] NOINLINE static Expected<ResolvedCallTarget>
+    resolve_call_with_reentry(ThreadState *thread, Value *fp,
+                              const uint8_t *&pc, CodeObject *&code_object,
+                              Value &accumulator, Value callable)
+    {
+        return with_interpreter_reentry(
+            thread, fp, pc, code_object, accumulator,
+            [&] { return resolve_call_slow(*thread, callable); });
     }
 
     NOINLINE static INTERP_CC Value
@@ -1261,13 +1279,6 @@ namespace cl
         return Expected<void>::ok();
     }
 
-    NOINLINE static Expected<void> populate_positional_call_cache_from_callable(
-        Value callable, uint32_t n_args, FunctionCallInlineCache &cache)
-    {
-        CallTargetDescriptor target = CL_TRY(resolve_call_target(callable));
-        return build_and_populate_positional_call_cache(cache, target, n_args);
-    }
-
     static ALWAYSINLINE void
     populate_keyword_call_cache(KeywordCallInlineCache &cache,
                                 const CallTargetDescriptor &target,
@@ -1427,15 +1438,6 @@ namespace cl
                                     std::move(keyword_dest_regs));
         cache = std::move(candidate);
         return Expected<void>::ok();
-    }
-
-    NOINLINE static Expected<void> populate_keyword_call_cache_from_callable(
-        Value callable, Value keyword_names, uint32_t n_pos_args,
-        uint32_t n_kw_args, KeywordCallInlineCache &cache)
-    {
-        CallTargetDescriptor target = CL_TRY(resolve_call_target(callable));
-        return build_and_populate_keyword_call_cache(
-            cache, target, keyword_names, n_pos_args, n_kw_args);
     }
 
     static ALWAYSINLINE void
@@ -1692,22 +1694,6 @@ namespace cl
             enter_positional_call_from_cache(
                 accumulator, thread, fp, pc, dispatch, code_object, local_cache,
                 first_arg_reg, n_args + has_receiver, instr_len));
-    }
-
-    NOINLINE static Expected<DispatchTableEntry>
-    enter_uncached_resolved_positional_call(ThreadState *thread, Value *&fp,
-                                            const uint8_t *&pc, void *&dispatch,
-                                            CodeObject *&code_object,
-                                            Value &accumulator, Value callable,
-                                            int32_t first_arg_reg,
-                                            uint32_t n_args, uint32_t instr_len)
-    {
-        CallTargetDescriptor target = CL_TRY(resolve_call_target(callable));
-        Value receiver = call_receiver(callable, target.receiver_binding,
-                                       Value::not_present());
-        return enter_resolved_positional_call(
-            thread, fp, pc, dispatch, code_object, accumulator, target.function,
-            receiver, first_arg_reg, n_args, instr_len);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2864,6 +2850,30 @@ namespace cl
                           Value::not_present());
     }
 
+    [[nodiscard]] NOINLINE static Expected<DispatchTableEntry>
+    enter_exact_property_fget(ThreadState *thread, Value *&fp,
+                              const uint8_t *&pc, void *&dispatch,
+                              CodeObject *&code_object, Value &accumulator,
+                              Value getter, uint32_t instr_len)
+    {
+        auto cached_target = CL_TRY(resolve_call_target(getter));
+        ResolvedCallTarget target =
+            cached_target
+                ? ResolvedCallTarget{cached_target->function,
+                                     call_receiver(
+                                         getter,
+                                         cached_target->receiver_binding,
+                                         Value::not_present())}
+                : CL_TRY(resolve_call_with_reentry(thread, fp, pc, code_object,
+                                                   accumulator, getter));
+
+        int32_t first_arg_reg = code_object->get_first_free_arg_encoded_reg();
+        fp[first_arg_reg] = fp[int8_t(pc[1])];
+        return enter_resolved_positional_call(
+            thread, fp, pc, dispatch, code_object, accumulator, target.function,
+            target.receiver, first_arg_reg, 1, instr_len);
+    }
+
     NOINLINE static INTERP_CC Value op_load_attr_descriptor_hit(PARAMS)
     {
         constexpr uint32_t call_instr_len = bytecode_length(Bytecode::LoadAttr);
@@ -2882,19 +2892,10 @@ namespace cl
         DispatchTableEntry jit_entry;
         if(!getter.is_none())
         {
-            fp[first_arg_reg] = receiver;
-            bool has_exception;
-            {
-                auto entry = enter_uncached_resolved_positional_call(
-                    thread, fp, pc, dispatch, code_object, accumulator, getter,
-                    first_arg_reg, 1, call_instr_len);
-                has_exception = entry.has_exception();
-                jit_entry = has_exception ? nullptr : entry.value();
-            }
-            if(unlikely(has_exception))
-            {
-                MUSTTAIL return propagate_pending_exception(ARGS);
-            }
+            INTERP_TRY(assign_dispatch_entry(
+                enter_exact_property_fget(thread, fp, pc, dispatch, code_object,
+                                          accumulator, getter, call_instr_len),
+                jit_entry));
         }
         else
         {
@@ -5723,6 +5724,95 @@ namespace cl
         MUSTTAIL return raise_bare(ARGS);
     }
 
+    template <Bytecode Op>
+    [[nodiscard]] static Expected<DispatchTableEntry>
+    enter_generic_call(Value &accumulator, ThreadState *thread, Value *&fp,
+                       const uint8_t *&pc, void *&dispatch,
+                       CodeObject *&code_object)
+    {
+        constexpr bool method = Op == Bytecode::CallMethodPositional ||
+                                Op == Bytecode::CallMethodKeyword;
+        constexpr bool keyword =
+            Op == Bytecode::CallKeyword || Op == Bytecode::CallMethodKeyword;
+        constexpr uint32_t call_instr_len = bytecode_length(Op);
+
+        ResolvedCallTarget target = CL_TRY(resolve_call_with_reentry(
+            thread, fp, pc, code_object, accumulator, fp[int8_t(pc[1])]));
+        int32_t first_arg_reg = method ? int8_t(pc[1]) - 1 : int8_t(pc[2]);
+        uint32_t n_args = pc[method ? 2 : 3];
+        const bool has_receiver = !target.receiver.is_not_present();
+        if constexpr(method)
+        {
+            // Only a split function binding can supply a saved receiver, and
+            // that function resolves through the guarded fast path.
+            assert(fp[first_arg_reg].is_not_present());
+        }
+        CallTargetDescriptor binding{target.function, {}};
+        FunctionCallInlineCache positional;
+        KeywordCallInlineCache named;
+        if constexpr(keyword)
+        {
+            uint8_t keyword_names_idx = pc[method ? 5 : 6];
+            CL_TRY(build_and_populate_keyword_call_cache(
+                named, binding,
+                code_object->constant_table[keyword_names_idx].value(),
+                n_args + has_receiver, pc[method ? 4 : 5]));
+        }
+        else
+        {
+            CL_TRY(build_and_populate_positional_call_cache(
+                positional, binding, n_args + has_receiver));
+        }
+
+        if constexpr(method)
+        {
+            prepare_method_call_argument_slots(fp, first_arg_reg, n_args,
+                                               target.receiver);
+        }
+        else if(has_receiver)
+        {
+            prepend_call_argument(fp, first_arg_reg, n_args, target.receiver);
+        }
+        n_args += has_receiver;
+
+        if constexpr(keyword)
+        {
+            return Expected<DispatchTableEntry>::ok(
+                enter_function_frame_from_keyword_args(
+                    accumulator, thread, fp, pc, dispatch, code_object, named,
+                    first_arg_reg, n_args, int8_t(pc[method ? 3 : 4]),
+                    pc[method ? 4 : 5], pc[method ? 5 : 6], call_instr_len));
+        }
+        else
+        {
+            return Expected<DispatchTableEntry>::ok(
+                enter_positional_call_from_cache(
+                    accumulator, thread, fp, pc, dispatch, code_object,
+                    positional, first_arg_reg, n_args, call_instr_len));
+        }
+    }
+
+    template <Bytecode Op>
+    NOINLINE static INTERP_CC Value op_call_generic(PARAMS)
+    {
+        DispatchTableEntry jit_entry;
+        INTERP_TRY(assign_dispatch_entry(
+            enter_generic_call<Op>(accumulator, thread, fp, pc, dispatch,
+                                   code_object),
+            jit_entry));
+        if(jit_entry != nullptr)
+        {
+            MUSTTAIL return jit_entry(ARGS);
+        }
+        if(unlikely(thread->safepoint_requested()))
+        {
+            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
+        }
+
+        START(0);
+        COMPLETE();
+    }
+
     NOINLINE static INTERP_CC Value op_call_positional_cached(PARAMS)
     {
         static constexpr uint32_t call_instr_len = 5;
@@ -5755,8 +5845,14 @@ namespace cl
         uint8_t n_args = pc[3];
         FunctionCallInlineCache &cache =
             code_object->inline_caches.function_call_caches[pc[4]];
-        INTERP_TRY(populate_positional_call_cache_from_callable(callable,
-                                                                n_args, cache));
+        std::optional<CallTargetDescriptor> target;
+        INTERP_TRY(lookup_guarded_call_target(callable, target));
+        if(!target)
+        {
+            MUSTTAIL return op_call_generic<Bytecode::CallPositional>(ARGS);
+        }
+        INTERP_TRY(
+            build_and_populate_positional_call_cache(cache, *target, n_args));
         MUSTTAIL return op_call_positional_cached(ARGS);
     }
 
@@ -5840,6 +5936,33 @@ namespace cl
         Value receiver = Bytecode(pc[0]) == Bytecode::CallMethodExpanded
                              ? fp[target_reg - 1]
                              : Value::not_present();
+        ExpandedCallInlineCache uncached;
+        ExpandedCallInlineCache *cache =
+            &code_object->inline_caches.expanded_call_caches[pc[4]];
+        if(!cache->guard.matches(callable))
+        {
+            auto target = CL_TRY(resolve_call_target(callable));
+            if(target)
+            {
+                populate_expanded_call_cache(*cache, *target);
+            }
+            else
+            {
+                assert(receiver.is_not_present());
+                ResolvedCallTarget resolved = CL_TRY(resolve_call_with_reentry(
+                    thread, fp, pc, code_object, accumulator, callable));
+                populate_expanded_call_cache(
+                    uncached, CallTargetDescriptor{resolved.function, {}});
+                cache = &uncached;
+                receiver = resolved.receiver;
+            }
+        }
+        if(cache != &uncached)
+        {
+            receiver =
+                call_receiver(callable, cache->receiver_binding, receiver);
+        }
+
         int32_t containers_reg = int8_t(pc[2]);
         TValue<Tuple> positional =
             TValue<Tuple>::from_value_assumed(fp[containers_reg]);
@@ -5852,18 +5975,9 @@ namespace cl
                keywords.extract()->get_shape() ==
                    thread->get_exact_dict_general_shape());
         set_clover_frame_frontier_for_native_call(thread, fp, code_object);
-        ExpandedCallInlineCache &cache =
-            code_object->inline_caches.expanded_call_caches[pc[4]];
-        if(!cache.guard.matches(callable))
-        {
-            populate_expanded_call_cache(cache,
-                                         CL_TRY(resolve_call_target(callable)));
-        }
-        receiver = call_receiver(callable, cache.receiver_binding, receiver);
-
         DispatchTableEntry jit_entry = nullptr;
         CL_TRY(enter_function_frame_from_expanded_args(
-            accumulator, thread, fp, pc, dispatch, code_object, cache,
+            accumulator, thread, fp, pc, dispatch, code_object, *cache,
             ExpandedCallPositionalArguments{positional, receiver}, keywords,
             int8_t(pc[3]), call_instr_len, jit_entry));
         return Expected<DispatchTableEntry>::ok(jit_entry);
@@ -5926,8 +6040,14 @@ namespace cl
         Value keyword_names = code_object->constant_table[pc[6]].value();
         KeywordCallInlineCache &cache =
             code_object->inline_caches.keyword_call_caches[pc[7]];
-        INTERP_TRY(populate_keyword_call_cache_from_callable(
-            callable, keyword_names, n_pos_args, n_kw_args, cache));
+        std::optional<CallTargetDescriptor> target;
+        INTERP_TRY(lookup_guarded_call_target(callable, target));
+        if(!target)
+        {
+            MUSTTAIL return op_call_generic<Bytecode::CallKeyword>(ARGS);
+        }
+        INTERP_TRY(build_and_populate_keyword_call_cache(
+            cache, *target, keyword_names, n_pos_args, n_kw_args));
         MUSTTAIL return op_call_keyword_cached(ARGS);
     }
 
@@ -6000,8 +6120,14 @@ namespace cl
             if(unlikely(cache.n_args != n_args ||
                         !cache.guard.matches(callable)))
             {
-                INTERP_TRY(populate_positional_call_cache_from_callable(
-                    callable, n_args, cache));
+                std::optional<CallTargetDescriptor> target;
+                INTERP_TRY(lookup_guarded_call_target(callable, target));
+                if(!target)
+                {
+                    MUSTTAIL return op_call_generic<Op>(ARGS);
+                }
+                INTERP_TRY(build_and_populate_positional_call_cache(
+                    cache, *target, n_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
             prepare_method_call_argument_slots(fp, first_arg_reg, n_user_args,
@@ -6024,8 +6150,14 @@ namespace cl
             {
                 Value keyword_names =
                     code_object->constant_table[keyword_names_idx].value();
-                INTERP_TRY(populate_keyword_call_cache_from_callable(
-                    callable, keyword_names, n_args, n_kw_args, cache));
+                std::optional<CallTargetDescriptor> target;
+                INTERP_TRY(lookup_guarded_call_target(callable, target));
+                if(!target)
+                {
+                    MUSTTAIL return op_call_generic<Op>(ARGS);
+                }
+                INTERP_TRY(build_and_populate_keyword_call_cache(
+                    cache, *target, keyword_names, n_args, n_kw_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
             prepare_method_call_argument_slots(fp, first_arg_reg, n_user_args,

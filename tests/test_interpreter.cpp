@@ -4504,6 +4504,21 @@ assert read(first) == 42
 assert read(second) == 43
 assert C.x is p
 assert getattr(second, "x") == 43
+
+class AccessorHook:
+    def __get__(self, obj, owner):
+        def bound(receiver):
+            return receiver.marker + 5
+        return bound
+
+class Accessor:
+    __call__ = AccessorHook()
+
+# The existing exact-property plan stays valid across this in-place update.
+p.__init__(Accessor())
+assert read(first) == 44
+assert read(second) == 45
+assert getattr(first, "x") == 44
 )");
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
@@ -5585,6 +5600,48 @@ else:
     assert False
 )");
     EXPECT_EQ(Value::None(), run.return_value);
+}
+
+TEST(Interpreter, descriptor_callable_resolution_has_a_shared_recursion_limit)
+{
+    test::FileRunner run(LR"(
+class Cycle:
+    pass
+
+cycle = Cycle()
+Cycle.__call__ = cycle
+
+class FreshHook:
+    def __get__(self, obj, owner):
+        return owner()
+
+class Fresh:
+    __call__ = FreshHook()
+
+class ReenterHook:
+    def __get__(self, obj, owner):
+        return obj()
+
+class Reenter:
+    __call__ = ReenterHook()
+
+for target in (cycle, Fresh(), Reenter(), cycle):
+    try:
+        target()
+    except RecursionError:
+        pass
+    else:
+        assert False
+
+def reached():
+    return 42
+
+class Ready:
+    __call__ = staticmethod(reached)
+
+assert Ready()() == 42
+)");
+    EXPECT_FALSE(run.return_value.is_exception_marker());
 }
 
 TEST(Interpreter, instance_descriptor_getter_reenters_under_reclamation)

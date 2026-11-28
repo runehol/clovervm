@@ -15,3 +15,83 @@ assert binding[1] is obj and binding[2] is HasDescriptor
 assert HasDescriptor.x == (descriptor, None, HasDescriptor)
 assert getattr(obj, "x") == (descriptor, obj, HasDescriptor)
 assert hasattr(obj, "x")
+
+events = []
+
+class FinalCallable:
+    def __call__(self, a, /, *, b=0):
+        events.append("call")
+        return self.base + a + b
+
+final = FinalCallable()
+final.base = 36
+
+class CallHook:
+    def __get__(self, obj, owner):
+        events.append("bind")
+        return final
+
+class Target:
+    __call__ = CallHook()
+
+target = Target()
+
+class MethodGetter:
+    def __get__(self, obj, owner):
+        events.append("get")
+        return target
+
+class Holder:
+    m = MethodGetter()
+
+holder = Holder()
+
+def arg():
+    events.append("arg")
+    Holder.m = 0
+    return 6
+
+assert holder.m(arg()) == 42
+assert events == ["get", "arg", "bind", "call"]
+
+Holder.m = MethodGetter()
+assert holder.m is target
+assert holder.m(4, b=2) == 42
+assert holder.m(*[4], **{"b": 2}) == 42
+saved = holder.m
+assert saved(6) == 42
+assert saved(4, b=2) == 42
+assert saved(*[4], **{"b": 2}) == 42
+
+class Plain:
+    __call__ = final
+
+assert Plain()(4, b=2) == 42
+
+def initializer(a, b, c, d, e, f, g, h, *, scale):
+    return (a + b + c + d + e + f + g + h) * scale
+
+class Wide:
+    __call__ = staticmethod(initializer)
+
+assert Wide()(1, 2, 3, 4, 5, 6, 7, 8, scale=2) == 72
+
+failure = ValueError("call binding failed")
+
+class ReplaceHook:
+    def __get__(self, obj, owner):
+        owner.__call__ = staticmethod(initializer)
+        raise failure
+
+class Replacing:
+    __call__ = ReplaceHook()
+
+replacing = Replacing()
+try:
+    replacing()
+except ValueError as raised:
+    assert raised is failure
+else:
+    assert False
+
+assert replacing(1, 2, 3, 4, 5, 6, 7, 8, scale=1) == 36

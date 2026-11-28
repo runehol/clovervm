@@ -1,12 +1,13 @@
 #include "runtime/call_target.h"
 
+#include "memory/scoped_root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "runtime/protocol_helper_functions.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/thread_state.h"
 #include "util/result.h"
-#include <optional>
 
 namespace cl
 {
@@ -35,17 +36,14 @@ namespace cl
         return CallTargetLookup::ok(std::nullopt);
     }
 
-    Expected<CallTargetDescriptor> resolve_call_target(Value callable)
+    Expected<std::optional<CallTargetDescriptor>>
+    resolve_call_target(Value callable)
     {
         auto direct = CL_TRY(resolve_direct_call_target(callable));
-        if(direct)
+        if(direct || !callable.is_ptr() ||
+           has_native_layout<ClassObject>(callable))
         {
-            return Expected<CallTargetDescriptor>::ok(*direct);
-        }
-        if(!callable.is_ptr() || has_native_layout<ClassObject>(callable))
-        {
-            return Expected<CallTargetDescriptor>::raise_exception(
-                L"TypeError", L"object is not callable");
+            return CallTargetLookup::ok(direct);
         }
 
         AttributeReadDescriptor lookup = resolve_special_method_read_descriptor(
@@ -54,14 +52,57 @@ namespace cl
            lookup.plan.kind == AttributeReadPlanKind::BindFunctionReceiver &&
            lookup.is_cacheable())
         {
-            return Expected<CallTargetDescriptor>::ok(CallTargetDescriptor{
+            return CallTargetLookup::ok(CallTargetDescriptor{
                 TValue<Function>::from_value_assumed(lookup.lookup_value),
                 CallTargetGuard::receiver_shape(
                     callable.get_ptr<Object>()->get_shape(),
                     lookup.lookup_validity_cell),
                 ReceiverBinding::PrependCallable});
         }
-        return Expected<CallTargetDescriptor>::raise_exception(
+        return CallTargetLookup::ok(std::nullopt);
+    }
+
+    Expected<ResolvedCallTarget> resolve_call_slow(ThreadState &thread,
+                                                   Value callable)
+    {
+        CallResolutionScope depth(thread);
+        ScopedRoot callable_root(thread, HeapReferenceSlot(&callable));
+        while(true)
+        {
+            auto direct = CL_TRY(resolve_direct_call_target(callable));
+            if(direct)
+            {
+                return Expected<ResolvedCallTarget>::ok({direct->function});
+            }
+            if(has_native_layout<ClassObject>(callable))
+            {
+                break;  // Preserve existing class-construction dispatch.
+            }
+
+            AttributeReadDescriptor lookup =
+                resolve_special_method_read_descriptor(
+                    callable, interned_string(L"__call__"));
+            if(!lookup.is_found())
+            {
+                break;
+            }
+            if(lookup.plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
+            {
+                return Expected<ResolvedCallTarget>::ok(
+                    {TValue<Function>::from_value_assumed(lookup.lookup_value),
+                     callable});
+            }
+
+            CL_TRY(depth.enter());
+            Value next = execute_attribute_read(thread, callable, lookup);
+            if(next.is_exception_marker())
+            {
+                return Expected<ResolvedCallTarget>::propagate_exception();
+            }
+            assert(!next.is_not_present());
+            callable = next;
+        }
+        return Expected<ResolvedCallTarget>::raise_exception(
             L"TypeError", L"object is not callable");
     }
 
