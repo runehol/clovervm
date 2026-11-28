@@ -1800,6 +1800,13 @@ namespace cl
                          : ExpandedCallMode::General;
     }
 
+    enum class ExpandedCallCacheUse
+    {
+        CallSite,
+        Temporary,
+    };
+
+    template <ExpandedCallCacheUse CacheUse>
     static Expected<void> enter_function_frame_from_expanded_args(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
@@ -1828,7 +1835,8 @@ namespace cl
             new_fp[target_code->encode_reg(0)] = positional.tuple.raw_value();
             new_fp[target_code->encode_reg(1)] = keywords.raw_value();
         }
-        else if(cache.binding_plan != nullptr &&
+        else if(CacheUse == ExpandedCallCacheUse::CallSite &&
+                cache.binding_plan != nullptr &&
                 expanded_call_cached_plan_matches(
                     *cache.binding_plan, uint32_t(positional.size()), keywords))
         {
@@ -1843,8 +1851,9 @@ namespace cl
                     function.value(), uint32_t(positional.size()), keywords));
             apply_expanded_call_binding_plan(
                 thread, function.value(), positional, keywords, plan, new_fp);
-            if(cache.guard.kind != CallTargetGuardKind::Empty)
+            if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
             {
+                assert(cache.guard.kind != CallTargetGuardKind::Empty);
                 cache.binding_plan = make_expanded_call_cache_entry(
                     uint32_t(positional.size()), keywords, std::move(plan));
             }
@@ -5922,47 +5931,17 @@ namespace cl
         COMPLETE();
     }
 
+    template <ExpandedCallCacheUse CacheUse>
     [[nodiscard]] static Expected<DispatchTableEntry>
-    enter_expanded_call(Value &accumulator, ThreadState *thread, Value *&fp,
-                        const uint8_t *&pc, void *&dispatch,
-                        CodeObject *&code_object)
+    enter_resolved_expanded_call(Value &accumulator, ThreadState *thread,
+                                 Value *&fp, const uint8_t *&pc,
+                                 void *&dispatch, CodeObject *&code_object,
+                                 ExpandedCallInlineCache &cache, Value receiver)
     {
         constexpr uint32_t call_instr_len =
             bytecode_length(Bytecode::CallExpanded);
         static_assert(call_instr_len ==
                       bytecode_length(Bytecode::CallMethodExpanded));
-        int32_t target_reg = int8_t(pc[1]);
-        Value callable = fp[target_reg];
-        Value receiver = Bytecode(pc[0]) == Bytecode::CallMethodExpanded
-                             ? fp[target_reg - 1]
-                             : Value::not_present();
-        ExpandedCallInlineCache uncached;
-        ExpandedCallInlineCache *cache =
-            &code_object->inline_caches.expanded_call_caches[pc[4]];
-        if(!cache->guard.matches(callable))
-        {
-            auto target = CL_TRY(resolve_call_target(callable));
-            if(target)
-            {
-                populate_expanded_call_cache(*cache, *target);
-            }
-            else
-            {
-                assert(receiver.is_not_present());
-                ResolvedCallTarget resolved = CL_TRY(resolve_call_with_reentry(
-                    thread, fp, pc, code_object, accumulator, callable));
-                populate_expanded_call_cache(
-                    uncached, CallTargetDescriptor{resolved.function, {}});
-                cache = &uncached;
-                receiver = resolved.receiver;
-            }
-        }
-        if(cache != &uncached)
-        {
-            receiver =
-                call_receiver(callable, cache->receiver_binding, receiver);
-        }
-
         int32_t containers_reg = int8_t(pc[2]);
         TValue<Tuple> positional =
             TValue<Tuple>::from_value_assumed(fp[containers_reg]);
@@ -5976,11 +5955,58 @@ namespace cl
                    thread->get_exact_dict_general_shape());
         set_clover_frame_frontier_for_native_call(thread, fp, code_object);
         DispatchTableEntry jit_entry = nullptr;
-        CL_TRY(enter_function_frame_from_expanded_args(
-            accumulator, thread, fp, pc, dispatch, code_object, *cache,
+        CL_TRY(enter_function_frame_from_expanded_args<CacheUse>(
+            accumulator, thread, fp, pc, dispatch, code_object, cache,
             ExpandedCallPositionalArguments{positional, receiver}, keywords,
             int8_t(pc[3]), call_instr_len, jit_entry));
         return Expected<DispatchTableEntry>::ok(jit_entry);
+    }
+
+    [[nodiscard]] NOINLINE static Expected<DispatchTableEntry>
+    enter_uncached_expanded_call(Value &accumulator, ThreadState *thread,
+                                 Value *&fp, const uint8_t *&pc,
+                                 void *&dispatch, CodeObject *&code_object,
+                                 Value callable)
+    {
+        ResolvedCallTarget resolved = CL_TRY(resolve_call_with_reentry(
+            thread, fp, pc, code_object, accumulator, callable));
+        ExpandedCallInlineCache uncached;
+        populate_expanded_call_cache(
+            uncached, CallTargetDescriptor{resolved.function, {}});
+        return enter_resolved_expanded_call<ExpandedCallCacheUse::Temporary>(
+            accumulator, thread, fp, pc, dispatch, code_object, uncached,
+            resolved.receiver);
+    }
+
+    [[nodiscard]] static Expected<DispatchTableEntry>
+    enter_expanded_call(Value &accumulator, ThreadState *thread, Value *&fp,
+                        const uint8_t *&pc, void *&dispatch,
+                        CodeObject *&code_object)
+    {
+        int32_t target_reg = int8_t(pc[1]);
+        Value callable = fp[target_reg];
+        Value receiver = Bytecode(pc[0]) == Bytecode::CallMethodExpanded
+                             ? fp[target_reg - 1]
+                             : Value::not_present();
+        ExpandedCallInlineCache &cache =
+            code_object->inline_caches.expanded_call_caches[pc[4]];
+        if(!cache.guard.matches(callable))
+        {
+            auto target = CL_TRY(resolve_call_target(callable));
+            if(!target)
+            {
+                assert(receiver.is_not_present());
+                return enter_uncached_expanded_call(accumulator, thread, fp, pc,
+                                                    dispatch, code_object,
+                                                    callable);
+            }
+            populate_expanded_call_cache(cache, *target);
+        }
+
+        receiver = call_receiver(callable, cache.receiver_binding, receiver);
+        return enter_resolved_expanded_call<ExpandedCallCacheUse::CallSite>(
+            accumulator, thread, fp, pc, dispatch, code_object, cache,
+            receiver);
     }
 
     NOINLINE static INTERP_CC Value op_call_expanded(PARAMS)
