@@ -44,6 +44,7 @@
 #include "runtime/virtual_machine.h"
 #include <absl/container/inlined_vector.h>
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -369,18 +370,6 @@ namespace cl
         COMPLETE();
     }
 
-    NOINLINE INTERP_CC Value not_callable_error(PARAMS)
-    {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
-            L"object is not callable");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
-    }
-
     NOINLINE INTERP_CC Value attribute_error(PARAMS)
     {
         ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
@@ -443,18 +432,6 @@ namespace cl
     {
         out = CL_TRY(resolve_call_target(callable));
         return Expected<void>::ok();
-    }
-
-    NOINLINE INTERP_CC Value descriptor_dispatch_error(PARAMS)
-    {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
-            L"descriptor __get__ requires interpreter dispatch");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
     }
 
     NOINLINE INTERP_CC Value wrong_arity_error(PARAMS)
@@ -6444,6 +6421,32 @@ namespace cl
     }
 
     template <uint32_t NUserArgs>
+    [[nodiscard]] NOINLINE static Value call_special_method_with_reentry(
+        ThreadState *thread, Value *fp, const uint8_t *&pc,
+        CodeObject *&code_object, Value &accumulator, int32_t receiver_reg,
+        const AttributeReadDescriptor &descriptor)
+    {
+        return with_interpreter_reentry(
+            thread, fp, pc, code_object, accumulator, [&] {
+                Value hook = execute_attribute_read(*thread, fp[receiver_reg],
+                                                    descriptor);
+                if(hook.is_exception_marker())
+                {
+                    return hook;
+                }
+                ScopedRoot hook_root(*thread, HeapReferenceSlot(&hook));
+
+                std::array<Value, NUserArgs> args;
+                for(uint32_t i = 0; i < NUserArgs; ++i)
+                {
+                    args[i] = fp[receiver_reg - 1 - int32_t(i)];
+                }
+                return thread->call_value_positional(hook, args.data(),
+                                                     NUserArgs);
+            });
+    }
+
+    template <uint32_t NUserArgs>
     NOINLINE static INTERP_CC Value op_call_special_method_slow(PARAMS)
     {
         static_assert(NUserArgs <= 3);
@@ -6483,24 +6486,24 @@ namespace cl
             COMPLETE();
         }
         if(unlikely(target_status ==
-                    MethodCallTargetStatus::RequiresDescriptorDispatch))
+                        MethodCallTargetStatus::RequiresDescriptorDispatch ||
+                    !has_native_layout<Function>(callable)))
         {
-            MUSTTAIL return descriptor_dispatch_error(ARGS);
+            Value result = call_special_method_with_reentry<NUserArgs>(
+                thread, fp, pc, code_object, accumulator, receiver_reg,
+                descriptor);
+            if(unlikely(result.is_exception_marker()))
+            {
+                MUSTTAIL return propagate_pending_exception(ARGS);
+            }
+            accumulator = result;
+            pc += call_instr_len;
+            START(0);
+            COMPLETE();
         }
 
         bool has_self = !self.is_not_present();
         uint32_t n_args = NUserArgs + (has_self ? 1 : 0);
-
-        if(unlikely(!callable.is_ptr()))
-        {
-            MUSTTAIL return not_callable_error(ARGS);
-        }
-
-        Object *fun_object = callable.get_ptr();
-        if(unlikely(fun_object->native_layout_id() != NativeLayoutId::Function))
-        {
-            MUSTTAIL return not_callable_error(ARGS);
-        }
 
         TValue<Function> function =
             TValue<Function>::from_value_assumed(callable);

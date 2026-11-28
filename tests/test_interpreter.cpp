@@ -7770,6 +7770,52 @@ TEST(Interpreter, builtin_module_exposes_singleton_values)
             test_context.vm().get_or_create_interned_string_value(L"None")));
 }
 
+TEST(Interpreter, generic_special_method_preserves_explicit_arguments)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation_scope(context.thread());
+    auto name = context.vm().get_or_create_interned_string_value(
+        L"<test-special-method>");
+    ModuleObject *module = context.make_test_module_object(
+        name, context.vm().global_builtins_module().raw_value());
+    Owned<TValue<ModuleObject>> module_owner(
+        TValue<ModuleObject>::from_oop(module));
+    auto code = context.thread()->compile_in_module(
+        LR"(
+class Callable:
+    def __call__(self, *args):
+        return args
+
+class Hook:
+    def __get__(self, obj, owner):
+        assert obj is receiver and owner is Receiver
+        return Callable()
+
+class Receiver:
+    hook = Hook()
+
+receiver = Receiver()
+receiver.hook = None
+assert __clover_call_special__(receiver, "hook", TypeError, "missing") == ()
+assert __clover_call_special__(receiver, "hook", TypeError, "missing", 11) == (11,)
+assert __clover_call_special__(receiver, "hook", TypeError, "missing", 11, 22) == (11, 22)
+assert __clover_call_special__(receiver, "hook", TypeError, "missing", 11, 22, 33) == (11, 22, 33)
+try:
+    __clover_call_special__(receiver, "absent", IndexError, "missing hook", 11)
+except IndexError as caught:
+    assert str(caught) == "missing hook"
+else:
+    assert False
+True
+)",
+        StartRule::File, module, LanguageMode::TrustedCloverExtensions);
+    ASSERT_TRUE(code.has_value());
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_EQ(Value::True(),
+              context.thread()->run_clovervm_code_object(code.value()));
+}
+
 TEST(Interpreter, user_code_cannot_use_clover_call_special_as_intrinsic)
 {
     expect_python_error(
