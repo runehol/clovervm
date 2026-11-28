@@ -37,7 +37,6 @@ namespace cl
     class ThreadState;
     class ReclamationRootSet;
     class ScopedRoot;
-    class CallResolutionScope;
 
     void process_thread_reclamation_epoch(ThreadState &thread,
                                           const ReclamationRootSet &roots);
@@ -446,7 +445,6 @@ namespace cl
 
     private:
         friend class ScopedRoot;
-        friend class CallResolutionScope;
 
         ThreadState(VirtualMachine *_machine, jit::CodeCache *_code_cache);
 
@@ -486,7 +484,6 @@ namespace cl
         PendingException pending_exception;
         SafepointScanRecord safepoint_scan_record_;
         ScopedRoot *native_roots_ = nullptr;
-        uint32_t call_resolution_depth_ = 0;
         bool trace_interpreter_instructions_ = false;
         Value *trace_interpreter_frame_ptr_ = nullptr;
         // This thread's Clover frame frontier during native execution: the

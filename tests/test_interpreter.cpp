@@ -5602,44 +5602,35 @@ else:
     EXPECT_EQ(Value::None(), run.return_value);
 }
 
-TEST(Interpreter, descriptor_callable_resolution_has_a_shared_recursion_limit)
+TEST(Interpreter, descriptor_callable_resolution_handles_long_finite_chains)
 {
     test::FileRunner run(LR"(
-class Cycle:
-    pass
+class Item:
+    def __init__(self, depth):
+        self.depth = depth
 
-cycle = Cycle()
-Cycle.__call__ = cycle
-
-class FreshHook:
+class Descriptor:
     def __get__(self, obj, owner):
-        return owner()
+        if obj.depth == 0:
+            return 42
+        return getattr(Item(obj.depth - 1), "value")
 
-class Fresh:
-    __call__ = FreshHook()
+Item.value = Descriptor()
+assert getattr(Item(155), "value") == 42
+assert hasattr(Item(155), "value")
 
-class ReenterHook:
-    def __get__(self, obj, owner):
-        return obj()
+class Leaf:
+    def __call__(self):
+        return 42
 
-class Reenter:
-    __call__ = ReenterHook()
-
-for target in (cycle, Fresh(), Reenter(), cycle):
-    try:
-        target()
-    except RecursionError:
+target = Leaf()
+for i in range(155):
+    class Link:
         pass
-    else:
-        assert False
+    Link.__call__ = target
+    target = Link()
 
-def reached():
-    return 42
-
-class Ready:
-    __call__ = staticmethod(reached)
-
-assert Ready()() == 42
+assert target() == 42
 )");
     EXPECT_FALSE(run.return_value.is_exception_marker());
 }

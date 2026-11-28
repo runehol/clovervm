@@ -117,22 +117,6 @@ namespace cl
 
     [[nodiscard]] Expected<ResolvedCallTarget>
     resolve_call_slow(ThreadState &thread, Value callable);
-
-    class CallResolutionScope
-    {
-    public:
-        explicit CallResolutionScope(ThreadState &thread);
-        ~CallResolutionScope();
-
-        CallResolutionScope(const CallResolutionScope &) = delete;
-        CallResolutionScope &operator=(const CallResolutionScope &) = delete;
-
-        [[nodiscard]] Expected<void> enter();
-
-    private:
-        ThreadState &thread_;
-        uint32_t initial_depth_;
-    };
 }  // namespace cl
 
 #endif  // CL_CALL_TARGET_H

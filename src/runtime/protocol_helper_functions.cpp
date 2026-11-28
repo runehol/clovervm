@@ -6,7 +6,6 @@
 #include "compiler/scope.h"
 #include "object_model/attr.h"
 #include "object_model/function.h"
-#include "runtime/call_target.h"
 #include "runtime/exception_propagation.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -25,8 +24,6 @@ namespace cl
             return load_attr_from_plan(receiver, read.plan);
         }
 
-        CallResolutionScope depth(thread);
-        CL_TRY(depth.enter());
         // Invoke the selected raw hook. The descriptor is an explicit argument
         // even when the getter itself resolves through __call__.
         DescriptorGetCall call = prepare_descriptor_get_call(receiver, read);
