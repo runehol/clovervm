@@ -241,7 +241,7 @@ def _clover_acquired_iterator_membership(iterator, needle):
             )
         except StopIteration:
             return False
-        if item == needle:
+        if item is needle or item == needle:
             return True
 
 

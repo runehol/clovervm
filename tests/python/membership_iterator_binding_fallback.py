@@ -77,3 +77,15 @@ events.clear()
 mode = "missing"
 assert search()
 assert events == ["bind", "index"]
+
+
+class IdentityOnly:
+    def __eq__(self, other):
+        raise AssertionError("membership compared an item to itself")
+
+
+events.clear()
+needle = IdentityOnly()
+mode = "available"
+assert search()
+assert events == ["bind", "call", "next"]
