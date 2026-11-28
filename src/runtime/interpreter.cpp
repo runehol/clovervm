@@ -4957,15 +4957,28 @@ namespace cl
         }
     }
 
-    template <TruthinessCompletion Completion>
+    enum class TruthinessLookup
+    {
+        Cache,
+        Walk,
+    };
+
+    template <TruthinessCompletion Completion,
+              TruthinessLookup Lookup = TruthinessLookup::Cache>
     NOINLINE static INTERP_CC Value op_truthiness_dispatch(PARAMS)
     {
         Value receiver = accumulator;
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[pc[1]];
         OperatorInlineCache entry;
-        if(cache.matches_unary(receiver))
+        if constexpr(Lookup == TruthinessLookup::Cache)
         {
+            if(unlikely(!cache.matches_unary(receiver)))
+            {
+                MUSTTAIL return op_truthiness_dispatch<Completion,
+                                                       TruthinessLookup::Walk>(
+                    ARGS);
+            }
             entry = cache;
         }
         else
@@ -4974,10 +4987,26 @@ namespace cl
                 walk_operator_table<NotImplementedPolicy::ReturnValue>(
                     thread, OperatorDispatchTableId::Truthiness, 0,
                     OperatorCacheability::CacheableDirectOnly, receiver,
-                    Value::not_present(), Value::not_present());
+                    Value::not_present(), Value::not_present(),
+                    {fp, pc, code_object, accumulator});
             if(selected.status == OperatorWalkStatus::PropagatePendingException)
             {
                 MUSTTAIL return propagate_pending_exception(ARGS);
+            }
+            receiver = accumulator;
+            if(selected.status == OperatorWalkStatus::NativeResult)
+            {
+                Value result = validate_truthiness_result(
+                    thread, selected.result,
+                    selected.cache_entry.truth_result_kind);
+                if(unlikely(result.is_exception_marker()))
+                {
+                    MUSTTAIL return propagate_pending_exception(ARGS);
+                }
+                complete_truthiness_result<Completion, false>(
+                    accumulator, result, receiver, pc);
+                START(0);
+                COMPLETE();
             }
             assert(selected.status == OperatorWalkStatus::CallTrustedHandler ||
                    selected.status ==

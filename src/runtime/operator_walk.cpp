@@ -540,8 +540,15 @@ namespace cl
                             switch(result.flow)
                             {
                                 case GenericStepFlow::Return:
-                                    return OperatorWalkDescriptor::
-                                        native_result(result.value);
+                                    {
+                                        auto descriptor =
+                                            OperatorWalkDescriptor::
+                                                native_result(result.value);
+                                        descriptor.cache_entry
+                                            .truth_result_kind =
+                                            step.truth_result_kind;
+                                        return descriptor;
+                                    }
                                 case GenericStepFlow::Raise:
                                     return OperatorWalkDescriptor::
                                         propagate_pending_exception();

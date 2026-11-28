@@ -862,7 +862,8 @@ namespace cl
             OperatorDispatchTableId::Truthiness)];
         truth_steps[0] = OperatorStep::call_unary(
             get_or_create_interned_string_raw(L"__bool__"),
-            OperatorStepApplicability::IfMethodFound, 0, TruthResultKind::Bool);
+            OperatorStepApplicability::IfMethodFound, 0, TruthResultKind::Bool,
+            OperatorBindingErrorPolicy::AttributeErrorAsMissing);
         truth_steps[1] = OperatorStep::call_unary(
             get_or_create_interned_string_raw(L"__len__"),
             OperatorStepApplicability::IfMethodFound, 0,

@@ -183,10 +183,14 @@ namespace cl
         static constexpr OperatorStep
         call_unary(String *dunder_name, OperatorStepApplicability applicability,
                    uint8_t else_skip = 0,
-                   TruthResultKind truth_result_kind = TruthResultKind::Bool)
+                   TruthResultKind truth_result_kind = TruthResultKind::Bool,
+                   OperatorBindingErrorPolicy binding_errors =
+                       OperatorBindingErrorPolicy::Propagate)
         {
-            return OperatorStep{dunder_name, OperatorStepAction::CallUnary,
-                                applicability, else_skip, truth_result_kind};
+            return OperatorStep{
+                dunder_name,       OperatorStepAction::CallUnary,
+                applicability,     else_skip,
+                truth_result_kind, binding_errors};
         }
 
         static constexpr OperatorStep
