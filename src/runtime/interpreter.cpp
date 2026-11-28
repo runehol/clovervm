@@ -561,6 +561,56 @@ namespace cl
             lowest_live_stack_slot_for_current_frame(fp, code_object));
     }
 
+    NOINLINE OperatorCallResult invoke_operator_candidate_slow(
+        ThreadState &thread, OperatorCallbackFrame frame,
+        const AttributeReadDescriptor &selected, std::array<Value, 3> &operands,
+        OperatorOperandOrder order, uint32_t n_user_args)
+    {
+        assert(selected.is_found());
+        assert(selected.plan.kind !=
+               AttributeReadPlanKind::BindFunctionReceiver);
+        assert(n_user_args <= 2);
+        assert(order == OperatorOperandOrder::Normal || n_user_args != 0);
+
+        const uint32_t offset = frame.code->offset_for_interpreted_pc(frame.pc);
+        ScopedRoot code_root(thread, HeapReferenceSlot(&frame.code));
+        ScopedRoot accumulator_root(thread,
+                                    HeapReferenceSlot(&frame.accumulator));
+        ScopedRoot operand0_root(thread, HeapReferenceSlot(&operands[0]));
+        ScopedRoot operand1_root(thread, HeapReferenceSlot(&operands[1]));
+        ScopedRoot operand2_root(thread, HeapReferenceSlot(&operands[2]));
+
+        Value *lowest_live_slot = lowest_live_stack_slot_for_safepoint(
+            frame.fp, frame.pc, frame.code);
+        // The adapter needs an aligned frontier. Include the last live
+        // continuation slot even when it ends on an odd stack slot.
+        uintptr_t frontier = reinterpret_cast<uintptr_t>(lowest_live_slot);
+        frontier &= ~(FrameAlignmentBytes - 1);
+        thread.set_clover_frame_frontier(reinterpret_cast<Value *>(frontier));
+
+        const bool reflected = order == OperatorOperandOrder::Reflected;
+        OperatorCallResult result = [&]() -> OperatorCallResult {
+            Value callable = execute_attribute_read(
+                thread, operands[reflected ? 1 : 0], selected);
+            if(callable.is_exception_marker())
+            {
+                return {OperatorCallOutcome::BindingFailed, callable};
+            }
+            assert(!callable.is_not_present());
+            ScopedRoot callable_root(thread, HeapReferenceSlot(&callable));
+
+            const Value args[] = {operands[reflected ? 0 : 1], operands[2]};
+            Value value =
+                thread.call_value_positional(callable, args, n_user_args);
+            return {value.is_exception_marker()
+                        ? OperatorCallOutcome::CallFailed
+                        : OperatorCallOutcome::Returned,
+                    value};
+        }();
+        frame.pc = frame.code->interpreted_pc_for_offset(offset);
+        return result;
+    }
+
     template <typename Callback>
     static auto
     with_interpreter_reentry(ThreadState *thread, Value *fp, const uint8_t *&pc,

@@ -40,6 +40,7 @@
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include "test_helpers.h"
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -11748,6 +11749,196 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
         check.saw_zero_refcount_operand |= object->refcount() == 0;
     }
     ++check.observations;
+}
+
+TEST(Interpreter, generic_operator_candidate_reports_the_failing_phase)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    OwnedHeapPtr<CodeObject> module{context.compile_file(LR"(
+binding_error = AttributeError("binding")
+call_error = AttributeError("call")
+
+def fail():
+    raise call_error
+
+class BadBinding:
+    def __get__(self, obj, owner):
+        raise binding_error
+
+class BadCall:
+    def __get__(self, obj, owner):
+        return fail
+
+class PlainCallable:
+    def __call__(self):
+        return NotImplemented
+
+class Operand:
+    __neg__ = BadBinding()
+    __pos__ = BadCall()
+    __invert__ = PlainCallable()
+
+operand = Operand()
+)")};
+    ASSERT_FALSE(
+        thread->run_clovervm_code_object(module.get()).is_exception_marker());
+
+    auto global = [&](const wchar_t *name) {
+        return load_global_from_module_for_test(module.get(),
+                                                interned_string(name));
+    };
+    std::array<Value, 3> operands{global(L"operand"), Value::not_present(),
+                                  Value::not_present()};
+    Value *fp = thread->clover_frame_sentinel() - 64;
+    CodeObject *code = module.get();
+    const uint8_t *pc = code->interpreted_pc_for_offset(0);
+    Value accumulator = Value::from_smi(17);
+
+    struct Case
+    {
+        const wchar_t *hook;
+        const wchar_t *exception;
+        OperatorCallOutcome outcome;
+    };
+    const Case cases[] = {
+        {L"__neg__", L"binding_error", OperatorCallOutcome::BindingFailed},
+        {L"__pos__", L"call_error", OperatorCallOutcome::CallFailed},
+        {L"__invert__", nullptr, OperatorCallOutcome::Returned},
+    };
+    for(const Case &test_case: cases)
+    {
+        auto selected = resolve_special_method_read_descriptor(
+            operands[0], interned_string(test_case.hook));
+        ASSERT_TRUE(selected.is_found());
+        auto result = invoke_operator_candidate_slow(
+            *thread, {fp, pc, code, accumulator}, selected, operands,
+            OperatorOperandOrder::Normal, 0);
+        EXPECT_EQ(test_case.outcome, result.outcome);
+        EXPECT_EQ(code->interpreted_pc_for_offset(0), pc);
+        EXPECT_EQ(Value::from_smi(17), accumulator);
+        if(test_case.exception != nullptr)
+        {
+            EXPECT_TRUE(result.value.is_exception_marker());
+            ASSERT_TRUE(thread->has_pending_exception());
+            EXPECT_EQ(global(test_case.exception),
+                      thread->pending_exception_object().raw_value());
+            thread->clear_pending_exception();
+        }
+        else
+        {
+            EXPECT_EQ(Value::NotImplemented(), result.value);
+            EXPECT_FALSE(thread->has_pending_exception());
+        }
+    }
+    thread->set_clover_frame_frontier(thread->clover_frame_sentinel());
+}
+
+TEST(Interpreter,
+     generic_operator_candidate_preserves_live_ternary_continuation)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    OwnedHeapPtr<CodeObject> module{context.compile_file(LR"(
+def invoke(left, modulus):
+    return left, modulus
+
+def identity(value):
+    return value
+
+class Hook:
+    def __get__(self, obj, owner):
+        assert obj is right and owner is Right
+        return identity(invoke)
+
+class Right:
+    __rpow__ = Hook()
+
+right = Right()
+)")};
+    ASSERT_FALSE(
+        thread->run_clovervm_code_object(module.get()).is_exception_marker());
+    Value right = load_global_from_module_for_test(module.get(),
+                                                   interned_string(L"right"));
+    auto selected = resolve_special_method_read_descriptor(
+        right, interned_string(L"__rpow__"));
+    ASSERT_TRUE(selected.is_found());
+
+    CodeObjectBuilder builder(&context.vm(), nullptr,
+                              module->get_defining_module(),
+                              thread->make_internal_raw<Scope>(nullptr),
+                              interned_string(L"<operator-continuation>"));
+    builder.configure_positional_function(3);
+    uint32_t operator_offset =
+        builder.emit_ternary_operator(0, Bytecode::TernaryPow, 0, 1).value();
+    builder.emit_return(0).value();
+    OwnedHeapPtr<CodeObject> caller{builder.finalize().value()};
+    auto continuation = decode_instruction(*caller.get(), operator_offset)
+                            .continuation_pc_offset();
+    ASSERT_TRUE(continuation.has_value());
+
+    CodeObject *code = caller.get();
+    Value *fp = thread->clover_frame_sentinel() - 64;
+    const uint8_t *pc = code->interpreted_pc_for_offset(*continuation);
+    Value accumulator = Value::NotImplemented();
+    auto tuple = [&](int64_t item) {
+        TValue<Tuple> value = thread->make_object_value<Tuple>(1);
+        value.extract()->initialize_item_unchecked(0, Value::from_smi(item));
+        return value.raw_value();
+    };
+    std::array<Value, 3> operands{tuple(7), right, tuple(11)};
+    const int32_t prefix_reg = code->get_first_free_arg_encoded_reg();
+    Value *prefix = fp + prefix_reg;
+    const Value saved_modulus = tuple(99);
+    setup_ternary_operator_continuation_prefix(
+        fp, prefix_reg, OperatorDispatchTableId::TernaryPow, 3,
+        Value::from_smi(1), right, saved_modulus);
+
+    struct SafepointCheck
+    {
+        Value *lowest_live_slot;
+        Value saved_modulus;
+        size_t observations = 0;
+    } check{prefix - 4, saved_modulus};
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+           uint32_t, const SafepointScanRecord &record) {
+            auto &check = *static_cast<SafepointCheck *>(opaque);
+            EXPECT_LE(record.lowest_live_stack_slot, check.lowest_live_slot);
+            EXPECT_EQ(check.saved_modulus, *check.lowest_live_slot);
+            ReclamationRootSet roots;
+            collect_reclamation_roots_from_thread(roots, *thread);
+            EXPECT_TRUE(roots.contains(check.saved_modulus.as.ptr));
+            ++check.observations;
+        },
+        &check);
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    const auto result = invoke_operator_candidate_slow(
+        *thread, {fp, pc, code, accumulator}, selected, operands,
+        OperatorOperandOrder::Reflected, 2);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    thread->set_clover_frame_frontier(thread->clover_frame_sentinel());
+
+    EXPECT_EQ(OperatorCallOutcome::Returned, result.outcome);
+    ASSERT_TRUE(has_native_layout<Tuple>(result.value));
+    auto *returned = native_cast<Tuple>(result.value);
+    ASSERT_EQ(2u, returned->size());
+    EXPECT_EQ(operands[0], returned->item_unchecked(0));
+    EXPECT_EQ(operands[2], returned->item_unchecked(1));
+    EXPECT_GT(check.observations, 0u);
+    EXPECT_EQ(code->interpreted_pc_for_offset(*continuation), pc);
+    EXPECT_EQ(Value::NotImplemented(), accumulator);
+    OperatorDispatchTableId table_id;
+    uint32_t resume_index;
+    read_operator_continuation_header(fp, prefix_reg, table_id, resume_index);
+    EXPECT_EQ(OperatorDispatchTableId::TernaryPow, table_id);
+    EXPECT_EQ(3u, resume_index);
+    EXPECT_EQ(Value::from_smi(1), prefix[-2]);
+    EXPECT_EQ(right, prefix[-3]);
+    EXPECT_EQ(saved_modulus, prefix[-4]);
 }
 
 TEST(Interpreter, return_safepoints_root_pending_continuation_values)
