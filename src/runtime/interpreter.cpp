@@ -2518,7 +2518,7 @@ namespace cl
     {
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
-        if(likely(cache.matches_ternary(operand0, operand1)))
+        if(likely(cache.matches_reflectable_ternary(operand0, operand1)))
         {
             if(!cache.trusted_handler.is_null())
             {

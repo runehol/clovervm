@@ -323,6 +323,13 @@ namespace cl
                    operand_lookup_validity_cell_matches(0);
         }
 
+        ALWAYSINLINE bool matches_reflectable_ternary(Value operand0,
+                                                      Value operand1) const
+        {
+            return matches_ternary(operand0, operand1) &&
+                   operand_lookup_validity_cell_matches(1);
+        }
+
         void populate_operand0_method_lookup_validity(
             Value receiver, const AttributeReadDescriptor &descriptor)
         {
