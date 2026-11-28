@@ -229,6 +229,12 @@ namespace cl
     Value ThreadState::call_clovervm_function_with_args(
         TValue<Function> function, const Value *args, uint32_t n_args)
     {
+        return call_value_positional(function.raw_value(), args, n_args);
+    }
+
+    Value ThreadState::call_value_positional(Value callable, const Value *args,
+                                             uint32_t n_args)
+    {
         ActivationScope activation_scope(this);
         CodeObject *adapter =
             CL_TRY(machine->clover_function_entry_adapter(n_args));
@@ -237,8 +243,7 @@ namespace cl
         adapter_fp[FrameHeaderPreviousFpOffset] =
             encode_frame_payload_ptr(caller_fp);
 
-        set_clover_entry_adapter_parameter(adapter, adapter_fp, 0,
-                                           function.raw_value());
+        set_clover_entry_adapter_parameter(adapter, adapter_fp, 0, callable);
         for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
         {
             set_clover_entry_adapter_parameter(adapter, adapter_fp, arg_idx + 1,

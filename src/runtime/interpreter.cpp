@@ -545,6 +545,24 @@ namespace cl
             lowest_live_stack_slot_for_current_frame(fp, code_object));
     }
 
+    template <typename Callback>
+    static auto
+    with_interpreter_reentry(ThreadState *thread, Value *fp, const uint8_t *&pc,
+                             CodeObject *&code_object, Value &accumulator,
+                             Callback &&callback)
+    {
+        const uint32_t offset = code_object->offset_for_interpreted_pc(pc);
+        ScopedRoot code_root(*thread, HeapReferenceSlot(&code_object));
+        ScopedRoot accumulator_root(*thread, HeapReferenceSlot(&accumulator));
+        // Outgoing call operands still occupy ordinary caller slots here.
+        // The native adapter starts below that live frame extent and restores
+        // this frontier on both normal and exceptional return.
+        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        auto result = callback();
+        pc = code_object->interpreted_pc_for_offset(offset);
+        return result;
+    }
+
     NOINLINE static INTERP_CC Value
     op_committed_safepoint_with_accumulator_slow(PARAMS)
     {
@@ -2979,35 +2997,27 @@ namespace cl
         CodeObject *&code_object, Value &accumulator,
         const AttributeMutationPlan &plan, Value receiver)
     {
-        const uint32_t mutation_offset =
-            code_object->offset_for_interpreted_pc(pc);
-        // Keep caller state live independently of the nested interpreter's
-        // safepoint publication.
-        ScopedRoot code_root(*thread, HeapReferenceSlot(&code_object));
-        ScopedRoot accumulator_root(*thread, HeapReferenceSlot(&accumulator));
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
-        auto result = [&]() -> Expected<void> {
-            if(plan.kind == AttributeMutationPlanKind::ExactPropertySet)
-            {
-                Value setter =
-                    native_cast<Property>(plan.descriptor)->fset.raw_value();
-                if(has_native_layout<Function>(setter))
+        return with_interpreter_reentry(
+            thread, fp, pc, code_object, accumulator, [&]() -> Expected<void> {
+                if(plan.kind == AttributeMutationPlanKind::ExactPropertySet)
                 {
-                    Value value = thread->call_clovervm_function(
-                        TValue<Function>::from_value_assumed(setter), receiver,
-                        accumulator);
-                    if(value.is_exception_marker())
+                    Value setter = native_cast<Property>(plan.descriptor)
+                                       ->fset.raw_value();
+                    if(has_native_layout<Function>(setter))
                     {
-                        return Expected<void>::propagate_exception();
+                        Value value = thread->call_clovervm_function(
+                            TValue<Function>::from_value_assumed(setter),
+                            receiver, accumulator);
+                        if(value.is_exception_marker())
+                        {
+                            return Expected<void>::propagate_exception();
+                        }
+                        return Expected<void>::ok();
                     }
-                    return Expected<void>::ok();
                 }
-            }
-            return execute_descriptor_mutation(*thread, plan, receiver,
-                                               accumulator);
-        }();
-        pc = code_object->interpreted_pc_for_offset(mutation_offset);
-        return result;
+                return execute_descriptor_mutation(*thread, plan, receiver,
+                                                   accumulator);
+            });
     }
 
     NOINLINE static INTERP_CC Value op_store_attr_cached_slow(PARAMS);
