@@ -8,8 +8,13 @@
 namespace cl
 {
     class AttributeMutationPlan;
+    class AttributeReadDescriptor;
     class ThreadState;
     class VirtualMachine;
+
+    [[nodiscard]] Value
+    execute_attribute_read(ThreadState &thread, Value receiver,
+                           const AttributeReadDescriptor &read);
 
     [[nodiscard]] Expected<void>
     execute_descriptor_mutation(ThreadState &thread,

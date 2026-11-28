@@ -5580,7 +5580,7 @@ else:
 try:
     obj.unsupported
 except TypeError as error:
-    assert str(error) == "descriptor __get__ requires interpreter dispatch"
+    assert str(error) == "object is not callable"
 else:
     assert False
 )");

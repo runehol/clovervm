@@ -2955,7 +2955,7 @@ namespace cl
             load_attr_from_plan_inline(receiver, descriptor.plan, accumulator);
         if(unlikely(plan_status == AttributeLoadPlanStatus::Slow))
         {
-            accumulator = load_attr_from_plan(receiver, descriptor.plan);
+            accumulator = execute_attribute_read(*thread, receiver, descriptor);
             if(unlikely(accumulator.is_not_present()))
             {
                 MUSTTAIL return attribute_error(ARGS);
@@ -2978,47 +2978,54 @@ namespace cl
                 MUSTTAIL return op_load_attr_descriptor_hit(ARGS);
             }
 
-            DispatchTableEntry jit_entry = nullptr;
-            bool has_exception;
+            if(descriptor.generic_getter.is_not_present())
             {
-                // Destroy the nontrivial Expected values before tail dispatch.
-                auto prepared =
+                DescriptorGetCall call =
                     prepare_descriptor_get_call(receiver, descriptor);
-                has_exception = prepared.has_exception();
-                if(!has_exception)
-                {
-                    const DescriptorGetCall &call = prepared.value();
-                    int32_t first_arg_reg =
-                        code_object->get_first_free_arg_encoded_reg();
-                    fp[first_arg_reg] = call.descriptor;
-                    fp[first_arg_reg - 1] = call.object;
-                    fp[first_arg_reg - 2] = call.owner;
-                    auto entry = enter_uncached_resolved_positional_call(
+                auto function =
+                    TValue<Function>::from_value_assumed(call.getter);
+                int32_t first_arg_reg =
+                    code_object->get_first_free_arg_encoded_reg();
+                fp[first_arg_reg] = call.descriptor;
+                fp[first_arg_reg - 1] = call.object;
+                fp[first_arg_reg - 2] = call.owner;
+                // Preserve the managed return to FinishLoadMethod.
+                DispatchTableEntry jit_entry;
+                INTERP_TRY(assign_dispatch_entry(
+                    enter_resolved_positional_call(
                         thread, fp, pc, dispatch, code_object, accumulator,
-                        call.getter.raw_value(), first_arg_reg, 3,
-                        bytecode_length(Bytecode::LoadAttr));
-                    has_exception = entry.has_exception();
-                    if(!has_exception)
-                    {
-                        jit_entry = entry.value();
-                    }
+                        function, Value::not_present(), first_arg_reg, 3,
+                        bytecode_length(Bytecode::LoadAttr)),
+                    jit_entry));
+                if(jit_entry != nullptr)
+                {
+                    MUSTTAIL return jit_entry(ARGS);
                 }
+                if(unlikely(thread->safepoint_requested()))
+                {
+                    MUSTTAIL return op_committed_safepoint_with_accumulator_slow(
+                        ARGS);
+                }
+
+                START(0);
+                COMPLETE();
             }
-            if(unlikely(has_exception))
+
+            Value result = with_interpreter_reentry(
+                thread, fp, pc, code_object, accumulator, [&] {
+                    return execute_attribute_read(*thread, receiver,
+                                                  descriptor);
+                });
+            if(unlikely(result.is_exception_marker()))
             {
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
-            if(jit_entry != nullptr)
+            accumulator = result;
+            if constexpr(Mode == AttributeReadMode::Method)
             {
-                MUSTTAIL return jit_entry(ARGS);
+                write_method_pair(fp, method_pair_operand(pc), result,
+                                  Value::not_present());
             }
-            if(unlikely(thread->safepoint_requested()))
-            {
-                MUSTTAIL return op_committed_safepoint_with_accumulator_slow(
-                    ARGS);
-            }
-
-            START(0);
             COMPLETE();
         }
         if constexpr(Mode == AttributeReadMode::Method)

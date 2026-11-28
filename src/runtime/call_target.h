@@ -13,6 +13,7 @@
 namespace cl
 {
     class Function;
+    class ThreadState;
 
     enum class ReceiverBinding : uint8_t
     {
@@ -104,6 +105,21 @@ namespace cl
 
     [[nodiscard]] Expected<CallTargetDescriptor>
     resolve_call_target(Value callable);
+    class CallResolutionScope
+    {
+    public:
+        explicit CallResolutionScope(ThreadState &thread);
+        ~CallResolutionScope();
+
+        CallResolutionScope(const CallResolutionScope &) = delete;
+        CallResolutionScope &operator=(const CallResolutionScope &) = delete;
+
+        [[nodiscard]] Expected<void> enter();
+
+    private:
+        ThreadState &thread_;
+        uint32_t initial_depth_;
+    };
 }  // namespace cl
 
 #endif  // CL_CALL_TARGET_H

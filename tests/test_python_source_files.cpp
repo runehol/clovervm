@@ -133,6 +133,16 @@ TEST(PythonSourceFiles, BoundMethodSurvivesEverySafepointReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
+TEST(PythonSourceFiles, DescriptorCallableCompositionSurvivesReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/descriptor_callable_composition.py");
+    cl::test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, CsvSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_csv.py");

@@ -469,9 +469,14 @@ namespace cl
         }
         descriptor = with_plan_kind(
             descriptor, kind, AttributeCacheBlocker::UnsupportedDescriptorKind);
-        descriptor.plan.constant_or_getter =
-            has_native_layout<Function>(protocol.get) ? protocol.get
-                                                      : Value::not_present();
+        if(has_native_layout<Function>(protocol.get))
+        {
+            descriptor.plan.constant_or_getter = protocol.get;
+        }
+        else
+        {
+            descriptor.generic_getter = protocol.get;
+        }
         return descriptor;
     }
 
@@ -715,31 +720,24 @@ namespace cl
             descriptor, receiver_class);
     }
 
-    Expected<DescriptorGetCall>
+    DescriptorGetCall
     prepare_descriptor_get_call(Value receiver,
                                 const AttributeReadDescriptor &read)
     {
         assert(read.plan.needs_getter_for_value_read());
-        Value getter = read.plan.constant_or_getter;
-        if(getter.is_not_present())
-        {
-            return Expected<DescriptorGetCall>::raise_exception(
-                L"TypeError",
-                L"descriptor __get__ requires interpreter dispatch");
-        }
-
-        auto function = TValue<Function>::from_value_assumed(getter);
+        Value getter = read.generic_getter.is_not_present()
+                           ? read.plan.constant_or_getter
+                           : read.generic_getter;
+        assert(!getter.is_not_present());
         switch(read.plan.path)
         {
             case AttributeReadPlanPath::InstanceClassChain:
             case AttributeReadPlanPath::MetaclassChain:
-                return Expected<DescriptorGetCall>::ok(
-                    {function, read.lookup_value, receiver,
-                     Value::from_oop(
-                         active_thread()->class_of_value(receiver))});
+                return {
+                    getter, read.lookup_value, receiver,
+                    Value::from_oop(active_thread()->class_of_value(receiver))};
             case AttributeReadPlanPath::ClassObjectChain:
-                return Expected<DescriptorGetCall>::ok(
-                    {function, read.lookup_value, Value::None(), receiver});
+                return {getter, read.lookup_value, Value::None(), receiver};
             case AttributeReadPlanPath::ReceiverOwnProperty:
                 assert(false && "own slot cannot require descriptor dispatch");
                 __builtin_unreachable();

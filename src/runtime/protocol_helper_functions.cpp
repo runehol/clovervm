@@ -4,14 +4,36 @@
 #include "bytecode/bytecode.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
-#include "object_model/attribute_descriptor.h"
+#include "object_model/attr.h"
 #include "object_model/function.h"
+#include "runtime/call_target.h"
 #include "runtime/exception_propagation.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 
 namespace cl
 {
+    Value execute_attribute_read(ThreadState &thread, Value receiver,
+                                 const AttributeReadDescriptor &read)
+    {
+        if(!read.is_found())
+        {
+            return Value::not_present();
+        }
+        if(!read.plan.needs_getter_for_value_read())
+        {
+            return load_attr_from_plan(receiver, read.plan);
+        }
+
+        CallResolutionScope depth(thread);
+        CL_TRY(depth.enter());
+        // Invoke the selected raw hook. The descriptor is an explicit argument
+        // even when the getter itself resolves through __call__.
+        DescriptorGetCall call = prepare_descriptor_get_call(receiver, read);
+        const Value args[] = {call.descriptor, call.object, call.owner};
+        return thread.call_value_positional(call.getter, args, 3);
+    }
+
     Expected<void>
     execute_descriptor_mutation(ThreadState &thread,
                                 const AttributeMutationPlan &plan,
