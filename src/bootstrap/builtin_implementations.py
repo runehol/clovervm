@@ -233,6 +233,18 @@ def _clover_iter_membership_fallback(container, needle):
     return False
 
 
+def _clover_acquired_iterator_membership(iterator, needle):
+    while True:
+        try:
+            item = __clover_call_special__(
+                iterator, "__next__", TypeError, "object is not an iterator"
+            )
+        except StopIteration:
+            return False
+        if item == needle:
+            return True
+
+
 def _clover_sequence_membership_fallback(container, needle):
     idx = 0
     while True:

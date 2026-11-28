@@ -452,6 +452,8 @@ namespace cl
           test_equal_helper_function_(Optional<TValue<Function>>::none()),
           membership_iter_fallback_function_(
               Optional<TValue<Function>>::none()),
+          membership_acquired_iterator_function_(
+              Optional<TValue<Function>>::none()),
           membership_sequence_fallback_function_(
               Optional<TValue<Function>>::none()),
           native_library_handles_(std::make_unique<NativeLibraryHandleCache>())
@@ -480,6 +482,8 @@ namespace cl
                         helper = Optional<TValue<Function>>::none();
                     }
                     vm->membership_iter_fallback_function_ =
+                        Optional<TValue<Function>>::none();
+                    vm->membership_acquired_iterator_function_ =
                         Optional<TValue<Function>>::none();
                     vm->membership_sequence_fallback_function_ =
                         Optional<TValue<Function>>::none();
@@ -521,6 +525,8 @@ namespace cl
                 helper = Optional<TValue<Function>>::none();
             }
             membership_iter_fallback_function_ =
+                Optional<TValue<Function>>::none();
+            membership_acquired_iterator_function_ =
                 Optional<TValue<Function>>::none();
             membership_sequence_fallback_function_ =
                 Optional<TValue<Function>>::none();
@@ -604,6 +610,7 @@ namespace cl
         visitor(HeapReferenceSlot(&call_keyword_add_function_));
         visitor(HeapReferenceSlot(&list_extend_function_));
         visitor(HeapReferenceSlot(&membership_iter_fallback_function_));
+        visitor(HeapReferenceSlot(&membership_acquired_iterator_function_));
         visitor(HeapReferenceSlot(&membership_sequence_fallback_function_));
         visitor(HeapReferenceSlot(&global_builtins_module_));
         visitor(HeapReferenceSlot(&builtin_implementation_module_));
@@ -1827,6 +1834,20 @@ namespace cl
             TValue<Function>::from_value_assumed(
                 membership_iter_fallback_value));
 
+        Value acquired_iterator_membership =
+            implementation_module->get_own_property(
+                get_or_create_interned_string_value(
+                    L"_clover_acquired_iterator_membership"));
+        if(!has_native_layout<Function>(acquired_iterator_membership))
+        {
+            fatal("trusted builtin_implementations.py did not define acquired "
+                  "iterator membership");
+        }
+        membership_acquired_iterator_function_ =
+            Optional<TValue<Function>>::some(
+                TValue<Function>::from_value_assumed(
+                    acquired_iterator_membership));
+
         TValue<String> membership_sequence_fallback_name =
             get_or_create_interned_string_value(
                 L"_clover_sequence_membership_fallback");
@@ -1944,6 +1965,13 @@ namespace cl
     {
         assert(membership_iter_fallback_function_.value().has_value());
         return membership_iter_fallback_function_.value().value();
+    }
+
+    TValue<Function>
+    VirtualMachine::membership_acquired_iterator_function() const
+    {
+        assert(membership_acquired_iterator_function_.value().has_value());
+        return membership_acquired_iterator_function_.value().value();
     }
 
     Expected<TValue<Dict>> VirtualMachine::os_error_errno_map()

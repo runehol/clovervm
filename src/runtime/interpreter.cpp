@@ -612,6 +612,21 @@ namespace cl
         return result;
     }
 
+    NOINLINE Value search_acquired_iterator_with_reentry(
+        ThreadState &thread, OperatorCallbackFrame frame, Value iterator,
+        Value needle)
+    {
+        ScopedRoot iterator_root(thread, HeapReferenceSlot(&iterator));
+        ScopedRoot needle_root(thread, HeapReferenceSlot(&needle));
+        return with_interpreter_reentry(
+            &thread, frame.fp, frame.pc, frame.code, frame.accumulator, [&] {
+                return thread.call_clovervm_function(
+                    thread.get_machine()
+                        ->membership_acquired_iterator_function(),
+                    iterator, needle);
+            });
+    }
+
     [[nodiscard]] NOINLINE static Expected<ResolvedCallTarget>
     resolve_call_with_reentry(ThreadState *thread, Value *fp,
                               const uint8_t *&pc, CodeObject *&code_object,

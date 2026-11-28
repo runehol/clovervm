@@ -460,6 +460,47 @@ namespace cl
                             continue;
                         }
 
+                        if(step.action ==
+                               OperatorStepAction::CallIterMembershipFallback &&
+                           callbacks != nullptr &&
+                           method_descriptor.plan.kind !=
+                               AttributeReadPlanKind::BindFunctionReceiver)
+                        {
+                            GenericStepResult iter = run_generic_operator_step(
+                                *thread, *callbacks, method_descriptor,
+                                OperatorOperandOrder::Normal, 0,
+                                step.binding_errors, operand0, operand1,
+                                operand2);
+                            if(iter.flow == GenericStepFlow::Advance)
+                            {
+                                cacheability =
+                                    OperatorCacheability::Uncacheable;
+                                operand0_shape_key =
+                                    ShapeKey::from_value(operand0);
+                                operand1_shape_key =
+                                    ShapeKey::from_value(operand1);
+                                index = failed_applicability_index;
+                                continue;
+                            }
+                            if(iter.flow == GenericStepFlow::Raise)
+                            {
+                                return OperatorWalkDescriptor::
+                                    propagate_pending_exception();
+                            }
+
+                            OperatorCallbackFrame frame{
+                                callbacks->fp, callbacks->pc, callbacks->code,
+                                callbacks->accumulator};
+                            Value found = search_acquired_iterator_with_reentry(
+                                *thread, frame, iter.value, operand1);
+                            if(found.is_exception_marker())
+                            {
+                                return OperatorWalkDescriptor::
+                                    propagate_pending_exception();
+                            }
+                            return OperatorWalkDescriptor::native_result(found);
+                        }
+
                         TValue<Function> function =
                             step.action == OperatorStepAction::
                                                CallIterMembershipFallback

@@ -40,6 +40,11 @@ namespace cl
         const AttributeReadDescriptor &selected, std::array<Value, 3> &operands,
         OperatorOperandOrder order, uint32_t n_user_args);
 
+    [[nodiscard]] Value
+    search_acquired_iterator_with_reentry(ThreadState &thread,
+                                          OperatorCallbackFrame frame,
+                                          Value iterator, Value needle);
+
     Value run_interpreter(Value *stack_frame, CodeObject *code_object,
                           uint32_t start_pc, ThreadState *thread);
 }  // namespace cl

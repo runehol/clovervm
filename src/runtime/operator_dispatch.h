@@ -258,9 +258,13 @@ namespace cl
         static constexpr OperatorStep
         call_iter_membership_fallback(String *dunder_name)
         {
-            return OperatorStep{dunder_name,
-                                OperatorStepAction::CallIterMembershipFallback,
-                                OperatorStepApplicability::IfMethodFound};
+            return OperatorStep{
+                dunder_name,
+                OperatorStepAction::CallIterMembershipFallback,
+                OperatorStepApplicability::IfMethodFound,
+                0,
+                TruthResultKind::Bool,
+                OperatorBindingErrorPolicy::AttributeErrorAsMissing};
         }
 
         static constexpr OperatorStep
