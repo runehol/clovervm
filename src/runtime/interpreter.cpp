@@ -2695,14 +2695,15 @@ namespace cl
             }
         }
 
+        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
             walk_operator_table<NotImplementedPolicy::ReturnValue>(
                 thread, OperatorDispatchTableId::Contains, 0,
                 OperatorCacheability::CacheableDirectOnly, container, needle,
-                Value::not_present());
+                Value::not_present(), {fp, pc, code_object, accumulator});
         return dispatch_membership_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, container,
-            needle, descriptor, next_pc, &cache);
+            needle, descriptor, pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry

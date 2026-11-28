@@ -917,7 +917,8 @@ namespace cl
                 auto &steps =
                     operator_dispatch_steps_[static_cast<size_t>(table_id)];
                 steps[0] = OperatorStep::call_binary(
-                    dunder, OperatorStepApplicability::IfMethodFound);
+                    dunder, OperatorStepApplicability::IfMethodFound,
+                    OperatorBindingErrorPolicy::AttributeErrorAsMissing);
                 steps[1] =
                     OperatorStep::call_iter_membership_fallback(dunder_iter);
                 steps[2] = OperatorStep::call_sequence_membership_fallback(
