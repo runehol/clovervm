@@ -538,6 +538,25 @@ namespace cl
             lowest_live_stack_slot_for_current_frame(fp, code_object));
     }
 
+    template <typename Invoke>
+    static OperatorCallResult
+    bind_and_call_special_method(ThreadState &thread, Value receiver,
+                                 const AttributeReadDescriptor &selected,
+                                 Invoke &&invoke)
+    {
+        Value hook = execute_attribute_read(thread, receiver, selected);
+        if(hook.is_exception_marker())
+        {
+            return {OperatorCallOutcome::BindingFailed, hook};
+        }
+        assert(!hook.is_not_present());
+        ScopedRoot hook_root(thread, HeapReferenceSlot(&hook));
+        Value result = invoke(hook);
+        return {result.is_exception_marker() ? OperatorCallOutcome::CallFailed
+                                             : OperatorCallOutcome::Returned,
+                result};
+    }
+
     NOINLINE OperatorCallResult invoke_operator_candidate_slow(
         ThreadState &thread, OperatorCallbackFrame frame,
         const AttributeReadDescriptor &selected, std::array<Value, 3> &operands,
@@ -566,24 +585,11 @@ namespace cl
         thread.set_clover_frame_frontier(reinterpret_cast<Value *>(frontier));
 
         const bool reflected = order == OperatorOperandOrder::Reflected;
-        OperatorCallResult result = [&]() -> OperatorCallResult {
-            Value callable = execute_attribute_read(
-                thread, operands[reflected ? 1 : 0], selected);
-            if(callable.is_exception_marker())
-            {
-                return {OperatorCallOutcome::BindingFailed, callable};
-            }
-            assert(!callable.is_not_present());
-            ScopedRoot callable_root(thread, HeapReferenceSlot(&callable));
-
-            const Value args[] = {operands[reflected ? 0 : 1], operands[2]};
-            Value value =
-                thread.call_value_positional(callable, args, n_user_args);
-            return {value.is_exception_marker()
-                        ? OperatorCallOutcome::CallFailed
-                        : OperatorCallOutcome::Returned,
-                    value};
-        }();
+        OperatorCallResult result = bind_and_call_special_method(
+            thread, operands[reflected ? 1 : 0], selected, [&](Value hook) {
+                const Value args[] = {operands[reflected ? 0 : 1], operands[2]};
+                return thread.call_value_positional(hook, args, n_user_args);
+            });
         frame.pc = frame.code->interpreted_pc_for_offset(offset);
         return result;
     }
@@ -6422,28 +6428,25 @@ namespace cl
     }
 
     template <uint32_t NUserArgs>
-    [[nodiscard]] NOINLINE static Value call_special_method_with_reentry(
-        ThreadState *thread, Value *fp, const uint8_t *&pc,
-        CodeObject *&code_object, Value &accumulator, int32_t receiver_reg,
-        const AttributeReadDescriptor &descriptor)
+    [[nodiscard]] NOINLINE static OperatorCallResult
+    call_special_method_with_reentry(ThreadState *thread, Value *fp,
+                                     const uint8_t *&pc,
+                                     CodeObject *&code_object,
+                                     Value &accumulator, int32_t receiver_reg,
+                                     const AttributeReadDescriptor &descriptor)
     {
         return with_interpreter_reentry(
             thread, fp, pc, code_object, accumulator, [&] {
-                Value hook = execute_attribute_read(*thread, fp[receiver_reg],
-                                                    descriptor);
-                if(hook.is_exception_marker())
-                {
-                    return hook;
-                }
-                ScopedRoot hook_root(*thread, HeapReferenceSlot(&hook));
-
-                std::array<Value, NUserArgs> args;
-                for(uint32_t i = 0; i < NUserArgs; ++i)
-                {
-                    args[i] = fp[receiver_reg - 1 - int32_t(i)];
-                }
-                return thread->call_value_positional(hook, args.data(),
-                                                     NUserArgs);
+                return bind_and_call_special_method(
+                    *thread, fp[receiver_reg], descriptor, [&](Value hook) {
+                        std::array<Value, NUserArgs> args;
+                        for(uint32_t i = 0; i < NUserArgs; ++i)
+                        {
+                            args[i] = fp[receiver_reg - 1 - int32_t(i)];
+                        }
+                        return thread->call_value_positional(hook, args.data(),
+                                                             NUserArgs);
+                    });
             });
     }
 
@@ -6490,14 +6493,15 @@ namespace cl
                         MethodCallTargetStatus::RequiresDescriptorDispatch ||
                     !has_native_layout<Function>(callable)))
         {
-            Value result = call_special_method_with_reentry<NUserArgs>(
-                thread, fp, pc, code_object, accumulator, receiver_reg,
-                descriptor);
-            if(unlikely(result.is_exception_marker()))
+            OperatorCallResult call =
+                call_special_method_with_reentry<NUserArgs>(
+                    thread, fp, pc, code_object, accumulator, receiver_reg,
+                    descriptor);
+            if(unlikely(call.outcome != OperatorCallOutcome::Returned))
             {
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
-            accumulator = result;
+            accumulator = call.value;
             pc += call_instr_len;
             START(0);
             COMPLETE();
