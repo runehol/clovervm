@@ -500,6 +500,65 @@ added.
 
 ## Numeric Semantics
 
+### Reflected arithmetic priority uses the method's defining class
+
+CloverVM gives an arithmetic reflected hook priority when it finds the hook
+in the right subtype's MRO before reaching the left operand's class. It binds
+the hook when it tries the call. In CPython 3.14.10, when both operands use the
+same generic Python arithmetic slot, CPython reads the reflected attribute on
+the right class and, if present, on the left class. These class reads can bind
+descriptors. If both values are present, CPython uses rich inequality and truth
+conversion to decide whether to give the right hook priority. The selected
+hook is then looked up on the instance for the call.
+
+CloverVM follows the same defining-class approach as PyPy for the cases
+below. Both examples were verified on PyPy 8.0.1 (Python 3.11.17).
+See [issue #188](https://github.com/runehol/clovervm/issues/188),
+[CPython's generic arithmetic slot](https://github.com/python/cpython/blob/v3.14.10/Objects/typeobject.c#L9314-L9383),
+and [PyPy's binary operator dispatch](https://github.com/pypy/pypy/blob/py3.11/pypy/objspace/descroperation.py#L593-L626).
+
+An inherited descriptor can return different values on class access. Here the
+class reads yield `B` and `A`, which gives the right hook priority in CPython.
+
+```python
+def reflected(other):
+    return "right"
+
+class Hook:
+    def __get__(self, obj, owner):
+        if obj is None:
+            return owner
+        return reflected
+
+class A:
+    __radd__ = Hook()
+
+    def __add__(self, other):
+        return "left"
+
+class B(A):
+    pass
+
+print(A() + B())  # CPython: right. CloverVM and PyPy: left.
+```
+
+An explicit alias creates a class entry on `B`. The class reads in CPython
+return the same function, so the left hook gets priority there.
+
+```python
+class A:
+    def __add__(self, other):
+        return "left"
+
+    def __radd__(self, other):
+        return "right"
+
+class B(A):
+    __radd__ = A.__radd__
+
+print(A() + B())  # CPython: left. CloverVM and PyPy: right.
+```
+
 ### `math.log` and `math.isnan` use builtin numeric payloads
 
 `math.log` supports builtin ints/bools and int subclasses, including positive
