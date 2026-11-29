@@ -172,6 +172,10 @@ namespace cl
         {
             trace_interpreter_frame_ptr_ = fp;
         }
+        [[nodiscard]] Value call_value_positional(Value callable,
+                                                  const Value *args,
+                                                  uint32_t n_args);
+
         [[nodiscard]] Value call_clovervm_function(TValue<Function> function);
         [[nodiscard]] Value call_clovervm_function(TValue<Function> function,
                                                    Value arg0);

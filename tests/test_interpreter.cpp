@@ -40,6 +40,7 @@
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include "test_helpers.h"
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -2624,9 +2625,11 @@ TEST(Interpreter, operator_add_walk_uses_arithmetic_reflected_priority)
     Value left = load_global_from_module_for_test(code_obj, left_name);
     Value right = load_global_from_module_for_test(code_obj, right_name);
 
-    OperatorWalkDescriptor descriptor = walk_operator_table(
-        test_context.thread(), OperatorDispatchTableId::Add, 0,
-        OperatorCacheability::Uncacheable, left, right, Value::not_present());
+    OperatorWalkDescriptor descriptor =
+        walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+            test_context.thread(), OperatorDispatchTableId::Add, 0,
+            OperatorCacheability::Uncacheable, left, right,
+            Value::not_present());
 
     ASSERT_EQ(OperatorWalkStatus::CallUntrustedFunction, descriptor.status);
     EXPECT_EQ(OperatorStepAction::CallBinaryReflected, descriptor.action);
@@ -2769,9 +2772,11 @@ TEST(Interpreter, operator_add_walk_uses_reflected_fallback_for_different_types)
     Value left = load_global_from_module_for_test(code_obj, left_name);
     Value right = load_global_from_module_for_test(code_obj, right_name);
 
-    OperatorWalkDescriptor descriptor = walk_operator_table(
-        test_context.thread(), OperatorDispatchTableId::Add, 4,
-        OperatorCacheability::Uncacheable, left, right, Value::not_present());
+    OperatorWalkDescriptor descriptor =
+        walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+            test_context.thread(), OperatorDispatchTableId::Add, 4,
+            OperatorCacheability::Uncacheable, left, right,
+            Value::not_present());
 
     ASSERT_EQ(OperatorWalkStatus::CallUntrustedFunction, descriptor.status);
     EXPECT_EQ(OperatorStepAction::CallBinaryReflected, descriptor.action);
@@ -3046,7 +3051,7 @@ TEST(Interpreter, operator_eq_dispatch_found_non_callable_raises_call_error)
                         L"TypeError", L"object is not callable");
 }
 
-TEST(Interpreter, DISABLED_operator_eq_dispatch_descriptor_lookup_exceptions)
+TEST(Interpreter, operator_eq_dispatch_descriptor_lookup_exceptions)
 {
     expect_python_error(L"class RaisesFromLookup:\n"
                         L"    class Descriptor:\n"
@@ -4504,6 +4509,21 @@ assert read(first) == 42
 assert read(second) == 43
 assert C.x is p
 assert getattr(second, "x") == 43
+
+class AccessorHook:
+    def __get__(self, obj, owner):
+        def bound(receiver):
+            return receiver.marker + 5
+        return bound
+
+class Accessor:
+    __call__ = AccessorHook()
+
+# The existing exact-property plan stays valid across this in-place update.
+p.__init__(Accessor())
+assert read(first) == 44
+assert read(second) == 45
+assert getattr(first, "x") == 44
 )");
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
@@ -5580,11 +5600,44 @@ else:
 try:
     obj.unsupported
 except TypeError as error:
-    assert str(error) == "descriptor __get__ requires interpreter dispatch"
+    assert str(error) == "object is not callable"
 else:
     assert False
 )");
     EXPECT_EQ(Value::None(), run.return_value);
+}
+
+TEST(Interpreter, descriptor_callable_resolution_handles_long_finite_chains)
+{
+    test::FileRunner run(LR"(
+class Item:
+    def __init__(self, depth):
+        self.depth = depth
+
+class Descriptor:
+    def __get__(self, obj, owner):
+        if obj.depth == 0:
+            return 42
+        return getattr(Item(obj.depth - 1), "value")
+
+Item.value = Descriptor()
+assert getattr(Item(155), "value") == 42
+assert hasattr(Item(155), "value")
+
+class Leaf:
+    def __call__(self):
+        return 42
+
+target = Leaf()
+for i in range(155):
+    class Link:
+        pass
+    Link.__call__ = target
+    target = Link()
+
+assert target() == 42
+)");
+    EXPECT_FALSE(run.return_value.is_exception_marker());
 }
 
 TEST(Interpreter, instance_descriptor_getter_reenters_under_reclamation)
@@ -7715,6 +7768,52 @@ TEST(Interpreter, builtin_module_exposes_singleton_values)
         Value::None(),
         builtins->get_own_property(
             test_context.vm().get_or_create_interned_string_value(L"None")));
+}
+
+TEST(Interpreter, generic_special_method_preserves_explicit_arguments)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation_scope(context.thread());
+    auto name = context.vm().get_or_create_interned_string_value(
+        L"<test-special-method>");
+    ModuleObject *module = context.make_test_module_object(
+        name, context.vm().global_builtins_module().raw_value());
+    Owned<TValue<ModuleObject>> module_owner(
+        TValue<ModuleObject>::from_oop(module));
+    auto code = context.thread()->compile_in_module(
+        LR"(
+class Callable:
+    def __call__(self, *args):
+        return args
+
+class Hook:
+    def __get__(self, obj, owner):
+        assert obj is receiver and owner is Receiver
+        return Callable()
+
+class Receiver:
+    hook = Hook()
+
+receiver = Receiver()
+receiver.hook = None
+assert __clover_call_special__(receiver, "hook", TypeError, "missing") == ()
+assert __clover_call_special__(receiver, "hook", TypeError, "missing", 11) == (11,)
+assert __clover_call_special__(receiver, "hook", TypeError, "missing", 11, 22) == (11, 22)
+assert __clover_call_special__(receiver, "hook", TypeError, "missing", 11, 22, 33) == (11, 22, 33)
+try:
+    __clover_call_special__(receiver, "absent", IndexError, "missing hook", 11)
+except IndexError as caught:
+    assert str(caught) == "missing hook"
+else:
+    assert False
+True
+)",
+        StartRule::File, module, LanguageMode::TrustedCloverExtensions);
+    ASSERT_TRUE(code.has_value());
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_EQ(Value::True(),
+              context.thread()->run_clovervm_code_object(code.value()));
 }
 
 TEST(Interpreter, user_code_cannot_use_clover_call_special_as_intrinsic)
@@ -10536,7 +10635,7 @@ TEST(Interpreter, int_bool_resolver_registers_allocation_free_exact_handlers)
 static OperatorWalkDescriptor
 walk_truthiness_for_test(test::VmTestContext &context, Value receiver)
 {
-    return walk_operator_table(
+    return walk_operator_table<NotImplementedPolicy::ReturnValue>(
         context.thread(), OperatorDispatchTableId::Truthiness, 0,
         OperatorCacheability::CacheableDirectOnly, receiver,
         Value::not_present(), Value::not_present());
@@ -10609,7 +10708,7 @@ TEST(Interpreter,
         EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
     }
     Owned<Value> receiver(context.run_file(L"object()\n"));
-    auto uncached = walk_operator_table(
+    auto uncached = walk_operator_table<NotImplementedPolicy::ReturnValue>(
         context.thread(), OperatorDispatchTableId::Truthiness, 0,
         OperatorCacheability::Uncacheable, receiver.value(),
         Value::not_present(), Value::not_present());
@@ -11700,6 +11799,196 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
         check.saw_zero_refcount_operand |= object->refcount() == 0;
     }
     ++check.observations;
+}
+
+TEST(Interpreter, generic_operator_candidate_reports_the_failing_phase)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    OwnedHeapPtr<CodeObject> module{context.compile_file(LR"(
+binding_error = AttributeError("binding")
+call_error = AttributeError("call")
+
+def fail():
+    raise call_error
+
+class BadBinding:
+    def __get__(self, obj, owner):
+        raise binding_error
+
+class BadCall:
+    def __get__(self, obj, owner):
+        return fail
+
+class PlainCallable:
+    def __call__(self):
+        return NotImplemented
+
+class Operand:
+    __neg__ = BadBinding()
+    __pos__ = BadCall()
+    __invert__ = PlainCallable()
+
+operand = Operand()
+)")};
+    ASSERT_FALSE(
+        thread->run_clovervm_code_object(module.get()).is_exception_marker());
+
+    auto global = [&](const wchar_t *name) {
+        return load_global_from_module_for_test(module.get(),
+                                                interned_string(name));
+    };
+    std::array<Value, 3> operands{global(L"operand"), Value::not_present(),
+                                  Value::not_present()};
+    Value *fp = thread->clover_frame_sentinel() - 64;
+    CodeObject *code = module.get();
+    const uint8_t *pc = code->interpreted_pc_for_offset(0);
+    Value accumulator = Value::from_smi(17);
+
+    struct Case
+    {
+        const wchar_t *hook;
+        const wchar_t *exception;
+        OperatorCallOutcome outcome;
+    };
+    const Case cases[] = {
+        {L"__neg__", L"binding_error", OperatorCallOutcome::BindingFailed},
+        {L"__pos__", L"call_error", OperatorCallOutcome::CallFailed},
+        {L"__invert__", nullptr, OperatorCallOutcome::Returned},
+    };
+    for(const Case &test_case: cases)
+    {
+        auto selected = resolve_special_method_read_descriptor(
+            operands[0], interned_string(test_case.hook));
+        ASSERT_TRUE(selected.is_found());
+        auto result = invoke_operator_candidate_slow(
+            *thread, {fp, pc, code, accumulator}, selected, operands,
+            OperatorOperandOrder::Normal, 0);
+        EXPECT_EQ(test_case.outcome, result.outcome);
+        EXPECT_EQ(code->interpreted_pc_for_offset(0), pc);
+        EXPECT_EQ(Value::from_smi(17), accumulator);
+        if(test_case.exception != nullptr)
+        {
+            EXPECT_TRUE(result.value.is_exception_marker());
+            ASSERT_TRUE(thread->has_pending_exception());
+            EXPECT_EQ(global(test_case.exception),
+                      thread->pending_exception_object().raw_value());
+            thread->clear_pending_exception();
+        }
+        else
+        {
+            EXPECT_EQ(Value::NotImplemented(), result.value);
+            EXPECT_FALSE(thread->has_pending_exception());
+        }
+    }
+    thread->set_clover_frame_frontier(thread->clover_frame_sentinel());
+}
+
+TEST(Interpreter,
+     generic_operator_candidate_preserves_live_ternary_continuation)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    OwnedHeapPtr<CodeObject> module{context.compile_file(LR"(
+def invoke(left, modulus):
+    return left, modulus
+
+def identity(value):
+    return value
+
+class Hook:
+    def __get__(self, obj, owner):
+        assert obj is right and owner is Right
+        return identity(invoke)
+
+class Right:
+    __rpow__ = Hook()
+
+right = Right()
+)")};
+    ASSERT_FALSE(
+        thread->run_clovervm_code_object(module.get()).is_exception_marker());
+    Value right = load_global_from_module_for_test(module.get(),
+                                                   interned_string(L"right"));
+    auto selected = resolve_special_method_read_descriptor(
+        right, interned_string(L"__rpow__"));
+    ASSERT_TRUE(selected.is_found());
+
+    CodeObjectBuilder builder(&context.vm(), nullptr,
+                              module->get_defining_module(),
+                              thread->make_internal_raw<Scope>(nullptr),
+                              interned_string(L"<operator-continuation>"));
+    builder.configure_positional_function(3);
+    uint32_t operator_offset =
+        builder.emit_ternary_operator(0, Bytecode::TernaryPow, 0, 1).value();
+    builder.emit_return(0).value();
+    OwnedHeapPtr<CodeObject> caller{builder.finalize().value()};
+    auto continuation = decode_instruction(*caller.get(), operator_offset)
+                            .continuation_pc_offset();
+    ASSERT_TRUE(continuation.has_value());
+
+    CodeObject *code = caller.get();
+    Value *fp = thread->clover_frame_sentinel() - 64;
+    const uint8_t *pc = code->interpreted_pc_for_offset(*continuation);
+    Value accumulator = Value::NotImplemented();
+    auto tuple = [&](int64_t item) {
+        TValue<Tuple> value = thread->make_object_value<Tuple>(1);
+        value.extract()->initialize_item_unchecked(0, Value::from_smi(item));
+        return value.raw_value();
+    };
+    std::array<Value, 3> operands{tuple(7), right, tuple(11)};
+    const int32_t prefix_reg = code->get_first_free_arg_encoded_reg();
+    Value *prefix = fp + prefix_reg;
+    const Value saved_modulus = tuple(99);
+    setup_ternary_operator_continuation_prefix(
+        fp, prefix_reg, OperatorDispatchTableId::TernaryPow, 3,
+        Value::from_smi(1), right, saved_modulus);
+
+    struct SafepointCheck
+    {
+        Value *lowest_live_slot;
+        Value saved_modulus;
+        size_t observations = 0;
+    } check{prefix - 4, saved_modulus};
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+           uint32_t, const SafepointScanRecord &record) {
+            auto &check = *static_cast<SafepointCheck *>(opaque);
+            EXPECT_LE(record.lowest_live_stack_slot, check.lowest_live_slot);
+            EXPECT_EQ(check.saved_modulus, *check.lowest_live_slot);
+            ReclamationRootSet roots;
+            collect_reclamation_roots_from_thread(roots, *thread);
+            EXPECT_TRUE(roots.contains(check.saved_modulus.as.ptr));
+            ++check.observations;
+        },
+        &check);
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    const auto result = invoke_operator_candidate_slow(
+        *thread, {fp, pc, code, accumulator}, selected, operands,
+        OperatorOperandOrder::Reflected, 2);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    thread->set_clover_frame_frontier(thread->clover_frame_sentinel());
+
+    EXPECT_EQ(OperatorCallOutcome::Returned, result.outcome);
+    ASSERT_TRUE(has_native_layout<Tuple>(result.value));
+    auto *returned = native_cast<Tuple>(result.value);
+    ASSERT_EQ(2u, returned->size());
+    EXPECT_EQ(operands[0], returned->item_unchecked(0));
+    EXPECT_EQ(operands[2], returned->item_unchecked(1));
+    EXPECT_GT(check.observations, 0u);
+    EXPECT_EQ(code->interpreted_pc_for_offset(*continuation), pc);
+    EXPECT_EQ(Value::NotImplemented(), accumulator);
+    OperatorDispatchTableId table_id;
+    uint32_t resume_index;
+    read_operator_continuation_header(fp, prefix_reg, table_id, resume_index);
+    EXPECT_EQ(OperatorDispatchTableId::TernaryPow, table_id);
+    EXPECT_EQ(3u, resume_index);
+    EXPECT_EQ(Value::from_smi(1), prefix[-2]);
+    EXPECT_EQ(right, prefix[-3]);
+    EXPECT_EQ(saved_modulus, prefix[-4]);
 }
 
 TEST(Interpreter, return_safepoints_root_pending_continuation_values)

@@ -10,11 +10,11 @@
 namespace cl
 {
     class Object;
-    class Function;
+    class ThreadState;
 
     struct DescriptorGetCall
     {
-        TValue<Function> getter;
+        Value getter;
         Value descriptor;
         Value object;
         Value owner;
@@ -30,7 +30,7 @@ namespace cl
                                                          TValue<String> name);
     AttributeReadDescriptor
     resolve_attr_value_read_descriptor(Value obj, TValue<String> name);
-    [[nodiscard]] Expected<DescriptorGetCall>
+    DescriptorGetCall
     prepare_descriptor_get_call(Value receiver,
                                 const AttributeReadDescriptor &read);
     AttributeReadDescriptor

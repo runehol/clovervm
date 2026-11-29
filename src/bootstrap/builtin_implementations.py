@@ -233,6 +233,18 @@ def _clover_iter_membership_fallback(container, needle):
     return False
 
 
+def _clover_acquired_iterator_membership(iterator, needle):
+    while True:
+        try:
+            item = __clover_call_special__(
+                iterator, "__next__", TypeError, "object is not an iterator"
+            )
+        except StopIteration:
+            return False
+        if item is needle or item == needle:
+            return True
+
+
 def _clover_sequence_membership_fallback(container, needle):
     idx = 0
     while True:
@@ -697,6 +709,13 @@ def _clover_method_eq(self, other, /):
     if target is not other_target and not (target == other_target):
         return False
     return self.__self__ is other.__self__
+
+
+def _clover_staticmethod_call(self, /, *args, **kwargs):
+    if not isinstance(self, staticmethod):
+        raise TypeError("staticmethod.__call__ expects a staticmethod receiver")
+    target = self.__func__
+    return target(*args, **kwargs)
 
 
 def _clover_property_new(cls, /, *args, **kwargs):

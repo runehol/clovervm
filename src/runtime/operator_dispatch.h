@@ -151,6 +151,12 @@ namespace cl
     static_assert(uint32_t(OperatorDispatchTableId::InPlaceXor) ==
                   uint32_t(OperatorDispatchTableId::Xor) + 1);
 
+    enum class OperatorBindingErrorPolicy : uint8_t
+    {
+        Propagate,
+        AttributeErrorAsMissing,
+    };
+
     struct OperatorStep
     {
         String *dunder_name = nullptr;
@@ -159,52 +165,70 @@ namespace cl
             OperatorStepApplicability::Always;
         uint8_t else_skip = 0;
         TruthResultKind truth_result_kind = TruthResultKind::Bool;
+        OperatorBindingErrorPolicy binding_errors =
+            OperatorBindingErrorPolicy::Propagate;
 
         static constexpr OperatorStep
         call_binary(String *dunder_name,
                     OperatorStepApplicability applicability,
+                    OperatorBindingErrorPolicy binding_errors =
+                        OperatorBindingErrorPolicy::Propagate,
                     uint8_t else_skip = 0)
         {
-            return OperatorStep{dunder_name, OperatorStepAction::CallBinary,
-                                applicability, else_skip};
+            return OperatorStep{
+                dunder_name, OperatorStepAction::CallBinary, applicability,
+                else_skip,   TruthResultKind::Bool,          binding_errors};
         }
 
         static constexpr OperatorStep
         call_unary(String *dunder_name, OperatorStepApplicability applicability,
                    uint8_t else_skip = 0,
-                   TruthResultKind truth_result_kind = TruthResultKind::Bool)
+                   TruthResultKind truth_result_kind = TruthResultKind::Bool,
+                   OperatorBindingErrorPolicy binding_errors =
+                       OperatorBindingErrorPolicy::Propagate)
         {
-            return OperatorStep{dunder_name, OperatorStepAction::CallUnary,
-                                applicability, else_skip, truth_result_kind};
+            return OperatorStep{
+                dunder_name,       OperatorStepAction::CallUnary,
+                applicability,     else_skip,
+                truth_result_kind, binding_errors};
         }
 
         static constexpr OperatorStep
         call_binary_reflected(String *dunder_name,
                               OperatorStepApplicability applicability,
+                              OperatorBindingErrorPolicy binding_errors =
+                                  OperatorBindingErrorPolicy::Propagate,
                               uint8_t else_skip = 0)
         {
-            return OperatorStep{dunder_name,
-                                OperatorStepAction::CallBinaryReflected,
-                                applicability, else_skip};
+            return OperatorStep{
+                dunder_name,           OperatorStepAction::CallBinaryReflected,
+                applicability,         else_skip,
+                TruthResultKind::Bool, binding_errors};
         }
 
         static constexpr OperatorStep
         call_ternary(String *dunder_name,
                      OperatorStepApplicability applicability,
+                     OperatorBindingErrorPolicy binding_errors =
+                         OperatorBindingErrorPolicy::Propagate,
                      uint8_t else_skip = 0)
         {
-            return OperatorStep{dunder_name, OperatorStepAction::CallTernary,
-                                applicability, else_skip};
+            return OperatorStep{
+                dunder_name, OperatorStepAction::CallTernary, applicability,
+                else_skip,   TruthResultKind::Bool,           binding_errors};
         }
 
         static constexpr OperatorStep
         call_ternary_reflected(String *dunder_name,
                                OperatorStepApplicability applicability,
+                               OperatorBindingErrorPolicy binding_errors =
+                                   OperatorBindingErrorPolicy::Propagate,
                                uint8_t else_skip = 0)
         {
-            return OperatorStep{dunder_name,
-                                OperatorStepAction::CallTernaryReflected,
-                                applicability, else_skip};
+            return OperatorStep{
+                dunder_name,           OperatorStepAction::CallTernaryReflected,
+                applicability,         else_skip,
+                TruthResultKind::Bool, binding_errors};
         }
 
         static constexpr OperatorStep identity_eq()
@@ -234,9 +258,13 @@ namespace cl
         static constexpr OperatorStep
         call_iter_membership_fallback(String *dunder_name)
         {
-            return OperatorStep{dunder_name,
-                                OperatorStepAction::CallIterMembershipFallback,
-                                OperatorStepApplicability::IfMethodFound};
+            return OperatorStep{
+                dunder_name,
+                OperatorStepAction::CallIterMembershipFallback,
+                OperatorStepApplicability::IfMethodFound,
+                0,
+                TruthResultKind::Bool,
+                OperatorBindingErrorPolicy::AttributeErrorAsMissing};
         }
 
         static constexpr OperatorStep

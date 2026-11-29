@@ -179,6 +179,8 @@ namespace cl
         Value lookup_value;
         ValidityCell *lookup_validity_cell;
         AttributeCacheBlockers cache_blockers;
+        // Non-function __get__ entries require the uncached call path.
+        Value generic_getter = Value::not_present();
 
         static AttributeReadDescriptor not_found()
         {

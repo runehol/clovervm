@@ -44,6 +44,7 @@
 #include "runtime/virtual_machine.h"
 #include <absl/container/inlined_vector.h>
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -369,18 +370,6 @@ namespace cl
         COMPLETE();
     }
 
-    NOINLINE INTERP_CC Value not_callable_error(PARAMS)
-    {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
-            L"object is not callable");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
-    }
-
     NOINLINE INTERP_CC Value attribute_error(PARAMS)
     {
         ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
@@ -429,16 +418,20 @@ namespace cl
         cl_opcode_try_result.value();                                          \
     })
 
-    NOINLINE INTERP_CC Value descriptor_dispatch_error(PARAMS)
+    [[nodiscard]] static Expected<void>
+    assign_dispatch_entry(Expected<DispatchTableEntry> result,
+                          DispatchTableEntry &entry)
     {
-        ExceptionalTarget target = set_builtin_exception_and_resolve_frame_exit(
-            thread, fp, pc, code_object, L"TypeError",
-            L"descriptor __get__ requires interpreter dispatch");
-        fp = target.fp;
-        code_object = target.code_object;
-        pc = target.interpreted_pc;
-        START(0);
-        COMPLETE();
+        entry = CL_TRY(std::move(result));
+        return Expected<void>::ok();
+    }
+
+    [[nodiscard]] static Expected<void>
+    lookup_guarded_call_target(Value callable,
+                               std::optional<CallTargetDescriptor> &out)
+    {
+        out = CL_TRY(resolve_call_target(callable));
+        return Expected<void>::ok();
     }
 
     NOINLINE INTERP_CC Value wrong_arity_error(PARAMS)
@@ -543,6 +536,105 @@ namespace cl
     {
         thread->set_clover_frame_frontier(
             lowest_live_stack_slot_for_current_frame(fp, code_object));
+    }
+
+    template <typename Invoke>
+    static OperatorCallResult
+    bind_and_call_special_method(ThreadState &thread, Value receiver,
+                                 const AttributeReadDescriptor &selected,
+                                 Invoke &&invoke)
+    {
+        Value hook = execute_attribute_read(thread, receiver, selected);
+        if(hook.is_exception_marker())
+        {
+            return {OperatorCallOutcome::BindingFailed, hook};
+        }
+        assert(!hook.is_not_present());
+        ScopedRoot hook_root(thread, HeapReferenceSlot(&hook));
+        Value result = invoke(hook);
+        return {result.is_exception_marker() ? OperatorCallOutcome::CallFailed
+                                             : OperatorCallOutcome::Returned,
+                result};
+    }
+
+    NOINLINE OperatorCallResult invoke_operator_candidate_slow(
+        ThreadState &thread, OperatorCallbackFrame frame,
+        const AttributeReadDescriptor &selected, std::array<Value, 3> &operands,
+        OperatorOperandOrder order, uint32_t n_user_args)
+    {
+        assert(selected.is_found());
+        assert(selected.plan.kind !=
+               AttributeReadPlanKind::BindFunctionReceiver);
+        assert(n_user_args <= 2);
+        assert(order == OperatorOperandOrder::Normal || n_user_args != 0);
+
+        const uint32_t offset = frame.code->offset_for_interpreted_pc(frame.pc);
+        ScopedRoot code_root(thread, HeapReferenceSlot(&frame.code));
+        ScopedRoot accumulator_root(thread,
+                                    HeapReferenceSlot(&frame.accumulator));
+        ScopedRoot operand0_root(thread, HeapReferenceSlot(&operands[0]));
+        ScopedRoot operand1_root(thread, HeapReferenceSlot(&operands[1]));
+        ScopedRoot operand2_root(thread, HeapReferenceSlot(&operands[2]));
+
+        Value *lowest_live_slot = lowest_live_stack_slot_for_safepoint(
+            frame.fp, frame.pc, frame.code);
+        // The adapter needs an aligned frontier. Include the last live
+        // continuation slot even when it ends on an odd stack slot.
+        uintptr_t frontier = reinterpret_cast<uintptr_t>(lowest_live_slot);
+        frontier &= ~(FrameAlignmentBytes - 1);
+        thread.set_clover_frame_frontier(reinterpret_cast<Value *>(frontier));
+
+        const bool reflected = order == OperatorOperandOrder::Reflected;
+        OperatorCallResult result = bind_and_call_special_method(
+            thread, operands[reflected ? 1 : 0], selected, [&](Value hook) {
+                const Value args[] = {operands[reflected ? 0 : 1], operands[2]};
+                return thread.call_value_positional(hook, args, n_user_args);
+            });
+        frame.pc = frame.code->interpreted_pc_for_offset(offset);
+        return result;
+    }
+
+    template <typename Callback>
+    static auto
+    with_interpreter_reentry(ThreadState *thread, Value *fp, const uint8_t *&pc,
+                             CodeObject *&code_object, Value &accumulator,
+                             Callback &&callback)
+    {
+        const uint32_t offset = code_object->offset_for_interpreted_pc(pc);
+        ScopedRoot code_root(*thread, HeapReferenceSlot(&code_object));
+        ScopedRoot accumulator_root(*thread, HeapReferenceSlot(&accumulator));
+        // Outgoing call operands still occupy ordinary caller slots here.
+        // The native adapter starts below that live frame extent and restores
+        // this frontier on both normal and exceptional return.
+        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        auto result = callback();
+        pc = code_object->interpreted_pc_for_offset(offset);
+        return result;
+    }
+
+    NOINLINE Value search_acquired_iterator_with_reentry(
+        ThreadState &thread, OperatorCallbackFrame frame, Value iterator,
+        Value needle)
+    {
+        ScopedRoot iterator_root(thread, HeapReferenceSlot(&iterator));
+        ScopedRoot needle_root(thread, HeapReferenceSlot(&needle));
+        return with_interpreter_reentry(
+            &thread, frame.fp, frame.pc, frame.code, frame.accumulator, [&] {
+                return thread.call_clovervm_function(
+                    thread.get_machine()
+                        ->membership_acquired_iterator_function(),
+                    iterator, needle);
+            });
+    }
+
+    [[nodiscard]] NOINLINE static Expected<ResolvedCallTarget>
+    resolve_call_with_reentry(ThreadState *thread, Value *fp,
+                              const uint8_t *&pc, CodeObject *&code_object,
+                              Value &accumulator, Value callable)
+    {
+        return with_interpreter_reentry(
+            thread, fp, pc, code_object, accumulator,
+            [&] { return resolve_call_slow(*thread, callable); });
     }
 
     NOINLINE static INTERP_CC Value
@@ -1181,18 +1273,25 @@ namespace cl
         return existing_receiver;
     }
 
+    static ALWAYSINLINE void prepend_call_argument(Value *fp,
+                                                   int32_t first_arg_reg,
+                                                   uint32_t n_args, Value self)
+    {
+        // Keep the first slot aligned while extending the outgoing span.
+        for(int32_t i = int32_t(n_args); i > 0; --i)
+        {
+            fp[first_arg_reg - i] = fp[first_arg_reg - i + 1];
+        }
+        fp[first_arg_reg] = self;
+    }
+
     static ALWAYSINLINE uint32_t prepare_call_argument_slots(
         Value *fp, int32_t first_arg_reg, uint32_t n_args, Value callable,
         ReceiverBinding binding)
     {
         if(binding == ReceiverBinding::PrependCallable)
         {
-            // Keep the first slot aligned while extending the outgoing span.
-            for(int32_t i = int32_t(n_args); i > 0; --i)
-            {
-                fp[first_arg_reg - i] = fp[first_arg_reg - i + 1];
-            }
-            fp[first_arg_reg] = callable;
+            prepend_call_argument(fp, first_arg_reg, n_args, callable);
         }
         return bound_positional_count(n_args, binding);
     }
@@ -1211,10 +1310,11 @@ namespace cl
             target.function, n_bound_args);
     }
 
-    NOINLINE static Expected<void> populate_positional_call_cache_from_callable(
-        Value callable, uint32_t n_args, FunctionCallInlineCache &cache)
+    [[nodiscard]] static Expected<void>
+    build_and_populate_positional_call_cache(FunctionCallInlineCache &cache,
+                                             const CallTargetDescriptor &target,
+                                             uint32_t n_args)
     {
-        CallTargetDescriptor target = CL_TRY(resolve_call_target(callable));
         uint32_t n_bound_args =
             bound_positional_count(n_args, target.receiver_binding);
         if(!target.function.extract()->accepts_positional_only_call_arity(
@@ -1386,15 +1486,6 @@ namespace cl
                                     std::move(keyword_dest_regs));
         cache = std::move(candidate);
         return Expected<void>::ok();
-    }
-
-    NOINLINE static Expected<void> populate_keyword_call_cache_from_callable(
-        Value callable, Value keyword_names, uint32_t n_pos_args,
-        uint32_t n_kw_args, KeywordCallInlineCache &cache)
-    {
-        CallTargetDescriptor target = CL_TRY(resolve_call_target(callable));
-        return build_and_populate_keyword_call_cache(
-            cache, target, keyword_names, n_pos_args, n_kw_args);
     }
 
     static ALWAYSINLINE void
@@ -1630,23 +1721,27 @@ namespace cl
             first_arg_reg, n_args, instr_len, cache.adaptation);
     }
 
-    NOINLINE static Expected<DispatchTableEntry>
-    enter_uncached_resolved_positional_call(ThreadState *thread, Value *&fp,
-                                            const uint8_t *&pc, void *&dispatch,
-                                            CodeObject *&code_object,
-                                            Value &accumulator, Value callable,
-                                            int32_t first_arg_reg,
-                                            uint32_t n_args, uint32_t instr_len)
+    [[nodiscard]] static Expected<DispatchTableEntry>
+    enter_resolved_positional_call(ThreadState *thread, Value *&fp,
+                                   const uint8_t *&pc, void *&dispatch,
+                                   CodeObject *&code_object, Value &accumulator,
+                                   TValue<Function> function, Value receiver,
+                                   int32_t first_arg_reg, uint32_t n_args,
+                                   uint32_t instr_len)
     {
+        bool has_receiver = !receiver.is_not_present();
         FunctionCallInlineCache local_cache;
-        CL_TRY(populate_positional_call_cache_from_callable(callable, n_args,
-                                                            local_cache));
-        n_args = prepare_call_argument_slots(
-            fp, first_arg_reg, n_args, callable, local_cache.receiver_binding);
-        DispatchTableEntry jit_entry = enter_positional_call_from_cache(
-            accumulator, thread, fp, pc, dispatch, code_object, local_cache,
-            first_arg_reg, n_args, instr_len);
-        return Expected<DispatchTableEntry>::ok(jit_entry);
+        CL_TRY(build_and_populate_positional_call_cache(
+            local_cache, CallTargetDescriptor{function, {}},
+            n_args + has_receiver));
+        if(has_receiver)
+        {
+            prepend_call_argument(fp, first_arg_reg, n_args, receiver);
+        }
+        return Expected<DispatchTableEntry>::ok(
+            enter_positional_call_from_cache(
+                accumulator, thread, fp, pc, dispatch, code_object, local_cache,
+                first_arg_reg, n_args + has_receiver, instr_len));
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -1737,29 +1832,37 @@ namespace cl
                                          new_fp, instr_len);
     }
 
+    static void populate_expanded_call_cache(ExpandedCallInlineCache &cache,
+                                             const CallTargetDescriptor &target)
+    {
+        const FunctionSignature signature =
+            target.function.extract()->call_signature.function;
+        cache.guard = target.guard;
+        cache.function = target.function.extract();
+        cache.receiver_binding = target.receiver_binding;
+        cache.binding_plan.reset();
+        cache.mode = signature.has_varargs() && signature.has_kwargs() &&
+                             signature.n_positional_parameters == 0 &&
+                             signature.n_kwonly_parameters == 0
+                         ? ExpandedCallMode::PureCollector
+                         : ExpandedCallMode::General;
+    }
+
+    enum class ExpandedCallCacheUse
+    {
+        CallSite,
+        Temporary,
+    };
+
+    template <ExpandedCallCacheUse CacheUse>
     static Expected<void> enter_function_frame_from_expanded_args(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        ExpandedCallInlineCache &cache, Value callable,
+        ExpandedCallInlineCache &cache,
         ExpandedCallPositionalArguments positional, TValue<Dict> keywords,
         int32_t first_arg_reg, uint32_t instr_len,
         DispatchTableEntry &jit_entry)
     {
-        if(!cache.guard.matches(callable))
-        {
-            CallTargetDescriptor target = CL_TRY(resolve_call_target(callable));
-            const FunctionSignature signature =
-                target.function.extract()->call_signature.function;
-            cache.guard = target.guard;
-            cache.function = target.function.extract();
-            cache.receiver_binding = target.receiver_binding;
-            cache.binding_plan.reset();
-            cache.mode = signature.has_varargs() && signature.has_kwargs() &&
-                                 signature.n_positional_parameters == 0 &&
-                                 signature.n_kwonly_parameters == 0
-                             ? ExpandedCallMode::PureCollector
-                             : ExpandedCallMode::General;
-        }
         if(unlikely(keywords.extract()->get_shape() !=
                     thread->get_exact_dict_string_key_shape()))
         {
@@ -1774,15 +1877,14 @@ namespace cl
         CodeObject *target_code = function.extract()->code_object.extract();
         Value *new_fp =
             new_frame_pointer_from_first_arg(fp, target_code, first_arg_reg);
-        positional.prefix =
-            call_receiver(callable, cache.receiver_binding, positional.prefix);
         Owned<Value> live_prefix(positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
             new_fp[target_code->encode_reg(0)] = positional.tuple.raw_value();
             new_fp[target_code->encode_reg(1)] = keywords.raw_value();
         }
-        else if(cache.binding_plan != nullptr &&
+        else if(CacheUse == ExpandedCallCacheUse::CallSite &&
+                cache.binding_plan != nullptr &&
                 expanded_call_cached_plan_matches(
                     *cache.binding_plan, uint32_t(positional.size()), keywords))
         {
@@ -1797,8 +1899,12 @@ namespace cl
                     function.value(), uint32_t(positional.size()), keywords));
             apply_expanded_call_binding_plan(
                 thread, function.value(), positional, keywords, plan, new_fp);
-            cache.binding_plan = make_expanded_call_cache_entry(
-                uint32_t(positional.size()), keywords, std::move(plan));
+            if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
+            {
+                assert(cache.guard.kind != CallTargetGuardKind::Empty);
+                cache.binding_plan = make_expanded_call_cache_entry(
+                    uint32_t(positional.size()), keywords, std::move(plan));
+            }
         }
         jit_entry = invoke_function_at_new_fp(
             accumulator, thread, fp, pc, dispatch, code_object,
@@ -2386,12 +2492,18 @@ namespace cl
             }
         }
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, 0, OperatorCacheability::CacheableMaybeReflected,
-            operand0, operand1, Value::not_present());
+        const auto continuation_offset = continuation_pc - pc;
+        const auto next_offset = next_pc - pc;
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+                thread, table_id, 0,
+                OperatorCacheability::CacheableMaybeReflected, operand0,
+                operand1, Value::not_present(),
+                {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, continuation_pc, next_pc, &cache);
+            operand0, operand1, descriptor, pc + continuation_offset,
+            pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2404,7 +2516,7 @@ namespace cl
     {
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[cache_idx];
-        if(likely(cache.matches_ternary(operand0, operand1)))
+        if(likely(cache.matches_reflectable_ternary(operand0, operand1)))
         {
             if(!cache.trusted_handler.is_null())
             {
@@ -2430,13 +2542,17 @@ namespace cl
             }
         }
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, 0, OperatorCacheability::CacheableMaybeReflected,
-            operand0, operand1, operand2);
+        const auto continuation_offset = continuation_pc - pc;
+        const auto next_offset = next_pc - pc;
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+                thread, table_id, 0,
+                OperatorCacheability::CacheableMaybeReflected, operand0,
+                operand1, operand2, {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, continuation_pc, next_pc,
-            &cache);
+            operand0, operand1, operand2, descriptor, pc + continuation_offset,
+            pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2471,12 +2587,16 @@ namespace cl
             }
         }
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-            operand0, operand1, Value::not_present());
+        const auto next_offset = next_pc - pc;
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
+                operand0, operand1, Value::not_present(),
+                {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, next_pc, next_pc, &cache);
+            operand0, operand1, descriptor, pc + next_offset, pc + next_offset,
+            &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2513,12 +2633,16 @@ namespace cl
             }
         }
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-            operand0, operand1, operand2);
+        const auto next_offset = next_pc - pc;
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
+                operand0, operand1, operand2,
+                {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, next_pc, next_pc, &cache);
+            operand0, operand1, operand2, descriptor, pc + next_offset,
+            pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_unary_operator(
@@ -2551,12 +2675,15 @@ namespace cl
             }
         }
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
-            operand0, Value::not_present(), Value::not_present());
+        const auto next_offset = next_pc - pc;
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                thread, table_id, 0, OperatorCacheability::CacheableDirectOnly,
+                operand0, Value::not_present(), Value::not_present(),
+                {fp, pc, code_object, accumulator});
         return dispatch_unary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            descriptor, next_pc, &cache);
+            descriptor, pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_membership_operator(
@@ -2589,13 +2716,15 @@ namespace cl
             }
         }
 
+        const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
-            walk_operator_table(thread, OperatorDispatchTableId::Contains, 0,
-                                OperatorCacheability::CacheableDirectOnly,
-                                container, needle, Value::not_present());
+            walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                thread, OperatorDispatchTableId::Contains, 0,
+                OperatorCacheability::CacheableDirectOnly, container, needle,
+                Value::not_present(), {fp, pc, code_object, accumulator});
         return dispatch_membership_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, container,
-            needle, descriptor, next_pc, &cache);
+            needle, descriptor, pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2614,12 +2743,17 @@ namespace cl
         read_binary_operator_continuation_operands(fp, prefix_reg, operand0,
                                                    operand1);
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, resume_index, OperatorCacheability::Uncacheable,
-            operand0, operand1, Value::not_present());
+        const auto continuation_offset = continuation_pc - pc;
+        const auto next_offset = next_pc - pc;
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+                thread, table_id, resume_index,
+                OperatorCacheability::Uncacheable, operand0, operand1,
+                Value::not_present(), {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, continuation_pc, next_pc, nullptr);
+            operand0, operand1, descriptor, pc + continuation_offset,
+            pc + next_offset, nullptr);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2639,13 +2773,17 @@ namespace cl
         read_ternary_operator_continuation_operands(fp, prefix_reg, operand0,
                                                     operand1, operand2);
 
-        OperatorWalkDescriptor descriptor = walk_operator_table(
-            thread, table_id, resume_index, OperatorCacheability::Uncacheable,
-            operand0, operand1, operand2);
+        const auto continuation_offset = continuation_pc - pc;
+        const auto next_offset = next_pc - pc;
+        OperatorWalkDescriptor descriptor =
+            walk_operator_table<NotImplementedPolicy::ContinueWalk>(
+                thread, table_id, resume_index,
+                OperatorCacheability::Uncacheable, operand0, operand1, operand2,
+                {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, continuation_pc, next_pc,
-            nullptr);
+            operand0, operand1, operand2, descriptor, pc + continuation_offset,
+            pc + next_offset, nullptr);
     }
 
     enum class AttributeLoadPlanStatus : uint8_t
@@ -2801,6 +2939,30 @@ namespace cl
                           Value::not_present());
     }
 
+    [[nodiscard]] NOINLINE static Expected<DispatchTableEntry>
+    enter_exact_property_fget(ThreadState *thread, Value *&fp,
+                              const uint8_t *&pc, void *&dispatch,
+                              CodeObject *&code_object, Value &accumulator,
+                              Value getter, uint32_t instr_len)
+    {
+        auto cached_target = CL_TRY(resolve_call_target(getter));
+        ResolvedCallTarget target =
+            cached_target
+                ? ResolvedCallTarget{cached_target->function,
+                                     call_receiver(
+                                         getter,
+                                         cached_target->receiver_binding,
+                                         Value::not_present())}
+                : CL_TRY(resolve_call_with_reentry(thread, fp, pc, code_object,
+                                                   accumulator, getter));
+
+        int32_t first_arg_reg = code_object->get_first_free_arg_encoded_reg();
+        fp[first_arg_reg] = fp[int8_t(pc[1])];
+        return enter_resolved_positional_call(
+            thread, fp, pc, dispatch, code_object, accumulator, target.function,
+            target.receiver, first_arg_reg, 1, instr_len);
+    }
+
     NOINLINE static INTERP_CC Value op_load_attr_descriptor_hit(PARAMS)
     {
         constexpr uint32_t call_instr_len = bytecode_length(Bytecode::LoadAttr);
@@ -2819,19 +2981,10 @@ namespace cl
         DispatchTableEntry jit_entry;
         if(!getter.is_none())
         {
-            fp[first_arg_reg] = receiver;
-            bool has_exception;
-            {
-                auto entry = enter_uncached_resolved_positional_call(
-                    thread, fp, pc, dispatch, code_object, accumulator, getter,
-                    first_arg_reg, 1, call_instr_len);
-                has_exception = entry.has_exception();
-                jit_entry = has_exception ? nullptr : entry.value();
-            }
-            if(unlikely(has_exception))
-            {
-                MUSTTAIL return propagate_pending_exception(ARGS);
-            }
+            INTERP_TRY(assign_dispatch_entry(
+                enter_exact_property_fget(thread, fp, pc, dispatch, code_object,
+                                          accumulator, getter, call_instr_len),
+                jit_entry));
         }
         else
         {
@@ -2892,7 +3045,7 @@ namespace cl
             load_attr_from_plan_inline(receiver, descriptor.plan, accumulator);
         if(unlikely(plan_status == AttributeLoadPlanStatus::Slow))
         {
-            accumulator = load_attr_from_plan(receiver, descriptor.plan);
+            accumulator = execute_attribute_read(*thread, receiver, descriptor);
             if(unlikely(accumulator.is_not_present()))
             {
                 MUSTTAIL return attribute_error(ARGS);
@@ -2915,47 +3068,54 @@ namespace cl
                 MUSTTAIL return op_load_attr_descriptor_hit(ARGS);
             }
 
-            DispatchTableEntry jit_entry = nullptr;
-            bool has_exception;
+            if(descriptor.generic_getter.is_not_present())
             {
-                // Destroy the nontrivial Expected values before tail dispatch.
-                auto prepared =
+                DescriptorGetCall call =
                     prepare_descriptor_get_call(receiver, descriptor);
-                has_exception = prepared.has_exception();
-                if(!has_exception)
-                {
-                    const DescriptorGetCall &call = prepared.value();
-                    int32_t first_arg_reg =
-                        code_object->get_first_free_arg_encoded_reg();
-                    fp[first_arg_reg] = call.descriptor;
-                    fp[first_arg_reg - 1] = call.object;
-                    fp[first_arg_reg - 2] = call.owner;
-                    auto entry = enter_uncached_resolved_positional_call(
+                auto function =
+                    TValue<Function>::from_value_assumed(call.getter);
+                int32_t first_arg_reg =
+                    code_object->get_first_free_arg_encoded_reg();
+                fp[first_arg_reg] = call.descriptor;
+                fp[first_arg_reg - 1] = call.object;
+                fp[first_arg_reg - 2] = call.owner;
+                // Preserve the managed return to FinishLoadMethod.
+                DispatchTableEntry jit_entry;
+                INTERP_TRY(assign_dispatch_entry(
+                    enter_resolved_positional_call(
                         thread, fp, pc, dispatch, code_object, accumulator,
-                        call.getter.raw_value(), first_arg_reg, 3,
-                        bytecode_length(Bytecode::LoadAttr));
-                    has_exception = entry.has_exception();
-                    if(!has_exception)
-                    {
-                        jit_entry = entry.value();
-                    }
+                        function, Value::not_present(), first_arg_reg, 3,
+                        bytecode_length(Bytecode::LoadAttr)),
+                    jit_entry));
+                if(jit_entry != nullptr)
+                {
+                    MUSTTAIL return jit_entry(ARGS);
                 }
+                if(unlikely(thread->safepoint_requested()))
+                {
+                    MUSTTAIL return op_committed_safepoint_with_accumulator_slow(
+                        ARGS);
+                }
+
+                START(0);
+                COMPLETE();
             }
-            if(unlikely(has_exception))
+
+            Value result = with_interpreter_reentry(
+                thread, fp, pc, code_object, accumulator, [&] {
+                    return execute_attribute_read(*thread, receiver,
+                                                  descriptor);
+                });
+            if(unlikely(result.is_exception_marker()))
             {
                 MUSTTAIL return propagate_pending_exception(ARGS);
             }
-            if(jit_entry != nullptr)
+            accumulator = result;
+            if constexpr(Mode == AttributeReadMode::Method)
             {
-                MUSTTAIL return jit_entry(ARGS);
+                write_method_pair(fp, method_pair_operand(pc), result,
+                                  Value::not_present());
             }
-            if(unlikely(thread->safepoint_requested()))
-            {
-                MUSTTAIL return op_committed_safepoint_with_accumulator_slow(
-                    ARGS);
-            }
-
-            START(0);
             COMPLETE();
         }
         if constexpr(Mode == AttributeReadMode::Method)
@@ -2979,35 +3139,27 @@ namespace cl
         CodeObject *&code_object, Value &accumulator,
         const AttributeMutationPlan &plan, Value receiver)
     {
-        const uint32_t mutation_offset =
-            code_object->offset_for_interpreted_pc(pc);
-        // Keep caller state live independently of the nested interpreter's
-        // safepoint publication.
-        ScopedRoot code_root(*thread, HeapReferenceSlot(&code_object));
-        ScopedRoot accumulator_root(*thread, HeapReferenceSlot(&accumulator));
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
-        auto result = [&]() -> Expected<void> {
-            if(plan.kind == AttributeMutationPlanKind::ExactPropertySet)
-            {
-                Value setter =
-                    native_cast<Property>(plan.descriptor)->fset.raw_value();
-                if(has_native_layout<Function>(setter))
+        return with_interpreter_reentry(
+            thread, fp, pc, code_object, accumulator, [&]() -> Expected<void> {
+                if(plan.kind == AttributeMutationPlanKind::ExactPropertySet)
                 {
-                    Value value = thread->call_clovervm_function(
-                        TValue<Function>::from_value_assumed(setter), receiver,
-                        accumulator);
-                    if(value.is_exception_marker())
+                    Value setter = native_cast<Property>(plan.descriptor)
+                                       ->fset.raw_value();
+                    if(has_native_layout<Function>(setter))
                     {
-                        return Expected<void>::propagate_exception();
+                        Value value = thread->call_clovervm_function(
+                            TValue<Function>::from_value_assumed(setter),
+                            receiver, accumulator);
+                        if(value.is_exception_marker())
+                        {
+                            return Expected<void>::propagate_exception();
+                        }
+                        return Expected<void>::ok();
                     }
-                    return Expected<void>::ok();
                 }
-            }
-            return execute_descriptor_mutation(*thread, plan, receiver,
-                                               accumulator);
-        }();
-        pc = code_object->interpreted_pc_for_offset(mutation_offset);
-        return result;
+                return execute_descriptor_mutation(*thread, plan, receiver,
+                                                   accumulator);
+            });
     }
 
     NOINLINE static INTERP_CC Value op_store_attr_cached_slow(PARAMS);
@@ -4804,26 +4956,56 @@ namespace cl
         }
     }
 
-    template <TruthinessCompletion Completion>
+    enum class TruthinessLookup
+    {
+        Cache,
+        Walk,
+    };
+
+    template <TruthinessCompletion Completion,
+              TruthinessLookup Lookup = TruthinessLookup::Cache>
     NOINLINE static INTERP_CC Value op_truthiness_dispatch(PARAMS)
     {
         Value receiver = accumulator;
         OperatorInlineCache &cache =
             code_object->inline_caches.operator_caches[pc[1]];
         OperatorInlineCache entry;
-        if(cache.matches_unary(receiver))
+        if constexpr(Lookup == TruthinessLookup::Cache)
         {
+            if(unlikely(!cache.matches_unary(receiver)))
+            {
+                MUSTTAIL return op_truthiness_dispatch<Completion,
+                                                       TruthinessLookup::Walk>(
+                    ARGS);
+            }
             entry = cache;
         }
         else
         {
-            auto selected = walk_operator_table(
-                thread, OperatorDispatchTableId::Truthiness, 0,
-                OperatorCacheability::CacheableDirectOnly, receiver,
-                Value::not_present(), Value::not_present());
+            auto selected =
+                walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                    thread, OperatorDispatchTableId::Truthiness, 0,
+                    OperatorCacheability::CacheableDirectOnly, receiver,
+                    Value::not_present(), Value::not_present(),
+                    {fp, pc, code_object, accumulator});
             if(selected.status == OperatorWalkStatus::PropagatePendingException)
             {
                 MUSTTAIL return propagate_pending_exception(ARGS);
+            }
+            receiver = accumulator;
+            if(selected.status == OperatorWalkStatus::NativeResult)
+            {
+                Value result = validate_truthiness_result(
+                    thread, selected.result,
+                    selected.cache_entry.truth_result_kind);
+                if(unlikely(result.is_exception_marker()))
+                {
+                    MUSTTAIL return propagate_pending_exception(ARGS);
+                }
+                complete_truthiness_result<Completion, false>(
+                    accumulator, result, receiver, pc);
+                START(0);
+                COMPLETE();
             }
             assert(selected.status == OperatorWalkStatus::CallTrustedHandler ||
                    selected.status ==
@@ -5661,6 +5843,95 @@ namespace cl
         MUSTTAIL return raise_bare(ARGS);
     }
 
+    template <Bytecode Op>
+    [[nodiscard]] static Expected<DispatchTableEntry>
+    enter_generic_call(Value &accumulator, ThreadState *thread, Value *&fp,
+                       const uint8_t *&pc, void *&dispatch,
+                       CodeObject *&code_object)
+    {
+        constexpr bool method = Op == Bytecode::CallMethodPositional ||
+                                Op == Bytecode::CallMethodKeyword;
+        constexpr bool keyword =
+            Op == Bytecode::CallKeyword || Op == Bytecode::CallMethodKeyword;
+        constexpr uint32_t call_instr_len = bytecode_length(Op);
+
+        ResolvedCallTarget target = CL_TRY(resolve_call_with_reentry(
+            thread, fp, pc, code_object, accumulator, fp[int8_t(pc[1])]));
+        int32_t first_arg_reg = method ? int8_t(pc[1]) - 1 : int8_t(pc[2]);
+        uint32_t n_args = pc[method ? 2 : 3];
+        const bool has_receiver = !target.receiver.is_not_present();
+        if constexpr(method)
+        {
+            // Only a split function binding can supply a saved receiver, and
+            // that function resolves through the guarded fast path.
+            assert(fp[first_arg_reg].is_not_present());
+        }
+        CallTargetDescriptor binding{target.function, {}};
+        FunctionCallInlineCache positional;
+        KeywordCallInlineCache named;
+        if constexpr(keyword)
+        {
+            uint8_t keyword_names_idx = pc[method ? 5 : 6];
+            CL_TRY(build_and_populate_keyword_call_cache(
+                named, binding,
+                code_object->constant_table[keyword_names_idx].value(),
+                n_args + has_receiver, pc[method ? 4 : 5]));
+        }
+        else
+        {
+            CL_TRY(build_and_populate_positional_call_cache(
+                positional, binding, n_args + has_receiver));
+        }
+
+        if constexpr(method)
+        {
+            prepare_method_call_argument_slots(fp, first_arg_reg, n_args,
+                                               target.receiver);
+        }
+        else if(has_receiver)
+        {
+            prepend_call_argument(fp, first_arg_reg, n_args, target.receiver);
+        }
+        n_args += has_receiver;
+
+        if constexpr(keyword)
+        {
+            return Expected<DispatchTableEntry>::ok(
+                enter_function_frame_from_keyword_args(
+                    accumulator, thread, fp, pc, dispatch, code_object, named,
+                    first_arg_reg, n_args, int8_t(pc[method ? 3 : 4]),
+                    pc[method ? 4 : 5], pc[method ? 5 : 6], call_instr_len));
+        }
+        else
+        {
+            return Expected<DispatchTableEntry>::ok(
+                enter_positional_call_from_cache(
+                    accumulator, thread, fp, pc, dispatch, code_object,
+                    positional, first_arg_reg, n_args, call_instr_len));
+        }
+    }
+
+    template <Bytecode Op>
+    NOINLINE static INTERP_CC Value op_call_generic(PARAMS)
+    {
+        DispatchTableEntry jit_entry;
+        INTERP_TRY(assign_dispatch_entry(
+            enter_generic_call<Op>(accumulator, thread, fp, pc, dispatch,
+                                   code_object),
+            jit_entry));
+        if(jit_entry != nullptr)
+        {
+            MUSTTAIL return jit_entry(ARGS);
+        }
+        if(unlikely(thread->safepoint_requested()))
+        {
+            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
+        }
+
+        START(0);
+        COMPLETE();
+    }
+
     NOINLINE static INTERP_CC Value op_call_positional_cached(PARAMS)
     {
         static constexpr uint32_t call_instr_len = 5;
@@ -5693,8 +5964,14 @@ namespace cl
         uint8_t n_args = pc[3];
         FunctionCallInlineCache &cache =
             code_object->inline_caches.function_call_caches[pc[4]];
-        INTERP_TRY(populate_positional_call_cache_from_callable(callable,
-                                                                n_args, cache));
+        std::optional<CallTargetDescriptor> target;
+        INTERP_TRY(lookup_guarded_call_target(callable, target));
+        if(!target)
+        {
+            MUSTTAIL return op_call_generic<Bytecode::CallPositional>(ARGS);
+        }
+        INTERP_TRY(
+            build_and_populate_positional_call_cache(cache, *target, n_args));
         MUSTTAIL return op_call_positional_cached(ARGS);
     }
 
@@ -5764,21 +6041,18 @@ namespace cl
         COMPLETE();
     }
 
-    NOINLINE static INTERP_CC Value op_call_expanded(PARAMS)
+    template <ExpandedCallCacheUse CacheUse>
+    [[nodiscard]] static Expected<DispatchTableEntry>
+    enter_resolved_expanded_call(Value &accumulator, ThreadState *thread,
+                                 Value *&fp, const uint8_t *&pc,
+                                 void *&dispatch, CodeObject *&code_object,
+                                 ExpandedCallInlineCache &cache, Value receiver)
     {
         constexpr uint32_t call_instr_len =
             bytecode_length(Bytecode::CallExpanded);
         static_assert(call_instr_len ==
                       bytecode_length(Bytecode::CallMethodExpanded));
-        int32_t target_reg = int8_t(pc[1]);
-        Value callable = fp[target_reg];
-        Value receiver = Value::not_present();
-        if(Bytecode(pc[0]) == Bytecode::CallMethodExpanded)
-        {
-            receiver = fp[target_reg - 1];
-        }
         int32_t containers_reg = int8_t(pc[2]);
-        int32_t first_arg_reg = int8_t(pc[3]);
         TValue<Tuple> positional =
             TValue<Tuple>::from_value_assumed(fp[containers_reg]);
         TValue<Dict> keywords =
@@ -5789,14 +6063,69 @@ namespace cl
                    thread->get_exact_dict_string_key_shape() ||
                keywords.extract()->get_shape() ==
                    thread->get_exact_dict_general_shape());
-        ExpandedCallInlineCache &cache =
-            code_object->inline_caches.expanded_call_caches[pc[4]];
         set_clover_frame_frontier_for_native_call(thread, fp, code_object);
         DispatchTableEntry jit_entry = nullptr;
-        INTERP_TRY(enter_function_frame_from_expanded_args(
-            accumulator, thread, fp, pc, dispatch, code_object, cache, callable,
+        CL_TRY(enter_function_frame_from_expanded_args<CacheUse>(
+            accumulator, thread, fp, pc, dispatch, code_object, cache,
             ExpandedCallPositionalArguments{positional, receiver}, keywords,
-            first_arg_reg, call_instr_len, jit_entry));
+            int8_t(pc[3]), call_instr_len, jit_entry));
+        return Expected<DispatchTableEntry>::ok(jit_entry);
+    }
+
+    [[nodiscard]] NOINLINE static Expected<DispatchTableEntry>
+    enter_uncached_expanded_call(Value &accumulator, ThreadState *thread,
+                                 Value *&fp, const uint8_t *&pc,
+                                 void *&dispatch, CodeObject *&code_object,
+                                 Value callable)
+    {
+        ResolvedCallTarget resolved = CL_TRY(resolve_call_with_reentry(
+            thread, fp, pc, code_object, accumulator, callable));
+        ExpandedCallInlineCache uncached;
+        populate_expanded_call_cache(
+            uncached, CallTargetDescriptor{resolved.function, {}});
+        return enter_resolved_expanded_call<ExpandedCallCacheUse::Temporary>(
+            accumulator, thread, fp, pc, dispatch, code_object, uncached,
+            resolved.receiver);
+    }
+
+    [[nodiscard]] static Expected<DispatchTableEntry>
+    enter_expanded_call(Value &accumulator, ThreadState *thread, Value *&fp,
+                        const uint8_t *&pc, void *&dispatch,
+                        CodeObject *&code_object)
+    {
+        int32_t target_reg = int8_t(pc[1]);
+        Value callable = fp[target_reg];
+        Value receiver = Bytecode(pc[0]) == Bytecode::CallMethodExpanded
+                             ? fp[target_reg - 1]
+                             : Value::not_present();
+        ExpandedCallInlineCache &cache =
+            code_object->inline_caches.expanded_call_caches[pc[4]];
+        if(!cache.guard.matches(callable))
+        {
+            auto target = CL_TRY(resolve_call_target(callable));
+            if(!target)
+            {
+                assert(receiver.is_not_present());
+                return enter_uncached_expanded_call(accumulator, thread, fp, pc,
+                                                    dispatch, code_object,
+                                                    callable);
+            }
+            populate_expanded_call_cache(cache, *target);
+        }
+
+        receiver = call_receiver(callable, cache.receiver_binding, receiver);
+        return enter_resolved_expanded_call<ExpandedCallCacheUse::CallSite>(
+            accumulator, thread, fp, pc, dispatch, code_object, cache,
+            receiver);
+    }
+
+    NOINLINE static INTERP_CC Value op_call_expanded(PARAMS)
+    {
+        DispatchTableEntry jit_entry;
+        INTERP_TRY(assign_dispatch_entry(
+            enter_expanded_call(accumulator, thread, fp, pc, dispatch,
+                                code_object),
+            jit_entry));
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
@@ -5847,8 +6176,14 @@ namespace cl
         Value keyword_names = code_object->constant_table[pc[6]].value();
         KeywordCallInlineCache &cache =
             code_object->inline_caches.keyword_call_caches[pc[7]];
-        INTERP_TRY(populate_keyword_call_cache_from_callable(
-            callable, keyword_names, n_pos_args, n_kw_args, cache));
+        std::optional<CallTargetDescriptor> target;
+        INTERP_TRY(lookup_guarded_call_target(callable, target));
+        if(!target)
+        {
+            MUSTTAIL return op_call_generic<Bytecode::CallKeyword>(ARGS);
+        }
+        INTERP_TRY(build_and_populate_keyword_call_cache(
+            cache, *target, keyword_names, n_pos_args, n_kw_args));
         MUSTTAIL return op_call_keyword_cached(ARGS);
     }
 
@@ -5921,8 +6256,14 @@ namespace cl
             if(unlikely(cache.n_args != n_args ||
                         !cache.guard.matches(callable)))
             {
-                INTERP_TRY(populate_positional_call_cache_from_callable(
-                    callable, n_args, cache));
+                std::optional<CallTargetDescriptor> target;
+                INTERP_TRY(lookup_guarded_call_target(callable, target));
+                if(!target)
+                {
+                    MUSTTAIL return op_call_generic<Op>(ARGS);
+                }
+                INTERP_TRY(build_and_populate_positional_call_cache(
+                    cache, *target, n_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
             prepare_method_call_argument_slots(fp, first_arg_reg, n_user_args,
@@ -5945,8 +6286,14 @@ namespace cl
             {
                 Value keyword_names =
                     code_object->constant_table[keyword_names_idx].value();
-                INTERP_TRY(populate_keyword_call_cache_from_callable(
-                    callable, keyword_names, n_args, n_kw_args, cache));
+                std::optional<CallTargetDescriptor> target;
+                INTERP_TRY(lookup_guarded_call_target(callable, target));
+                if(!target)
+                {
+                    MUSTTAIL return op_call_generic<Op>(ARGS);
+                }
+                INTERP_TRY(build_and_populate_keyword_call_cache(
+                    cache, *target, keyword_names, n_args, n_kw_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
             prepare_method_call_argument_slots(fp, first_arg_reg, n_user_args,
@@ -6096,6 +6443,29 @@ namespace cl
     }
 
     template <uint32_t NUserArgs>
+    [[nodiscard]] NOINLINE static OperatorCallResult
+    call_special_method_with_reentry(ThreadState *thread, Value *fp,
+                                     const uint8_t *&pc,
+                                     CodeObject *&code_object,
+                                     Value &accumulator, int32_t receiver_reg,
+                                     const AttributeReadDescriptor &descriptor)
+    {
+        return with_interpreter_reentry(
+            thread, fp, pc, code_object, accumulator, [&] {
+                return bind_and_call_special_method(
+                    *thread, fp[receiver_reg], descriptor, [&](Value hook) {
+                        std::array<Value, NUserArgs> args;
+                        for(uint32_t i = 0; i < NUserArgs; ++i)
+                        {
+                            args[i] = fp[receiver_reg - 1 - int32_t(i)];
+                        }
+                        return thread->call_value_positional(hook, args.data(),
+                                                             NUserArgs);
+                    });
+            });
+    }
+
+    template <uint32_t NUserArgs>
     NOINLINE static INTERP_CC Value op_call_special_method_slow(PARAMS)
     {
         static_assert(NUserArgs <= 3);
@@ -6135,24 +6505,25 @@ namespace cl
             COMPLETE();
         }
         if(unlikely(target_status ==
-                    MethodCallTargetStatus::RequiresDescriptorDispatch))
+                        MethodCallTargetStatus::RequiresDescriptorDispatch ||
+                    !has_native_layout<Function>(callable)))
         {
-            MUSTTAIL return descriptor_dispatch_error(ARGS);
+            OperatorCallResult call =
+                call_special_method_with_reentry<NUserArgs>(
+                    thread, fp, pc, code_object, accumulator, receiver_reg,
+                    descriptor);
+            if(unlikely(call.outcome != OperatorCallOutcome::Returned))
+            {
+                MUSTTAIL return propagate_pending_exception(ARGS);
+            }
+            accumulator = call.value;
+            pc += call_instr_len;
+            START(0);
+            COMPLETE();
         }
 
         bool has_self = !self.is_not_present();
         uint32_t n_args = NUserArgs + (has_self ? 1 : 0);
-
-        if(unlikely(!callable.is_ptr()))
-        {
-            MUSTTAIL return not_callable_error(ARGS);
-        }
-
-        Object *fun_object = callable.get_ptr();
-        if(unlikely(fun_object->native_layout_id() != NativeLayoutId::Function))
-        {
-            MUSTTAIL return not_callable_error(ARGS);
-        }
 
         TValue<Function> function =
             TValue<Function>::from_value_assumed(callable);

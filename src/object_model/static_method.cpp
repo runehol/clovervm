@@ -1,8 +1,10 @@
 #include "object_model/static_method.h"
 
+#include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "object_model/class_object.h"
+#include "object_model/function.h"
 #include "object_model/native_function.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -77,5 +79,22 @@ namespace cl
                 vm, vm->class_for_native_layout(NativeLayoutId::StaticMethod),
                 methods, std::size(methods)),
             "installing staticmethod intrinsics");
+    }
+
+    void install_static_method_python_methods(VirtualMachine *vm,
+                                              ModuleObject *module)
+    {
+        ClassObject *cls =
+            vm->class_for_native_layout(NativeLayoutId::StaticMethod);
+        Value call = module->get_own_property(
+            interned_string(L"_clover_staticmethod_call"));
+        constexpr DescriptorFlags flags =
+            descriptor_flag(DescriptorFlag::ReadOnly) |
+            descriptor_flag(DescriptorFlag::StableSlot);
+        if(!has_native_layout<Function>(call) ||
+           !cls->define_own_property(interned_string(L"__call__"), call, flags))
+        {
+            fatal("failed to install staticmethod.__call__");
+        }
     }
 }  // namespace cl

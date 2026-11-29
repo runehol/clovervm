@@ -133,6 +133,56 @@ TEST(PythonSourceFiles, BoundMethodSurvivesEverySafepointReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
+TEST(PythonSourceFiles, CallableDescriptorMutationSurvivesReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/callable_descriptor_mutation.py");
+    cl::test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(PythonSourceFiles, DescriptorCallableCompositionSurvivesReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/descriptor_callable_composition.py");
+    cl::test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(PythonSourceFiles, MembershipIteratorFallbackSurvivesReclamation)
+{
+    std::wstring source = read_source_file(
+        "tests/python/membership_iterator_binding_fallback.py");
+    cl::test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(PythonSourceFiles, GenericContainsHooksSurviveReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/generic_contains_hooks.py");
+    cl::test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(PythonSourceFiles, GenericTruthinessHooksSurviveReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/generic_truthiness_hooks.py");
+    cl::test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, CsvSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_csv.py");
@@ -228,6 +278,16 @@ TEST(HeavyPythonSourceFiles, OperatorInplaceSurvivesEverySafepointReclamation)
 {
     std::wstring source =
         read_source_file("tests/python/test_operator_inplace.py");
+    cl::test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
+TEST(HeavyPythonSourceFiles, OperatorCallbacksSurviveEverySafepointReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/operator_descriptor_callbacks.py");
     cl::test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
     context.vm().request_safepoint();

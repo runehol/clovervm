@@ -146,6 +146,7 @@ namespace cl
         TValue<Function> call_keyword_add_function() const;
         TValue<Function> list_extend_function() const;
         TValue<Function> membership_iter_fallback_function() const;
+        TValue<Function> membership_acquired_iterator_function() const;
         TValue<Function> membership_sequence_fallback_function() const;
         TValue<ModuleObject> global_builtins_module() const
         {
@@ -530,6 +531,8 @@ namespace cl
         Owned<Optional<TValue<Function>>> call_keyword_add_function_;
         Owned<Optional<TValue<Function>>> list_extend_function_;
         Owned<Optional<TValue<Function>>> membership_iter_fallback_function_;
+        Owned<Optional<TValue<Function>>>
+            membership_acquired_iterator_function_;
         Owned<Optional<TValue<Function>>>
             membership_sequence_fallback_function_;
         ModuleObject *global_builtins_module_ = nullptr;

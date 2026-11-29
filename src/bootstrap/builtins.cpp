@@ -13,6 +13,7 @@
 #include "object_model/shape.h"
 #include "object_model/typed_value.h"
 #include "runtime/exception_propagation.h"
+#include "runtime/protocol_helper_functions.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include <algorithm>
@@ -117,20 +118,10 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
         AttributeReadDescriptor read = resolve_attr_value_read_descriptor(
             obj, TValue<String>::from_value_assumed(name));
-        if(read.is_found())
+        Value result = execute_attribute_read(*thread, obj, read);
+        if(!result.is_not_present())
         {
-            if(read.plan.needs_getter_for_value_read())
-            {
-                DescriptorGetCall call =
-                    CL_TRY(prepare_descriptor_get_call(obj, read));
-                return thread->call_clovervm_function(
-                    call.getter, call.descriptor, call.object, call.owner);
-            }
-            Value result = load_attr_from_plan(obj, read.plan);
-            if(!result.is_not_present())
-            {
-                return result;
-            }
+            return result;
         }
         return thread->set_pending_builtin_exception_string(
             L"AttributeError", L"object has no such attribute");

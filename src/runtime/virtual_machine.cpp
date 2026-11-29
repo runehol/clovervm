@@ -452,6 +452,8 @@ namespace cl
           test_equal_helper_function_(Optional<TValue<Function>>::none()),
           membership_iter_fallback_function_(
               Optional<TValue<Function>>::none()),
+          membership_acquired_iterator_function_(
+              Optional<TValue<Function>>::none()),
           membership_sequence_fallback_function_(
               Optional<TValue<Function>>::none()),
           native_library_handles_(std::make_unique<NativeLibraryHandleCache>())
@@ -480,6 +482,8 @@ namespace cl
                         helper = Optional<TValue<Function>>::none();
                     }
                     vm->membership_iter_fallback_function_ =
+                        Optional<TValue<Function>>::none();
+                    vm->membership_acquired_iterator_function_ =
                         Optional<TValue<Function>>::none();
                     vm->membership_sequence_fallback_function_ =
                         Optional<TValue<Function>>::none();
@@ -521,6 +525,8 @@ namespace cl
                 helper = Optional<TValue<Function>>::none();
             }
             membership_iter_fallback_function_ =
+                Optional<TValue<Function>>::none();
+            membership_acquired_iterator_function_ =
                 Optional<TValue<Function>>::none();
             membership_sequence_fallback_function_ =
                 Optional<TValue<Function>>::none();
@@ -604,6 +610,7 @@ namespace cl
         visitor(HeapReferenceSlot(&call_keyword_add_function_));
         visitor(HeapReferenceSlot(&list_extend_function_));
         visitor(HeapReferenceSlot(&membership_iter_fallback_function_));
+        visitor(HeapReferenceSlot(&membership_acquired_iterator_function_));
         visitor(HeapReferenceSlot(&membership_sequence_fallback_function_));
         visitor(HeapReferenceSlot(&global_builtins_module_));
         visitor(HeapReferenceSlot(&builtin_implementation_module_));
@@ -805,18 +812,19 @@ namespace cl
                         reflected_dunder,
                         OperatorStepApplicability::
                             IfArithmeticReflectedPriority,
-                        2),
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing, 2),
                     OperatorStep::call_binary(
-                        normal_dunder,
-                        OperatorStepApplicability::IfMethodFound),
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::raise_unsupported(),
                     OperatorStep::call_binary(
-                        normal_dunder,
-                        OperatorStepApplicability::IfMethodFound),
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::call_binary_reflected(
                         reflected_dunder,
                         OperatorStepApplicability::
-                            IfMethodFoundAndOperands01TypesDiffer),
+                            IfMethodFoundAndOperands01TypesDiffer,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::raise_unsupported(),
                 }};
 
@@ -836,18 +844,19 @@ namespace cl
                         reflected_dunder,
                         OperatorStepApplicability::
                             IfArithmeticReflectedPriority,
-                        2),
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing, 2),
                     OperatorStep::call_ternary(
-                        normal_dunder,
-                        OperatorStepApplicability::IfMethodFound),
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::raise_unsupported(),
                     OperatorStep::call_ternary(
-                        normal_dunder,
-                        OperatorStepApplicability::IfMethodFound),
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::call_ternary_reflected(
                         reflected_dunder,
                         OperatorStepApplicability::
-                            IfMethodFoundAndOperands01TypesDiffer),
+                            IfMethodFoundAndOperands01TypesDiffer,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
                     OperatorStep::raise_unsupported(),
                 }};
 
@@ -860,7 +869,8 @@ namespace cl
             OperatorDispatchTableId::Truthiness)];
         truth_steps[0] = OperatorStep::call_unary(
             get_or_create_interned_string_raw(L"__bool__"),
-            OperatorStepApplicability::IfMethodFound, 0, TruthResultKind::Bool);
+            OperatorStepApplicability::IfMethodFound, 0, TruthResultKind::Bool,
+            OperatorBindingErrorPolicy::AttributeErrorAsMissing);
         truth_steps[1] = OperatorStep::call_unary(
             get_or_create_interned_string_raw(L"__len__"),
             OperatorStepApplicability::IfMethodFound, 0,
@@ -914,7 +924,8 @@ namespace cl
                 auto &steps =
                     operator_dispatch_steps_[static_cast<size_t>(table_id)];
                 steps[0] = OperatorStep::call_binary(
-                    dunder, OperatorStepApplicability::IfMethodFound);
+                    dunder, OperatorStepApplicability::IfMethodFound,
+                    OperatorBindingErrorPolicy::AttributeErrorAsMissing);
                 steps[1] =
                     OperatorStep::call_iter_membership_fallback(dunder_iter);
                 steps[2] = OperatorStep::call_sequence_membership_fallback(
@@ -981,33 +992,35 @@ namespace cl
                                           dunder_contains, dunder_iter,
                                           dunder_getitem);
 
-        auto install_rich_compare_table = [this](
-                                              OperatorDispatchTableId table_id,
-                                              String *normal_dunder,
-                                              String *reflected_dunder,
-                                              OperatorStep fallback) {
-            auto &steps =
-                operator_dispatch_steps_[static_cast<size_t>(table_id)];
-            steps = {{
-                OperatorStep::call_binary_reflected(
-                    reflected_dunder,
-                    OperatorStepApplicability::
-                        IfRichComparisonReflectedPriority,
-                    2),
-                OperatorStep::call_binary(
-                    normal_dunder, OperatorStepApplicability::IfMethodFound),
-                fallback,
-                OperatorStep::call_binary(
-                    normal_dunder, OperatorStepApplicability::IfMethodFound),
-                OperatorStep::call_binary_reflected(
-                    reflected_dunder, OperatorStepApplicability::IfMethodFound),
-                fallback,
-            }};
+        auto install_rich_compare_table =
+            [this](OperatorDispatchTableId table_id, String *normal_dunder,
+                   String *reflected_dunder, OperatorStep fallback) {
+                auto &steps =
+                    operator_dispatch_steps_[static_cast<size_t>(table_id)];
+                steps = {{
+                    OperatorStep::call_binary_reflected(
+                        reflected_dunder,
+                        OperatorStepApplicability::
+                            IfRichComparisonReflectedPriority,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing, 2),
+                    OperatorStep::call_binary(
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
+                    fallback,
+                    OperatorStep::call_binary(
+                        normal_dunder, OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
+                    OperatorStep::call_binary_reflected(
+                        reflected_dunder,
+                        OperatorStepApplicability::IfMethodFound,
+                        OperatorBindingErrorPolicy::AttributeErrorAsMissing),
+                    fallback,
+                }};
 
-            operator_dispatch_tables_[static_cast<size_t>(table_id)] =
-                OperatorDispatchTable{steps.data(),
-                                      static_cast<uint8_t>(steps.size())};
-        };
+                operator_dispatch_tables_[static_cast<size_t>(table_id)] =
+                    OperatorDispatchTable{steps.data(),
+                                          static_cast<uint8_t>(steps.size())};
+            };
 
         install_rich_compare_table(OperatorDispatchTableId::CompareEq,
                                    dunder_eq, dunder_eq,
@@ -1669,6 +1682,7 @@ namespace cl
                                        L"object",
                                        L"isinstance",
                                        L"__clover_method_type__",
+                                       L"staticmethod",
                                        L"TypeError",
                                        L"ValueError",
                                        L"UnicodeEncodeError",
@@ -1799,6 +1813,7 @@ namespace cl
         install_tuple_python_methods(this, implementation_module);
         install_enumerate_python_methods(this, implementation_module);
         install_bound_method_class_methods(this, implementation_module);
+        install_static_method_python_methods(this, implementation_module);
         install_property_python_methods(this, implementation_module);
         install_zip_python_methods(this, implementation_module);
         install_slice_python_methods(this, implementation_module);
@@ -1818,6 +1833,20 @@ namespace cl
         membership_iter_fallback_function_ = Optional<TValue<Function>>::some(
             TValue<Function>::from_value_assumed(
                 membership_iter_fallback_value));
+
+        Value acquired_iterator_membership =
+            implementation_module->get_own_property(
+                get_or_create_interned_string_value(
+                    L"_clover_acquired_iterator_membership"));
+        if(!has_native_layout<Function>(acquired_iterator_membership))
+        {
+            fatal("trusted builtin_implementations.py did not define acquired "
+                  "iterator membership");
+        }
+        membership_acquired_iterator_function_ =
+            Optional<TValue<Function>>::some(
+                TValue<Function>::from_value_assumed(
+                    acquired_iterator_membership));
 
         TValue<String> membership_sequence_fallback_name =
             get_or_create_interned_string_value(
@@ -1936,6 +1965,13 @@ namespace cl
     {
         assert(membership_iter_fallback_function_.value().has_value());
         return membership_iter_fallback_function_.value().value();
+    }
+
+    TValue<Function>
+    VirtualMachine::membership_acquired_iterator_function() const
+    {
+        assert(membership_acquired_iterator_function_.value().has_value());
+        return membership_acquired_iterator_function_.value().value();
     }
 
     Expected<TValue<Dict>> VirtualMachine::os_error_errno_map()
