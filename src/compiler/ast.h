@@ -220,6 +220,7 @@ namespace cl
     enum class ExpressionPrecedence : uint32_t
     {
         Lowest,
+        Lambda,
         Conditional,
         Disjunction,
         Conjunction,
@@ -245,7 +246,11 @@ namespace cl
 
     constexpr ExpressionPrecedence precedence_for_kind(AstKind k)
     {
-        if(k.node_kind == AstNodeKind::EXPRESSION_IF)
+        if(k.node_kind == AstNodeKind::EXPRESSION_LAMBDA)
+        {
+            return ExpressionPrecedence::Lambda;
+        }
+        else if(k.node_kind == AstNodeKind::EXPRESSION_IF)
         {
             return ExpressionPrecedence::Conditional;
         }

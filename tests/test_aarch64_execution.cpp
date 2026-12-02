@@ -1550,6 +1550,27 @@ def augmented_immediate(a):
         }
     }
 
+    TEST(AArch64Execution, CallsPublishedLambdaWithDefaultsAndClosure)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def make(x):
+    return lambda y=1: x + y
+
+first = make(7)
+second = make(20)
+
+def run():
+    return first() + second(4)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_EQ(fixture.code_object(L"first"),
+                  fixture.code_object(L"second"));
+        ASSERT_TRUE(fixture.jit_compile(L"first"));
+        EXPECT_EQ(Value::from_smi(32), fixture.call(L"run"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
     TEST(AArch64Execution,
          FunctoolsReduceCallsPublishedCallbackAcrossSafepoints)
     {

@@ -1150,6 +1150,32 @@ TEST(Parser, conditional_expression_uses_ifexp_child_order)
                      av.constants[children[2]])));
 }
 
+TEST(Parser, lambda_signature_and_precedence)
+{
+    EXPECT_EQ("lambda: lambda: 1\n"
+              "(lambda x=1, /, y=2, *args, needed, z=3, **kw: "
+              "x if needed else y)()\n"
+              "f if flag else lambda *, value=1: value\n",
+              parse(L"lambda: lambda: 1\n"
+                    L"(lambda x=1, /, y=2, *args, needed, z=3, **kw,: "
+                    L"x if needed else y)()\n"
+                    L"f if flag else lambda *, value=1,: value\n"));
+
+    test::ParsedFile parsed(L"(  lambda argument: argument, 2)\n");
+    const AstVector &av = parsed.ast;
+    int32_t tuple = av.children[av.children[av.root_node][0]][0];
+    ASSERT_TRUE(av.kinds[tuple].node_kind == AstNodeKind::EXPRESSION_TUPLE);
+    ASSERT_EQ(2u, av.children[tuple].size());
+    int32_t lambda = av.children[tuple][0];
+    ASSERT_TRUE(av.kinds[lambda].node_kind == AstNodeKind::EXPRESSION_LAMBDA);
+    ASSERT_EQ(2u, av.children[lambda].size());
+    EXPECT_EQ(3u, av.source_offsets[lambda]);
+    EXPECT_TRUE(av.kinds[av.children[lambda][0]].node_kind ==
+                AstNodeKind::PARAMETER_SIGNATURE);
+    EXPECT_TRUE(av.kinds[av.children[lambda][1]].node_kind ==
+                AstNodeKind::EXPRESSION_VARIABLE_REFERENCE);
+}
+
 TEST(Parser, conditional_expression_rejects_incomplete_syntax)
 {
     for(const wchar_t *source: {L"a if b\n", L"a if else c\n", L"a if b else\n",

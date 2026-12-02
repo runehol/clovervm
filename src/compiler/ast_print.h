@@ -7,6 +7,7 @@
 #include "compiler/tokenizer.h"
 #include "object_model/typed_value.h"
 #include "runtime/fatal.h"
+#include <algorithm>
 #include <cassert>
 #include <fmt/format.h>
 #include <string>
@@ -134,6 +135,71 @@ template <> struct fmt::formatter<cl::AstVector>
     }
 
     template <typename Out>
+    void render_parameters(const cl::AstVector &av, Out &out,
+                           int32_t signature_idx, uint32_t indent) const
+    {
+        const cl::AstChildren &children = av.children[signature_idx];
+        bool needs_separator = false;
+        auto render_parameter_list = [&](int32_t sequence_idx) {
+            cl::AstChildren sequence_children = av.children[sequence_idx];
+            for(size_t i = 0; i < sequence_children.size(); ++i)
+            {
+                if(needs_separator)
+                {
+                    fmt::format_to(out, ", ");
+                }
+                render_node(av, out, sequence_children[i], indent,
+                            cl::ExpressionPrecedence::Lowest);
+                needs_separator = true;
+            }
+        };
+
+        render_parameter_list(children[0]);
+        if(!av.children[children[0]].empty())
+        {
+            if(needs_separator)
+            {
+                fmt::format_to(out, ", ");
+            }
+            fmt::format_to(out, "/");
+            needs_separator = true;
+        }
+        render_parameter_list(children[1]);
+        cl::AstChildren vararg_children = av.children[children[2]];
+        cl::AstChildren kwonly_children = av.children[children[3]];
+        if(!vararg_children.empty())
+        {
+            if(needs_separator)
+            {
+                fmt::format_to(out, ", ");
+            }
+            render_node(av, out, vararg_children[0], indent,
+                        cl::ExpressionPrecedence::Lowest);
+            needs_separator = true;
+        }
+        else if(!kwonly_children.empty())
+        {
+            if(needs_separator)
+            {
+                fmt::format_to(out, ", ");
+            }
+            fmt::format_to(out, "*");
+            needs_separator = true;
+        }
+        render_parameter_list(children[3]);
+        cl::AstChildren kwarg_children = av.children[children[4]];
+        if(!kwarg_children.empty())
+        {
+            if(needs_separator)
+            {
+                fmt::format_to(out, ", ");
+            }
+            render_node(av, out, kwarg_children[0], indent,
+                        cl::ExpressionPrecedence::Lowest);
+        }
+    }
+
+    template <typename Out>
     void render_node(const cl::AstVector &av, Out &out, int32_t node_idx,
                      uint32_t indent,
                      cl::ExpressionPrecedence outer_precedence) const
@@ -211,6 +277,20 @@ template <> struct fmt::formatter<cl::AstVector>
                 render_node(av, out, children[0], indent, self_precedence);
                 fmt::format_to(out, " {} ", kind.operator_kind);
                 render_node(av, out, children[1], indent, self_precedence);
+                break;
+            case cl::AstNodeKind::EXPRESSION_LAMBDA:
+                fmt::format_to(out, "lambda");
+                if(std::ranges::any_of(
+                       av.children[children[0]], [&](int32_t group_idx) {
+                           return !av.children[group_idx].empty();
+                       }))
+                {
+                    fmt::format_to(out, " ");
+                    render_parameters(av, out, children[0], indent);
+                }
+                fmt::format_to(out, ": ");
+                render_node(av, out, children[1], indent,
+                            cl::ExpressionPrecedence::Lowest);
                 break;
             case cl::AstNodeKind::EXPRESSION_IF:
                 render_node(av, out, children[1], indent, self_precedence);
@@ -377,70 +457,10 @@ template <> struct fmt::formatter<cl::AstVector>
                 break;
 
             case cl::AstNodeKind::PARAMETER_SIGNATURE:
-                {
-                    fmt::format_to(out, "(");
-                    bool needs_separator = false;
-                    auto render_parameter_list = [&](int32_t sequence_idx) {
-                        cl::AstChildren sequence_children =
-                            av.children[sequence_idx];
-                        for(size_t i = 0; i < sequence_children.size(); ++i)
-                        {
-                            if(needs_separator)
-                            {
-                                fmt::format_to(out, ", ");
-                            }
-                            render_node(av, out, sequence_children[i], indent,
-                                        cl::ExpressionPrecedence::Lowest);
-                            needs_separator = true;
-                        }
-                    };
-
-                    render_parameter_list(children[0]);
-                    if(!av.children[children[0]].empty())
-                    {
-                        if(needs_separator)
-                        {
-                            fmt::format_to(out, ", ");
-                        }
-                        fmt::format_to(out, "/");
-                        needs_separator = true;
-                    }
-                    render_parameter_list(children[1]);
-                    cl::AstChildren vararg_children = av.children[children[2]];
-                    cl::AstChildren kwonly_children = av.children[children[3]];
-                    if(!vararg_children.empty())
-                    {
-                        if(needs_separator)
-                        {
-                            fmt::format_to(out, ", ");
-                        }
-                        render_node(av, out, vararg_children[0], indent,
-                                    cl::ExpressionPrecedence::Lowest);
-                        needs_separator = true;
-                    }
-                    else if(!kwonly_children.empty())
-                    {
-                        if(needs_separator)
-                        {
-                            fmt::format_to(out, ", ");
-                        }
-                        fmt::format_to(out, "*");
-                        needs_separator = true;
-                    }
-                    render_parameter_list(children[3]);
-                    cl::AstChildren kwarg_children = av.children[children[4]];
-                    if(!kwarg_children.empty())
-                    {
-                        if(needs_separator)
-                        {
-                            fmt::format_to(out, ", ");
-                        }
-                        render_node(av, out, kwarg_children[0], indent,
-                                    cl::ExpressionPrecedence::Lowest);
-                    }
-                    fmt::format_to(out, ")");
-                    break;
-                }
+                fmt::format_to(out, "(");
+                render_parameters(av, out, node_idx, indent);
+                fmt::format_to(out, ")");
+                break;
 
             case cl::AstNodeKind::PARAMETER_SEQUENCE:
                 fmt::format_to(out, "(");

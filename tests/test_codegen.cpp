@@ -710,6 +710,53 @@ TEST(Codegen, function_varargs_parameter_layout)
     EXPECT_EQ(7, function_code->get_highest_occupied_frame_offset());
 }
 
+TEST(Codegen, lambda_has_source_offsets_and_returns_its_body)
+{
+    test::VmTestContext context;
+    std::wstring source = L"def outer(x):\n    return lambda y=2: x + y\n";
+    CodeObject *module = context.compile_file(source.c_str());
+    CodeObject *outer = module->constant_table[0].value().get_ptr<CodeObject>();
+    CodeObject *lambda = outer->constant_table[0].value().get_ptr<CodeObject>();
+    EXPECT_STREQ(L"<lambda>", string_as_wchar_t(lambda->name.value()));
+    EXPECT_EQ(1u, lambda->n_freevars);
+    uint32_t lambda_offset = uint32_t(source.find(L"lambda"));
+    uint32_t body_offset = uint32_t(source.find(L'+'));
+    EXPECT_EQ(Bytecode::Enter,
+              decode_instruction(*lambda, 0).semantic_opcode());
+    EXPECT_EQ(lambda_offset, lambda->source_offsets[0]);
+
+    bool saw_function_value = false;
+    for(uint32_t pc = 0; pc < outer->size();)
+    {
+        auto instruction = decode_instruction(*outer, pc);
+        if(instruction.semantic_opcode() ==
+           Bytecode::CreateFunctionWithDefaultsAndClosure)
+        {
+            saw_function_value = true;
+            EXPECT_EQ(lambda_offset, outer->source_offsets[pc]);
+            EXPECT_EQ(Bytecode::Return,
+                      decode_instruction(*outer, instruction.next_pc_offset())
+                          .semantic_opcode());
+        }
+        pc = instruction.next_pc_offset();
+    }
+    EXPECT_TRUE(saw_function_value);
+
+    bool saw_return = false;
+    for(uint32_t pc = 0; pc < lambda->size();)
+    {
+        auto instruction = decode_instruction(*lambda, pc);
+        if(instruction.semantic_opcode() == Bytecode::Return)
+        {
+            saw_return = true;
+            EXPECT_EQ(body_offset, lambda->source_offsets[pc]);
+            EXPECT_EQ(lambda->size(), instruction.next_pc_offset());
+        }
+        pc = instruction.next_pc_offset();
+    }
+    EXPECT_TRUE(saw_return);
+}
+
 TEST(Codegen, function_positional_only_parameter_layout)
 {
     test::VmTestContext test_context;

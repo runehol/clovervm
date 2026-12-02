@@ -943,11 +943,30 @@ TEST(Interpreter, function_rejects_debug_parameter)
     for(const wchar_t *source:
         {L"def f(__debug__, /): pass\n", L"def f(__debug__): pass\n",
          L"def f(*, __debug__=1): pass\n", L"def f(*__debug__): pass\n",
-         L"def f(**__debug__): pass\n"})
+         L"def f(**__debug__): pass\n",
+         L"def f(x: (lambda __debug__: 1)): pass\n"})
     {
         expect_python_error(source, L"SyntaxError",
                             L"cannot assign to __debug__");
     }
+}
+
+TEST(Interpreter, discarded_annotations_reject_duplicate_lambda_parameters)
+{
+    for(const wchar_t *source: {L"def f(x: (lambda a, a: a)): pass\n",
+                                L"def f() -> (lambda a, a: a): pass\n",
+                                L"value: (lambda a, a: a) = 1\n"})
+    {
+        expect_python_error(source, L"SyntaxError",
+                            L"duplicate argument 'a' in function definition");
+    }
+
+    test::FileRunner file_runner(
+        L"def f(x: (lambda a=missing: a)) -> (lambda a=missing: a):\n"
+        L"    return x\n"
+        L"result: (lambda a=missing: a) = f(42)\n"
+        L"result\n");
+    EXPECT_EQ(Value::from_smi(42), file_runner.return_value);
 }
 
 TEST(Interpreter, function_wrong_arity)
@@ -960,6 +979,116 @@ TEST(Interpreter, function_wrong_arity)
                         L"    return a\n"
                         L"f(1, 2)\n",
                         L"TypeError", L"wrong number of arguments");
+}
+
+TEST(Interpreter, lambda_uses_function_arguments_and_returns_the_expression)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def take(f):
+    return f(4)
+
+@lambda f: f
+def decorated():
+    return 7
+
+f = lambda x=1, /, y=2, *v, z=3, w, **kw: (x, y, v, z, w, kw)
+assert f(w=4) == (1, 2, (), 3, 4, {})
+assert f(9, 8, 7, w=6, extra=5) == (9, 8, (7,), 3, 6, {"extra": 5})
+assert (lambda x, /: x)(9) == 9
+assert (lambda *args: args)(1, 2) == (1, 2)
+assert (lambda **kw,: kw)(a=3) == {"a": 3}
+assert (lambda *, x=2,: x)() == 2
+assert (lambda x: x + 1 if x else 9)(0) == 9
+assert take(lambda x: x * 2) == 8
+assert (0 if False else lambda: 3)() == 3
+assert (lambda f=lambda x: x + 1: f(4))() == 5
+assert {"f": lambda: 4}["f"]() == 4
+assert [lambda: 5][0]() == 5
+assert decorated() == 7
+text = lambda: "value"
+assert text.__doc__ is None
+text() == "value"
+)"));
+}
+
+TEST(Interpreter, lambda_defaults_and_bodies_have_separate_scopes)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def outer(x):
+    read = lambda a=(y := x): (a, x)
+    def inc():
+        nonlocal x
+        x += 1
+    inc()
+    return read, lambda: y
+
+pair = outer(4)
+assert pair[0]() == (4, 5)
+assert pair[1]() == 4
+
+def forward(x):
+    return lambda y: lambda: lambda: (x, y)
+
+assert forward(8)(9)()() == (8, 9)
+
+def from_default(x):
+    return lambda g=lambda: x: g()
+
+assert from_default(5)() == 5
+
+x = 10
+shadow = lambda: ((x := 9), lambda: x)
+assert shadow()[1]() == 9
+assert x == 10
+
+class C:
+    x = 20
+    method = lambda self, d=x: (d, x)
+
+assert C().method() == (20, 10)
+
+def in_loop(run):
+    while run:
+        f = lambda saved=(assigned := 3): (saved, (x := 99))
+        assert f() == (3, 99)
+        break
+    return assigned, x
+
+in_loop(True) == (3, 10)
+)"));
+    expect_python_error(L"x = 7\n(lambda: (x, (x := 2)))()\n",
+                        L"UnboundLocalError",
+                        L"cannot access local variable 'x' where it is not "
+                        L"associated with a value");
+    expect_python_error(L"def outer():\n"
+                        L"    f = lambda a=x: a\n"
+                        L"    global x\n",
+                        L"SyntaxError",
+                        L"name is used prior to global declaration");
+}
+
+TEST(Interpreter, lambda_rejects_invalid_signatures_and_bodies)
+{
+    const wchar_t *sources[] = {
+        L"f = lambda *: 1\n",           L"f = lambda *,: 1\n",
+        L"f = lambda *, **kw: 1\n",     L"f = lambda a=1, /, b: a\n",
+        L"f = lambda **kw, again: 1\n", L"f = lambda x: int: x\n",
+        L"f = lambda x=y:=1: x\n",      L"f = lambda: x := 1\n",
+        L"f = lambda: return 1\n",      L"f = True or lambda: 1\n",
+        L"f = 0 if lambda: 1 else 2\n",
+    };
+    for(const wchar_t *source: sources)
+    {
+        SCOPED_TRACE(source);
+        test::VmTestContext context;
+        test::expect_compile_python_error(context, source, L"SyntaxError");
+    }
+    expect_python_error(L"f = lambda x, /, *, x: x\n", L"SyntaxError",
+                        L"duplicate argument 'x' in function definition");
+    expect_python_error(L"f = lambda __debug__: 1\n", L"SyntaxError",
+                        L"cannot assign to __debug__");
 }
 
 TEST(Interpreter, function_wrong_arity_unwinds_nested_frames)
