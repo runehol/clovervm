@@ -938,6 +938,18 @@ TEST(Interpreter, function_rejects_duplicate_parameters)
     EXPECT_EQ(Value::from_smi(2), file_runner.return_value);
 }
 
+TEST(Interpreter, function_rejects_debug_parameter)
+{
+    for(const wchar_t *source:
+        {L"def f(__debug__, /): pass\n", L"def f(__debug__): pass\n",
+         L"def f(*, __debug__=1): pass\n", L"def f(*__debug__): pass\n",
+         L"def f(**__debug__): pass\n"})
+    {
+        expect_python_error(source, L"SyntaxError",
+                            L"cannot assign to __debug__");
+    }
+}
+
 TEST(Interpreter, function_wrong_arity)
 {
     expect_python_error(L"def f(a):\n"

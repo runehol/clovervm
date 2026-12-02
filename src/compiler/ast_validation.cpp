@@ -25,6 +25,11 @@ namespace cl
                 {
                     auto name = string_view(TValue<String>::from_value_assumed(
                         av.constants[parameter_idx]));
+                    if(name == L"__debug__")
+                    {
+                        return Expected<void>::raise_exception(
+                            L"SyntaxError", L"cannot assign to __debug__");
+                    }
                     if(!parameter_names.insert(name).second)
                     {
                         std::wstring message = L"duplicate argument '";

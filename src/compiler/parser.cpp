@@ -2073,8 +2073,8 @@ namespace cl
         {
             CL_TRY(consume(Token::NAME));
             uint32_t name_source_pos = source_pos_for_previous_token();
-            std::wstring name = std::wstring(
-                string_for_name_token(*ast.compilation_unit, name_source_pos));
+            std::wstring_view name =
+                string_for_name_token(*ast.compilation_unit, name_source_pos);
             TValue<String> v = vm.get_or_create_interned_string_value(name);
             AstChildren parameter_children;
             if(match(Token::COLON))

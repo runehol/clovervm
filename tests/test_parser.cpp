@@ -197,7 +197,8 @@ TEST(Parser, nested_incomplete_interactive_suite_reports_next_indentation_level)
 
 TEST(Parser, compile_in_module_reports_compile_continuation_info)
 {
-    for(const wchar_t *source: {L"if True:\n", L"def f(a, a):\n"})
+    for(const wchar_t *source:
+        {L"if True:\n", L"def f(a, a):\n", L"def f(__debug__):\n"})
     {
         test::VmTestContext test_context;
         ThreadState::ActivationScope activation_scope(test_context.thread());
@@ -217,11 +218,14 @@ TEST(Parser, compile_in_module_reports_compile_continuation_info)
     }
 }
 
-TEST(Parser, duplicate_parameters_are_a_compilation_check)
+TEST(Parser, invalid_parameter_names_are_a_compilation_check)
 {
-    EXPECT_TRUE(
-        parse_ast_with_start_rule(L"def f(a, a): pass\n", StartRule::File)
-            .has_value());
+    for(const wchar_t *source:
+        {L"def f(a, a): pass\n", L"def f(__debug__): pass\n"})
+    {
+        EXPECT_TRUE(
+            parse_ast_with_start_rule(source, StartRule::File).has_value());
+    }
 }
 
 TEST(Parser, unterminated_single_string_is_not_incomplete_input)
