@@ -910,6 +910,65 @@ TEST(Interpreter, conditional_local_assignment_raises_on_missing_path)
                         L"associated with a value");
 }
 
+TEST(Interpreter, function_rejects_duplicate_parameters)
+{
+    struct Case
+    {
+        const wchar_t *source;
+        const wchar_t *name;
+    };
+    for(const auto &[source, name]:
+        {Case{L"def f(a, a): pass\n", L"a"},
+         Case{L"def f(a, /, *, a=1): pass\n", L"a"},
+         Case{L"def f(*args, **args): pass\n", L"args"},
+         Case{L"def outer():\n"
+              L"    if False:\n"
+              L"        def inner(x, /, x): pass\n",
+              L"x"}})
+    {
+        std::wstring message = L"duplicate argument '" + std::wstring(name) +
+                               L"' in function definition";
+        expect_python_error(source, L"SyntaxError", message.c_str());
+    }
+
+    test::FileRunner file_runner(L"def outer(x):\n"
+                                 L"    def inner(x): return x\n"
+                                 L"    return inner\n"
+                                 L"outer(1)(2)\n");
+    EXPECT_EQ(Value::from_smi(2), file_runner.return_value);
+}
+
+TEST(Interpreter, function_rejects_debug_parameter)
+{
+    for(const wchar_t *source:
+        {L"def f(__debug__, /): pass\n", L"def f(__debug__): pass\n",
+         L"def f(*, __debug__=1): pass\n", L"def f(*__debug__): pass\n",
+         L"def f(**__debug__): pass\n",
+         L"def f(x: (lambda __debug__: 1)): pass\n"})
+    {
+        expect_python_error(source, L"SyntaxError",
+                            L"cannot assign to __debug__");
+    }
+}
+
+TEST(Interpreter, discarded_annotations_reject_duplicate_lambda_parameters)
+{
+    for(const wchar_t *source: {L"def f(x: (lambda a, a: a)): pass\n",
+                                L"def f() -> (lambda a, a: a): pass\n",
+                                L"value: (lambda a, a: a) = 1\n"})
+    {
+        expect_python_error(source, L"SyntaxError",
+                            L"duplicate argument 'a' in function definition");
+    }
+
+    test::FileRunner file_runner(
+        L"def f(x: (lambda a=missing: a)) -> (lambda a=missing: a):\n"
+        L"    return x\n"
+        L"result: (lambda a=missing: a) = f(42)\n"
+        L"result\n");
+    EXPECT_EQ(Value::from_smi(42), file_runner.return_value);
+}
+
 TEST(Interpreter, function_wrong_arity)
 {
     expect_python_error(L"def f(a):\n"
@@ -920,6 +979,116 @@ TEST(Interpreter, function_wrong_arity)
                         L"    return a\n"
                         L"f(1, 2)\n",
                         L"TypeError", L"wrong number of arguments");
+}
+
+TEST(Interpreter, lambda_uses_function_arguments_and_returns_the_expression)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def take(f):
+    return f(4)
+
+@lambda f: f
+def decorated():
+    return 7
+
+f = lambda x=1, /, y=2, *v, z=3, w, **kw: (x, y, v, z, w, kw)
+assert f(w=4) == (1, 2, (), 3, 4, {})
+assert f(9, 8, 7, w=6, extra=5) == (9, 8, (7,), 3, 6, {"extra": 5})
+assert (lambda x, /: x)(9) == 9
+assert (lambda *args: args)(1, 2) == (1, 2)
+assert (lambda **kw,: kw)(a=3) == {"a": 3}
+assert (lambda *, x=2,: x)() == 2
+assert (lambda x: x + 1 if x else 9)(0) == 9
+assert take(lambda x: x * 2) == 8
+assert (0 if False else lambda: 3)() == 3
+assert (lambda f=lambda x: x + 1: f(4))() == 5
+assert {"f": lambda: 4}["f"]() == 4
+assert [lambda: 5][0]() == 5
+assert decorated() == 7
+text = lambda: "value"
+assert text.__doc__ is None
+text() == "value"
+)"));
+}
+
+TEST(Interpreter, lambda_defaults_and_bodies_have_separate_scopes)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def outer(x):
+    read = lambda a=(y := x): (a, x)
+    def inc():
+        nonlocal x
+        x += 1
+    inc()
+    return read, lambda: y
+
+pair = outer(4)
+assert pair[0]() == (4, 5)
+assert pair[1]() == 4
+
+def forward(x):
+    return lambda y: lambda: lambda: (x, y)
+
+assert forward(8)(9)()() == (8, 9)
+
+def from_default(x):
+    return lambda g=lambda: x: g()
+
+assert from_default(5)() == 5
+
+x = 10
+shadow = lambda: ((x := 9), lambda: x)
+assert shadow()[1]() == 9
+assert x == 10
+
+class C:
+    x = 20
+    method = lambda self, d=x: (d, x)
+
+assert C().method() == (20, 10)
+
+def in_loop(run):
+    while run:
+        f = lambda saved=(assigned := 3): (saved, (x := 99))
+        assert f() == (3, 99)
+        break
+    return assigned, x
+
+in_loop(True) == (3, 10)
+)"));
+    expect_python_error(L"x = 7\n(lambda: (x, (x := 2)))()\n",
+                        L"UnboundLocalError",
+                        L"cannot access local variable 'x' where it is not "
+                        L"associated with a value");
+    expect_python_error(L"def outer():\n"
+                        L"    f = lambda a=x: a\n"
+                        L"    global x\n",
+                        L"SyntaxError",
+                        L"name is used prior to global declaration");
+}
+
+TEST(Interpreter, lambda_rejects_invalid_signatures_and_bodies)
+{
+    const wchar_t *sources[] = {
+        L"f = lambda *: 1\n",           L"f = lambda *,: 1\n",
+        L"f = lambda *, **kw: 1\n",     L"f = lambda a=1, /, b: a\n",
+        L"f = lambda **kw, again: 1\n", L"f = lambda x: int: x\n",
+        L"f = lambda x=y:=1: x\n",      L"f = lambda: x := 1\n",
+        L"f = lambda: return 1\n",      L"f = True or lambda: 1\n",
+        L"f = 0 if lambda: 1 else 2\n",
+    };
+    for(const wchar_t *source: sources)
+    {
+        SCOPED_TRACE(source);
+        test::VmTestContext context;
+        test::expect_compile_python_error(context, source, L"SyntaxError");
+    }
+    expect_python_error(L"f = lambda x, /, *, x: x\n", L"SyntaxError",
+                        L"duplicate argument 'x' in function definition");
+    expect_python_error(L"f = lambda __debug__: 1\n", L"SyntaxError",
+                        L"cannot assign to __debug__");
 }
 
 TEST(Interpreter, function_wrong_arity_unwinds_nested_frames)
@@ -5982,6 +6151,57 @@ TEST(Interpreter, return_in_module_body_is_rejected)
 {
     expect_python_error(L"return\n", L"SyntaxError",
                         L"'return' outside function");
+}
+
+TEST(Interpreter, statement_validation_respects_body_and_loop_boundaries)
+{
+    struct Case
+    {
+        const wchar_t *source;
+        const wchar_t *message;
+    };
+    for(const auto &[source, message]:
+        {Case{L"if False:\n    return 1\n", L"'return' outside function"},
+         Case{L"def f():\n    class C:\n        return 1\n",
+              L"'return' outside function"},
+         Case{L"while False:\n    def f():\n        break\n",
+              L"'break' outside loop"},
+         Case{L"for i in range(0):\n    class C:\n        with None:\n"
+              L"            continue\n",
+              L"'continue' not properly in loop"},
+         Case{L"while False:\n    pass\nelse:\n    break\n",
+              L"'break' outside loop"},
+         Case{L"for i in range(0):\n    pass\nelse:\n    continue\n",
+              L"'continue' not properly in loop"},
+         Case{L"try:\n    pass\nexcept Exception:\n    break\n",
+              L"'break' outside loop"},
+         Case{L"def f():\n    if False:\n        from math import *\n",
+              L"import * only allowed at module level"}})
+    {
+        SCOPED_TRACE(source);
+        expect_python_error(source, L"SyntaxError", message);
+    }
+}
+
+TEST(Interpreter, inner_loop_else_can_break_outer_loop_through_finally)
+{
+    test::FileRunner file_runner(LR"(
+if False:
+    from math import *
+
+for outer in range(2):
+    for inner in range(0):
+        pass
+    else:
+        try:
+            break
+        finally:
+            cleaned_up = 1
+    assert False
+
+outer == 0 and cleaned_up == 1
+)");
+    EXPECT_EQ(Value::True(), file_runner.return_value);
 }
 
 TEST(Interpreter, global_statement_makes_function_delete_global)

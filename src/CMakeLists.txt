@@ -45,6 +45,8 @@ add_library(libclovervm_objects OBJECT
     object_model/attribute_descriptor.h
     compiler/ast.h
     compiler/ast_print.h
+    compiler/ast_validation.cpp
+    compiler/ast_validation.h
     object_model/builtin_class_registry.h
     bytecode/bytecode.h
     bytecode/bytecode_decoder.cpp

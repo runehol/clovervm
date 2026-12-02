@@ -256,11 +256,11 @@ namespace cl
     CodeObjectBuilder::CodeObjectBuilder(
         const CompilationUnit *compilation_unit,
         TValue<ModuleObject> defining_module, Scope *local_scope,
-        TValue<String> name)
+        TValue<String> name, uint32_t entry_source_offset)
         : code_obj(make_object_raw<CodeObject>(
               compilation_unit, defining_module, local_scope, name))
     {
-        emit_enter();
+        emit_enter(entry_source_offset);
     }
 
     CodeObjectBuilder::CodeObjectBuilder(
@@ -270,15 +270,15 @@ namespace cl
         : code_obj(vm->make_immortal_object_raw<CodeObject>(
               compilation_unit, defining_module, local_scope, name))
     {
-        emit_enter();
+        emit_enter(0);
     }
 
-    void CodeObjectBuilder::emit_enter()
+    void CodeObjectBuilder::emit_enter(uint32_t source_offset)
     {
         assert(code_obj->code.empty());
-        emplace_back(0, uint8_t(Bytecode::Enter));
-        emplace_back(0, 0);
-        emplace_back(0, 0);
+        emplace_back(source_offset, uint8_t(Bytecode::Enter));
+        emplace_back(source_offset, 0);
+        emplace_back(source_offset, 0);
     }
 
     uint32_t CodeObjectBuilder::first_temporary_reg() const

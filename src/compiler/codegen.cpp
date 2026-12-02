@@ -3,6 +3,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/ast.h"
+#include "compiler/ast_validation.h"
 #include "compiler/codegen_scope_analysis.h"
 #include "compiler/scope.h"
 #include "compiler/tokenizer.h"
@@ -216,8 +217,7 @@ namespace cl
         }
 
         Expected<CodeObject *> run_module();
-        Expected<CodeObject *> run_function_body(uint32_t source_offset,
-                                                 int32_t body_idx);
+        Expected<CodeObject *> run_function_body(int32_t function_idx);
         Expected<CodeObject *> run_class_body(uint32_t source_offset,
                                               int32_t body_idx);
 
@@ -779,6 +779,18 @@ namespace cl
             auto decorators = av.definition_decorators(node_idx);
             auto decorator_regs = CL_TRY(emit_decorator_values(decorators));
 
+            CL_TRY(emit_function_value(source_offset, *fun_obj, constant_idx,
+                                       child, param_children));
+            CL_TRY(emit_decorator_calls(decorators, decorator_regs));
+            return emit_variable_store(source_offset, node_idx);
+        }
+
+        Expected<void> emit_function_value(uint32_t source_offset,
+                                           CodeObject &function_code,
+                                           uint8_t constant_idx,
+                                           const ScopeAnalysis &child,
+                                           const AstChildren &param_children)
+        {
             size_t first_default_idx =
                 first_default_parameter_index(param_children);
             if(first_default_idx == param_children.size())
@@ -800,7 +812,7 @@ namespace cl
                 }
                 TemporaryReg default_values(*code_obj, default_span_size);
                 uint64_t default_presence_mask = 0;
-                fun_obj->function_signature.first_default_slot =
+                function_code.function_signature.first_default_slot =
                     uint32_t(first_default_idx);
                 for(size_t i = 0; i < default_span_size; ++i)
                 {
@@ -821,7 +833,7 @@ namespace cl
                     CL_TRY(
                         code_obj->emit_star(source_offset, default_values + i));
                 }
-                fun_obj->function_signature.default_presence_mask =
+                function_code.function_signature.default_presence_mask =
                     default_presence_mask;
                 CL_TRY(code_obj->emit_create_tuple(
                     source_offset, default_values, default_span_size));
@@ -833,8 +845,6 @@ namespace cl
                     RegisterIndex(default_tuple)));
             }
 
-            CL_TRY(emit_decorator_calls(decorators, decorator_regs));
-            CL_TRY(emit_variable_store(source_offset, node_idx));
             return Expected<void>::ok();
         }
 
@@ -3207,12 +3217,8 @@ namespace cl
                         bool is_star_import = children.size() == 2 &&
                                               av.kinds[children[1]].node_kind ==
                                                   AstNodeKind::IMPORT_STAR;
-                        if(is_star_import && mode() != CodegenMode::Module)
-                        {
-                            return Expected<void>::raise_exception(
-                                L"SyntaxError",
-                                L"import * only allowed at module level");
-                        }
+                        assert(!is_star_import ||
+                               mode() == CodegenMode::Module);
                         AstChildren aliases;
                         if(!is_star_import)
                         {
@@ -3545,6 +3551,22 @@ namespace cl
                         break;
                     }
 
+                case AstNodeKind::EXPRESSION_LAMBDA:
+                    {
+                        AstChildren parameters = CL_TRY(
+                            supported_runtime_parameter_order(av, children[0]));
+                        CodeObject *function_code = CL_TRY(codegen_function(
+                            av, scopes, code_obj->defining_module().extract(),
+                            code_obj, node_idx, language_mode));
+                        uint8_t constant_idx =
+                            CL_TRY(code_obj->allocate_constant(
+                                Value::from_oop(function_code)));
+                        CL_TRY(emit_function_value(
+                            source_offset, *function_code, constant_idx,
+                            scopes.scopes_by_body.at(children[1]), parameters));
+                        break;
+                    }
+
                 case AstNodeKind::EXPRESSION_SHORTCUTTING_BINARY:
                     {
                         JumpTarget skip_target(code_obj);
@@ -3725,50 +3747,32 @@ namespace cl
                     break;
 
                 case AstNodeKind::STATEMENT_BREAK:
-                    if(loop_targets.empty())
-                    {
-                        return Expected<void>::raise_exception(
-                            L"SyntaxError", L"'break' outside loop");
-                    }
-                    else
-                    {
-                        CL_TRY(emit_active_cleanups_until_and_then(
-                            loop_targets.back().cleanup_depth,
-                            [&]() -> Expected<void> {
-                                CL_TRY(code_obj->emit_jump(
-                                    source_offset,
-                                    *loop_targets.back().break_target));
-                                return Expected<void>::ok();
-                            }));
-                    }
+                    assert(!loop_targets.empty());
+                    CL_TRY(emit_active_cleanups_until_and_then(
+                        loop_targets.back().cleanup_depth,
+                        [&]() -> Expected<void> {
+                            CL_TRY(code_obj->emit_jump(
+                                source_offset,
+                                *loop_targets.back().break_target));
+                            return Expected<void>::ok();
+                        }));
                     break;
 
                 case AstNodeKind::STATEMENT_CONTINUE:
-                    if(loop_targets.empty())
-                    {
-                        return Expected<void>::raise_exception(
-                            L"SyntaxError", L"'continue' not properly in loop");
-                    }
-                    else
-                    {
-                        CL_TRY(emit_active_cleanups_until_and_then(
-                            loop_targets.back().cleanup_depth,
-                            [&]() -> Expected<void> {
-                                CL_TRY(code_obj->emit_jump(
-                                    source_offset,
-                                    *loop_targets.back().continue_target));
-                                return Expected<void>::ok();
-                            }));
-                    }
+                    assert(!loop_targets.empty());
+                    CL_TRY(emit_active_cleanups_until_and_then(
+                        loop_targets.back().cleanup_depth,
+                        [&]() -> Expected<void> {
+                            CL_TRY(code_obj->emit_jump(
+                                source_offset,
+                                *loop_targets.back().continue_target));
+                            return Expected<void>::ok();
+                        }));
                     break;
 
                 case AstNodeKind::STATEMENT_RETURN:
                     {
-                        if(mode() != CodegenMode::Function)
-                        {
-                            return Expected<void>::raise_exception(
-                                L"SyntaxError", L"'return' outside function");
-                        }
+                        assert(mode() == CodegenMode::Function);
                         if(!children.empty())
                         {
                             CL_TRY(codegen_node(children[0]));
@@ -3985,7 +3989,8 @@ namespace cl
                      int32_t node_idx, LanguageMode language_mode)
     {
         AstChildren children = av.children[node_idx];
-        uint32_t source_offset = av.source_offsets[node_idx];
+        bool is_lambda =
+            av.kinds[node_idx].node_kind == AstNodeKind::EXPRESSION_LAMBDA;
         AstChildren param_children =
             CL_TRY(supported_runtime_parameter_order(av, children[0]));
         Scope *local_scope =
@@ -3993,12 +3998,18 @@ namespace cl
         install_scope_layout(*local_scope,
                              scopes.scopes_by_body.at(children[1]));
         TValue<String> function_name =
-            TValue<String>::from_value_assumed(av.constants[node_idx]);
+            is_lambda
+                ? interned_string(L"<lambda>")
+                : TValue<String>::from_value_assumed(av.constants[node_idx]);
         CodeObjectBuilder fun_obj(av.compilation_unit,
                                   TValue<ModuleObject>::from_oop(module),
-                                  local_scope, function_name);
+                                  local_scope, function_name,
+                                  is_lambda ? av.source_offsets[node_idx] : 0);
 
-        fun_obj.set_docstring(docstring_for_body(av, children[1]));
+        if(!is_lambda)
+        {
+            fun_obj.set_docstring(docstring_for_body(av, children[1]));
+        }
         AstChildren posonly = parameter_signature_group(av, children[0], 0);
         AstChildren pos_or_kw = parameter_signature_group(av, children[0], 1);
         AstChildren kwonly = parameter_signature_group(av, children[0], 3);
@@ -4039,7 +4050,7 @@ namespace cl
         }
         AstCodegen fun_builder(av, &fun_obj, scopes, children[1],
                                language_mode);
-        return fun_builder.run_function_body(source_offset, children[1]);
+        return fun_builder.run_function_body(node_idx);
     }
 
     Expected<CodeObject *>
@@ -4063,9 +4074,10 @@ namespace cl
         return class_builder.run_class_body(source_offset, body_idx);
     }
 
-    Expected<CodeObject *> AstCodegen::run_function_body(uint32_t source_offset,
-                                                         int32_t body_idx)
+    Expected<CodeObject *> AstCodegen::run_function_body(int32_t function_idx)
     {
+        uint32_t source_offset = av.source_offsets[function_idx];
+        int32_t body_idx = av.children[function_idx][1];
         bool has_cells = !analysis.free_bindings.empty();
         if(has_cells)
         {
@@ -4082,10 +4094,16 @@ namespace cl
             }
         }
         CL_TRY(codegen_node(body_idx));
-        // finally, emit return None just in case. as a future optimisation, we
-        // could check that all return paths already have a return statement
-        CL_TRY(code_obj->emit_lda_none(source_offset));
-        CL_TRY(code_obj->emit_return(source_offset));
+        if(av.kinds[function_idx].node_kind == AstNodeKind::EXPRESSION_LAMBDA)
+        {
+            CL_TRY(code_obj->emit_return(av.source_offsets[body_idx]));
+        }
+        else
+        {
+            // A def can fall through without an explicit return.
+            CL_TRY(code_obj->emit_lda_none(source_offset));
+            CL_TRY(code_obj->emit_return(source_offset));
+        }
         CodeObject *code = CL_TRY(code_obj->finalize());
         if(has_cells && (code->get_highest_occupied_frame_offset() > INT8_MAX ||
                          code->get_padded_n_ordinary_below_frame_slots() >
@@ -4112,6 +4130,7 @@ namespace cl
                              LanguageMode language_mode,
                              ModuleResultMode result_mode)
     {
+        CL_TRY(validate_ast(av));
         CompilationScopeAnalysis scopes =
             CL_TRY(analyze_compilation_scopes(av));
         TValue<ModuleObject> defining_module =

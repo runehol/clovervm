@@ -197,20 +197,35 @@ TEST(Parser, nested_incomplete_interactive_suite_reports_next_indentation_level)
 
 TEST(Parser, compile_in_module_reports_compile_continuation_info)
 {
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-    TValue<String> module_name =
-        test_context.vm().get_or_create_interned_string_value(L"<test>");
-    ModuleObject *module = test_context.make_test_module_object(
-        module_name, test_context.vm().global_builtins_module().raw_value());
-    CompileContinuationInfo compile_continuation_info;
+    for(const wchar_t *source:
+        {L"if True:\n", L"def f(a, a):\n", L"def f(__debug__):\n"})
+    {
+        test::VmTestContext test_context;
+        ThreadState::ActivationScope activation_scope(test_context.thread());
+        TValue<String> module_name =
+            test_context.vm().get_or_create_interned_string_value(L"<test>");
+        ModuleObject *module = test_context.make_test_module_object(
+            module_name,
+            test_context.vm().global_builtins_module().raw_value());
+        CompileContinuationInfo compile_continuation_info;
 
-    Expected<CodeObject *> code = test_context.thread()->compile_in_module(
-        L"if True:\n", StartRule::Interactive, module,
-        LanguageMode::StandardsCompliant, &compile_continuation_info);
-    EXPECT_TRUE(code.has_exception());
-    EXPECT_TRUE(compile_continuation_info.incomplete_input);
-    EXPECT_EQ(1u, compile_continuation_info.next_indentation_level);
+        Expected<CodeObject *> code = test_context.thread()->compile_in_module(
+            source, StartRule::Interactive, module,
+            LanguageMode::StandardsCompliant, &compile_continuation_info);
+        EXPECT_TRUE(code.has_exception());
+        EXPECT_TRUE(compile_continuation_info.incomplete_input);
+        EXPECT_EQ(1u, compile_continuation_info.next_indentation_level);
+    }
+}
+
+TEST(Parser, invalid_parameter_names_are_a_compilation_check)
+{
+    for(const wchar_t *source:
+        {L"def f(a, a): pass\n", L"def f(__debug__): pass\n"})
+    {
+        EXPECT_TRUE(
+            parse_ast_with_start_rule(source, StartRule::File).has_value());
+    }
 }
 
 TEST(Parser, unterminated_single_string_is_not_incomplete_input)
@@ -1133,6 +1148,32 @@ TEST(Parser, conditional_expression_uses_ifexp_child_order)
     EXPECT_STREQ(L"alternative",
                  string_as_wchar_t(TValue<String>::from_value_assumed(
                      av.constants[children[2]])));
+}
+
+TEST(Parser, lambda_signature_and_precedence)
+{
+    EXPECT_EQ("lambda: lambda: 1\n"
+              "(lambda x=1, /, y=2, *args, needed, z=3, **kw: "
+              "x if needed else y)()\n"
+              "f if flag else lambda *, value=1: value\n",
+              parse(L"lambda: lambda: 1\n"
+                    L"(lambda x=1, /, y=2, *args, needed, z=3, **kw,: "
+                    L"x if needed else y)()\n"
+                    L"f if flag else lambda *, value=1,: value\n"));
+
+    test::ParsedFile parsed(L"(  lambda argument: argument, 2)\n");
+    const AstVector &av = parsed.ast;
+    int32_t tuple = av.children[av.children[av.root_node][0]][0];
+    ASSERT_TRUE(av.kinds[tuple].node_kind == AstNodeKind::EXPRESSION_TUPLE);
+    ASSERT_EQ(2u, av.children[tuple].size());
+    int32_t lambda = av.children[tuple][0];
+    ASSERT_TRUE(av.kinds[lambda].node_kind == AstNodeKind::EXPRESSION_LAMBDA);
+    ASSERT_EQ(2u, av.children[lambda].size());
+    EXPECT_EQ(3u, av.source_offsets[lambda]);
+    EXPECT_TRUE(av.kinds[av.children[lambda][0]].node_kind ==
+                AstNodeKind::PARAMETER_SIGNATURE);
+    EXPECT_TRUE(av.kinds[av.children[lambda][1]].node_kind ==
+                AstNodeKind::EXPRESSION_VARIABLE_REFERENCE);
 }
 
 TEST(Parser, conditional_expression_rejects_incomplete_syntax)

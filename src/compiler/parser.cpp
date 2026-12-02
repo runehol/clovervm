@@ -740,6 +740,10 @@ namespace cl
 
         Expected<int32_t> expression()
         {
+            if(peek() == Token::LAMBDA)
+            {
+                return lambda_expression();
+            }
             int32_t body = CL_TRY(disjunction());
             if(peek() != Token::IF)
             {
@@ -2040,7 +2044,7 @@ namespace cl
             TValue<String> name_str =
                 vm.get_or_create_interned_string_value(name);
             CL_TRY(consume(Token::LPAR));
-            int32_t param_seq = CL_TRY(params());
+            int32_t param_seq = CL_TRY(parameters(ParameterSyntax::Def));
             CL_TRY(consume(Token::RPAR));
             if(peek() == Token::RARROW)
             {
@@ -2060,7 +2064,21 @@ namespace cl
                                  source_pos, children, name_str));
         }
 
-        Expected<int32_t> params() { return parameters(); }
+        Expected<int32_t> lambda_expression()
+        {
+            uint32_t source_pos = source_pos_and_advance();
+            int32_t signature = CL_TRY(parameters(ParameterSyntax::Lambda));
+            CL_TRY(consume(Token::COLON));
+            int32_t body = CL_TRY(expression());
+            return Expected<int32_t>::ok(ast.emplace_back(
+                AstNodeKind::EXPRESSION_LAMBDA, source_pos, signature, body));
+        }
+
+        enum class ParameterSyntax
+        {
+            Def,
+            Lambda,
+        };
 
         int32_t parameter_sequence(uint32_t source_pos, AstChildren children)
         {
@@ -2069,21 +2087,21 @@ namespace cl
         }
 
         Expected<int32_t> parse_named_parameter(AstNodeKind kind,
-                                                bool allow_default)
+                                                ParameterSyntax syntax)
         {
             CL_TRY(consume(Token::NAME));
             uint32_t name_source_pos = source_pos_for_previous_token();
-            std::wstring name = std::wstring(
-                string_for_name_token(*ast.compilation_unit, name_source_pos));
+            std::wstring_view name =
+                string_for_name_token(*ast.compilation_unit, name_source_pos);
             TValue<String> v = vm.get_or_create_interned_string_value(name);
             AstChildren parameter_children;
-            if(match(Token::COLON))
+            if(syntax == ParameterSyntax::Def && match(Token::COLON))
             {
                 CL_TRY(expression());
             }
             if(match(Token::EQUAL))
             {
-                if(!allow_default)
+                if(kind != AstNodeKind::PARAMETER)
                 {
                     if(kind == AstNodeKind::PARAMETER_VARARGS)
                     {
@@ -2101,9 +2119,11 @@ namespace cl
                 ast.emplace_back(kind, name_source_pos, parameter_children, v));
         }
 
-        Expected<int32_t> parameters()
+        Expected<int32_t> parameters(ParameterSyntax syntax)
         {
             int32_t source_pos = source_pos_for_token();
+            Token terminator =
+                syntax == ParameterSyntax::Def ? Token::RPAR : Token::COLON;
             AstChildren posonly;
             AstChildren pos_or_kw;
             AstChildren vararg;
@@ -2114,7 +2134,7 @@ namespace cl
             bool parsing_kwonly = false;
             bool seen_star = false;
             bool bare_star_needs_kwonly = false;
-            while(peek() != Token::RPAR)
+            while(peek() != terminator)
             {
                 if(match(Token::SLASH))
                 {
@@ -2129,16 +2149,19 @@ namespace cl
                     pos_or_kw.clear();
                     if(!match(Token::COMMA))
                     {
-                        if(peek() != Token::RPAR)
+                        if(peek() != terminator)
                         {
                             return Expected<int32_t>::raise_exception(
                                 L"SyntaxError",
-                                L"positional-only separator must be followed "
-                                L"by ',' or ')'");
+                                syntax == ParameterSyntax::Def
+                                    ? L"positional-only separator must be "
+                                      L"followed by ',' or ')'"
+                                    : L"positional-only separator must be "
+                                      L"followed by ',' or ':'");
                         }
                         break;
                     }
-                    if(peek() == Token::RPAR)
+                    if(peek() == terminator)
                     {
                         break;
                     }
@@ -2156,9 +2179,9 @@ namespace cl
                     if(peek() == Token::NAME)
                     {
                         vararg.push_back(CL_TRY(parse_named_parameter(
-                            AstNodeKind::PARAMETER_VARARGS, false)));
+                            AstNodeKind::PARAMETER_VARARGS, syntax)));
                     }
-                    else if(peek() == Token::RPAR)
+                    else if(peek() == terminator)
                     {
                         return Expected<int32_t>::raise_exception(
                             L"SyntaxError",
@@ -2172,7 +2195,7 @@ namespace cl
                     {
                         break;
                     }
-                    if(peek() == Token::RPAR)
+                    if(peek() == terminator)
                     {
                         if(vararg.empty())
                         {
@@ -2194,8 +2217,8 @@ namespace cl
                             L"named arguments must follow bare *");
                     }
                     kwarg.push_back(CL_TRY(parse_named_parameter(
-                        AstNodeKind::PARAMETER_KWARGS, false)));
-                    if(match(Token::COMMA) && peek() != Token::RPAR)
+                        AstNodeKind::PARAMETER_KWARGS, syntax)));
+                    if(match(Token::COMMA) && peek() != terminator)
                     {
                         return Expected<int32_t>::raise_exception(
                             L"SyntaxError",
@@ -2204,8 +2227,8 @@ namespace cl
                     break;
                 }
 
-                int32_t parameter =
-                    CL_TRY(parse_named_parameter(AstNodeKind::PARAMETER, true));
+                int32_t parameter = CL_TRY(
+                    parse_named_parameter(AstNodeKind::PARAMETER, syntax));
                 if(parsing_kwonly)
                 {
                     bare_star_needs_kwonly = false;
@@ -2230,7 +2253,7 @@ namespace cl
                 {
                     break;
                 }
-                if(peek() == Token::RPAR)
+                if(peek() == terminator)
                 {
                     break;
                 }
