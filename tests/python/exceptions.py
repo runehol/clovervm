@@ -474,6 +474,106 @@ except ValueError:
 assert return_cleanup_raised
 assert result == 1
 
+
+# A transfer out of an except body restores the context enclosing the finally.
+def replay_after_handler(take_return, inner):
+    try:
+        try:
+            raise inner
+        except ValueError:
+            if take_return:
+                return 1
+            raise
+    finally:
+        raise
+
+
+inner = ValueError("inner")
+try:
+    replay_after_handler(True, inner)
+except RuntimeError as exc:
+    assert str(exc) == "No active exception to reraise"
+else:
+    assert False
+
+# The branch without the return still reraises from the handler.
+try:
+    replay_after_handler(False, inner)
+except ValueError as exc:
+    assert exc is inner
+else:
+    assert False
+
+
+def replay_with_enclosing_handler(outer, inner, replace):
+    try:
+        raise outer
+    except LookupError:
+        try:
+            try:
+                raise inner
+            except ValueError as caught:
+                if False:
+                    raise  # Force a saved exception register in the inner handler.
+                return 1
+        finally:
+            if replace:
+                raise TypeError
+            raise
+
+
+outer = LookupError("outer")
+try:
+    replay_with_enclosing_handler(outer, inner, False)
+except LookupError as exc:
+    assert exc is outer
+else:
+    assert False
+
+try:
+    replay_with_enclosing_handler(outer, inner, True)
+except TypeError as exc:
+    assert exc.__context__ is outer
+else:
+    assert False
+
+
+# A nested cleanup can see the incoming exception of an enclosing finally,
+# while a cleanup reached by leaving that exceptional finally cannot.
+def replay_inside_exceptional_finally(inner):
+    try:
+        raise inner
+    finally:
+        try:
+            return 1
+        finally:
+            raise
+
+
+def replay_outside_exceptional_finally(inner):
+    try:
+        try:
+            raise inner
+        finally:
+            return 1
+    finally:
+        raise
+
+
+try:
+    replay_inside_exceptional_finally(inner)
+except ValueError as exc:
+    assert exc is inner
+else:
+    assert False
+
+try:
+    replay_outside_exceptional_finally(inner)
+except RuntimeError as exc:
+    assert str(exc) == "No active exception to reraise"
+else:
+    assert False
+
 result = 0
 try:
     try:
