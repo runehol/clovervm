@@ -1069,6 +1069,54 @@ in_loop(True) == (3, 10)
                         L"name is used prior to global declaration");
 }
 
+TEST(Interpreter, lambda_observes_nonlocal_writes_after_factory_returns)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def make(value):
+    def write(replacement):
+        nonlocal value
+        value = replacement
+    return lambda: value, write
+
+original = []
+other = []
+replacement = []
+first = make(original)
+second = make(other)
+first_read = first[0]
+second_read = second[0]
+assert first_read.__code__ is second_read.__code__
+assert first_read() is original
+assert second_read() is other
+
+first[1](replacement)
+assert first_read() is replacement
+second_read() is other
+)"));
+}
+
+TEST(Interpreter, lambdas_in_a_loop_capture_cells_and_evaluate_defaults)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def make(values):
+    readers = []
+    for value in values:
+        readers.append((lambda: value, lambda saved=value: saved))
+    return readers
+
+first = []
+last = []
+values = [first, last]
+readers = make(values)
+for index in range(len(values)):
+    assert readers[index][0]() is last
+    assert readers[index][1]() is values[index]
+True
+)"));
+}
+
 TEST(Interpreter, lambda_rejects_invalid_signatures_and_bodies)
 {
     const wchar_t *sources[] = {

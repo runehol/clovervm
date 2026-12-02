@@ -1571,6 +1571,86 @@ def run():
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    TEST(AArch64Execution, PublishedLambdaObservesNonlocalWriteAfterSideExit)
+    {
+        struct Observation
+        {
+            CodeObject *code = nullptr;
+            Bytecode expected_opcode = Bytecode::Enter;
+            Value reader = Value::not_present();
+            bool observed = false;
+        } observation;
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def make(value):
+    def write(replacement):
+        nonlocal value
+        value = replacement
+    return lambda: value, write
+
+original = []
+other = []
+replacement = []
+first = make(original)
+second = make(other)
+first_read = first[0]
+first_write = first[1]
+second_read = second[0]
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        CodeObject *code = fixture.code_object(L"first_read");
+        ASSERT_EQ(code, fixture.code_object(L"second_read"));
+        ASSERT_FALSE(fixture.is_jit_compiled(L"first_read"));
+        ModuleObject *module = code->get_defining_module().extract();
+        Value original = module->get_own_property(interned_string(L"original"));
+        Value other = module->get_own_property(interned_string(L"other"));
+        Value replacement =
+            module->get_own_property(interned_string(L"replacement"));
+        observation.code = code;
+        VirtualMachine *machine = fixture.thread()->get_machine();
+        machine->set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *, Value accumulator, Value *,
+               CodeObject *current, uint32_t pc_offset,
+               const SafepointScanRecord &record) {
+                auto &state = *static_cast<Observation *>(opaque);
+                if(current == state.code && !state.observed)
+                {
+                    state.observed = true;
+                    EXPECT_EQ(static_cast<uint8_t>(state.expected_opcode),
+                              current->code[pc_offset]);
+                    EXPECT_EQ(state.reader, accumulator);
+                    EXPECT_EQ(state.reader, record.accumulator_or_not_present);
+                }
+            },
+            &observation);
+
+        auto check_read = [&](const wchar_t *name, Value expected) {
+            SCOPED_TRACE(name);
+            observation.reader =
+                module->get_own_property(interned_string(name));
+            observation.observed = false;
+            fixture.request_safepoint();
+            EXPECT_EQ(expected, fixture.call(name));
+            EXPECT_TRUE(observation.observed);
+            EXPECT_FALSE(fixture.thread()->has_pending_exception());
+        };
+        check_read(L"first_read", original);
+
+        ASSERT_TRUE(fixture.jit_compile(L"first_read"));
+        ASSERT_TRUE(fixture.is_jit_compiled(L"second_read"));
+        // An interpreted call polls at Enter. The compiled entry side exits
+        // at CopyFreeVars and polls on interpreter re-entry.
+        observation.expected_opcode = Bytecode::CopyFreeVars;
+        check_read(L"first_read", original);
+        check_read(L"second_read", other);
+
+        ASSERT_EQ(Value::None(), fixture.call(L"first_write", replacement));
+        EXPECT_FALSE(fixture.is_jit_compiled(L"first_write"));
+        check_read(L"first_read", replacement);
+        check_read(L"second_read", other);
+        machine->set_safepoint_callback_for_testing(nullptr, nullptr);
+    }
+
     TEST(AArch64Execution,
          FunctoolsReduceCallsPublishedCallbackAcrossSafepoints)
     {
