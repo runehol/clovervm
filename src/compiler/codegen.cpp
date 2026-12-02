@@ -3,6 +3,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/ast.h"
+#include "compiler/ast_validation.h"
 #include "compiler/codegen_scope_analysis.h"
 #include "compiler/scope.h"
 #include "compiler/tokenizer.h"
@@ -4112,6 +4113,7 @@ namespace cl
                              LanguageMode language_mode,
                              ModuleResultMode result_mode)
     {
+        CL_TRY(validate_ast(av));
         CompilationScopeAnalysis scopes =
             CL_TRY(analyze_compilation_scopes(av));
         TValue<ModuleObject> defining_module =

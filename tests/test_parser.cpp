@@ -197,20 +197,31 @@ TEST(Parser, nested_incomplete_interactive_suite_reports_next_indentation_level)
 
 TEST(Parser, compile_in_module_reports_compile_continuation_info)
 {
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-    TValue<String> module_name =
-        test_context.vm().get_or_create_interned_string_value(L"<test>");
-    ModuleObject *module = test_context.make_test_module_object(
-        module_name, test_context.vm().global_builtins_module().raw_value());
-    CompileContinuationInfo compile_continuation_info;
+    for(const wchar_t *source: {L"if True:\n", L"def f(a, a):\n"})
+    {
+        test::VmTestContext test_context;
+        ThreadState::ActivationScope activation_scope(test_context.thread());
+        TValue<String> module_name =
+            test_context.vm().get_or_create_interned_string_value(L"<test>");
+        ModuleObject *module = test_context.make_test_module_object(
+            module_name,
+            test_context.vm().global_builtins_module().raw_value());
+        CompileContinuationInfo compile_continuation_info;
 
-    Expected<CodeObject *> code = test_context.thread()->compile_in_module(
-        L"if True:\n", StartRule::Interactive, module,
-        LanguageMode::StandardsCompliant, &compile_continuation_info);
-    EXPECT_TRUE(code.has_exception());
-    EXPECT_TRUE(compile_continuation_info.incomplete_input);
-    EXPECT_EQ(1u, compile_continuation_info.next_indentation_level);
+        Expected<CodeObject *> code = test_context.thread()->compile_in_module(
+            source, StartRule::Interactive, module,
+            LanguageMode::StandardsCompliant, &compile_continuation_info);
+        EXPECT_TRUE(code.has_exception());
+        EXPECT_TRUE(compile_continuation_info.incomplete_input);
+        EXPECT_EQ(1u, compile_continuation_info.next_indentation_level);
+    }
+}
+
+TEST(Parser, duplicate_parameters_are_a_compilation_check)
+{
+    EXPECT_TRUE(
+        parse_ast_with_start_rule(L"def f(a, a): pass\n", StartRule::File)
+            .has_value());
 }
 
 TEST(Parser, unterminated_single_string_is_not_incomplete_input)

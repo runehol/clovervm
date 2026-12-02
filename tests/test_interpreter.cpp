@@ -910,6 +910,34 @@ TEST(Interpreter, conditional_local_assignment_raises_on_missing_path)
                         L"associated with a value");
 }
 
+TEST(Interpreter, function_rejects_duplicate_parameters)
+{
+    struct Case
+    {
+        const wchar_t *source;
+        const wchar_t *name;
+    };
+    for(const auto &[source, name]:
+        {Case{L"def f(a, a): pass\n", L"a"},
+         Case{L"def f(a, /, *, a=1): pass\n", L"a"},
+         Case{L"def f(*args, **args): pass\n", L"args"},
+         Case{L"def outer():\n"
+              L"    if False:\n"
+              L"        def inner(x, /, x): pass\n",
+              L"x"}})
+    {
+        std::wstring message = L"duplicate argument '" + std::wstring(name) +
+                               L"' in function definition";
+        expect_python_error(source, L"SyntaxError", message.c_str());
+    }
+
+    test::FileRunner file_runner(L"def outer(x):\n"
+                                 L"    def inner(x): return x\n"
+                                 L"    return inner\n"
+                                 L"outer(1)(2)\n");
+    EXPECT_EQ(Value::from_smi(2), file_runner.return_value);
+}
+
 TEST(Interpreter, function_wrong_arity)
 {
     expect_python_error(L"def f(a):\n"
