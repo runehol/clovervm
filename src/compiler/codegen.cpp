@@ -10,6 +10,7 @@
 #include "object_model/attr.h"
 #include "object_model/typed_value.h"
 #include "runtime/runtime_helpers.h"
+#include <algorithm>
 #include <fmt/core.h>
 #include <optional>
 #include <utility>
@@ -243,7 +244,8 @@ namespace cl
             {
                 FinallyBody,
                 WithExit,
-                ExceptionHandlerBindingCleanup
+                ExceptionHandlerBindingCleanup,
+                ExceptRange
             };
 
             static CleanupContext
@@ -275,6 +277,13 @@ namespace cl
                                       0,
                                       exception_range,
                                       0};
+            }
+
+            static CleanupContext
+            except_range(ExceptionTableRangeBuilder *exception_range)
+            {
+                return CleanupContext{Kind::ExceptRange, -1, -1, 0, 0,
+                                      exception_range,   0};
             }
 
             Kind kind;
@@ -2442,6 +2451,8 @@ namespace cl
                     CL_TRY(emit_exception_handler_binding_cleanup(
                         ctx.source_offset, ctx.name_idx));
                     return Expected<void>::ok();
+                case CleanupContext::Kind::ExceptRange:
+                    return Expected<void>::ok();
             }
             __builtin_unreachable();
         }
@@ -2458,6 +2469,8 @@ namespace cl
                 CleanupContext ctx = active_cleanups.back();
                 active_cleanups.pop_back();
                 popped.push_back(ctx);
+                // Close exited ranges in lexical order before emitting cleanup
+                // under the remaining enclosing handlers.
                 if(ctx.exception_range != nullptr)
                 {
                     suspensions.push_back(ctx.exception_range->suspend());
@@ -2799,7 +2812,9 @@ namespace cl
             JumpTarget done_target(code_obj);
             {
                 ExceptionTableRangeBuilder range(code_obj, handler_target);
+                active_cleanups.push_back(CleanupContext::except_range(&range));
                 CL_TRY(codegen_node(body_idx));
+                active_cleanups.pop_back();
                 range.close();
             }
             if(else_body_idx >= 0)
@@ -3798,7 +3813,11 @@ namespace cl
                         {
                             CL_TRY(code_obj->emit_lda_none(source_offset));
                         }
-                        if(!active_cleanups.empty())
+                        if(std::ranges::any_of(
+                               active_cleanups, [](const CleanupContext &ctx) {
+                                   return ctx.kind !=
+                                          CleanupContext::Kind::ExceptRange;
+                               }))
                         {
                             TemporaryReg return_value(*code_obj);
                             CL_TRY(code_obj->emit_star(source_offset,
