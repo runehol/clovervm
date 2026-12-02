@@ -236,6 +236,120 @@ except ValueError:
 assert events == ["inner cleanup", "outer cleanup", "reraised"]
 
 
+def return_exits_except_before_finally(events):
+    try:
+        try:
+            return 1
+        except ValueError:
+            events.append("exited handler")
+    finally:
+        events.append("cleanup")
+        raise ValueError
+
+
+events = []
+try:
+    return_exits_except_before_finally(events)
+except ValueError:
+    events.append("propagated")
+assert events == ["cleanup", "propagated"]
+
+
+def enclosing_except_stays_active(events):
+    try:
+        try:
+            try:
+                return 1
+            finally:
+                events.append("inner cleanup")
+                raise ValueError
+        except ValueError:
+            events.append("handler")
+            return 2
+    finally:
+        events.append("outer cleanup")
+
+
+events = []
+assert enclosing_except_stays_active(events) == 2
+assert events == ["inner cleanup", "handler", "outer cleanup"]
+
+
+def raise_while_evaluating_return(events):
+    events.append("return expression")
+    raise ValueError
+
+
+def except_range_reopens_after_return(events, take_return):
+    try:
+        try:
+            if take_return:
+                return raise_while_evaluating_return(events)
+            raise ValueError
+        except ValueError:
+            events.append("handler")
+            return 2
+    finally:
+        events.append("cleanup")
+
+
+events = []
+assert except_range_reopens_after_return(events, True) == 2
+assert events == ["return expression", "handler", "cleanup"]
+events = []
+assert except_range_reopens_after_return(events, False) == 2
+assert events == ["handler", "cleanup"]
+
+
+def loop_exit_crosses_inner_except(events, take_break):
+    try:
+        for item in (0,):
+            try:
+                try:
+                    if take_break:
+                        break
+                    continue
+                except ValueError:
+                    events.append("exited handler")
+            finally:
+                events.append("cleanup")
+                raise ValueError
+    except ValueError:
+        events.append("enclosing handler")
+
+
+for take_break in (False, True):
+    events = []
+    loop_exit_crosses_inner_except(events, take_break)
+    assert events == ["cleanup", "enclosing handler"]
+
+
+def recursive_replay_leaves_except_exited(events):
+    try:
+        try:
+            try:
+                return 1
+            except ValueError:
+                events.append("exited handler")
+        finally:
+            events.append("inner cleanup")
+            try:
+                return 2
+            finally:
+                events.append("nested cleanup")
+    finally:
+        events.append("outer cleanup")
+        raise ValueError
+
+
+events = []
+try:
+    recursive_replay_leaves_except_exited(events)
+except ValueError:
+    events.append("propagated")
+assert events == ["inner cleanup", "nested cleanup", "outer cleanup", "propagated"]
+
+
 # else and except returns still run finally, including nested cleanup order.
 def return_from_else_runs_finally():
     global result
