@@ -250,20 +250,31 @@ namespace cl
 
             static CleanupContext
             finally_body(int32_t body_idx, size_t lexical_loop_depth,
+                         std::optional<RegisterIndex> caught_exception_reg,
                          ExceptionTableRangeBuilder *exception_range)
             {
-                return CleanupContext{
-                    Kind::FinallyBody, body_idx,          -1, 0, 0,
-                    exception_range,   lexical_loop_depth};
+                return CleanupContext{Kind::FinallyBody,
+                                      body_idx,
+                                      -1,
+                                      0,
+                                      0,
+                                      exception_range,
+                                      lexical_loop_depth,
+                                      caught_exception_reg};
             }
 
             static CleanupContext
             with_exit(uint32_t source_offset, RegisterIndex manager_reg,
                       ExceptionTableRangeBuilder *exception_range)
             {
-                return CleanupContext{
-                    Kind::WithExit,  -1, -1, source_offset, manager_reg,
-                    exception_range, 0};
+                return CleanupContext{Kind::WithExit,
+                                      -1,
+                                      -1,
+                                      source_offset,
+                                      manager_reg,
+                                      exception_range,
+                                      0,
+                                      std::nullopt};
             }
 
             static CleanupContext exception_handler_binding_cleanup(
@@ -276,14 +287,15 @@ namespace cl
                                       source_offset,
                                       0,
                                       exception_range,
-                                      0};
+                                      0,
+                                      std::nullopt};
             }
 
             static CleanupContext
             except_range(ExceptionTableRangeBuilder *exception_range)
             {
-                return CleanupContext{Kind::ExceptRange, -1, -1, 0, 0,
-                                      exception_range,   0};
+                return CleanupContext{Kind::ExceptRange, -1, -1,          0, 0,
+                                      exception_range,   0,  std::nullopt};
             }
 
             Kind kind;
@@ -293,6 +305,7 @@ namespace cl
             RegisterIndex manager_reg;
             ExceptionTableRangeBuilder *exception_range;
             size_t lexical_loop_depth;
+            std::optional<RegisterIndex> caught_exception_reg;
         };
 
         constexpr static OpTable operator_table = make_table();
@@ -356,7 +369,7 @@ namespace cl
         LanguageMode language_mode;
         ModuleResultMode result_mode;
         std::vector<LoopTargetSet> loop_targets;
-        std::vector<RegisterIndex> caught_exception_regs;
+        std::optional<RegisterIndex> caught_exception_reg;
         std::vector<CleanupContext> active_cleanups;
 
         static bool handler_has_type(const AstChildren &handler_children)
@@ -2422,6 +2435,16 @@ namespace cl
             return Expected<void>::ok();
         }
 
+        template <typename Emit>
+        Expected<void>
+        with_caught_exception_reg(std::optional<RegisterIndex> reg, Emit emit)
+        {
+            auto previous = std::exchange(caught_exception_reg, reg);
+            auto result = emit();
+            caught_exception_reg = previous;
+            return result;
+        }
+
         Expected<void> codegen_replayed_finally(CleanupContext ctx)
         {
             assert(ctx.lexical_loop_depth <= loop_targets.size());
@@ -2430,7 +2453,9 @@ namespace cl
             auto suffix = loop_targets.begin() + ctx.lexical_loop_depth;
             std::vector<LoopTargetSet> hidden(suffix, loop_targets.end());
             loop_targets.erase(suffix, loop_targets.end());
-            CL_TRY(codegen_node(ctx.body_idx));
+            CL_TRY(with_caught_exception_reg(ctx.caught_exception_reg, [&] {
+                return codegen_node(ctx.body_idx);
+            }));
             assert(loop_targets.size() == ctx.lexical_loop_depth);
             loop_targets.insert(loop_targets.end(), hidden.begin(),
                                 hidden.end());
@@ -2732,7 +2757,8 @@ namespace cl
             {
                 ExceptionTableRangeBuilder range(code_obj, exceptional_target);
                 active_cleanups.push_back(CleanupContext::finally_body(
-                    finally_body_idx, loop_targets.size(), &range));
+                    finally_body_idx, loop_targets.size(), caught_exception_reg,
+                    &range));
                 CL_TRY(codegen_protected_body());
                 active_cleanups.pop_back();
                 range.close();
@@ -2746,9 +2772,9 @@ namespace cl
                 TemporaryReg saved_exception(*code_obj);
                 CL_TRY(code_obj->emit_drain_active_exception_into(
                     source_offset, saved_exception));
-                caught_exception_regs.push_back(RegisterIndex(saved_exception));
-                CL_TRY(codegen_node(finally_body_idx));
-                caught_exception_regs.pop_back();
+                CL_TRY(with_caught_exception_reg(
+                    RegisterIndex(saved_exception),
+                    [&] { return codegen_node(finally_body_idx); }));
                 CL_TRY(code_obj->emit_ldar(source_offset, saved_exception));
                 CL_TRY(code_obj->emit_raise_unwind(source_offset));
             }
@@ -2840,6 +2866,15 @@ namespace cl
                 bool needs_original_exception =
                     handler_needs_caught_exception(handler_idx);
                 bool binds_exception_name = handler_has_name(handler_children);
+                auto codegen_handler_body = [&]() -> Expected<void> {
+                    if(binds_exception_name)
+                    {
+                        return codegen_bound_exception_handler_body(
+                            handler_source_offset,
+                            handler_name_idx(handler_children), body_idx);
+                    }
+                    return codegen_node(body_idx);
+                };
                 if(handler_has_type(handler_children))
                 {
                     JumpTarget no_match_target(code_obj);
@@ -2861,19 +2896,9 @@ namespace cl
                                 handler_source_offset,
                                 handler_name_idx(handler_children)));
                         }
-                        caught_exception_regs.push_back(
-                            RegisterIndex(saved_exception));
-                        if(binds_exception_name)
-                        {
-                            CL_TRY(codegen_bound_exception_handler_body(
-                                handler_source_offset,
-                                handler_name_idx(handler_children), body_idx));
-                        }
-                        else
-                        {
-                            CL_TRY(codegen_node(body_idx));
-                        }
-                        caught_exception_regs.pop_back();
+                        CL_TRY(with_caught_exception_reg(
+                            RegisterIndex(saved_exception),
+                            codegen_handler_body));
                         CL_TRY(code_obj->emit_jump(handler_source_offset,
                                                    done_target));
                     }
@@ -2882,9 +2907,7 @@ namespace cl
                         CL_TRY(emit_drain_active_exception_to_binding(
                             handler_source_offset,
                             handler_name_idx(handler_children)));
-                        CL_TRY(codegen_bound_exception_handler_body(
-                            handler_source_offset,
-                            handler_name_idx(handler_children), body_idx));
+                        CL_TRY(codegen_handler_body());
                         CL_TRY(code_obj->emit_jump(handler_source_offset,
                                                    done_target));
                     }
@@ -2892,7 +2915,7 @@ namespace cl
                     {
                         CL_TRY(code_obj->emit_clear_active_exception(
                             handler_source_offset));
-                        CL_TRY(codegen_node(body_idx));
+                        CL_TRY(codegen_handler_body());
                         CL_TRY(code_obj->emit_jump(handler_source_offset,
                                                    done_target));
                     }
@@ -2916,19 +2939,8 @@ namespace cl
                             handler_source_offset,
                             handler_name_idx(handler_children)));
                     }
-                    caught_exception_regs.push_back(
-                        RegisterIndex(saved_exception));
-                    if(binds_exception_name)
-                    {
-                        CL_TRY(codegen_bound_exception_handler_body(
-                            handler_source_offset,
-                            handler_name_idx(handler_children), body_idx));
-                    }
-                    else
-                    {
-                        CL_TRY(codegen_node(body_idx));
-                    }
-                    caught_exception_regs.pop_back();
+                    CL_TRY(with_caught_exception_reg(
+                        RegisterIndex(saved_exception), codegen_handler_body));
                     CL_TRY(code_obj->emit_jump(handler_source_offset,
                                                done_target));
                 }
@@ -2937,9 +2949,7 @@ namespace cl
                     CL_TRY(emit_drain_active_exception_to_binding(
                         handler_source_offset,
                         handler_name_idx(handler_children)));
-                    CL_TRY(codegen_bound_exception_handler_body(
-                        handler_source_offset,
-                        handler_name_idx(handler_children), body_idx));
+                    CL_TRY(codegen_handler_body());
                     CL_TRY(code_obj->emit_jump(handler_source_offset,
                                                done_target));
                 }
@@ -2947,7 +2957,7 @@ namespace cl
                 {
                     CL_TRY(code_obj->emit_clear_active_exception(
                         handler_source_offset));
-                    CL_TRY(codegen_node(body_idx));
+                    CL_TRY(codegen_handler_body());
                     CL_TRY(code_obj->emit_jump(handler_source_offset,
                                                done_target));
                 }
@@ -3421,26 +3431,26 @@ namespace cl
                 case AstNodeKind::STATEMENT_RAISE:
                     if(children.empty())
                     {
-                        if(caught_exception_regs.empty())
+                        if(!caught_exception_reg)
                         {
                             CL_TRY(code_obj->emit_raise_bare(source_offset));
                             break;
                         }
-                        CL_TRY(code_obj->emit_ldar(
-                            source_offset, caught_exception_regs.back()));
+                        CL_TRY(code_obj->emit_ldar(source_offset,
+                                                   *caught_exception_reg));
                         CL_TRY(code_obj->emit_raise_unwind(source_offset));
                     }
                     else
                     {
                         CL_TRY(codegen_node(children[0]));
-                        if(caught_exception_regs.empty())
+                        if(!caught_exception_reg)
                         {
                             CL_TRY(code_obj->emit_raise_unwind(source_offset));
                         }
                         else
                         {
                             CL_TRY(code_obj->emit_raise_unwind_with_context(
-                                source_offset, caught_exception_regs.back()));
+                                source_offset, *caught_exception_reg));
                         }
                     }
                     break;
