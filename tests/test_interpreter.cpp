@@ -6153,6 +6153,57 @@ TEST(Interpreter, return_in_module_body_is_rejected)
                         L"'return' outside function");
 }
 
+TEST(Interpreter, statement_validation_respects_body_and_loop_boundaries)
+{
+    struct Case
+    {
+        const wchar_t *source;
+        const wchar_t *message;
+    };
+    for(const auto &[source, message]:
+        {Case{L"if False:\n    return 1\n", L"'return' outside function"},
+         Case{L"def f():\n    class C:\n        return 1\n",
+              L"'return' outside function"},
+         Case{L"while False:\n    def f():\n        break\n",
+              L"'break' outside loop"},
+         Case{L"for i in range(0):\n    class C:\n        with None:\n"
+              L"            continue\n",
+              L"'continue' not properly in loop"},
+         Case{L"while False:\n    pass\nelse:\n    break\n",
+              L"'break' outside loop"},
+         Case{L"for i in range(0):\n    pass\nelse:\n    continue\n",
+              L"'continue' not properly in loop"},
+         Case{L"try:\n    pass\nexcept Exception:\n    break\n",
+              L"'break' outside loop"},
+         Case{L"def f():\n    if False:\n        from math import *\n",
+              L"import * only allowed at module level"}})
+    {
+        SCOPED_TRACE(source);
+        expect_python_error(source, L"SyntaxError", message);
+    }
+}
+
+TEST(Interpreter, inner_loop_else_can_break_outer_loop_through_finally)
+{
+    test::FileRunner file_runner(LR"(
+if False:
+    from math import *
+
+for outer in range(2):
+    for inner in range(0):
+        pass
+    else:
+        try:
+            break
+        finally:
+            cleaned_up = 1
+    assert False
+
+outer == 0 and cleaned_up == 1
+)");
+    EXPECT_EQ(Value::True(), file_runner.return_value);
+}
+
 TEST(Interpreter, global_statement_makes_function_delete_global)
 {
     expect_python_error(L"a = 10\n"

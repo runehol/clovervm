@@ -3217,12 +3217,8 @@ namespace cl
                         bool is_star_import = children.size() == 2 &&
                                               av.kinds[children[1]].node_kind ==
                                                   AstNodeKind::IMPORT_STAR;
-                        if(is_star_import && mode() != CodegenMode::Module)
-                        {
-                            return Expected<void>::raise_exception(
-                                L"SyntaxError",
-                                L"import * only allowed at module level");
-                        }
+                        assert(!is_star_import ||
+                               mode() == CodegenMode::Module);
                         AstChildren aliases;
                         if(!is_star_import)
                         {
@@ -3751,50 +3747,32 @@ namespace cl
                     break;
 
                 case AstNodeKind::STATEMENT_BREAK:
-                    if(loop_targets.empty())
-                    {
-                        return Expected<void>::raise_exception(
-                            L"SyntaxError", L"'break' outside loop");
-                    }
-                    else
-                    {
-                        CL_TRY(emit_active_cleanups_until_and_then(
-                            loop_targets.back().cleanup_depth,
-                            [&]() -> Expected<void> {
-                                CL_TRY(code_obj->emit_jump(
-                                    source_offset,
-                                    *loop_targets.back().break_target));
-                                return Expected<void>::ok();
-                            }));
-                    }
+                    assert(!loop_targets.empty());
+                    CL_TRY(emit_active_cleanups_until_and_then(
+                        loop_targets.back().cleanup_depth,
+                        [&]() -> Expected<void> {
+                            CL_TRY(code_obj->emit_jump(
+                                source_offset,
+                                *loop_targets.back().break_target));
+                            return Expected<void>::ok();
+                        }));
                     break;
 
                 case AstNodeKind::STATEMENT_CONTINUE:
-                    if(loop_targets.empty())
-                    {
-                        return Expected<void>::raise_exception(
-                            L"SyntaxError", L"'continue' not properly in loop");
-                    }
-                    else
-                    {
-                        CL_TRY(emit_active_cleanups_until_and_then(
-                            loop_targets.back().cleanup_depth,
-                            [&]() -> Expected<void> {
-                                CL_TRY(code_obj->emit_jump(
-                                    source_offset,
-                                    *loop_targets.back().continue_target));
-                                return Expected<void>::ok();
-                            }));
-                    }
+                    assert(!loop_targets.empty());
+                    CL_TRY(emit_active_cleanups_until_and_then(
+                        loop_targets.back().cleanup_depth,
+                        [&]() -> Expected<void> {
+                            CL_TRY(code_obj->emit_jump(
+                                source_offset,
+                                *loop_targets.back().continue_target));
+                            return Expected<void>::ok();
+                        }));
                     break;
 
                 case AstNodeKind::STATEMENT_RETURN:
                     {
-                        if(mode() != CodegenMode::Function)
-                        {
-                            return Expected<void>::raise_exception(
-                                L"SyntaxError", L"'return' outside function");
-                        }
+                        assert(mode() == CodegenMode::Function);
                         if(!children.empty())
                         {
                             CL_TRY(codegen_node(children[0]));
