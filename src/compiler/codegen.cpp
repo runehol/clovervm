@@ -247,11 +247,12 @@ namespace cl
             };
 
             static CleanupContext
-            finally_body(int32_t body_idx,
+            finally_body(int32_t body_idx, size_t lexical_loop_depth,
                          ExceptionTableRangeBuilder *exception_range)
             {
-                return CleanupContext{Kind::FinallyBody, body_idx, -1, 0, 0,
-                                      exception_range};
+                return CleanupContext{
+                    Kind::FinallyBody, body_idx,          -1, 0, 0,
+                    exception_range,   lexical_loop_depth};
             }
 
             static CleanupContext
@@ -259,8 +260,8 @@ namespace cl
                       ExceptionTableRangeBuilder *exception_range)
             {
                 return CleanupContext{
-                    Kind::WithExit, -1,          -1,
-                    source_offset,  manager_reg, exception_range};
+                    Kind::WithExit,  -1, -1, source_offset, manager_reg,
+                    exception_range, 0};
             }
 
             static CleanupContext exception_handler_binding_cleanup(
@@ -272,7 +273,8 @@ namespace cl
                                       name_idx,
                                       source_offset,
                                       0,
-                                      exception_range};
+                                      exception_range,
+                                      0};
             }
 
             Kind kind;
@@ -281,6 +283,7 @@ namespace cl
             uint32_t source_offset;
             RegisterIndex manager_reg;
             ExceptionTableRangeBuilder *exception_range;
+            size_t lexical_loop_depth;
         };
 
         constexpr static OpTable operator_table = make_table();
@@ -2410,13 +2413,27 @@ namespace cl
             return Expected<void>::ok();
         }
 
+        Expected<void> codegen_replayed_finally(CleanupContext ctx)
+        {
+            assert(ctx.lexical_loop_depth <= loop_targets.size());
+            // The protected suite may have entered loops that do not enclose
+            // the finally suite. Hide their targets while lowering the copy.
+            auto suffix = loop_targets.begin() + ctx.lexical_loop_depth;
+            std::vector<LoopTargetSet> hidden(suffix, loop_targets.end());
+            loop_targets.erase(suffix, loop_targets.end());
+            CL_TRY(codegen_node(ctx.body_idx));
+            assert(loop_targets.size() == ctx.lexical_loop_depth);
+            loop_targets.insert(loop_targets.end(), hidden.begin(),
+                                hidden.end());
+            return Expected<void>::ok();
+        }
+
         Expected<void> emit_cleanup_body(CleanupContext ctx)
         {
             switch(ctx.kind)
             {
                 case CleanupContext::Kind::FinallyBody:
-                    CL_TRY(codegen_node(ctx.body_idx));
-                    return Expected<void>::ok();
+                    return codegen_replayed_finally(ctx);
                 case CleanupContext::Kind::WithExit:
                     CL_TRY(emit_context_exit_none_call(ctx.source_offset,
                                                        ctx.manager_reg));
@@ -2701,8 +2718,8 @@ namespace cl
             JumpTarget done_target(code_obj);
             {
                 ExceptionTableRangeBuilder range(code_obj, exceptional_target);
-                active_cleanups.push_back(
-                    CleanupContext::finally_body(finally_body_idx, &range));
+                active_cleanups.push_back(CleanupContext::finally_body(
+                    finally_body_idx, loop_targets.size(), &range));
                 CL_TRY(codegen_protected_body());
                 active_cleanups.pop_back();
                 range.close();
@@ -3747,28 +3764,28 @@ namespace cl
                     break;
 
                 case AstNodeKind::STATEMENT_BREAK:
-                    assert(!loop_targets.empty());
-                    CL_TRY(emit_active_cleanups_until_and_then(
-                        loop_targets.back().cleanup_depth,
-                        [&]() -> Expected<void> {
-                            CL_TRY(code_obj->emit_jump(
-                                source_offset,
-                                *loop_targets.back().break_target));
-                            return Expected<void>::ok();
-                        }));
-                    break;
+                    {
+                        assert(!loop_targets.empty());
+                        const LoopTargetSet target = loop_targets.back();
+                        CL_TRY(emit_active_cleanups_until_and_then(
+                            target.cleanup_depth, [&]() {
+                                return code_obj->emit_jump(
+                                    source_offset, *target.break_target);
+                            }));
+                        break;
+                    }
 
                 case AstNodeKind::STATEMENT_CONTINUE:
-                    assert(!loop_targets.empty());
-                    CL_TRY(emit_active_cleanups_until_and_then(
-                        loop_targets.back().cleanup_depth,
-                        [&]() -> Expected<void> {
-                            CL_TRY(code_obj->emit_jump(
-                                source_offset,
-                                *loop_targets.back().continue_target));
-                            return Expected<void>::ok();
-                        }));
-                    break;
+                    {
+                        assert(!loop_targets.empty());
+                        const LoopTargetSet target = loop_targets.back();
+                        CL_TRY(emit_active_cleanups_until_and_then(
+                            target.cleanup_depth, [&]() {
+                                return code_obj->emit_jump(
+                                    source_offset, *target.continue_target);
+                            }));
+                        break;
+                    }
 
                 case AstNodeKind::STATEMENT_RETURN:
                     {

@@ -154,6 +154,88 @@ assert result == 3
 result = 0
 
 
+def finally_break_overrides_return(should_break):
+    for outer in (0,):
+        try:
+            for inner in (0,):
+                return 1
+        finally:
+            if should_break:
+                break
+    else:
+        return 0
+    return 2
+
+
+assert finally_break_overrides_return(True) == 2
+assert finally_break_overrides_return(False) == 1
+
+
+def nested_cleanup_runs_before_finally_break(events):
+    for outer in (0,):
+        try:
+            for inner in (0,):
+                return 1
+            events.append("after inner")
+        finally:
+            try:
+                break
+            finally:
+                events.append("cleanup")
+    return 2
+
+
+events = []
+assert nested_cleanup_runs_before_finally_break(events) == 2
+assert events == ["cleanup"]
+
+
+def finally_continue_from_loop_else(events):
+    for outer in range(2):
+        while False:
+            pass
+        else:
+            try:
+                while True:
+                    return -1
+            finally:
+                events.append(outer)
+                continue
+        return -2
+    else:
+        return outer
+
+
+events = []
+assert finally_continue_from_loop_else(events) == 1
+assert events == [0, 1]
+
+
+def recursive_replay_inside_exceptional_finally(events):
+    try:
+        raise ValueError
+    finally:
+        for local in (0,):
+            try:
+                for inner in (0,):
+                    try:
+                        return 1
+                    finally:
+                        events.append("inner cleanup")
+                        return 3
+            finally:
+                events.append("outer cleanup")
+                break
+
+
+events = []
+try:
+    recursive_replay_inside_exceptional_finally(events)
+except ValueError:
+    events.append("reraised")
+assert events == ["inner cleanup", "outer cleanup", "reraised"]
+
+
 # else and except returns still run finally, including nested cleanup order.
 def return_from_else_runs_finally():
     global result
