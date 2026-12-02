@@ -163,7 +163,8 @@ namespace cl
 
         CodeObjectBuilder(const CompilationUnit *compilation_unit,
                           TValue<ModuleObject> defining_module,
-                          Scope *local_scope, TValue<String> name);
+                          Scope *local_scope, TValue<String> name,
+                          uint32_t entry_source_offset = 0);
         CodeObjectBuilder(VirtualMachine *vm,
                           const CompilationUnit *compilation_unit,
                           TValue<ModuleObject> defining_module,
@@ -640,7 +641,7 @@ namespace cl
                                      JumpTarget &target);
         void set_int16(uint32_t pos, int16_t v);
         void set_uint16(uint32_t pos, uint16_t v);
-        void emit_enter();
+        void emit_enter(uint32_t source_offset);
         void set_exception_table_start_pc(uint32_t entry_idx, uint32_t pc);
         void set_exception_table_end_pc(uint32_t entry_idx, uint32_t pc);
         void set_exception_table_handler_pc(uint32_t entry_idx, uint32_t pc);

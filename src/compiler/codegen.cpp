@@ -217,8 +217,7 @@ namespace cl
         }
 
         Expected<CodeObject *> run_module();
-        Expected<CodeObject *> run_function_body(uint32_t source_offset,
-                                                 int32_t body_idx);
+        Expected<CodeObject *> run_function_body(int32_t function_idx);
         Expected<CodeObject *> run_class_body(uint32_t source_offset,
                                               int32_t body_idx);
 
@@ -3556,6 +3555,22 @@ namespace cl
                         break;
                     }
 
+                case AstNodeKind::EXPRESSION_LAMBDA:
+                    {
+                        AstChildren parameters = CL_TRY(
+                            supported_runtime_parameter_order(av, children[0]));
+                        CodeObject *function_code = CL_TRY(codegen_function(
+                            av, scopes, code_obj->defining_module().extract(),
+                            code_obj, node_idx, language_mode));
+                        uint8_t constant_idx =
+                            CL_TRY(code_obj->allocate_constant(
+                                Value::from_oop(function_code)));
+                        CL_TRY(emit_function_value(
+                            source_offset, *function_code, constant_idx,
+                            scopes.scopes_by_body.at(children[1]), parameters));
+                        break;
+                    }
+
                 case AstNodeKind::EXPRESSION_SHORTCUTTING_BINARY:
                     {
                         JumpTarget skip_target(code_obj);
@@ -3996,7 +4011,8 @@ namespace cl
                      int32_t node_idx, LanguageMode language_mode)
     {
         AstChildren children = av.children[node_idx];
-        uint32_t source_offset = av.source_offsets[node_idx];
+        bool is_lambda =
+            av.kinds[node_idx].node_kind == AstNodeKind::EXPRESSION_LAMBDA;
         AstChildren param_children =
             CL_TRY(supported_runtime_parameter_order(av, children[0]));
         Scope *local_scope =
@@ -4004,12 +4020,18 @@ namespace cl
         install_scope_layout(*local_scope,
                              scopes.scopes_by_body.at(children[1]));
         TValue<String> function_name =
-            TValue<String>::from_value_assumed(av.constants[node_idx]);
+            is_lambda
+                ? interned_string(L"<lambda>")
+                : TValue<String>::from_value_assumed(av.constants[node_idx]);
         CodeObjectBuilder fun_obj(av.compilation_unit,
                                   TValue<ModuleObject>::from_oop(module),
-                                  local_scope, function_name);
+                                  local_scope, function_name,
+                                  is_lambda ? av.source_offsets[node_idx] : 0);
 
-        fun_obj.set_docstring(docstring_for_body(av, children[1]));
+        if(!is_lambda)
+        {
+            fun_obj.set_docstring(docstring_for_body(av, children[1]));
+        }
         AstChildren posonly = parameter_signature_group(av, children[0], 0);
         AstChildren pos_or_kw = parameter_signature_group(av, children[0], 1);
         AstChildren kwonly = parameter_signature_group(av, children[0], 3);
@@ -4050,7 +4072,7 @@ namespace cl
         }
         AstCodegen fun_builder(av, &fun_obj, scopes, children[1],
                                language_mode);
-        return fun_builder.run_function_body(source_offset, children[1]);
+        return fun_builder.run_function_body(node_idx);
     }
 
     Expected<CodeObject *>
@@ -4074,9 +4096,10 @@ namespace cl
         return class_builder.run_class_body(source_offset, body_idx);
     }
 
-    Expected<CodeObject *> AstCodegen::run_function_body(uint32_t source_offset,
-                                                         int32_t body_idx)
+    Expected<CodeObject *> AstCodegen::run_function_body(int32_t function_idx)
     {
+        uint32_t source_offset = av.source_offsets[function_idx];
+        int32_t body_idx = av.children[function_idx][1];
         bool has_cells = !analysis.free_bindings.empty();
         if(has_cells)
         {
@@ -4093,10 +4116,16 @@ namespace cl
             }
         }
         CL_TRY(codegen_node(body_idx));
-        // finally, emit return None just in case. as a future optimisation, we
-        // could check that all return paths already have a return statement
-        CL_TRY(code_obj->emit_lda_none(source_offset));
-        CL_TRY(code_obj->emit_return(source_offset));
+        if(av.kinds[function_idx].node_kind == AstNodeKind::EXPRESSION_LAMBDA)
+        {
+            CL_TRY(code_obj->emit_return(av.source_offsets[body_idx]));
+        }
+        else
+        {
+            // A def can fall through without an explicit return.
+            CL_TRY(code_obj->emit_lda_none(source_offset));
+            CL_TRY(code_obj->emit_return(source_offset));
+        }
         CodeObject *code = CL_TRY(code_obj->finalize());
         if(has_cells && (code->get_highest_occupied_frame_offset() > INT8_MAX ||
                          code->get_padded_n_ordinary_below_frame_slots() >
