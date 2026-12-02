@@ -71,6 +71,8 @@ namespace cl
                                 // and 1..n-1 comparison fragments
         EXPRESSION_COMPARISON_FRAGMENT,
         EXPRESSION_SHORTCUTTING_BINARY,
+        // Matches CPython Lambda(args, body).
+        EXPRESSION_LAMBDA,
         // Matches CPython IfExp(test, body, orelse); children use that order.
         EXPRESSION_IF,
         EXPRESSION_CALL,
@@ -132,6 +134,7 @@ namespace cl
             case AstNodeKind::EXPRESSION_COMPARISON:
             case AstNodeKind::EXPRESSION_COMPARISON_FRAGMENT:
             case AstNodeKind::EXPRESSION_SHORTCUTTING_BINARY:
+            case AstNodeKind::EXPRESSION_LAMBDA:
             case AstNodeKind::EXPRESSION_IF:
             case AstNodeKind::EXPRESSION_CALL:
             case AstNodeKind::EXPRESSION_ATTRIBUTE:

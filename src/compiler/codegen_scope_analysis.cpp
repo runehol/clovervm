@@ -38,6 +38,21 @@ namespace cl
             return result;
         }
 
+        AstChildren function_default_nodes(const AstVector &av,
+                                           int32_t signature_idx)
+        {
+            AstChildren defaults;
+            for(int32_t parameter_idx:
+                signature_parameter_nodes(av, signature_idx))
+            {
+                for(int32_t default_idx: av.children[parameter_idx])
+                {
+                    defaults.push_back(default_idx);
+                }
+            }
+            return defaults;
+        }
+
         struct StringNameHash
         {
             size_t operator()(TValue<String> name) const
@@ -181,17 +196,17 @@ namespace cl
                 {
                     const auto &children = av.children[definition_idx];
                     if(av.kinds[definition_idx].node_kind ==
-                       AstNodeKind::STATEMENT_FUNCTION_DEF)
+                       AstNodeKind::STATEMENT_CLASS_DEF)
+                    {
+                        CL_TRY(analyze_scope(children[1], CodegenMode::Class,
+                                             {}, &analysis));
+                    }
+                    else
                     {
                         CL_TRY(analyze_scope(
                             children[1], CodegenMode::Function,
                             signature_parameter_nodes(av, children[0]),
                             &analysis));
-                    }
-                    else
-                    {
-                        CL_TRY(analyze_scope(children[1], CodegenMode::Class,
-                                             {}, &analysis));
                     }
                 }
                 assign_slots(analysis, parameter_binding_end,
@@ -706,6 +721,15 @@ namespace cl
                         return validate_declaration_expression(state,
                                                                children[0]);
 
+                    case AstNodeKind::EXPRESSION_LAMBDA:
+                        for(int32_t default_idx:
+                            function_default_nodes(av, children[0]))
+                        {
+                            CL_TRY(validate_declaration_expression(
+                                state, default_idx));
+                        }
+                        return Expected<void>::ok();
+
                     case AstNodeKind::EXPRESSION_SLICE:
                         for(int32_t child_idx: children)
                         {
@@ -793,15 +817,11 @@ namespace cl
                                 CL_TRY(validate_declaration_expression(
                                     state, decorator));
                             }
-                            AstChildren param_children =
-                                signature_parameter_nodes(av, children[0]);
-                            for(int32_t param_idx: param_children)
+                            for(int32_t default_idx:
+                                function_default_nodes(av, children[0]))
                             {
-                                for(int32_t default_idx: av.children[param_idx])
-                                {
-                                    CL_TRY(validate_declaration_expression(
-                                        state, default_idx));
-                                }
+                                CL_TRY(validate_declaration_expression(
+                                    state, default_idx));
                             }
                             mark_declaration_assignment(state,
                                                         av.constants[node_idx]);
@@ -1014,16 +1034,21 @@ namespace cl
                         {
                             collect_code_object_bindings(analysis, decorator);
                         }
-                        for(int32_t param_idx:
-                            signature_parameter_nodes(av, children[0]))
+                        for(int32_t default_idx:
+                            function_default_nodes(av, children[0]))
                         {
-                            for(int32_t default_idx: av.children[param_idx])
-                            {
-                                collect_code_object_bindings(analysis,
-                                                             default_idx);
-                            }
+                            collect_code_object_bindings(analysis, default_idx);
                         }
                         ensure_binding(analysis, av.constants[node_idx]);
+                        analysis.result.child_definitions.push_back(node_idx);
+                        return;
+
+                    case AstNodeKind::EXPRESSION_LAMBDA:
+                        for(int32_t default_idx:
+                            function_default_nodes(av, children[0]))
+                        {
+                            collect_code_object_bindings(analysis, default_idx);
+                        }
                         analysis.result.child_definitions.push_back(node_idx);
                         return;
 
@@ -1253,17 +1278,23 @@ namespace cl
                             collect_local_touches_into(analysis, decorator,
                                                        touches);
                         }
-                        for(int32_t param_idx:
-                            signature_parameter_nodes(av, children[0]))
+                        for(int32_t default_idx:
+                            function_default_nodes(av, children[0]))
                         {
-                            for(int32_t default_idx: av.children[param_idx])
-                            {
-                                collect_local_touches_into(
-                                    analysis, default_idx, touches);
-                            }
+                            collect_local_touches_into(analysis, default_idx,
+                                                       touches);
                         }
                         mark_touch_assigned(analysis, touches,
                                             av.constants[node_idx]);
+                        return;
+
+                    case AstNodeKind::EXPRESSION_LAMBDA:
+                        for(int32_t default_idx:
+                            function_default_nodes(av, children[0]))
+                        {
+                            collect_local_touches_into(analysis, default_idx,
+                                                       touches);
+                        }
                         return;
 
                     case AstNodeKind::STATEMENT_CLASS_DEF:
@@ -2265,19 +2296,24 @@ namespace cl
                                 analyze_child_as_expression(analysis, decorator,
                                                             state);
                             }
-                            AstChildren param_children =
-                                signature_parameter_nodes(av, children[0]);
-                            for(int32_t param_idx: param_children)
+                            for(int32_t default_idx:
+                                function_default_nodes(av, children[0]))
                             {
-                                for(int32_t default_idx: av.children[param_idx])
-                                {
-                                    analyze_child_as_expression(
-                                        analysis, default_idx, state);
-                                }
+                                analyze_child_as_expression(analysis,
+                                                            default_idx, state);
                             }
                             annotate_named_definition(node_idx);
                             return fallthrough_summary(state);
                         }
+
+                    case AstNodeKind::EXPRESSION_LAMBDA:
+                        for(int32_t default_idx:
+                            function_default_nodes(av, children[0]))
+                        {
+                            analyze_child_as_expression(analysis, default_idx,
+                                                        state);
+                        }
+                        return fallthrough_summary(state);
 
                     case AstNodeKind::STATEMENT_CLASS_DEF:
                         for(int32_t decorator:
