@@ -780,6 +780,18 @@ namespace cl
             auto decorators = av.definition_decorators(node_idx);
             auto decorator_regs = CL_TRY(emit_decorator_values(decorators));
 
+            CL_TRY(emit_function_value(source_offset, *fun_obj, constant_idx,
+                                       child, param_children));
+            CL_TRY(emit_decorator_calls(decorators, decorator_regs));
+            return emit_variable_store(source_offset, node_idx);
+        }
+
+        Expected<void> emit_function_value(uint32_t source_offset,
+                                           CodeObject &function_code,
+                                           uint8_t constant_idx,
+                                           const ScopeAnalysis &child,
+                                           const AstChildren &param_children)
+        {
             size_t first_default_idx =
                 first_default_parameter_index(param_children);
             if(first_default_idx == param_children.size())
@@ -801,7 +813,7 @@ namespace cl
                 }
                 TemporaryReg default_values(*code_obj, default_span_size);
                 uint64_t default_presence_mask = 0;
-                fun_obj->function_signature.first_default_slot =
+                function_code.function_signature.first_default_slot =
                     uint32_t(first_default_idx);
                 for(size_t i = 0; i < default_span_size; ++i)
                 {
@@ -822,7 +834,7 @@ namespace cl
                     CL_TRY(
                         code_obj->emit_star(source_offset, default_values + i));
                 }
-                fun_obj->function_signature.default_presence_mask =
+                function_code.function_signature.default_presence_mask =
                     default_presence_mask;
                 CL_TRY(code_obj->emit_create_tuple(
                     source_offset, default_values, default_span_size));
@@ -834,8 +846,6 @@ namespace cl
                     RegisterIndex(default_tuple)));
             }
 
-            CL_TRY(emit_decorator_calls(decorators, decorator_regs));
-            CL_TRY(emit_variable_store(source_offset, node_idx));
             return Expected<void>::ok();
         }
 
