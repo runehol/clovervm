@@ -96,8 +96,8 @@ after entry, even while the original instruction is still in progress.
    pop the callee as a unit. A normal return carries the result in the
    accumulator. An exception first looks for a handler at the raising
    instruction, then uses each saved continuation to locate the caller's
-   callsite as it unwinds. Native re-entry must preserve the suspended
-   frame and distinguish its frame link from the allocation frontier.
+   callsite as it unwinds. Native re-entry preserves suspended caller
+   frames and their roots under the existing contiguous scan.
 
 ## Operator Continuations
 
@@ -147,7 +147,13 @@ slot has the same classification at the join. On the calling path, the
 callee's parameters and header occupied storage below the caller and were
 popped on return or unwind.
 
-A frame-aware walker visits the frame's tagged slots, the header's tagged
+The interpreter layout change keeps the existing contiguous root scan.
+Verify that its published range still covers suspended frames and native
+handles during re-entry, including after normal and exceptional return.
+The representation of native boundaries for a frame-aware walk can be
+decided when that walker is introduced.
+
+A future frame-aware walker visits the frame's tagged slots, the header's tagged
 caller code reference, and the active code and accumulator from the
 publication record. Raw links, continuation addresses, and padding are
 skipped. Native boundary records and pending exception roots remain part of
