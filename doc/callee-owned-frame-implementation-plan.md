@@ -1,0 +1,106 @@
+# Callee-Owned Interpreter Frames Implementation Plan
+
+This checklist implements the interpreter portion of the
+[callee-owned frame design](callee-owned-frame-convention.md). Keep the current
+contiguous root scan throughout. Native boundary records for a frame-aware
+walker and a new compiled calling convention are follow-up work.
+
+## 1. Move interpreted entry polling to Enter
+
+- [ ] Add the poll to `op_enter`. Clear the slots, advance the PC past
+  `Enter`, then check for a pending safepoint, including for `Enter #0`.
+  Use the existing committed safepoint path to publish the callee FP, code
+  object, and live accumulator. Resume with the published accumulator.
+- [ ] Remove call-site entry polls on edges that dispatch to interpreted
+  `Enter`. Audit ordinary, method, and expanded calls, plus implicit calls
+  from attribute access, operators, truthiness, and argument expansion.
+  Keep polls on returns and on paths that bypass fresh interpreted entry.
+- [ ] Force a pending poll at a known callee entry with the existing safepoint
+  test hook. Check that the first callee publication resumes just after
+  `Enter`, and that its local and temporary slots already contain
+  `Value::not_present()`. Include an entry whose clear count is zero.
+- [ ] In that callback, use the production root collector to check a heap
+  argument, a caller-only live temporary, and the live entry accumulator.
+  Use values with no extra owner or root that could mask missed coverage.
+  Run the existing published-accumulator rewrite and native re-entry tests.
+
+## 2. Separate argument sources from parameter destinations
+
+Keep the current overlapping frame layout for this slice. Argument sources
+and parameter destinations become explicit in the binder even where they
+still refer to the same physical slots.
+
+- [ ] Read supplied values from the caller's argument registers or expanded
+  transport. Pass parameter destinations separately. Build `*args` and
+  `**kwargs` from the caller's sources and keep the prepared references
+  alive through transfer.
+- [ ] Preserve the existing write order and receiver handling wherever
+  sources and destinations alias. The exact-arity path continues to reuse
+  the existing argument slots in this slice.
+- [ ] Keep allocation, including collector creation, cache construction, and
+  tier selection, outside the parameter and header write sequence. Once an
+  interpreted target is selected, any requested safepoint waits until
+  `Enter` on successful entry. Binding failure propagates at the caller
+  callsite.
+- [ ] Verify cache hits and misses, defaults, explicit and expanded keywords,
+  receiver insertion, and positional-only and keyword-only parameters. Check
+  collector freshness, binding error precedence, and callback order.
+
+## 3. Make interpreter frames disjoint and add the exact-arity copy
+
+- [ ] Give every interpreted frame one fixed extent derived from FP and
+  `CodeObject`. Account for padded parameters, the four header slots,
+  padded locals and temporaries, and the optional two continuation slots.
+  Preserve parameter order and FP-relative register offsets. Make the
+  `Enter` clear count cover the full extent below FP.
+- [ ] Compute the callee FP from the caller's low address and the callee's
+  padded parameter count. Bind directly into callee parameter slots and
+  initialize the header below the caller. In the same change, make exact-arity
+  calls copy each argument from the caller's source slot into the callee's
+  parameter slot. Keep the cache-hit copy allocation-free. Convert generic
+  calls, cache misses, keywords, expanded calls, and receiver forms. Remove
+  in-place argument shifting where direct binding replaces it.
+- [ ] Convert internal code-object and class-body entry, the synthetic
+  native-to-interpreter adapter, and implicit calls from attribute access,
+  operators, truthiness, and argument expansion. Audit remaining uses of
+  outgoing argument bases for frame placement and scratch below the
+  caller's fixed extent.
+- [ ] Move retry and truthiness state to the two fixed caller slots. On
+  `NotImplemented`, look back from the continuation to recover the original
+  opcode and operands, then resume the existing walk at the saved index.
+  For truthiness, store the result kind and save the original receiver for
+  conditional jumps. Retain saved values until overwritten or frame exit.
+- [ ] Restore the caller on normal return and exception unwind using the
+  saved continuation. Keep the native adapter's return protocol and verify
+  both native exit paths. Use the full active frame extent, including its
+  continuation slots, for the contiguous scan bound and when placing a
+  re-entered frame. Remove the old PC-dependent continuation bounds once
+  their scratch users are gone.
+- [ ] Account for the existing JIT spill base and side-exit recovery before
+  enabling the new layout on tiered paths. Either keep the new layout out
+  of tiering until those paths are compatible or update those existing
+  consumers as part of the switch. Record which configuration was exercised.
+
+## 4. Verify the complete interpreter change
+
+- [ ] At a forced callee safepoint, check that the callee's exclusive upper
+  address equals the caller's lower address and that the published scan
+  bound covers the callee's entire frame. Check the production root set for
+  callee parameters, caller-only temporaries, and live continuation operands.
+- [ ] Exercise nested calls while an outer argument list is partially
+  evaluated, a descriptor that re-enters, and a branch that joins after
+  taking or skipping a call. Include odd parameter arity, a zero-argument
+  callee, normal return, and a callee exception caught by the caller.
+- [ ] Exercise a second operator candidate after `NotImplemented`, ternary
+  `pow`, and truthiness through both `__bool__` and `__len__`. Force
+  reclamation at callee entry and caller continuation. For native re-entry,
+  verify suspended caller values and live extension handles through normal
+  and exceptional return using the existing root scan.
+- [ ] Run `ninja -C build-debug all check` and
+  `cmake --build build-release --target check_opcode_frames` after each
+  frame-sensitive slice. Use the repository's shared build lock and record
+  the JIT configuration and any skips.
+- [ ] Compare matched Release runs for fixed-arity, recursive, method,
+  keyword, and expanded calls. Inspect the entry and call handlers for
+  native frame growth and measure peak managed stack use separately from
+  call latency.
