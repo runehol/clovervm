@@ -1931,14 +1931,17 @@ namespace cl
             ExpandedCallBindingPlan plan =
                 CL_TRY(build_expanded_call_binding_plan(
                     function.value(), uint32_t(positional.size()), keywords));
-            apply_expanded_call_binding_plan(
-                thread, function.value(), positional, keywords, plan, new_fp);
+            const ExpandedCallBindingPlan *binding_plan = &plan;
             if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
             {
                 assert(cache.guard.kind != CallTargetGuardKind::Empty);
                 cache.binding_plan = make_expanded_call_cache_entry(
                     uint32_t(positional.size()), keywords, std::move(plan));
+                binding_plan = &cache.binding_plan->plan;
             }
+            apply_expanded_call_binding_plan(thread, function.value(),
+                                             positional, keywords,
+                                             *binding_plan, new_fp);
         }
         jit_entry = invoke_function_at_new_fp(
             accumulator, thread, fp, pc, dispatch, code_object,

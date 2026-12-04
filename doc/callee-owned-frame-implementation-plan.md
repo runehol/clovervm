@@ -37,11 +37,12 @@ still refer to the same physical slots.
 - [x] Preserve the existing write order and receiver handling wherever
   sources and destinations alias. The exact-arity path continues to reuse
   the existing argument slots in this slice.
-- [ ] Keep allocation, including collector creation, cache construction, and
-  tier selection, outside the parameter and header write sequence. Once an
-  interpreted target is selected, any requested safepoint waits until
-  `Enter` on successful entry. Binding failure propagates at the caller
-  callsite.
+- [x] Prepare collectors and binding caches before writing interpreted
+  parameters and headers. Expanded-call misses now build the cache entry before
+  applying the binding plan. Once an interpreted target is selected, any
+  requested safepoint waits until `Enter` on successful entry. Binding failure
+  propagates at the caller callsite. Tier selection stays gated until the
+  compiled-entry work in slice 3.
 - [x] Verify cache hits and misses, defaults, explicit and expanded keywords,
   receiver insertion, and positional-only and keyword-only parameters. Check
   collector freshness, binding error precedence, and callback order.
