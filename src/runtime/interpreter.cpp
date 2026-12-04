@@ -2723,21 +2723,98 @@ namespace cl
             needle, descriptor, pc + next_offset, &cache);
     }
 
+    static constexpr OperatorDispatchTableId
+    binary_operator_table_for_retry(Bytecode opcode)
+    {
+        switch(opcode)
+        {
+#define OPERATOR_RETRY_PAIR(name)                                              \
+    case Bytecode::name:                                                       \
+        return OperatorDispatchTableId::name;                                  \
+    case Bytecode::InPlace##name:                                              \
+        return OperatorDispatchTableId::InPlace##name
+#define OPERATOR_RETRY_PAIR_WITH_SMI(name)                                     \
+    case Bytecode::name##Smi:                                                  \
+        return OperatorDispatchTableId::name;                                  \
+    case Bytecode::InPlace##name##Smi:                                         \
+        return OperatorDispatchTableId::InPlace##name;                         \
+        OPERATOR_RETRY_PAIR(name)
+
+            OPERATOR_RETRY_PAIR_WITH_SMI(Add);
+            OPERATOR_RETRY_PAIR_WITH_SMI(Sub);
+            OPERATOR_RETRY_PAIR_WITH_SMI(Mul);
+            OPERATOR_RETRY_PAIR(MatMul);
+            OPERATOR_RETRY_PAIR(TrueDiv);
+            OPERATOR_RETRY_PAIR_WITH_SMI(FloorDiv);
+            OPERATOR_RETRY_PAIR_WITH_SMI(BinaryPow);
+            OPERATOR_RETRY_PAIR_WITH_SMI(LShift);
+            OPERATOR_RETRY_PAIR_WITH_SMI(RShift);
+            OPERATOR_RETRY_PAIR_WITH_SMI(Mod);
+            OPERATOR_RETRY_PAIR_WITH_SMI(Or);
+            OPERATOR_RETRY_PAIR_WITH_SMI(And);
+            OPERATOR_RETRY_PAIR_WITH_SMI(Xor);
+
+#undef OPERATOR_RETRY_PAIR_WITH_SMI
+#undef OPERATOR_RETRY_PAIR
+            case Bytecode::TestEqual:
+                return OperatorDispatchTableId::CompareEq;
+            case Bytecode::TestNotEqual:
+                return OperatorDispatchTableId::CompareNe;
+            case Bytecode::TestLess:
+                return OperatorDispatchTableId::CompareLt;
+            case Bytecode::TestLessEqual:
+                return OperatorDispatchTableId::CompareLe;
+            case Bytecode::TestGreater:
+                return OperatorDispatchTableId::CompareGt;
+            case Bytecode::TestGreaterEqual:
+                return OperatorDispatchTableId::CompareGe;
+            default:
+                assert(false &&
+                       "expected a binary operator before its continuation");
+                __builtin_unreachable();
+        }
+    }
+
     static ALWAYSINLINE DispatchTableEntry
     dispatch_binary_operator_from_continuation(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, Value &accumulator,
         const uint8_t *continuation_pc, const uint8_t *next_pc)
     {
+        constexpr auto distance =
+            bytecode_format_info(
+                BytecodeFormat::RegisterOperatorCacheWithContinuation)
+                .continuation_offset;
+        static_assert(distance ==
+                      bytecode_format_info(
+                          BytecodeFormat::Smi8OperatorCacheWithContinuation)
+                          .continuation_offset);
+        const uint8_t *operator_pc = continuation_pc - distance;
+        Bytecode opcode = Bytecode(operator_pc[0]);
+        OperatorDispatchTableId table_id =
+            binary_operator_table_for_retry(opcode);
         int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        OperatorDispatchTableId table_id;
+        [[maybe_unused]] OperatorDispatchTableId saved_table;
         uint32_t resume_index;
-        read_operator_continuation_header(fp, prefix_reg, table_id,
+        read_operator_continuation_header(fp, prefix_reg, saved_table,
                                           resume_index);
+        assert(table_id == saved_table);
+
         Value operand0;
         Value operand1;
-        read_binary_operator_continuation_operands(fp, prefix_reg, operand0,
-                                                   operand1);
+        if(bytecode_info(opcode).format ==
+           BytecodeFormat::Smi8OperatorCacheWithContinuation)
+        {
+            operand0 = fp[prefix_reg - 2];
+            operand1 = Value::from_smi(int8_t(operator_pc[1]));
+        }
+        else
+        {
+            operand0 = fp[int8_t(operator_pc[1])];
+            operand1 = fp[prefix_reg - 3];
+        }
+        assert(operand0 == fp[prefix_reg - 2]);
+        assert(operand1 == fp[prefix_reg - 3]);
 
         const auto continuation_offset = continuation_pc - pc;
         const auto next_offset = next_pc - pc;
@@ -2758,16 +2835,25 @@ namespace cl
         CodeObject *&code_object, Value &accumulator,
         const uint8_t *continuation_pc, const uint8_t *next_pc)
     {
+        constexpr auto distance =
+            bytecode_format_info(
+                BytecodeFormat::RegisterRegisterOperatorCacheWithContinuation)
+                .continuation_offset;
+        const uint8_t *operator_pc = continuation_pc - distance;
+        assert(Bytecode(operator_pc[0]) == Bytecode::TernaryPow);
+        constexpr auto table_id = OperatorDispatchTableId::TernaryPow;
         int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        OperatorDispatchTableId table_id;
+        [[maybe_unused]] OperatorDispatchTableId saved_table;
         uint32_t resume_index;
-        read_operator_continuation_header(fp, prefix_reg, table_id,
+        read_operator_continuation_header(fp, prefix_reg, saved_table,
                                           resume_index);
-        Value operand0;
-        Value operand1;
-        Value operand2;
-        read_ternary_operator_continuation_operands(fp, prefix_reg, operand0,
-                                                    operand1, operand2);
+        assert(table_id == saved_table);
+
+        Value operand0 = fp[int8_t(operator_pc[1])];
+        Value operand1 = fp[int8_t(operator_pc[2])];
+        Value operand2 = fp[prefix_reg - 4];
+        assert(operand0 == fp[prefix_reg - 2]);
+        assert(operand1 == fp[prefix_reg - 3]);
 
         const auto continuation_offset = continuation_pc - pc;
         const auto next_offset = next_pc - pc;

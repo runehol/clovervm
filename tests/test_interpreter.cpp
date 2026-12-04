@@ -12261,6 +12261,31 @@ right = Right()
     EXPECT_EQ(saved_modulus, prefix[-4]);
 }
 
+TEST(Interpreter, immediate_operator_retry_preserves_operand_and_inplace_table)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class Left:
+    def __iadd__(self, other):
+        assert other == 7
+        self.retried = True
+        return NotImplemented
+
+    def __add__(self, other):
+        assert self.retried
+        assert other == 7
+        return 42
+
+def run(value):
+    value += 7
+    return value
+
+for repeat in range(3):
+    assert run(Left()) == 42
+True
+)"));
+}
+
 TEST(Interpreter, return_safepoints_root_pending_continuation_values)
 {
     struct Case
