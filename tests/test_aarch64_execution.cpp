@@ -1576,7 +1576,6 @@ def run():
         struct Observation
         {
             CodeObject *code = nullptr;
-            Bytecode expected_opcode = Bytecode::Enter;
             Value reader = Value::not_present();
             bool observed = false;
         } observation;
@@ -1608,6 +1607,8 @@ second_read = second[0]
             module->get_own_property(interned_string(L"replacement"));
         observation.code = code;
         VirtualMachine *machine = fixture.thread()->get_machine();
+        // The native entry adapter can poll before calling the reader.
+        machine->set_fire_every_safepoint_for_testing(true);
         machine->set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *, Value accumulator, Value *,
                CodeObject *current, uint32_t pc_offset,
@@ -1616,7 +1617,7 @@ second_read = second[0]
                 if(current == state.code && !state.observed)
                 {
                     state.observed = true;
-                    EXPECT_EQ(static_cast<uint8_t>(state.expected_opcode),
+                    EXPECT_EQ(static_cast<uint8_t>(Bytecode::CopyFreeVars),
                               current->code[pc_offset]);
                     EXPECT_EQ(state.reader, accumulator);
                     EXPECT_EQ(state.reader, record.accumulator_or_not_present);
@@ -1638,9 +1639,8 @@ second_read = second[0]
 
         ASSERT_TRUE(fixture.jit_compile(L"first_read"));
         ASSERT_TRUE(fixture.is_jit_compiled(L"second_read"));
-        // An interpreted call polls at Enter. The compiled entry side exits
-        // at CopyFreeVars and polls on interpreter re-entry.
-        observation.expected_opcode = Bytecode::CopyFreeVars;
+        // The interpreted entry poll and compiled side exit both resume at
+        // CopyFreeVars.
         check_read(L"first_read", original);
         check_read(L"second_read", other);
 
@@ -1683,6 +1683,8 @@ def run(): return reduce(subtract, [10, 2, 3])
                                L"    local = 9\n"
                                L"    return value()\n");
         Observation observation;
+        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
+            true);
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *, Value accumulator, Value *,
                CodeObject *code, uint32_t pc_offset,
@@ -1748,6 +1750,7 @@ def run(): return reduce(subtract, [10, 2, 3])
             bool observed = false;
         };
         Observation observation{code, copy_pc, Value::not_present()};
+        context.vm().set_fire_every_safepoint_for_testing(true);
         context.vm().set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *, Value accumulator, Value *,
                CodeObject *current, uint32_t pc_offset,
@@ -1858,6 +1861,8 @@ def probe():
         observation.target = target.raw_value();
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
             observe_jit_return_safepoint, &observation);
+        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
+            true);
         fixture.request_safepoint();
 
         Value result = fixture.call(L"identity", target.raw_value());

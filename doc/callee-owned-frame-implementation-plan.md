@@ -7,19 +7,19 @@ walker and a new compiled calling convention are follow-up work.
 
 ## 1. Move interpreted entry polling to Enter
 
-- [ ] Add the poll to `op_enter`. Clear the slots, advance the PC past
+- [x] Add the poll to `op_enter`. Clear the slots, advance the PC past
   `Enter`, then check for a pending safepoint, including for `Enter #0`.
   Use the existing committed safepoint path to publish the callee FP, code
   object, and live accumulator. Resume with the published accumulator.
-- [ ] Remove call-site entry polls on edges that dispatch to interpreted
+- [x] Remove call-site entry polls on edges that dispatch to interpreted
   `Enter`. Audit ordinary, method, and expanded calls, plus implicit calls
   from attribute access, operators, truthiness, and argument expansion.
   Keep polls on returns and on paths that bypass fresh interpreted entry.
-- [ ] Force a pending poll at a known callee entry with the existing safepoint
+- [x] Force a pending poll at a known callee entry with the existing safepoint
   test hook. Check that the first callee publication resumes just after
   `Enter`, and that its local and temporary slots already contain
   `Value::not_present()`. Include an entry whose clear count is zero.
-- [ ] In that callback, use the production root collector to check a heap
+- [x] In that callback, use the production root collector to check a heap
   argument, a caller-only live temporary, and the live entry accumulator.
   Use values with no extra owner or root that could mask missed coverage.
   Run the existing published-accumulator rewrite and native re-entry tests.

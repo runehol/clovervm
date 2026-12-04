@@ -3001,11 +3001,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -3091,12 +3086,6 @@ namespace cl
                 {
                     MUSTTAIL return jit_entry(ARGS);
                 }
-                if(unlikely(thread->safepoint_requested()))
-                {
-                    MUSTTAIL return op_committed_safepoint_with_accumulator_slow(
-                        ARGS);
-                }
-
                 START(0);
                 COMPLETE();
             }
@@ -3412,6 +3401,11 @@ namespace cl
             slots[0] = empty;
             slots[1] = empty;
             slots += 2;
+        }
+        if(unlikely(thread->safepoint_requested()))
+        {
+            pc += instr_len;
+            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         COMPLETE();
     }
@@ -5402,10 +5396,6 @@ namespace cl
         {
             MUSTTAIL return target(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
         START(0);
         COMPLETE();
     }
@@ -5451,10 +5441,6 @@ namespace cl
         {
             MUSTTAIL return target(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
         START(0);
         COMPLETE();
     }
@@ -5493,10 +5479,6 @@ namespace cl
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
-        }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         START(0);
         COMPLETE();
@@ -5538,10 +5520,6 @@ namespace cl
         {
             MUSTTAIL return target(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
         START(0);
         COMPLETE();
     }
@@ -5572,10 +5550,6 @@ namespace cl
         {
             MUSTTAIL return target(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
         START(0);
         COMPLETE();
     }
@@ -5593,10 +5567,6 @@ namespace cl
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
-        }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         START(0);
         COMPLETE();
@@ -5923,11 +5893,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -5949,11 +5914,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6032,11 +5992,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6130,10 +6085,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
         START(0);
         COMPLETE();
     }
@@ -6159,11 +6110,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6228,11 +6174,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6308,11 +6249,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6340,11 +6276,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6373,11 +6304,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6618,11 +6544,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         {
             START(0);
             COMPLETE();
@@ -6685,11 +6606,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6737,12 +6653,6 @@ namespace cl
         {                                                                      \
             MUSTTAIL return jit_entry(ARGS);                                   \
         }                                                                      \
-        if(unlikely(thread->safepoint_requested()))                            \
-        {                                                                      \
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(      \
-                ARGS);                                                         \
-        }                                                                      \
-                                                                               \
         START(0);                                                              \
         COMPLETE();                                                            \
     }
@@ -6787,11 +6697,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }

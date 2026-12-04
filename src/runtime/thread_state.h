@@ -230,6 +230,10 @@ namespace cl
         {
             return stack.data() + stack.size();
         }
+        // Enter polls from an AArch64 handler compiled without SIMD.
+#if defined(__clang__) && defined(__aarch64__)
+        __attribute__((target("nosimd")))
+#endif
         ALWAYSINLINE bool safepoint_requested() const
         {
             return *safepoint_requested_ptr;

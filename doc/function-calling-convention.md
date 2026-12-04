@@ -162,10 +162,12 @@ analysis-driven entry `ClearLocal` instructions and class-entry local clearing.
 Semantic clears and checked deletion remain in the body. Resumes into an existing
 frame skip `Enter`.
 
-This instruction only clears storage. Frame construction, argument adaptation,
-return handling, and safepoint scheduling are unchanged; existing call-side polls
-can still precede `Enter`. Compiled execution represents the cleared logical
-slots in its entry state without requiring physical stores for eliminated slots.
+After clearing, interpreted `Enter` checks for a pending safepoint, including
+when the clear count is zero. It publishes the initialized frame and live
+accumulator with the resume PC after `Enter`. Calls that dispatch to
+interpreted `Enter` leave the entry poll to that instruction. Compiled execution
+represents cleared logical slots in its entry state without requiring physical
+stores for eliminated slots.
 
 The argument cells are not copied merely to establish the frame. Moving the
 frame pointer changes their interpretation from caller temporaries to callee

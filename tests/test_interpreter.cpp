@@ -11696,6 +11696,8 @@ failing = Failing()
         Optional<TValue<String>>::none()));
     store_global_to_module_for_test(context, module.get(), L"load",
                                     load.value().raw_value());
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
     EXPECT_EQ(Value::from_smi(42),
               thread->call_clovervm_function(load.value(), global(L"outer"),
                                              Value::False()));
@@ -12340,13 +12342,17 @@ True
     }
 }
 
-TEST(Interpreter, managed_call_entry_safepoint_roots_target_function)
+TEST(Interpreter, managed_call_entry_safepoint_scans_initialized_frame)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     CodeObject *module_code = context.compile_file(LR"(
 def target(x):
-    return x
+    result = x
+    return result
+
+def no_slots():
+    return True
 
 class Receiver:
     method = target
@@ -12354,10 +12360,13 @@ class Receiver:
 receiver = Receiver()
 
 def run():
-    assert target(1) == 1
-    assert target(x=2) == 2
-    assert target(*(3,), **{}) == 3
+    held = [17]
+    assert target([1]) == [1]
+    assert target(x=[2]) == [2]
+    assert target(*([3],), **{}) == [3]
     assert receiver.method() is receiver
+    assert no_slots()
+    assert held == [17]
 
 for repeat in range(2):
     run()
@@ -12366,26 +12375,69 @@ True
     struct Observation
     {
         size_t calls = 0;
+        size_t no_slot_calls = 0;
     } observation;
     context.vm().set_safepoint_callback_for_testing(
-        [](void *opaque, ThreadState *, Value accumulator, Value *,
+        [](void *opaque, ThreadState *thread, Value accumulator, Value *fp,
            CodeObject *code, uint32_t pc_offset,
            const SafepointScanRecord &record) {
-            if(pc_offset != 0)
+            ModuleObject *module = code->get_defining_module().extract();
+            auto is_current_function = [&](Value function) {
+                return has_native_layout<Function>(function) &&
+                       function.get_ptr<Function>()->code_object.extract() ==
+                           code;
+            };
+
+            auto &observation = *static_cast<Observation *>(opaque);
+            if(is_current_function(
+                   module->get_own_property(interned_string(L"no_slots"))))
+            {
+                EXPECT_EQ(bytecode_length(Bytecode::Enter), pc_offset);
+                EXPECT_EQ(0u, code->get_padded_n_ordinary_below_frame_slots());
+                ++observation.no_slot_calls;
+                return;
+            }
+
+            Value target = module->get_own_property(interned_string(L"target"));
+            if(!is_current_function(target))
             {
                 return;
             }
-            Value target =
-                code->get_defining_module().extract()->get_own_property(
-                    interned_string(L"target"));
-            if(!has_native_layout<Function>(target) ||
-               target.get_ptr<Function>()->code_object.extract() != code)
-            {
-                return;
-            }
+            ++observation.calls;
+            EXPECT_EQ(bytecode_length(Bytecode::Enter), pc_offset);
+            EXPECT_EQ(fp, record.frame_pointer);
+            EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset),
+                      record.resume_pc);
             EXPECT_EQ(target, accumulator);
             EXPECT_EQ(target, record.accumulator_or_not_present);
-            ++static_cast<Observation *>(opaque)->calls;
+
+            uint32_t n_slots = code->get_padded_n_ordinary_below_frame_slots();
+            ASSERT_GT(n_slots, 0u);
+            EXPECT_EQ(fp - n_slots, record.lowest_live_stack_slot);
+            for(Value *slot = fp - n_slots; slot < fp; ++slot)
+            {
+                EXPECT_EQ(Value::not_present(), *slot);
+            }
+
+            Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                fp[FrameHeaderPreviousFpOffset]);
+            CodeObject *caller =
+                fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+            int32_t held_reg =
+                caller->get_local_scope_ptr()->lookup_slot_index_local(
+                    interned_string(L"held"));
+            ASSERT_GE(held_reg, 0);
+            Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
+            Value argument = fp[code->encode_reg(0)];
+            ASSERT_TRUE(held.is_refcounted_ptr());
+            ASSERT_TRUE(argument.is_refcounted_ptr());
+            EXPECT_EQ(0u, held.as.ptr->refcount());
+
+            ReclamationRootSet roots;
+            collect_reclamation_roots_from_thread(roots, *thread);
+            EXPECT_TRUE(roots.contains(held.as.ptr));
+            EXPECT_TRUE(roots.contains(argument.as.ptr));
+            EXPECT_TRUE(roots.contains(target.as.ptr));
         },
         &observation);
     context.vm().set_fire_every_safepoint_for_testing(true);
@@ -12394,6 +12446,7 @@ True
               context.thread()->run_clovervm_code_object(module_code));
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_EQ(8u, observation.calls);
+    EXPECT_EQ(2u, observation.no_slot_calls);
 }
 
 struct TruthinessSafepointCheck

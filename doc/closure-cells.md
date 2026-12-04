@@ -394,25 +394,22 @@ caller:
   finish call adaptation and argument binding
   initialize the callee header
   set accumulator to the selected Function and switch fp, code_object, and pc
-  honor a requested entry safepoint, preserving the accumulator
 
 callee:
-  Enter n_slots                         # clears below-FP slots, preserves acc
+  Enter n_slots                         # clears slots, then polls with live acc
   CopyFreeVars                          # only when code.n_freevars > 0
   MakeCell <each captured own parameter/local slot>
   execute the body
 ```
 
-The existing interpreter call-entry poll runs after argument binding and the
-switch to the callee, before `Enter`. The accumulator-preserving safepoint
-path publishes the selected `Function` as a live root and reloads it before
-dispatching `Enter`. The entry accumulator
-contract starts after call adaptation.
+The post-clear poll in `Enter` publishes the selected `Function` as a live
+root and reloads it before dispatching the next instruction. The entry
+accumulator contract starts after call adaptation.
 
 The closure-reference copy must precede any operation that overwrites the entry
 accumulator. It performs no allocation. Once copied, the cells are rooted in
-their frame slots and the accumulator can be reused. `Enter`, `CopyFreeVars`,
-and `MakeCell` run without polling. `MakeCell` leaves the initial value in its
+their frame slots and the accumulator can be reused. `CopyFreeVars` and
+`MakeCell` run without polling. `MakeCell` leaves the initial value in its
 slot through construction, then writes the new cell reference to the slot
 before dispatching the next instruction. The allocator can request a later
 safepoint.
