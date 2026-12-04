@@ -5,6 +5,7 @@
 | Document type | Design |
 | Status | Draft |
 | Implementation | Proposed |
+| Baseline | `5a0470ef`, which includes exact-string keyword normalization |
 | Scope | Disjoint managed frames, direct argument binding, and frame publication |
 | Owning layers | Codegen keeps caller operands live. Call adaptation binds parameters. The interpreter owns managed frame entry and exit. The JIT owns compiled transport and recovery. |
 
@@ -57,25 +58,41 @@ while the operator method executes below the caller's frame.
 
 ## Call, Enter, and Return
 
-1. **Prepare.** Resolve the target, validate the binding, and prepare any
-   required collectors. Expanded-call bytecodes materialize the positional
-   tuple and exact-string keyword transport before binding. Build or reuse the
-   tuple bound to `*args` and the dict bound to `**kwargs` before committing.
-   The caller remains active and owns the argument roots. Any receiver,
-   resolved target, or prepared value held outside that frame needs a root
-   wherever preparation can re-enter or reach a safepoint. Binding failures
+The no-safepoint interval applies to each transfer into an interpreted
+callee. A call, attribute load, or operator instruction can invoke multiple
+functions while completing one operation. For each invocation, the interval
+starts when that invocation's target has been selected and ends when its
+`Enter` finishes initialization. Each invoked function can reach safepoints
+after entry, even while the original instruction is still in progress.
+
+1. **Resolve the target.** Target resolution may execute Python while the
+   caller is still the active frame. Expanded-call bytecodes materialize the
+   positional tuple and exact-string keyword transport before binding.
+2. **Prepare the binding.** Once the target is resolved, a successful
+   interpreted call runs without a safepoint until `Enter` finishes clearing
+   the callee's slots. Validate the binding and build or reuse the tuple bound
+   to `*args` and the dict bound to `**kwargs` before writing the callee frame.
+   Preparation may allocate these objects and request a safepoint. `Enter`
+   services that request after clearing. Binding failures abandon entry and
    propagate at the caller's callsite.
-2. **Commit and enter.** Reserve the callee extent and bind each parameter
+3. **Commit and enter.** Reserve the callee extent and bind each parameter
    directly to its destination. This includes a receiver prefix, reordered
    keyword values, defaults, and prepared collector references. The binding
    plan describes the mapping and requires no intermediate array of bound
-   values. Initialize the frame header and run the fresh-entry `Enter` clear
-   before publishing the frame. `Enter` sets locals, temporaries, and both
-   continuation slots when present to `Value::not_present()`. The commit runs
-   without allocation, Python callbacks, or a safepoint. Recovery into an
-   existing frame skips the clear. The threaded interpreter needs no
-   additional persistent dispatch argument.
-3. **Return or unwind.** Restore the caller from the saved continuation and
+   values. Initialize the frame header and dispatch to interpreted `Enter`
+   without polling in the call instruction. The commit runs without
+   allocation, Python callbacks, or a safepoint. `Enter` sets locals,
+   temporaries, and both continuation slots when present to
+   `Value::not_present()`, then polls. If a safepoint is requested, publish
+   the complete frame and live entry accumulator with the resume PC after
+   `Enter`. This includes frames with no slots to clear. The threaded
+   interpreter needs no additional persistent dispatch argument.
+
+   This replaces the interpreted entry polls in call instructions. Paths
+   that bypass fresh interpreted entry, including direct compiled entry
+   and recovery into an existing frame, use their own polling and
+   publication contracts. Recovery skips the fresh-entry clear.
+4. **Return or unwind.** Restore the caller from the saved continuation and
    pop the callee as a unit. A normal return carries the result in the
    accumulator. An exception first looks for a handler at the raising
    instruction, then uses each saved continuation to locate the caller's
@@ -87,8 +104,10 @@ while the operator method executes below the caller's frame.
 Each active interpreter frame needs at most one operator continuation. While a
 method runs, the caller is suspended. An operator invoked by that method uses
 its own active frame, including during recursion. The method's arguments
-are bound into the callee. Continuation state stays with the caller until the
-operation finishes.
+are bound into the callee. The caller owns the continuation state. Its slots
+stay valid and scannable after the operation finishes or is abandoned. Any
+saved value remains rooted until a later continuation overwrites it or the
+frame exits.
 
 Functions that can suspend for an operator retry or truthiness completion
 reserve two fixed slots at the bottom of the frame, below the padded ordinary
