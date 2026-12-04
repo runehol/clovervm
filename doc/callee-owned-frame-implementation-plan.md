@@ -109,7 +109,10 @@ still refer to the same physical slots.
   callee parameters, caller-only temporaries, and live continuation operands.
   Include odd parameter arity, a zero-argument callee, and a call during
   evaluation of an outer argument list.
-- [ ] Verify frame shape at a branch join after taking or skipping a call.
+- [x] Verify frame shape at a branch join after taking or skipping a call.
+  Both paths reach the same probe callee with the same caller FP and return
+  PC. The frames are adjacent, and the production root scan finds the live
+  caller-only list on both paths.
 - [x] Exercise a second operator candidate after `NotImplemented`, ternary
   `pow`, and truthiness through both `__bool__` and `__len__`. Force
   reclamation at callee entry and caller continuation. For native re-entry,
@@ -131,4 +134,9 @@ still refer to the same physical slots.
 - [x] Pass operator operands by value. Write fixed parameters directly into
   callee slots and build any `*args` tuple from the remaining operands.
   Pass descriptor fallback operands directly into the native entry adapter.
-- [ ] Measure peak managed stack use separately from call latency.
+- [x] Measure peak managed stack use separately from call latency. With JIT
+  off, force every safepoint and record the maximum distance from the managed
+  stack sentinel to the published lowest live slot. On `5a0470ef` and
+  `acac55d4`, respectively, recursive Fibonacci at 25 peaked at 1,792 and
+  2,624 bytes. A nested `list.sort(key=...)` probe with five key callbacks
+  peaked at 3,008 and 3,792 bytes. Two runs per build agreed.
