@@ -18,8 +18,6 @@
 #include "import_system/module_global.h"
 #include "jit/aarch64_jit_entry.h"
 #include "jit/jit_code_object.h"
-#include "jit/jit_compiler.h"
-#include "jit/jit_config.h"
 #include "memory/scoped_root.h"
 #include "object_model/attr.h"
 #include "object_model/cell.h"
@@ -479,6 +477,7 @@ namespace cl
         // objects as tagged Values, and store raw VM pointers as integer bits.
         new_fp[FrameHeaderPreviousFpOffset] =
             encode_frame_payload_ptr(previous_fp);
+        new_fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
         new_fp[FrameHeaderReturnCodeObjectOffset] =
             Value::from_oop(return_code_object);
         new_fp[FrameHeaderReturnPcOffset] = encode_frame_payload_ptr(return_pc);
@@ -498,36 +497,14 @@ namespace cl
     static ALWAYSINLINE Value *
     lowest_live_stack_slot_for_current_frame(Value *fp, CodeObject *code_object)
     {
-        uint32_t n_below_frame_slots =
-            code_object->get_padded_n_ordinary_below_frame_slots();
-        return fp - int32_t(n_below_frame_slots);
+        return fp - code_object->get_interpreter_below_fp_slots();
     }
 
-    static ALWAYSINLINE Value *
-    lowest_live_stack_slot_for_safepoint(Value *fp, const uint8_t *pc,
-                                         CodeObject *code_object)
+    static ALWAYSINLINE Value *continuation_slots(Value *fp,
+                                                  CodeObject *code_object)
     {
-        Value *ordinary_bound =
-            lowest_live_stack_slot_for_current_frame(fp, code_object);
-        int32_t last_live_prefix_offset;
-        switch(bytecode_info(Bytecode(pc[0])).compound_role)
-        {
-            case BytecodeCompoundRole::BinaryOperatorContinuation:
-                last_live_prefix_offset = -3;
-                break;
-            case BytecodeCompoundRole::TernaryOperatorContinuation:
-                last_live_prefix_offset = -4;
-                break;
-            case BytecodeCompoundRole::ConditionalTruthinessContinuation:
-                last_live_prefix_offset = -1;
-                break;
-            default:
-                return ordinary_bound;
-        }
-        // A return restores the caller before reaching a safepoint. Its
-        // pending continuation still needs values below ordinary frame slots.
-        Value *prefix = fp + code_object->get_first_free_arg_encoded_reg();
-        return std::min(ordinary_bound, prefix + last_live_prefix_offset);
+        assert(code_object->has_continuation_slots());
+        return lowest_live_stack_slot_for_current_frame(fp, code_object) + 1;
     }
 
     static ALWAYSINLINE void
@@ -576,19 +553,15 @@ namespace cl
         ScopedRoot operand1_root(thread, HeapReferenceSlot(&operands[1]));
         ScopedRoot operand2_root(thread, HeapReferenceSlot(&operands[2]));
 
-        Value *lowest_live_slot = lowest_live_stack_slot_for_safepoint(
-            frame.fp, frame.pc, frame.code);
-        // The adapter needs an aligned frontier. Include the last live
-        // continuation slot even when it ends on an odd stack slot.
-        uintptr_t frontier = reinterpret_cast<uintptr_t>(lowest_live_slot);
-        frontier &= ~(FrameAlignmentBytes - 1);
-        thread.set_clover_frame_frontier(reinterpret_cast<Value *>(frontier));
+        set_clover_frame_frontier_for_native_call(&thread, frame.fp,
+                                                  frame.code);
 
         const bool reflected = order == OperatorOperandOrder::Reflected;
         OperatorCallResult result = bind_and_call_special_method(
             thread, operands[reflected ? 1 : 0], selected, [&](Value hook) {
-                const Value args[] = {operands[reflected ? 0 : 1], operands[2]};
-                return thread.call_value_positional(hook, args, n_user_args);
+                return thread.call_value_positional(hook, n_user_args,
+                                                    operands[reflected ? 0 : 1],
+                                                    operands[2]);
             });
         frame.pc = frame.code->interpreted_pc_for_offset(offset);
         return result;
@@ -641,7 +614,7 @@ namespace cl
     op_committed_safepoint_with_accumulator_slow(PARAMS)
     {
         thread->publish_safepoint_scan_record(SafepointScanRecord::interpreter(
-            lowest_live_stack_slot_for_safepoint(fp, pc, code_object), fp, pc,
+            lowest_live_stack_slot_for_current_frame(fp, code_object), fp, pc,
             *code_object, accumulator));
         accumulator =
             thread->handle_safepoint(accumulator, fp, pc, code_object);
@@ -1191,38 +1164,6 @@ namespace cl
         COMPLETE();
     }
 
-    [[maybe_unused]] NOINLINE static jit::JitCodeObject *
-    compile_and_publish_jit_slow(ThreadState *thread, CodeObject *code_object)
-    {
-        auto compilation = jit::compile_jit_code(*thread, *code_object);
-        if(!compilation)
-        {
-            return nullptr;
-        }
-
-        jit::JitCodeObject *jit_code = std::move(compilation).value();
-        code_object->publish_jit_code(jit_code);
-        return jit_code;
-    }
-
-    static ALWAYSINLINE jit::JitCodeObject *
-    select_jit_code(ThreadState *thread, CodeObject *code_object)
-    {
-        if(jit::JitCodeObject *jit_code = code_object->get_jit_code())
-        {
-            return jit_code;
-        }
-        if constexpr(!jit::JitTieringEnabled)
-        {
-            return nullptr;
-        }
-        if(!code_object->consume_jit_tiering_budget())
-        {
-            return nullptr;
-        }
-        return compile_and_publish_jit_slow(thread, code_object);
-    }
-
     static ALWAYSINLINE DispatchTableEntry invoke_function_at_new_fp(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object, TValue<Function> function,
@@ -1235,24 +1176,27 @@ namespace cl
 
         accumulator = function.raw_value();
 
-        jit::JitCodeObject *jit_code =
-            select_jit_code(thread, target_code_object);
-        if(jit_code == nullptr)
-        {
-            fp = new_fp;
-            code_object = target_code_object;
-            pc = code_object->code.data();
-            return nullptr;
-        }
-
+        target_code_object->clear_interpreter_parameter_padding(new_fp);
         fp = new_fp;
         code_object = target_code_object;
         pc = code_object->code.data();
-        dispatch = reinterpret_cast<void *>(
-            jit_code->entry().bits_for_indirect_target());
-        return reinterpret_cast<DispatchTableEntry>(
-            jit_code->interpreter_tail_entry_thunk()
-                .bits_for_indirect_target());
+
+#if defined(__aarch64__)
+        if(jit::JitCodeObject *jit_code = target_code_object->get_jit_code();
+           jit_code != nullptr &&
+           target_code_object->function_signature.n_parameters <=
+               jit::MaxRegisterEntryParameters &&
+           jit_code->managed_frame_spill_extent() == 0 &&
+           !thread->safepoint_requested())
+        {
+            dispatch = reinterpret_cast<void *>(
+                jit_code->entry().bits_for_indirect_target());
+            return reinterpret_cast<DispatchTableEntry>(
+                jit_code->interpreter_tail_entry_thunk()
+                    .bits_for_indirect_target());
+        }
+#endif
+        return nullptr;
     }
 
     static ALWAYSINLINE uint32_t bound_positional_count(uint32_t n_args,
@@ -1273,27 +1217,73 @@ namespace cl
         return existing_receiver;
     }
 
-    static ALWAYSINLINE void prepend_call_argument(Value *fp,
-                                                   int32_t first_arg_reg,
-                                                   uint32_t n_args, Value self)
+    struct PositionalCallArguments
     {
-        // Keep the first slot aligned while extending the outgoing span.
-        for(int32_t i = int32_t(n_args); i > 0; --i)
+        // Arguments descend from first. A bound receiver is a separate source.
+        Value *first;
+        uint32_t count;
+        Value receiver = Value::not_present();
+
+        uint32_t size() const { return count + !receiver.is_not_present(); }
+    };
+
+    template <uint32_t Count> struct OperatorCallArguments
+    {
+        static_assert(Count <= 2);
+        Value receiver;
+        Value first = Value::not_present();
+        Value second = Value::not_present();
+
+        uint32_t size() const { return Count + !receiver.is_not_present(); }
+    };
+
+    static ALWAYSINLINE void
+    copy_positional_arguments(Value *destination, PositionalCallArguments args,
+                              uint32_t count)
+    {
+        if(count == 0)
         {
-            fp[first_arg_reg - i] = fp[first_arg_reg - i + 1];
+            return;
         }
-        fp[first_arg_reg] = self;
+        if(!args.receiver.is_not_present())
+        {
+            *destination-- = args.receiver;
+            --count;
+        }
+        for(uint32_t i = 0; i < count; ++i)
+        {
+            destination[-int32_t(i)] = args.first[-int32_t(i)];
+        }
     }
 
-    static ALWAYSINLINE uint32_t prepare_call_argument_slots(
-        Value *fp, int32_t first_arg_reg, uint32_t n_args, Value callable,
-        ReceiverBinding binding)
+    template <uint32_t Count>
+    static ALWAYSINLINE void
+    copy_positional_arguments(Value *destination,
+                              OperatorCallArguments<Count> args, uint32_t count)
     {
-        if(binding == ReceiverBinding::PrependCallable)
+        if(count == 0)
         {
-            prepend_call_argument(fp, first_arg_reg, n_args, callable);
+            return;
         }
-        return bound_positional_count(n_args, binding);
+        if(!args.receiver.is_not_present())
+        {
+            *destination-- = args.receiver;
+            --count;
+        }
+        if constexpr(Count >= 1)
+        {
+            if(count >= 1)
+            {
+                destination[0] = args.first;
+            }
+        }
+        if constexpr(Count == 2)
+        {
+            if(count == 2)
+            {
+                destination[-1] = args.second;
+            }
+        }
     }
 
     static ALWAYSINLINE void
@@ -1534,19 +1524,74 @@ namespace cl
     }
 
     static ALWAYSINLINE TValue<Tuple>
-    make_varargs_argument(ThreadState *thread, Value *new_fp,
-                          TValue<Function> fun, uint32_t n_args)
+    make_varargs_argument(ThreadState *thread, PositionalCallArguments args,
+                          uint32_t n_fixed_args)
     {
-        uint32_t n_positional_parameters =
-            fun.extract()->call_signature.function.n_positional_parameters;
-        uint32_t n_extra_args = n_args > n_positional_parameters
-                                    ? n_args - n_positional_parameters
-                                    : 0;
-        CodeObject *target_code_object = fun.extract()->code_object.extract();
-        return Tuple::from_frame_arguments(
-            thread, new_fp,
-            target_code_object->encode_reg(n_positional_parameters),
-            n_extra_args);
+        if(n_fixed_args == args.size())
+        {
+            return thread->make_object_value<Tuple>(size_t(0));
+        }
+        if(args.receiver.is_not_present())
+        {
+            return Tuple::from_frame_arguments(thread,
+                                               args.first - n_fixed_args, 0,
+                                               args.count - n_fixed_args);
+        }
+        if(n_fixed_args != 0)
+        {
+            uint32_t from_span = n_fixed_args - 1;
+            return Tuple::from_frame_arguments(thread, args.first - from_span,
+                                               0, args.count - from_span);
+        }
+
+        TValue<Tuple> tuple = thread->make_object_value<Tuple>(args.size());
+        tuple.extract()->initialize_item_unchecked(0, args.receiver);
+        for(uint32_t i = 0; i < args.count; ++i)
+        {
+            tuple.extract()->initialize_item_unchecked(i + 1,
+                                                       args.first[-int32_t(i)]);
+        }
+        return tuple;
+    }
+
+    template <uint32_t Count>
+    static NOINLINE TValue<Tuple>
+    make_operator_varargs_argument(ThreadState *thread, Value receiver,
+                                   Value first, Value second,
+                                   uint32_t n_fixed_args)
+    {
+        const bool has_receiver = !receiver.is_not_present();
+        uint32_t index = Count + has_receiver - n_fixed_args;
+        TValue<Tuple> tuple = thread->make_object_value<Tuple>(index);
+        if constexpr(Count == 2)
+        {
+            if(index > 0)
+            {
+                tuple.extract()->initialize_item_unchecked(--index, second);
+            }
+        }
+        if constexpr(Count >= 1)
+        {
+            if(index > 0)
+            {
+                tuple.extract()->initialize_item_unchecked(--index, first);
+            }
+        }
+        if(index > 0)
+        {
+            tuple.extract()->initialize_item_unchecked(--index, receiver);
+        }
+        return tuple;
+    }
+
+    template <uint32_t Count>
+    static ALWAYSINLINE TValue<Tuple>
+    make_varargs_argument(ThreadState *thread,
+                          OperatorCallArguments<Count> args,
+                          uint32_t n_fixed_args)
+    {
+        return make_operator_varargs_argument<Count>(
+            thread, args.receiver, args.first, args.second, n_fixed_args);
     }
 
     static ALWAYSINLINE void store_varargs_argument(Value *new_fp,
@@ -1580,48 +1625,21 @@ namespace cl
             kwargs_dict.raw_value();
     }
 
-    static ALWAYSINLINE TValue<Dict>
-    make_and_store_kwargs_argument(ThreadState *thread, Value *new_fp,
-                                   TValue<Function> fun)
-    {
-        TValue<Dict> kwargs_dict = make_kwargs_argument(thread);
-        store_kwargs_argument(new_fp, fun, kwargs_dict);
-        return kwargs_dict;
-    }
-
-    static ALWAYSINLINE Value *
-    new_frame_pointer_from_first_arg(Value *fp, TValue<Function> fun,
-                                     int32_t first_arg_reg)
-    {
-        int32_t new_fp_reg = first_arg_reg -
-                             int32_t(fun.extract()
-                                         ->code_object.extract()
-                                         ->get_padded_n_parameters()) +
-                             1 - FrameHeaderSizeAboveFp;
-        return fp + new_fp_reg;
-    }
-
-    static ALWAYSINLINE Value *
-    new_frame_pointer_from_first_arg(Value *fp, CodeObject *target_code_object,
-                                     int32_t first_arg_reg)
-    {
-        int32_t new_fp_reg =
-            first_arg_reg -
-            int32_t(target_code_object->get_padded_n_parameters()) + 1 -
-            FrameHeaderSizeAboveFp;
-        return fp + new_fp_reg;
-    }
-
     static ALWAYSINLINE void enter_code_object_frame_from_prepared_args(
         Value *&fp, const uint8_t *&pc, CodeObject *&code_object,
         CodeObject *target_code_object, int32_t first_arg_reg,
         uint32_t instr_len)
     {
-        Value *new_fp = new_frame_pointer_from_first_arg(fp, target_code_object,
-                                                         first_arg_reg);
+        Value *caller_low =
+            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *new_fp =
+            target_code_object->interpreter_frame_pointer(caller_low);
+        uint32_t n_args = target_code_object->function_signature.n_parameters;
+        copy_positional_arguments(caller_low - 1, {fp + first_arg_reg, n_args},
+                                  n_args);
+        target_code_object->clear_interpreter_parameter_padding(new_fp);
         assert(is_stack_frame_aligned(new_fp));
         pc += instr_len;
-
         initialize_frame_header(new_fp, fp, code_object, pc);
 
         fp = new_fp;
@@ -1629,51 +1647,55 @@ namespace cl
         pc = code_object->code.data();
     }
 
+    template <typename Arguments = PositionalCallArguments>
     static ALWAYSINLINE DispatchTableEntry
     enter_function_frame_from_positional_args(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object, TValue<Function> fun,
-        int32_t first_arg_reg, uint32_t n_args, uint32_t instr_len,
-        FunctionCallAdaptation adaptation)
+        Arguments args, uint32_t instr_len, FunctionCallAdaptation adaptation)
     {
-        Value *new_fp =
-            new_frame_pointer_from_first_arg(fp, fun, first_arg_reg);
         CodeObject *target_code_object = fun.extract()->code_object.extract();
-        if(likely(adaptation == FunctionCallAdaptation::FixedArity))
-        {
-            return invoke_function_at_new_fp(
-                accumulator, thread, fp, pc, dispatch, code_object, fun,
-                target_code_object, new_fp, instr_len);
-        }
-        if(adaptation == FunctionCallAdaptation::Defaultable)
-        {
-            initialize_missing_default_arguments(new_fp, fun, n_args);
-            return invoke_function_at_new_fp(
-                accumulator, thread, fp, pc, dispatch, code_object, fun,
-                target_code_object, new_fp, instr_len);
-        }
+        Value *caller_low =
+            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *new_fp =
+            target_code_object->interpreter_frame_pointer(caller_low);
+        uint32_t n_positional = std::min<uint32_t>(
+            args.size(),
+            fun.extract()->call_signature.function.n_positional_parameters);
 
-        assert(adaptation == FunctionCallAdaptation::Full);
-        Tuple *varargs_tuple = nullptr;
-        if(fun.extract()->has_varargs())
+        if(unlikely(adaptation == FunctionCallAdaptation::Full))
         {
-            varargs_tuple =
-                make_varargs_argument(thread, new_fp, fun, n_args).extract();
+            Tuple *varargs = nullptr;
+            Dict *kwargs = nullptr;
+            if(fun.extract()->has_varargs())
+            {
+                varargs =
+                    make_varargs_argument(thread, args, n_positional).extract();
+            }
+            if(fun.extract()->has_kwargs())
+            {
+                kwargs = make_kwargs_argument(thread).extract();
+            }
+            if(fun.extract()->default_parameters.value().has_value())
+            {
+                initialize_missing_default_arguments(new_fp, fun, n_positional);
+            }
+            if(varargs != nullptr)
+            {
+                store_varargs_argument(new_fp, fun,
+                                       TValue<Tuple>::from_oop(varargs));
+            }
+            if(kwargs != nullptr)
+            {
+                store_kwargs_argument(new_fp, fun,
+                                      TValue<Dict>::from_oop(kwargs));
+            }
         }
-        if(fun.extract()->default_parameters.value().has_value())
+        else if(adaptation == FunctionCallAdaptation::Defaultable)
         {
-            initialize_missing_default_arguments(new_fp, fun, n_args);
+            initialize_missing_default_arguments(new_fp, fun, n_positional);
         }
-        if(fun.extract()->has_varargs())
-        {
-            assert(varargs_tuple != nullptr);
-            store_varargs_argument(new_fp, fun,
-                                   TValue<Tuple>::from_oop(varargs_tuple));
-        }
-        if(fun.extract()->has_kwargs())
-        {
-            (void)make_and_store_kwargs_argument(thread, new_fp, fun);
-        }
+        copy_positional_arguments(caller_low - 1, args, n_positional);
         return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
                                          code_object, fun, target_code_object,
                                          new_fp, instr_len);
@@ -1685,18 +1707,18 @@ namespace cl
                                            const uint8_t *&pc, void *&dispatch,
                                            CodeObject *&code_object,
                                            FunctionCallInlineCache &cache,
-                                           int32_t first_arg_reg,
+                                           PositionalCallArguments args,
                                            uint32_t instr_len)
     {
         assert(cache.adaptation == FunctionCallAdaptation::FixedArity);
         TValue<Function> function = TValue<Function>::from_oop(cache.function);
-        CodeObject *target_code_object =
-            function.extract()->code_object.extract();
-        int32_t new_fp_reg =
-            first_arg_reg -
-            int32_t(target_code_object->get_padded_n_parameters()) + 1 -
-            FrameHeaderSizeAboveFp;
-        Value *new_fp = fp + new_fp_reg;
+        CodeObject *target_code_object = cache.code_object;
+        assert(target_code_object == function.extract()->code_object.extract());
+        Value *caller_low =
+            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *new_fp =
+            target_code_object->interpreter_frame_pointer(caller_low);
+        copy_positional_arguments(caller_low - 1, args, args.size());
         return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
                                          code_object, function,
                                          target_code_object, new_fp, instr_len);
@@ -1705,125 +1727,106 @@ namespace cl
     static ALWAYSINLINE DispatchTableEntry enter_positional_call_from_cache(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        FunctionCallInlineCache &cache, int32_t first_arg_reg, uint32_t n_args,
+        FunctionCallInlineCache &cache, PositionalCallArguments args,
         uint32_t instr_len)
     {
-        TValue<Function> function = TValue<Function>::from_oop(cache.function);
         if(likely(cache.adaptation == FunctionCallAdaptation::FixedArity))
         {
             return enter_fixed_positional_call_from_cache(
-                accumulator, thread, fp, pc, dispatch, code_object, cache,
-                first_arg_reg, instr_len);
+                accumulator, thread, fp, pc, dispatch, code_object, cache, args,
+                instr_len);
         }
 
+        TValue<Function> function = TValue<Function>::from_oop(cache.function);
         return enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function,
-            first_arg_reg, n_args, instr_len, cache.adaptation);
+            accumulator, thread, fp, pc, dispatch, code_object, function, args,
+            instr_len, cache.adaptation);
     }
 
     [[nodiscard]] static Expected<DispatchTableEntry>
     enter_resolved_positional_call(ThreadState *thread, Value *&fp,
                                    const uint8_t *&pc, void *&dispatch,
                                    CodeObject *&code_object, Value &accumulator,
-                                   TValue<Function> function, Value receiver,
-                                   int32_t first_arg_reg, uint32_t n_args,
+                                   TValue<Function> function,
+                                   PositionalCallArguments args,
                                    uint32_t instr_len)
     {
-        bool has_receiver = !receiver.is_not_present();
         FunctionCallInlineCache local_cache;
         CL_TRY(build_and_populate_positional_call_cache(
-            local_cache, CallTargetDescriptor{function, {}},
-            n_args + has_receiver));
-        if(has_receiver)
-        {
-            prepend_call_argument(fp, first_arg_reg, n_args, receiver);
-        }
+            local_cache, CallTargetDescriptor{function, {}}, args.size()));
         return Expected<DispatchTableEntry>::ok(
-            enter_positional_call_from_cache(
-                accumulator, thread, fp, pc, dispatch, code_object, local_cache,
-                first_arg_reg, n_args + has_receiver, instr_len));
+            enter_positional_call_from_cache(accumulator, thread, fp, pc,
+                                             dispatch, code_object, local_cache,
+                                             args, instr_len));
     }
 
     static ALWAYSINLINE DispatchTableEntry
     enter_function_frame_from_keyword_args(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        KeywordCallInlineCache &cache, int32_t first_arg_reg,
-        uint32_t n_pos_args, int32_t first_kw_value_reg, uint32_t n_kw_args,
+        KeywordCallInlineCache &cache, PositionalCallArguments args,
+        int32_t first_kw_value_reg, uint32_t n_kw_args,
         uint8_t keyword_names_idx, uint32_t instr_len)
     {
         TValue<Function> fun = TValue<Function>::from_oop(cache.function);
-        Value *new_fp = new_frame_pointer_from_first_arg(fp, cache.code_object,
-                                                         first_arg_reg);
+        Value *caller_low =
+            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *new_fp =
+            cache.code_object->interpreter_frame_pointer(caller_low);
+        uint32_t n_positional = std::min<uint32_t>(
+            args.size(),
+            fun.extract()->call_signature.function.n_positional_parameters);
 
-        Dict *kwargs_dict = nullptr;
-        bool has_kwargs = fun.extract()->has_kwargs();
-        if(cache.adaptation == FunctionCallAdaptation::Full)
+        Tuple *varargs = nullptr;
+        Dict *kwargs = nullptr;
+        assert(n_kw_args == 0 || cache.keyword_dest_regs != nullptr);
+        if(unlikely(cache.adaptation == FunctionCallAdaptation::Full))
         {
-            Tuple *varargs_tuple = nullptr;
             if(fun.extract()->has_varargs())
             {
-                varargs_tuple =
-                    make_varargs_argument(thread, new_fp, fun, n_pos_args)
-                        .extract();
+                varargs =
+                    make_varargs_argument(thread, args, n_positional).extract();
             }
-            if(fun.extract()->default_parameters.value().has_value())
+            if(fun.extract()->has_kwargs())
             {
-                initialize_default_parameters_from_slot(
-                    new_fp, fun, cache.default_fill_start_slot);
-            }
-            if(fun.extract()->has_varargs())
-            {
-                assert(varargs_tuple != nullptr);
-                store_varargs_argument(new_fp, fun,
-                                       TValue<Tuple>::from_oop(varargs_tuple));
-            }
-            if(has_kwargs)
-            {
-                kwargs_dict =
-                    make_and_store_kwargs_argument(thread, new_fp, fun)
-                        .extract();
+                kwargs = make_kwargs_argument(thread).extract();
+                TValue<Tuple> names = TValue<Tuple>::from_value_assumed(
+                    code_object->constant_table[keyword_names_idx].value());
+                assert(names.extract()->size() == n_kw_args);
+                for(uint32_t idx = 0; idx < n_kw_args; ++idx)
+                {
+                    if(cache.keyword_dest_regs[idx] == KeywordDestKwargsDict)
+                    {
+                        kwargs->string_keyed_insert(
+                            TValue<String>::from_value_unchecked(
+                                names.extract()->item_unchecked(idx)),
+                            fp[first_kw_value_reg - int32_t(idx)]);
+                    }
+                }
             }
         }
-        else if(cache.adaptation != FunctionCallAdaptation::FixedArity &&
-                fun.extract()->default_parameters.value().has_value())
+        if(cache.adaptation != FunctionCallAdaptation::FixedArity &&
+           fun.extract()->default_parameters.value().has_value())
         {
             initialize_default_parameters_from_slot(
                 new_fp, fun, cache.default_fill_start_slot);
         }
-
-        assert(n_kw_args == 0 || cache.keyword_dest_regs != nullptr);
-        if(unlikely(cache.adaptation == FunctionCallAdaptation::Full &&
-                    has_kwargs))
+        if(varargs != nullptr)
         {
-            Value keyword_names_value =
-                code_object->constant_table[keyword_names_idx].value();
-            TValue<Tuple> keyword_names =
-                TValue<Tuple>::from_value_assumed(keyword_names_value);
-            assert(keyword_names.extract()->size() == n_kw_args);
-            for(uint32_t kw_idx = 0; kw_idx < n_kw_args; ++kw_idx)
-            {
-                int8_t dest = cache.keyword_dest_regs[kw_idx];
-                Value value = fp[first_kw_value_reg - int32_t(kw_idx)];
-                if(dest == KeywordDestKwargsDict)
-                {
-                    assert(kwargs_dict != nullptr);
-                    kwargs_dict->string_keyed_insert(
-                        TValue<String>::from_value_unchecked(
-                            keyword_names.extract()->item_unchecked(kw_idx)),
-                        value);
-                    continue;
-                }
-                new_fp[dest] = value;
-            }
+            store_varargs_argument(new_fp, fun,
+                                   TValue<Tuple>::from_oop(varargs));
         }
-        else
+        if(kwargs != nullptr)
         {
-            for(uint32_t kw_idx = 0; kw_idx < n_kw_args; ++kw_idx)
+            store_kwargs_argument(new_fp, fun, TValue<Dict>::from_oop(kwargs));
+        }
+        copy_positional_arguments(caller_low - 1, args, n_positional);
+        for(uint32_t idx = 0; idx < n_kw_args; ++idx)
+        {
+            int8_t dest = cache.keyword_dest_regs[idx];
+            if(dest != KeywordDestKwargsDict)
             {
-                int8_t dest = cache.keyword_dest_regs[kw_idx];
-                assert(dest != KeywordDestKwargsDict);
-                new_fp[dest] = fp[first_kw_value_reg - int32_t(kw_idx)];
+                new_fp[dest] = fp[first_kw_value_reg - int32_t(idx)];
             }
         }
 
@@ -1860,8 +1863,7 @@ namespace cl
         void *&dispatch, CodeObject *&code_object,
         ExpandedCallInlineCache &cache,
         ExpandedCallPositionalArguments positional, TValue<Dict> keywords,
-        int32_t first_arg_reg, uint32_t instr_len,
-        DispatchTableEntry &jit_entry)
+        uint32_t instr_len, DispatchTableEntry &jit_entry)
     {
         if(unlikely(keywords.extract()->get_shape() !=
                     thread->get_exact_dict_string_key_shape()))
@@ -1875,8 +1877,9 @@ namespace cl
             TValue<Function>::from_oop(cache.function));
         ExpandedCallMode mode = cache.mode;
         CodeObject *target_code = function.extract()->code_object.extract();
-        Value *new_fp =
-            new_frame_pointer_from_first_arg(fp, target_code, first_arg_reg);
+        Value *caller_low =
+            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *new_fp = target_code->interpreter_frame_pointer(caller_low);
         Owned<Value> live_prefix(positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
@@ -1897,36 +1900,22 @@ namespace cl
             ExpandedCallBindingPlan plan =
                 CL_TRY(build_expanded_call_binding_plan(
                     function.value(), uint32_t(positional.size()), keywords));
-            apply_expanded_call_binding_plan(
-                thread, function.value(), positional, keywords, plan, new_fp);
+            const ExpandedCallBindingPlan *binding_plan = &plan;
             if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
             {
                 assert(cache.guard.kind != CallTargetGuardKind::Empty);
                 cache.binding_plan = make_expanded_call_cache_entry(
                     uint32_t(positional.size()), keywords, std::move(plan));
+                binding_plan = &cache.binding_plan->plan;
             }
+            apply_expanded_call_binding_plan(thread, function.value(),
+                                             positional, keywords,
+                                             *binding_plan, new_fp);
         }
         jit_entry = invoke_function_at_new_fp(
             accumulator, thread, fp, pc, dispatch, code_object,
             function.value(), target_code, new_fp, instr_len);
         return Expected<void>::ok();
-    }
-
-    static ALWAYSINLINE int32_t prepare_method_call_argument_slots(
-        Value *fp, int32_t receiver_reg, uint32_t n_user_args, Value self)
-    {
-        if(!self.is_not_present())
-        {
-            fp[receiver_reg] = self;
-            return receiver_reg;
-        }
-
-        for(uint32_t arg_idx = 0; arg_idx < n_user_args; ++arg_idx)
-        {
-            int32_t target_reg = receiver_reg - int32_t(arg_idx);
-            fp[target_reg] = fp[target_reg - 1];
-        }
-        return receiver_reg;
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -1947,53 +1936,83 @@ namespace cl
         pc = target.interpreted_pc;
     }
 
+    static ALWAYSINLINE const uint8_t *
+    binary_operator_pc_for_retry(const uint8_t *continuation_pc)
+    {
+        constexpr auto distance =
+            bytecode_format_info(
+                BytecodeFormat::RegisterOperatorCacheWithContinuation)
+                .continuation_offset;
+        static_assert(distance ==
+                      bytecode_format_info(
+                          BytecodeFormat::Smi8OperatorCacheWithContinuation)
+                          .continuation_offset);
+        return continuation_pc - distance;
+    }
+
+    static ALWAYSINLINE bool
+    binary_operator_retry_uses_immediate(const uint8_t *operator_pc)
+    {
+        return bytecode_info(Bytecode(operator_pc[0])).format ==
+               BytecodeFormat::Smi8OperatorCacheWithContinuation;
+    }
+
+    static ALWAYSINLINE void save_binary_operator_continuation(
+        Value *fp, CodeObject *code_object, const uint8_t *continuation_pc,
+        uint32_t resume_index, Value operand0, Value operand1)
+    {
+        if(Bytecode(continuation_pc[0]) ==
+           Bytecode::CheckOperatorNotImplemented)
+        {
+            Value operand = binary_operator_retry_uses_immediate(
+                                binary_operator_pc_for_retry(continuation_pc))
+                                ? operand0
+                                : operand1;
+            setup_operator_continuation_prefix(
+                continuation_slots(fp, code_object), resume_index, operand);
+        }
+    }
+
+    static ALWAYSINLINE void
+    save_ternary_operator_continuation(Value *fp, CodeObject *code_object,
+                                       const uint8_t *continuation_pc,
+                                       uint32_t resume_index, Value operand2)
+    {
+        if(Bytecode(continuation_pc[0]) ==
+           Bytecode::CheckTernaryOperatorNotImplemented)
+        {
+            setup_operator_continuation_prefix(
+                continuation_slots(fp, code_object), resume_index, operand2);
+        }
+    }
+
     static ALWAYSINLINE DispatchTableEntry
     enter_binary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorWalkDescriptor &descriptor,
-        OperatorDispatchTableId table_id, Value operand0, Value operand1,
-        const uint8_t *continuation_pc)
+        const OperatorWalkDescriptor &descriptor, Value operand0,
+        Value operand1, const uint8_t *continuation_pc)
     {
         const OperatorInlineCache &entry = descriptor.cache_entry;
         assert(entry.function != nullptr);
         assert(entry.n_args == 1 || entry.n_args == 2);
 
-        int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        setup_binary_operator_continuation_prefix(fp, prefix_reg, table_id,
-                                                  descriptor.resume_index,
-                                                  operand0, operand1);
+        save_binary_operator_continuation(fp, code_object, continuation_pc,
+                                          descriptor.resume_index, operand0,
+                                          operand1);
         bool reflected = operator_step_action_is_reflected(descriptor.action);
-        int32_t first_arg_reg = prefix_reg - 4;
-        Value self = Value::not_present();
-        if(unlikely(reflected))
-        {
-            fp[first_arg_reg] = operand1;
-            fp[first_arg_reg - 1] = operand0;
-            if(likely(entry.has_self))
-            {
-                self = operand1;
-            }
-        }
-        else
-        {
-            fp[first_arg_reg] = operand0;
-            fp[first_arg_reg - 1] = operand1;
-            if(likely(entry.has_self))
-            {
-                self = operand0;
-            }
-        }
-        first_arg_reg =
-            prepare_method_call_argument_slots(fp, first_arg_reg, 1, self);
+        Value other = reflected ? operand0 : operand1;
+        Value self = entry.has_self ? (reflected ? operand1 : operand0)
+                                    : Value::not_present();
 
         assert(continuation_pc >= pc);
         uint32_t continuation_instr_len = uint32_t(continuation_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), first_arg_reg,
-                entry.n_args, continuation_instr_len, entry.adaptation);
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<1>{self, other}, continuation_instr_len,
+                entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2002,46 +2021,29 @@ namespace cl
     enter_cached_binary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorInlineCache &entry, OperatorDispatchTableId table_id,
-        Value operand0, Value operand1, const uint8_t *continuation_pc)
+        const OperatorInlineCache &entry, Value operand0, Value operand1,
+        const uint8_t *continuation_pc)
     {
         assert(entry.function != nullptr);
         assert(entry.n_args == 1 || entry.n_args == 2);
         assert(entry.resume_index != UINT32_MAX);
 
-        int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        setup_binary_operator_continuation_prefix(
-            fp, prefix_reg, table_id, entry.resume_index, operand0, operand1);
-        int32_t first_arg_reg = prefix_reg - 4;
-        Value self = Value::not_present();
-        if(unlikely(entry.reflected_untrusted_call))
-        {
-            fp[first_arg_reg] = operand1;
-            fp[first_arg_reg - 1] = operand0;
-            if(likely(entry.has_self))
-            {
-                self = operand1;
-            }
-        }
-        else
-        {
-            fp[first_arg_reg] = operand0;
-            fp[first_arg_reg - 1] = operand1;
-            if(likely(entry.has_self))
-            {
-                self = operand0;
-            }
-        }
-        first_arg_reg =
-            prepare_method_call_argument_slots(fp, first_arg_reg, 1, self);
+        save_binary_operator_continuation(fp, code_object, continuation_pc,
+                                          entry.resume_index, operand0,
+                                          operand1);
+        bool reflected = entry.reflected_untrusted_call;
+        Value other = reflected ? operand0 : operand1;
+        Value self = entry.has_self ? (reflected ? operand1 : operand0)
+                                    : Value::not_present();
 
         assert(continuation_pc >= pc);
         uint32_t continuation_instr_len = uint32_t(continuation_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), first_arg_reg,
-                entry.n_args, continuation_instr_len, entry.adaptation);
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<1>{self, other}, continuation_instr_len,
+                entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2056,17 +2058,15 @@ namespace cl
         assert(entry.function != nullptr);
         assert(entry.n_args == 2);
 
-        int32_t first_arg_reg = code_object->get_first_free_arg_encoded_reg();
-        fp[first_arg_reg] = container;
-        fp[first_arg_reg - 1] = needle;
-
         assert(next_pc >= pc);
         uint32_t instr_len = uint32_t(next_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), first_arg_reg,
-                entry.n_args, instr_len, entry.adaptation);
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<2>{Value::not_present(), container,
+                                         needle},
+                instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2075,51 +2075,28 @@ namespace cl
     enter_ternary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorWalkDescriptor &descriptor,
-        OperatorDispatchTableId table_id, Value operand0, Value operand1,
-        Value operand2, const uint8_t *continuation_pc)
+        const OperatorWalkDescriptor &descriptor, Value operand0,
+        Value operand1, Value operand2, const uint8_t *continuation_pc)
     {
         const OperatorInlineCache &entry = descriptor.cache_entry;
         assert(entry.function != nullptr);
         assert(entry.n_args == 2 || entry.n_args == 3);
 
-        int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        setup_ternary_operator_continuation_prefix(
-            fp, prefix_reg, table_id, descriptor.resume_index, operand0,
-            operand1, operand2);
+        save_ternary_operator_continuation(fp, code_object, continuation_pc,
+                                           descriptor.resume_index, operand2);
         bool reflected = operator_step_action_is_reflected(descriptor.action);
-        int32_t first_arg_reg = prefix_reg - 6;
-        Value self = Value::not_present();
-        if(unlikely(reflected))
-        {
-            fp[first_arg_reg] = operand1;
-            fp[first_arg_reg - 1] = operand0;
-            fp[first_arg_reg - 2] = operand2;
-            if(likely(entry.has_self))
-            {
-                self = operand1;
-            }
-        }
-        else
-        {
-            fp[first_arg_reg] = operand0;
-            fp[first_arg_reg - 1] = operand1;
-            fp[first_arg_reg - 2] = operand2;
-            if(likely(entry.has_self))
-            {
-                self = operand0;
-            }
-        }
-        first_arg_reg =
-            prepare_method_call_argument_slots(fp, first_arg_reg, 2, self);
+        Value other = reflected ? operand0 : operand1;
+        Value self = entry.has_self ? (reflected ? operand1 : operand0)
+                                    : Value::not_present();
 
         assert(continuation_pc >= pc);
         uint32_t continuation_instr_len = uint32_t(continuation_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), first_arg_reg,
-                entry.n_args, continuation_instr_len, entry.adaptation);
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<2>{self, other, operand2},
+                continuation_instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2128,50 +2105,28 @@ namespace cl
     enter_cached_ternary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorInlineCache &entry, OperatorDispatchTableId table_id,
-        Value operand0, Value operand1, Value operand2,
-        const uint8_t *continuation_pc)
+        const OperatorInlineCache &entry, Value operand0, Value operand1,
+        Value operand2, const uint8_t *continuation_pc)
     {
         assert(entry.function != nullptr);
         assert(entry.n_args == 2 || entry.n_args == 3);
         assert(entry.resume_index != UINT32_MAX);
 
-        int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        setup_ternary_operator_continuation_prefix(fp, prefix_reg, table_id,
-                                                   entry.resume_index, operand0,
-                                                   operand1, operand2);
-        int32_t first_arg_reg = prefix_reg - 6;
-        Value self = Value::not_present();
-        if(unlikely(entry.reflected_untrusted_call))
-        {
-            fp[first_arg_reg] = operand1;
-            fp[first_arg_reg - 1] = operand0;
-            fp[first_arg_reg - 2] = operand2;
-            if(likely(entry.has_self))
-            {
-                self = operand1;
-            }
-        }
-        else
-        {
-            fp[first_arg_reg] = operand0;
-            fp[first_arg_reg - 1] = operand1;
-            fp[first_arg_reg - 2] = operand2;
-            if(likely(entry.has_self))
-            {
-                self = operand0;
-            }
-        }
-        first_arg_reg =
-            prepare_method_call_argument_slots(fp, first_arg_reg, 2, self);
+        save_ternary_operator_continuation(fp, code_object, continuation_pc,
+                                           entry.resume_index, operand2);
+        bool reflected = entry.reflected_untrusted_call;
+        Value other = reflected ? operand0 : operand1;
+        Value self = entry.has_self ? (reflected ? operand1 : operand0)
+                                    : Value::not_present();
 
         assert(continuation_pc >= pc);
         uint32_t continuation_instr_len = uint32_t(continuation_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), first_arg_reg,
-                entry.n_args, continuation_instr_len, entry.adaptation);
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<2>{self, other, operand2},
+                continuation_instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2205,9 +2160,8 @@ namespace cl
 
     static ALWAYSINLINE DispatchTableEntry dispatch_binary_operator_walk_result(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, Value operand0, Value operand1,
-        const OperatorWalkDescriptor &descriptor,
+        CodeObject *&code_object, Value &accumulator, Value operand0,
+        Value operand1, const OperatorWalkDescriptor &descriptor,
         const uint8_t *continuation_pc, const uint8_t *next_pc,
         OperatorInlineCache *cache)
     {
@@ -2217,7 +2171,7 @@ namespace cl
                 install_operator_cache_if_cacheable(cache, descriptor);
                 return enter_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
-                    descriptor, table_id, operand0, operand1, continuation_pc);
+                    descriptor, operand0, operand1, continuation_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
@@ -2253,9 +2207,9 @@ namespace cl
     static ALWAYSINLINE DispatchTableEntry
     dispatch_ternary_operator_walk_result(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, Value operand0, Value operand1,
-        Value operand2, const OperatorWalkDescriptor &descriptor,
+        CodeObject *&code_object, Value &accumulator, Value operand0,
+        Value operand1, Value operand2,
+        const OperatorWalkDescriptor &descriptor,
         const uint8_t *continuation_pc, const uint8_t *next_pc,
         OperatorInlineCache *cache)
     {
@@ -2265,8 +2219,7 @@ namespace cl
                 install_operator_cache_if_cacheable(cache, descriptor);
                 return enter_ternary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
-                    descriptor, table_id, operand0, operand1, operand2,
-                    continuation_pc);
+                    descriptor, operand0, operand1, operand2, continuation_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
@@ -2311,22 +2264,19 @@ namespace cl
         assert(entry.function != nullptr);
         assert(entry.n_args == 0 || entry.n_args == 1);
 
-        int32_t first_arg_reg = code_object->get_first_free_arg_encoded_reg();
         Value self = Value::not_present();
         if(likely(entry.has_self))
         {
             self = operand0;
         }
-        first_arg_reg =
-            prepare_method_call_argument_slots(fp, first_arg_reg, 0, self);
 
         assert(next_pc >= pc);
         uint32_t instr_len = uint32_t(next_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), first_arg_reg,
-                entry.n_args, instr_len, entry.adaptation);
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<0>{self}, instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2341,22 +2291,19 @@ namespace cl
         assert(entry.function != nullptr);
         assert(entry.n_args == 0 || entry.n_args == 1);
 
-        int32_t first_arg_reg = code_object->get_first_free_arg_encoded_reg();
         Value self = Value::not_present();
         if(likely(entry.has_self))
         {
             self = operand0;
         }
-        first_arg_reg =
-            prepare_method_call_argument_slots(fp, first_arg_reg, 0, self);
 
         assert(next_pc >= pc);
         uint32_t instr_len = uint32_t(next_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), first_arg_reg,
-                entry.n_args, instr_len, entry.adaptation);
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<0>{self}, instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2488,7 +2435,7 @@ namespace cl
             {
                 return enter_cached_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
-                    table_id, operand0, operand1, continuation_pc);
+                    operand0, operand1, continuation_pc);
             }
         }
 
@@ -2501,9 +2448,9 @@ namespace cl
                 operand1, Value::not_present(),
                 {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, pc + continuation_offset,
-            pc + next_offset, &cache);
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, descriptor, pc + continuation_offset, pc + next_offset,
+            &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2538,7 +2485,7 @@ namespace cl
             {
                 return enter_cached_ternary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
-                    table_id, operand0, operand1, operand2, continuation_pc);
+                    operand0, operand1, operand2, continuation_pc);
             }
         }
 
@@ -2550,8 +2497,8 @@ namespace cl
                 OperatorCacheability::CacheableMaybeReflected, operand0,
                 operand1, operand2, {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, pc + continuation_offset,
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, operand2, descriptor, pc + continuation_offset,
             pc + next_offset, &cache);
     }
 
@@ -2583,7 +2530,7 @@ namespace cl
             {
                 return enter_cached_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
-                    table_id, operand0, operand1, next_pc);
+                    operand0, operand1, next_pc);
             }
         }
 
@@ -2594,9 +2541,8 @@ namespace cl
                 operand0, operand1, Value::not_present(),
                 {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, pc + next_offset, pc + next_offset,
-            &cache);
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, descriptor, pc + next_offset, pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2629,7 +2575,7 @@ namespace cl
             {
                 return enter_cached_ternary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
-                    table_id, operand0, operand1, operand2, next_pc);
+                    operand0, operand1, operand2, next_pc);
             }
         }
 
@@ -2640,9 +2586,9 @@ namespace cl
                 operand0, operand1, operand2,
                 {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, pc + next_offset,
-            pc + next_offset, &cache);
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, operand2, descriptor, pc + next_offset, pc + next_offset,
+            &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_unary_operator(
@@ -2727,21 +2673,83 @@ namespace cl
             needle, descriptor, pc + next_offset, &cache);
     }
 
+    static constexpr OperatorDispatchTableId
+    binary_operator_table_for_retry(Bytecode opcode)
+    {
+        switch(opcode)
+        {
+#define OPERATOR_RETRY_PAIR(name)                                              \
+    case Bytecode::name:                                                       \
+        return OperatorDispatchTableId::name;                                  \
+    case Bytecode::InPlace##name:                                              \
+        return OperatorDispatchTableId::InPlace##name
+#define OPERATOR_RETRY_PAIR_WITH_SMI(name)                                     \
+    case Bytecode::name##Smi:                                                  \
+        return OperatorDispatchTableId::name;                                  \
+    case Bytecode::InPlace##name##Smi:                                         \
+        return OperatorDispatchTableId::InPlace##name;                         \
+        OPERATOR_RETRY_PAIR(name)
+
+            OPERATOR_RETRY_PAIR_WITH_SMI(Add);
+            OPERATOR_RETRY_PAIR_WITH_SMI(Sub);
+            OPERATOR_RETRY_PAIR_WITH_SMI(Mul);
+            OPERATOR_RETRY_PAIR(MatMul);
+            OPERATOR_RETRY_PAIR(TrueDiv);
+            OPERATOR_RETRY_PAIR_WITH_SMI(FloorDiv);
+            OPERATOR_RETRY_PAIR_WITH_SMI(BinaryPow);
+            OPERATOR_RETRY_PAIR_WITH_SMI(LShift);
+            OPERATOR_RETRY_PAIR_WITH_SMI(RShift);
+            OPERATOR_RETRY_PAIR_WITH_SMI(Mod);
+            OPERATOR_RETRY_PAIR_WITH_SMI(Or);
+            OPERATOR_RETRY_PAIR_WITH_SMI(And);
+            OPERATOR_RETRY_PAIR_WITH_SMI(Xor);
+
+#undef OPERATOR_RETRY_PAIR_WITH_SMI
+#undef OPERATOR_RETRY_PAIR
+            case Bytecode::TestEqual:
+                return OperatorDispatchTableId::CompareEq;
+            case Bytecode::TestNotEqual:
+                return OperatorDispatchTableId::CompareNe;
+            case Bytecode::TestLess:
+                return OperatorDispatchTableId::CompareLt;
+            case Bytecode::TestLessEqual:
+                return OperatorDispatchTableId::CompareLe;
+            case Bytecode::TestGreater:
+                return OperatorDispatchTableId::CompareGt;
+            case Bytecode::TestGreaterEqual:
+                return OperatorDispatchTableId::CompareGe;
+            default:
+                assert(false &&
+                       "expected a binary operator before its continuation");
+                __builtin_unreachable();
+        }
+    }
+
     static ALWAYSINLINE DispatchTableEntry
     dispatch_binary_operator_from_continuation(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
         CodeObject *&code_object, Value &accumulator,
         const uint8_t *continuation_pc, const uint8_t *next_pc)
     {
-        int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        OperatorDispatchTableId table_id;
-        uint32_t resume_index;
-        read_operator_continuation_header(fp, prefix_reg, table_id,
-                                          resume_index);
+        const uint8_t *operator_pc =
+            binary_operator_pc_for_retry(continuation_pc);
+        OperatorDispatchTableId table_id =
+            binary_operator_table_for_retry(Bytecode(operator_pc[0]));
+        Value *prefix = continuation_slots(fp, code_object);
+        uint32_t resume_index = read_operator_continuation_resume_index(prefix);
+
         Value operand0;
         Value operand1;
-        read_binary_operator_continuation_operands(fp, prefix_reg, operand0,
-                                                   operand1);
+        if(binary_operator_retry_uses_immediate(operator_pc))
+        {
+            operand0 = prefix[-1];
+            operand1 = Value::from_smi(int8_t(operator_pc[1]));
+        }
+        else
+        {
+            operand0 = fp[int8_t(operator_pc[1])];
+            operand1 = prefix[-1];
+        }
 
         const auto continuation_offset = continuation_pc - pc;
         const auto next_offset = next_pc - pc;
@@ -2751,9 +2759,9 @@ namespace cl
                 OperatorCacheability::Uncacheable, operand0, operand1,
                 Value::not_present(), {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, pc + continuation_offset,
-            pc + next_offset, nullptr);
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, descriptor, pc + continuation_offset, pc + next_offset,
+            nullptr);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2762,16 +2770,19 @@ namespace cl
         CodeObject *&code_object, Value &accumulator,
         const uint8_t *continuation_pc, const uint8_t *next_pc)
     {
-        int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        OperatorDispatchTableId table_id;
-        uint32_t resume_index;
-        read_operator_continuation_header(fp, prefix_reg, table_id,
-                                          resume_index);
-        Value operand0;
-        Value operand1;
-        Value operand2;
-        read_ternary_operator_continuation_operands(fp, prefix_reg, operand0,
-                                                    operand1, operand2);
+        constexpr auto distance =
+            bytecode_format_info(
+                BytecodeFormat::RegisterRegisterOperatorCacheWithContinuation)
+                .continuation_offset;
+        const uint8_t *operator_pc = continuation_pc - distance;
+        assert(Bytecode(operator_pc[0]) == Bytecode::TernaryPow);
+        constexpr auto table_id = OperatorDispatchTableId::TernaryPow;
+        Value *prefix = continuation_slots(fp, code_object);
+        uint32_t resume_index = read_operator_continuation_resume_index(prefix);
+
+        Value operand0 = fp[int8_t(operator_pc[1])];
+        Value operand1 = fp[int8_t(operator_pc[2])];
+        Value operand2 = prefix[-1];
 
         const auto continuation_offset = continuation_pc - pc;
         const auto next_offset = next_pc - pc;
@@ -2781,8 +2792,8 @@ namespace cl
                 OperatorCacheability::Uncacheable, operand0, operand1, operand2,
                 {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, pc + continuation_offset,
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, operand2, descriptor, pc + continuation_offset,
             pc + next_offset, nullptr);
     }
 
@@ -2956,11 +2967,9 @@ namespace cl
                 : CL_TRY(resolve_call_with_reentry(thread, fp, pc, code_object,
                                                    accumulator, getter));
 
-        int32_t first_arg_reg = code_object->get_first_free_arg_encoded_reg();
-        fp[first_arg_reg] = fp[int8_t(pc[1])];
         return enter_resolved_positional_call(
             thread, fp, pc, dispatch, code_object, accumulator, target.function,
-            target.receiver, first_arg_reg, 1, instr_len);
+            {fp + int8_t(pc[1]), 1, target.receiver}, instr_len);
     }
 
     NOINLINE static INTERP_CC Value op_load_attr_descriptor_hit(PARAMS)
@@ -2972,7 +2981,6 @@ namespace cl
         assert(plan.path == AttributeReadPlanPath::InstanceClassChain);
         assert(plan.storage_owner != nullptr);
 
-        int32_t first_arg_reg = code_object->get_first_free_arg_encoded_reg();
         Value descriptor =
             plan.storage_owner->read_storage_location(plan.storage_location);
         Value getter = plan.kind == AttributeReadPlanKind::ExactPropertyGet
@@ -2988,24 +2996,17 @@ namespace cl
         }
         else
         {
-            fp[first_arg_reg] = descriptor;
-            fp[first_arg_reg - 1] = receiver;
-            fp[first_arg_reg - 2] =
-                Value::from_oop(thread->class_of_value(receiver));
+            Value args[] = {Value::from_oop(thread->class_of_value(receiver)),
+                            receiver, descriptor};
             jit_entry = enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_value_assumed(plan.constant_or_getter),
-                first_arg_reg, 3, call_instr_len, plan.adaptation);
+                {args + 2, 3}, call_instr_len, plan.adaptation);
         }
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -3074,29 +3075,19 @@ namespace cl
                     prepare_descriptor_get_call(receiver, descriptor);
                 auto function =
                     TValue<Function>::from_value_assumed(call.getter);
-                int32_t first_arg_reg =
-                    code_object->get_first_free_arg_encoded_reg();
-                fp[first_arg_reg] = call.descriptor;
-                fp[first_arg_reg - 1] = call.object;
-                fp[first_arg_reg - 2] = call.owner;
+                Value args[] = {call.owner, call.object, call.descriptor};
                 // Preserve the managed return to FinishLoadMethod.
                 DispatchTableEntry jit_entry;
                 INTERP_TRY(assign_dispatch_entry(
                     enter_resolved_positional_call(
                         thread, fp, pc, dispatch, code_object, accumulator,
-                        function, Value::not_present(), first_arg_reg, 3,
+                        function, {args + 2, 3},
                         bytecode_length(Bytecode::LoadAttr)),
                     jit_entry));
                 if(jit_entry != nullptr)
                 {
                     MUSTTAIL return jit_entry(ARGS);
                 }
-                if(unlikely(thread->safepoint_requested()))
-                {
-                    MUSTTAIL return op_committed_safepoint_with_accumulator_slow(
-                        ARGS);
-                }
-
                 START(0);
                 COMPLETE();
             }
@@ -3412,6 +3403,11 @@ namespace cl
             slots[0] = empty;
             slots[1] = empty;
             slots += 2;
+        }
+        if(unlikely(thread->safepoint_requested()))
+        {
+            pc += instr_len;
+            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         COMPLETE();
     }
@@ -4904,22 +4900,16 @@ namespace cl
     static NOINLINE DispatchTableEntry enter_truthiness_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorInlineCache &entry, Value receiver)
+        const OperatorInlineCache &entry, Value saved_receiver)
     {
-        int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        // Four slots preserve the existing aligned operator-prefix convention.
-        fp[prefix_reg] = Value::from_smi(int64_t(entry.truth_result_kind));
-        fp[prefix_reg - 1] = receiver;
-        fp[prefix_reg - 2] = Value::None();
-        fp[prefix_reg - 3] = Value::None();
-        int32_t first_arg_reg = prefix_reg - 4;
-        Value self = entry.has_self ? receiver : Value::not_present();
-        first_arg_reg =
-            prepare_method_call_argument_slots(fp, first_arg_reg, 0, self);
+        Value *slots = continuation_slots(fp, code_object);
+        slots[0] = Value::from_smi(int64_t(entry.truth_result_kind));
+        slots[-1] = saved_receiver;
+        Value self = entry.has_self ? accumulator : Value::not_present();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object,
-            TValue<Function>::from_oop(entry.function), first_arg_reg,
-            entry.n_args, 2, entry.adaptation);
+            TValue<Function>::from_oop(entry.function),
+            OperatorCallArguments<0>{self}, 2, entry.adaptation);
         return target != nullptr ? target : dispatch_entry_for_pc(dispatch, pc);
     }
 
@@ -5031,17 +5021,20 @@ namespace cl
             START(0);
             COMPLETE();
         }
-        DispatchTableEntry target =
-            enter_truthiness_function(accumulator, thread, fp, pc, dispatch,
-                                      code_object, entry, receiver);
+        constexpr bool preserve_receiver =
+            Completion == TruthinessCompletion::JumpTrue ||
+            Completion == TruthinessCompletion::JumpFalse;
+        DispatchTableEntry target = enter_truthiness_function(
+            accumulator, thread, fp, pc, dispatch, code_object, entry,
+            preserve_receiver ? receiver : Value::not_present());
         MUSTTAIL return target(ARGS);
     }
 
     template <TruthinessCompletion Completion>
     NOINLINE static INTERP_CC Value op_finish_truthiness(PARAMS)
     {
-        int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        Value saved_kind = fp[prefix_reg];
+        Value *slots = continuation_slots(fp, code_object);
+        Value saved_kind = slots[0];
         assert(saved_kind.is_smi());
         assert(saved_kind.get_smi() == int64_t(TruthResultKind::Bool) ||
                saved_kind.get_smi() == int64_t(TruthResultKind::Length));
@@ -5056,7 +5049,7 @@ namespace cl
         Value receiver = Value::not_present();
         if constexpr(Completion == TruthinessCompletion::JumpTrue ||
                      Completion == TruthinessCompletion::JumpFalse)
-            receiver = fp[prefix_reg - 1];
+            receiver = slots[-1];
         complete_truthiness_result<Completion, true>(accumulator, accumulator,
                                                      receiver, pc);
         START(0);
@@ -5387,24 +5380,17 @@ namespace cl
         // Install the fresh destination before callbacks; normal helper returns
         // produce None in the accumulator without a result-store continuation.
         fp[dict_reg] = thread->make_object_value<Dict>().raw_value();
-        int32_t args = code_object->get_first_free_arg_encoded_reg();
-        fp[args] = fp[callable_reg];
-        fp[args - 1] = fp[dict_reg];
-        fp[args - 2] = accumulator;
+        Value args[] = {accumulator, fp[dict_reg], fp[callable_reg]};
         TValue<Function> function =
             exact_general
                 ? thread->get_machine()->call_keyword_merge_function()
                 : thread->get_machine()->call_keyword_mapping_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function, args,
-            3, 3, FunctionCallAdaptation::FixedArity);
+            accumulator, thread, fp, pc, dispatch, code_object, function,
+            {args + 2, 3}, 3, FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
-        }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         START(0);
         COMPLETE();
@@ -5435,25 +5421,18 @@ namespace cl
             START(3);
             COMPLETE();
         }
-        int32_t args = code_object->get_first_free_arg_encoded_reg();
-        fp[args] = fp[callable_reg];
-        fp[args - 1] = fp[dict_reg];
-        fp[args - 2] = accumulator;
+        Value args[] = {accumulator, fp[dict_reg], fp[callable_reg]};
         TValue<Function> function =
             source_shape == thread->get_exact_dict_string_key_shape() ||
                     source_shape == thread->get_exact_dict_general_shape()
                 ? thread->get_machine()->call_keyword_merge_function()
                 : thread->get_machine()->call_keyword_mapping_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function, args,
-            3, 3, FunctionCallAdaptation::FixedArity);
+            accumulator, thread, fp, pc, dispatch, code_object, function,
+            {args + 2, 3}, 3, FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
-        }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         START(0);
         COMPLETE();
@@ -5480,23 +5459,16 @@ namespace cl
             START(5);
             COMPLETE();
         }
-        int32_t args = code_object->get_first_free_arg_encoded_reg();
-        fp[args] = fp[callable_reg];
-        fp[args - 1] = fp[dict_reg];
-        fp[args - 2] = key.raw_value();
-        fp[args - 3] = fp[value_reg];
+        Value args[] = {fp[value_reg], key.raw_value(), fp[dict_reg],
+                        fp[callable_reg]};
         TValue<Function> function =
             thread->get_machine()->call_keyword_add_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
-            accumulator, thread, fp, pc, dispatch, code_object, function, args,
-            4, 5, FunctionCallAdaptation::FixedArity);
+            accumulator, thread, fp, pc, dispatch, code_object, function,
+            {args + 3, 4}, 5, FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
-        }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         START(0);
         COMPLETE();
@@ -5526,21 +5498,15 @@ namespace cl
             COMPLETE();
         }
 
-        int32_t first_arg_reg = code_object->get_first_free_arg_encoded_reg();
-        fp[first_arg_reg] = fp[builder_reg];
-        fp[first_arg_reg - 1] = source;
+        Value args[] = {source, fp[builder_reg]};
         TValue<Function> function =
             thread->get_machine()->list_extend_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            first_arg_reg, 2, 2, FunctionCallAdaptation::FixedArity);
+            {args + 1, 2}, 2, FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
-        }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         START(0);
         COMPLETE();
@@ -5561,20 +5527,15 @@ namespace cl
     NOINLINE static INTERP_CC Value op_to_exact_tuple_slow(PARAMS)
     {
         int8_t source_reg = pc[1];
-        int32_t first_arg_reg = code_object->get_first_free_arg_encoded_reg();
-        fp[first_arg_reg] = fp[source_reg];
+
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_tuple_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            first_arg_reg, 1, 2, FunctionCallAdaptation::FixedArity);
+            {fp + source_reg, 1}, 2, FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
-        }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         START(0);
         COMPLETE();
@@ -5583,20 +5544,15 @@ namespace cl
     NOINLINE static INTERP_CC Value op_to_exact_list_slow(PARAMS)
     {
         int8_t source_reg = pc[1];
-        int32_t first_arg_reg = code_object->get_first_free_arg_encoded_reg();
-        fp[first_arg_reg] = fp[source_reg];
+
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_list_function();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object, function,
-            first_arg_reg, 1, 2, FunctionCallAdaptation::FixedArity);
+            {fp + source_reg, 1}, 2, FunctionCallAdaptation::FixedArity);
         if(target != nullptr)
         {
             MUSTTAIL return target(ARGS);
-        }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
         }
         START(0);
         COMPLETE();
@@ -5715,17 +5671,11 @@ namespace cl
         TValue<CodeObject> body_code = TValue<CodeObject>::from_value_assumed(
             code_object->constant_table[body_const_offset].value());
 
-        const uint8_t *return_pc = pc + create_class_instr_len;
-        Value *new_fp =
-            fp + first_arg_reg -
-            int32_t(round_up_to_abi_alignment(ClassBodyParameterCount)) + 1 -
-            FrameHeaderSizeAboveFp;
-        assert(is_stack_frame_aligned(new_fp));
-        initialize_frame_header(new_fp, fp, code_object, return_pc);
-
-        fp = new_fp;
-        code_object = body_code.extract();
-        pc = code_object->code.data();
+        assert(body_code.extract()->function_signature.n_parameters ==
+               ClassBodyParameterCount);
+        enter_code_object_frame_from_prepared_args(
+            fp, pc, code_object, body_code.extract(), first_arg_reg,
+            create_class_instr_len);
 
         START(0);
         COMPLETE();
@@ -5883,31 +5833,23 @@ namespace cl
                 positional, binding, n_args + has_receiver));
         }
 
-        if constexpr(method)
-        {
-            prepare_method_call_argument_slots(fp, first_arg_reg, n_args,
-                                               target.receiver);
-        }
-        else if(has_receiver)
-        {
-            prepend_call_argument(fp, first_arg_reg, n_args, target.receiver);
-        }
-        n_args += has_receiver;
+        PositionalCallArguments args{fp + first_arg_reg - (method ? 1 : 0),
+                                     n_args, target.receiver};
 
         if constexpr(keyword)
         {
             return Expected<DispatchTableEntry>::ok(
                 enter_function_frame_from_keyword_args(
                     accumulator, thread, fp, pc, dispatch, code_object, named,
-                    first_arg_reg, n_args, int8_t(pc[method ? 3 : 4]),
-                    pc[method ? 4 : 5], pc[method ? 5 : 6], call_instr_len));
+                    args, int8_t(pc[method ? 3 : 4]), pc[method ? 4 : 5],
+                    pc[method ? 5 : 6], call_instr_len));
         }
         else
         {
             return Expected<DispatchTableEntry>::ok(
                 enter_positional_call_from_cache(
                     accumulator, thread, fp, pc, dispatch, code_object,
-                    positional, first_arg_reg, n_args, call_instr_len));
+                    positional, args, call_instr_len));
         }
     }
 
@@ -5923,11 +5865,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -5939,21 +5876,16 @@ namespace cl
         uint32_t n_args = pc[3];
         FunctionCallInlineCache &call_cache =
             code_object->inline_caches.function_call_caches[pc[4]];
-        n_args = prepare_call_argument_slots(fp, first_arg_reg, n_args,
-                                             fp[int8_t(pc[1])],
-                                             call_cache.receiver_binding);
+        Value receiver =
+            call_receiver(fp[int8_t(pc[1])], call_cache.receiver_binding,
+                          Value::not_present());
         DispatchTableEntry jit_entry = enter_positional_call_from_cache(
             accumulator, thread, fp, pc, dispatch, code_object, call_cache,
-            first_arg_reg, n_args, call_instr_len);
+            {fp + first_arg_reg, n_args, receiver}, call_instr_len);
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6027,16 +5959,11 @@ namespace cl
         }
         DispatchTableEntry jit_entry = enter_fixed_positional_call_from_cache(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            first_arg_reg, call_instr_len);
+            {fp + first_arg_reg, n_args}, call_instr_len);
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6068,7 +5995,7 @@ namespace cl
         CL_TRY(enter_function_frame_from_expanded_args<CacheUse>(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
             ExpandedCallPositionalArguments{positional, receiver}, keywords,
-            int8_t(pc[3]), call_instr_len, jit_entry));
+            call_instr_len, jit_entry));
         return Expected<DispatchTableEntry>::ok(jit_entry);
     }
 
@@ -6130,10 +6057,6 @@ namespace cl
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
         START(0);
         COMPLETE();
     }
@@ -6148,22 +6071,16 @@ namespace cl
         uint8_t keyword_names_idx = pc[6];
         KeywordCallInlineCache &cache =
             code_object->inline_caches.keyword_call_caches[pc[7]];
-        n_pos_args = prepare_call_argument_slots(fp, first_arg_reg, n_pos_args,
-                                                 fp[int8_t(pc[1])],
-                                                 cache.receiver_binding);
+        Value receiver = call_receiver(
+            fp[int8_t(pc[1])], cache.receiver_binding, Value::not_present());
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            first_arg_reg, n_pos_args, first_kw_value_reg, n_kw_args,
-            keyword_names_idx, call_instr_len);
+            {fp + first_arg_reg, n_pos_args, receiver}, first_kw_value_reg,
+            n_kw_args, keyword_names_idx, call_instr_len);
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6222,17 +6139,12 @@ namespace cl
 
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            first_arg_reg, n_pos_args, first_kw_value_reg, n_kw_args,
+            {fp + first_arg_reg, n_pos_args}, first_kw_value_reg, n_kw_args,
             keyword_names_idx, call_instr_len);
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6266,12 +6178,9 @@ namespace cl
                     cache, *target, n_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
-            prepare_method_call_argument_slots(fp, first_arg_reg, n_user_args,
-                                               self);
             jit_entry = enter_positional_call_from_cache(
                 accumulator, thread, fp, pc, dispatch, code_object, cache,
-                first_arg_reg, n_user_args + !self.is_not_present(),
-                call_instr_len);
+                {fp + first_arg_reg - 1, n_user_args, self}, call_instr_len);
         }
         else
         {
@@ -6296,23 +6205,15 @@ namespace cl
                     cache, *target, keyword_names, n_args, n_kw_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
-            prepare_method_call_argument_slots(fp, first_arg_reg, n_user_args,
-                                               self);
             jit_entry = enter_function_frame_from_keyword_args(
                 accumulator, thread, fp, pc, dispatch, code_object, cache,
-                first_arg_reg, n_user_args + !self.is_not_present(),
-                first_kw_value_reg, n_kw_args, keyword_names_idx,
-                call_instr_len);
+                {fp + first_arg_reg - 1, n_user_args, self}, first_kw_value_reg,
+                n_kw_args, keyword_names_idx, call_instr_len);
         }
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6335,16 +6236,11 @@ namespace cl
         assert(cache.receiver_binding == ReceiverBinding::None);
         DispatchTableEntry jit_entry = enter_fixed_positional_call_from_cache(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            first_arg_reg, bytecode_length(op));
+            {fp + first_arg_reg, n_args}, bytecode_length(op));
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6367,17 +6263,12 @@ namespace cl
         assert(cache.receiver_binding == ReceiverBinding::None);
         DispatchTableEntry jit_entry = enter_function_frame_from_keyword_args(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
-            first_arg_reg, n_pos_args, int8_t(pc[3]), pc[4], pc[5],
+            {fp + first_arg_reg, n_pos_args}, int8_t(pc[3]), pc[4], pc[5],
             bytecode_length(op));
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6608,21 +6499,15 @@ namespace cl
         {
             cache = entry;
         }
-        int32_t first_arg_reg = prepare_method_call_argument_slots(
-            fp, receiver_reg, NUserArgs, self);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object, function,
-                first_arg_reg, n_args, call_instr_len, adaptation);
+                {fp + receiver_reg - 1, NUserArgs, self}, call_instr_len,
+                adaptation);
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         {
             START(0);
             COMPLETE();
@@ -6674,22 +6559,16 @@ namespace cl
         assert(cache.adaptation != FunctionCallAdaptation::FixedArity);
 
         Value self = cache.has_self ? receiver : Value::not_present();
-        int32_t first_arg_reg = prepare_method_call_argument_slots(
-            fp, receiver_reg, NUserArgs, self);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(cache.function), first_arg_reg,
-                cache.n_args, call_instr_len, cache.adaptation);
+                TValue<Function>::from_oop(cache.function),
+                {fp + receiver_reg - 1, NUserArgs, self}, call_instr_len,
+                cache.adaptation);
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6725,24 +6604,16 @@ namespace cl
         }                                                                      \
                                                                                \
         Value self = cache.has_self ? receiver : Value::not_present();         \
-        int32_t first_arg_reg = prepare_method_call_argument_slots(            \
-            fp, receiver_reg, NUserArgs, self);                                \
         DispatchTableEntry jit_entry =                                         \
             enter_function_frame_from_positional_args(                         \
                 accumulator, thread, fp, pc, dispatch, code_object,            \
-                TValue<Function>::from_oop(cache.function), first_arg_reg,     \
-                cache.n_args, call_instr_len,                                  \
+                TValue<Function>::from_oop(cache.function),                    \
+                {fp + receiver_reg - 1, NUserArgs, self}, call_instr_len,      \
                 FunctionCallAdaptation::FixedArity);                           \
         if(jit_entry != nullptr)                                               \
         {                                                                      \
             MUSTTAIL return jit_entry(ARGS);                                   \
         }                                                                      \
-        if(unlikely(thread->safepoint_requested()))                            \
-        {                                                                      \
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(      \
-                ARGS);                                                         \
-        }                                                                      \
-                                                                               \
         START(0);                                                              \
         COMPLETE();                                                            \
     }
@@ -6775,23 +6646,16 @@ namespace cl
         }
 
         Value self = cache.has_self ? receiver : Value::not_present();
-        int32_t first_arg_reg =
-            prepare_method_call_argument_slots(fp, receiver_reg, 3, self);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(cache.function), first_arg_reg,
-                cache.n_args, call_instr_len,
+                TValue<Function>::from_oop(cache.function),
+                {fp + receiver_reg - 1, 3, self}, call_instr_len,
                 FunctionCallAdaptation::FixedArity);
         if(jit_entry != nullptr)
         {
             MUSTTAIL return jit_entry(ARGS);
         }
-        if(unlikely(thread->safepoint_requested()))
-        {
-            MUSTTAIL return op_committed_safepoint_with_accumulator_slow(ARGS);
-        }
-
         START(0);
         COMPLETE();
     }
@@ -6814,7 +6678,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        thread->set_clover_frame_frontier(fp);
+        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
         accumulator =
             code_object->native_function_targets[target_idx].fixed0(thread);
         COMPLETE();
@@ -6824,7 +6688,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        thread->set_clover_frame_frontier(fp);
+        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed1(
             thread, get_native_arg(fp, code_object, 0));
         COMPLETE();
@@ -6834,7 +6698,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        thread->set_clover_frame_frontier(fp);
+        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed2(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1));
@@ -6845,7 +6709,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        thread->set_clover_frame_frontier(fp);
+        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed3(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6857,7 +6721,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        thread->set_clover_frame_frontier(fp);
+        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed4(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6870,7 +6734,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        thread->set_clover_frame_frontier(fp);
+        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed5(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6884,7 +6748,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        thread->set_clover_frame_frontier(fp);
+        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed6(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6899,7 +6763,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        thread->set_clover_frame_frontier(fp);
+        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed7(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),

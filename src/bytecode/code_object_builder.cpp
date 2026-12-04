@@ -1418,13 +1418,8 @@ namespace cl
         assert(temporary_reg == local_scope_size);
         assert(max_temporary_reg >= local_scope_size);
         code_obj->n_temporaries = max_temporary_reg - local_scope_size;
-        uint32_t first_free_arg_reg = max_temporary_reg;
-        if(!is_call_frame_aligned_register(first_free_arg_reg))
-        {
-            ++first_free_arg_reg;
-        }
-        code_obj->first_free_arg_encoded_reg = encode_reg(first_free_arg_reg);
-        uint32_t n_slots = code_obj->get_padded_n_ordinary_below_frame_slots();
+        uint32_t n_slots = code_obj->get_padded_n_ordinary_below_frame_slots() +
+                           (has_continuation_slots ? 2 : 0);
         if(n_slots > UINT16_MAX)
         {
             return Expected<CodeObject *>::raise_exception(
@@ -1432,7 +1427,10 @@ namespace cl
         }
         assert((n_slots & 1) == 0);
         assert(Bytecode(code_obj->code[0]) == Bytecode::Enter);
-        set_uint16(1, uint16_t(n_slots));
+        code_obj->interpreter_above_fp_slots =
+            code_obj->get_padded_n_parameters() + FrameHeaderSizeAboveFp;
+        code_obj->interpreter_below_fp_slots = uint16_t(n_slots);
+        set_uint16(1, code_obj->interpreter_below_fp_slots);
         finalized = true;
         return Expected<CodeObject *>::ok(code_obj);
     }
@@ -1568,6 +1566,17 @@ namespace cl
                                                       Bytecode c)
     {
         assert(c != Bytecode::Invalid);
+        switch(bytecode_info(c).compound_role)
+        {
+            case BytecodeCompoundRole::BinaryOperatorContinuation:
+            case BytecodeCompoundRole::TernaryOperatorContinuation:
+            case BytecodeCompoundRole::TruthinessContinuation:
+            case BytecodeCompoundRole::ConditionalTruthinessContinuation:
+                has_continuation_slots = true;
+                break;
+            default:
+                break;
+        }
         return Expected<uint32_t>::ok(emplace_back(source_offset, uint8_t(c)));
     }
 

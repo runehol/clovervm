@@ -5,6 +5,7 @@
 #include "runtime/fatal.h"
 #include "runtime/thread_state.h"
 
+#include <algorithm>
 #include <bit>
 #include <cassert>
 #include <cstddef>
@@ -137,6 +138,14 @@ namespace cl::jit
                     {
                         CodeObject *code_object =
                             instruction->interpreter_code_object();
+                        // Snapshots cover logical slots, while the root scan
+                        // also covers below-FP padding and continuation slots.
+                        std::fill(
+                            frame_pointer -
+                                code_object->get_interpreter_below_fp_slots(),
+                            frame_pointer - code_object->n_locals -
+                                code_object->n_temporaries,
+                            Value::not_present());
                         context.interpreter_resume_state_ = {
                             value_from_word(scratch[0]),
                             code_object->interpreted_pc_for_offset(

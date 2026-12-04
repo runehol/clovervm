@@ -267,7 +267,7 @@ namespace cl
         Value result = thread->call_clovervm_function(function.value());
 
         EXPECT_EQ(Value::from_smi(42), result);
-        EXPECT_EQ(0u, recorder.pc_offset);
+        EXPECT_EQ(bytecode_length(Bytecode::Enter), recorder.pc_offset);
         EXPECT_NE(nullptr, recorder.record.lowest_live_stack_slot);
         EXPECT_EQ(function.raw_value(),
                   recorder.record.accumulator_or_not_present);

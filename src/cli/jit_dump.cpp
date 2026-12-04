@@ -89,6 +89,9 @@ namespace
                         case cl::jit::RegisterAllocationError::
                             MissingBytecodeStateOrder:
                             return "MissingBytecodeStateOrder";
+                        case cl::jit::RegisterAllocationError::
+                            UnsupportedEntryArity:
+                            return "UnsupportedEntryArity";
                     }
                 }
                 else

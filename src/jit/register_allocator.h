@@ -26,6 +26,7 @@ namespace cl::jit
         RequiresSplittingOrSpilling,
         InsufficientTransferScratchRegisters,
         MissingBytecodeStateOrder,
+        UnsupportedEntryArity,
     };
 
     struct FixedOperandCopyFixup

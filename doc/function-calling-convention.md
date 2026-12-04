@@ -4,11 +4,11 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Interpreter convention and initial AArch64 interpreter/JIT entry, return, and side-exit paths are implemented; stack-passed compiled arguments and general managed JIT calls remain |
-| Scope | Managed frame layout, call argument windows, entry, return, and interpreter dispatch state |
-| Owning layers | `CodeObject` owns frame metadata; codegen owns call-window construction; the interpreter owns managed entry and return; native boundaries and the JIT consume the contract |
-| Validated against | `df8fe91` (2026-07-18) |
-| Supersedes | N/A |
+| Implementation | Implemented |
+| Scope | Managed frame layout, callee-owned parameters, entry, return, and interpreter dispatch state |
+| Owning layers | `CodeObject` owns frame metadata. Codegen owns caller argument sources. The interpreter owns managed entry and return. Native boundaries and the JIT consume the contract. |
+| Validated against | `f97258db` (2026-12-04) |
+| Supersedes | The overlapping frame placement and parameter-slot reuse in the [previous contract](https://github.com/runehol/clovervm/blob/5a0470ef/doc/function-calling-convention.md#call-argument-windows) |
 
 This document defines CloverVM's managed frame and call conventions. It focuses
 on the layout and transition rules shared by the interpreter, runtime-generated
@@ -16,9 +16,12 @@ thunks, native boundary adapters, and compiled managed code. Opcode
 inventories, copied implementation snippets, and helper signatures are not part
 of the contract.
 
+The [callee-owned frame convention](callee-owned-frame-convention.md) details
+frame placement, operator continuations, and bounded compiled entry.
+
 CloverVM uses register/accumulator bytecode over managed frame slots:
 
-- parameters, locals, temporaries, and call argument windows live in managed
+- parameters, locals, temporaries, and caller argument sources live in managed
   frame slots;
 - most expression results and every ordinary return value travel through the
   accumulator;
@@ -69,10 +72,9 @@ The slots have distinct roles:
 - `fp[2]` and `fp[3]` restore interpreter execution after an interpreted
   callee returns;
 - `fp[1]` holds an executable compiled return continuation. The active call
-  normally carries the same continuation in the hardware link register; the
-  header cell keeps it durable across interpreter transitions and future
-  non-leaf generated calls. An interpreted caller installs the
-  interpreter-return thunk. It is not general-purpose native ABI storage.
+  carries the active native return address in the hardware link register.
+  Interpreter entry initializes the header slot to `not_present`. Non-leaf
+  compiled code uses it to preserve its incoming link register.
 
 Frame payload pointers stored in header slots use the runtime's documented
 frame-payload encoding. Code that scans ordinary managed `Value` slots must not
@@ -105,14 +107,13 @@ change, not a local opcode refactor.
 
 ## Call Argument Windows
 
-The caller reserves a contiguous, ABI-aligned temporary window for positional
-arguments. The callable lives outside that window. For a zero-argument call,
-the caller still reserves an anchor slot so entry and default-argument
-adaptation have a well-defined boundary.
+Argument-base operands identify caller source registers. Expanded arguments
+can arrive in tuple and dict transport, and implicit calls can supply
+individual values. The callee's padded parameter extent starts immediately
+below the caller's fixed extent.
 
-Before a managed callee is entered, the argument window must contain the
-callee's physical parameter values in parameter order. Depending on the call
-shape, the managed adaptation path may:
+Before entry, the binder writes the final values into the callee's canonical
+parameter slots. Depending on the call shape, the managed adaptation path may:
 
 - validate arity;
 - copy default values;
@@ -123,13 +124,8 @@ shape, the managed adaptation path may:
 
 Those are Python call semantics owned by
 [Function Call Adaptation](function-call-adaptation.md). The calling convention
-only requires that the resulting parameter window match the selected target
+only requires that the resulting parameter slots match the selected target
 `CodeObject` before entry.
-
-The call argument window must be the topmost live temporary range at the entry
-point. This allows the interpreter to place the callee frame immediately below
-the window and reinterpret the existing argument cells as `p0`, `p1`, ...
-without allocating a second parameter array.
 
 ## Function Entry
 
@@ -139,18 +135,16 @@ arbitrary code object and bypass those semantics.
 
 After adaptation, frame entry:
 
-1. derives the callee frame pointer from the prepared argument window and the
-   target's padded parameter count;
-2. links the callee to the caller through the previous-frame slot;
-3. records the canonical interpreter return code object and program counter;
-4. installs an executable compiled return target, either a generated
-   continuation or the interpreter-return thunk;
-5. begins execution at the selected code object's entry point, whose first
-   instruction is `Enter #n_slots`.
+1. Derive the callee frame pointer from the caller's fixed low address and
+   the target's padded parameter count.
+2. Write parameters into the callee's slots, initialize padding, and save the
+   caller FP, return code object, and continuation PC in the callee's header.
+3. Dispatch to `Enter #n_slots` or to the eligible published AArch64 entry
+   thunk. The compiled path uses the same callee frame and binding.
 
 `Enter` has an unsigned little-endian 16-bit operand counting actual slots,
-including alignment padding. The count is always even and equals the padded
-local/temporary storage below FP; parameters and frame-header cells are excluded.
+including alignment padding. The count is always even and covers the padded
+locals, temporaries, and optional two continuation slots below FP.
 The builder reserves `Enter #0` before emitting the body and patches its operand
 in place during finalization. The interpreter clears pairs of slots to
 `not_present` with AArch64 `stp`; zero slots is valid. This replaces selective
@@ -158,21 +152,19 @@ analysis-driven entry `ClearLocal` instructions and class-entry local clearing.
 Semantic clears and checked deletion remain in the body. Resumes into an existing
 frame skip `Enter`.
 
-This instruction only clears storage. Frame construction, argument adaptation,
-return handling, and safepoint scheduling are unchanged; existing call-side polls
-can still precede `Enter`. Compiled execution represents the cleared logical
-slots in its entry state without requiring physical stores for eliminated slots.
-
-The argument cells are not copied merely to establish the frame. Moving the
-frame pointer changes their interpretation from caller temporaries to callee
-parameters.
+After clearing, interpreted `Enter` checks for a pending safepoint, including
+when the clear count is zero. It publishes the initialized frame and live
+accumulator with the resume PC after `Enter`. A pending safepoint uses this
+path even if an otherwise eligible compiled body is published. Compiled
+execution represents uninitialized logical slots in its entry state. Side
+exits restore that state and initialize padding and continuation slots before
+interpreter re-entry can poll.
 
 ### Method Calls
 
-Direct method-call lowering reserves room for the receiver and explicit
-arguments in one call window. Method lookup decides whether the receiver must be
-inserted as `self`. After that decision, the physical argument window follows
-the same parameter-order contract as every other function entry.
+Direct method-call lowering keeps the optional receiver and explicit
+arguments live in the caller. Method lookup decides whether the binder supplies
+`self`. The callee receives the same parameter layout as an ordinary call.
 
 Receiver binding belongs to guarded method lookup and call adaptation. It is
 not encoded as a different callee frame layout.
@@ -183,11 +175,11 @@ VM-generated thunks sometimes enter an already-selected `CodeObject`. That is a
 narrow internal operation with these preconditions:
 
 - the thunk has selected the correct code object;
-- the complete parameter window has already been prepared;
+- the complete source argument list has already been prepared in parameter order;
 - no public callable lookup or argument binding remains to perform.
 
-Internal code-object entry uses the ordinary frame construction and return
-layout, but it must not become a public shortcut around `Function` semantics.
+Internal code-object entry copies the prepared arguments into callee-owned
+slots and uses the ordinary return layout.
 Class bodies, module startup, protocol adapters, and constructor thunks may have
 different target-selection policy while still sharing the managed frame
 contract.
@@ -257,26 +249,25 @@ only VM-controlled managed state:
 - frame headers;
 - parameters;
 - locals and temporaries;
-- call argument windows;
+- caller argument sources and interpreter continuation state.
 
 The initial JIT preserves this split without changing the architectural stack
-pointer. Generated Python code addresses managed frame state, spills, and call
-windows through a fixed managed-frame register while `sp` and the platform
+pointer. Generated Python code addresses managed frame state through a
+fixed managed-frame register while `sp` and the platform
 frame pointer continue to describe the native activation. The compiled-return
 header slot remains the durable managed continuation while the hardware link
 register carries the active call and return.
 
-Before entering the interpreter, runtime, extension, or another C or C++
-target, generated code must publish the managed frontier and all required
-roots. Native adapters install and restore the fixed thread and managed-frame
+At safepoints and native re-entry boundaries, the runtime publishes the
+managed frontier and all required roots. Native adapters install and restore
+the fixed thread and managed-frame
 registers around generated execution; they do not switch stacks. Nested
 re-entry links a new managed activation to the published frontier while nesting
 normally on the native stack.
 
-This arrangement lets the existing reclaimer continue scanning canonical
-Clover storage while treating the host stack as opaque. Managed stack scanning
-understands which Clover slots are live values, padding, or frame metadata; it
-does not scan arbitrary host-stack words.
+The existing reclaimer scans the contiguous published managed range. Cleared
+padding and encoded frame metadata are safe to scan as tagged words. The host
+stack stays outside that scan.
 
 A later generated interpreter and mixed-stack walker may move managed Python
 frames onto the ordinary platform stack. That migration requires exact frame
@@ -289,10 +280,9 @@ calling convention used to bring up the JIT.
   it.
 - Physical parameter storage is ABI-aligned without changing the logical
   Python signature.
-- The caller prepares one contiguous argument window in callee parameter order.
-- The argument window is the topmost live temporary range when the callee frame
-  is established.
-- Frame entry reuses the prepared argument cells as callee parameter slots.
+- The caller's fixed extent and the callee's padded parameter count determine
+  the new FP. The caller and callee extents are disjoint.
+- Call adaptation reads caller-owned sources and writes callee-owned parameters.
 - Every managed frame links to the previous frame through the fixed header.
 - Interpreter return state and compiled return state remain distinct.
 - Ordinary return values travel in the accumulator.
@@ -306,8 +296,8 @@ calling convention used to bring up the JIT.
 - Generated managed code addresses durable frame state through the fixed
   managed-frame register and never places managed values, spills, or outgoing
   managed call windows on the native stack.
-- Safepoint scanning distinguishes live managed values from padding and frame
-  payload metadata.
+- The contiguous scan covers the published live extent. Padding is initialized
+  and raw frame payloads use the prescribed encoding.
 - Changes to header layout, register encoding, alignment, or entry/return shape
   are coordinated across codegen, interpreter, JIT lowering, unwinding,
   safepoints, native boundaries, and tests.

@@ -1,6 +1,7 @@
 #include "jit/jit_code_object.h"
 
 #include "object_model/refcount.h"
+#include "runtime/fatal.h"
 
 #include <cassert>
 
@@ -19,6 +20,12 @@ namespace cl::jit
           encoded_code_size_(encoded_code_size),
           managed_frame_spill_extent_(managed_frame_spill_extent)
     {
+#if defined(__aarch64__)
+        if(interpreter_tail_entry_thunk.bits_for_indirect_target() == 0)
+        {
+            fatal("JIT code object requires an interpreter entry thunk");
+        }
+#endif
         assert(encoded_code_size != 0);
         assert(encoded_code_size <= code.capacity());
         assert(tagged_value_count <= constant_pool.size() / sizeof(Value));

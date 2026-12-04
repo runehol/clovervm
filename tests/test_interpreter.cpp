@@ -1,3 +1,4 @@
+#include "api/extension_handle.h"
 #include "builtin_types/bigint.h"
 #include "builtin_types/dict.h"
 #include "builtin_types/float.h"
@@ -233,6 +234,22 @@ static Value native_weave_outer(ThreadState *thread, Value inner_function)
         return result;
     }
     return Value::from_smi(result.get_smi() + 19);
+}
+
+static Value native_reenter_with_handle(ThreadState *thread, Value function)
+{
+    NativeHandleRootRegion roots(thread);
+    clover_context context = roots.make_context();
+    Value value = thread->make_object_value<Tuple>(1).raw_value();
+    value.get_ptr<Tuple>()->initialize_item_unchecked(0, Value::from_smi(42));
+    clover_handle handle = allocate_handle(&context, value);
+    Value *frontier = thread->clover_frame_frontier();
+    Value result = thread->call_value_positional(function, nullptr, 0);
+    EXPECT_EQ(frontier, thread->clover_frame_frontier());
+    EXPECT_EQ(value, resolve_handle(handle));
+    EXPECT_EQ(Value::from_smi(42),
+              resolve_handle(handle).get_ptr<Tuple>()->item_unchecked(0));
+    return result;
 }
 
 static Value native_increment(ThreadState *thread, Value value)
@@ -7008,6 +7025,44 @@ TEST(Interpreter, return_to_native_restores_clover_frame_frontier)
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
 }
 
+TEST(Interpreter, native_reentry_preserves_handles_and_suspended_values)
+{
+    if constexpr(!native_handle_detail::cl_indirect_handles)
+    {
+        GTEST_SKIP() << "indirect extension handles are disabled";
+    }
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(LR"(
+def succeed():
+    return 7
+
+def fail():
+    raise ValueError("outer frame survives")
+
+def caller():
+    held = [19]
+    assert native_reenter(succeed) == 7
+    try:
+        native_reenter(fail)
+    except ValueError as exc:
+        assert str(exc) == "outer frame survives"
+    else:
+        assert False
+    return held == [19]
+
+caller()
+)");
+    store_global_to_module_for_test(
+        context, code, L"native_reenter",
+        make_intrinsic_function(&context.vm(), native_reenter_with_handle));
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
+    EXPECT_EQ(context.thread()->clover_frame_sentinel(),
+              context.thread()->clover_frame_frontier());
+}
+
 TEST(Interpreter,
      return_exception_marker_to_native_restores_clover_frame_frontier)
 {
@@ -11696,6 +11751,8 @@ failing = Failing()
         Optional<TValue<String>>::none()));
     store_global_to_module_for_test(context, module.get(), L"load",
                                     load.value().raw_value());
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
     EXPECT_EQ(Value::from_smi(42),
               thread->call_clovervm_function(load.value(), global(L"outer"),
                                              Value::False()));
@@ -12026,46 +12083,17 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
 
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     EXPECT_EQ(Value::from_oop(code), record.active_code_object_or_not_present);
-    Value *prefix = fp + code->get_first_free_arg_encoded_reg();
-    Value operands[3];
-    size_t count;
-    switch(check.role)
-    {
-        case BytecodeCompoundRole::BinaryOperatorContinuation:
-            EXPECT_EQ(Value::NotImplemented(), accumulator);
-            EXPECT_LE(record.lowest_live_stack_slot, prefix - 3);
-            read_binary_operator_continuation_operands(
-                fp, code->get_first_free_arg_encoded_reg(), operands[0],
-                operands[1]);
-            count = 2;
-            break;
-        case BytecodeCompoundRole::TernaryOperatorContinuation:
-            EXPECT_EQ(Value::NotImplemented(), accumulator);
-            // Surrounding pow() parameters may also root these operands;
-            // require the continuation prefix itself to remain scanned.
-            EXPECT_LE(record.lowest_live_stack_slot, prefix - 4);
-            read_ternary_operator_continuation_operands(
-                fp, code->get_first_free_arg_encoded_reg(), operands[0],
-                operands[1], operands[2]);
-            count = 3;
-            break;
-        case BytecodeCompoundRole::ConditionalTruthinessContinuation:
-            EXPECT_LE(record.lowest_live_stack_slot, prefix - 1);
-            operands[0] = prefix[-1];
-            count = 1;
-            break;
-        default:
-            FAIL() << "unexpected continuation role";
-    }
+    ASSERT_TRUE(code->has_continuation_slots());
+    Value *prefix = fp - code->get_interpreter_below_fp_slots() + 1;
+    EXPECT_EQ(record.lowest_live_stack_slot, prefix - 1);
+    EXPECT_TRUE(prefix[0].is_smi());
+    Value saved_operand = prefix[-1];
+    ASSERT_TRUE(saved_operand.is_refcounted_ptr());
+    HeapObject *object = saved_operand.as.ptr;
     ReclamationRootSet roots;
     collect_reclamation_roots_from_thread(roots, *thread);
-    for(size_t index = 0; index < count; ++index)
-    {
-        ASSERT_TRUE(operands[index].is_refcounted_ptr());
-        HeapObject *object = operands[index].as.ptr;
-        EXPECT_TRUE(roots.contains(object));
-        check.saw_zero_refcount_operand |= object->refcount() == 0;
-    }
+    EXPECT_TRUE(roots.contains(object));
+    check.saw_zero_refcount_operand |= object->refcount() == 0;
     ++check.observations;
 }
 
@@ -12207,19 +12235,17 @@ right = Right()
         return value.raw_value();
     };
     std::array<Value, 3> operands{tuple(7), right, tuple(11)};
-    const int32_t prefix_reg = code->get_first_free_arg_encoded_reg();
-    Value *prefix = fp + prefix_reg;
+    ASSERT_TRUE(code->has_continuation_slots());
+    Value *prefix = fp - code->get_interpreter_below_fp_slots() + 1;
     const Value saved_modulus = tuple(99);
-    setup_ternary_operator_continuation_prefix(
-        fp, prefix_reg, OperatorDispatchTableId::TernaryPow, 3,
-        Value::from_smi(1), right, saved_modulus);
+    setup_operator_continuation_prefix(prefix, 3, saved_modulus);
 
     struct SafepointCheck
     {
         Value *lowest_live_slot;
         Value saved_modulus;
         size_t observations = 0;
-    } check{prefix - 4, saved_modulus};
+    } check{prefix - 1, saved_modulus};
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
            uint32_t, const SafepointScanRecord &record) {
@@ -12249,14 +12275,33 @@ right = Right()
     EXPECT_GT(check.observations, 0u);
     EXPECT_EQ(code->interpreted_pc_for_offset(*continuation), pc);
     EXPECT_EQ(Value::NotImplemented(), accumulator);
-    OperatorDispatchTableId table_id;
-    uint32_t resume_index;
-    read_operator_continuation_header(fp, prefix_reg, table_id, resume_index);
-    EXPECT_EQ(OperatorDispatchTableId::TernaryPow, table_id);
-    EXPECT_EQ(3u, resume_index);
-    EXPECT_EQ(Value::from_smi(1), prefix[-2]);
-    EXPECT_EQ(right, prefix[-3]);
-    EXPECT_EQ(saved_modulus, prefix[-4]);
+    EXPECT_EQ(3u, read_operator_continuation_resume_index(prefix));
+    EXPECT_EQ(saved_modulus, prefix[-1]);
+}
+
+TEST(Interpreter, immediate_operator_retry_preserves_operand_and_inplace_table)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class Left:
+    def __iadd__(self, other):
+        assert other == 7
+        self.retried = True
+        return NotImplemented
+
+    def __add__(self, other):
+        assert self.retried
+        assert other == 7
+        return 42
+
+def run(value):
+    value += 7
+    return value
+
+for repeat in range(3):
+    assert run(Left()) == 42
+True
+)"));
 }
 
 TEST(Interpreter, return_safepoints_root_pending_continuation_values)
@@ -12340,24 +12385,36 @@ True
     }
 }
 
-TEST(Interpreter, managed_call_entry_safepoint_roots_target_function)
+TEST(Interpreter, managed_call_entry_safepoint_scans_initialized_frame)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     CodeObject *module_code = context.compile_file(LR"(
 def target(x):
-    return x
+    assert x
+    result = x
+    return result
+
+def no_slots():
+    return True
 
 class Receiver:
     method = target
 
 receiver = Receiver()
 
+def pair(a, b):
+    return a, b
+
 def run():
-    assert target(1) == 1
-    assert target(x=2) == 2
-    assert target(*(3,), **{}) == 3
+    held = [17]
+    assert target([1]) == [1]
+    assert target(x=[2]) == [2]
+    assert target(*([3],), **{}) == [3]
     assert receiver.method() is receiver
+    assert pair([4], target([5])) == ([4], [5])
+    assert no_slots()
+    assert held == [17]
 
 for repeat in range(2):
     run()
@@ -12366,26 +12423,73 @@ True
     struct Observation
     {
         size_t calls = 0;
+        size_t no_slot_calls = 0;
     } observation;
     context.vm().set_safepoint_callback_for_testing(
-        [](void *opaque, ThreadState *, Value accumulator, Value *,
+        [](void *opaque, ThreadState *thread, Value accumulator, Value *fp,
            CodeObject *code, uint32_t pc_offset,
            const SafepointScanRecord &record) {
-            if(pc_offset != 0)
+            ModuleObject *module = code->get_defining_module().extract();
+            auto is_current_function = [&](Value function) {
+                return has_native_layout<Function>(function) &&
+                       function.get_ptr<Function>()->code_object.extract() ==
+                           code;
+            };
+
+            auto &observation = *static_cast<Observation *>(opaque);
+            if(is_current_function(
+                   module->get_own_property(interned_string(L"no_slots"))))
+            {
+                EXPECT_EQ(bytecode_length(Bytecode::Enter), pc_offset);
+                EXPECT_EQ(0u, code->get_interpreter_below_fp_slots());
+                ++observation.no_slot_calls;
+                return;
+            }
+
+            Value target = module->get_own_property(interned_string(L"target"));
+            if(!is_current_function(target) ||
+               pc_offset != bytecode_length(Bytecode::Enter))
             {
                 return;
             }
-            Value target =
-                code->get_defining_module().extract()->get_own_property(
-                    interned_string(L"target"));
-            if(!has_native_layout<Function>(target) ||
-               target.get_ptr<Function>()->code_object.extract() != code)
-            {
-                return;
-            }
+            ++observation.calls;
+            EXPECT_EQ(fp, record.frame_pointer);
+            EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset),
+                      record.resume_pc);
             EXPECT_EQ(target, accumulator);
             EXPECT_EQ(target, record.accumulator_or_not_present);
-            ++static_cast<Observation *>(opaque)->calls;
+
+            uint32_t n_slots = code->get_interpreter_below_fp_slots();
+            ASSERT_TRUE(code->has_continuation_slots());
+            EXPECT_EQ(code->get_padded_n_ordinary_below_frame_slots() + 2,
+                      n_slots);
+            EXPECT_EQ(fp - n_slots, record.lowest_live_stack_slot);
+            for(Value *slot = fp - n_slots; slot < fp; ++slot)
+            {
+                EXPECT_EQ(Value::not_present(), *slot);
+            }
+
+            Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                fp[FrameHeaderPreviousFpOffset]);
+            CodeObject *caller =
+                fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+            EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
+                      fp + FrameHeaderSize + code->get_padded_n_parameters());
+            int32_t held_reg =
+                caller->get_local_scope_ptr()->lookup_slot_index_local(
+                    interned_string(L"held"));
+            ASSERT_GE(held_reg, 0);
+            Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
+            Value argument = fp[code->encode_reg(0)];
+            ASSERT_TRUE(held.is_refcounted_ptr());
+            ASSERT_TRUE(argument.is_refcounted_ptr());
+            EXPECT_EQ(0u, held.as.ptr->refcount());
+
+            ReclamationRootSet roots;
+            collect_reclamation_roots_from_thread(roots, *thread);
+            EXPECT_TRUE(roots.contains(held.as.ptr));
+            EXPECT_TRUE(roots.contains(argument.as.ptr));
+            EXPECT_TRUE(roots.contains(target.as.ptr));
         },
         &observation);
     context.vm().set_fire_every_safepoint_for_testing(true);
@@ -12393,7 +12497,106 @@ True
     EXPECT_EQ(Value::True(),
               context.thread()->run_clovervm_code_object(module_code));
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
-    EXPECT_EQ(8u, observation.calls);
+    EXPECT_EQ(10u, observation.calls);
+    EXPECT_EQ(2u, observation.no_slot_calls);
+}
+
+TEST(Interpreter, managed_frame_shape_is_stable_at_call_branch_join)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *module_code = context.compile_file(LR"(
+def optional_call():
+    return 42
+
+def probe():
+    return True
+
+def run(take_call):
+    held = [17]
+    if take_call:
+        assert optional_call() == 42
+    assert probe()
+    return held == [17]
+
+for take_call in (True, False):
+    assert run(take_call)
+True
+)");
+    struct Observation
+    {
+        Value *caller_fp = nullptr;
+        const uint8_t *return_pc = nullptr;
+        size_t probes = 0;
+        size_t optional_calls = 0;
+    } observation;
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *fp,
+           CodeObject *code, uint32_t pc_offset,
+           const SafepointScanRecord &record) {
+            if(pc_offset != bytecode_length(Bytecode::Enter))
+            {
+                return;
+            }
+            auto &observation = *static_cast<Observation *>(opaque);
+            ModuleObject *module = code->get_defining_module().extract();
+            auto is_function = [&](const wchar_t *name) {
+                Value function =
+                    module->get_own_property(interned_string(name));
+                return has_native_layout<Function>(function) &&
+                       function.get_ptr<Function>()->code_object.extract() ==
+                           code;
+            };
+            if(is_function(L"optional_call"))
+            {
+                ++observation.optional_calls;
+            }
+            if(!is_function(L"probe"))
+            {
+                return;
+            }
+
+            Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                fp[FrameHeaderPreviousFpOffset]);
+            auto *caller =
+                fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+            const uint8_t *return_pc =
+                decode_frame_payload_ptr<const uint8_t *>(
+                    fp[FrameHeaderReturnPcOffset]);
+            if(observation.probes == 0)
+            {
+                observation.caller_fp = caller_fp;
+                observation.return_pc = return_pc;
+            }
+            EXPECT_EQ(observation.caller_fp, caller_fp);
+            EXPECT_EQ(observation.return_pc, return_pc);
+            EXPECT_EQ(observation.probes++ == 0 ? Value::True()
+                                                : Value::False(),
+                      caller_fp[caller->encode_reg(0)]);
+            EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
+                      fp + FrameHeaderSize + code->get_padded_n_parameters());
+            EXPECT_EQ(record.lowest_live_stack_slot,
+                      fp - code->get_interpreter_below_fp_slots());
+
+            int32_t held_reg =
+                caller->get_local_scope_ptr()->lookup_slot_index_local(
+                    interned_string(L"held"));
+            ASSERT_GE(held_reg, 0);
+            Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
+            ASSERT_TRUE(held.is_refcounted_ptr());
+            EXPECT_EQ(0u, held.as.ptr->refcount());
+            ReclamationRootSet roots;
+            collect_reclamation_roots_from_thread(roots, *thread);
+            EXPECT_TRUE(roots.contains(held.as.ptr));
+        },
+        &observation);
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_EQ(Value::True(),
+              context.thread()->run_clovervm_code_object(module_code));
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_EQ(2u, observation.probes);
+    EXPECT_EQ(1u, observation.optional_calls);
 }
 
 struct TruthinessSafepointCheck
@@ -12401,11 +12604,12 @@ struct TruthinessSafepointCheck
     CodeObject *callback;
     CodeObject *caller;
     Value receiver;
+    bool saves_receiver;
     size_t observations = 0;
 };
 
-static void check_truthiness_callback_roots(void *opaque, ThreadState *, Value,
-                                            Value *fp, CodeObject *code,
+static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
+                                            Value, Value *fp, CodeObject *code,
                                             uint32_t pc_offset,
                                             const SafepointScanRecord &record)
 {
@@ -12416,11 +12620,19 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *, Value,
         return;
     Value *caller_fp =
         decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-    Value *prefix = caller_fp + check.caller->get_first_free_arg_encoded_reg();
-    EXPECT_LE(record.lowest_live_stack_slot, prefix - 4);
+    ASSERT_TRUE(check.caller->has_continuation_slots());
+    Value *prefix =
+        caller_fp - check.caller->get_interpreter_below_fp_slots() + 1;
+    EXPECT_EQ(prefix - 1,
+              fp + FrameHeaderSize + code->get_padded_n_parameters());
+    EXPECT_LE(record.lowest_live_stack_slot, prefix - 2);
     EXPECT_EQ(Value::from_smi(int64_t(TruthResultKind::Bool)), prefix[0]);
-    EXPECT_EQ(check.receiver, prefix[-1]);
-    EXPECT_EQ(check.receiver, prefix[-4]);
+    EXPECT_EQ(check.saves_receiver ? check.receiver : Value::not_present(),
+              prefix[-1]);
+    EXPECT_EQ(check.receiver, prefix[-2]);
+    ReclamationRootSet roots;
+    collect_reclamation_roots_from_thread(roots, *thread);
+    EXPECT_TRUE(roots.contains(check.receiver.as.ptr));
     ++check.observations;
 }
 
@@ -12440,7 +12652,7 @@ TEST(Interpreter,
         context, Bytecode::ToBool, receiver.value());
     TruthinessSafepointCheck check{
         method.get_ptr<Function>()->code_object.extract(), caller,
-        receiver.value()};
+        receiver.value(), false};
     context.vm().set_safepoint_callback_for_testing(
         check_truthiness_callback_roots, &check);
     context.vm().set_fire_every_safepoint_for_testing(true);
@@ -12720,7 +12932,7 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
                 context, opcode, receiver.value());
             TruthinessSafepointCheck check{
                 method.get_ptr<Function>()->code_object.extract(), caller,
-                receiver.value()};
+                receiver.value(), true};
             context.vm().set_safepoint_callback_for_testing(
                 check_truthiness_callback_roots, &check);
             context.vm().set_fire_every_safepoint_for_testing(true);
