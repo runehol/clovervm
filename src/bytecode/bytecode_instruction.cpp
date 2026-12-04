@@ -146,9 +146,8 @@ namespace cl
 
         void destination_ordinary_slots(uint32_t count)
         {
-            // Alignment padding has no logical register or JIT state entry.
-            assert(count ==
-                   code_object.get_padded_n_ordinary_below_frame_slots());
+            // Padding and continuation storage have no logical registers.
+            assert(count == code_object.get_interpreter_below_fp_slots());
             add_registers(instruction.destinations_,
                           code_object.get_padded_n_parameters() +
                               FrameHeaderSize,

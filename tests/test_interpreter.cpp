@@ -1,3 +1,4 @@
+#include "api/extension_handle.h"
 #include "builtin_types/bigint.h"
 #include "builtin_types/dict.h"
 #include "builtin_types/float.h"
@@ -233,6 +234,22 @@ static Value native_weave_outer(ThreadState *thread, Value inner_function)
         return result;
     }
     return Value::from_smi(result.get_smi() + 19);
+}
+
+static Value native_reenter_with_handle(ThreadState *thread, Value function)
+{
+    NativeHandleRootRegion roots(thread);
+    clover_context context = roots.make_context();
+    Value value = thread->make_object_value<Tuple>(1).raw_value();
+    value.get_ptr<Tuple>()->initialize_item_unchecked(0, Value::from_smi(42));
+    clover_handle handle = allocate_handle(&context, value);
+    Value *frontier = thread->clover_frame_frontier();
+    Value result = thread->call_value_positional(function, nullptr, 0);
+    EXPECT_EQ(frontier, thread->clover_frame_frontier());
+    EXPECT_EQ(value, resolve_handle(handle));
+    EXPECT_EQ(Value::from_smi(42),
+              resolve_handle(handle).get_ptr<Tuple>()->item_unchecked(0));
+    return result;
 }
 
 static Value native_increment(ThreadState *thread, Value value)
@@ -7008,6 +7025,44 @@ TEST(Interpreter, return_to_native_restores_clover_frame_frontier)
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
 }
 
+TEST(Interpreter, native_reentry_preserves_handles_and_suspended_values)
+{
+    if constexpr(!native_handle_detail::cl_indirect_handles)
+    {
+        GTEST_SKIP() << "indirect extension handles are disabled";
+    }
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(LR"(
+def succeed():
+    return 7
+
+def fail():
+    raise ValueError("outer frame survives")
+
+def caller():
+    held = [19]
+    assert native_reenter(succeed) == 7
+    try:
+        native_reenter(fail)
+    except ValueError as exc:
+        assert str(exc) == "outer frame survives"
+    else:
+        assert False
+    return held == [19]
+
+caller()
+)");
+    store_global_to_module_for_test(
+        context, code, L"native_reenter",
+        make_intrinsic_function(&context.vm(), native_reenter_with_handle));
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
+    EXPECT_EQ(context.thread()->clover_frame_sentinel(),
+              context.thread()->clover_frame_frontier());
+}
+
 TEST(Interpreter,
      return_exception_marker_to_native_restores_clover_frame_frontier)
 {
@@ -12028,7 +12083,8 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
 
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     EXPECT_EQ(Value::from_oop(code), record.active_code_object_or_not_present);
-    Value *prefix = fp + code->get_first_free_arg_encoded_reg();
+    ASSERT_TRUE(code->has_continuation_slots);
+    Value *prefix = fp - code->get_interpreter_below_fp_slots() + 1;
     EXPECT_EQ(record.lowest_live_stack_slot, prefix - 1);
     EXPECT_TRUE(prefix[0].is_smi());
     Value saved_operand = prefix[-1];
@@ -12179,8 +12235,8 @@ right = Right()
         return value.raw_value();
     };
     std::array<Value, 3> operands{tuple(7), right, tuple(11)};
-    const int32_t prefix_reg = code->get_first_free_arg_encoded_reg();
-    Value *prefix = fp + prefix_reg;
+    ASSERT_TRUE(code->has_continuation_slots);
+    Value *prefix = fp - code->get_interpreter_below_fp_slots() + 1;
     const Value saved_modulus = tuple(99);
     setup_operator_continuation_prefix(prefix, 3, saved_modulus);
 
@@ -12335,6 +12391,7 @@ TEST(Interpreter, managed_call_entry_safepoint_scans_initialized_frame)
     ThreadState::ActivationScope activation(context.thread());
     CodeObject *module_code = context.compile_file(LR"(
 def target(x):
+    assert x
     result = x
     return result
 
@@ -12346,12 +12403,16 @@ class Receiver:
 
 receiver = Receiver()
 
+def pair(a, b):
+    return a, b
+
 def run():
     held = [17]
     assert target([1]) == [1]
     assert target(x=[2]) == [2]
     assert target(*([3],), **{}) == [3]
     assert receiver.method() is receiver
+    assert pair([4], target([5])) == ([4], [5])
     assert no_slots()
     assert held == [17]
 
@@ -12380,26 +12441,28 @@ True
                    module->get_own_property(interned_string(L"no_slots"))))
             {
                 EXPECT_EQ(bytecode_length(Bytecode::Enter), pc_offset);
-                EXPECT_EQ(0u, code->get_padded_n_ordinary_below_frame_slots());
+                EXPECT_EQ(0u, code->get_interpreter_below_fp_slots());
                 ++observation.no_slot_calls;
                 return;
             }
 
             Value target = module->get_own_property(interned_string(L"target"));
-            if(!is_current_function(target))
+            if(!is_current_function(target) ||
+               pc_offset != bytecode_length(Bytecode::Enter))
             {
                 return;
             }
             ++observation.calls;
-            EXPECT_EQ(bytecode_length(Bytecode::Enter), pc_offset);
             EXPECT_EQ(fp, record.frame_pointer);
             EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset),
                       record.resume_pc);
             EXPECT_EQ(target, accumulator);
             EXPECT_EQ(target, record.accumulator_or_not_present);
 
-            uint32_t n_slots = code->get_padded_n_ordinary_below_frame_slots();
-            ASSERT_GT(n_slots, 0u);
+            uint32_t n_slots = code->get_interpreter_below_fp_slots();
+            ASSERT_TRUE(code->has_continuation_slots);
+            EXPECT_EQ(code->get_padded_n_ordinary_below_frame_slots() + 2,
+                      n_slots);
             EXPECT_EQ(fp - n_slots, record.lowest_live_stack_slot);
             for(Value *slot = fp - n_slots; slot < fp; ++slot)
             {
@@ -12410,6 +12473,8 @@ True
                 fp[FrameHeaderPreviousFpOffset]);
             CodeObject *caller =
                 fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+            EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
+                      fp + FrameHeaderSize + code->get_padded_n_parameters());
             int32_t held_reg =
                 caller->get_local_scope_ptr()->lookup_slot_index_local(
                     interned_string(L"held"));
@@ -12432,7 +12497,7 @@ True
     EXPECT_EQ(Value::True(),
               context.thread()->run_clovervm_code_object(module_code));
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
-    EXPECT_EQ(8u, observation.calls);
+    EXPECT_EQ(10u, observation.calls);
     EXPECT_EQ(2u, observation.no_slot_calls);
 }
 
@@ -12445,8 +12510,8 @@ struct TruthinessSafepointCheck
     size_t observations = 0;
 };
 
-static void check_truthiness_callback_roots(void *opaque, ThreadState *, Value,
-                                            Value *fp, CodeObject *code,
+static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
+                                            Value, Value *fp, CodeObject *code,
                                             uint32_t pc_offset,
                                             const SafepointScanRecord &record)
 {
@@ -12457,12 +12522,19 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *, Value,
         return;
     Value *caller_fp =
         decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-    Value *prefix = caller_fp + check.caller->get_first_free_arg_encoded_reg();
+    ASSERT_TRUE(check.caller->has_continuation_slots);
+    Value *prefix =
+        caller_fp - check.caller->get_interpreter_below_fp_slots() + 1;
+    EXPECT_EQ(prefix - 1,
+              fp + FrameHeaderSize + code->get_padded_n_parameters());
     EXPECT_LE(record.lowest_live_stack_slot, prefix - 2);
     EXPECT_EQ(Value::from_smi(int64_t(TruthResultKind::Bool)), prefix[0]);
     EXPECT_EQ(check.saves_receiver ? check.receiver : Value::not_present(),
               prefix[-1]);
     EXPECT_EQ(check.receiver, prefix[-2]);
+    ReclamationRootSet roots;
+    collect_reclamation_roots_from_thread(roots, *thread);
+    EXPECT_TRUE(roots.contains(check.receiver.as.ptr));
     ++check.observations;
 }
 

@@ -201,14 +201,6 @@ namespace cl
         return safepoint_scan_record_.accumulator_or_not_present;
     }
 
-    static Value *entry_frame_pointer(Value *caller_fp, CodeObject *code_object)
-    {
-        int32_t slots_above_entry_fp =
-            std::max(FrameHeaderSizeAboveFp,
-                     code_object->get_highest_occupied_frame_offset() + 1);
-        return caller_fp - slots_above_entry_fp;
-    }
-
     Value ThreadState::run_clovervm_code_object(CodeObject *obj)
     {
         ActivationScope activation_scope(this);
@@ -238,10 +230,14 @@ namespace cl
         ActivationScope activation_scope(this);
         CodeObject *adapter =
             CL_TRY(machine->clover_function_entry_adapter(n_args));
-        Value *caller_fp = clover_frame_frontier();
-        Value *adapter_fp = entry_frame_pointer(caller_fp, adapter);
+        Value *caller_low = clover_frame_frontier();
+        Value *adapter_fp = adapter->interpreter_frame_pointer(caller_low);
         adapter_fp[FrameHeaderPreviousFpOffset] =
-            encode_frame_payload_ptr(caller_fp);
+            encode_frame_payload_ptr(caller_low);
+        adapter_fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
+        adapter_fp[FrameHeaderReturnCodeObjectOffset] = Value::not_present();
+        adapter_fp[FrameHeaderReturnPcOffset] = Value::not_present();
+        adapter->clear_interpreter_parameter_padding(adapter_fp);
 
         set_clover_entry_adapter_parameter(adapter, adapter_fp, 0, callable);
         for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
@@ -250,7 +246,8 @@ namespace cl
                                                args[arg_idx]);
         }
 
-        set_clover_frame_frontier(adapter_fp);
+        set_clover_frame_frontier(adapter_fp -
+                                  adapter->get_interpreter_below_fp_slots());
         return run_interpreter(adapter_fp, adapter, 0, this);
     }
 

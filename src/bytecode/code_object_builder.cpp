@@ -1424,7 +1424,7 @@ namespace cl
             ++first_free_arg_reg;
         }
         code_obj->first_free_arg_encoded_reg = encode_reg(first_free_arg_reg);
-        uint32_t n_slots = code_obj->get_padded_n_ordinary_below_frame_slots();
+        uint32_t n_slots = code_obj->get_interpreter_below_fp_slots();
         if(n_slots > UINT16_MAX)
         {
             return Expected<CodeObject *>::raise_exception(
@@ -1568,6 +1568,17 @@ namespace cl
                                                       Bytecode c)
     {
         assert(c != Bytecode::Invalid);
+        switch(bytecode_info(c).compound_role)
+        {
+            case BytecodeCompoundRole::BinaryOperatorContinuation:
+            case BytecodeCompoundRole::TernaryOperatorContinuation:
+            case BytecodeCompoundRole::TruthinessContinuation:
+            case BytecodeCompoundRole::ConditionalTruthinessContinuation:
+                code_obj->has_continuation_slots = true;
+                break;
+            default:
+                break;
+        }
         return Expected<uint32_t>::ok(emplace_back(source_offset, uint8_t(c)));
     }
 

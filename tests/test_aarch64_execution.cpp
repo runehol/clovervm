@@ -1495,6 +1495,10 @@ def delete_equality():
 
     TEST(AArch64Execution, PublishedAugmentedArithmeticResumesInPlaceDispatch)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
 class Operand:
@@ -1550,8 +1554,35 @@ def augmented_immediate(a):
         }
     }
 
+    TEST(AArch64Execution, DisjointFramesUseEnterForPublishedCode)
+    {
+        if constexpr(InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is enabled";
+        }
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(L"def target(value): return value\n"
+                               L"def caller(): return target(42)\n");
+        ASSERT_TRUE(fixture.jit_compile(L"target"));
+        ASSERT_TRUE(fixture.is_jit_compiled(L"target"));
+
+        fixture.thread()->set_trace_interpreter_instructions(true);
+        testing::internal::CaptureStderr();
+        Value result = fixture.call(L"caller");
+        std::string trace = testing::internal::GetCapturedStderr();
+        fixture.thread()->set_trace_interpreter_instructions(false);
+
+        EXPECT_EQ(Value::from_smi(42), result);
+        EXPECT_NE(std::string::npos,
+                  trace.find(">>> enter target\n    0 Enter"));
+    }
+
     TEST(AArch64Execution, CallsPublishedLambdaWithDefaultsAndClosure)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
 def make(x):
@@ -1573,6 +1604,10 @@ def run():
 
     TEST(AArch64Execution, PublishedLambdaObservesNonlocalWriteAfterSideExit)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         struct Observation
         {
             CodeObject *code = nullptr;
@@ -1654,6 +1689,10 @@ second_read = second[0]
     TEST(AArch64Execution,
          FunctoolsReduceCallsPublishedCallbackAcrossSafepoints)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
 from functools import reduce
@@ -1670,6 +1709,10 @@ def run(): return reduce(subtract, [10, 2, 3])
 
     TEST(AArch64Execution, RecoversLiveAccumulatorAtEarlySideExit)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         struct Observation
         {
             CodeObject *code = nullptr;
@@ -1722,6 +1765,10 @@ def run(): return reduce(subtract, [10, 2, 3])
 
     TEST(AArch64Execution, CopyFreeVarsSideExitRecoversEachFunction)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
@@ -1793,6 +1840,10 @@ def run(): return reduce(subtract, [10, 2, 3])
 
     TEST(AArch64Execution, RecoversOperatorFunctionAtEarlySideExit)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         struct Observation
         {
             CodeObject *code;
@@ -1846,6 +1897,10 @@ def probe():
 
     TEST(AArch64Execution, RootsJitReturnValueAtInterpreterReentrySafepoint)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         JitReturnSafepointObservation observation;
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def identity(value):\n"
@@ -1985,12 +2040,20 @@ contains_impl(container, 7)
 
     TEST(AArch64Execution, MembershipJitEntryPreservesPendingSafepoints)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         check_membership_jit_entry(MembershipTraceMode::Disabled,
                                    MembershipCalleeMode::Compiled);
     }
 
     TEST(AArch64Execution, MembershipJitEntryPreservesTracingDispatch)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         check_membership_jit_entry(MembershipTraceMode::Enabled,
                                    MembershipCalleeMode::Compiled);
     }
@@ -2003,9 +2066,9 @@ contains_impl(container, 7)
 
     TEST(AArch64Execution, AutomaticTieringHandlesEmptyUnaryCaches)
     {
-        if constexpr(!JitTieringEnabled)
+        if constexpr(!InterpreterEntryEnabled || !JitTieringEnabled)
         {
-            GTEST_SKIP() << "runtime JIT tiering is disabled";
+            GTEST_SKIP() << "runtime JIT tiering or compiled entry is disabled";
         }
         PythonJitExecutionFixture fixture;
         std::wstring source = LR"(
@@ -2046,9 +2109,9 @@ def check_errors():
 
     TEST(AArch64Execution, AutomaticTieringResumesUntakenTernaryPower)
     {
-        if constexpr(!JitTieringEnabled)
+        if constexpr(!InterpreterEntryEnabled || !JitTieringEnabled)
         {
-            GTEST_SKIP() << "runtime JIT tiering is disabled";
+            GTEST_SKIP() << "runtime JIT tiering or compiled entry is disabled";
         }
         PythonJitExecutionFixture fixture;
         std::wstring source = LR"(
@@ -2086,9 +2149,9 @@ def check_errors():
 
     TEST(AArch64Execution, InterpreterCallsPublishedTierAfterArgumentAdaptation)
     {
-        if constexpr(!JitTieringEnabled)
+        if constexpr(!InterpreterEntryEnabled || !JitTieringEnabled)
         {
-            GTEST_SKIP() << "runtime JIT tiering is disabled";
+            GTEST_SKIP() << "runtime JIT tiering or compiled entry is disabled";
         }
 
         PythonJitExecutionFixture fixture;
@@ -2574,6 +2637,10 @@ def replace_equal():
 
     TEST(AArch64Execution, ResumesInterpreterForStringAdditionSideExit)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def add(lhs, rhs):\n"
                                L"    return lhs + rhs\n");
@@ -2699,6 +2766,10 @@ def replace_equal():
 
     TEST(AArch64Execution, EntersJitThroughCachedArityThunk)
     {
+        if constexpr(!InterpreterEntryEnabled)
+        {
+            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
+        }
         for(uint32_t arity = 0; arity <= 8; ++arity)
         {
             PythonJitExecutionFixture fixture;

@@ -85,7 +85,7 @@ void expect_trusted_builtin_compile_python_error(
 TEST(Codegen, simple2)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #0\n"
+                           "    0 Enter #2\n"
                            "    3 LdaSmi 1\n"
                            "    5 LShiftSmi 4, operator_ic[0]\n"
                            "    9 AddSmi 3, operator_ic[1]\n"
@@ -100,7 +100,7 @@ TEST(Codegen, assignment2)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #0\n"
+        "    0 Enter #2\n"
         "    3 LdaSmi 4\n"
         "    5 StaGlobal c[0], module_global_mutation_ic[0]\n"
         "    8 LdaGlobal c[0], module_global_read_ic[0]\n"
@@ -171,7 +171,7 @@ TEST(Codegen, attribute_augmented_assignment_selects_both_paired_forms)
 TEST(Codegen, interactive_expression_returns_value)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #0\n"
+                           "    0 Enter #2\n"
                            "    3 LdaSmi 1\n"
                            "    5 AddSmi 2, operator_ic[0]\n"
                            "    9 Return\n";
@@ -183,7 +183,7 @@ TEST(Codegen, interactive_expression_returns_value)
 TEST(Codegen, binary_power_uses_cached_operator_bytecode)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #0\n"
+                           "    0 Enter #2\n"
                            "    3 LdaSmi 2\n"
                            "    5 BinaryPowSmi 3, operator_ic[0]\n"
                            "    9 Return\n";
@@ -508,7 +508,7 @@ TEST(Codegen, if_elif_else)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #0\n"
+        "    0 Enter #2\n"
         "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
         "    6 JumpIfFalse operator_ic[0], 19\n"
         "   11 LdaSmi 1\n"
@@ -544,7 +544,7 @@ TEST(Codegen, while_else)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #0\n"
+        "    0 Enter #2\n"
         "    3 LdaSmi 2\n"
         "    5 StaGlobal c[0], module_global_mutation_ic[0]\n"
         "    8 LdaSmi 0\n"
@@ -590,7 +590,7 @@ TEST(Codegen, function_multiple_parameters)
         "   21 CallPositional r0, {r2..r4}, call_ic[0]\n"
         "   26 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #4\n"
         "    3 Ldar p1\n"
         "    5 Add p0, operator_ic[0]\n"
         "    9 Star0\n"
@@ -630,7 +630,7 @@ TEST(Codegen, function_keyword_call)
         "keyword_call_ic[0]\n"
         "   29 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #4\n"
         "    3 Ldar p1\n"
         "    5 Add p0, operator_ic[0]\n"
         "    9 Star0\n"
@@ -670,7 +670,7 @@ TEST(Codegen, function_defaults_use_create_function_with_defaults)
         "   23 CallPositional r0, {r2:1}, call_ic[0]\n"
         "   28 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #0\n"
+        "    0 Enter #2\n"
         "    3 Ldar p1\n"
         "    5 Add p0, operator_ic[0]\n"
         "    9 Return\n"
@@ -899,7 +899,7 @@ TEST(Codegen, binary_expression_reuses_local_register_operand)
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #0\n"
+        "    0 Enter #2\n"
         "    3 Ldar p1\n"
         "    5 Add p0, operator_ic[0]\n"
         "    9 Return\n"
@@ -925,7 +925,7 @@ TEST(Codegen, comparison_reuses_local_register_operand)
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #4\n"
         "    3 Ldar p1\n"
         "    5 TestLess p0, operator_ic[0]\n"
         "    9 Return\n"
@@ -956,7 +956,7 @@ TEST(Codegen, equality_emits_paired_operator_check_byte)
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #4\n"
         "    3 Ldar p1\n"
         "    5 TestEqual p0, operator_ic[0]\n"
         "    9 Return\n"
@@ -1001,7 +1001,7 @@ TEST(Codegen, matmul_uses_cached_operator_without_smi_shortcut)
 TEST(Codegen, assert_statement_uses_explicit_failure_path)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #0\n"
+                           "    0 Enter #2\n"
                            "    3 LdaFalse\n"
                            "    4 JumpIfTrue operator_ic[0], 10\n"
                            "    9 RaiseAssertionError\n"
@@ -1014,7 +1014,7 @@ TEST(Codegen, assert_statement_uses_explicit_failure_path)
 TEST(Codegen, assert_statement_message_is_only_evaluated_on_failure)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #0\n"
+                           "    0 Enter #2\n"
                            "    3 LdaFalse\n"
                            "    4 JumpIfTrue operator_ic[0], 12\n"
                            "    9 LdaConstant c[0]\n"
@@ -1072,7 +1072,7 @@ TEST(Codegen, try_typed_except_checks_active_exception)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #0\n"
+        "    0 Enter #2\n"
         "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
         "    6 RaiseUnwind\n"
         "    7 Jump 29\n"
@@ -1103,7 +1103,7 @@ TEST(Codegen, try_typed_except_checks_active_exception)
 TEST(Codegen, bare_raise_in_handler_uses_saved_exception_register)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #2\n"
+                           "    0 Enter #4\n"
                            "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
                            "    6 RaiseUnwind\n"
                            "    7 Jump 27\n"
@@ -1131,7 +1131,7 @@ TEST(Codegen, bare_raise_in_handler_uses_saved_exception_register)
 TEST(Codegen, non_bare_raise_in_handler_uses_saved_context_register)
 {
     std::string expected = "Code object:\n"
-                           "    0 Enter #2\n"
+                           "    0 Enter #4\n"
                            "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
                            "    6 RaiseUnwind\n"
                            "    7 Jump 30\n"
@@ -1796,7 +1796,7 @@ TEST(Codegen, subscript_augmented_assignment_evaluates_receiver_and_key_once)
         "    5 StaGlobal c[1], module_global_mutation_ic[0]\n"
         "    8 Return\n"
         "Constant 0: Code object:\n"
-        "    0 Enter #2\n"
+        "    0 Enter #4\n"
         "    3 Ldar p1\n"
         "    5 GetItem p0, operator_ic[0]\n"
         "    8 InPlaceAddSmi 1, operator_ic[1]\n"
@@ -1817,7 +1817,7 @@ TEST(Codegen, direct_range_for_loop_uses_specialized_fast_path_with_fallback)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #6\n"
+        "    0 Enter #8\n"
         "    3 LdaSmi 0\n"
         "    5 StaGlobal c[0], module_global_mutation_ic[0]\n"
         "    8 LdaGlobal c[1], module_global_read_ic[0]\n"
@@ -1886,7 +1886,7 @@ TEST(Codegen, local_augmented_assignment_in_loop_uses_dominating_binding)
               actual.find("   22 Ldar1\n"
                           "   23 InPlaceAdd r0, operator_ic[0]\n"
                           "   27 Star0\n"));
-    EXPECT_NE(std::string::npos, actual.find("    0 Enter #8"));
+    EXPECT_NE(std::string::npos, actual.find("    0 Enter #10"));
     EXPECT_EQ(std::string::npos, actual.find("ClearLocal r0"));
     EXPECT_EQ(std::string::npos, actual.find("LoadLocalChecked r0"));
 }
@@ -1919,7 +1919,7 @@ TEST(Codegen, non_direct_for_loop_uses_generic_iterator_protocol_calls)
     std::string expected =
 
         "Code object:\n"
-        "    0 Enter #4\n"
+        "    0 Enter #6\n"
         "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
         "    6 Star0\n"
         "    7 LdaSmi 3\n"
@@ -2226,7 +2226,7 @@ TEST(Codegen, user_clover_ternary_pow_name_is_ordinary_call)
 TEST(Codegen, conditional_expression_uses_existing_branches)
 {
     EXPECT_EQ("Code object:\n"
-              "    0 Enter #0\n"
+              "    0 Enter #2\n"
               "    3 LdaGlobal c[0], module_global_read_ic[0]\n"
               "    6 JumpIfFalse operator_ic[0], 16\n"
               "   11 LdaSmi 1\n"

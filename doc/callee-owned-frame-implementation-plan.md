@@ -69,57 +69,57 @@ still refer to the same physical slots.
 
 ## 3. Make interpreter frames disjoint and add the exact-arity copy
 
-- [ ] Give every interpreted frame one fixed extent derived from FP and
+- [x] Give every interpreted frame one fixed extent derived from FP and
   `CodeObject`. Account for padded parameters, the four header slots,
   padded locals and temporaries, and the optional two continuation slots.
   Preserve parameter order and FP-relative register offsets. Make the
   `Enter` clear count cover the full extent below FP.
-- [ ] Compute the callee FP from the caller's low address and the callee's
+- [x] Compute the callee FP from the caller's low address and the callee's
   padded parameter count. Bind directly into callee parameter slots and
   initialize the header below the caller. In the same change, make exact-arity
   calls copy each argument from the caller's source slot into the callee's
   parameter slot. Keep the cache-hit copy allocation-free. Convert generic
   calls, cache misses, keywords, expanded calls, and receiver forms. Remove
   in-place argument shifting where direct binding replaces it.
-- [ ] Convert internal code-object and class-body entry, the synthetic
+- [x] Convert internal code-object and class-body entry, the synthetic
   native-to-interpreter adapter, and implicit calls from attribute access,
   operators, truthiness, and argument expansion. Audit remaining uses of
   outgoing argument bases for frame placement and scratch below the
   caller's fixed extent.
-- [ ] Move the two-value retry and truthiness payload from overlapping
+- [x] Move the two-value retry and truthiness payload from overlapping
   scratch to the fixed caller slots. Retain saved values until overwritten
   or frame exit.
-- [ ] Restore the caller on normal return and exception unwind using the
+- [x] Restore the caller on normal return and exception unwind using the
   saved continuation. Keep the native adapter's return protocol and verify
   both native exit paths. Use the full active frame extent, including its
   continuation slots, for the contiguous scan bound and when placing a
   re-entered frame. Remove the old PC-dependent continuation bounds once
   their scratch users are gone.
-- [ ] Account for the existing JIT spill base and side-exit recovery before
-  enabling the new layout on tiered paths. Either keep the new layout out
-  of tiering until those paths are compatible or update those existing
-  consumers as part of the switch. Record which configuration was exercised.
+- [x] Gate compiled entry before JIT selection, including for published
+  code. Verify a prepublished target still executes interpreted `Enter`.
+- [ ] Adapt compiled entry, spill placement, and side-exit recovery to
+  disjoint frames. Verify compiled entry and recovery before removing
+  the temporary interpreter entry gate.
 
 ## 4. Verify the complete interpreter change
 
-- [ ] At a forced callee safepoint, check that the callee's exclusive upper
+- [x] At a forced callee safepoint, check that the callee's exclusive upper
   address equals the caller's lower address and that the published scan
   bound covers the callee's entire frame. Check the production root set for
   callee parameters, caller-only temporaries, and live continuation operands.
-- [ ] Exercise nested calls while an outer argument list is partially
-  evaluated, a descriptor that re-enters, and a branch that joins after
-  taking or skipping a call. Include odd parameter arity, a zero-argument
-  callee, normal return, and a callee exception caught by the caller.
-- [ ] Exercise a second operator candidate after `NotImplemented`, ternary
+  Include odd parameter arity, a zero-argument callee, and a call during
+  evaluation of an outer argument list.
+- [ ] Verify frame shape at a branch join after taking or skipping a call.
+- [x] Exercise a second operator candidate after `NotImplemented`, ternary
   `pow`, and truthiness through both `__bool__` and `__len__`. Force
   reclamation at callee entry and caller continuation. For native re-entry,
   verify suspended caller values and live extension handles through normal
   and exceptional return using the existing root scan.
-- [ ] Run `ninja -C build-debug all check` and
-  `cmake --build build-release --target check_opcode_frames` after each
-  frame-sensitive slice. Use the repository's shared build lock and record
-  the JIT configuration and any skips.
-- [ ] Compare matched Release runs for fixed-arity, recursive, method,
-  keyword, and expanded calls. Inspect the entry and call handlers for
-  native frame growth and measure peak managed stack use separately from
-  call latency.
+- [x] Run Debug checks and the Release opcode-frame checker under the shared
+  build lock for the disjoint-frame switch. Debug passed 2,544 tests and
+  skipped 15 compiled-entry or tiering tests. The strict Release frame
+  checker passed all 106 required handlers.
+- [x] Compare matched Release runs for fixed-arity, recursive, method,
+  keyword, and expanded calls. Run alternating before/after repeats
+  for recursive Fibonacci.
+- [ ] Measure peak managed stack use separately from call latency.

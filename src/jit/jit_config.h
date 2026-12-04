@@ -7,6 +7,8 @@
 
 namespace cl::jit
 {
+    // Existing compiled entry and recovery use the overlapping frame layout.
+    inline constexpr bool InterpreterEntryEnabled = false;
     inline constexpr bool JitTieringEnabled = CL_JIT_TIERING_ENABLED != 0;
     inline constexpr uint32_t InitialJitTieringBudget = 100;
 
