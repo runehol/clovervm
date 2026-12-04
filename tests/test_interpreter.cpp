@@ -12029,45 +12029,15 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     EXPECT_EQ(Value::from_oop(code), record.active_code_object_or_not_present);
     Value *prefix = fp + code->get_first_free_arg_encoded_reg();
-    Value operands[3];
-    size_t count;
-    switch(check.role)
-    {
-        case BytecodeCompoundRole::BinaryOperatorContinuation:
-            EXPECT_EQ(Value::NotImplemented(), accumulator);
-            EXPECT_LE(record.lowest_live_stack_slot, prefix - 3);
-            read_binary_operator_continuation_operands(
-                fp, code->get_first_free_arg_encoded_reg(), operands[0],
-                operands[1]);
-            count = 2;
-            break;
-        case BytecodeCompoundRole::TernaryOperatorContinuation:
-            EXPECT_EQ(Value::NotImplemented(), accumulator);
-            // Surrounding pow() parameters may also root these operands;
-            // require the continuation prefix itself to remain scanned.
-            EXPECT_LE(record.lowest_live_stack_slot, prefix - 4);
-            read_ternary_operator_continuation_operands(
-                fp, code->get_first_free_arg_encoded_reg(), operands[0],
-                operands[1], operands[2]);
-            count = 3;
-            break;
-        case BytecodeCompoundRole::ConditionalTruthinessContinuation:
-            EXPECT_LE(record.lowest_live_stack_slot, prefix - 1);
-            operands[0] = prefix[-1];
-            count = 1;
-            break;
-        default:
-            FAIL() << "unexpected continuation role";
-    }
+    EXPECT_EQ(record.lowest_live_stack_slot, prefix - 1);
+    EXPECT_TRUE(prefix[0].is_smi());
+    Value saved_operand = prefix[-1];
+    ASSERT_TRUE(saved_operand.is_refcounted_ptr());
+    HeapObject *object = saved_operand.as.ptr;
     ReclamationRootSet roots;
     collect_reclamation_roots_from_thread(roots, *thread);
-    for(size_t index = 0; index < count; ++index)
-    {
-        ASSERT_TRUE(operands[index].is_refcounted_ptr());
-        HeapObject *object = operands[index].as.ptr;
-        EXPECT_TRUE(roots.contains(object));
-        check.saw_zero_refcount_operand |= object->refcount() == 0;
-    }
+    EXPECT_TRUE(roots.contains(object));
+    check.saw_zero_refcount_operand |= object->refcount() == 0;
     ++check.observations;
 }
 
@@ -12212,16 +12182,14 @@ right = Right()
     const int32_t prefix_reg = code->get_first_free_arg_encoded_reg();
     Value *prefix = fp + prefix_reg;
     const Value saved_modulus = tuple(99);
-    setup_ternary_operator_continuation_prefix(
-        fp, prefix_reg, OperatorDispatchTableId::TernaryPow, 3,
-        Value::from_smi(1), right, saved_modulus);
+    setup_operator_continuation_prefix(prefix, 3, saved_modulus);
 
     struct SafepointCheck
     {
         Value *lowest_live_slot;
         Value saved_modulus;
         size_t observations = 0;
-    } check{prefix - 4, saved_modulus};
+    } check{prefix - 1, saved_modulus};
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
            uint32_t, const SafepointScanRecord &record) {
@@ -12251,14 +12219,8 @@ right = Right()
     EXPECT_GT(check.observations, 0u);
     EXPECT_EQ(code->interpreted_pc_for_offset(*continuation), pc);
     EXPECT_EQ(Value::NotImplemented(), accumulator);
-    OperatorDispatchTableId table_id;
-    uint32_t resume_index;
-    read_operator_continuation_header(fp, prefix_reg, table_id, resume_index);
-    EXPECT_EQ(OperatorDispatchTableId::TernaryPow, table_id);
-    EXPECT_EQ(3u, resume_index);
-    EXPECT_EQ(Value::from_smi(1), prefix[-2]);
-    EXPECT_EQ(right, prefix[-3]);
-    EXPECT_EQ(saved_modulus, prefix[-4]);
+    EXPECT_EQ(3u, read_operator_continuation_resume_index(prefix));
+    EXPECT_EQ(saved_modulus, prefix[-1]);
 }
 
 TEST(Interpreter, immediate_operator_retry_preserves_operand_and_inplace_table)
@@ -12479,6 +12441,7 @@ struct TruthinessSafepointCheck
     CodeObject *callback;
     CodeObject *caller;
     Value receiver;
+    bool saves_receiver;
     size_t observations = 0;
 };
 
@@ -12495,10 +12458,11 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *, Value,
     Value *caller_fp =
         decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
     Value *prefix = caller_fp + check.caller->get_first_free_arg_encoded_reg();
-    EXPECT_LE(record.lowest_live_stack_slot, prefix - 4);
+    EXPECT_LE(record.lowest_live_stack_slot, prefix - 2);
     EXPECT_EQ(Value::from_smi(int64_t(TruthResultKind::Bool)), prefix[0]);
-    EXPECT_EQ(check.receiver, prefix[-1]);
-    EXPECT_EQ(check.receiver, prefix[-4]);
+    EXPECT_EQ(check.saves_receiver ? check.receiver : Value::not_present(),
+              prefix[-1]);
+    EXPECT_EQ(check.receiver, prefix[-2]);
     ++check.observations;
 }
 
@@ -12518,7 +12482,7 @@ TEST(Interpreter,
         context, Bytecode::ToBool, receiver.value());
     TruthinessSafepointCheck check{
         method.get_ptr<Function>()->code_object.extract(), caller,
-        receiver.value()};
+        receiver.value(), false};
     context.vm().set_safepoint_callback_for_testing(
         check_truthiness_callback_roots, &check);
     context.vm().set_fire_every_safepoint_for_testing(true);
@@ -12798,7 +12762,7 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
                 context, opcode, receiver.value());
             TruthinessSafepointCheck check{
                 method.get_ptr<Function>()->code_object.extract(), caller,
-                receiver.value()};
+                receiver.value(), true};
             context.vm().set_safepoint_callback_for_testing(
                 check_truthiness_callback_roots, &check);
             context.vm().set_fire_every_safepoint_for_testing(true);

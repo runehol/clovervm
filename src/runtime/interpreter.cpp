@@ -509,17 +509,11 @@ namespace cl
     {
         Value *ordinary_bound =
             lowest_live_stack_slot_for_current_frame(fp, code_object);
-        int32_t last_live_prefix_offset;
         switch(bytecode_info(Bytecode(pc[0])).compound_role)
         {
             case BytecodeCompoundRole::BinaryOperatorContinuation:
-                last_live_prefix_offset = -3;
-                break;
             case BytecodeCompoundRole::TernaryOperatorContinuation:
-                last_live_prefix_offset = -4;
-                break;
             case BytecodeCompoundRole::ConditionalTruthinessContinuation:
-                last_live_prefix_offset = -1;
                 break;
             default:
                 return ordinary_bound;
@@ -527,7 +521,7 @@ namespace cl
         // A return restores the caller before reaching a safepoint. Its
         // pending continuation still needs values below ordinary frame slots.
         Value *prefix = fp + code_object->get_first_free_arg_encoded_reg();
-        return std::min(ordinary_bound, prefix + last_live_prefix_offset);
+        return std::min(ordinary_bound, prefix - 1);
     }
 
     static ALWAYSINLINE void
@@ -1943,24 +1937,72 @@ namespace cl
         pc = target.interpreted_pc;
     }
 
+    static ALWAYSINLINE const uint8_t *
+    binary_operator_pc_for_retry(const uint8_t *continuation_pc)
+    {
+        constexpr auto distance =
+            bytecode_format_info(
+                BytecodeFormat::RegisterOperatorCacheWithContinuation)
+                .continuation_offset;
+        static_assert(distance ==
+                      bytecode_format_info(
+                          BytecodeFormat::Smi8OperatorCacheWithContinuation)
+                          .continuation_offset);
+        return continuation_pc - distance;
+    }
+
+    static ALWAYSINLINE bool
+    binary_operator_retry_uses_immediate(const uint8_t *operator_pc)
+    {
+        return bytecode_info(Bytecode(operator_pc[0])).format ==
+               BytecodeFormat::Smi8OperatorCacheWithContinuation;
+    }
+
+    static ALWAYSINLINE void setup_binary_operator_continuation_prefix(
+        Value *prefix, const uint8_t *continuation_pc, uint32_t resume_index,
+        Value operand0, Value operand1)
+    {
+        Value saved_operand = Value::not_present();
+        if(Bytecode(continuation_pc[0]) ==
+           Bytecode::CheckOperatorNotImplemented)
+        {
+            saved_operand = binary_operator_retry_uses_immediate(
+                                binary_operator_pc_for_retry(continuation_pc))
+                                ? operand0
+                                : operand1;
+        }
+        setup_operator_continuation_prefix(prefix, resume_index, saved_operand);
+    }
+
+    static ALWAYSINLINE void setup_ternary_operator_continuation_prefix(
+        Value *prefix, const uint8_t *continuation_pc, uint32_t resume_index,
+        Value operand2)
+    {
+        Value saved_operand =
+            Bytecode(continuation_pc[0]) ==
+                    Bytecode::CheckTernaryOperatorNotImplemented
+                ? operand2
+                : Value::not_present();
+        setup_operator_continuation_prefix(prefix, resume_index, saved_operand);
+    }
+
     static ALWAYSINLINE DispatchTableEntry
     enter_binary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorWalkDescriptor &descriptor,
-        OperatorDispatchTableId table_id, Value operand0, Value operand1,
-        const uint8_t *continuation_pc)
+        const OperatorWalkDescriptor &descriptor, Value operand0,
+        Value operand1, const uint8_t *continuation_pc)
     {
         const OperatorInlineCache &entry = descriptor.cache_entry;
         assert(entry.function != nullptr);
         assert(entry.n_args == 1 || entry.n_args == 2);
 
         int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        setup_binary_operator_continuation_prefix(fp, prefix_reg, table_id,
-                                                  descriptor.resume_index,
-                                                  operand0, operand1);
+        setup_binary_operator_continuation_prefix(
+            fp + prefix_reg, continuation_pc, descriptor.resume_index, operand0,
+            operand1);
         bool reflected = operator_step_action_is_reflected(descriptor.action);
-        int32_t first_arg_reg = prefix_reg - 4;
+        int32_t first_arg_reg = prefix_reg - 2;
         Value self = Value::not_present();
         if(unlikely(reflected))
         {
@@ -1998,8 +2040,8 @@ namespace cl
     enter_cached_binary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorInlineCache &entry, OperatorDispatchTableId table_id,
-        Value operand0, Value operand1, const uint8_t *continuation_pc)
+        const OperatorInlineCache &entry, Value operand0, Value operand1,
+        const uint8_t *continuation_pc)
     {
         assert(entry.function != nullptr);
         assert(entry.n_args == 1 || entry.n_args == 2);
@@ -2007,8 +2049,9 @@ namespace cl
 
         int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
         setup_binary_operator_continuation_prefix(
-            fp, prefix_reg, table_id, entry.resume_index, operand0, operand1);
-        int32_t first_arg_reg = prefix_reg - 4;
+            fp + prefix_reg, continuation_pc, entry.resume_index, operand0,
+            operand1);
+        int32_t first_arg_reg = prefix_reg - 2;
         Value self = Value::not_present();
         if(unlikely(entry.reflected_untrusted_call))
         {
@@ -2071,9 +2114,8 @@ namespace cl
     enter_ternary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorWalkDescriptor &descriptor,
-        OperatorDispatchTableId table_id, Value operand0, Value operand1,
-        Value operand2, const uint8_t *continuation_pc)
+        const OperatorWalkDescriptor &descriptor, Value operand0,
+        Value operand1, Value operand2, const uint8_t *continuation_pc)
     {
         const OperatorInlineCache &entry = descriptor.cache_entry;
         assert(entry.function != nullptr);
@@ -2081,10 +2123,10 @@ namespace cl
 
         int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
         setup_ternary_operator_continuation_prefix(
-            fp, prefix_reg, table_id, descriptor.resume_index, operand0,
-            operand1, operand2);
+            fp + prefix_reg, continuation_pc, descriptor.resume_index,
+            operand2);
         bool reflected = operator_step_action_is_reflected(descriptor.action);
-        int32_t first_arg_reg = prefix_reg - 6;
+        int32_t first_arg_reg = prefix_reg - 2;
         Value self = Value::not_present();
         if(unlikely(reflected))
         {
@@ -2124,19 +2166,17 @@ namespace cl
     enter_cached_ternary_operator_untrusted_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorInlineCache &entry, OperatorDispatchTableId table_id,
-        Value operand0, Value operand1, Value operand2,
-        const uint8_t *continuation_pc)
+        const OperatorInlineCache &entry, Value operand0, Value operand1,
+        Value operand2, const uint8_t *continuation_pc)
     {
         assert(entry.function != nullptr);
         assert(entry.n_args == 2 || entry.n_args == 3);
         assert(entry.resume_index != UINT32_MAX);
 
         int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        setup_ternary_operator_continuation_prefix(fp, prefix_reg, table_id,
-                                                   entry.resume_index, operand0,
-                                                   operand1, operand2);
-        int32_t first_arg_reg = prefix_reg - 6;
+        setup_ternary_operator_continuation_prefix(
+            fp + prefix_reg, continuation_pc, entry.resume_index, operand2);
+        int32_t first_arg_reg = prefix_reg - 2;
         Value self = Value::not_present();
         if(unlikely(entry.reflected_untrusted_call))
         {
@@ -2201,9 +2241,8 @@ namespace cl
 
     static ALWAYSINLINE DispatchTableEntry dispatch_binary_operator_walk_result(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, Value operand0, Value operand1,
-        const OperatorWalkDescriptor &descriptor,
+        CodeObject *&code_object, Value &accumulator, Value operand0,
+        Value operand1, const OperatorWalkDescriptor &descriptor,
         const uint8_t *continuation_pc, const uint8_t *next_pc,
         OperatorInlineCache *cache)
     {
@@ -2213,7 +2252,7 @@ namespace cl
                 install_operator_cache_if_cacheable(cache, descriptor);
                 return enter_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
-                    descriptor, table_id, operand0, operand1, continuation_pc);
+                    descriptor, operand0, operand1, continuation_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
@@ -2249,9 +2288,9 @@ namespace cl
     static ALWAYSINLINE DispatchTableEntry
     dispatch_ternary_operator_walk_result(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
-        CodeObject *&code_object, Value &accumulator,
-        OperatorDispatchTableId table_id, Value operand0, Value operand1,
-        Value operand2, const OperatorWalkDescriptor &descriptor,
+        CodeObject *&code_object, Value &accumulator, Value operand0,
+        Value operand1, Value operand2,
+        const OperatorWalkDescriptor &descriptor,
         const uint8_t *continuation_pc, const uint8_t *next_pc,
         OperatorInlineCache *cache)
     {
@@ -2261,8 +2300,7 @@ namespace cl
                 install_operator_cache_if_cacheable(cache, descriptor);
                 return enter_ternary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
-                    descriptor, table_id, operand0, operand1, operand2,
-                    continuation_pc);
+                    descriptor, operand0, operand1, operand2, continuation_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
@@ -2484,7 +2522,7 @@ namespace cl
             {
                 return enter_cached_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
-                    table_id, operand0, operand1, continuation_pc);
+                    operand0, operand1, continuation_pc);
             }
         }
 
@@ -2497,9 +2535,9 @@ namespace cl
                 operand1, Value::not_present(),
                 {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, pc + continuation_offset,
-            pc + next_offset, &cache);
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, descriptor, pc + continuation_offset, pc + next_offset,
+            &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2534,7 +2572,7 @@ namespace cl
             {
                 return enter_cached_ternary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
-                    table_id, operand0, operand1, operand2, continuation_pc);
+                    operand0, operand1, operand2, continuation_pc);
             }
         }
 
@@ -2546,8 +2584,8 @@ namespace cl
                 OperatorCacheability::CacheableMaybeReflected, operand0,
                 operand1, operand2, {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, pc + continuation_offset,
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, operand2, descriptor, pc + continuation_offset,
             pc + next_offset, &cache);
     }
 
@@ -2579,7 +2617,7 @@ namespace cl
             {
                 return enter_cached_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
-                    table_id, operand0, operand1, next_pc);
+                    operand0, operand1, next_pc);
             }
         }
 
@@ -2590,9 +2628,8 @@ namespace cl
                 operand0, operand1, Value::not_present(),
                 {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, pc + next_offset, pc + next_offset,
-            &cache);
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, descriptor, pc + next_offset, pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2625,7 +2662,7 @@ namespace cl
             {
                 return enter_cached_ternary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object, cache,
-                    table_id, operand0, operand1, operand2, next_pc);
+                    operand0, operand1, operand2, next_pc);
             }
         }
 
@@ -2636,9 +2673,9 @@ namespace cl
                 operand0, operand1, operand2,
                 {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, pc + next_offset,
-            pc + next_offset, &cache);
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, operand2, descriptor, pc + next_offset, pc + next_offset,
+            &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry dispatch_cached_unary_operator(
@@ -2781,40 +2818,25 @@ namespace cl
         CodeObject *&code_object, Value &accumulator,
         const uint8_t *continuation_pc, const uint8_t *next_pc)
     {
-        constexpr auto distance =
-            bytecode_format_info(
-                BytecodeFormat::RegisterOperatorCacheWithContinuation)
-                .continuation_offset;
-        static_assert(distance ==
-                      bytecode_format_info(
-                          BytecodeFormat::Smi8OperatorCacheWithContinuation)
-                          .continuation_offset);
-        const uint8_t *operator_pc = continuation_pc - distance;
-        Bytecode opcode = Bytecode(operator_pc[0]);
+        const uint8_t *operator_pc =
+            binary_operator_pc_for_retry(continuation_pc);
         OperatorDispatchTableId table_id =
-            binary_operator_table_for_retry(opcode);
-        int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        [[maybe_unused]] OperatorDispatchTableId saved_table;
-        uint32_t resume_index;
-        read_operator_continuation_header(fp, prefix_reg, saved_table,
-                                          resume_index);
-        assert(table_id == saved_table);
+            binary_operator_table_for_retry(Bytecode(operator_pc[0]));
+        Value *prefix = fp + code_object->get_first_free_arg_encoded_reg();
+        uint32_t resume_index = read_operator_continuation_resume_index(prefix);
 
         Value operand0;
         Value operand1;
-        if(bytecode_info(opcode).format ==
-           BytecodeFormat::Smi8OperatorCacheWithContinuation)
+        if(binary_operator_retry_uses_immediate(operator_pc))
         {
-            operand0 = fp[prefix_reg - 2];
+            operand0 = prefix[-1];
             operand1 = Value::from_smi(int8_t(operator_pc[1]));
         }
         else
         {
             operand0 = fp[int8_t(operator_pc[1])];
-            operand1 = fp[prefix_reg - 3];
+            operand1 = prefix[-1];
         }
-        assert(operand0 == fp[prefix_reg - 2]);
-        assert(operand1 == fp[prefix_reg - 3]);
 
         const auto continuation_offset = continuation_pc - pc;
         const auto next_offset = next_pc - pc;
@@ -2824,9 +2846,9 @@ namespace cl
                 OperatorCacheability::Uncacheable, operand0, operand1,
                 Value::not_present(), {fp, pc, code_object, accumulator});
         return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, descriptor, pc + continuation_offset,
-            pc + next_offset, nullptr);
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, descriptor, pc + continuation_offset, pc + next_offset,
+            nullptr);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2842,18 +2864,12 @@ namespace cl
         const uint8_t *operator_pc = continuation_pc - distance;
         assert(Bytecode(operator_pc[0]) == Bytecode::TernaryPow);
         constexpr auto table_id = OperatorDispatchTableId::TernaryPow;
-        int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        [[maybe_unused]] OperatorDispatchTableId saved_table;
-        uint32_t resume_index;
-        read_operator_continuation_header(fp, prefix_reg, saved_table,
-                                          resume_index);
-        assert(table_id == saved_table);
+        Value *prefix = fp + code_object->get_first_free_arg_encoded_reg();
+        uint32_t resume_index = read_operator_continuation_resume_index(prefix);
 
         Value operand0 = fp[int8_t(operator_pc[1])];
         Value operand1 = fp[int8_t(operator_pc[2])];
-        Value operand2 = fp[prefix_reg - 4];
-        assert(operand0 == fp[prefix_reg - 2]);
-        assert(operand1 == fp[prefix_reg - 3]);
+        Value operand2 = prefix[-1];
 
         const auto continuation_offset = continuation_pc - pc;
         const auto next_offset = next_pc - pc;
@@ -2863,8 +2879,8 @@ namespace cl
                 OperatorCacheability::Uncacheable, operand0, operand1, operand2,
                 {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, table_id,
-            operand0, operand1, operand2, descriptor, pc + continuation_offset,
+            thread, fp, pc, dispatch, code_object, accumulator, operand0,
+            operand1, operand2, descriptor, pc + continuation_offset,
             pc + next_offset, nullptr);
     }
 
@@ -4980,16 +4996,13 @@ namespace cl
     static NOINLINE DispatchTableEntry enter_truthiness_function(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object,
-        const OperatorInlineCache &entry, Value receiver)
+        const OperatorInlineCache &entry, Value saved_receiver)
     {
         int32_t prefix_reg = code_object->get_first_free_arg_encoded_reg();
-        // Four slots preserve the existing aligned operator-prefix convention.
         fp[prefix_reg] = Value::from_smi(int64_t(entry.truth_result_kind));
-        fp[prefix_reg - 1] = receiver;
-        fp[prefix_reg - 2] = Value::None();
-        fp[prefix_reg - 3] = Value::None();
-        int32_t first_arg_reg = prefix_reg - 4;
-        Value self = entry.has_self ? receiver : Value::not_present();
+        fp[prefix_reg - 1] = saved_receiver;
+        int32_t first_arg_reg = prefix_reg - 2;
+        Value self = entry.has_self ? accumulator : Value::not_present();
         first_arg_reg =
             prepare_method_call_argument_slots(fp, first_arg_reg, 0, self);
         DispatchTableEntry target = enter_function_frame_from_positional_args(
@@ -5107,9 +5120,12 @@ namespace cl
             START(0);
             COMPLETE();
         }
-        DispatchTableEntry target =
-            enter_truthiness_function(accumulator, thread, fp, pc, dispatch,
-                                      code_object, entry, receiver);
+        constexpr bool preserve_receiver =
+            Completion == TruthinessCompletion::JumpTrue ||
+            Completion == TruthinessCompletion::JumpFalse;
+        DispatchTableEntry target = enter_truthiness_function(
+            accumulator, thread, fp, pc, dispatch, code_object, entry,
+            preserve_receiver ? receiver : Value::not_present());
         MUSTTAIL return target(ARGS);
     }
 

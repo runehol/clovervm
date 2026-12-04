@@ -46,6 +46,27 @@ still refer to the same physical slots.
   receiver insertion, and positional-only and keyword-only parameters. Check
   collector freshness, binding error precedence, and callback order.
 
+### Compact continuation scratch while frames overlap
+
+- [x] On `NotImplemented`, look back at the original operator opcode to
+  recover the dispatch table and decode register or immediate operands.
+  Resume the existing walk using the saved retry index and accumulator
+  operand.
+- [x] Use two values in the existing scratch. Retry stores its index and
+  accumulator operand. Truthiness stores its result kind and saves the
+  original receiver only for conditional jumps.
+- [x] Start binary, ternary, and truthiness call arguments at
+  `prefix_reg - 2`. Drop the padding writes and stop the retry safepoint
+  scan at `prefix_reg - 1`.
+- [x] Run the focused retry and truthiness tests, full Debug checks, and the
+  Release opcode-frame checker. Confirm in AArch64 Release assembly that
+  `enter_truthiness_function` reads the receiver through the accumulator
+  reference and receives `saved_receiver` in `x7`. Three Debug tests were
+  skipped with runtime JIT tiering disabled.
+- [x] Benchmark the scratch compaction against the committed lookback with
+  the full Release suite and alternating Fibonacci and item-call repeats.
+  This comparison predates the removal of the duplicate truthiness argument.
+
 ## 3. Make interpreter frames disjoint and add the exact-arity copy
 
 - [ ] Give every interpreted frame one fixed extent derived from FP and
@@ -65,11 +86,9 @@ still refer to the same physical slots.
   operators, truthiness, and argument expansion. Audit remaining uses of
   outgoing argument bases for frame placement and scratch below the
   caller's fixed extent.
-- [ ] Move retry and truthiness state to the two fixed caller slots. On
-  `NotImplemented`, look back from the continuation to recover the original
-  opcode and operands, then resume the existing walk at the saved index.
-  For truthiness, store the result kind and save the original receiver for
-  conditional jumps. Retain saved values until overwritten or frame exit.
+- [ ] Move the two-value retry and truthiness payload from overlapping
+  scratch to the fixed caller slots. Retain saved values until overwritten
+  or frame exit.
 - [ ] Restore the caller on normal return and exception unwind using the
   saved continuation. Keep the native adapter's return protocol and verify
   both native exit paths. Use the full active frame extent, including its
