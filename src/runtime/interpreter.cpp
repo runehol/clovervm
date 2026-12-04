@@ -1534,19 +1534,14 @@ namespace cl
     }
 
     static ALWAYSINLINE TValue<Tuple>
-    make_varargs_argument(ThreadState *thread, Value *new_fp,
+    make_varargs_argument(ThreadState *thread, Value *first_argument,
                           TValue<Function> fun, uint32_t n_args)
     {
         uint32_t n_positional_parameters =
             fun.extract()->call_signature.function.n_positional_parameters;
-        uint32_t n_extra_args = n_args > n_positional_parameters
-                                    ? n_args - n_positional_parameters
-                                    : 0;
-        CodeObject *target_code_object = fun.extract()->code_object.extract();
+        uint32_t n_fixed_args = std::min(n_args, n_positional_parameters);
         return Tuple::from_frame_arguments(
-            thread, new_fp,
-            target_code_object->encode_reg(n_positional_parameters),
-            n_extra_args);
+            thread, first_argument - n_fixed_args, 0, n_args - n_fixed_args);
     }
 
     static ALWAYSINLINE void store_varargs_argument(Value *new_fp,
@@ -1658,7 +1653,8 @@ namespace cl
         if(fun.extract()->has_varargs())
         {
             varargs_tuple =
-                make_varargs_argument(thread, new_fp, fun, n_args).extract();
+                make_varargs_argument(thread, fp + first_arg_reg, fun, n_args)
+                    .extract();
         }
         if(fun.extract()->default_parameters.value().has_value())
         {
@@ -1763,9 +1759,9 @@ namespace cl
             Tuple *varargs_tuple = nullptr;
             if(fun.extract()->has_varargs())
             {
-                varargs_tuple =
-                    make_varargs_argument(thread, new_fp, fun, n_pos_args)
-                        .extract();
+                varargs_tuple = make_varargs_argument(
+                                    thread, fp + first_arg_reg, fun, n_pos_args)
+                                    .extract();
             }
             if(fun.extract()->default_parameters.value().has_value())
             {

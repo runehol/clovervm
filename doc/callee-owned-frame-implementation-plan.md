@@ -30,11 +30,11 @@ Keep the current overlapping frame layout for this slice. Argument sources
 and parameter destinations become explicit in the binder even where they
 still refer to the same physical slots.
 
-- [ ] Read supplied values from the caller's argument registers or expanded
+- [x] Read supplied values from the caller's argument registers or expanded
   transport. Pass parameter destinations separately. Build `*args` and
   `**kwargs` from the caller's sources and keep the prepared references
   alive through transfer.
-- [ ] Preserve the existing write order and receiver handling wherever
+- [x] Preserve the existing write order and receiver handling wherever
   sources and destinations alias. The exact-arity path continues to reuse
   the existing argument slots in this slice.
 - [ ] Keep allocation, including collector creation, cache construction, and
@@ -42,7 +42,7 @@ still refer to the same physical slots.
   interpreted target is selected, any requested safepoint waits until
   `Enter` on successful entry. Binding failure propagates at the caller
   callsite.
-- [ ] Verify cache hits and misses, defaults, explicit and expanded keywords,
+- [x] Verify cache hits and misses, defaults, explicit and expanded keywords,
   receiver insertion, and positional-only and keyword-only parameters. Check
   collector freshness, binding error precedence, and callback order.
 
