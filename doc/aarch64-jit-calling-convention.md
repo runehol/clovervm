@@ -4,17 +4,20 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Partial; interpreter-aligned fixed context registers, managed-frame-relative stack access and return, result constraints, canonical incoming stack locations, allocation-order register sets, per-class scratch registers, interpreter/JIT entry thunks, executable side-exit register capture and interpreter handoff, and restricted trusted-handler calls are implemented; stack-passed arguments, managed JIT calls, and safepoint-capable native calls remain |
+| Implementation | Partial |
 | Scope | AArch64 compiled managed argument transport, call adaptation, cross-engine entry, return, and safepoint placement |
 | Owning layers | Call-site lowering owns guarded Python adaptation; the AArch64 backend owns argument and result locations; transition adapters own cross-engine reshuffling; the generic allocator and materializer implement the resulting fixed-location constraints and transfers |
-| Validated against | `ad1c5054` (2026-08-07) |
+| Validated against | Bounded entry and recovery checked against `f97258db` (2026-12-04) |
 | Supersedes | N/A |
 | Builds on | [CloverVM Function Calling Convention](function-calling-convention.md) |
 
-This document defines the initial calling convention between compiled
-AArch64 Python functions. It changes physical argument transport without
-changing CloverVM's canonical managed frame layout, Python call semantics, or
-interpreter-visible parameter homes.
+The implemented boundary enters published AArch64 code from the interpreter
+and supports normal return and side-exit recovery. Entry accepts up to eight
+logical parameters and zero managed spills. A pending safepoint uses
+interpreted `Enter`. Managed spills across this boundary, stack-passed
+parameters, automatic tiering, and direct calls between compiled Python
+functions are future work. The compiled-call transport sections below
+describe that future design.
 
 ## Boundary Representation
 
@@ -29,7 +32,7 @@ active ThreadState * -> x25
 native stack pointer  -> sp
 native frame pointer  -> x29
 parameter 0..7       -> x0..x7
-parameter 8..N       -> canonical parameter cells in the argument window
+parameter 8..N       -> reserved for future stack-passed arguments
 result               -> x0
 ```
 
@@ -67,7 +70,7 @@ their platform-ABI signatures. JIT-to-native call preparation moves `x25` into
 register-prefix compatibility in exchange for keeping persistent VM context
 out of the primary argument, result, and temporary register.
 
-## Canonical Argument Window
+## Planned Compiled Argument Window
 
 The caller reserves the target's complete ABI-padded canonical parameter
 window, including cells for parameters transported in registers. Canonical
@@ -85,7 +88,7 @@ and padded callee arity establishes that they refer to the same physical cells.
 Canonical homes for register parameters become current only when interpreter
 entry, recovery, or root publication requires synchronization.
 
-## Guarded Call Adaptation
+## Planned Guarded Call Adaptation
 
 Compiled call sites inline the adaptation predicted by their call inline
 cache. Guards validate the callable, selected `CodeObject`, signature, and
@@ -102,7 +105,7 @@ exit. Its recovery reshuffler reconstructs the original bytecode call state
 expected by the interpreter; it does not materialize the speculative adapted
 vector.
 
-## Allocation Contract
+## Planned Compiled-Call Allocation Contract
 
 The AArch64 backend describes a compiled managed call with ordinary fixed
 locations:
@@ -205,20 +208,19 @@ sp     = native platform stack pointer
 x29    = native platform frame pointer
 ```
 
-Overflow parameters are already current in the callee's canonical parameter
-cells. The target `CodeObject` is the authoritative source of logical arity,
-padded arity, bytecode entry, and frame metadata. The transition does not carry
-arity as a separate value.
+The interpreter binds into the canonical parameter slots of a disjoint
+callee frame before invoking the thunk. The target `CodeObject` is the
+authoritative source of logical arity, padded arity, bytecode entry, and
+frame metadata.
 
 When JIT code is published, a target helper uses that authoritative arity to
 select one process-wide interpreter-entry thunk from the padded register-arity
-family `0`, `2`, `4`, `6`, and `8`. `JitCodeObject` caches only the selected
-thunk address. Logical odd and even arities therefore share the same
-pair-loading thunk. Every logical arity greater than eight selects the `8`
-thunk because additional arguments already occupy canonical stack cells. Entry
-does not inspect arity or compute parameter offsets at runtime.
+family `0`, `2`, `4`, `6`, and `8`. `JitCodeObject` caches and validates the
+selected thunk address. Logical odd and even arities share the same
+pair-loading thunk. The compiler rejects arities greater than eight. Entry
+checks eligibility and the thunk loads fixed parameter offsets.
 
-The JIT-to-interpreter adapter:
+A future direct JIT-to-interpreter call adapter would:
 
 ```text
 store the first min(arity, 8) registers from x0..x7 into canonical cells
@@ -235,7 +237,6 @@ retain the active ThreadState * in x25
 retain the committed managed frame pointer in x21
 install the interpreter PC in x22 and target CodeObject * in x24
 load the selected fixed pairs of parameters into x0..x7
-leave overflow parameters in their canonical cells
 leave sp and x29 in native platform state
 enter compiled code
 ```
@@ -302,8 +303,9 @@ compiled normal return
 
 Generated Python functions are not public C ABI entry points. The entry-exit
 thunk is the only ordinary caller of compiled code from native or hand-written
-interpreter code. Compiled functions may call other compiled functions and
-platform-ABI native helpers under this convention. The thunk must be able to
+interpreter code. Compiled code can call supported trusted native handlers.
+A Python call reached in compiled code exits at the call bytecode and resumes
+in the interpreter. The thunk must be able to
 distinguish an ordinary compiled result from any later explicit JIT-exit state,
 but successful returns stay on the single-result path above.
 
@@ -375,12 +377,12 @@ contracts rather than the ordinary result path.
 
 ## Safepoints and Side Exits
 
-Safepoint polling may occur on either stable side of call adaptation. The
-chosen point must expose every live managed root and a valid interpreter
-handoff, but interpreter and compiled code need not use identical poll
-placement.
+Interpreted `Enter` handles a pending entry poll. On a compiled side exit,
+the transition executor restores the logical frame state and clears
+below-FP padding and continuation slots omitted from the snapshot. Interpreter
+re-entry can then publish the recovered frame and poll.
 
-A convenient initial compiled policy is to poll before guarded adaptation. A
+For future direct compiled calls, one option is to poll before guarded adaptation. A
 tripped poll can then reuse the pre-call Snapshot and the same recovery
 reshuffler used by an IC mismatch. If a later lowering places the poll after
 adaptation, it must publish the corresponding committed state precisely.
@@ -436,8 +438,7 @@ compiled unwinding and stack walking.
   pair-loading entry thunk from the target `CodeObject` arity and caches its
   address in `JitCodeObject`; entry does not decode arity.
 - Return transitions do not depend on arity.
-- Overflow arguments already in canonical cells are not copied merely because
-  execution changes engine.
+- Stack-passed compiled arguments are outside the current entry contract.
 - The interpreter/JIT entry-exit thunk enters compiled code with a real call;
   ordinary successful compiled returns restore x21/x22/x24 and use
   `ret` back to that thunk.

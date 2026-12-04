@@ -3,10 +3,12 @@
 | Field | Value |
 |---|---|
 | Document type | Architecture contract |
-| Status | Implemented |
+| Status | Accepted |
+| Implementation | Implemented |
 | Scope | Python signature binding, argument expansion, defaults, collectors, and call-site caches |
 | Owning layers | Parser/AST, codegen, function metadata, runtime adaptation, and interpreter |
-| Validated against | `fc13f0ee` (2026-10-24) |
+| Validated against | `f97258db` (2026-12-04) |
+| Supersedes | N/A |
 
 CloverVM has separate positional, explicit-keyword, and expanded-call paths for
 Functions, eligible constructor thunks, attribute method calls, and ordinary
@@ -117,7 +119,7 @@ padding and can differ with surrounding expressions.
 
 | Tier | Work after successful validation |
 |---|---|
-| `FixedArity` | Enter with prepared positional arguments |
+| `FixedArity` | Copy prepared positional arguments directly into callee slots |
 | `Defaultable` | Fill missing defaults before entry |
 | `Full` | Fill defaults and initialize `*args` and/or `**kwargs` |
 
@@ -150,7 +152,7 @@ Codegen lowers mixed and repeated `*iterable`/`**mapping` sources into:
 argument expressions and expansion callbacks
     -> exact positional tuple + fresh exact keyword dict
     -> native binding plan or cached plan
-    -> normalized parameter window
+    -> callee-owned parameter slots
     -> ordinary frame entry
 ```
 
@@ -162,9 +164,10 @@ resolving the target and before binding arguments.
 
 Two adjacent logical registers hold the tuple and dict. With the current
 register encoding they are `fp[containers_reg]` and `fp[containers_reg - 1]`.
-The callable, optional receiver, and both containers stay outside the outgoing
-window. Both instructions encode a target register, the first transport
-register, a separate aligned outgoing anchor, and an expanded-call IC.
+The callable, optional receiver, and both containers stay in the caller. Both
+instructions encode a target register, the first transport register, a
+legacy outgoing-anchor operand, and an expanded-call IC. The binder places
+the callee from the fixed caller extent.
 `CallExpanded` reads the callable from the target register. `CallMethodExpanded`
 also reads the receiver from the next logical register. The shared handler uses
 the container sizes for the argument counts and returns in the accumulator.
@@ -301,10 +304,9 @@ Return
 ```
 
 If `first` already contains `a`, both `left()` and `right()` have run when the
-first Add fails; `last` has not been processed. The final outgoing anchor can
-reuse `r4` because the explicit value stored there is dead after insertion.
-The callable and transport pair remain outside that window. Positional-versus-
-keyword parameter conflicts are detected later by binding.
+first Add fails; `last` has not been processed. In this bytecode the legacy
+anchor reuses `r4` after its value dies at insertion. Positional-versus-keyword
+parameter conflicts are detected later by binding.
 
 String-subclass keyword keys are copied to exact strings using their stored
 contents. This deliberately ignores subclass equality and hashing when
@@ -440,8 +442,9 @@ mechanism is needed.
 For general binding, a hit requires matching total positional count,
 keyword count, and ordered key contents. `string_eq` accepts equal
 noninterned names. On a hit, apply the stored plan directly. On a miss,
-build and apply a local plan, then move it into a cache entry that retains
-the keyword names. The call-entry shape check covers both cases.
+validate a local plan and construct the cache entry that retains the keyword
+names before applying the plan to callee slots. The call-entry shape check
+covers both cases.
 
 Replacement, cache clearing, and CodeObject destruction release the native entry
 and its names. IC copies deep-copy entries because `BytecodeDecoder` snapshots
@@ -489,8 +492,8 @@ to calls without a prefix.
 Ordinary instance calls look up `__call__` on the type MRO. A plain Function is
 cached by instance shape and the type's MRO shape-and-contents validity cell.
 The cache records the receiver binding, and each invocation supplies its own
-instance. The interpreter prepends it in the aligned outgoing span or uses the
-expanded positional prefix before applying the existing argument adapter.
+instance. The binder takes it as a separate positional source or as the
+expanded positional prefix.
 
 Eligible class calls resolve to constructor thunks through the shared callable
 resolver. Thunks mirror the selected `__init__` or `__new__` signature with
@@ -500,9 +503,8 @@ parameters and forwards through prepared `CallCodeObject` entry rather than
 binding keywords again. See [Constructor Thunks](constructor-thunks.md) for
 allocation and constructor-selection policy.
 
-Managed expansion helpers enter through the normal outgoing window at
-`code_object->get_first_free_arg_encoded_reg()`. No extra window operand or
-special continuation instruction is required. Helpers return through the
+Managed expansion helpers use ordinary callee-owned frames below the fixed
+caller extent. Helpers return through the
 ordinary accumulator convention or propagate exceptions through normal
 unwinding. Sources, builders, destinations, and iterator state remain rooted
 in managed registers/helper locals across callbacks.

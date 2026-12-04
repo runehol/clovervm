@@ -3,14 +3,16 @@
 | Field | Value |
 |---|---|
 | Document type | Design |
-| Status | Draft |
-| Implementation | Proposed |
-| Baseline | `5a0470ef`, which includes exact-string keyword normalization |
-| Scope | Disjoint managed frames, direct argument binding, and frame publication |
+| Status | Accepted |
+| Implementation | Implemented |
+| Scope | Disjoint interpreter frames, callee-owned parameters, root publication, and bounded AArch64 interpreter-to-JIT entry |
 | Owning layers | Codegen keeps caller operands live. Call adaptation binds parameters. The interpreter owns managed frame entry and exit. The JIT owns compiled transport and recovery. |
+| Validated against | `f97258db` (2026-12-04) |
+| Supersedes | The overlapping frame placement and parameter-slot reuse in the [previous managed calling convention](https://github.com/runehol/clovervm/blob/5a0470ef/doc/function-calling-convention.md#call-argument-windows) |
 
-The existing [managed calling convention](function-calling-convention.md)
-describes the implementation. This draft records the proposed replacement.
+This document explains callee ownership in the current [managed calling
+convention](function-calling-convention.md). The frame-aware GC walker and
+general compiled calls remain follow-up work.
 
 ## Interpreter Frame Layout
 
@@ -75,12 +77,12 @@ after entry, even while the original instruction is still in progress.
    Preparation may allocate these objects and request a safepoint. `Enter`
    services that request after clearing. Binding failures abandon entry and
    propagate at the caller's callsite.
-3. **Commit and enter.** Reserve the callee extent and bind each parameter
+3. **Commit and enter.** Use the fixed callee extent and bind each parameter
    directly to its destination. This includes a receiver prefix, reordered
    keyword values, defaults, and prepared collector references. The binding
    plan describes the mapping and requires no intermediate array of bound
    values. Initialize the frame header and dispatch to interpreted `Enter`
-   without polling in the call instruction. The commit runs without
+   unless the target qualifies for compiled entry below. The commit runs without
    allocation, Python callbacks, or a safepoint. `Enter` sets locals,
    temporaries, and both continuation slots when present to
    `Value::not_present()`, then polls. If a safepoint is requested, publish
@@ -88,10 +90,8 @@ after entry, even while the original instruction is still in progress.
    `Enter`. This includes frames with no slots to clear. The threaded
    interpreter needs no additional persistent dispatch argument.
 
-   This replaces the interpreted entry polls in call instructions. Paths
-   that bypass fresh interpreted entry, including direct compiled entry
-   and recovery into an existing frame, use their own polling and
-   publication contracts. Recovery skips the fresh-entry clear.
+   The call instruction leaves the interpreted entry poll to `Enter`.
+   Compiled entry and recovery use the publication rules below.
 4. **Return or unwind.** Restore the caller from the saved continuation and
    pop the callee as a unit. A normal return carries the result in the
    accumulator. An exception first looks for a handler at the raising
@@ -147,11 +147,10 @@ slot has the same classification at the join. On the calling path, the
 callee's parameters and header occupied storage below the caller and were
 popped on return or unwind.
 
-The interpreter layout change keeps the existing contiguous root scan.
-Verify that its published range still covers suspended frames and native
-handles during re-entry, including after normal and exceptional return.
-The representation of native boundaries for a frame-aware walk can be
-decided when that walker is introduced.
+The interpreter keeps the existing contiguous root scan. Tests verify that
+publication covers suspended frames and native handles during re-entry,
+including normal and exceptional return. Native boundary records are
+deferred to the frame-aware walker.
 
 A future frame-aware walker visits the frame's tagged slots, the header's tagged
 caller code reference, and the active code and accumulator from the
@@ -161,16 +160,24 @@ root discovery. No per-PC interpreter slot-kind map is needed for this
 layout. Scanning initialized slots can retain dead tagged values until the
 slots are cleared, reused, or popped.
 
-## Compiled Calls
+## Compiled Entry and Recovery
 
-Interpreter and compiled execution share binding decisions. Interpreted
-callees receive values in canonical parameter slots. Compiled callees can
-receive values in argument registers and overflow locations. Guarded compiled
-calls can specialize the binding into moves and loads, with register arguments
-kept in registers on the successful path. The precise mixed-mode adapters,
-overflow layout, compiled root and recovery metadata, and frame elision
-remain separate design work. Native and managed stacks remain separate for
-this proposal.
+The AArch64 interpreter can enter an already-published compiled body with at
+most eight logical parameters and zero managed spills. A pending safepoint
+selects interpreted `Enter`. The interpreter binds into the same callee-owned
+slots in either case. The arity thunk loads register arguments from those slots.
+Executable AArch64 JIT code objects validate their interpreter entry thunk at
+construction.
+
+A normal compiled return restores the caller from the frame header. A side
+exit reconstructs the current callee in place. It clears below-FP padding and
+continuation slots omitted from the snapshot before interpreter re-entry can
+poll. A Python call reached in compiled code exits to the interpreter at the
+call bytecode.
+
+Automatic tiering, general managed spills, stack-passed compiled arguments,
+and direct JIT-to-JIT calls remain follow-up work. Native and managed stacks
+remain separate.
 
 See the [AArch64 JIT calling convention](aarch64-jit-calling-convention.md),
 [native boundary contracts](native-managed-boundaries.md), and
