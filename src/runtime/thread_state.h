@@ -175,6 +175,9 @@ namespace cl
         [[nodiscard]] Value call_value_positional(Value callable,
                                                   const Value *args,
                                                   uint32_t n_args);
+        [[nodiscard]] Value call_value_positional(Value callable,
+                                                  uint32_t n_args, Value arg0,
+                                                  Value arg1);
 
         [[nodiscard]] Value call_clovervm_function(TValue<Function> function);
         [[nodiscard]] Value call_clovervm_function(TValue<Function> function,
@@ -448,6 +451,10 @@ namespace cl
         static constexpr size_t transition_execution_context_offset();
 
     private:
+        template <typename ArgumentAt>
+        [[nodiscard]] Value
+        call_value_with_positional_arguments(Value callable, uint32_t n_args,
+                                             ArgumentAt argument_at);
         friend class ScopedRoot;
 
         ThreadState(VirtualMachine *_machine, jit::CodeCache *_code_cache);

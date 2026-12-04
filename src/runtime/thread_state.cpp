@@ -227,6 +227,23 @@ namespace cl
     Value ThreadState::call_value_positional(Value callable, const Value *args,
                                              uint32_t n_args)
     {
+        return call_value_with_positional_arguments(
+            callable, n_args, [args](uint32_t index) { return args[index]; });
+    }
+
+    Value ThreadState::call_value_positional(Value callable, uint32_t n_args,
+                                             Value arg0, Value arg1)
+    {
+        assert(n_args <= 2);
+        return call_value_with_positional_arguments(
+            callable, n_args,
+            [arg0, arg1](uint32_t index) { return index == 0 ? arg0 : arg1; });
+    }
+
+    template <typename ArgumentAt>
+    Value ThreadState::call_value_with_positional_arguments(
+        Value callable, uint32_t n_args, ArgumentAt argument_at)
+    {
         ActivationScope activation_scope(this);
         CodeObject *adapter =
             CL_TRY(machine->clover_function_entry_adapter(n_args));
@@ -243,7 +260,7 @@ namespace cl
         for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
         {
             set_clover_entry_adapter_parameter(adapter, adapter_fp, arg_idx + 1,
-                                               args[arg_idx]);
+                                               argument_at(arg_idx));
         }
 
         set_clover_frame_frontier(adapter_fp -

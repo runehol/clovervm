@@ -561,8 +561,9 @@ namespace cl
         const bool reflected = order == OperatorOperandOrder::Reflected;
         OperatorCallResult result = bind_and_call_special_method(
             thread, operands[reflected ? 1 : 0], selected, [&](Value hook) {
-                const Value args[] = {operands[reflected ? 0 : 1], operands[2]};
-                return thread.call_value_positional(hook, args, n_user_args);
+                return thread.call_value_positional(hook, n_user_args,
+                                                    operands[reflected ? 0 : 1],
+                                                    operands[2]);
             });
         frame.pc = frame.code->interpreted_pc_for_offset(offset);
         return result;
@@ -1257,6 +1258,16 @@ namespace cl
         uint32_t size() const { return count + !receiver.is_not_present(); }
     };
 
+    template <uint32_t Count> struct OperatorCallArguments
+    {
+        static_assert(Count <= 2);
+        Value receiver;
+        Value first = Value::not_present();
+        Value second = Value::not_present();
+
+        uint32_t size() const { return Count + !receiver.is_not_present(); }
+    };
+
     static ALWAYSINLINE void
     copy_positional_arguments(Value *destination, PositionalCallArguments args,
                               uint32_t count)
@@ -1273,6 +1284,36 @@ namespace cl
         for(uint32_t i = 0; i < count; ++i)
         {
             destination[-int32_t(i)] = args.first[-int32_t(i)];
+        }
+    }
+
+    template <uint32_t Count>
+    static ALWAYSINLINE void
+    copy_positional_arguments(Value *destination,
+                              OperatorCallArguments<Count> args, uint32_t count)
+    {
+        if(count == 0)
+        {
+            return;
+        }
+        if(!args.receiver.is_not_present())
+        {
+            *destination-- = args.receiver;
+            --count;
+        }
+        if constexpr(Count >= 1)
+        {
+            if(count >= 1)
+            {
+                destination[0] = args.first;
+            }
+        }
+        if constexpr(Count == 2)
+        {
+            if(count == 2)
+            {
+                destination[-1] = args.second;
+            }
         }
     }
 
@@ -1544,6 +1585,46 @@ namespace cl
         return tuple;
     }
 
+    template <uint32_t Count>
+    static NOINLINE TValue<Tuple>
+    make_operator_varargs_argument(ThreadState *thread, Value receiver,
+                                   Value first, Value second,
+                                   uint32_t n_fixed_args)
+    {
+        const bool has_receiver = !receiver.is_not_present();
+        uint32_t index = Count + has_receiver - n_fixed_args;
+        TValue<Tuple> tuple = thread->make_object_value<Tuple>(index);
+        if constexpr(Count == 2)
+        {
+            if(index > 0)
+            {
+                tuple.extract()->initialize_item_unchecked(--index, second);
+            }
+        }
+        if constexpr(Count >= 1)
+        {
+            if(index > 0)
+            {
+                tuple.extract()->initialize_item_unchecked(--index, first);
+            }
+        }
+        if(index > 0)
+        {
+            tuple.extract()->initialize_item_unchecked(--index, receiver);
+        }
+        return tuple;
+    }
+
+    template <uint32_t Count>
+    static ALWAYSINLINE TValue<Tuple>
+    make_varargs_argument(ThreadState *thread,
+                          OperatorCallArguments<Count> args,
+                          uint32_t n_fixed_args)
+    {
+        return make_operator_varargs_argument<Count>(
+            thread, args.receiver, args.first, args.second, n_fixed_args);
+    }
+
     static ALWAYSINLINE void store_varargs_argument(Value *new_fp,
                                                     TValue<Function> fun,
                                                     TValue<Tuple> varargs_tuple)
@@ -1597,12 +1678,12 @@ namespace cl
         pc = code_object->code.data();
     }
 
+    template <typename Arguments = PositionalCallArguments>
     static ALWAYSINLINE DispatchTableEntry
     enter_function_frame_from_positional_args(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object, TValue<Function> fun,
-        PositionalCallArguments args, uint32_t instr_len,
-        FunctionCallAdaptation adaptation)
+        Arguments args, uint32_t instr_len, FunctionCallAdaptation adaptation)
     {
         CodeObject *target_code_object = fun.extract()->code_object.extract();
         Value *caller_low =
@@ -1951,15 +2032,15 @@ namespace cl
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
                                     : Value::not_present();
-        Value args[] = {other};
 
         assert(continuation_pc >= pc);
         uint32_t continuation_instr_len = uint32_t(continuation_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), {args, 1, self},
-                continuation_instr_len, entry.adaptation);
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<1>{self, other}, continuation_instr_len,
+                entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -1982,15 +2063,15 @@ namespace cl
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
                                     : Value::not_present();
-        Value args[] = {other};
 
         assert(continuation_pc >= pc);
         uint32_t continuation_instr_len = uint32_t(continuation_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), {args, 1, self},
-                continuation_instr_len, entry.adaptation);
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<1>{self, other}, continuation_instr_len,
+                entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2005,14 +2086,14 @@ namespace cl
         assert(entry.function != nullptr);
         assert(entry.n_args == 2);
 
-        Value args[] = {needle, container};
-
         assert(next_pc >= pc);
         uint32_t instr_len = uint32_t(next_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), {args + 1, 2},
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<2>{Value::not_present(), container,
+                                         needle},
                 instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
@@ -2035,14 +2116,14 @@ namespace cl
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
                                     : Value::not_present();
-        Value args[] = {operand2, other};
 
         assert(continuation_pc >= pc);
         uint32_t continuation_instr_len = uint32_t(continuation_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), {args + 1, 2, self},
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<2>{self, other, operand2},
                 continuation_instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
@@ -2065,14 +2146,14 @@ namespace cl
         Value other = reflected ? operand0 : operand1;
         Value self = entry.has_self ? (reflected ? operand1 : operand0)
                                     : Value::not_present();
-        Value args[] = {operand2, other};
 
         assert(continuation_pc >= pc);
         uint32_t continuation_instr_len = uint32_t(continuation_pc - pc);
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
-                TValue<Function>::from_oop(entry.function), {args + 1, 2, self},
+                TValue<Function>::from_oop(entry.function),
+                OperatorCallArguments<2>{self, other, operand2},
                 continuation_instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
@@ -2223,7 +2304,7 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(entry.function),
-                {&operand0, 0, self}, instr_len, entry.adaptation);
+                OperatorCallArguments<0>{self}, instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -2250,7 +2331,7 @@ namespace cl
             enter_function_frame_from_positional_args(
                 accumulator, thread, fp, pc, dispatch, code_object,
                 TValue<Function>::from_oop(entry.function),
-                {&operand0, 0, self}, instr_len, entry.adaptation);
+                OperatorCallArguments<0>{self}, instr_len, entry.adaptation);
         return jit_entry != nullptr ? jit_entry
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
@@ -4855,8 +4936,8 @@ namespace cl
         Value self = entry.has_self ? accumulator : Value::not_present();
         DispatchTableEntry target = enter_function_frame_from_positional_args(
             accumulator, thread, fp, pc, dispatch, code_object,
-            TValue<Function>::from_oop(entry.function), {&accumulator, 0, self},
-            2, entry.adaptation);
+            TValue<Function>::from_oop(entry.function),
+            OperatorCallArguments<0>{self}, 2, entry.adaptation);
         return target != nullptr ? target : dispatch_entry_for_pc(dispatch, pc);
     }
 

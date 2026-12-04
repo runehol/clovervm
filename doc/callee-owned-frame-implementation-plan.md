@@ -128,4 +128,7 @@ still refer to the same physical slots.
   two subtractions to find the new FP. Alternating recursive Fibonacci
   runs improved from 1.810 ms to 1.759 ms median CPU time. The strict
   Release frame checker and full Debug checks passed.
+- [x] Pass operator operands by value. Write fixed parameters directly into
+  callee slots and build any `*args` tuple from the remaining operands.
+  Pass descriptor fallback operands directly into the native entry adapter.
 - [ ] Measure peak managed stack use separately from call latency.
