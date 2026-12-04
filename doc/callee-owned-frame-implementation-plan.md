@@ -98,9 +98,7 @@ still refer to the same physical slots.
   their scratch users are gone.
 - [x] Gate compiled entry before JIT selection, including for published
   code. Verify a prepublished target still executes interpreted `Enter`.
-- [ ] Adapt compiled entry, spill placement, and side-exit recovery to
-  disjoint frames. Verify compiled entry and recovery before removing
-  the temporary interpreter entry gate.
+- [ ] Restore interpreter-to-JIT entry in the bounded slice below.
 
 ## 4. Verify the complete interpreter change
 
@@ -141,3 +139,45 @@ still refer to the same physical slots.
   `acac55d4`, respectively, recursive Fibonacci at 25 peaked at 1,792 and
   2,624 bytes. A nested `list.sort(key=...)` probe with five key callbacks
   peaked at 3,008 and 3,792 bytes. Two runs per build agreed.
+
+## 5. Restore interpreter-to-JIT entry
+
+Start with already-published AArch64 bodies that use at most eight logical
+parameters and have zero managed spills. The interpreter binds the arguments
+and sets up the disjoint frame. The existing arity thunk loads the arguments
+from its canonical parameter slots. Python calls reached in compiled code
+continue to exit to the interpreter at the call bytecode.
+
+```text
+commit the callee parameter slots and header
+if a safepoint is pending or the published body is ineligible:
+    dispatch to interpreted Enter
+otherwise:
+    tail-dispatch to the existing arity thunk with the callee FP
+```
+
+- [ ] In `invoke_function_at_new_fp`, reuse the published-code lookup and
+  the thunk stored on `JitCodeObject`. Check the arity, the managed spill
+  extent, and the pending safepoint flag. Do not compile or consume tiering
+  budget in this first slice.
+- [ ] On a normal compiled return, preserve the existing header-based
+  restoration of the caller FP, code object, and return PC. On a side exit,
+  use the existing snapshot to recover the current callee in place. Clear
+  the ordinary below-FP alignment padding and fixed continuation slots,
+  which the snapshot does not include, before re-entry can publish the
+  frame to the contiguous root scan. Preserve the caller's continuation
+  state. Parameter padding is already cleared during frame setup.
+- [ ] Exercise actual compiled entry and normal return at arities 0, 1, 7,
+  and 8. Verify interpreted fallback with a pending entry safepoint, a
+  published body requiring spills, and nine parameters. The existing
+  allocator cannot compile stack-passed parameters, so the nine-parameter
+  case must stay out of compilation as well as compiled entry.
+- [ ] Force a side exit, then poll immediately on interpreter re-entry.
+  Verify the callee's accumulator, PC, live slots, and full scan bound, plus
+  a caller-only object and a pending caller continuation. Exercise a
+  recovered Python-call bytecode and an exception that unwinds to the
+  caller. Run the existing AArch64 execution tests and full Debug and Release
+  checks before enabling the bounded path.
+
+Automatic tiering, general managed spill placement, stack-passed compiled
+parameters, and direct JIT-to-JIT calls remain follow-up work.
