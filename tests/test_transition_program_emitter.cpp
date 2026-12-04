@@ -1,6 +1,8 @@
 #include "jit/transition_program_emitter.h"
 
 #include "builtin_types/float.h"
+#include "bytecode/code_object_builder.h"
+#include "compiler/scope.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
@@ -35,10 +37,19 @@ namespace cl::jit
         {
             EmitterFixture() : builder(session, IRLevel::Core)
             {
-                code_object = context.compile_file(L"pass\n");
-                code_object->function_signature.n_parameters = 0;
-                code_object->n_locals = 2;
-                code_object->n_temporaries = 1;
+                ThreadState::ActivationScope activation(context.thread());
+                auto &vm = context.vm();
+                Scope *scope = vm.make_immortal_internal_raw<Scope>(nullptr);
+                CodeObjectBuilder code(
+                    &vm, nullptr, vm.global_builtins_module(), scope,
+                    vm.get_or_create_interned_string_value(L"<transition>"));
+                code.configure_positional_function(0);
+                scope->register_slot_index_for_write(interned_string(L"left"));
+                scope->register_slot_index_for_write(interned_string(L"right"));
+                {
+                    CodeObjectBuilder::TemporaryReg temporary(code, 1);
+                }
+                code_object = code.finalize().value();
                 state_order =
                     std::make_unique<BytecodeStateOrder>(*code_object);
 
@@ -122,6 +133,10 @@ namespace cl::jit
                 fixture.binding(), input_locations);
 
         ASSERT_FALSE(program.empty());
+        ASSERT_EQ(3u, fixture.code_object->n_locals +
+                          fixture.code_object->n_temporaries);
+        ASSERT_EQ(4u, fixture.code_object->get_interpreter_below_fp_slots());
+        execution.frame_pointer[-4] = Value::from_smi(99);
         EXPECT_EQ(1u, program.front().scratch_slot_count());
         TransitionExecutionContext &context =
             fixture.context.thread()->transition_execution_context();
@@ -132,6 +147,7 @@ namespace cl::jit
         EXPECT_EQ(accumulator, resume->accumulator);
         EXPECT_EQ(fixture.code_object, resume->code_object);
         EXPECT_EQ(fixture.code_object->code.data(), resume->pc);
+        EXPECT_EQ(Value::not_present(), execution.frame_pointer[-4]);
         for(size_t position = BytecodeStateOrder::FirstFramePosition;
             position < fixture.state_order->size(); ++position)
         {
