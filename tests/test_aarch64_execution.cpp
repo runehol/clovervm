@@ -18,6 +18,7 @@
 #include "jit/location_assignments.h"
 #include "jit/machine_address_internal.h"
 #include "jit/register_allocator.h"
+#include "memory/heap_reclamation.h"
 #include "object_model/cell.h"
 #include "object_model/function.h"
 #include "object_model/validity_cell.h"
@@ -77,23 +78,34 @@ namespace cl::jit
 
         struct JitReturnSafepointObservation
         {
-            Value target = Value::not_present();
+            CodeObject *caller;
+            Value target;
             bool observed = false;
         };
 
-        void observe_jit_return_safepoint(
-            void *context, ThreadState *, Value accumulator, Value *,
-            CodeObject *, uint32_t, const SafepointScanRecord &scan_record)
+        void
+        observe_jit_return_safepoint(void *context, ThreadState *thread,
+                                     Value accumulator, Value *fp,
+                                     CodeObject *code, uint32_t pc_offset,
+                                     const SafepointScanRecord &scan_record)
         {
             auto *observation =
                 static_cast<JitReturnSafepointObservation *>(context);
-            if(accumulator != observation->target)
+            if(code != observation->caller ||
+               Bytecode(code->code[pc_offset]) != Bytecode::Return)
             {
                 return;
             }
             observation->observed = true;
+            EXPECT_EQ(observation->target, accumulator);
             EXPECT_EQ(observation->target,
                       scan_record.accumulator_or_not_present);
+            EXPECT_EQ(fp, scan_record.frame_pointer);
+            EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset),
+                      scan_record.resume_pc);
+            ReclamationRootSet roots;
+            collect_reclamation_roots_from_thread(roots, *thread);
+            EXPECT_TRUE(roots.contains(observation->target.as.ptr));
         }
 
         uint32_t instruction_at(const void *code, size_t index)
@@ -132,6 +144,45 @@ namespace cl::jit
                                  allocation.constant_pool_address(),
                                  tagged_value_count,
                                  allocation.encoded_code_size());
+        }
+
+        void publish_with_safepoint_on_compiled_entry(ThreadState &thread,
+                                                      CodeObject &code,
+                                                      JitCodeObject &compiled)
+        {
+            ASSERT_EQ(compiled.managed_frame_spill_extent(), 0u);
+            AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
+            assembler.mov(XRegister(16),
+                          reinterpret_cast<uintptr_t>(
+                              thread.get_machine()->safepoint_requested_ptr()));
+            assembler.mov(WRegister(17), uint32_t{1});
+            constexpr uint32_t StoreSafepointByte =
+                0x39000211;  // strb w17, [x16]
+            assembler.emitter().emit_bytes(&StoreSafepointByte,
+                                           sizeof(StoreSafepointByte));
+
+            // Poison only the slots outside the snapshot. A side exit must
+            // initialize them before its first interpreter safepoint.
+            assembler.mov(XRegister(17),
+                          uint64_t(Value::from_smi(73).as.integer));
+            for(uint32_t slot = code.n_locals + code.n_temporaries + 1;
+                slot <= code.get_interpreter_below_fp_slots(); ++slot)
+            {
+                assembler.str(XRegister(17), XRegister(21),
+                              -int64_t(slot) * int64_t(sizeof(Value)));
+            }
+            assembler.mov(XRegister(16),
+                          compiled.entry().bits_for_indirect_target());
+            assembler.emit_br(XRegister(16));
+
+            auto allocation = assembler.emitter().finalize(thread.code_cache());
+            ASSERT_TRUE(allocation);
+            ASSERT_TRUE(thread.code_cache().publish(allocation.value()));
+            auto &entry = allocation.value();
+            code.publish_jit_code(thread.make_internal_raw<JitCodeObject>(
+                entry.code, compiled.interpreter_tail_entry_thunk(),
+                entry.constant_pool(), assembler.emitter().tagged_value_count(),
+                entry.encoded_code_size(), 0));
         }
 
         LocationAssignments
@@ -1495,10 +1546,6 @@ def delete_equality():
 
     TEST(AArch64Execution, PublishedAugmentedArithmeticResumesInPlaceDispatch)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
 class Operand:
@@ -1554,35 +1601,67 @@ def augmented_immediate(a):
         }
     }
 
-    TEST(AArch64Execution, DisjointFramesUseEnterForPublishedCode)
+    TEST(AArch64Execution, PendingSafepointUsesEnterForPublishedCode)
     {
-        if constexpr(InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is enabled";
-        }
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def target(value): return value\n"
                                L"def caller(): return target(42)\n");
         ASSERT_TRUE(fixture.jit_compile(L"target"));
         ASSERT_TRUE(fixture.is_jit_compiled(L"target"));
 
+        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
+            true);
+        fixture.request_safepoint();
         fixture.thread()->set_trace_interpreter_instructions(true);
         testing::internal::CaptureStderr();
         Value result = fixture.call(L"caller");
         std::string trace = testing::internal::GetCapturedStderr();
         fixture.thread()->set_trace_interpreter_instructions(false);
+        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
+            false);
+        fixture.thread()->get_machine()->clear_safepoint_request();
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_NE(std::string::npos,
                   trace.find(">>> enter target\n    0 Enter"));
     }
 
+    TEST(AArch64Execution, IneligiblePublishedEntryStaysInterpreted)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def target(value): return value
+def wide(a, b, c, d, e, f, g, h, i): return i
+def caller(): return target(42) + wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
+)");
+        auto wide = fixture.jit_compile(L"wide");
+        ASSERT_FALSE(wide);
+        EXPECT_EQ(RegisterAllocationError::UnsupportedEntryArity,
+                  std::get<RegisterAllocationError>(wide.error()));
+
+        ThreadState *thread = fixture.thread();
+        CodeObject *target = fixture.code_object(L"target");
+        auto code = compile_jit_code(*thread, *target);
+        ASSERT_TRUE(code);
+        OwnedHeapPtr<JitCodeObject> compiled(code.value());
+        auto *entry = compiled.extract();
+        // Exercise the entry guard independently of allocator heuristics.
+        target->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
+            entry->code(), entry->interpreter_tail_entry_thunk(),
+            std::span<std::byte>{}, 0, entry->encoded_code_size(), 1));
+        thread->set_trace_interpreter_instructions(true);
+        testing::internal::CaptureStderr();
+        Value result = fixture.call(L"caller");
+        std::string trace = testing::internal::GetCapturedStderr();
+        thread->set_trace_interpreter_instructions(false);
+        EXPECT_EQ(Value::from_smi(51), result);
+        EXPECT_NE(std::string::npos,
+                  trace.find(">>> enter target\n    0 Enter"));
+        EXPECT_NE(std::string::npos, trace.find(">>> enter wide\n    0 Enter"));
+    }
+
     TEST(AArch64Execution, CallsPublishedLambdaWithDefaultsAndClosure)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
 def make(x):
@@ -1604,10 +1683,6 @@ def run():
 
     TEST(AArch64Execution, PublishedLambdaObservesNonlocalWriteAfterSideExit)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         struct Observation
         {
             CodeObject *code = nullptr;
@@ -1689,10 +1764,6 @@ second_read = second[0]
     TEST(AArch64Execution,
          FunctoolsReduceCallsPublishedCallbackAcrossSafepoints)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
 from functools import reduce
@@ -1709,10 +1780,6 @@ def run(): return reduce(subtract, [10, 2, 3])
 
     TEST(AArch64Execution, RecoversLiveAccumulatorAtEarlySideExit)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         struct Observation
         {
             CodeObject *code = nullptr;
@@ -1723,13 +1790,12 @@ def run(): return reduce(subtract, [10, 2, 3])
         fixture.execute_module(L"def value(): return 7\n"
                                L"def run(): return value()\n"
                                L"def run_after_store():\n"
-                               L"    local = 9\n"
+                               L"    local = 3\n"
+                               L"    local += 6\n"
                                L"    return value()\n");
         Observation observation;
-        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
-            true);
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
-            [](void *opaque, ThreadState *, Value accumulator, Value *,
+            [](void *opaque, ThreadState *, Value accumulator, Value *fp,
                CodeObject *code, uint32_t pc_offset,
                const SafepointScanRecord &record) {
                 auto &state = *static_cast<Observation *>(opaque);
@@ -1742,20 +1808,31 @@ def run(): return reduce(subtract, [10, 2, 3])
                 state.observed = true;
                 EXPECT_EQ(state.expected, accumulator);
                 EXPECT_EQ(state.expected, record.accumulator_or_not_present);
+                EXPECT_EQ(fp - code->get_interpreter_below_fp_slots(),
+                          record.lowest_live_stack_slot);
+                for(Value *slot = record.lowest_live_stack_slot;
+                    slot < fp - code->n_locals - code->n_temporaries; ++slot)
+                {
+                    EXPECT_EQ(Value::not_present(), *slot);
+                }
             },
             &observation);
 
         for(const wchar_t *name: {L"run", L"run_after_store"})
         {
-            ASSERT_TRUE(fixture.jit_compile(name));
             CodeObject *code = fixture.code_object(name);
+            auto result = compile_jit_code(*fixture.thread(), *code);
+            ASSERT_TRUE(result);
+            OwnedHeapPtr<JitCodeObject> compiled(result.value());
+            publish_with_safepoint_on_compiled_entry(*fixture.thread(), *code,
+                                                     *compiled.extract());
             Value function =
                 code->get_defining_module().extract()->get_own_property(
                     interned_string(name));
             observation = {code, name == std::wstring_view(L"run")
                                      ? function
                                      : Value::from_smi(9)};
-            fixture.request_safepoint();
+            fixture.thread()->get_machine()->clear_safepoint_request();
             EXPECT_EQ(Value::from_smi(7), fixture.call(name));
             EXPECT_TRUE(observation.observed);
         }
@@ -1765,10 +1842,6 @@ def run(): return reduce(subtract, [10, 2, 3])
 
     TEST(AArch64Execution, CopyFreeVarsSideExitRecoversEachFunction)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
@@ -1838,12 +1911,109 @@ def run(): return reduce(subtract, [10, 2, 3])
         context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     }
 
+    TEST(AArch64Execution, SideExitPollPreservesCallerRootsAndOperatorRetry)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def finish(value, fail):
+    if fail:
+        raise ValueError("after side exit")
+    return value
+
+def target(self, fail):
+    local = 1
+    local += 2
+    return finish(local, fail)
+
+class Left:
+    __add__ = target
+
+left = Left()
+
+def run(fail):
+    held = [17]
+    try:
+        result = left + fail
+    except ValueError:
+        return held[0]
+    return result + held[0]
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ThreadState *thread = fixture.thread();
+        CodeObject *target = fixture.code_object(L"target");
+        auto result = compile_jit_code(*thread, *target);
+        ASSERT_TRUE(result);
+        OwnedHeapPtr<JitCodeObject> compiled(result.value());
+        publish_with_safepoint_on_compiled_entry(*thread, *target,
+                                                 *compiled.extract());
+
+        struct Observation
+        {
+            CodeObject *target;
+            CodeObject *caller;
+            size_t polls = 0;
+        } observation{target, fixture.code_object(L"run")};
+        VirtualMachine *vm = thread->get_machine();
+        vm->set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *current_thread, Value accumulator,
+               Value *fp, CodeObject *code, uint32_t pc_offset,
+               const SafepointScanRecord &record) {
+                auto &observation = *static_cast<Observation *>(opaque);
+                if(code != observation.target)
+                {
+                    return;
+                }
+                ++observation.polls;
+                EXPECT_EQ(Bytecode::LdaGlobal, Bytecode(code->code[pc_offset]));
+                EXPECT_EQ(Value::from_smi(3), accumulator);
+                EXPECT_EQ(fp - code->get_interpreter_below_fp_slots(),
+                          record.lowest_live_stack_slot);
+                for(Value *slot = record.lowest_live_stack_slot;
+                    slot < fp - code->n_locals - code->n_temporaries; ++slot)
+                {
+                    EXPECT_EQ(Value::not_present(), *slot);
+                }
+                auto *caller =
+                    fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+                ASSERT_EQ(observation.caller, caller);
+                Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                    fp[FrameHeaderPreviousFpOffset]);
+                const uint8_t *return_pc =
+                    decode_frame_payload_ptr<const uint8_t *>(
+                        fp[FrameHeaderReturnPcOffset]);
+                EXPECT_EQ(Bytecode::CheckOperatorNotImplemented,
+                          Bytecode(*return_pc));
+                ASSERT_TRUE(caller->has_continuation_slots());
+                Value *caller_low =
+                    caller_fp - caller->get_interpreter_below_fp_slots();
+                EXPECT_EQ(caller_low, fp + FrameHeaderSize +
+                                          code->get_padded_n_parameters());
+                EXPECT_TRUE(caller_low[1].is_smi());
+                EXPECT_EQ(caller_fp[caller->encode_reg(0)], caller_low[0]);
+                int32_t held_reg =
+                    caller->get_local_scope_ptr()->lookup_slot_index_local(
+                        interned_string(L"held"));
+                ASSERT_GE(held_reg, 0);
+                Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
+                ASSERT_TRUE(held.is_refcounted_ptr());
+                EXPECT_EQ(0u, held.as.ptr->refcount());
+                ReclamationRootSet roots;
+                collect_reclamation_roots_from_thread(roots, *current_thread);
+                EXPECT_TRUE(roots.contains(held.as.ptr));
+            },
+            &observation);
+        vm->clear_safepoint_request();
+        EXPECT_EQ(Value::from_smi(20), fixture.call(L"run", Value::False()));
+        EXPECT_EQ(1u, observation.polls);
+        vm->clear_safepoint_request();
+        EXPECT_EQ(Value::from_smi(17), fixture.call(L"run", Value::True()));
+        EXPECT_EQ(2u, observation.polls);
+        EXPECT_FALSE(thread->has_pending_exception());
+        vm->set_safepoint_callback_for_testing(nullptr, nullptr);
+    }
+
     TEST(AArch64Execution, RecoversOperatorFunctionAtEarlySideExit)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         struct Observation
         {
             CodeObject *code;
@@ -1897,34 +2067,42 @@ def probe():
 
     TEST(AArch64Execution, RootsJitReturnValueAtInterpreterReentrySafepoint)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
-        JitReturnSafepointObservation observation;
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def identity(value):\n"
-                               L"    return value\n");
-        ASSERT_TRUE(fixture.jit_compile(L"identity"));
+                               L"    return value\n"
+                               L"def caller(value):\n"
+                               L"    return identity(value)\n");
+        ThreadState *thread = fixture.thread();
+        CodeObject *identity = fixture.code_object(L"identity");
+        auto compilation = compile_jit_code(*thread, *identity);
+        ASSERT_TRUE(compilation);
+        OwnedHeapPtr<JitCodeObject> compiled(compilation.value());
+        publish_with_safepoint_on_compiled_entry(*thread, *identity,
+                                                 *compiled.extract());
 
         TValue<String> target =
-            fixture.thread()->make_object_value<String>(L"JIT return value");
+            thread->make_object_value<String>(L"JIT return value");
         void *target_address = target.raw_value().as.ptr;
-        GlobalHeap &heap =
-            fixture.thread()->get_machine()->get_refcounted_global_heap();
+        VirtualMachine *vm = thread->get_machine();
+        GlobalHeap &heap = vm->get_refcounted_global_heap();
         ASSERT_TRUE(heap.has_slab_for_address_for_testing(target_address));
-        observation.target = target.raw_value();
-        fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
-            observe_jit_return_safepoint, &observation);
-        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
-            true);
-        fixture.request_safepoint();
-
-        Value result = fixture.call(L"identity", target.raw_value());
+        JitReturnSafepointObservation observation{
+            fixture.code_object(L"caller"), target.raw_value()};
+        vm->set_safepoint_callback_for_testing(observe_jit_return_safepoint,
+                                               &observation);
+        vm->clear_safepoint_request();
+        thread->set_trace_interpreter_instructions(true);
+        testing::internal::CaptureStderr();
+        Value result = fixture.call(L"caller", target.raw_value());
+        std::string trace = testing::internal::GetCapturedStderr();
+        thread->set_trace_interpreter_instructions(false);
+        vm->set_safepoint_callback_for_testing(nullptr, nullptr);
 
         EXPECT_EQ(target.raw_value(), result);
         EXPECT_TRUE(observation.observed);
         EXPECT_TRUE(heap.has_slab_for_address_for_testing(target_address));
+        EXPECT_NE(std::string::npos, trace.find(">>> enter caller\n"));
+        EXPECT_EQ(std::string::npos, trace.find(">>> enter identity\n"));
     }
 
     namespace
@@ -2040,20 +2218,12 @@ contains_impl(container, 7)
 
     TEST(AArch64Execution, MembershipJitEntryPreservesPendingSafepoints)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         check_membership_jit_entry(MembershipTraceMode::Disabled,
                                    MembershipCalleeMode::Compiled);
     }
 
     TEST(AArch64Execution, MembershipJitEntryPreservesTracingDispatch)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         check_membership_jit_entry(MembershipTraceMode::Enabled,
                                    MembershipCalleeMode::Compiled);
     }
@@ -2064,12 +2234,8 @@ contains_impl(container, 7)
                                    MembershipCalleeMode::Interpreted);
     }
 
-    TEST(AArch64Execution, AutomaticTieringHandlesEmptyUnaryCaches)
+    TEST(AArch64Execution, PublishedCodeHandlesEmptyUnaryCaches)
     {
-        if constexpr(!InterpreterEntryEnabled || !JitTieringEnabled)
-        {
-            GTEST_SKIP() << "runtime JIT tiering or compiled entry is disabled";
-        }
         PythonJitExecutionFixture fixture;
         std::wstring source = LR"(
 def negate(value): return -value
@@ -2095,7 +2261,8 @@ def check_errors():
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
         for(const wchar_t *name: {L"negate", L"positive", L"invert"})
         {
-            EXPECT_TRUE(fixture.is_jit_compiled(name));
+            EXPECT_FALSE(fixture.is_jit_compiled(name));
+            ASSERT_TRUE(fixture.jit_compile(name));
         }
         EXPECT_EQ(Value::from_smi(-23),
                   fixture.call(L"negate", Value::from_smi(23)));
@@ -2107,12 +2274,8 @@ def check_errors():
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
-    TEST(AArch64Execution, AutomaticTieringResumesUntakenTernaryPower)
+    TEST(AArch64Execution, PublishedCodeResumesUntakenTernaryPower)
     {
-        if constexpr(!InterpreterEntryEnabled || !JitTieringEnabled)
-        {
-            GTEST_SKIP() << "runtime JIT tiering or compiled entry is disabled";
-        }
         PythonJitExecutionFixture fixture;
         std::wstring source = LR"(
 power = pow
@@ -2138,7 +2301,8 @@ def check_errors():
 )";
         fixture.execute_module(source.c_str());
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
-        ASSERT_TRUE(fixture.is_jit_compiled(L"power"));
+        ASSERT_FALSE(fixture.is_jit_compiled(L"power"));
+        ASSERT_TRUE(fixture.jit_compile(L"power"));
         // The modular branch was not executed before compilation.
         EXPECT_EQ(Value::from_smi(3), fixture.call(L"run"));
         EXPECT_EQ(Value::from_smi(3), fixture.call(L"run"));
@@ -2149,10 +2313,6 @@ def check_errors():
 
     TEST(AArch64Execution, InterpreterCallsPublishedTierAfterArgumentAdaptation)
     {
-        if constexpr(!InterpreterEntryEnabled || !JitTieringEnabled)
-        {
-            GTEST_SKIP() << "runtime JIT tiering or compiled entry is disabled";
-        }
 
         PythonJitExecutionFixture fixture;
         std::wstring source = L"def collect(*args, **kwargs):\n"
@@ -2162,6 +2322,8 @@ def check_errors():
                               L"):\n"
                               L"    collect(value=index)\n";
         fixture.execute_module(source.c_str());
+        ASSERT_FALSE(fixture.is_jit_compiled(L"collect"));
+        ASSERT_TRUE(fixture.jit_compile(L"collect"));
         Value result = fixture.call(L"collect", Value::from_smi(42));
         ASSERT_TRUE(has_native_layout<Tuple>(result));
         Tuple *arguments = native_cast<Tuple>(result);
@@ -2637,10 +2799,6 @@ def replace_equal():
 
     TEST(AArch64Execution, ResumesInterpreterForStringAdditionSideExit)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def add(lhs, rhs):\n"
                                L"    return lhs + rhs\n");
@@ -2766,10 +2924,6 @@ def replace_equal():
 
     TEST(AArch64Execution, EntersJitThroughCachedArityThunk)
     {
-        if constexpr(!InterpreterEntryEnabled)
-        {
-            GTEST_SKIP() << "compiled entry is disabled for disjoint frames";
-        }
         for(uint32_t arity = 0; arity <= 8; ++arity)
         {
             PythonJitExecutionFixture fixture;
@@ -2800,7 +2954,15 @@ def replace_equal():
 
             fixture.execute_module(source.c_str());
             ASSERT_TRUE(fixture.jit_compile(L"f")) << "arity " << arity;
-            EXPECT_EQ(expected, fixture.call(L"invoke")) << "arity " << arity;
+            fixture.thread()->get_machine()->clear_safepoint_request();
+            fixture.thread()->set_trace_interpreter_instructions(true);
+            testing::internal::CaptureStderr();
+            Value result = fixture.call(L"invoke");
+            std::string trace = testing::internal::GetCapturedStderr();
+            fixture.thread()->set_trace_interpreter_instructions(false);
+            EXPECT_EQ(expected, result) << "arity " << arity;
+            EXPECT_NE(std::string::npos, trace.find(">>> enter invoke\n"));
+            EXPECT_EQ(std::string::npos, trace.find(">>> enter f\n")) << arity;
         }
     }
 

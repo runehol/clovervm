@@ -16,6 +16,8 @@ namespace cl
     {
         class JitCodeObject;
 
+        inline constexpr uint32_t MaxRegisterEntryParameters = 8;
+
         using AArch64StandaloneJitEntryThunk =
             Value(PRESERVE_NONE *)(Value, Value *, const uint8_t *, void *,
                                    CodeObject *, ThreadState *);

@@ -5,6 +5,7 @@
 #include "jit/machine_address_internal.h"
 #include "memory/native_layout_descriptor.h"
 #include "object_model/owned.h"
+#include "runtime/fatal.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
 
@@ -19,9 +20,18 @@ namespace cl::jit
 {
     namespace
     {
-        MachineAddress no_interpreter_tail_entry_thunk()
+        Value PRESERVE_NONE unused_interpreter_entry(Value, Value *,
+                                                     const uint8_t *, void *,
+                                                     CodeObject *,
+                                                     ThreadState *)
         {
-            return detail::MachineAddressAccess::from_bits(0);
+            fatal("JIT code object tests do not execute their fixture code");
+        }
+
+        MachineAddress test_interpreter_tail_entry_thunk()
+        {
+            return detail::MachineAddressAccess::from_pointer(
+                reinterpret_cast<const void *>(&unused_interpreter_entry));
         }
 
         PublishedCode publish_test_code(CodeCache &cache, Value pool_value)
@@ -61,7 +71,7 @@ namespace cl::jit
         PublishedCode published =
             publish_test_code(thread->code_cache(), retained.value());
         JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
-            published.code(), no_interpreter_tail_entry_thunk(),
+            published.code(), test_interpreter_tail_entry_thunk(),
             published.constant_pool(), published.tagged_value_count(),
             published.encoded_code_size(), 4);
 
@@ -89,7 +99,7 @@ namespace cl::jit
             publish_test_code(thread->code_cache(), child.value().raw_value());
         alignas(JitCodeObject) std::byte storage[sizeof(JitCodeObject)];
         JitCodeObject *jit_code = new(storage) JitCodeObject(
-            published.code(), no_interpreter_tail_entry_thunk(),
+            published.code(), test_interpreter_tail_entry_thunk(),
             published.constant_pool(), published.tagged_value_count(),
             published.encoded_code_size(), 0);
         ASSERT_EQ(2, child.extract()->refcount());
@@ -120,7 +130,7 @@ namespace cl::jit
         PublishedCode published =
             publish_test_code(thread->code_cache(), Value::None());
         JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
-            published.code(), no_interpreter_tail_entry_thunk(),
+            published.code(), test_interpreter_tail_entry_thunk(),
             published.constant_pool(), published.tagged_value_count(),
             published.encoded_code_size(), 0);
 
@@ -165,7 +175,7 @@ namespace cl::jit
         PublishedCode published =
             publish_test_code(thread->code_cache(), child.raw_value());
         JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
-            published.code(), no_interpreter_tail_entry_thunk(),
+            published.code(), test_interpreter_tail_entry_thunk(),
             published.constant_pool(), 0, published.encoded_code_size(), 0);
         size_t cells = 0;
         visit_strong_reference_slots(jit_code,
@@ -205,7 +215,7 @@ namespace cl::jit
         ASSERT_TRUE(thread->code_cache().publish(allocation));
 
         JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
-            allocation.code, no_interpreter_tail_entry_thunk(),
+            allocation.code, test_interpreter_tail_entry_thunk(),
             allocation.constant_pool(), 1, allocation.encoded_code_size(), 0);
 
         EXPECT_EQ(2, string->refcount());

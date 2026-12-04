@@ -98,7 +98,7 @@ still refer to the same physical slots.
   their scratch users are gone.
 - [x] Gate compiled entry before JIT selection, including for published
   code. Verify a prepublished target still executes interpreted `Enter`.
-- [ ] Restore interpreter-to-JIT entry in the bounded slice below.
+- [x] Restore interpreter-to-JIT entry in the bounded slice below.
 
 ## 4. Verify the complete interpreter change
 
@@ -156,28 +156,28 @@ otherwise:
     tail-dispatch to the existing arity thunk with the callee FP
 ```
 
-- [ ] In `invoke_function_at_new_fp`, reuse the published-code lookup and
+- [x] In `invoke_function_at_new_fp`, reuse the published-code lookup and
   the thunk stored on `JitCodeObject`. Check the arity, the managed spill
   extent, and the pending safepoint flag. Do not compile or consume tiering
   budget in this first slice.
-- [ ] On a normal compiled return, preserve the existing header-based
+- [x] On a normal compiled return, preserve the existing header-based
   restoration of the caller FP, code object, and return PC. On a side exit,
   use the existing snapshot to recover the current callee in place. Clear
   the ordinary below-FP alignment padding and fixed continuation slots,
   which the snapshot does not include, before re-entry can publish the
   frame to the contiguous root scan. Preserve the caller's continuation
   state. Parameter padding is already cleared during frame setup.
-- [ ] Exercise actual compiled entry and normal return at arities 0, 1, 7,
-  and 8. Verify interpreted fallback with a pending entry safepoint, a
+- [x] Exercise actual compiled entry and normal return at arities 0 through
+  8. Verify interpreted fallback with a pending entry safepoint, a
   published body requiring spills, and nine parameters. The existing
   allocator cannot compile stack-passed parameters, so the nine-parameter
   case must stay out of compilation as well as compiled entry.
-- [ ] Force a side exit, then poll immediately on interpreter re-entry.
+- [x] Force a side exit, then poll immediately on interpreter re-entry.
   Verify the callee's accumulator, PC, live slots, and full scan bound, plus
   a caller-only object and a pending caller continuation. Exercise a
   recovered Python-call bytecode and an exception that unwinds to the
-  caller. Run the existing AArch64 execution tests and full Debug and Release
-  checks before enabling the bounded path.
+  caller. Passed all 65 focused AArch64 and transition tests, 2,562 Debug
+  tests, 2,545 Release tests, and 106 strict Release opcode-frame checks.
 
 Automatic tiering, general managed spill placement, stack-passed compiled
 parameters, and direct JIT-to-JIT calls remain follow-up work.

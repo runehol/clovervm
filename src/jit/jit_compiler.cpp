@@ -18,6 +18,12 @@ namespace cl::jit
     compile_jit_code(ThreadState &thread, const CodeObject &code_object,
                      const JitCompilerOptions &options)
     {
+        if(code_object.function_signature.n_parameters >
+           MaxRegisterEntryParameters)
+        {
+            return Result<JitCodeObject *, JitCompilationError>::error(
+                RegisterAllocationError::UnsupportedEntryArity);
+        }
         if(options.observer != nullptr)
         {
             options.observer->on_bytecode(code_object);
