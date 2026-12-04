@@ -12083,7 +12083,7 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
 
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     EXPECT_EQ(Value::from_oop(code), record.active_code_object_or_not_present);
-    ASSERT_TRUE(code->has_continuation_slots);
+    ASSERT_TRUE(code->has_continuation_slots());
     Value *prefix = fp - code->get_interpreter_below_fp_slots() + 1;
     EXPECT_EQ(record.lowest_live_stack_slot, prefix - 1);
     EXPECT_TRUE(prefix[0].is_smi());
@@ -12235,7 +12235,7 @@ right = Right()
         return value.raw_value();
     };
     std::array<Value, 3> operands{tuple(7), right, tuple(11)};
-    ASSERT_TRUE(code->has_continuation_slots);
+    ASSERT_TRUE(code->has_continuation_slots());
     Value *prefix = fp - code->get_interpreter_below_fp_slots() + 1;
     const Value saved_modulus = tuple(99);
     setup_operator_continuation_prefix(prefix, 3, saved_modulus);
@@ -12460,7 +12460,7 @@ True
             EXPECT_EQ(target, record.accumulator_or_not_present);
 
             uint32_t n_slots = code->get_interpreter_below_fp_slots();
-            ASSERT_TRUE(code->has_continuation_slots);
+            ASSERT_TRUE(code->has_continuation_slots());
             EXPECT_EQ(code->get_padded_n_ordinary_below_frame_slots() + 2,
                       n_slots);
             EXPECT_EQ(fp - n_slots, record.lowest_live_stack_slot);
@@ -12522,7 +12522,7 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
         return;
     Value *caller_fp =
         decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-    ASSERT_TRUE(check.caller->has_continuation_slots);
+    ASSERT_TRUE(check.caller->has_continuation_slots());
     Value *prefix =
         caller_fp - check.caller->get_interpreter_below_fp_slots() + 1;
     EXPECT_EQ(prefix - 1,

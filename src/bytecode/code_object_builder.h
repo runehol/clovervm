@@ -175,6 +175,7 @@ namespace cl
 
         CodeObjectBuilder(CodeObjectBuilder &&other) noexcept
             : code_obj(other.code_obj), finalized(other.finalized),
+              has_continuation_slots(other.has_continuation_slots),
               temporary_reg(other.temporary_reg),
               max_temporary_reg(other.max_temporary_reg),
               constant_indices_by_raw_value(
@@ -655,6 +656,7 @@ namespace cl
 
         CodeObject *code_obj;
         bool finalized = false;
+        bool has_continuation_slots = false;
         uint32_t temporary_reg = FrameHeaderSize;
         uint32_t max_temporary_reg = FrameHeaderSize;
         std::unordered_map<uint64_t, uint32_t> constant_indices_by_raw_value;

@@ -4152,9 +4152,8 @@ namespace cl
         }
         CodeObject *code = CL_TRY(code_obj->finalize());
         if(has_cells && (code->get_highest_occupied_frame_offset() > INT8_MAX ||
-                         code->get_padded_n_ordinary_below_frame_slots() >
-                             uint32_t(-INT8_MIN - FrameHeaderSizeBelowFp) ||
-                         code->get_first_free_arg_encoded_reg() >= 0))
+                         code->get_padded_n_ordinary_below_frame_slots() >=
+                             uint32_t(-INT8_MIN - FrameHeaderSizeBelowFp)))
         {
             return Expected<CodeObject *>::raise_exception(
                 L"SyntaxError",

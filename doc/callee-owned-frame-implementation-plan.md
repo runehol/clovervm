@@ -122,4 +122,10 @@ still refer to the same physical slots.
 - [x] Compare matched Release runs for fixed-arity, recursive, method,
   keyword, and expanded calls. Run alternating before/after repeats
   for recursive Fibonacci.
+- [x] Precompute both interpreter frame sizes in `CodeObject`. Copy
+  positional arguments starting at `caller_low - 1` and remove the
+  first-free argument offset. Release assembly uses two size loads and
+  two subtractions to find the new FP. Alternating recursive Fibonacci
+  runs improved from 1.810 ms to 1.759 ms median CPU time. The strict
+  Release frame checker and full Debug checks passed.
 - [ ] Measure peak managed stack use separately from call latency.

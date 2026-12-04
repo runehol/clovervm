@@ -581,8 +581,8 @@ namespace cl
         // Free variables occupy the first named local slots after the header.
         uint32_t n_freevars = 0;
         uint32_t n_temporaries = 0;
-        int8_t first_free_arg_encoded_reg = 0;
-        bool has_continuation_slots = false;
+        uint32_t interpreter_above_fp_slots = FrameHeaderSizeAboveFp;
+        uint16_t interpreter_below_fp_slots = 0;
 
         Scope *get_local_scope_ptr() const { return local_scope.extract(); }
         TValue<ModuleObject> get_defining_module() const
@@ -620,26 +620,26 @@ namespace cl
 
         uint32_t get_interpreter_below_fp_slots() const
         {
-            return get_padded_n_ordinary_below_frame_slots() +
-                   (has_continuation_slots ? 2 : 0);
+            return interpreter_below_fp_slots;
+        }
+
+        bool has_continuation_slots() const
+        {
+            return interpreter_below_fp_slots >
+                   get_padded_n_ordinary_below_frame_slots();
         }
 
         Value *interpreter_frame_pointer(Value *caller_low) const
         {
-            return caller_low - get_padded_n_parameters() - FrameHeaderSize;
+            return caller_low - interpreter_above_fp_slots;
         }
 
         void clear_interpreter_parameter_padding(Value *fp) const
         {
-            if(get_padded_n_parameters() != function_signature.n_parameters)
+            if((function_signature.n_parameters & 1u) != 0)
             {
                 fp[FrameHeaderSizeAboveFp] = Value::not_present();
             }
-        }
-
-        int8_t get_first_free_arg_encoded_reg() const
-        {
-            return first_free_arg_encoded_reg;
         }
 
         bool has_jit_code() const { return jit_code != nullptr; }

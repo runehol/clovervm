@@ -505,7 +505,7 @@ namespace cl
     static ALWAYSINLINE Value *continuation_slots(Value *fp,
                                                   CodeObject *code_object)
     {
-        assert(code_object->has_continuation_slots);
+        assert(code_object->has_continuation_slots());
         return lowest_live_stack_slot_for_current_frame(fp, code_object) + 1;
     }
 
@@ -1575,23 +1575,18 @@ namespace cl
             kwargs_dict.raw_value();
     }
 
-    static ALWAYSINLINE Value *
-    interpreter_callee_fp(Value *fp, CodeObject *caller, CodeObject *callee)
-    {
-        return callee->interpreter_frame_pointer(
-            lowest_live_stack_slot_for_current_frame(fp, caller));
-    }
-
     static ALWAYSINLINE void enter_code_object_frame_from_prepared_args(
         Value *&fp, const uint8_t *&pc, CodeObject *&code_object,
         CodeObject *target_code_object, int32_t first_arg_reg,
         uint32_t instr_len)
     {
+        Value *caller_low =
+            lowest_live_stack_slot_for_current_frame(fp, code_object);
         Value *new_fp =
-            interpreter_callee_fp(fp, code_object, target_code_object);
+            target_code_object->interpreter_frame_pointer(caller_low);
         uint32_t n_args = target_code_object->function_signature.n_parameters;
-        copy_positional_arguments(new_fp + target_code_object->encode_reg(0),
-                                  {fp + first_arg_reg, n_args}, n_args);
+        copy_positional_arguments(caller_low - 1, {fp + first_arg_reg, n_args},
+                                  n_args);
         target_code_object->clear_interpreter_parameter_padding(new_fp);
         assert(is_stack_frame_aligned(new_fp));
         pc += instr_len;
@@ -1610,8 +1605,10 @@ namespace cl
         FunctionCallAdaptation adaptation)
     {
         CodeObject *target_code_object = fun.extract()->code_object.extract();
+        Value *caller_low =
+            lowest_live_stack_slot_for_current_frame(fp, code_object);
         Value *new_fp =
-            interpreter_callee_fp(fp, code_object, target_code_object);
+            target_code_object->interpreter_frame_pointer(caller_low);
         uint32_t n_positional = std::min<uint32_t>(
             args.size(),
             fun.extract()->call_signature.function.n_positional_parameters);
@@ -1648,8 +1645,7 @@ namespace cl
         {
             initialize_missing_default_arguments(new_fp, fun, n_positional);
         }
-        copy_positional_arguments(new_fp + target_code_object->encode_reg(0),
-                                  args, n_positional);
+        copy_positional_arguments(caller_low - 1, args, n_positional);
         return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
                                          code_object, fun, target_code_object,
                                          new_fp, instr_len);
@@ -1666,12 +1662,13 @@ namespace cl
     {
         assert(cache.adaptation == FunctionCallAdaptation::FixedArity);
         TValue<Function> function = TValue<Function>::from_oop(cache.function);
-        CodeObject *target_code_object =
-            function.extract()->code_object.extract();
+        CodeObject *target_code_object = cache.code_object;
+        assert(target_code_object == function.extract()->code_object.extract());
+        Value *caller_low =
+            lowest_live_stack_slot_for_current_frame(fp, code_object);
         Value *new_fp =
-            interpreter_callee_fp(fp, code_object, target_code_object);
-        copy_positional_arguments(new_fp + target_code_object->encode_reg(0),
-                                  args, args.size());
+            target_code_object->interpreter_frame_pointer(caller_low);
+        copy_positional_arguments(caller_low - 1, args, args.size());
         return invoke_function_at_new_fp(accumulator, thread, fp, pc, dispatch,
                                          code_object, function,
                                          target_code_object, new_fp, instr_len);
@@ -1722,8 +1719,10 @@ namespace cl
         uint8_t keyword_names_idx, uint32_t instr_len)
     {
         TValue<Function> fun = TValue<Function>::from_oop(cache.function);
+        Value *caller_low =
+            lowest_live_stack_slot_for_current_frame(fp, code_object);
         Value *new_fp =
-            interpreter_callee_fp(fp, code_object, cache.code_object);
+            cache.code_object->interpreter_frame_pointer(caller_low);
         uint32_t n_positional = std::min<uint32_t>(
             args.size(),
             fun.extract()->call_signature.function.n_positional_parameters);
@@ -1771,8 +1770,7 @@ namespace cl
         {
             store_kwargs_argument(new_fp, fun, TValue<Dict>::from_oop(kwargs));
         }
-        copy_positional_arguments(new_fp + cache.code_object->encode_reg(0),
-                                  args, n_positional);
+        copy_positional_arguments(caller_low - 1, args, n_positional);
         for(uint32_t idx = 0; idx < n_kw_args; ++idx)
         {
             int8_t dest = cache.keyword_dest_regs[idx];
@@ -1829,7 +1827,9 @@ namespace cl
             TValue<Function>::from_oop(cache.function));
         ExpandedCallMode mode = cache.mode;
         CodeObject *target_code = function.extract()->code_object.extract();
-        Value *new_fp = interpreter_callee_fp(fp, code_object, target_code);
+        Value *caller_low =
+            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *new_fp = target_code->interpreter_frame_pointer(caller_low);
         Owned<Value> live_prefix(positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
