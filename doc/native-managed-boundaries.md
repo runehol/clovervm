@@ -369,6 +369,26 @@ frame-aware scanner, relocation of native references, overflow-chunk address
 stability, and safepoint-capable compiled native calls have separate
 implementation boundaries.
 
+## Deferred Every-Safepoint Fixtures
+
+The following cases failed with every-safepoint triggering enabled by
+default on both the derived-bounds slice and its parent, `37365ca2`.
+They pass with the fixtures' normal safepoint scheduling.
+
+- [ ] Fix the borrowed lifetimes in
+  `Interpreter.call_clovervm_method_calls_builtin_repr_methods`.
+  The test reuses a dictionary after an unrelated managed call.
+- [ ] Fix the borrowed receiver lifetime in
+  `Interpreter.float_objects_have_builtin_class_and_string_methods`.
+  The test reuses one float across managed calls.
+- [ ] Keep the result tuple alive across the host hash call in
+  `ThreadState.HashValueCallsDunderHashAndCanonicalizesResult`.
+- [ ] Keep the result tuple alive across the two host equality calls in
+  `ThreadState.TestEqualUsesPythonEqualityAndTruthiness`.
+- [ ] Keep the controlled poll schedule in
+  `AArch64Execution.SideExitPollPreservesCallerRootsAndOperatorRetry`
+  when the surrounding suite enables the trigger by default.
+
 ## Related Documents
 
 - [CloverVM Function Calling Convention](function-calling-convention.md) owns
