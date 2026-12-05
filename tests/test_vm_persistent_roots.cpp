@@ -1,4 +1,6 @@
 #include "builtin_types/dict.h"
+#include "builtin_types/float.h"
+#include "gc/clover_heap_adapter.h"
 #include "memory/scoped_root.h"
 #include "object_model/function.h"
 #include "object_model/shape.h"
@@ -263,4 +265,65 @@ TEST(VMPersistentRoots, ReclamationCombinesVMAndThreadRoots)
     vm.run_heap_reclamation();
     EXPECT_FALSE(thread.zero_count_table_contains_for_testing(module));
     EXPECT_FALSE(thread.zero_count_table_contains_for_testing(native));
+}
+
+TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
+{
+    test::VmTestContext context;
+    VirtualMachine &vm = context.vm();
+    ThreadState &thread = *context.thread();
+    ThreadState::ActivationScope activation(&thread);
+
+    // Compile and cache the entry adapter before installing the test module.
+    CodeObject *code = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, code);
+    Owned<TValue<CodeObject>> program(TValue<CodeObject>::from_oop(code));
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    ModuleObject *original = vm.global_builtins_module().extract();
+    auto name = vm.get_or_create_interned_string_value(L"rooted-builtins");
+    auto attribute = vm.get_or_create_interned_string_value(L"trace_marker");
+    ModuleObject *module =
+        context.make_test_module_object(name, Value::from_oop(original));
+    Value child = thread.make_object_value<Float>(19.25).raw_value();
+    auto stored = module->set_own_property(attribute, child);
+    ASSERT_FALSE(stored.has_exception());
+    ASSERT_TRUE(stored.value());
+    ASSERT_EQ(0, module->refcount());
+
+    struct TraceExpectation
+    {
+        ModuleObject *module;
+        HeapObject *child;
+        bool installed;
+        unsigned polls = 0;
+    };
+    auto check_at_poll = [&](bool installed) {
+        TraceExpectation expected{module, child.as.ptr, installed};
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &marks) {
+                auto &state = *static_cast<TraceExpectation *>(opaque);
+                if(++state.polls != 1)
+                    return;
+                EXPECT_EQ(state.installed, marks.is_marked(state.module));
+                EXPECT_EQ(state.installed, marks.is_marked(state.child));
+            },
+            &expected);
+        vm.request_safepoint();
+        Value result = thread.run_clovervm_code_object(program.extract());
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(Value::from_smi(42), result);
+        EXPECT_EQ(1u, expected.polls);
+    };
+
+    vm.set_global_builtins_module(module);
+    check_at_poll(true);
+    bool survived = thread.zero_count_table_contains_for_testing(module);
+    EXPECT_EQ(module, vm.global_builtins_module().extract());
+    if(survived)
+        EXPECT_EQ(child, module->get_own_property(attribute));
+
+    vm.set_global_builtins_module(original);
+    ASSERT_TRUE(survived);
+    check_at_poll(false);
 }

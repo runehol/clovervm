@@ -2,8 +2,17 @@
 #include "gc_test_heap.h"
 
 #include "builtin_types/float.h"
+#include "builtin_types/list.h"
+#include "builtin_types/str.h"
 #include "gc/clover_heap_adapter.h"
+#include "memory/scoped_root.h"
+#include "memory/thread_local_heap.h"
+#include "object_model/class_object.h"
+#include "object_model/function.h"
+#include "object_model/instance.h"
 #include "object_model/overflow_slots.h"
+#include "object_model/shape.h"
+#include "object_model/vm_array_backing.h"
 #include "runtime/expanded_call.h"
 #include "test_helpers.h"
 
@@ -304,4 +313,412 @@ TEST(GCCloverHeapAdapter, CustomStorageIsStrongButCacheTargetsAreWeak)
     EXPECT_EQ(weak_refs, weak_only.extract()->refcount());
     EXPECT_EQ(code_lifecycle, code.get()->lifecycle_state());
     EXPECT_EQ(zct_size, thread->zero_count_table_size());
+}
+
+TEST(GCCloverHeapAdapter, AllocationRequestedSafepointTracesStrongCodeSlots)
+{
+    cl::test::VmTestContext context;
+    cl::VirtualMachine &vm = context.vm();
+    cl::ThreadState &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+
+    cl::CodeObject *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::Owned<cl::TValue<cl::CodeObject>> code(
+        cl::TValue<cl::CodeObject>::from_oop(program));
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    cl::Value constant = thread.make_object_value<cl::Float>(5.0).raw_value();
+    program->constant_table.emplace_back(constant);
+
+    // Retain the weak target under RC without registering a tracing root.
+    cl::Owned<cl::TValue<cl::Function>> weak_target(
+        thread.make_object_value<cl::Function>(
+            code.value(), cl::Optional<cl::TValue<cl::String>>::none()));
+    auto &cache = program->inline_caches.function_call_caches.emplace_back();
+    cache.guard = cl::CallTargetGuard::exact(weak_target.extract());
+
+    vm.run_heap_reclamation();
+    vm.clear_safepoint_request();
+    ASSERT_FALSE(vm.fire_every_safepoint_for_testing());
+    ASSERT_FALSE(thread.safepoint_requested());
+    // The backing extent includes its header and exceeds the epoch limit.
+    cl::RawArrayBacking *pressure =
+        thread.make_internal_raw<cl::RawArrayBacking>(
+            cl::ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit);
+    ASSERT_TRUE(thread.safepoint_requested());
+
+    struct Observation
+    {
+        cl::CodeObject *program;
+        cl::Value constant;
+        cl::Function *weak_target;
+        cl::RawArrayBacking *pressure;
+        unsigned polls = 0;
+    } observation{program, constant, weak_target.extract(), pressure};
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            // The first poll can reclaim the pressure allocation.
+            if(++state.polls != 1)
+                return;
+            EXPECT_TRUE(marks.is_marked(state.program));
+            EXPECT_TRUE(marks.is_marked(state.constant.as.ptr));
+            EXPECT_FALSE(marks.is_marked(state.weak_target));
+            EXPECT_FALSE(marks.is_marked(state.pressure));
+            EXPECT_EQ(state.constant,
+                      state.program->constant_table.back().value());
+            EXPECT_EQ(state.weak_target,
+                      state.program->inline_caches.function_call_caches.back()
+                          .guard.identity);
+        },
+        &observation);
+    cl::Value result = thread.run_clovervm_code_object(program);
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+
+    EXPECT_EQ(cl::Value::from_smi(42), result);
+    EXPECT_EQ(1u, observation.polls);
+    EXPECT_FALSE(thread.safepoint_requested());
+}
+
+TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
+{
+    cl::test::VmTestContext context;
+    cl::VirtualMachine &vm = context.vm();
+    cl::ThreadState &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+
+    cl::CodeObject *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::OwnedHeapPtr<cl::CodeObject> code(program);
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    constexpr uint32_t inline_capacity = 7;
+    auto class_name =
+        vm.get_or_create_interned_string_value(L"PartialInstance");
+    auto first_name = vm.get_or_create_interned_string_value(L"first");
+    auto second_name = vm.get_or_create_interned_string_value(L"second");
+    auto *cls = thread.make_internal_raw<cl::ClassObject>(
+        class_name, inline_capacity, vm.object_class(),
+        cl::NativeLayoutId::Instance);
+    auto *instance = thread.make_internal_raw<cl::Instance>(cls);
+    cl::Value cell = cl::Value::from_oop(instance);
+    cl::ScopedRoot root(thread, cl::HeapReferenceSlot(&cell));
+
+    // Keep the deleted value allocated under RC for the negative mark check.
+    cl::Owned<cl::TValue<cl::Float>> deleted(
+        thread.make_object_value<cl::Float>(11.25));
+    cl::Value survivor = thread.make_object_value<cl::Float>(23.5).raw_value();
+    ASSERT_TRUE(
+        instance->set_own_property(first_name, deleted.raw_value()).value());
+    ASSERT_TRUE(instance->set_own_property(second_name, survivor).value());
+    ASSERT_TRUE(instance->delete_own_property(first_name));
+    ASSERT_EQ(2u, instance->native_layout_aux_count_value());
+    ASSERT_TRUE(instance->inline_slot_base()[0].is_not_present());
+    ASSERT_EQ(survivor, instance->inline_slot_base()[1]);
+
+    struct Observation
+    {
+        cl::Instance *instance;
+        cl::Value survivor;
+        cl::HeapObject *deleted;
+        unsigned polls = 0;
+    } observation{instance, survivor, deleted.extract()};
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            ++state.polls;
+            EXPECT_TRUE(marks.is_marked(state.instance));
+            EXPECT_TRUE(marks.is_marked(state.survivor.as.ptr));
+            EXPECT_FALSE(marks.is_marked(state.deleted));
+            EXPECT_TRUE(state.instance->inline_slot_base()[0].is_not_present());
+            EXPECT_EQ(state.survivor, state.instance->inline_slot_base()[1]);
+
+            cl::NativeLayoutInfo info = cl::native_layout_info(state.instance);
+            EXPECT_EQ(sizeof(cl::Instance) +
+                          inline_capacity * sizeof(cl::Value),
+                      info.allocated_size);
+            EXPECT_EQ(sizeof(cl::Instance) + 2 * sizeof(cl::Value),
+                      info.copy_size);
+
+            size_t visited = 0;
+            cl::visit_strong_reference_slots(
+                state.instance, [&](cl::HeapReferenceSlot) { ++visited; });
+            EXPECT_EQ(cl::InlineSlotObject::native_static_release_count() + 2,
+                      visited);
+        },
+        &observation);
+    vm.request_safepoint();
+    cl::Value result = thread.run_clovervm_code_object(program);
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+
+    EXPECT_EQ(cl::Value::from_smi(42), result);
+    EXPECT_EQ(1u, observation.polls);
+    EXPECT_EQ(cl::Value::from_oop(instance), cell);
+}
+
+TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
+{
+    cl::test::VmTestContext context;
+    cl::VirtualMachine &vm = context.vm();
+    cl::ThreadState &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+
+    cl::CodeObject *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::OwnedHeapPtr<cl::CodeObject> code(program);
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    auto class_name = vm.get_or_create_interned_string_value(L"ShapeTrace");
+    auto *cls = thread.make_internal_raw<cl::ClassObject>(
+        class_name, 2, vm.object_class(), cl::NativeLayoutId::Instance);
+    auto latent_name = thread.make_object_value<cl::String>(L"trace-latent");
+    auto added_name = thread.make_object_value<cl::String>(L"trace-added");
+    // Keep the weak predecessor allocated without registering a trace root.
+    cl::OwnedHeapPtr<cl::Shape> predecessor(
+        cl::Shape::make_root_with_single_descriptor(
+            cl::TValue<cl::ClassObject>::from_oop(cls), latent_name,
+            cl::DescriptorInfo::make(
+                {0, cl::StorageKind::Inline},
+                cl::descriptor_flag(cl::DescriptorFlag::StableSlot)),
+            1, 2, cl::shape_flag(cl::ShapeFlag::None)));
+    cl::Shape *middle = predecessor.get()->derive_transition(
+        latent_name, cl::ShapeTransitionVerb::Delete);
+    cl::Shape *successor =
+        middle->derive_transition(added_name, cl::ShapeTransitionVerb::Add);
+    ASSERT_EQ(predecessor.get(), middle->get_previous_shape());
+    ASSERT_TRUE(
+        middle->lookup_descriptor_including_latent(latent_name).is_latent());
+    ASSERT_TRUE(
+        successor->lookup_descriptor_including_latent(latent_name).is_latent());
+    ASSERT_EQ(successor, middle->lookup_transition(
+                             added_name, cl::ShapeTransitionVerb::Add));
+
+    cl::HeapObject *cell = middle;
+    cl::ScopedRoot root(thread, cl::HeapReferenceSlot(&cell));
+    struct Observation
+    {
+        cl::Shape *middle;
+        cl::ClassObject *cls;
+        cl::TValue<cl::String> latent_name;
+        cl::TValue<cl::String> added_name;
+        cl::Shape *successor;
+        cl::Shape *predecessor;
+        unsigned polls = 0;
+    } observation{middle,     cls,       latent_name,
+                  added_name, successor, predecessor.get()};
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            ++state.polls;
+            EXPECT_TRUE(marks.is_marked(state.middle));
+            EXPECT_TRUE(marks.is_marked(state.cls));
+            EXPECT_TRUE(marks.is_marked(state.latent_name.extract()));
+            EXPECT_TRUE(marks.is_marked(state.successor));
+            EXPECT_FALSE(marks.is_marked(state.predecessor));
+            EXPECT_EQ(state.predecessor, state.middle->get_previous_shape());
+            EXPECT_TRUE(
+                state.middle
+                    ->lookup_descriptor_including_latent(state.latent_name)
+                    .is_latent());
+            EXPECT_EQ(state.latent_name, state.middle->get_property_name(0));
+            EXPECT_EQ(state.successor,
+                      state.middle->lookup_transition(
+                          state.added_name, cl::ShapeTransitionVerb::Add));
+        },
+        &observation);
+    vm.request_safepoint();
+    cl::Value result = thread.run_clovervm_code_object(program);
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+
+    EXPECT_EQ(cl::Value::from_smi(42), result);
+    EXPECT_EQ(1u, observation.polls);
+    EXPECT_EQ(middle, cell);
+}
+
+TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
+{
+    cl::test::VmTestContext context;
+    cl::VirtualMachine &vm = context.vm();
+    cl::ThreadState &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+
+    cl::CodeObject *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::OwnedHeapPtr<cl::CodeObject> code(program);
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    auto *list = thread.make_object_raw<cl::List>();
+    list->reserve(2);
+    const std::array values{
+        thread.make_object_value<cl::Float>(17.25).raw_value(),
+        thread.make_object_value<cl::Float>(29.5).raw_value()};
+    for(cl::Value value: values)
+        list->append(value);
+
+    auto find_backing = [list] {
+        cl::ValueArrayBacking *backing = nullptr;
+        cl::visit_strong_reference_slots(list, [&](cl::HeapReferenceSlot slot) {
+            cl::HeapObject *target = slot.load_pointer();
+            if(target != nullptr && target->native_layout_id() ==
+                                        cl::NativeLayoutId::ValueArrayBacking)
+            {
+                EXPECT_EQ(nullptr, backing);
+                backing = static_cast<cl::ValueArrayBacking *>(target);
+            }
+        });
+        return backing;
+    };
+    // Keep the old backing allocated under RC after the list replaces it.
+    cl::OwnedHeapPtr<cl::ValueArrayBacking> retired(find_backing());
+    ASSERT_NE(nullptr, retired.get());
+    constexpr size_t replacement_capacity = 8;
+    list->reserve(replacement_capacity);
+    cl::ValueArrayBacking *replacement = find_backing();
+    ASSERT_NE(nullptr, replacement);
+    ASSERT_NE(retired.get(), replacement);
+
+    cl::HeapObject *cell = list;
+    cl::ScopedRoot root(thread, cl::HeapReferenceSlot(&cell));
+    struct Observation
+    {
+        cl::List *list;
+        cl::ValueArrayBacking *replacement;
+        cl::ValueArrayBacking *retired;
+        std::array<cl::Value, 2> values;
+        unsigned polls = 0;
+    } observation{list, replacement, retired.get(), values};
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            ++state.polls;
+            EXPECT_TRUE(marks.is_marked(state.list));
+            EXPECT_TRUE(marks.is_marked(state.replacement));
+            EXPECT_FALSE(marks.is_marked(state.retired));
+            ASSERT_EQ(state.values.size(), state.list->size());
+            for(size_t index = 0; index < state.values.size(); ++index)
+            {
+                EXPECT_TRUE(marks.is_marked(state.values[index].as.ptr))
+                    << "list item " << index;
+                EXPECT_EQ(state.values[index],
+                          state.list->item_unchecked(index));
+            }
+
+            size_t visited = 0;
+            cl::visit_strong_reference_slots(
+                state.replacement, [&](cl::HeapReferenceSlot) { ++visited; });
+            EXPECT_EQ(size_t{replacement_capacity}, visited);
+            constexpr size_t expected_extent =
+                CL_OFFSETOF(cl::ValueArrayBacking, elements) +
+                replacement_capacity * sizeof(cl::Value);
+            cl::NativeLayoutInfo info =
+                cl::native_layout_info(state.replacement);
+            EXPECT_EQ(expected_extent, info.allocated_size);
+            EXPECT_EQ(expected_extent, info.copy_size);
+        },
+        &observation);
+    vm.request_safepoint();
+    cl::Value result = thread.run_clovervm_code_object(program);
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+
+    EXPECT_EQ(cl::Value::from_smi(42), result);
+    EXPECT_EQ(1u, observation.polls);
+    EXPECT_EQ(list, cell);
+}
+
+TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
+{
+    cl::test::VmTestContext context;
+    cl::VirtualMachine &vm = context.vm();
+    cl::ThreadState &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+
+    cl::CodeObject *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::OwnedHeapPtr<cl::CodeObject> code(program);
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    auto class_name = vm.get_or_create_interned_string_value(L"OverflowTrace");
+    auto *cls = thread.make_internal_raw<cl::ClassObject>(
+        class_name, 1, vm.object_class(), cl::NativeLayoutId::Instance);
+    auto *instance = thread.make_internal_raw<cl::Instance>(cls);
+    cl::HeapObject *cell = instance;
+    cl::ScopedRoot root(thread, cl::HeapReferenceSlot(&cell));
+
+    const std::array names{
+        vm.get_or_create_interned_string_value(L"inline_property"),
+        vm.get_or_create_interned_string_value(L"first_spill"),
+        vm.get_or_create_interned_string_value(L"second_spill"),
+        vm.get_or_create_interned_string_value(L"third_spill"),
+        vm.get_or_create_interned_string_value(L"fourth_spill"),
+        vm.get_or_create_interned_string_value(L"fifth_spill")};
+    std::array<cl::Value, names.size()> values{};
+    auto add_property = [&](size_t index) {
+        values[index] =
+            thread
+                .make_object_value<cl::Float>(static_cast<double>(index) + 0.25)
+                .raw_value();
+        return instance->set_own_property(names[index], values[index]).value();
+    };
+
+    struct Observation
+    {
+        cl::Instance *instance;
+        cl::OverflowSlots *backing;
+        cl::OverflowSlots *retired;
+        std::span<const cl::Value> values;
+        unsigned polls = 0;
+    };
+    auto check_at_poll = [&](size_t property_count,
+                             cl::OverflowSlots *retired) {
+        Observation observation{instance, instance->overflow_storage.get(),
+                                retired,
+                                std::span(values).first(property_count)};
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+                auto &state = *static_cast<Observation *>(opaque);
+                ++state.polls;
+                EXPECT_TRUE(marks.is_marked(state.instance));
+                EXPECT_TRUE(marks.is_marked(state.backing));
+                if(state.retired != nullptr)
+                    EXPECT_FALSE(marks.is_marked(state.retired));
+                EXPECT_EQ(state.backing,
+                          state.instance->overflow_storage.get());
+                EXPECT_EQ(state.values.size() - 1, state.backing->get_size());
+                for(size_t index = 0; index < state.values.size(); ++index)
+                    EXPECT_TRUE(marks.is_marked(state.values[index].as.ptr))
+                        << "property " << index;
+            },
+            &observation);
+        vm.request_safepoint();
+        cl::Value result = thread.run_clovervm_code_object(program);
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(cl::Value::from_smi(42), result);
+        EXPECT_EQ(1u, observation.polls);
+        EXPECT_EQ(instance, cell);
+        for(size_t index = 0; index < property_count; ++index)
+            EXPECT_EQ(values[index], instance->get_own_property(names[index]));
+    };
+
+    ASSERT_TRUE(add_property(0));
+    ASSERT_EQ(nullptr, instance->overflow_storage.get());
+    ASSERT_TRUE(add_property(1));
+    // Keep the first backing allocated across replacement for the negative mark
+    // check.
+    cl::OwnedHeapPtr<cl::OverflowSlots> first(instance->overflow_storage.get());
+    ASSERT_NE(nullptr, first.get());
+    ASSERT_EQ(4u, first.get()->get_capacity());
+    check_at_poll(2, nullptr);
+
+    for(size_t index = 2; index < 5; ++index)
+    {
+        ASSERT_TRUE(add_property(index));
+        ASSERT_EQ(first.get(), instance->overflow_storage.get());
+    }
+    ASSERT_TRUE(add_property(5));
+    cl::OverflowSlots *replacement = instance->overflow_storage.get();
+    ASSERT_NE(nullptr, replacement);
+    ASSERT_NE(first.get(), replacement);
+    ASSERT_EQ(8u, replacement->get_capacity());
+    EXPECT_EQ(1u, instance->native_layout_aux_count_value());
+    check_at_poll(names.size(), first.get());
 }

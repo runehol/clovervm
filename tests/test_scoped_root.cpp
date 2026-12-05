@@ -1,4 +1,6 @@
 #include "builtin_types/float.h"
+#include "builtin_types/list.h"
+#include "gc/clover_heap_adapter.h"
 #include "memory/global_heap.h"
 #include "memory/heap_reclamation.h"
 #include "memory/scoped_root.h"
@@ -190,4 +192,72 @@ TEST(ScopedRoot, ReclamationProtectsOnlyCurrentlyRegisteredReferents)
     context.vm().run_heap_reclamation();
     EXPECT_EQ(baseline, heap.count_valid_objects_slow());
     EXPECT_FALSE(thread.zero_count_table_contains_for_testing(object));
+}
+
+TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
+{
+    test::VmTestContext context;
+    VirtualMachine &vm = context.vm();
+    ThreadState &thread = *context.thread();
+    ThreadState::ActivationScope activation(&thread);
+    CodeObject *code = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, code);
+    Owned<TValue<CodeObject>> program(TValue<CodeObject>::from_oop(code));
+
+    List *list = thread.make_object_raw<List>();
+    Value child = thread.make_object_value<Float>(19.25).raw_value();
+    list->append(child);
+    Value cell = Value::from_oop(list);
+
+    List *unrooted_list = thread.make_object_raw<List>();
+    Value unrooted_child = thread.make_object_value<Float>(31.5).raw_value();
+    unrooted_list->append(unrooted_child);
+    ASSERT_EQ(0, list->refcount());
+    ASSERT_EQ(0, unrooted_list->refcount());
+
+    struct TraceExpectation
+    {
+        HeapObject *list;
+        HeapObject *child;
+        bool registered;
+        HeapObject *unrooted_list = nullptr;
+        HeapObject *unrooted_child = nullptr;
+        unsigned polls = 0;
+    };
+    auto check_at_poll = [&](TraceExpectation &expected) {
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &marks) {
+                auto &state = *static_cast<TraceExpectation *>(opaque);
+                // The first poll may reclaim the negative control.
+                if(++state.polls != 1)
+                    return;
+                EXPECT_EQ(state.registered, marks.is_marked(state.list));
+                EXPECT_EQ(state.registered, marks.is_marked(state.child));
+                if(state.unrooted_list != nullptr)
+                {
+                    EXPECT_FALSE(marks.is_marked(state.unrooted_list));
+                    EXPECT_FALSE(marks.is_marked(state.unrooted_child));
+                }
+            },
+            &expected);
+        vm.request_safepoint();
+        Value result = thread.run_clovervm_code_object(program.extract());
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(Value::from_smi(42), result);
+        EXPECT_EQ(1u, expected.polls);
+    };
+
+    {
+        ScopedRoot root(thread, HeapReferenceSlot(&cell));
+        TraceExpectation registered{list, child.as.ptr, true, unrooted_list,
+                                    unrooted_child.as.ptr};
+        check_at_poll(registered);
+        ASSERT_TRUE(thread.zero_count_table_contains_for_testing(list));
+        EXPECT_EQ(Value::from_oop(list), cell);
+        ASSERT_EQ(1u, list->size());
+        EXPECT_EQ(child, list->item_unchecked(0));
+    }
+
+    TraceExpectation unregistered{list, child.as.ptr, false};
+    check_at_poll(unregistered);
 }

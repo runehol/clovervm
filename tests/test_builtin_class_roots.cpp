@@ -1,3 +1,4 @@
+#include "gc/clover_heap_adapter.h"
 #include "import_system/module_global.h"
 #include "memory/native_layout_descriptor.h"
 #include "object_model/class_object.h"
@@ -70,6 +71,59 @@ TEST(BuiltinClassRoots, CanonicalRootsSurvivePublicRebindingAndDeletion)
     ASSERT_TRUE(delete_module_global(builtins, name));
     EXPECT_EQ(original, builtin_roots(vm));
     EXPECT_EQ(canonical, vm.builtin_class_by_name(name));
+}
+
+TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
+{
+    test::VmTestContext context;
+    VirtualMachine &vm = context.vm();
+    ThreadState &thread = *context.thread();
+    ThreadState::ActivationScope activation(&thread);
+    CodeObject *code = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, code);
+    Owned<TValue<CodeObject>> program(TValue<CodeObject>::from_oop(code));
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    auto name = vm.get_or_create_interned_string_value(L"ResourceWarning");
+    ClassObject *canonical = vm.builtin_class_by_name(name);
+    Value mro = canonical->get_mro_value();
+    ASSERT_TRUE(heap_ptr_is_interned(canonical));
+    ASSERT_TRUE(canonical->is_non_moving());
+    ASSERT_TRUE(mro.is_refcounted_ptr());
+    Tuple *unrelated = vm.make_immortal_object_raw<Tuple>(0);
+    ASSERT_TRUE(heap_ptr_is_interned(unrelated));
+
+    ModuleObject *builtins = vm.global_builtins_module().extract();
+    ASSERT_EQ(Value::from_oop(canonical), builtins->get_own_property(name));
+    ASSERT_TRUE(delete_module_global(builtins, name));
+    ASSERT_TRUE(builtins->get_own_property(name).is_not_present());
+    ASSERT_EQ(canonical, vm.builtin_class_by_name(name));
+
+    struct Observation
+    {
+        ClassObject *canonical;
+        HeapObject *mro;
+        Tuple *unrelated;
+        unsigned polls = 0;
+    } observed{canonical, mro.as.ptr, unrelated};
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            ++state.polls;
+            EXPECT_TRUE(marks.is_marked(state.canonical));
+            EXPECT_TRUE(marks.is_marked(state.mro));
+            EXPECT_FALSE(marks.is_marked(state.unrelated));
+        },
+        &observed);
+    vm.request_safepoint();
+    Value result = thread.run_clovervm_code_object(program.extract());
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+
+    EXPECT_EQ(1u, observed.polls);
+    EXPECT_EQ(Value::from_smi(42), result);
+    EXPECT_TRUE(builtins->get_own_property(name).is_not_present());
+    EXPECT_EQ(canonical, vm.builtin_class_by_name(name));
+    EXPECT_EQ(mro, canonical->get_mro_value());
 }
 
 TEST(BuiltinClassRoots, FollowsOutgoingReferencesAndHandlesCycles)

@@ -36,6 +36,10 @@ namespace cl
     {
         class CodeCache;
     }
+    namespace gc
+    {
+        class CloverHeapAdapter;
+    }
 
     class ThreadState;
     class CodeObject;
@@ -49,6 +53,8 @@ namespace cl
         void (*)(void *context, ThreadState *thread, Value accumulator,
                  Value *fp, CodeObject *code_object, uint32_t pc_offset,
                  const PublishedFrameState &scan_record);
+    using SafepointTraceObserverForTesting =
+        void (*)(void *context, const gc::CloverHeapAdapter &marks);
 
     class VirtualMachine
     {
@@ -98,6 +104,15 @@ namespace cl
         {
             safepoint_callback_for_testing_ = callback;
             safepoint_callback_context_for_testing_ = context;
+        }
+
+        // The observer borrows the marks until it returns. It must not mutate
+        // the managed heap, allocate managed objects, or reenter the VM.
+        void set_safepoint_trace_observer_for_testing(
+            SafepointTraceObserverForTesting observer, void *context)
+        {
+            safepoint_trace_observer_for_testing_ = observer;
+            safepoint_trace_context_for_testing_ = context;
         }
 
         GlobalHeap &get_refcounted_global_heap()
@@ -460,6 +475,7 @@ namespace cl
             }
         }
         void complete_safepoint();
+        void trace_safepoint_for_testing();
 
         void install_native_layout_mappings(
             const BuiltinClassDefinition &definition);
@@ -548,6 +564,9 @@ namespace cl
         bool fire_every_safepoint_for_testing_ = false;
         SafepointCallbackForTesting safepoint_callback_for_testing_ = nullptr;
         void *safepoint_callback_context_for_testing_ = nullptr;
+        SafepointTraceObserverForTesting safepoint_trace_observer_for_testing_ =
+            nullptr;
+        void *safepoint_trace_context_for_testing_ = nullptr;
         FILE *stdout_file_ = stdout;
     };
 
