@@ -624,3 +624,101 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
     EXPECT_EQ(1u, observation.polls);
     EXPECT_EQ(list, cell);
 }
+
+TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
+{
+    cl::test::VmTestContext context;
+    cl::VirtualMachine &vm = context.vm();
+    cl::ThreadState &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+
+    cl::CodeObject *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::OwnedHeapPtr<cl::CodeObject> code(program);
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    auto class_name = vm.get_or_create_interned_string_value(L"OverflowTrace");
+    auto *cls = thread.make_internal_raw<cl::ClassObject>(
+        class_name, 1, vm.object_class(), cl::NativeLayoutId::Instance);
+    auto *instance = thread.make_internal_raw<cl::Instance>(cls);
+    cl::HeapObject *cell = instance;
+    cl::ScopedRoot root(thread, cl::HeapReferenceSlot(&cell));
+
+    const std::array names{
+        vm.get_or_create_interned_string_value(L"inline_property"),
+        vm.get_or_create_interned_string_value(L"first_spill"),
+        vm.get_or_create_interned_string_value(L"second_spill"),
+        vm.get_or_create_interned_string_value(L"third_spill"),
+        vm.get_or_create_interned_string_value(L"fourth_spill"),
+        vm.get_or_create_interned_string_value(L"fifth_spill")};
+    std::array<cl::Value, names.size()> values{};
+    auto add_property = [&](size_t index) {
+        values[index] =
+            thread
+                .make_object_value<cl::Float>(static_cast<double>(index) + 0.25)
+                .raw_value();
+        return instance->set_own_property(names[index], values[index]).value();
+    };
+
+    struct Observation
+    {
+        cl::Instance *instance;
+        cl::OverflowSlots *backing;
+        cl::OverflowSlots *retired;
+        std::span<const cl::Value> values;
+        unsigned polls = 0;
+    };
+    auto check_at_poll = [&](size_t property_count,
+                             cl::OverflowSlots *retired) {
+        Observation observation{instance, instance->overflow_storage.get(),
+                                retired,
+                                std::span(values).first(property_count)};
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+                auto &state = *static_cast<Observation *>(opaque);
+                ++state.polls;
+                EXPECT_TRUE(marks.is_marked(state.instance));
+                EXPECT_TRUE(marks.is_marked(state.backing));
+                if(state.retired != nullptr)
+                    EXPECT_FALSE(marks.is_marked(state.retired));
+                EXPECT_EQ(state.backing,
+                          state.instance->overflow_storage.get());
+                EXPECT_EQ(state.values.size() - 1, state.backing->get_size());
+                for(size_t index = 0; index < state.values.size(); ++index)
+                    EXPECT_TRUE(marks.is_marked(state.values[index].as.ptr))
+                        << "property " << index;
+            },
+            &observation);
+        vm.request_safepoint();
+        cl::Value result = thread.run_clovervm_code_object(program);
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(cl::Value::from_smi(42), result);
+        EXPECT_EQ(1u, observation.polls);
+        EXPECT_EQ(instance, cell);
+        for(size_t index = 0; index < property_count; ++index)
+            EXPECT_EQ(values[index], instance->get_own_property(names[index]));
+    };
+
+    ASSERT_TRUE(add_property(0));
+    ASSERT_EQ(nullptr, instance->overflow_storage.get());
+    ASSERT_TRUE(add_property(1));
+    // Keep the first backing allocated across replacement for the negative mark
+    // check.
+    cl::OwnedHeapPtr<cl::OverflowSlots> first(instance->overflow_storage.get());
+    ASSERT_NE(nullptr, first.get());
+    ASSERT_EQ(4u, first.get()->get_capacity());
+    check_at_poll(2, nullptr);
+
+    for(size_t index = 2; index < 5; ++index)
+    {
+        ASSERT_TRUE(add_property(index));
+        ASSERT_EQ(first.get(), instance->overflow_storage.get());
+    }
+    ASSERT_TRUE(add_property(5));
+    cl::OverflowSlots *replacement = instance->overflow_storage.get();
+    ASSERT_NE(nullptr, replacement);
+    ASSERT_NE(first.get(), replacement);
+    ASSERT_EQ(8u, replacement->get_capacity());
+    EXPECT_EQ(1u, instance->native_layout_aux_count_value());
+    check_at_poll(names.size(), first.get());
+}

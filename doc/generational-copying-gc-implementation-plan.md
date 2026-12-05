@@ -114,6 +114,11 @@ order for the remaining work.
   count and extents, mark both elements, and leave the retired backing
   unmarked. Suppressing backing traversal loses both element marks.
   [List backing trace test](../tests/test_gc_mark_phase.cpp)
+- [x] Trace instance properties after the first overflow allocation and after
+  growth replaces the four-slot backing with eight slots. Verify that all
+  properties read back after each poll and that the retired backing remains
+  unmarked. Suppressing overflow traversal loses the overflow value marks.
+  [Instance overflow trace test](../tests/test_gc_mark_phase.cpp)
 - [ ] Complete the supported live-heap root and layout audits, including
   reachable-slot and extent checks where the layout contract requires them.
 - [ ] Compare remembered coverage against an exhaustive scan once the
