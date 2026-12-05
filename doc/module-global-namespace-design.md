@@ -219,9 +219,8 @@ The following are intentionally still separate follow-ups:
 Live `globals()`, module-scope `locals()`, `module.__dict__`, VM-owned
 `sys.modules` and `sys.path`, defining-module function lookup, and mutable module
 `__builtins__` bindings are implemented. Class-namespace execution remains a
-separate language-semantics project recorded in
-[Development Priorities](development-priorities.md); it must not revive
-scope-backed module globals as transitional machinery.
+separate language-semantics project. It must preserve dict-backed module
+globals throughout the transition.
 
 ## Non-Goals
 

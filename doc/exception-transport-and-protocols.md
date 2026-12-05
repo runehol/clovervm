@@ -700,7 +700,8 @@ CloverVM frames currently have a known layout:
 - each `CodeObject` has a fixed register footprint
 - the frame header links to the previous frame pointer
 - the frame header stores the return code object and return pc
-- function calls reinterpret an existing call window as the callee frame
+- managed callees occupy disjoint frames below the caller's fixed extent, as
+  described in [Callee-Owned Frames and Calling Convention](callee-owned-frame-convention.md)
 
 That layout is useful for lazy traceback capture because the VM can walk frames
 from `fp`.
@@ -763,6 +764,10 @@ Completed foundation:
 - user-visible `try` / `except`, `else`, `finally`, `except ... as e`, and bare
   reraise from active handlers
 - nonlocal `return`, `break`, and `continue` through active `finally` blocks
+- replayed `finally` suites use their lexical loop targets and surrounding
+  caught-exception state. Exceptions raised during replay bypass exited
+  `except` ranges, while enclosing handlers remain eligible. Regression cases
+  are in [`exceptions.py`](../tests/python/exceptions.py).
 - synthetic `for` loop handlers so real `StopIteration` from generic `__next__`
   exits through the ordinary exception path
 

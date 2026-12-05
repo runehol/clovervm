@@ -1,9 +1,7 @@
 # Small Tasks
 
 This is a queue of bounded tasks for times when taking on a major architecture
-item is not practical. It is deliberately separate from
-[Development Priorities](development-priorities.md), which records dependency
-order for larger work.
+item is not practical.
 
 Tasks belong here when the intended Python-visible behavior is already clear,
 the implementation follows existing repository patterns, and the work can
@@ -17,11 +15,9 @@ when they grow into design work; this is a work queue, not a feature history.
 - **Text/bytes constructor overloads.** Add the encoding/errors forms of
   `bytes(text, encoding, errors)` and `str(data, encoding, errors)`. The
   existing `str.encode` and `bytes.decode` methods cover strict one-shot UTF-8
-  and Latin-1. Settle the constructor input and dispatch rules in a readiness
-  sketch.
-- **Integer/bytes conversion.** `int.to_bytes` and `int.from_bytes` are still
-  candidates for separate slices. Cover byte order, signedness, length/range
-  errors, and the applicable integer protocols.
+  and Latin-1. The [callee-owned calling convention](callee-owned-frame-convention.md)
+  has landed. The overloads still need a fresh readiness review of constructor
+  input and dispatch rules, including measurements of ordinary `str()` calls.
 - **Bytes conversion protocols.** Construction from list and tuple inputs,
   including subclasses, currently reads stored elements and accepts exact
   integers in 0–255. Generic iterables and list/tuple subclass iteration
@@ -55,5 +51,19 @@ Exception allocation and native initializers are already implemented; their old
 queue entry has been retired. These follow-ups are tracked here, but need a
 readiness sketch before implementation where the owning design is unsettled.
 
-Non-starred unpacking assignment is tracked in
-[Development Priorities](development-priorities.md#non-starred-unpacking-assignment).
+### Non-starred unpacking assignment
+
+Implement assignment targets such as `a, b = value` and `[a, b] = value`,
+including nested targets. The parser and AST represent target structure,
+codegen lowers unpacking and left-to-right stores, and the interpreter and
+runtime consume iterables and raise Python-visible exceptions.
+
+The first slice excludes starred targets. It must consume generic iterables,
+detect too few and too many values, and validate each unpack before beginning
+its stores. With nested targets, earlier stores can precede a later nested
+unpack failure. Support ordinary store targets within the unpacking target,
+including attributes and subscripts. Exact tuple/list shortcuts are optional.
+
+Done when parser, structural codegen, and interpreter tests cover tuple and list
+target syntax, generic iterators, nested targets, arity failures, and store
+ordering. Settle any new iteration or cache contract before implementation.

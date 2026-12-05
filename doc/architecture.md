@@ -19,9 +19,6 @@ clovervm is a Python VM experiment with a register/accumulator bytecode
 interpreter, tagged values, shape-based objects, inline caches, deferred
 refcounting, and an opt-in AArch64 baseline JIT.
 
-For current major-work sequencing, see
-[Development Priorities](development-priorities.md).
-
 ## Design Goals
 
 - Execute a growing Python subset with semantics close to CPython where that is
@@ -82,33 +79,17 @@ Detailed docs:
 ## Bytecode And Calling
 
 clovervm uses V8-inspired register/accumulator bytecode. The accumulator carries
-most expression results, while registers hold locals, temporaries, call
-arguments, and frame state. Common accumulator/register moves have compact
-single-byte forms for the first registers.
+most expression results, while registers hold locals, temporaries, and arguments.
 
-Function calls use a defined frame/register convention. Native functions,
-constructor thunks, and managed code-object entry need to preserve the same
-high-level calling contract so the interpreter and compiled entries can
-share call paths and frame metadata.
-
-Argument adaptation has separate positional, explicit-keyword, and expanded-call
-paths, with matching fused attribute-method opcodes. Expanded calls build an
-exact positional tuple and fresh keyword dict before native binding. Keyword
-preparation copies string-subclass keys to exact strings. Stable keyword
-sequences reuse an out-of-line binding plan. All paths use the same parameter
-layout and managed frame-entry convention.
-
-The Clover stack is managed frame storage, not a general native call stack. The
-interpreter and native C++ functions execute on the native machine stack while
-reading and writing Clover frames explicitly. Generated AArch64 code retains
-that native architectural stack and addresses Clover frames through fixed
-managed-context registers. Native calls require ABI adaptation and, when they
-may safepoint, explicit root publication; they do not require a stack switch.
+Each managed callee receives bound arguments in its own frame on the Clover
+stack. The interpreter and JIT share the managed frame convention and use the
+native machine stack for native calls.
 
 Detailed docs:
 
 - [Bytecode Decoding and Block Structure](bytecode-decoding-and-blocks.md)
 - [CloverVM Function Calling Convention](function-calling-convention.md)
+- [Callee-Owned Frames and Calling Convention](callee-owned-frame-convention.md)
 - [Function Call Adaptation](function-call-adaptation.md)
 - [Native/Managed Boundaries](native-managed-boundaries.md)
 - [Constructor Thunks](constructor-thunks.md)
