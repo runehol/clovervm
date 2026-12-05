@@ -60,7 +60,7 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
     context.vm().run_heap_reclamation();
-    auto &heap = context.vm().get_refcounted_slab_pool();
+    auto &heap = context.vm().get_slab_pool();
     uint64_t baseline = heap.count_valid_objects_in_tracked_bump_slabs_slow();
     {
         Owned<TValue<Tuple>> source(thread->make_object_value<Tuple>(0));

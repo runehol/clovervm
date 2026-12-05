@@ -206,7 +206,7 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         target.extract()->items.resize(2);
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->view().data();
-        auto &heap = context.vm().get_refcounted_slab_pool();
+        auto &heap = context.vm().get_slab_pool();
         uint64_t objects_before =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
         size_t immortal_bytes_before =
@@ -283,7 +283,7 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
         target.extract()->items[1] = 'B';
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->items.data();
-        auto &heap = context.vm().get_refcounted_slab_pool();
+        auto &heap = context.vm().get_slab_pool();
         auto objects_before =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
         size_t immortal_bytes_before =
@@ -497,7 +497,7 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         ASSERT_FALSE(mutate().is_exception_marker());
         reset();
         context.vm().clear_safepoint_request();
-        auto &heap = context.vm().get_refcounted_slab_pool();
+        auto &heap = context.vm().get_slab_pool();
         uint64_t objects_before =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
         size_t immortal_bytes_before =

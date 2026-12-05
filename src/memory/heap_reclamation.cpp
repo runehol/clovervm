@@ -22,8 +22,7 @@ namespace cl
         public:
             ReclamationContext(SlabPool &pool, SlabAddressRegistry &registry,
                                std::vector<HeapObject *> &zct)
-                : refcounted_slab_pool(pool), slab_registry(registry),
-                  current_zct(zct)
+                : slab_pool(pool), slab_registry(registry), current_zct(zct)
             {
             }
 
@@ -70,7 +69,7 @@ namespace cl
                 for(SlabAllocator *slab: release_candidates)
                 {
                     ThreadLocalHeap::release_slab_if_empty(
-                        &refcounted_slab_pool, &slab_registry, slab);
+                        &slab_pool, &slab_registry, slab);
                 }
             }
 
@@ -134,7 +133,7 @@ namespace cl
                 remember_release_candidate(slab);
             }
 
-            SlabPool &refcounted_slab_pool;
+            SlabPool &slab_pool;
             SlabAddressRegistry &slab_registry;
             std::vector<HeapObject *> &current_zct;
             absl::flat_hash_set<SlabAllocator *> release_candidate_set;
@@ -256,7 +255,7 @@ namespace cl
     {
         std::vector<HeapObject *> &zero_count_table = thread.zero_count_table;
         ReclamationContext reclamation_context(
-            thread.get_machine()->get_refcounted_slab_pool(),
+            thread.get_machine()->get_slab_pool(),
             thread.get_machine()->slab_address_registry(), zero_count_table);
         ThreadState::ActivationScope active_thread(&thread);
         process_zero_count_table_entries(zero_count_table, roots,

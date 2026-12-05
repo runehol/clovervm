@@ -27,8 +27,8 @@ it.
 Each `ThreadLocalHeap` supplies its tag offset when it initializes a slab.
 The VM owns the shared, lazily created `ImmortalHeap` for immortal allocations.
 Its mutex covers slab acquisition and byte reservation. Object construction
-runs after releasing the mutex. The ordinary and immortal allocators still
-draw from separate global slab pools.
+runs after releasing the mutex. The ordinary and immortal allocators share
+one VM slab pool.
 
 The VM owns the address registry. Ordinary thread-local allocators initialize
 slabs in `TrackedBump` mode before registering them. On release, they verify

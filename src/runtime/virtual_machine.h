@@ -118,8 +118,7 @@ namespace cl
             safepoint_trace_context_for_testing_ = context;
         }
 
-        SlabPool &get_refcounted_slab_pool() { return refcounted_slab_pool; }
-        SlabPool &get_interned_slab_pool() { return interned_slab_pool; }
+        SlabPool &get_slab_pool() { return slab_pool; }
         SlabAddressRegistry &slab_address_registry() { return slab_registry; }
         size_t immortal_bytes_reserved_for_testing();
 
@@ -485,13 +484,12 @@ namespace cl
         void initialize_builtins();
         HeapAllocation allocate_immortal(size_t n_bytes);
 
-        // Declared before the heaps so immortal JIT mappings are destroyed
+        // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.
         std::vector<std::unique_ptr<jit::CodeCache>> jit_code_caches;
-        // The registry and slab pools outlive the allocators that use them.
+        // The registry and slab pool outlive the allocators that use them.
         SlabAddressRegistry slab_registry;
-        SlabPool refcounted_slab_pool;
-        SlabPool interned_slab_pool;
+        SlabPool slab_pool;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<ImmortalHeap> immortal_allocator;
         std::vector<std::unique_ptr<ThreadState>> threads;

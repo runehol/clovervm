@@ -258,7 +258,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        SlabPool &heap = context.vm().get_refcounted_slab_pool();
+        SlabPool &heap = context.vm().get_slab_pool();
         auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc =
@@ -285,7 +285,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.vm().make_new_thread();
         ThreadState::ActivationScope active_thread(thread);
-        SlabPool &heap = context.vm().get_refcounted_slab_pool();
+        SlabPool &heap = context.vm().get_slab_pool();
         auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc =
@@ -524,7 +524,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        SlabPool &heap = context.vm().get_refcounted_slab_pool();
+        SlabPool &heap = context.vm().get_slab_pool();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
@@ -562,7 +562,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        SlabPool &heap = context.vm().get_refcounted_slab_pool();
+        SlabPool &heap = context.vm().get_slab_pool();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
@@ -594,7 +594,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        SlabPool &heap = context.vm().get_refcounted_slab_pool();
+        SlabPool &heap = context.vm().get_slab_pool();
         auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc =
@@ -662,7 +662,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        SlabPool &heap = context.vm().get_refcounted_slab_pool();
+        SlabPool &heap = context.vm().get_slab_pool();
         auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         size_t tuple_size = LargeAllocationSize / sizeof(Value);
@@ -738,7 +738,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        SlabPool &heap = context.vm().get_refcounted_slab_pool();
+        SlabPool &heap = context.vm().get_slab_pool();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
@@ -769,7 +769,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        SlabPool &heap = context.vm().get_refcounted_slab_pool();
+        SlabPool &heap = context.vm().get_slab_pool();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();

@@ -125,39 +125,32 @@ TEST(SlabAddressRegistry, RegistersAndUnregistersEveryGranule)
     EXPECT_FALSE(registry.contains_address(slab.end() - 1));
 }
 
-TEST(SlabPool, SlabHandoffPreservesInitializationBoundary)
+TEST(SlabPool, ImmortalHeapReusesReturnedThreadLocalSlab)
 {
     SlabAddressRegistry registry;
-    SlabPool heap;
-    SlabAllocator *slab = heap.acquire_slab();
-    EXPECT_FALSE(slab->is_initialized());
-    EXPECT_FALSE(registry.contains_address(slab->start()));
+    SlabPool pool;
+    SlabAllocator *slab;
 
     {
-        // Cache the raw mapping, then use the normal allocator entry point.
-        heap.return_empty_slab(slab);
-        ThreadLocalHeap local_heap(&heap, &registry, value_refcounted_ptr_tag);
+        ThreadLocalHeap local_heap(&pool, &registry, value_refcounted_ptr_tag);
         HeapAllocation allocation = local_heap.allocate(sizeof(HeapObject));
-        ASSERT_EQ(slab, allocation.slab);
+        slab = allocation.slab;
         EXPECT_EQ(slab->start() + value_refcounted_ptr_tag, allocation.memory);
         EXPECT_TRUE(slab->is_initialized());
         EXPECT_EQ(slab, registry.find_slab_unlocked(allocation.memory));
     }
 
+    ASSERT_EQ(1u, pool.empty_slab_cache_size_for_testing());
     EXPECT_FALSE(slab->is_initialized());
     EXPECT_FALSE(registry.contains_address(slab->start()));
 
-    {
-        ThreadLocalHeap local_heap(&heap, &registry, value_interned_ptr_tag);
-        HeapAllocation allocation = local_heap.allocate(sizeof(HeapObject));
-        ASSERT_EQ(slab, allocation.slab);
-        EXPECT_EQ(slab->start() + value_interned_ptr_tag, allocation.memory);
-        EXPECT_TRUE(slab->is_initialized());
-        EXPECT_EQ(slab, registry.find_slab_unlocked(allocation.memory));
-    }
-
-    EXPECT_FALSE(slab->is_initialized());
-    EXPECT_FALSE(registry.contains_address(slab->start()));
+    ImmortalHeap immortal_heap(pool);
+    HeapAllocation allocation = immortal_heap.allocate(sizeof(HeapObject));
+    ASSERT_EQ(slab, allocation.slab);
+    EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
+    EXPECT_EQ(slab->start() + value_interned_ptr_tag, allocation.memory);
+    EXPECT_TRUE(slab->is_initialized());
+    EXPECT_EQ(nullptr, registry.find_slab_unlocked(allocation.memory));
 }
 
 TEST(SlabPool, ReinitializesReturnedBumpSlabAsTrackedBump)
@@ -259,11 +252,21 @@ TEST(SlabPool, VmRegistryOnlyFindsRefcountedSlabs)
     test::VmTestContext context;
     auto &vm = context.vm();
     ThreadState::ActivationScope activation(context.thread());
+    SlabPool &pool = vm.get_slab_pool();
+    uint64_t tracked_before =
+        pool.count_valid_objects_in_tracked_bump_slabs_slow();
     auto *ordinary = context.thread()->make_internal_raw<ValidityCell>(
         ValidityCellDependencyMutability::Mutable);
+    EXPECT_EQ(tracked_before + 1,
+              pool.count_valid_objects_in_tracked_bump_slabs_slow());
+
+    size_t immortal_before = vm.immortal_bytes_reserved_for_testing();
     auto *interned =
         vm.get_or_create_interned_string_raw(L"shared-slab-registry-test");
     auto *immortal = vm.make_immortal_object_raw<Tuple>(0);
+    EXPECT_EQ(tracked_before + 1,
+              pool.count_valid_objects_in_tracked_bump_slabs_slow());
+    EXPECT_GT(vm.immortal_bytes_reserved_for_testing(), immortal_before);
 
     auto &registry = vm.slab_address_registry();
     SlabAllocator *ordinary_slab = registry.find_slab_unlocked(ordinary);
@@ -272,7 +275,6 @@ TEST(SlabPool, VmRegistryOnlyFindsRefcountedSlabs)
     EXPECT_NE(
         ordinary_objects.end(),
         std::find(ordinary_objects.begin(), ordinary_objects.end(), ordinary));
-    EXPECT_NE(&vm.get_refcounted_slab_pool(), &vm.get_interned_slab_pool());
     EXPECT_EQ(value_refcounted_ptr_tag,
               reinterpret_cast<uintptr_t>(ordinary) % value_ptr_granularity);
     EXPECT_EQ(interned, vm.get_or_create_interned_string_raw(

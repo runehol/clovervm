@@ -166,7 +166,7 @@ TEST(ScopedRoot, ReclamationProtectsOnlyCurrentlyRegisteredReferents)
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
     context.vm().run_heap_reclamation();
-    SlabPool &heap = context.vm().get_refcounted_slab_pool();
+    SlabPool &heap = context.vm().get_slab_pool();
     uint64_t baseline = heap.count_valid_objects_in_tracked_bump_slabs_slow();
     ValidityCell *object = thread.make_internal_raw<ValidityCell>(
         ValidityCellDependencyMutability::Mutable);
