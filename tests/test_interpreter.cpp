@@ -12042,8 +12042,9 @@ operand = Operand()
     };
     std::array<Value, 3> operands{global(L"operand"), Value::not_present(),
                                   Value::not_present()};
-    Value *fp = thread->clover_frame_sentinel() - 64;
     CodeObject *code = module.get();
+    Value *fp = prepare_native_return_wrapper_frame(thread, *code);
+    std::fill(code->interpreter_frame_low(fp), fp, Value::not_present());
     const uint8_t *pc = code->interpreted_pc_for_offset(0);
     Value accumulator = Value::from_smi(17);
 
@@ -12083,103 +12084,7 @@ operand = Operand()
             EXPECT_FALSE(thread->has_pending_exception());
         }
     }
-}
-
-TEST(Interpreter,
-     generic_operator_candidate_preserves_live_ternary_continuation)
-{
-    test::VmTestContext context;
-    ThreadState *thread = context.thread();
-    ThreadState::ActivationScope activation(thread);
-    OwnedHeapPtr<CodeObject> module{context.compile_file(LR"(
-def invoke(left, modulus):
-    return left, modulus
-
-def identity(value):
-    return value
-
-class Hook:
-    def __get__(self, obj, owner):
-        assert obj is right and owner is Right
-        return identity(invoke)
-
-class Right:
-    __rpow__ = Hook()
-
-right = Right()
-)")};
-    ASSERT_FALSE(
-        thread->run_clovervm_code_object(module.get()).is_exception_marker());
-    Value right = load_global_from_module_for_test(module.get(),
-                                                   interned_string(L"right"));
-    auto selected = resolve_special_method_read_descriptor(
-        right, interned_string(L"__rpow__"));
-    ASSERT_TRUE(selected.is_found());
-
-    CodeObjectBuilder builder(&context.vm(), nullptr,
-                              module->get_defining_module(),
-                              thread->make_internal_raw<Scope>(nullptr),
-                              interned_string(L"<operator-continuation>"));
-    builder.configure_positional_function(3);
-    uint32_t operator_offset =
-        builder.emit_ternary_operator(0, Bytecode::TernaryPow, 0, 1).value();
-    builder.emit_return(0).value();
-    OwnedHeapPtr<CodeObject> caller{builder.finalize().value()};
-    auto continuation = decode_instruction(*caller.get(), operator_offset)
-                            .continuation_pc_offset();
-    ASSERT_TRUE(continuation.has_value());
-
-    CodeObject *code = caller.get();
-    Value *fp = thread->clover_frame_sentinel() - 64;
-    const uint8_t *pc = code->interpreted_pc_for_offset(*continuation);
-    Value accumulator = Value::NotImplemented();
-    auto tuple = [&](int64_t item) {
-        TValue<Tuple> value = thread->make_object_value<Tuple>(1);
-        value.extract()->initialize_item_unchecked(0, Value::from_smi(item));
-        return value.raw_value();
-    };
-    std::array<Value, 3> operands{tuple(7), right, tuple(11)};
-    ASSERT_TRUE(code->has_continuation_slots());
-    Value *prefix = fp - code->get_interpreter_below_fp_slots() + 1;
-    const Value saved_modulus = tuple(99);
-    setup_operator_continuation_prefix(prefix, 3, saved_modulus);
-
-    struct SafepointCheck
-    {
-        Value *lowest_live_slot;
-        Value saved_modulus;
-        size_t observations = 0;
-    } check{prefix - 1, saved_modulus};
-    context.vm().set_safepoint_callback_for_testing(
-        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
-           uint32_t, const PublishedFrameState &record) {
-            auto &check = *static_cast<SafepointCheck *>(opaque);
-            EXPECT_LE(record.frame_low(), check.lowest_live_slot);
-            EXPECT_EQ(check.saved_modulus, *check.lowest_live_slot);
-            ReclamationRootSet roots;
-            collect_reclamation_roots_from_thread(roots, *thread);
-            EXPECT_TRUE(roots.contains(check.saved_modulus.as.ptr));
-            ++check.observations;
-        },
-        &check);
-    context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
-    const auto result = invoke_operator_candidate_slow(
-        *thread, {fp, pc, code, accumulator}, selected, operands,
-        OperatorOperandOrder::Reflected, 2);
-    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
-
-    EXPECT_EQ(OperatorCallOutcome::Returned, result.outcome);
-    ASSERT_TRUE(has_native_layout<Tuple>(result.value));
-    auto *returned = native_cast<Tuple>(result.value);
-    ASSERT_EQ(2u, returned->size());
-    EXPECT_EQ(operands[0], returned->item_unchecked(0));
-    EXPECT_EQ(operands[2], returned->item_unchecked(1));
-    EXPECT_GT(check.observations, 0u);
-    EXPECT_EQ(code->interpreted_pc_for_offset(*continuation), pc);
-    EXPECT_EQ(Value::NotImplemented(), accumulator);
-    EXPECT_EQ(3u, read_operator_continuation_resume_index(prefix));
-    EXPECT_EQ(saved_modulus, prefix[-1]);
+    thread->restore_native_caller(fp);
 }
 
 TEST(Interpreter, immediate_operator_retry_preserves_operand_and_inplace_table)
@@ -12237,10 +12142,16 @@ True
 class M: pass
 class L:
     def __pow__(self, other, mod): return NotImplemented
+class ReflectedPower:
+    def __get__(self, obj, owner):
+        assert obj.__class__ is owner is R
+        return reflected_power
+def reflected_power(other, mod):
+    assert other.__class__ is L
+    assert mod.__class__ is M
+    return 7
 class R:
-    def __rpow__(self, other, mod):
-        assert mod.__class__ is M
-        return 7
+    __rpow__ = ReflectedPower()
 def calculate(): return pow(L(), R(), M())
 for repeat in range(3): assert calculate() == 7
 True

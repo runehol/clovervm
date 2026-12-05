@@ -477,15 +477,19 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     through its adapter and the initializer. Rewrite a suspended frame slot
     or an initializer handle cell and verify the resumed consumer reads the
     replacement. Cover initialized slots at interpreter entry and AArch64
-    re-entry after recovery. Production reclamation keeps its contiguous scan
+    re-entry after recovery. Production reclamation kept its contiguous scan
     throughout this slice.
-  - **4d.5: Unify frame publication, then integrate with collection.**
+  - **4d.5: Unify frame publication and use it for reclamation (verified).**
     Native transitions and committed safepoints update the same
     `PublishedFrameState`. On return to native, the adapter or initializer
-    republishes the enclosing FP and code from its frame link. Keep the
-    contiguous scan for the publication change. The frame walker can then
-    use each thread's publication and compose frame slots with published,
-    registered native, and thread and VM persistent roots.
+    republishes the enclosing FP and code from its frame link. Refcount
+    reclamation starts the frame walker from each thread's publication and
+    composes frame slots with published, registered native, and thread and
+    VM persistent roots. Before the switch, both scans agreed on protection
+    decisions for all zero-count candidates checked by the regular Debug
+    suite across the ZCT and allocation-epoch bitmap paths.
+    The regular Debug suite and Release opcode-frame check passed after the
+    switch.
 - **4e: Native handles and callers.** Migrate safepoint-crossing native locals
   and settle handle-cell address stability, overflow chunks, and interior
   pointers.

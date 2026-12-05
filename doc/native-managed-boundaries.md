@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Partial. Interpreter/native frame links, native return publication, the layout-only initializer frame, derived stack bounds, and bounded AArch64 entry and exit are implemented. Frame-aware scanning remains follow-up work. |
+| Implementation | Partial. Interpreter/native frame links, native return publication, the layout-only initializer frame, frame-aware reclamation, and bounded AArch64 entry and exit are implemented. |
 | Scope | Contracts for managed-to-native calls and native re-entry into managed execution |
 | Owning layers | Managed frames, interpreter, runtime calls, native APIs, exceptions, and root publication |
 | Validated against | `5d1800ed` (2026-12-05) for the current implementation |
@@ -162,13 +162,12 @@ calls. Dictionary insertion, for example, can call managed hashing and then
 managed equality. The first adapter's return opcode must republish the
 enclosing frame so the second adapter links to it.
 
-A frame-aware scan will start from the active FP and code. Each header
+Reclamation starts its frame walk from the published FP and code. Each header
 supplies the next pair until the sentinel. The layout selects the initialized
 tagged parameter, local, temporary, and continuation-value slots and the
-tagged caller-code cell. The interpreter publishes the resume PC and accumulator
-as safepoint state. The current contiguous reclamation scan derives its lower
-bound from the safepoint record's active FP and code layout and scans up to
-the sentinel.
+tagged caller-code cell. At a safepoint the interpreter also publishes the
+resume PC and accumulator. Reclamation adds the accumulator to its root set
+along with the active code and registered roots.
 
 An initial JIT boundary activation logically preserves:
 
@@ -315,8 +314,8 @@ passed with the suite-wide trigger. The broader forced Debug run passed 2,441
 tests with no assertion failures. The case or run limits stopped five tests,
 and 114 cases were unreached.
 
-Frame-aware scanning, relocation of native references, overflow-chunk address
-stability, and safepoint-capable compiled native calls remain separate work.
+Relocation of native references, overflow-chunk address stability, and
+safepoint-capable compiled native calls remain separate work.
 
 ## Related Documents
 

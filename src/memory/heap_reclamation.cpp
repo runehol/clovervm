@@ -1,6 +1,7 @@
 #include "memory/heap_reclamation.h"
 
 #include "memory/global_heap.h"
+#include "memory/managed_frame_roots.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/scoped_root.h"
 #include "memory/slab_allocator.h"
@@ -198,27 +199,11 @@ namespace cl
     void collect_reclamation_roots_from_thread(ReclamationRootSet &roots,
                                                ThreadState &thread)
     {
-        const PublishedFrameState &record = thread.published_frame();
-        Value *sentinel = thread.clover_frame_sentinel();
-        Value *lowest_live_stack_slot =
-            record.frame_pointer == sentinel ? sentinel : record.frame_low();
-        assert(lowest_live_stack_slot >= thread.clover_stack_begin());
-        assert(lowest_live_stack_slot <= sentinel);
-        assert(sentinel < thread.clover_stack_end());
-
-        for(Value *slot = lowest_live_stack_slot; slot < sentinel; ++slot)
-        {
-            roots.add_conservative_value(*slot);
-        }
-
-        auto add_root = [&](HeapReferenceSlot slot) {
-            if(HeapObject *object = slot.load_pointer())
-            {
-                Value value;
-                value.as.ptr = object;
-                roots.add_conservative_value(value);
-            }
+        auto add_root = [&roots](HeapReferenceSlot slot) {
+            roots.add_if_refcounted(slot.load_pointer());
         };
+        visit_managed_frame_root_slots(thread, thread.published_frame(),
+                                       add_root);
         thread.visit_published_root_slots(add_root);
         thread.visit_native_root_slots(add_root);
         thread.visit_persistent_root_slots(add_root);

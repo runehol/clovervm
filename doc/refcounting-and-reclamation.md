@@ -197,46 +197,26 @@ cycles.
 Safepoint validation should first build a temporary set of stack roots, then use
 that set as a filter while processing the ZCT.
 
-The order is deliberate: scan stacks first and build one root set, then scan the
-ZCTs afterward. Do not build a ZCT-candidate set first and use it to filter stack
-scanning; the stack scanner should remain a simple conservative producer of
-possible heap roots.
+Build one root set before processing the ZCTs and allocation-epoch bitmaps.
+The collector starts each thread's walk at the FP and code in its
+`PublishedFrameState`. In each frame it uses the `CodeObject` layout to
+visit every initialized tagged parameter, local, temporary, and saved
+continuation value, plus the tagged caller-code cell. It follows the saved
+FP and caller code to the sentinel. Raw links and PCs, scalar continuation
+metadata, and alignment padding are skipped.
 
-The collector conservatively scans the managed stack range described by the
-thread's `PublishedFrameState`:
-
-1. Derive the low address from the published frame pointer and the
-   `CodeObject`'s below-FP slot count. An idle record starts at the
-   permanent Clover frame sentinel and covers no slots.
-2. Scan up to the sentinel, excluding the sentinel itself. The range includes
-   frame headers and suspended frames.
-3. Insert refcounted-pointer-shaped values from the range into the root set.
-   Add the published accumulator and code, explicit native roots, and
-   persistent thread roots.
-
-This set is only a safepoint-local protection filter. It does not increment
-refcounts and it does not remove objects from the ZCT. If the scanner finds a
-stale pointer-shaped value that is not an object currently present in the ZCT, it
-must not dereference that value and it has no reclamation effect.
-
-The stack scanner must not dereference candidate pointers or consult allocator
-metadata to validate them. Conservative scans may encounter stale values that
-point to memory that was formerly an object. The scanner should insert
-refcounted-pointer-shaped candidates into the root set and let ZCT processing
-decide whether a candidate matters.
-
-Frame pointer and PC header fields may have pointer-shaped bits, but they point
-into the Clover stack or code storage rather than to heap object starts. They
-may consume root-set space if scanned conservatively, but they should not cause
-false positive ZCT hits.
+Add the published accumulator and active code, explicit native roots, and
+persistent thread and VM roots to the same set. Reclamation reads each
+visited cell and inserts only refcounted pointer bits. This set protects
+zero-count objects during the epoch without changing reference counts,
+rewriting slots, or dereferencing candidate pointers.
 
 The interpreter publishes the committed FP, tagged code object, resume PC,
 and accumulator at a poll. Native boundaries publish FP and code in the same
 state with empty PC and accumulator fields. The module initializer publishes
 its own FP and layout-only code object. Return to native republishes the
-enclosing frame or the idle sentinel. The scanner uses the layout to derive
-the start of the contiguous range. The cutover to frame-by-frame reclamation
-is follow-up work. Debug builds validate the scan bounds.
+enclosing frame or the idle sentinel. Debug builds validate the frame bounds
+and links as the walker follows them.
 
 Temporary call argument spans are tricky because runtime call adaptation can
 place values on the stack that were not statically pushed by codegen. Examples include
@@ -270,19 +250,11 @@ contract.
 See [Native/Managed Boundary Contracts](native-managed-boundaries.md#frame-links-across-native-re-entry)
 for frame publication across native calls and re-entry.
 
-For the first version, a conservative root set such as
-`absl::flat_hash_set<HeapObject *>` is acceptable. Stale values in dead
-temporaries or dead call argument slots may retain zero-refcount objects for extra
-safepoints, but they do not compromise memory safety.
-
-Stack hygiene can reduce conservative-scan retention. Frame slots may be
-initialized to non-pointer sentinels, and codegen may clear known-dead
-temporaries or call argument spans around safepoint-capable operations. This
-clearing is root-set hygiene only; stack slots do not own references and must
-not `DECREF` when cleared. It is not a correctness requirement: conservative
-scans may find stale pointer-shaped values in frame slots, and those values are
-harmless as long as the scanner treats roots only as a filter against ZCT
-entries and never dereferences non-ZCT candidates.
+`Enter` initializes the callee's local, temporary, and continuation slots
+before they can be scanned. Within an active frame, a dead temporary may
+still hold a reference and keep a zero-count object alive. Clearing a
+known-dead slot earlier can reduce retention. Managed frame slots are
+borrowed roots, so clearing them performs no `DECREF`.
 
 If stale frame values become a practical retention problem, prefer eager
 clearing of dead frame slots over per-PC frame maps. Per-PC safepoint maps remain
@@ -521,11 +493,7 @@ Worker-thread participation in parallel root scanning, out-of-memory behavior
 while a safepoint is pending, and the eventual packed atomic refcount/lifecycle
 header layout are later design topics.
 
-The accumulator is represented in safepoint records as
-`accumulator_or_not_present`. Initial interpreter safepoints publish it only at
-normal function return, where it carries the return value. Function-entry and
-loop-back safepoints publish `Value::not_present()`. Future JIT exits or
-native/managed transitions must follow the same rule: any live
-accumulator/register value that is not present in the managed stack slice must be
-published explicitly in the transition's scan record or owned by native code
-through refcounting.
+The interpreter publishes its accumulator as `accumulator_or_not_present` at
+a committed safepoint. Normal return publishes the return value in this cell.
+Native publication clears the cell. When a native transition suspends an
+operation with a live accumulator, the operation roots the cell it will reload.

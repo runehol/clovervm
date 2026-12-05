@@ -562,13 +562,8 @@ namespace cl
     {
         ReclamationRootSet roots =
             collect_reclamation_roots_from_threads(threads);
-        visit_persistent_root_slots([&](HeapReferenceSlot slot) {
-            if(HeapObject *object = slot.load_pointer())
-            {
-                Value value;
-                value.as.ptr = object;
-                roots.add_conservative_value(value);
-            }
+        visit_persistent_root_slots([&roots](HeapReferenceSlot slot) {
+            roots.add_if_refcounted(slot.load_pointer());
         });
         cl::run_heap_reclamation(threads, roots);
     }
