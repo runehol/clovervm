@@ -7,7 +7,7 @@
 | Implementation | Partial. Interpreter/native calls, bounded AArch64 entry and exit, and the layout-only initializer frame are implemented. The frame links described below are planned. |
 | Scope | Contracts for managed-to-native calls and native re-entry into managed execution |
 | Owning layers | Managed frames, interpreter, runtime calls, native APIs, exceptions, and root publication |
-| Validated against | `0d00b781` (2026-12-05) for the current implementation |
+| Validated against | `f8507610` (2026-12-05) for the current implementation |
 | Supersedes | N/A |
 
 This document defines the contracts for crossing between CloverVM-managed
@@ -102,9 +102,9 @@ failure:
   preserve the pending exception for the native caller
 ```
 
-Before returning to native code, the adapter must pop its completed managed
-frame and restore the previous Clover frame frontier. It must do this on both
-normal and exceptional returns.
+Before returning to native code, the adapter's return opcode must republish
+the enclosing FP and code object and restore the previous Clover frame
+frontier. This applies to normal and exceptional returns.
 
 The native caller may propagate the marker, handle and clear the pending
 exception explicitly, or translate it at another defined boundary. It must not
@@ -139,12 +139,11 @@ it for return. Its header leaves the caller code and bytecode PC empty. The
 contiguous reclamation scan still covers the suspended frames. A frame walker
 needs the suspended frame's actual FP and layout to continue past the adapter.
 
-Publish a scoped frame anchor on `ThreadState` before an interpreter operation
-can re-enter through C or C++. The anchor holds the actual FP and a tagged
-`CodeObject` reference. An empty anchor denotes the thread's sentinel. A
-nested crossing installs its own anchor and restores the enclosing one before
-interpreter dispatch resumes. If the suspended operation still needs its
-accumulator, root the cell it will reload after re-entry.
+Publish the actual FP and tagged `CodeObject` reference on `ThreadState` when
+the interpreter hands control to native code. An empty publication represents
+the sentinel. Interpreter dispatch carries its current FP and code, and
+publishes its active frame at a safepoint. If a suspended operation still
+needs its accumulator, root the cell it will reload after re-entry.
 
 Use the [callee-owned frame layout](callee-owned-frame-convention.md#interpreter-frame-layout)
 to derive the allocation frontier from the anchor.
@@ -155,12 +154,19 @@ idle thread: frontier = clover_frame_sentinel()
 ```
 
 Place a native-entry adapter immediately below that frontier. Store the
-anchor's FP and code in the adapter's previous-FP and caller-code header cells,
-or link to the sentinel at host entry. Leave the bytecode return PC empty.
-`ReturnToNative` and `ReturnExceptionMarkerToNative` return through the native
-call stack. The adapter's FP plus its own above-FP extent gives the frontier
-that was used to place it. Restore the enclosing anchor on every exit, and
-derive the frontier from it for subsequent allocation.
+published FP and code in the adapter's previous-FP and caller-code header
+cells, or link to the sentinel at host entry. Leave the bytecode return PC
+empty. `ReturnToNative` and `ReturnExceptionMarkerToNative` read that pair and
+republish it before returning through the native call stack. Use the same
+rule on the exceptional return path that creates a `SystemError` for a
+missing pending exception. The adapter's FP plus its own above-FP extent
+gives the exact frontier that was used to place it while the frontier field
+is still in use.
+
+A native function can re-enter twice with no interpreter dispatch between
+calls. Dictionary insertion, for example, can call managed hashing and then
+managed equality. The first adapter's return opcode must republish the
+enclosing frame so the second adapter links to it.
 
 At a poll, start from the active interpreter FP and code. Each header supplies
 the next pair until the sentinel. The layout selects the initialized tagged
@@ -215,9 +221,10 @@ Frame walk at a poll in the callback
     -> import hook entry adapter -> importing frame -> older frames -> sentinel
 ```
 
-On return from the callback, restore the initializer anchor. When the
-initializer returns, the loader retires the frame and restores the enclosing
-anchor before applying the existing status and pending-exception checks.
+On return from the callback, the adapter's return opcode republishes the
+initializer frame. When the initializer returns, the loader retires its
+layout-only frame and republishes the enclosing pair before applying the
+existing status and pending-exception checks.
 
 ## Rooting And Ownership Across The Boundary
 
@@ -250,10 +257,9 @@ Native code may re-enter managed code, which may call native code again:
 managed A -> native f -> managed B -> native g -> managed C
 ```
 
-At every point, the managed frames form one walkable chain. Each native-to-
-managed entry links to the frontier it observed, and each return restores that
-frontier before control resumes in its native caller. Re-entry must not replace,
-detach, or hide the still-live managed frames below it.
+The managed frames form one walkable chain. Each native-to-managed entry
+links to the published frame, and each return republishes the enclosing frame
+before native execution resumes.
 
 During JIT bring-up, the corresponding boundary activations also form a strict
 stack. `managed A -> native f -> managed B -> native g -> managed C` retains
@@ -294,8 +300,8 @@ keeps low-level native call mechanics out of object and module code.
   placed on the native stack or discovered there as roots.
 - Every managed-to-native transition publishes a walkable live managed frame
   chain before native code can safepoint or re-enter managed execution.
-- Every native-to-managed transition links to the enclosing frame or sentinel
-  and restores the enclosing anchor on every return path.
+- Every native-to-managed transition links to the enclosing frame or sentinel.
+  The return opcode republishes that frame on every native exit path.
 - A normal boundary result has no pending exception.
 - A failed boundary result is `Value::exception_marker()` with pending exception
   state left intact.
@@ -330,18 +336,23 @@ contiguous scan. Keep both mechanisms in place during the linkage changes.
   Remove mode-dependent test branches and update the handle design document.
   Preserve the public C ABI. Verify argument-slot aliases, overflow chunks,
   extension calls, and initializer re-entry under forced reclamation.
-- [ ] Introduce scoped publication of the actual interpreter FP and code at
-  native crossings. Audit intrinsic and extension calls and direct interpreter
-  helpers that can call back, including imports. Preserve explicitly rooted
-  accumulators where resumption reads the old value. Verify the published pair
-  in a forced-poll callback and check restoration after nested crossings.
-- [ ] Link native-entry headers to the published FP and caller code. Update
-  normal and exceptional native returns to restore the enclosing anchor using
-  the adapter placement rule. Verify host entry at the sentinel and nested
-  re-entry on success and failure, including preservation of pending exceptions.
-  Follow the frame headers at a poll from the callback through the initializer
-  to the importing frame. Check that the initializer's module and handle
-  slots and the importing frame's live local are discoverable.
+- [ ] Link native-entry and initializer frames across native re-entry.
+  - [ ] Publish the actual FP and code at the native crossing so entry has
+    the pair it will write into the frame header. Audit intrinsic and extension
+    calls and direct interpreter helpers that can call back, including imports.
+    Preserve explicitly rooted accumulators where resumption reads the old value.
+  - [ ] Store the published FP and code in native-entry and initializer headers.
+    Use the sentinel at host entry. Keep the existing allocation frontier and
+    contiguous scan during the change.
+  - [ ] Republish the enclosing pair from the header in both native return
+    opcode handlers and the exceptional slow path. Restore the frontier using
+    the adapter placement rule. The loader republishes the enclosing frame
+    when it retires the initializer frame.
+  - [ ] Verify host entry, nested and successive re-entry, and exceptional
+    return with the pending exception preserved. At a forced poll, follow the
+    headers from the callback through the initializer to the importing frame.
+    Check that the initializer's module and handle slots and the importing
+    frame's live local are discoverable.
 - [ ] Remove the separately stored allocation frontier and the scan record's
   lowest-slot field once every production reservation has a described frame.
   Derive the bound for contiguous reclamation from the published frame or
