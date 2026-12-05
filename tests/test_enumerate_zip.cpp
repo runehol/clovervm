@@ -61,7 +61,7 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
     ThreadState::ActivationScope activation(thread);
     context.vm().run_heap_reclamation();
     auto &heap = context.vm().get_refcounted_slab_pool();
-    uint64_t baseline = heap.count_valid_objects_slow();
+    uint64_t baseline = heap.count_valid_objects_in_tracked_bump_slabs_slow();
     {
         Owned<TValue<Tuple>> source(thread->make_object_value<Tuple>(0));
         Owned<TValue<TupleIterator>> iterator(
@@ -89,5 +89,5 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
     }
     // Reclaiming the native owners must release their traced source edges.
     context.vm().run_heap_reclamation();
-    EXPECT_EQ(baseline, heap.count_valid_objects_slow());
+    EXPECT_EQ(baseline, heap.count_valid_objects_in_tracked_bump_slabs_slow());
 }

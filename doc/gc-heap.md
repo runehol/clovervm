@@ -64,10 +64,11 @@ and selects the allocation role. The current implementation supports
 | `Stable` | Allocate fixed-stride slots and recycle individual slots through an inline free-slot bitmap. |
 
 Allocation and reclamation entry points use role prefixes such as
-`tracked_bump_`, `bump_`, and `stable_`. An enum records `Uninitialized` or the
-selected role in debug builds so each entry point can assert its precondition.
-The caller selects the entry point. The release allocation path has no mode
-dispatch.
+`tracked_bump_`, `bump_`, and `stable_`. A private enum records
+`Uninitialized` or the selected role in every build. The slow pool counter
+sums valid objects in tracked bump slabs. Each allocation entry point asserts
+its mode in Debug. The caller selects the entry point, and the Release
+allocation path has no mode dispatch.
 Each role uses its own release condition because the bitmaps have different
 meanings and an evacuated moving slab can be retired as a whole.
 

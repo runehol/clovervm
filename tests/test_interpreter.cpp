@@ -271,7 +271,7 @@ native_capture_every_safepoint_reclamation_target(ThreadState *thread,
     SlabPool &heap = thread->get_machine()->get_refcounted_slab_pool();
     g_every_safepoint_reclamation_target_address = value.as.ptr;
     g_every_safepoint_reclamation_valid_objects =
-        heap.count_valid_objects_slow();
+        heap.count_valid_objects_in_tracked_bump_slabs_slow();
     assert(thread->get_machine()->slab_address_registry().contains_address(
         value.as.ptr));
     return Value::from_smi(0);
@@ -6779,7 +6779,7 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
 
     ASSERT_FALSE(result.is_exception_marker());
     ASSERT_NE(nullptr, g_every_safepoint_reclamation_target_address);
-    EXPECT_LT(heap.count_valid_objects_slow(),
+    EXPECT_LT(heap.count_valid_objects_in_tracked_bump_slabs_slow(),
               g_every_safepoint_reclamation_valid_objects);
     EXPECT_FALSE(test_context.vm().slab_address_registry().contains_address(
         g_every_safepoint_reclamation_target_address));

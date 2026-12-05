@@ -38,9 +38,7 @@ namespace cl
         {
             valid_object_bitmap = {};
         }
-#ifndef NDEBUG
         mode_ = mode;
-#endif
     }
 
     void SlabAllocator::tracked_bump_deinitialize()
@@ -60,9 +58,7 @@ namespace cl
         curr_ptr = nullptr;
         allocation_end_ptr = nullptr;
         first_object_header = nullptr;
-#ifndef NDEBUG
         mode_ = SlabMode::Uninitialized;
-#endif
     }
 
 }  // namespace cl

@@ -40,7 +40,7 @@ namespace cl
         void bump_deinitialize();
 
         size_t size() const { return slab_size; }
-        bool is_initialized() const { return first_object_header != nullptr; }
+        bool is_initialized() const { return mode_ != SlabMode::Uninitialized; }
 
         void tracked_bump_add_active_allocator_pin()
         {
@@ -114,6 +114,15 @@ namespace cl
                 count += std::popcount(word);
             }
             return count;
+        }
+
+        uint64_t count_valid_objects_if_tracked_bump_slow() const
+        {
+            if(mode_ != SlabMode::TrackedBump)
+            {
+                return 0;
+            }
+            return tracked_bump_count_valid_objects_slow();
         }
 
         template <typename Fn>
@@ -202,9 +211,7 @@ namespace cl
         // Initialized when the slab enters TrackedBump mode.
         std::array<uint64_t, ValidObjectBitmapWords> valid_object_bitmap;
         uint32_t n_slab_pins = 0;
-#ifndef NDEBUG
         SlabMode mode_ = SlabMode::Uninitialized;
-#endif
     };
 
     inline void SlabAllocator::tracked_bump_mark_valid_object(HeapObject *obj)

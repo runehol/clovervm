@@ -167,21 +167,23 @@ TEST(ScopedRoot, ReclamationProtectsOnlyCurrentlyRegisteredReferents)
     ThreadState::ActivationScope activation(&thread);
     context.vm().run_heap_reclamation();
     SlabPool &heap = context.vm().get_refcounted_slab_pool();
-    uint64_t baseline = heap.count_valid_objects_slow();
+    uint64_t baseline = heap.count_valid_objects_in_tracked_bump_slabs_slow();
     ValidityCell *object = thread.make_internal_raw<ValidityCell>(
         ValidityCellDependencyMutability::Mutable);
     Value cell;
     cell.as.ptr = object;
     thread.add_to_zero_count_table_if_needed(object);
     ASSERT_EQ(0, object->refcount());
-    ASSERT_EQ(baseline + 1, heap.count_valid_objects_slow());
+    ASSERT_EQ(baseline + 1,
+              heap.count_valid_objects_in_tracked_bump_slabs_slow());
     {
         ScopedRoot root(thread, HeapReferenceSlot(&cell));
         ReclamationRootSet roots;
         collect_reclamation_roots_from_thread(roots, thread);
         EXPECT_TRUE(roots.contains(object));
         context.vm().run_heap_reclamation();
-        EXPECT_EQ(baseline + 1, heap.count_valid_objects_slow());
+        EXPECT_EQ(baseline + 1,
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
         EXPECT_EQ(0, object->refcount());
         EXPECT_TRUE(thread.zero_count_table_contains_for_testing(object));
     }
@@ -190,7 +192,7 @@ TEST(ScopedRoot, ReclamationProtectsOnlyCurrentlyRegisteredReferents)
     collect_reclamation_roots_from_thread(roots, thread);
     EXPECT_FALSE(roots.contains(object));
     context.vm().run_heap_reclamation();
-    EXPECT_EQ(baseline, heap.count_valid_objects_slow());
+    EXPECT_EQ(baseline, heap.count_valid_objects_in_tracked_bump_slabs_slow());
     EXPECT_FALSE(thread.zero_count_table_contains_for_testing(object));
 }
 

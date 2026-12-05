@@ -181,6 +181,30 @@ TEST(SlabPool, ReinitializesReturnedBumpSlabAsTrackedBump)
     pool.return_empty_slab(reused);
 }
 
+TEST(SlabPool, CountsValidObjectsOnlyInTrackedBumpSlabs)
+{
+    SlabAddressRegistry registry;
+    SlabPool pool;
+    SlabAllocator *uninitialized = pool.acquire_slab();
+    EXPECT_FALSE(uninitialized->is_initialized());
+
+    SlabAllocator *bump = pool.acquire_slab();
+    bump->initialize(SlabMode::Bump, value_interned_ptr_tag);
+    ASSERT_NE(nullptr, bump->bump_allocate(sizeof(ValidityCell)));
+    EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
+
+    ThreadLocalHeap local_heap(&pool, &registry, value_refcounted_ptr_tag);
+    auto *object =
+        local_heap.make<ValidityCell, InitialMobilityPolicy::Movable>(
+            ValidityCellDependencyMutability::Mutable);
+    EXPECT_EQ(1u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
+
+    SlabAllocator *tracked = registry.find_slab_unlocked(object);
+    ASSERT_NE(nullptr, tracked);
+    tracked->tracked_bump_clear_valid_object(object);
+    EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
+}
+
 #ifndef NDEBUG
 TEST(SlabAllocatorDeathTest, RejectsAllocationBeforeInitialization)
 {
