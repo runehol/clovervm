@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Interpreter/native boundaries and initial AArch64 interpreter/JIT entry, return, and side-exit adapters are implemented; safepoint-capable compiled native calls and general managed re-entry remain |
+| Implementation | Partial. Interpreter/native calls and bounded AArch64 entry, return, and side exit are implemented. The frame links and initializer frame described below are planned. |
 | Scope | Contracts for managed-to-native calls and native re-entry into managed execution |
 | Owning layers | Managed frames, interpreter, runtime calls, native APIs, exceptions, and root publication |
-| Validated against | `ad0a158` (2026-07-18) |
+| Validated against | `0d00b781` (2026-12-05) for the current implementation |
 | Supersedes | N/A |
 
 This document defines the contracts for crossing between CloverVM-managed
@@ -56,8 +56,7 @@ knowledge of native implementations.
 Before invoking native code, the boundary must:
 
 - leave the managed frame chain in a walkable state;
-- publish the newest live managed frame through the thread's Clover frame
-  frontier;
+- publish the newest live managed frame for native re-entry;
 - ensure every managed value needed across a safepoint is visible through a
   managed root, native handle, explicit root region, or owning native handle;
 - pass the active thread context explicitly to VM-native implementations that
@@ -86,7 +85,7 @@ pending exception state.
 ## Native To Managed
 
 Native code enters managed execution through a boundary adapter that links a
-new managed frame to the current Clover frame frontier. It must use the normal
+new managed frame to the suspended managed frame. It must use the normal
 managed call path rather than duplicating Python argument binding, defaults,
 constructor behavior, or exception handling in C++.
 
@@ -132,26 +131,44 @@ but that adapter must preserve the same frame-frontier, rooting, and result
 contracts as ordinary native-to-managed entry. The internal adapter does not
 make raw code objects public callables.
 
-## Clover Frame Frontier
+## Frame Links Across Native Re-entry
 
-Each thread maintains a Clover frame frontier: the newest live managed frame
-that native code can use as the anchor of the managed frame chain.
+Today the interpreter publishes the lowest address of its frame before calling
+native code. The entry adapter uses this address to place its frame and saves
+it for return. Its header leaves the caller code and bytecode PC empty. The
+contiguous reclamation scan still covers the suspended frames. A frame walker
+needs the suspended frame's actual FP and layout to continue past the adapter.
 
-The frontier contract is:
+Publish a scoped frame anchor on `ThreadState` before an interpreter operation
+can re-enter through C or C++. The anchor holds the actual FP and a tagged
+`CodeObject` reference. An empty anchor denotes the thread's sentinel. A
+nested crossing installs its own anchor and restores the enclosing one before
+interpreter dispatch resumes. If the suspended operation still needs its
+accumulator, root the cell it will reload after re-entry.
 
-- while the interpreter or generated managed code is active, its current frame
-  pointer identifies the newest managed frame;
-- before control enters native code, that frame pointer is published as the
-  frontier;
-- native-to-managed entry links its boundary frame to the published frontier;
-- native-to-managed return restores the frontier to the previous live frame;
-- a thread with no active user frame retains a terminated sentinel frame rather
-  than an ambiguous uninitialized frontier.
+Use the [callee-owned frame layout](callee-owned-frame-convention.md#interpreter-frame-layout)
+to derive the allocation frontier from the anchor.
 
-The frontier is a frame-chain anchor, not a substitute for a complete safepoint
-scan record. Safepoint publication remains responsible for describing the live
-stack extent and any live accumulator or out-of-frame values required by the
-memory manager.
+```text
+live frame:  frontier = fp - code->get_interpreter_below_fp_slots()
+idle thread: frontier = clover_frame_sentinel()
+```
+
+Place a native-entry adapter immediately below that frontier. Store the
+anchor's FP and code in the adapter's previous-FP and caller-code header cells,
+or link to the sentinel at host entry. Leave the bytecode return PC empty.
+`ReturnToNative` and `ReturnExceptionMarkerToNative` return through the native
+call stack. The adapter's FP plus its own above-FP extent gives the frontier
+that was used to place it. Restore the enclosing anchor on every exit, and
+derive the frontier from it for subsequent allocation.
+
+At a poll, start from the active interpreter FP and code. Each header supplies
+the next pair until the sentinel. The layout selects the initialized tagged
+parameter, local, temporary, and continuation-value slots and the tagged
+caller-code cell. The bytecode PC is unnecessary for slot selection. The
+interpreter still publishes its resume PC and accumulator as safepoint state.
+Derive the lower bound for the existing contiguous reclamation scan from the
+published frame layout until a frame-aware scanner takes over.
 
 An initial JIT boundary activation logically preserves:
 
@@ -171,6 +188,36 @@ throughout.
 
 Completed boundary frames are not traceback history and must not remain live as
 roots. Traceback state is recorded separately from the active frame chain.
+
+## Native Module Initializer Frame
+
+The loader currently reserves an eight-cell `NativeHandleRootRegion` below the
+frontier and calls the C initializer directly. The reservation lowers the
+frontier without creating a frame. Ordinary extension calls already reserve
+their initial handle cells in the native-call thunk's frame.
+
+Give the initializer one shared, layout-only `CodeObject` with one tagged
+module parameter and eight below-FP handle cells, including the overflow link.
+The loader places the frame below the enclosing anchor, writes the module
+parameter and header, and initializes the handle cells to `not_present` before
+publishing the frame. The loader performs this initialization itself. It calls
+the resolved C initializer directly with a native-stack `clover_context` and
+module builder. The context uses the frame's handle cells. The resolved C
+target stays in the loader's invocation.
+
+```text
+Execution
+  importing frame -> C++ loader -> initializer frame -> C initializer
+    -> native-entry adapter -> Python callback
+
+Frame walk at a poll in the callback
+  callback -> native-entry adapter -> initializer frame -> importing frame
+    -> older frames -> sentinel
+```
+
+On return from the callback, restore the initializer anchor. When the
+initializer returns, the loader retires the frame and restores the enclosing
+anchor before applying the existing status and pending-exception checks.
 
 ## Rooting And Ownership Across The Boundary
 
@@ -225,8 +272,10 @@ published after return.
   entry.
 - The interpreter and boundary adapters own transitions between managed frames
   and native execution.
-- `ThreadState` owns the active frontier, safepoint publication, and pending
-  exception state for its thread.
+- `ThreadState` owns the published frame anchor, safepoint publication, and
+  pending exception state for its thread.
+- The native module loader owns initializer target lookup, frame lifetime, and
+  status validation. The boundary code owns frame placement and linkage.
 - Runtime object helpers own allocation, heap stores, and object semantics used
   by native implementations.
 - The Clover C API owns external extension-handle representation and lifetime;
@@ -245,8 +294,8 @@ keeps low-level native call mechanics out of object and module code.
   placed on the native stack or discovered there as roots.
 - Every managed-to-native transition publishes a walkable live managed frame
   chain before native code can safepoint or re-enter managed execution.
-- Every native-to-managed transition links to the current frontier and restores
-  it on every return path.
+- Every native-to-managed transition links to the enclosing frame or sentinel
+  and restores the enclosing anchor on every return path.
 - A normal boundary result has no pending exception.
 - A failed boundary result is `Value::exception_marker()` with pending exception
   state left intact.
@@ -258,6 +307,48 @@ keeps low-level native call mechanics out of object and module code.
   the caller that created them.
 - Native-to-managed calls reuse managed call semantics rather than reimplementing
   argument binding or constructor policy.
+
+## Implementation Plan
+
+Check off a step after its code and verification are complete.
+
+Verify the initializer frame first using the existing allocation frontier and
+contiguous scan. Keep both mechanisms in place during the linkage changes.
+
+- [ ] Replace the loader's standalone handle reservation with the shared
+  layout-only initializer frame. Publish its derived low address through the
+  existing frontier and scan record. Verify the frame's module parameter,
+  eight initialized handle cells, and placement below the importing frame.
+  Exercise an initializer that creates a handle and re-enters managed code
+  at a forced poll. Check that callback allocation leaves the initializer
+  slots intact and that reclamation sees the handle. Verify restoration of the
+  previous frontier and scan publication on success and failure, and run the
+  existing native import status and exception fixtures.
+- [ ] Introduce scoped publication of the actual interpreter FP and code at
+  native crossings. Audit intrinsic and extension calls and direct interpreter
+  helpers that can call back, including imports. Preserve explicitly rooted
+  accumulators where resumption reads the old value. Verify the published pair
+  in a forced-poll callback and check restoration after nested crossings.
+- [ ] Link native-entry headers to the published FP and caller code. Update
+  normal and exceptional native returns to restore the enclosing anchor using
+  the adapter placement rule. Verify host entry at the sentinel and nested
+  re-entry on success and failure, including preservation of pending exceptions.
+  Follow the frame headers at a poll from the callback through the initializer
+  to the importing frame. Check that the initializer's module and handle
+  slots and the importing frame's live local are discoverable.
+- [ ] Remove the separately stored allocation frontier and the scan record's
+  lowest-slot field once every production reservation has a described frame.
+  Derive the bound for contiguous reclamation from the published frame or
+  sentinel. Convert bare-slot and native handle region fixtures to use a
+  described frame or an explicit root as appropriate. Verify idle publication,
+  ordinary extension calls, and AArch64 return and side-exit polls.
+- [ ] Run the required Debug build and checks. Check opcode frame sizes for
+  any frame-sensitive interpreter changes.
+
+This plan covers the interpreter transition and its frame linkage. The
+frame-aware scanner, relocation of native references, overflow-chunk address
+stability, and safepoint-capable compiled native calls have separate
+implementation boundaries.
 
 ## Related Documents
 
