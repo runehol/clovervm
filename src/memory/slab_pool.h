@@ -31,8 +31,9 @@ namespace cl
         // return.
         void return_empty_slab(SlabAllocator *slab);
 
-        // Call with allocation and reclamation quiescent. pool_mutex protects
-        // the mapping list, while slab bitmaps are updated outside that lock.
+        // Call only for a tracked-bump pool with allocation and reclamation
+        // quiescent. pool_mutex protects the mapping list, while slab bitmaps
+        // are updated outside that lock.
         uint64_t count_valid_objects_slow() const;
         size_t empty_slab_cache_size_for_testing() const;
 

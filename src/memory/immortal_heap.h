@@ -7,7 +7,6 @@
 
 namespace cl
 {
-    class SlabAddressRegistry;
     class SlabPool;
 
     // The pool owns all mappings until shutdown. The caller serializes
@@ -15,7 +14,7 @@ namespace cl
     class ImmortalHeap
     {
     public:
-        ImmortalHeap(SlabPool &pool, SlabAddressRegistry &registry);
+        explicit ImmortalHeap(SlabPool &pool);
 
         ImmortalHeap(const ImmortalHeap &) = delete;
         ImmortalHeap &operator=(const ImmortalHeap &) = delete;
@@ -24,7 +23,7 @@ namespace cl
         {
             if(likely(n_bytes < LargeAllocationSize))
             {
-                char *memory = current_slab->tracked_bump_allocate(n_bytes);
+                char *memory = current_slab->bump_allocate(n_bytes);
                 if(likely(memory != nullptr))
                 {
                     return {memory, current_slab};
@@ -46,7 +45,6 @@ namespace cl
         SlabAllocator *initialize_slab(SlabAllocator *slab);
 
         SlabPool &pool;
-        SlabAddressRegistry &registry;
         SlabAllocator *current_slab;
         size_t bytes_reserved_outside_current_slab = 0;
     };

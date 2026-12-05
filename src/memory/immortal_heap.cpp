@@ -1,6 +1,5 @@
 #include "memory/immortal_heap.h"
 
-#include "memory/slab_address_registry.h"
 #include "memory/slab_pool.h"
 #include "object_model/value_tags.h"
 #include "runtime/fatal.h"
@@ -10,16 +9,14 @@
 
 namespace cl
 {
-    ImmortalHeap::ImmortalHeap(SlabPool &pool, SlabAddressRegistry &registry)
-        : pool(pool), registry(registry),
-          current_slab(initialize_slab(pool.acquire_slab()))
+    ImmortalHeap::ImmortalHeap(SlabPool &pool)
+        : pool(pool), current_slab(initialize_slab(pool.acquire_slab()))
     {
     }
 
     SlabAllocator *ImmortalHeap::initialize_slab(SlabAllocator *slab)
     {
-        slab->initialize(SlabMode::TrackedBump, value_interned_ptr_tag);
-        registry.register_slab(*slab);
+        slab->initialize(SlabMode::Bump, value_interned_ptr_tag);
         return slab;
     }
 
@@ -49,7 +46,7 @@ namespace cl
             slab = current_slab;
         }
 
-        char *memory = slab->tracked_bump_allocate(n_bytes);
+        char *memory = slab->bump_allocate(n_bytes);
         assert(memory != nullptr);
         return {memory, slab};
     }

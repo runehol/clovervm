@@ -30,14 +30,14 @@ Its mutex covers slab acquisition and byte reservation. Object construction
 runs after releasing the mutex. The ordinary and immortal allocators still
 draw from separate global slab pools.
 
-The VM owns the address registry. Both allocators initialize slabs in
-`TrackedBump` mode before registering them. `ImmortalHeap` holds its slabs for
-the life of the VM. Ordinary thread-local allocators can release slabs. They verify
+The VM owns the address registry. Ordinary thread-local allocators initialize
+slabs in `TrackedBump` mode before registering them. On release, they verify
 that the slab is empty and unpinned, unregister it while it is initialized,
 then deinitialize it before returning it to the pool. The registry uses its
 own lock for updates. Reclamation looks up slabs without locking at a committed
-safepoint. Moving storage can skip registration, and the stable heap can use the
-registry if a caller needs address-to-slab lookup.
+safepoint. `ImmortalHeap` uses `Bump` mode, skips registration, and holds its
+slabs for the life of the VM. The stable heap can use the registry if a caller
+needs address-to-slab lookup.
 
 A newly mapped slab starts `Uninitialized`. The pool hands out and takes back
 slabs in that state. Allocation and reclamation methods require an initialized
@@ -54,18 +54,17 @@ Initialization derives the first slot from the mapping base and tag offset,
 computes the usable bounds, and prepares the metadata for the selected role.
 Stable slabs require a positive stride that preserves the pointer tag. Both
 bump roles require a zero stride. Initialization requires an uninitialized slab
-and selects the allocation role. The first implementation supports
-`Uninitialized` and `TrackedBump`. Both ordinary and interned allocation use
-`TrackedBump`.
+and selects the allocation role. The current implementation supports
+`Uninitialized`, `TrackedBump`, and `Bump`.
 
 | Role | Allocation and reclamation |
 |---|---|
 | `TrackedBump` | Preserve today's bump allocator and valid-object-start bitmap for deferred reference counting. |
-| `Moving` | Bump-allocate within the mapping. Retire evacuated slabs whole. The allocation path leaves the bitmap untouched. |
+| `Bump` | Advance the cursor without touching the bitmap. Immortal storage holds whole slabs until shutdown. Moving storage can reuse them after evacuation. |
 | `Stable` | Allocate fixed-stride slots and recycle individual slots through an inline free-slot bitmap. |
 
 Allocation and reclamation entry points use role prefixes such as
-`tracked_bump_`, `moving_`, and `stable_`. An enum records `Uninitialized` or the
+`tracked_bump_`, `bump_`, and `stable_`. An enum records `Uninitialized` or the
 selected role in debug builds so each entry point can assert its precondition.
 The caller selects the entry point. The release allocation path has no mode
 dispatch.

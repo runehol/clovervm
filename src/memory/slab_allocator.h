@@ -16,6 +16,7 @@ namespace cl
     {
         Uninitialized,
         TrackedBump,
+        Bump,
     };
 
     class SlabAllocator
@@ -35,6 +36,8 @@ namespace cl
 
         void initialize(SlabMode mode, size_t offset, size_t stride = 0);
         void tracked_bump_deinitialize();
+        // The caller has retired the entire slab.
+        void bump_deinitialize();
 
         size_t size() const { return slab_size; }
         bool is_initialized() const { return first_object_header != nullptr; }
@@ -142,6 +145,26 @@ namespace cl
         char *tracked_bump_allocate(size_t n_bytes)
         {
             assert(mode_ == SlabMode::TrackedBump);
+            return allocate_from_cursor(n_bytes);
+        }
+
+        char *bump_allocate(size_t n_bytes)
+        {
+            assert(mode_ == SlabMode::Bump);
+            return allocate_from_cursor(n_bytes);
+        }
+
+        size_t bump_bytes_reserved() const
+        {
+            assert(mode_ == SlabMode::TrackedBump || mode_ == SlabMode::Bump);
+            return static_cast<size_t>(curr_ptr - first_object_header);
+        }
+
+    private:
+        void clear_bump_state();
+
+        char *allocate_from_cursor(size_t n_bytes)
+        {
             size_t remaining =
                 static_cast<size_t>(allocation_end_ptr - curr_ptr);
             if(unlikely(n_bytes > remaining))
@@ -155,13 +178,6 @@ namespace cl
             return result;
         }
 
-        size_t bump_bytes_reserved() const
-        {
-            assert(mode_ == SlabMode::TrackedBump);
-            return static_cast<size_t>(curr_ptr - first_object_header);
-        }
-
-    private:
         size_t valid_object_bit_index(HeapObject *obj) const
         {
             assert(mode_ == SlabMode::TrackedBump);

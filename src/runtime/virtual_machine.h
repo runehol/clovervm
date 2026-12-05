@@ -418,7 +418,7 @@ namespace cl
             HeapAllocation allocation = allocate_immortal(size);
             T *object =
                 construct_object_at<T, InitialMobilityPolicy::NonMoving>(
-                    allocation, std::forward<Args>(args)...);
+                    allocation.memory, std::forward<Args>(args)...);
             object->refcount() = -1;
             return object;
         }

@@ -83,6 +83,23 @@ TEST(SlabAllocator, UsesOnlyCompleteAlignedSlots)
     EXPECT_EQ(nullptr, overflow_slab.tracked_bump_allocate(SIZE_MAX));
 }
 
+TEST(SlabAllocator, BumpPreservesTagAndCursorOnFailedAllocation)
+{
+    for(size_t offset: {value_refcounted_ptr_tag, value_interned_ptr_tag})
+    {
+        SlabAllocator slab(3 * value_ptr_granularity);
+        slab.initialize(SlabMode::Bump, offset);
+        EXPECT_EQ(0u, slab.bump_bytes_reserved());
+        EXPECT_EQ(slab.start() + offset, slab.bump_allocate(1));
+        EXPECT_EQ(nullptr, slab.bump_allocate(SIZE_MAX));
+        EXPECT_EQ(value_ptr_granularity, slab.bump_bytes_reserved());
+        EXPECT_EQ(slab.start() + offset + value_ptr_granularity,
+                  slab.bump_allocate(value_ptr_granularity));
+        EXPECT_EQ(nullptr, slab.bump_allocate(1));
+        EXPECT_EQ(2 * value_ptr_granularity, slab.bump_bytes_reserved());
+    }
+}
+
 TEST(SlabAddressRegistry, RegistersAndUnregistersEveryGranule)
 {
     SlabAllocator slab(3 * SlabLookupGranuleSize);
@@ -143,11 +160,43 @@ TEST(SlabPool, SlabHandoffPreservesInitializationBoundary)
     EXPECT_FALSE(registry.contains_address(slab->start()));
 }
 
+TEST(SlabPool, ReinitializesReturnedBumpSlabAsTrackedBump)
+{
+    SlabPool pool;
+    SlabAllocator *slab = pool.acquire_slab();
+    slab->initialize(SlabMode::Bump, value_interned_ptr_tag);
+    ASSERT_NE(nullptr, slab->bump_allocate(value_ptr_granularity));
+
+    slab->bump_deinitialize();
+    EXPECT_FALSE(slab->is_initialized());
+    pool.return_empty_slab(slab);
+
+    SlabAllocator *reused = pool.acquire_slab();
+    ASSERT_EQ(slab, reused);
+    reused->initialize(SlabMode::TrackedBump, value_refcounted_ptr_tag);
+    EXPECT_EQ(0u, reused->tracked_bump_count_valid_objects_slow());
+    EXPECT_EQ(reused->start() + value_refcounted_ptr_tag,
+              reused->tracked_bump_allocate(value_ptr_granularity));
+    reused->tracked_bump_deinitialize();
+    pool.return_empty_slab(reused);
+}
+
 #ifndef NDEBUG
 TEST(SlabAllocatorDeathTest, RejectsAllocationBeforeInitialization)
 {
     SlabAllocator slab(64);
     EXPECT_DEATH(slab.tracked_bump_allocate(32), "TrackedBump");
+}
+
+TEST(SlabAllocatorDeathTest, RejectsAllocationInWrongBumpMode)
+{
+    SlabAllocator slab(64);
+    slab.initialize(SlabMode::Bump, value_interned_ptr_tag);
+    EXPECT_DEATH(slab.tracked_bump_allocate(32), "SlabMode::TrackedBump");
+
+    slab.bump_deinitialize();
+    slab.initialize(SlabMode::TrackedBump, value_refcounted_ptr_tag);
+    EXPECT_DEATH(slab.bump_allocate(32), "SlabMode::Bump");
 }
 
 TEST(SlabAddressRegistryDeathTest, RejectsUninitializedSlab)
@@ -181,7 +230,7 @@ TEST(SlabPool, SlabMapFindsAllocatedAddresses)
     EXPECT_NE(nullptr, registry.find_slab_unlocked(memory));
 }
 
-TEST(SlabPool, VmRegistryFindsOrdinaryAndImmortalSlabs)
+TEST(SlabPool, VmRegistryOnlyFindsRefcountedSlabs)
 {
     test::VmTestContext context;
     auto &vm = context.vm();
@@ -193,8 +242,12 @@ TEST(SlabPool, VmRegistryFindsOrdinaryAndImmortalSlabs)
     auto *immortal = vm.make_immortal_object_raw<Tuple>(0);
 
     auto &registry = vm.slab_address_registry();
-    const SlabAllocator *ordinary_slab = registry.find_slab_unlocked(ordinary);
+    SlabAllocator *ordinary_slab = registry.find_slab_unlocked(ordinary);
     ASSERT_NE(nullptr, ordinary_slab);
+    auto ordinary_objects = valid_objects_in(ordinary_slab);
+    EXPECT_NE(
+        ordinary_objects.end(),
+        std::find(ordinary_objects.begin(), ordinary_objects.end(), ordinary));
     EXPECT_NE(&vm.get_refcounted_slab_pool(), &vm.get_interned_slab_pool());
     EXPECT_EQ(value_refcounted_ptr_tag,
               reinterpret_cast<uintptr_t>(ordinary) % value_ptr_granularity);
@@ -204,9 +257,7 @@ TEST(SlabPool, VmRegistryFindsOrdinaryAndImmortalSlabs)
     for(HeapObject *object: {static_cast<HeapObject *>(interned),
                              static_cast<HeapObject *>(immortal)})
     {
-        SlabAllocator *slab = registry.find_slab_unlocked(object);
-        ASSERT_NE(nullptr, slab);
-        EXPECT_NE(ordinary_slab, slab);
+        EXPECT_EQ(nullptr, registry.find_slab_unlocked(object));
         EXPECT_EQ(value_interned_ptr_tag,
                   reinterpret_cast<uintptr_t>(object) % value_ptr_granularity);
         EXPECT_TRUE(object->is_non_moving());
@@ -672,9 +723,8 @@ TEST(SlabPool, DedicatedLargeObjectMarksOnlyBitZero)
     EXPECT_EQ(1u, slab->slab_pin_count());
 }
 
-TEST(ImmortalHeap, RefillAndDedicatedAllocationKeepSlabsRegisteredWithoutPins)
+TEST(ImmortalHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
 {
-    SlabAddressRegistry registry;
     SlabPool pool(SlabLookupGranuleSize);
     constexpr size_t small_size = SlabLookupGranuleSize / 2;
     constexpr size_t large_size = LargeAllocationSize + 8;
@@ -684,7 +734,7 @@ TEST(ImmortalHeap, RefillAndDedicatedAllocationKeepSlabsRegisteredWithoutPins)
     HeapAllocation large;
 
     {
-        ImmortalHeap heap(pool, registry);
+        ImmortalHeap heap(pool);
         EXPECT_EQ(0u, heap.bytes_reserved_for_testing());
         first = heap.allocate(small_size);
         EXPECT_EQ(small_size, heap.bytes_reserved_for_testing());
@@ -706,15 +756,10 @@ TEST(ImmortalHeap, RefillAndDedicatedAllocationKeepSlabsRegisteredWithoutPins)
         for(const HeapAllocation &allocation: {first, second, large})
         {
             EXPECT_EQ(0u, allocation.slab->slab_pin_count());
+            EXPECT_EQ(allocation.slab->start() + value_interned_ptr_tag,
+                      allocation.memory);
         }
     }
 
     EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
-    for(const HeapAllocation &allocation: {first, second, large})
-    {
-        ASSERT_EQ(allocation.slab,
-                  registry.find_slab_unlocked(allocation.memory));
-        EXPECT_EQ(allocation.slab->start() + value_interned_ptr_tag,
-                  allocation.memory);
-    }
 }

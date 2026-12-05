@@ -519,8 +519,8 @@ namespace cl
         const std::lock_guard<std::mutex> lock(immortal_allocator_mutex);
         if(immortal_allocator == nullptr)
         {
-            immortal_allocator = std::make_unique<ImmortalHeap>(
-                interned_slab_pool, slab_registry);
+            immortal_allocator =
+                std::make_unique<ImmortalHeap>(interned_slab_pool);
         }
         return immortal_allocator->allocate(n_bytes);
     }

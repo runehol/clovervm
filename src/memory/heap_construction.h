@@ -60,9 +60,9 @@ namespace cl
     }
 
     template <typename T, InitialMobilityPolicy policy, typename... Args>
-    T *construct_object_at(HeapAllocation allocation, Args &&...args)
+    T *construct_object_at(char *memory, Args &&...args)
     {
-        T *obj = std::construct_at(reinterpret_cast<T *>(allocation.memory),
+        T *obj = std::construct_at(reinterpret_cast<T *>(memory),
                                    std::forward<Args>(args)...);
         assert(obj->HeapObject::native_layout_id() == T::native_layout);
         if constexpr(requires { T::native_destroy; } ||
@@ -70,7 +70,6 @@ namespace cl
         {
             obj->make_non_moving();
         }
-        allocation.slab->tracked_bump_mark_valid_object(obj);
         return obj;
     }
 
@@ -81,8 +80,10 @@ namespace cl
         size_t allocation_size_in_bytes =
             allocation_size_for<T>(std::forward<Args>(args)...);
         HeapAllocation allocation = heap->allocate(allocation_size_in_bytes);
-        return construct_object_at<T, policy>(allocation,
-                                              std::forward<Args>(args)...);
+        T *obj = construct_object_at<T, policy>(allocation.memory,
+                                                std::forward<Args>(args)...);
+        allocation.slab->tracked_bump_mark_valid_object(obj);
+        return obj;
     }
 }  // namespace cl
 
