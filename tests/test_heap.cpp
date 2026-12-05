@@ -1,4 +1,5 @@
 #include "builtin_types/tuple.h"
+#include "memory/slab_address_registry.h"
 #include "memory/thread_local_heap.h"
 #include "object_model/refcount.h"
 #include "object_model/validity_cell.h"
@@ -59,6 +60,30 @@ TEST(SlabAllocator, UsesOnlyCompleteAlignedSlots)
 
     SlabAllocator overflow_slab(value_refcounted_ptr_tag, 64);
     EXPECT_EQ(nullptr, overflow_slab.allocate(SIZE_MAX));
+}
+
+TEST(SlabAddressRegistry, RegistersAndUnregistersEveryGranule)
+{
+    SlabAllocator slab(value_refcounted_ptr_tag, 3 * SlabLookupGranuleSize);
+    SlabAddressRegistry registry;
+    EXPECT_FALSE(registry.contains_address(slab.start()));
+
+    registry.register_slab(slab);
+    for(size_t offset = 0; offset < slab.size();
+        offset += SlabLookupGranuleSize)
+    {
+        EXPECT_EQ(&slab, registry.find_slab_unlocked(slab.start() + offset));
+    }
+    EXPECT_TRUE(registry.contains_address(slab.end() - 1));
+    EXPECT_FALSE(registry.contains_address(slab.end()));
+
+    registry.unregister_slab(slab);
+    for(size_t offset = 0; offset < slab.size();
+        offset += SlabLookupGranuleSize)
+    {
+        EXPECT_EQ(nullptr, registry.find_slab_unlocked(slab.start() + offset));
+    }
+    EXPECT_FALSE(registry.contains_address(slab.end() - 1));
 }
 
 TEST(GlobalHeap, SlabMapFindsAllocatedAddresses)

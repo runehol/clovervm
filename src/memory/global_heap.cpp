@@ -18,15 +18,9 @@ namespace cl
         }
     }  // namespace
 
-    uintptr_t slab_lookup_key_for_address(const void *ptr)
-    {
-        return reinterpret_cast<uintptr_t>(ptr) >> SlabLookupGranuleShift;
-    }
-
     GlobalHeap::GlobalHeap(size_t _offset, size_t _slab_size)
         : offset(_offset), slab_size(_slab_size)
     {
-        assert(SlabLookupGranuleSize == (size_t(1) << SlabLookupGranuleShift));
         assert(offset < value_ptr_granularity);
     }
 
@@ -43,7 +37,7 @@ namespace cl
             SlabAllocator *cached_slab = try_take_cached_empty_slab_locked();
             if(cached_slab != nullptr)
             {
-                register_slab_pages_locked(cached_slab);
+                slab_registry.register_slab(*cached_slab);
                 return cached_slab;
             }
         }
@@ -53,55 +47,20 @@ namespace cl
                 .emplace_front(
                     std::make_unique<SlabAllocator>(offset, actual_slab_size))
                 .get();
-        register_slab_pages_locked(slab);
+        slab_registry.register_slab(*slab);
         return slab;
-    }
-
-    void GlobalHeap::register_slab_pages_locked(SlabAllocator *slab)
-    {
-        assert(slab != nullptr);
-        assert(reinterpret_cast<uintptr_t>(slab->start()) %
-                   SlabLookupGranuleSize ==
-               0);
-        uintptr_t first_key = slab_lookup_key_for_address(slab->start());
-        uintptr_t last_key = slab_lookup_key_for_address(slab->end() - 1);
-        for(uintptr_t key = first_key; key <= last_key; ++key)
-        {
-            bool inserted = slab_lookup.emplace(key, slab).second;
-            assert(inserted);
-            (void)inserted;
-        }
-    }
-
-    void GlobalHeap::unregister_slab_pages_locked(SlabAllocator *slab)
-    {
-        assert(slab != nullptr);
-        uintptr_t first_key = slab_lookup_key_for_address(slab->start());
-        uintptr_t last_key = slab_lookup_key_for_address(slab->end() - 1);
-        for(uintptr_t key = first_key; key <= last_key; ++key)
-        {
-            size_t erased = slab_lookup.erase(key);
-            assert(erased == 1);
-            (void)erased;
-        }
     }
 
     SlabAllocator *GlobalHeap::slab_for_address_unlocked(const void *ptr) const
     {
-        auto it = slab_lookup.find(slab_lookup_key_for_address(ptr));
-        if(unlikely(it == slab_lookup.end()))
+        SlabAllocator *slab = slab_registry.find_slab_unlocked(ptr);
+        if(unlikely(slab == nullptr))
         {
             assert(false &&
                    "address is not covered by this heap's slab lookup");
             abort_missing_slab_for_address(ptr);
         }
-        return it->second;
-    }
-
-    void GlobalHeap::release_slab_locked(SlabAllocator *slab)
-    {
-        unregister_slab_pages_locked(slab);
-        erase_slab_locked(slab);
+        return slab;
     }
 
     void GlobalHeap::erase_slab_locked(SlabAllocator *slab)
@@ -119,7 +78,6 @@ namespace cl
     {
         assert(slab != nullptr);
         assert(slab->size() == slab_size);
-        unregister_slab_pages_locked(slab);
         slab->reset();
         empty_slab_cache.push_back(slab);
         if(empty_slab_cache.size() > EmptySlabCacheCapacity)
@@ -151,13 +109,14 @@ namespace cl
             return false;
         }
 
+        slab_registry.unregister_slab(*slab);
         if(slab->size() == slab_size)
         {
             cache_empty_slab_locked(slab);
             return true;
         }
 
-        release_slab_locked(slab);
+        erase_slab_locked(slab);
         return true;
     }
 
@@ -213,9 +172,7 @@ namespace cl
 
     bool GlobalHeap::has_slab_for_address_for_testing(const void *ptr) const
     {
-        const std::lock_guard<std::mutex> lock(heap_mutex);
-        return slab_lookup.find(slab_lookup_key_for_address(ptr)) !=
-               slab_lookup.end();
+        return slab_registry.contains_address(ptr);
     }
 
     size_t GlobalHeap::empty_slab_cache_size_for_testing() const

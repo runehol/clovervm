@@ -3,6 +3,7 @@
 
 #include "memory/heap_constants.h"
 #include "memory/heap_construction.h"
+#include "memory/slab_address_registry.h"
 #include "memory/slab_allocator.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -11,13 +12,10 @@
 #include <deque>
 #include <memory>
 #include <mutex>
-#include <unordered_map>
 #include <utility>
 
 namespace cl
 {
-    uintptr_t slab_lookup_key_for_address(const void *ptr);
-
     class ThreadLocalHeap;
 
     /* global heap, shared between threads */
@@ -74,8 +72,8 @@ namespace cl
 
         SlabAllocator *make_new_slab();
 
-        // Caller must ensure that this heap's slab lookup map is stable, for
-        // example during safepoint reclamation or while holding heap_mutex.
+        // Caller must exclude registry mutations and keep the slab alive,
+        // for example during safepoint reclamation.
         SlabAllocator *slab_for_address_unlocked(const void *ptr) const;
         SlabAllocator *slab_for_object_unlocked(const HeapObject *obj) const
         {
@@ -89,10 +87,7 @@ namespace cl
     private:
         static constexpr size_t EmptySlabCacheCapacity = 10;
 
-        void register_slab_pages_locked(SlabAllocator *slab);
-        void unregister_slab_pages_locked(SlabAllocator *slab);
         SlabAllocator *make_new_slab(size_t actual_slab_size);
-        void release_slab_locked(SlabAllocator *slab);
         void erase_slab_locked(SlabAllocator *slab);
         void cache_empty_slab_locked(SlabAllocator *slab);
         SlabAllocator *try_take_cached_empty_slab_locked();
@@ -100,7 +95,7 @@ namespace cl
         mutable std::mutex heap_mutex;
         std::deque<std::unique_ptr<SlabAllocator>> slabs;
         std::deque<SlabAllocator *> empty_slab_cache;
-        std::unordered_map<uintptr_t, SlabAllocator *> slab_lookup;
+        SlabAddressRegistry slab_registry;
         size_t offset;
         size_t slab_size;
         std::unique_ptr<ThreadLocalHeap> global_allocator;
