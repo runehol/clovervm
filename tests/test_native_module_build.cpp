@@ -345,7 +345,8 @@ run_import()
         TValue<String> importer_name;
         TValue<String> held_name;
         CodeObject *initializer_layout;
-        CodeObject *hash_helper;
+        CodeObject *dict_set_item;
+        CodeObject *dict_contains;
         List *first;
         List *second;
         Value *importer_slot = nullptr;
@@ -358,7 +359,8 @@ run_import()
                vm.get_or_create_interned_string_value(L"run_import"),
                vm.get_or_create_interned_string_value(L"held"),
                vm.native_module_initializer_layout().value(),
-               vm.hash_value_helper_function().extract()->code_object.extract(),
+               builtin_dict_code(vm, L"__setitem__"),
+               builtin_dict_code(vm, L"__contains__"),
                first,
                second};
 
@@ -367,9 +369,12 @@ run_import()
            uint32_t pc_offset, const PublishedFrameState &) {
             auto &obs = *static_cast<Observation *>(opaque);
             obs.handle_slot = nullptr;
-            if(code != obs.hash_helper ||
+            if((code != obs.dict_set_item && code != obs.dict_contains) ||
                pc_offset != bytecode_length(Bytecode::Enter))
                 return;
+            EXPECT_EQ(obs.observations == 0 ? obs.dict_set_item
+                                            : obs.dict_contains,
+                      code);
 
             // Find the suspended frames directly from the committed links.
             Value *frame = fp;
