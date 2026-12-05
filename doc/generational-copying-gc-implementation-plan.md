@@ -101,6 +101,10 @@ order for the remaining work.
   code object's strong constant, skip the weak cache guard and the unrooted
   allocation, and verify both cells retain their original values.
   [Allocation-requested trace test](../tests/test_gc_mark_phase.cpp)
+- [x] Trace the initialized inline prefix of a partially initialized
+  `Instance`. Check the live value after a deleted slot, the scan count and
+  both extents. Verify that shortening the scan loses the live value's mark.
+  [Instance trace test](../tests/test_gc_mark_phase.cpp)
 - [ ] Complete the supported live-heap root and layout audits, including
   reachable-slot and extent checks where the layout contract requires them.
 - [ ] Compare remembered coverage against an exhaustive scan once the

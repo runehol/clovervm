@@ -3,8 +3,11 @@
 
 #include "builtin_types/float.h"
 #include "gc/clover_heap_adapter.h"
+#include "memory/scoped_root.h"
 #include "memory/thread_local_heap.h"
+#include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "object_model/instance.h"
 #include "object_model/overflow_slots.h"
 #include "object_model/vm_array_backing.h"
 #include "runtime/expanded_call.h"
@@ -372,4 +375,80 @@ TEST(GCCloverHeapAdapter, AllocationRequestedSafepointTracesStrongCodeSlots)
     EXPECT_EQ(cl::Value::from_smi(42), result);
     EXPECT_EQ(1u, observation.polls);
     EXPECT_FALSE(thread.safepoint_requested());
+}
+
+TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
+{
+    cl::test::VmTestContext context;
+    cl::VirtualMachine &vm = context.vm();
+    cl::ThreadState &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+
+    cl::CodeObject *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::OwnedHeapPtr<cl::CodeObject> code(program);
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    constexpr uint32_t inline_capacity = 7;
+    auto class_name =
+        vm.get_or_create_interned_string_value(L"PartialInstance");
+    auto first_name = vm.get_or_create_interned_string_value(L"first");
+    auto second_name = vm.get_or_create_interned_string_value(L"second");
+    auto *cls = thread.make_internal_raw<cl::ClassObject>(
+        class_name, inline_capacity, vm.object_class(),
+        cl::NativeLayoutId::Instance);
+    auto *instance = thread.make_internal_raw<cl::Instance>(cls);
+    cl::Value cell = cl::Value::from_oop(instance);
+    cl::ScopedRoot root(thread, cl::HeapReferenceSlot(&cell));
+
+    // Keep the deleted value allocated under RC for the negative mark check.
+    cl::Owned<cl::TValue<cl::Float>> deleted(
+        thread.make_object_value<cl::Float>(11.25));
+    cl::Value survivor = thread.make_object_value<cl::Float>(23.5).raw_value();
+    ASSERT_TRUE(
+        instance->set_own_property(first_name, deleted.raw_value()).value());
+    ASSERT_TRUE(instance->set_own_property(second_name, survivor).value());
+    ASSERT_TRUE(instance->delete_own_property(first_name));
+    ASSERT_EQ(2u, instance->native_layout_aux_count_value());
+    ASSERT_TRUE(instance->inline_slot_base()[0].is_not_present());
+    ASSERT_EQ(survivor, instance->inline_slot_base()[1]);
+
+    struct Observation
+    {
+        cl::Instance *instance;
+        cl::Value survivor;
+        cl::HeapObject *deleted;
+        unsigned polls = 0;
+    } observation{instance, survivor, deleted.extract()};
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            ++state.polls;
+            EXPECT_TRUE(marks.is_marked(state.instance));
+            EXPECT_TRUE(marks.is_marked(state.survivor.as.ptr));
+            EXPECT_FALSE(marks.is_marked(state.deleted));
+            EXPECT_TRUE(state.instance->inline_slot_base()[0].is_not_present());
+            EXPECT_EQ(state.survivor, state.instance->inline_slot_base()[1]);
+
+            cl::NativeLayoutInfo info = cl::native_layout_info(state.instance);
+            EXPECT_EQ(sizeof(cl::Instance) +
+                          inline_capacity * sizeof(cl::Value),
+                      info.allocated_size);
+            EXPECT_EQ(sizeof(cl::Instance) + 2 * sizeof(cl::Value),
+                      info.copy_size);
+
+            size_t visited = 0;
+            cl::visit_strong_reference_slots(
+                state.instance, [&](cl::HeapReferenceSlot) { ++visited; });
+            EXPECT_EQ(cl::InlineSlotObject::native_static_release_count() + 2,
+                      visited);
+        },
+        &observation);
+    vm.request_safepoint();
+    cl::Value result = thread.run_clovervm_code_object(program);
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+
+    EXPECT_EQ(cl::Value::from_smi(42), result);
+    EXPECT_EQ(1u, observation.polls);
+    EXPECT_EQ(cl::Value::from_oop(instance), cell);
 }
