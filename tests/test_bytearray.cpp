@@ -207,9 +207,9 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->view().data();
         auto &heap = context.vm().get_refcounted_slab_pool();
-        auto &interned = context.vm().get_interned_slab_pool();
         uint64_t objects_before = heap.count_valid_objects_slow();
-        uint64_t interned_before = interned.count_valid_objects_slow();
+        size_t immortal_bytes_before =
+            context.vm().immortal_bytes_reserved_for_testing();
         size_t safepoints = 0;
         context.vm().set_safepoint_callback_for_testing(
             [](void *state, ThreadState *, Value, Value *, CodeObject *,
@@ -223,7 +223,8 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         ASSERT_EQ(Value::None(), result);
         EXPECT_EQ(0u, safepoints);
         EXPECT_EQ(objects_before, heap.count_valid_objects_slow());
-        EXPECT_EQ(interned_before, interned.count_valid_objects_slow());
+        EXPECT_EQ(immortal_bytes_before,
+                  context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->view().data());
         EXPECT_EQ(64u, target.extract()->items.capacity());
         EXPECT_EQ(kind >= 3 ? 2u : 4u, target.extract()->size());
@@ -281,14 +282,15 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->items.data();
         auto &heap = context.vm().get_refcounted_slab_pool();
-        auto &interned = context.vm().get_interned_slab_pool();
         auto objects_before = heap.count_valid_objects_slow();
-        auto interned_before = interned.count_valid_objects_slow();
+        size_t immortal_bytes_before =
+            context.vm().immortal_bytes_reserved_for_testing();
         ASSERT_EQ(Value::None(), thread->call_clovervm_function(
                                      function.value(), target.raw_value(),
                                      key.value(), source.value()));
         EXPECT_EQ(objects_before, heap.count_valid_objects_slow());
-        EXPECT_EQ(interned_before, interned.count_valid_objects_slow());
+        EXPECT_EQ(immortal_bytes_before,
+                  context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->items.data());
         EXPECT_EQ(64u, target.extract()->items.capacity());
         const uint8_t expected[] = {'A', 'C', 'D', 'B'};
@@ -492,9 +494,9 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         reset();
         context.vm().clear_safepoint_request();
         auto &heap = context.vm().get_refcounted_slab_pool();
-        auto &interned = context.vm().get_interned_slab_pool();
         uint64_t objects_before = heap.count_valid_objects_slow();
-        uint64_t interned_before = interned.count_valid_objects_slow();
+        size_t immortal_bytes_before =
+            context.vm().immortal_bytes_reserved_for_testing();
         const void *backing = target.extract()->view().data();
         size_t safepoints = 0;
         context.vm().set_safepoint_callback_for_testing(
@@ -510,7 +512,8 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
                   result);
         EXPECT_EQ(0u, safepoints);
         EXPECT_EQ(objects_before, heap.count_valid_objects_slow());
-        EXPECT_EQ(interned_before, interned.count_valid_objects_slow());
+        EXPECT_EQ(immortal_bytes_before,
+                  context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->view().data());
         EXPECT_EQ(64u, target.extract()->items.capacity());
         std::string expected = operation == 0   ? "AB"

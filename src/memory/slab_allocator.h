@@ -155,6 +155,12 @@ namespace cl
             return result;
         }
 
+        size_t bump_bytes_reserved() const
+        {
+            assert(mode_ == SlabMode::TrackedBump);
+            return static_cast<size_t>(curr_ptr - first_object_header);
+        }
+
     private:
         size_t valid_object_bit_index(HeapObject *obj) const
         {

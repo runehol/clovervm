@@ -39,9 +39,12 @@ namespace cl
 
             slab = initialize_slab(
                 pool.acquire_slab(value_interned_ptr_tag + aligned_size));
+            bytes_reserved_outside_current_slab += aligned_size;
         }
         else
         {
+            bytes_reserved_outside_current_slab +=
+                current_slab->bump_bytes_reserved();
             current_slab = initialize_slab(pool.acquire_slab());
             slab = current_slab;
         }

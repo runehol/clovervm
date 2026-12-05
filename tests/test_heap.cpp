@@ -685,17 +685,24 @@ TEST(ImmortalHeap, RefillAndDedicatedAllocationKeepSlabsRegisteredWithoutPins)
 
     {
         ImmortalHeap heap(pool, registry);
+        EXPECT_EQ(0u, heap.bytes_reserved_for_testing());
         first = heap.allocate(small_size);
+        EXPECT_EQ(small_size, heap.bytes_reserved_for_testing());
         second = heap.allocate(small_size);
+        EXPECT_EQ(2 * small_size, heap.bytes_reserved_for_testing());
         large = heap.allocate(large_size);
+        EXPECT_EQ(2 * small_size + large_extent,
+                  heap.bytes_reserved_for_testing());
         ASSERT_NE(first.slab, second.slab);
         ASSERT_NE(second.slab, large.slab);
         EXPECT_GE(static_cast<size_t>(large.slab->end() - large.memory),
                   large_extent);
 
-        HeapAllocation after_large = heap.allocate(value_ptr_granularity);
+        HeapAllocation after_large = heap.allocate(1);
         EXPECT_EQ(second.slab, after_large.slab);
         EXPECT_EQ(second.memory + small_size, after_large.memory);
+        EXPECT_EQ(2 * small_size + large_extent + value_ptr_granularity,
+                  heap.bytes_reserved_for_testing());
         for(const HeapAllocation &allocation: {first, second, large})
         {
             EXPECT_EQ(0u, allocation.slab->slab_pin_count());

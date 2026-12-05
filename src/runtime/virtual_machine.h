@@ -121,6 +121,7 @@ namespace cl
         SlabPool &get_refcounted_slab_pool() { return refcounted_slab_pool; }
         SlabPool &get_interned_slab_pool() { return interned_slab_pool; }
         SlabAddressRegistry &slab_address_registry() { return slab_registry; }
+        size_t immortal_bytes_reserved_for_testing();
 
         template <typename Source>
         TValue<String> get_or_create_interned_string_value(const Source &str)

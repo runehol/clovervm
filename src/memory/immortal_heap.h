@@ -34,6 +34,13 @@ namespace cl
             return allocate_slow(n_bytes);
         }
 
+        // Includes alignment padding, but excludes unused slab space.
+        size_t bytes_reserved_for_testing() const
+        {
+            return bytes_reserved_outside_current_slab +
+                   current_slab->bump_bytes_reserved();
+        }
+
     private:
         NOINLINE HeapAllocation allocate_slow(size_t n_bytes);
         SlabAllocator *initialize_slab(SlabAllocator *slab);
@@ -41,6 +48,7 @@ namespace cl
         SlabPool &pool;
         SlabAddressRegistry &registry;
         SlabAllocator *current_slab;
+        size_t bytes_reserved_outside_current_slab = 0;
     };
 }  // namespace cl
 

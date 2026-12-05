@@ -2337,8 +2337,8 @@ TEST(ConstructorAllocatorSelection, OSErrorRebuildsDoNotAllocateImmortalHelpers)
     auto warm = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(warm.has_exception());
     ASSERT_TRUE(warm.value().is_found());
-    auto &immortal_heap = context.vm().get_interned_slab_pool();
-    uint64_t immortal_before = immortal_heap.count_valid_objects_slow();
+    size_t immortal_bytes_before =
+        context.vm().immortal_bytes_reserved_for_testing();
     for(int i = 0; i < 100; ++i)
     {
         // Python initializer reassignment uses this same invalidation path.
@@ -2360,7 +2360,8 @@ TEST(ConstructorAllocatorSelection, OSErrorRebuildsDoNotAllocateImmortalHelpers)
         EXPECT_EQ(2u, helpers);
         context.vm().run_heap_reclamation();
     }
-    EXPECT_EQ(immortal_before, immortal_heap.count_valid_objects_slow());
+    EXPECT_EQ(immortal_bytes_before,
+              context.vm().immortal_bytes_reserved_for_testing());
 }
 
 TEST(ConstructorAllocatorSelection, IOBaseRebuildsUseReclaimableAllocator)
@@ -2381,8 +2382,8 @@ TEST(ConstructorAllocatorSelection, IOBaseRebuildsUseReclaimableAllocator)
     auto warm = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(warm.has_exception());
     ASSERT_TRUE(warm.value().is_found());
-    auto &heap = context.vm().get_interned_slab_pool();
-    uint64_t before = heap.count_valid_objects_slow();
+    size_t immortal_bytes_before =
+        context.vm().immortal_bytes_reserved_for_testing();
     for(int i = 0; i < 100; ++i)
     {
         cls.extract()->invalidate_lookup_validity_cells();
@@ -2403,5 +2404,6 @@ TEST(ConstructorAllocatorSelection, IOBaseRebuildsUseReclaimableAllocator)
         EXPECT_EQ(1u, helpers);
         context.vm().run_heap_reclamation();
     }
-    EXPECT_EQ(before, heap.count_valid_objects_slow());
+    EXPECT_EQ(immortal_bytes_before,
+              context.vm().immortal_bytes_reserved_for_testing());
 }
