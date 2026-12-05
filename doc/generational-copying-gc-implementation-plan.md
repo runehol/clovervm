@@ -7,7 +7,7 @@
 | Implementation | Partial. Frame-aware RC reclamation is wired. Copying and generational tracing run in isolated collectors and test harnesses. |
 | Scope | Incremental transition from deferred refcounting to tracing and moving collection, including scanning, rewriting, barriers, and a collector model for Lean proofs |
 | Owning layers | Memory manager owns collection; runtime layouts and root publication supply precise mutable references; mutator store paths own barriers |
-| Validated against | `8c50db6d` (2026-12-05), including the #199 frame-walker merge |
+| Validated against | Safepoint diagnostic verified at `69669526`. Upstream callback changes reviewed at the #200 merge, `c7625058` (2026-12-05). |
 | Supersedes | N/A |
 
 The target architecture is described in
@@ -121,12 +121,12 @@ tracing diagnostic uses the landed frame walker.
 
 ## Working Runtime Stages
 
-| Stage | Status on main | Completion gate |
+| Stage | Status | Completion gate |
 |---|---|---|
 | 1. Ordinary reference spans | Wired into RC reclamation | Implemented |
 | 2. Strong slot visitation and rewriting | Landed, with collector rewrite exercised in tests | Implemented at the slot interface |
 | 3. Custom layouts and weak units | Layout scanners, coherent weak repair and separate native teardown are implemented. Collector-driven repair is exercised in isolation. | Runtime weak enumeration, invalidation and teardown are integration gates below. |
-| 4. Mutable roots | #199 wired managed, published, scoped native and persistent roots into RC reclamation. Controlled rewrites cover several resumed consumers. | Prove authority and reload for all admitted execution paths, including native owners and handles. |
+| 4. Mutable roots | #199 wired managed, published, scoped native and persistent roots into RC reclamation. #200 closed three specific callback reload gaps on main. | Establish native liveness coverage before tracing owns reclamation. Verify relocation and reload for admitted paths before stage 9 movement. |
 | 5. Remembered coverage | Header state and owner-based recording, handoff and reset are implemented in isolation. | Wire and verify all strong and weak stores and retire records safely. |
 | 6. Shadow tracing | First diagnostic verified at committed interpreter polls before RC. Stage open. | Complete the live-heap root and layout audits and the exhaustive remembered-coverage comparison. |
 | 7. Isolated evacuation | Synthetic and real-layout tests cover copying, forwarding, strong and weak repair and fixture source release. Lean and the file runners cover full and young collection. | Keep model assumptions and executable comparisons aligned as runtime integration proceeds. |
@@ -158,36 +158,49 @@ the suspended list and its child. The detached positive-count cycle stayed
 unmarked, and execution resumed with the original observed values. All 9
 focused tests and all 2,559 tests in the full Debug check passed.
 
-Stage 6 stays open for native root coverage, the layout audit and the
-exhaustive remembered comparison.
+Stage 6 stays open for root and layout coverage and for the exhaustive
+remembered comparison. Native API relocation work belongs to movement
+readiness. The verifier can exercise existing native roots without changing
+any native API entry points.
 
 ### Subsequent review slices
 
-1. **Close root and reload gaps (stage 4).** Review the three known callback
-   paths separately. Audit safepoint-crossing native owners, borrows and
-   interior aliases. Establish stable handle-chunk placement before movement.
-2. **Wire and verify remembered coverage (stage 5).** Settle owner lifetime,
-   invalidation before RC reuse, and full-collection retirement. Compare
-   recorded owners against an exhaustive scan of strong and weak edges as
-   each store family is integrated.
-3. **Complete the live-heap verifier (stage 6).** Exercise representative
-   ordinary and forced polls with complete roots and validated extents. Use
-   separate tests for root families and include canonical immortal roots.
-4. **Transfer lifetime authority with stable addresses (stage 8).** Establish
-   tracing sweep, weak invalidation and native teardown in an explicit startup
-   mode before considering nursery discard.
-5. **Wire an audited nursery (stage 9).** Review initial layout and native API
-   admission, runtime space ownership, including destination publication, and
-   source retirement. Use immediate promotion for the first minor collector.
+1. **Expand read-only safepoint coverage first (stage 6).** Add focused
+   reachability fixtures for scoped native cells, pending exceptions, VM
+   persistent cells and canonical immortal roots. Keep expected live
+   targets independent of the visitor and include a known unreachable
+   graph. Exercise ordinary and forced committed polls while RC remains
+   authoritative. Record coverage gaps exposed by the fixtures.
+2. **Complete the live-heap verifier and remembered comparison (stages 5
+   and 6).** Audit root declarations and layout coverage for the supported
+   paths. Settle remembered-owner invalidation before RC reuse and
+   retirement at full collection. Compare recorded owners against an
+   exhaustive scan of strong and weak edges as each store family is wired.
+3. **Transfer lifetime authority with stable addresses (stage 8).** Establish
+   tracing sweep, weak invalidation and native teardown in an explicit
+   startup mode. Supply explicit liveness roots for any native code
+   admitted to that mode before removing its RC protection.
+4. **Review native API relocation for the first moving configuration
+   (stages 4 and 9).** Select the native paths the configuration will
+   support. Audit native owners, raw and interior aliases, handle-cell
+   stability and borrowed backing addresses. Review how resumed native code
+   reloads rewritten cells before it touches movable storage. Verify this
+   contract on one callback path before extending it to more APIs.
+5. **Wire an audited nursery (stage 9).** Review initial layout and
+   execution-path admission, runtime space ownership and destination
+   publication, and source retirement. Use immediate promotion for the
+   first minor collector.
 6. **Expand and simplify (stage 10).** Review compiled execution, broader
-   allocation admission and transitional cleanup separately.
+   layout and native API admission, and transitional cleanup separately.
 
-The accepted order puts tracing lifetime authority ahead of production
-movement. Starting the small shadow diagnostic before all barriers are wired
-does not reorder either authority or the completion gates. Interpreter-only
-tracing and movement is a proposed scope for review. A full-heap movement
-experiment would require its own scope decision if used before the
-remembered-set path is complete.
+Liveness and address stability have different gates. A stage 6 fixture can
+expose a missing native root while RC keeps the object alive. A stage 8 mode
+must close that liveness gap for each admitted path before tracing reclaims
+the object. Rewriting roots and reloading native aliases become mandatory
+when that path is allowed to hold references to movable objects. The
+accepted sequence keeps tracing lifetime authority ahead of production
+evacuation. An interpreter-only configuration remains a scope decision for
+the cutover review.
 
 Use a separate readiness sketch for each slice that changes a VM invariant.
 An open item closes after its implementation and required verification.
@@ -505,16 +518,12 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     interpreter layout can serve a restricted collector if every visited cell
     remains valid and repairable. Dead values may stay live until overwrite or
     frame return. Measure retention before requiring per-PC liveness.
-- **4e: Native handles and callers.** Migrate safepoint-crossing native locals
-  and settle handle-cell address stability, overflow chunks, and interior
-  pointers. `clover_handle` is a cell address. Overflow `HandleChunk` objects
-  currently use the ordinary allocation path. Exclude them from movement
-  while C handles and context cursors point into their cells, and continue
-  scanning their targets and chain links. An `Owned<T>` local retains its
-  target under RC. Tracing needs a declared root for that lifetime, and
-  movement needs the resumed code to reload the rewritten cell.
-  A read-only audit of `988198b4` found three open callback paths. Review
-  and verify each as a separate slice before enabling movement:
+- **4e: Native roots and relocation.** During stage 6, check reachability
+  through the published native frames, handle chains and scoped cells. An
+  `Owned<T>` local retains its target under RC. A tracing-authoritative mode
+  needs a declared root for that lifetime on every native path it admits.
+  Record other native alias gaps for the movement review.
+  PR #200 closed three scoped callback paths:
   - [x] **Operator fallback.** After the walk, dispatch reloads operands from
     frame registers, the rooted accumulator, or the retry slot. An
     `x += y` regression rewrites both operands during descriptor re-entry
@@ -530,10 +539,19 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     for other cases. Their frame slots keep the receiver and operands
     writable across `__hash__` and `__eq__`. The focused C API regression
     rewrites those slots and checks that set and contains use the replacements.
+  - [ ] **Native relocation contract for admitted paths.** Revisit this
+    during stage 9 readiness. A `clover_handle` is an interior cell
+    address. Overflow `HandleChunk` storage must remain stationary while
+    C handles and context cursors point into it, and its values and chain
+    links remain traceable. Native consumers must reload relocated
+    references from authoritative cells. For a native probe, review the
+    receiver, key and candidate cells, reacquisition of backing storage
+    after re-entry, and existing mutation checks. Choose the implementation
+    boundary before converting further C entry points.
 
-  For each slice, rewrite the authoritative cells in a controlled re-entry
-  test and verify that the resumed consumer reads the replacement. Account
-  for any owning cell the test rewrites.
+  For each relocation slice, rewrite the authoritative cells in a
+  controlled re-entry test and verify that the resumed consumer reads the
+  replacement. Account for any owning cell the test rewrites.
 - **4f: JIT boundaries and closure audit.** Bounded AArch64 entry and recovery
   to a materialized interpreter frame are implemented. Tagged constant-pool
   visitation is implemented. Compiled safepoints still need maps of physical
@@ -636,10 +654,17 @@ scanners. Verify before RC reclaims inspected storage. The current VM completes
 the poll synchronously for a single mutator. Concurrent mutators require a
 separate quiescence and publication review.
 
-Check reachable-slot validity, copy extents, root publication, and
-remembered-set coverage. Do not treat every positive refcount as a tracing root:
-that would hide missing root declarations. Tracing may find unreachable cycles
-that refcounting retains; that difference is expected.
+Start with independently identified live and unreachable objects at
+committed polls. Compare strong reachability for each root source while
+addresses and RC ownership stay stable. A positive refcount alone adds no
+root. An unreachable cycle can therefore remain allocated under RC while
+absent from the trace.
+
+Broaden the verifier through root and layout audits, reachable-slot and
+extent checks where required, and the remembered-set comparison. Native
+reload and handle-placement changes are scheduled with movement readiness.
+The verifier may expose native liveness gaps that must close earlier for
+a supported tracing-authoritative configuration.
 
 Completion: normal execution and forced-safepoint tests exercise this verifier
 without changing addresses or lifetime authority. Scanning completeness still
@@ -703,7 +728,9 @@ evacuation.
 
 Refcount fields may remain temporarily, but refcount operations and ZCT actions
 must have defined behavior in tracing mode. Root registration and tracing must
-replace their lifetime guarantees before those guarantees are disabled.
+replace their lifetime guarantees before those guarantees are disabled. Verify native liveness in the
+supported mode while addresses stay stable. Address repair and reload are
+separate admission checks for movement.
 
 Completion: tracing reclaims the non-moving heap, including cycles, with correct
 weak handling and native teardown. Exactly one mechanism controls reclamation
@@ -729,6 +756,11 @@ lookup across movement. A raw export must keep the actual exposed allocation
 alive and address-stable and prevent invalidating resize for the export lifetime.
 The Clover UTF-8 copy-out API needs no such borrow. Settle the copy-lifetime
 contract for each admitted layout before enabling copying in this mode.
+
+Before admitting native execution that can hold nursery references, close
+the relocation and reload gates in stage 4e. Keep handle cells and retained
+raw exports address-stable, and verify native continuations can consume
+rewritten roots across re-entry.
 
 The production path will repair roots and remembered owners, drain the copying
 queue, and finish weak repair while source mappings are still valid. Check that
