@@ -505,11 +505,11 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     root protects the importer's owning cell through its last use. The
     focused re-entry test rewrites both cells and checks value and function
     registration, ownership release, and the post-init `sys.modules` lookup.
-  - [ ] **Native dictionary set and contains.** A managed `__hash__` or
-    `__eq__` callback can rewrite the extension handles while the native
-    operation still holds the old receiver or operands. Scope the first fix
-    to `clover_dict_set_item` and `clover_dict_contains`, including their
-    existing probes and mutation checks.
+  - [x] **Native dictionary set and contains.** The two C API entry points
+    keep the exact-string fast path and use the builtin managed methods
+    for other cases. Their frame slots keep the receiver and operands
+    writable across `__hash__` and `__eq__`. The focused C API regression
+    rewrites those slots and checks that set and contains use the replacements.
 
   For each slice, rewrite the authoritative cells in a controlled re-entry
   test and verify that the resumed consumer reads the replacement. Account

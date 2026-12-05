@@ -14,16 +14,20 @@
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/scoped_root.h"
+#include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/owned.h"
 #include "object_model/refcount.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
+#include <array>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <limits>
 #include <optional>
+#include <span>
+#include <utility>
 
 using namespace cl;
 
@@ -46,6 +50,14 @@ namespace
             ->contains_for_str(context.thread(), name)
             .value();
     }
+
+    CodeObject *builtin_dict_code(VirtualMachine &vm, const wchar_t *name)
+    {
+        return vm.dict_class()
+            ->get_own_property(vm.get_or_create_interned_string_value(name))
+            .get_ptr<Function>()
+            ->code_object.extract();
+    }
 }  // namespace
 
 TEST(NativeModuleBuild, InitializerFrameSurvivesManagedReentry)
@@ -66,10 +78,6 @@ run_import()
         context.vm().native_module_initializer_layout().value();
     ASSERT_EQ(native_handle_detail::frame_handle_cell_count,
               layout->get_interpreter_below_fp_slots());
-    CodeObject *hash_helper = context.vm()
-                                  .hash_value_helper_function()
-                                  .extract()
-                                  ->code_object.extract();
     Value import_hook =
         context.vm().global_builtins_module().extract()->get_own_property(
             context.vm().get_or_create_interned_string_value(L"__import__"));
@@ -81,7 +89,8 @@ run_import()
         TValue<String> held_name;
         CodeObject *import_hook;
         CodeObject *layout;
-        CodeObject *hash_helper;
+        CodeObject *dict_set_item;
+        CodeObject *dict_contains;
         Float *replacement;
         PublishedFrameState importer{};
         Value *import_hook_fp = nullptr;
@@ -91,7 +100,8 @@ run_import()
         context.vm().get_or_create_interned_string_value(L"held"),
         import_hook.get_ptr<Function>()->code_object.extract(),
         layout,
-        hash_helper,
+        builtin_dict_code(context.vm(), L"__setitem__"),
+        builtin_dict_code(context.vm(), L"__contains__"),
         replacement.extract()};
 
     context.vm().set_safepoint_callback_for_testing(
@@ -113,10 +123,13 @@ run_import()
                 observed.import_hook_fp = fp;
                 return;
             }
-            if(code != observed.hash_helper)
+            if(code != observed.dict_set_item && code != observed.dict_contains)
             {
                 return;
             }
+            EXPECT_EQ(observed.initializer_polls == 0 ? observed.dict_set_item
+                                                      : observed.dict_contains,
+                      code);
 
             ASSERT_NE(nullptr, observed.importer.frame_pointer);
             ASSERT_NE(nullptr, observed.import_hook_fp);
@@ -239,18 +252,15 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
         test::VmTestContext &context;
         TValue<String> name;
         ModuleObject *replacement;
-        CodeObject *hash_helper;
+        CodeObject *dict_set_item;
         bool rewrote = false;
     } observation{context, name, replacement_module,
-                  context.vm()
-                      .hash_value_helper_function()
-                      .extract()
-                      ->code_object.extract()};
+                  builtin_dict_code(context.vm(), L"__setitem__")};
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
            uint32_t offset, const PublishedFrameState &record) {
             auto &observed = *static_cast<Observation *>(opaque);
-            if(observed.rewrote || code != observed.hash_helper ||
+            if(observed.rewrote || code != observed.dict_set_item ||
                offset != bytecode_length(Bytecode::Enter))
             {
                 return;
@@ -862,6 +872,107 @@ TEST(NativeModuleBuild, DictionaryCApiPropagatesHashAndEqualityFailures)
                   .extract()
                   ->get_shape()
                   ->get_class());
+}
+
+TEST(NativeModuleBuild, DictionaryCApiReloadsManagedOperandsAfterRewrite)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    Owned<TValue<CodeObject>> program(
+        TValue<CodeObject>::from_oop(context.compile_file(LR"(
+from _test_native import dict_set_item, dict_contains
+
+class Key:
+    def rewrite_hash(self):
+        return 19
+    __hash__ = rewrite_hash
+    def rewrite_equal(self, other):
+        return True
+    __eq__ = rewrite_equal
+
+original = {99: None}
+replacement = {99: None}
+key = Key()
+replacement_key = Key()
+value = [1]
+replacement_value = [2]
+
+def set_entry():
+    return dict_set_item(original, key, value)
+def contains_entry():
+    return dict_contains(replacement, key)
+)")));
+    ASSERT_FALSE(thread->run_clovervm_code_object(program.extract())
+                     .is_exception_marker());
+    auto intern = [&](const wchar_t *name) {
+        return context.vm().get_or_create_interned_string_value(name);
+    };
+    auto global = [&](const wchar_t *name) {
+        return program.extract()
+            ->get_defining_module()
+            .extract()
+            ->get_own_property(intern(name));
+    };
+    Value original = global(L"original");
+    Value replacement = global(L"replacement");
+    Value replacement_key = global(L"replacement_key");
+    Value replacement_value = global(L"replacement_value");
+    using Rewrite = std::pair<Value, Value>;
+    const std::array hash_rewrites{
+        Rewrite{original, replacement},
+        Rewrite{global(L"key"), replacement_key},
+        Rewrite{global(L"value"), replacement_value}};
+    const std::array equality_rewrites{Rewrite{replacement, original}};
+    struct Observation
+    {
+        TValue<String> callback;
+        std::span<const Rewrite> rewrites;
+        bool fired = false;
+    } observation{intern(L"rewrite_hash"), hash_rewrites};
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
+           uint32_t offset, const PublishedFrameState &record) {
+            auto &observed = *static_cast<Observation *>(opaque);
+            if(code->name.value() != observed.callback ||
+               offset != bytecode_length(Bytecode::Enter))
+            {
+                return;
+            }
+            observed.fired = true;
+            visit_managed_frame_root_slots(
+                *thread, record, [&](HeapReferenceSlot slot) {
+                    for(const auto &[from, to]: observed.rewrites)
+                    {
+                        if(slot.load_pointer() == from.as.ptr)
+                        {
+                            slot.rewrite_pointer(to.as.ptr);
+                            break;
+                        }
+                    }
+                });
+        },
+        &observation);
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    auto run = [&](const wchar_t *name) {
+        return thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(global(name)));
+    };
+    EXPECT_EQ(Value::None(), run(L"set_entry"));
+    EXPECT_TRUE(observation.fired);
+    EXPECT_EQ(1u, original.get_ptr<Dict>()->size());
+    EXPECT_EQ(2u, replacement.get_ptr<Dict>()->size());
+
+    observation = {intern(L"rewrite_equal"), equality_rewrites};
+    EXPECT_EQ(Value::from_smi(0), run(L"contains_entry"));
+    EXPECT_TRUE(observation.fired);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    auto stored = replacement.get_ptr<Dict>()->get_item_if_present(
+        thread, replacement_key);
+    ASSERT_FALSE(stored.has_exception());
+    EXPECT_TRUE(stored.value().found);
+    EXPECT_EQ(replacement_value, stored.value().value);
 }
 
 TEST(NativeModuleBuild, DictionaryCApiRestartsAfterEqualityMutation)
