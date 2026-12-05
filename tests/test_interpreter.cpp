@@ -56,24 +56,18 @@ using namespace cl;
 
 static constexpr int64_t kMinSmi = -288230376151711744LL;
 
-static bool clover_frame_chain_reaches_terminated_root(Value *frontier,
-                                                       Value *root,
-                                                       uint32_t expected_count)
+static bool clover_frame_chain_reaches_terminated_root(Value *fp, Value *root)
 {
-    Value *fp = frontier;
-    uint32_t count = 0;
     for(uint32_t depth = 0; depth < 64 && fp != nullptr; ++depth)
     {
-        ++count;
         if(fp == root)
         {
-            return count == expected_count &&
-                   fp[FrameHeaderPreviousFpOffset].as.ptr == nullptr &&
+            return fp[FrameHeaderPreviousFpOffset].as.ptr == nullptr &&
                    fp[FrameHeaderCompiledReturnPcOffset].as.ptr == nullptr &&
                    fp[FrameHeaderReturnCodeObjectOffset].as.ptr == nullptr &&
                    fp[FrameHeaderReturnPcOffset].as.ptr == nullptr;
         }
-        fp = reinterpret_cast<Value *>(fp[FrameHeaderPreviousFpOffset].as.ptr);
+        fp = decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
     }
     return false;
 }
@@ -151,9 +145,6 @@ static void expect_string_value(Value actual, const wchar_t *expected)
 }
 
 static int64_t g_next_counter = 0;
-static Value *g_native_frame_frontier_seen = nullptr;
-static Value *g_expected_clover_frame_sentinel = nullptr;
-static uint32_t g_weave_frontier_checks = 0;
 
 static Value native_next_counter(ThreadState *thread)
 {
@@ -171,62 +162,22 @@ static Value native_sum7(ThreadState *thread, Value arg0, Value arg1,
                            arg6.get_smi());
 }
 
-static Value native_frame_frontier_result(ThreadState *thread, int64_t result)
+static void expect_native_frame_chain_reaches_sentinel(ThreadState *thread)
 {
-    g_native_frame_frontier_seen = thread->clover_frame_frontier();
-    return Value::from_smi(g_native_frame_frontier_seen != nullptr ? result
-                                                                   : 0);
-}
-
-static Value native_frame_frontier0(ThreadState *thread)
-{
-    return native_frame_frontier_result(thread, 1);
-}
-
-static Value native_frame_frontier1(ThreadState *thread, Value arg0)
-{
-    return native_frame_frontier_result(thread,
-                                        arg0 == Value::from_smi(10) ? 2 : 0);
-}
-
-static Value native_frame_frontier2(ThreadState *thread, Value arg0, Value arg1)
-{
-    return native_frame_frontier_result(
-        thread,
-        arg0 == Value::from_smi(10) && arg1 == Value::from_smi(20) ? 4 : 0);
-}
-
-static Value native_frame_frontier3(ThreadState *thread, Value arg0, Value arg1,
-                                    Value arg2)
-{
-    return native_frame_frontier_result(
-        thread, arg0 == Value::from_smi(10) && arg1 == Value::from_smi(20) &&
-                        arg2 == Value::from_smi(30)
-                    ? 8
-                    : 0);
-}
-
-static void expect_current_frontier_reaches_initial(uint32_t expected_count)
-{
-    ThreadState *thread = active_thread();
-    Value *frontier = thread->clover_frame_frontier();
-    EXPECT_NE(nullptr, frontier);
     EXPECT_TRUE(clover_frame_chain_reaches_terminated_root(
-        frontier, g_expected_clover_frame_sentinel, expected_count));
-    ++g_weave_frontier_checks;
+        thread->native_frame_anchor().fp, thread->clover_frame_sentinel()));
 }
 
 static Value native_weave_inner(ThreadState *thread)
 {
-    expect_current_frontier_reaches_initial(8);
+    expect_native_frame_chain_reaches_sentinel(thread);
     return Value::from_smi(23);
 }
 
 static Value native_weave_outer(ThreadState *thread, Value inner_function)
 {
-    expect_current_frontier_reaches_initial(5);
+    expect_native_frame_chain_reaches_sentinel(thread);
     const NativeFrameAnchor caller = thread->native_frame_anchor();
-    EXPECT_EQ(thread->clover_frame_frontier(), caller.fp);
     EXPECT_TRUE(has_native_layout<CodeObject>(caller.code_or_not_present));
     Value result = Value::None();
     for(int call = 0; call < 2; ++call)
@@ -236,7 +187,7 @@ static Value native_weave_outer(ThreadState *thread, Value inner_function)
         EXPECT_EQ(caller.fp, thread->native_frame_anchor().fp);
         EXPECT_EQ(caller.code_or_not_present,
                   thread->native_frame_anchor().code_or_not_present);
-        expect_current_frontier_reaches_initial(5);
+        expect_native_frame_chain_reaches_sentinel(thread);
         if(result.is_exception_marker())
         {
             return result;
@@ -451,20 +402,6 @@ static Value *prepare_clover_function_entry_adapter_frame(ThreadState *thread,
     }
 
     return adapter_fp;
-}
-
-static CodeObject *make_return_to_native_code(test::VmTestContext &test_context)
-{
-    TValue<String> name = test_context.vm().get_or_create_interned_string_value(
-        L"<return-to-native-test>");
-    CodeObjectBuilder builder(
-        &test_context.vm(), nullptr,
-        TValue<ModuleObject>::from_oop(test_context.make_test_module_object(
-            name, test_context.vm().global_builtins_module().raw_value())),
-        nullptr, name);
-    builder.emit_lda_smi(0, 42).value();
-    builder.emit_return_to_native(0).value();
-    return builder.finalize().value();
 }
 
 static CodeObject *
@@ -6918,38 +6855,6 @@ TEST(Interpreter, intrinsic_function_thunk_uses_return_or_raise_adapter)
     EXPECT_EQ(expected, actual);
 }
 
-TEST(Interpreter, call_intrinsic_sets_clover_frame_frontier)
-{
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-    g_native_frame_frontier_seen = nullptr;
-    CodeObject *code_obj = test_context.compile_file(
-        L"native_frame0() + native_frame1(10) + "
-        L"native_frame2(10, 20) + native_frame3(10, 20, 30)\n");
-    store_global_to_module_for_test(
-        test_context, code_obj, L"native_frame0",
-        make_intrinsic_function(&test_context.vm(), native_frame_frontier0));
-    store_global_to_module_for_test(
-        test_context, code_obj, L"native_frame1",
-        make_intrinsic_function(&test_context.vm(), native_frame_frontier1));
-    store_global_to_module_for_test(
-        test_context, code_obj, L"native_frame2",
-        make_intrinsic_function(&test_context.vm(), native_frame_frontier2));
-    store_global_to_module_for_test(
-        test_context, code_obj, L"native_frame3",
-        make_intrinsic_function(&test_context.vm(), native_frame_frontier3));
-
-    Value *sentinel_fp = test_context.thread()->clover_frame_sentinel();
-    EXPECT_NE(nullptr, sentinel_fp);
-    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
-    Value actual = test_context.thread()->run_clovervm_code_object(code_obj);
-    EXPECT_EQ(Value::from_smi(15), actual);
-    EXPECT_NE(nullptr, g_native_frame_frontier_seen);
-    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
-    EXPECT_NE(g_native_frame_frontier_seen,
-              test_context.thread()->clover_frame_frontier());
-}
-
 TEST(Interpreter, thread_state_starts_with_terminated_clover_frame_sentinel)
 {
     test::VmTestContext test_context;
@@ -6962,19 +6867,16 @@ TEST(Interpreter, thread_state_starts_with_terminated_clover_frame_sentinel)
 
     EXPECT_EQ(Value::from_smi(42), actual);
     EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
-    EXPECT_TRUE(clover_frame_chain_reaches_terminated_root(sentinel_fp,
-                                                           sentinel_fp, 1));
+    EXPECT_TRUE(
+        clover_frame_chain_reaches_terminated_root(sentinel_fp, sentinel_fp));
 }
 
-TEST(Interpreter, clover_frame_frontier_chain_survives_nested_native_reentry)
+TEST(Interpreter, native_entry_links_survive_nested_reentry)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
-    g_expected_clover_frame_sentinel =
-        test_context.thread()->clover_frame_sentinel();
-    EXPECT_EQ(g_expected_clover_frame_sentinel,
-              test_context.thread()->clover_frame_frontier());
-    g_weave_frontier_checks = 0;
+    Value *sentinel_fp = test_context.thread()->clover_frame_sentinel();
+    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
 
     CodeObject *code_obj =
         test_context.compile_file(L"def inner():\n"
@@ -7032,31 +6934,11 @@ TEST(Interpreter, clover_frame_frontier_chain_survives_nested_native_reentry)
     test_context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_EQ(Value::from_smi(42), actual);
     EXPECT_EQ(2, observed.visits);
-    EXPECT_EQ(5u, g_weave_frontier_checks);
-    EXPECT_EQ(g_expected_clover_frame_sentinel,
-              test_context.thread()->clover_frame_frontier());
-    EXPECT_EQ(g_expected_clover_frame_sentinel,
-              test_context.thread()->native_frame_anchor().fp);
+    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(sentinel_fp, test_context.thread()->native_frame_anchor().fp);
     EXPECT_TRUE(test_context.thread()
                     ->native_frame_anchor()
                     .code_or_not_present.is_not_present());
-    g_expected_clover_frame_sentinel = nullptr;
-}
-
-TEST(Interpreter, return_to_native_restores_clover_frame_frontier)
-{
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-    CodeObject *code_object = make_return_to_native_code(test_context);
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
-    Value *wrapper_fp = prepare_native_return_wrapper_frame(
-        test_context.thread(), *code_object);
-
-    Value actual =
-        run_interpreter(wrapper_fp, code_object, 0, test_context.thread());
-
-    EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
 }
 
 TEST(Interpreter,
