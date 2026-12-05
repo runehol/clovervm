@@ -1,4 +1,5 @@
 #include "builtin_types/tuple.h"
+#include "memory/immortal_heap.h"
 #include "memory/slab_address_registry.h"
 #include "memory/thread_local_heap.h"
 #include "object_model/refcount.h"
@@ -671,14 +672,42 @@ TEST(SlabPool, DedicatedLargeObjectMarksOnlyBitZero)
     EXPECT_EQ(1u, slab->slab_pin_count());
 }
 
-TEST(SlabPool, InternedHeapTracksSlabPins)
+TEST(ImmortalHeap, RefillAndDedicatedAllocationKeepSlabsRegisteredWithoutPins)
 {
     SlabAddressRegistry registry;
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap, &registry, value_interned_ptr_tag);
+    SlabPool pool(SlabLookupGranuleSize);
+    constexpr size_t small_size = SlabLookupGranuleSize / 2;
+    constexpr size_t large_size = LargeAllocationSize + 8;
+    constexpr size_t large_extent = LargeAllocationSize + value_ptr_granularity;
+    HeapAllocation first;
+    HeapAllocation second;
+    HeapAllocation large;
 
-    char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *slab = registry.find_slab_unlocked(memory);
+    {
+        ImmortalHeap heap(pool, registry);
+        first = heap.allocate(small_size);
+        second = heap.allocate(small_size);
+        large = heap.allocate(large_size);
+        ASSERT_NE(first.slab, second.slab);
+        ASSERT_NE(second.slab, large.slab);
+        EXPECT_GE(static_cast<size_t>(large.slab->end() - large.memory),
+                  large_extent);
 
-    EXPECT_EQ(2u, slab->slab_pin_count());
+        HeapAllocation after_large = heap.allocate(value_ptr_granularity);
+        EXPECT_EQ(second.slab, after_large.slab);
+        EXPECT_EQ(second.memory + small_size, after_large.memory);
+        for(const HeapAllocation &allocation: {first, second, large})
+        {
+            EXPECT_EQ(0u, allocation.slab->slab_pin_count());
+        }
+    }
+
+    EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
+    for(const HeapAllocation &allocation: {first, second, large})
+    {
+        ASSERT_EQ(allocation.slab,
+                  registry.find_slab_unlocked(allocation.memory));
+        EXPECT_EQ(allocation.slab->start() + value_interned_ptr_tag,
+                  allocation.memory);
+    }
 }

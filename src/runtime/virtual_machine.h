@@ -44,7 +44,7 @@ namespace cl
     }
 
     class ThreadState;
-    class ThreadLocalHeap;
+    class ImmortalHeap;
     class CodeObject;
     class Dict;
     class Function;
@@ -492,7 +492,7 @@ namespace cl
         SlabPool refcounted_slab_pool;
         SlabPool interned_slab_pool;
         std::mutex immortal_allocator_mutex;
-        std::unique_ptr<ThreadLocalHeap> immortal_allocator;
+        std::unique_ptr<ImmortalHeap> immortal_allocator;
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;
         // Populated only during builtin registration; immutable afterward.

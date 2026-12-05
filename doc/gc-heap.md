@@ -25,13 +25,14 @@ calls `initialize` before installing it as its current slab or allocating from
 it.
 
 Each `ThreadLocalHeap` supplies its tag offset when it initializes a slab.
-The VM owns the shared, lazily created allocator for immortal allocations.
+The VM owns the shared, lazily created `ImmortalHeap` for immortal allocations.
 Its mutex covers slab acquisition and byte reservation. Object construction
 runs after releasing the mutex. The ordinary and immortal allocators still
 draw from separate global slab pools.
 
-The VM owns the address registry. The ordinary and interned thread-local
-allocators initialize slabs before registering them. On release, they verify
+The VM owns the address registry. Both allocators initialize slabs in
+`TrackedBump` mode before registering them. `ImmortalHeap` holds its slabs for
+the life of the VM. Ordinary thread-local allocators can release slabs. They verify
 that the slab is empty and unpinned, unregister it while it is initialized,
 then deinitialize it before returning it to the pool. The registry uses its
 own lock for updates. Reclamation looks up slabs without locking at a committed
