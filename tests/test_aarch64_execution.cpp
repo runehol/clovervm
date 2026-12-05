@@ -1953,6 +1953,8 @@ def run(fail):
             size_t polls = 0;
         } observation{target, fixture.code_object(L"run")};
         VirtualMachine *vm = thread->get_machine();
+        // Compiled entry requests the only poll expected for each call.
+        vm->set_fire_every_safepoint_for_testing(false);
         vm->set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *current_thread, Value accumulator,
                Value *fp, CodeObject *code, uint32_t pc_offset,

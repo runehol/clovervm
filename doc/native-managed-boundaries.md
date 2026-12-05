@@ -385,9 +385,15 @@ regular Debug suite.
   `ThreadState.HashValueCallsDunderHashAndCanonicalizesResult`.
 - [x] Keep the result tuple alive across both host equality calls in
   `ThreadState.TestEqualUsesPythonEqualityAndTruthiness`.
-- [ ] Keep the controlled poll schedule in
+- [x] Keep the controlled poll schedule in
   `AArch64Execution.SideExitPollPreservesCallerRootsAndOperatorRetry`
   when the surrounding suite enables the trigger by default.
+
+All five pass with the suite-wide trigger. The broader forced Debug run
+passed 2,441 cases with no assertion failures. The 50-second case limit
+stopped `calendar_gregorian_cycles`, `heapq_selection`, `search_integer_bounds`,
+and `test_base64_module`. The 12-minute run limit stopped `test_base85_module`
+with 114 cases still unreached. The regular Debug suite passed all 2,560 tests.
 
 ## Related Documents
 
