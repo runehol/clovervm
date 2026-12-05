@@ -7,8 +7,10 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "bytecode/bytecode.h"
 #include "import_system/import_system.h"
 #include "import_system/module_finder.h"
+#include "memory/heap_reclamation.h"
 #include "object_model/function.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
@@ -40,6 +42,98 @@ namespace
             .value();
     }
 }  // namespace
+
+TEST(NativeModuleBuild, InitializerFrameSurvivesManagedReentry)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    CodeObject *importer =
+        context.compile_file(L"import _test_native\nassert "
+                             L"_test_native.initializer_held == 137.25\n");
+    ASSERT_NE(nullptr, importer);
+    CodeObject *layout =
+        context.vm().native_module_initializer_layout().value();
+    ASSERT_EQ(native_handle_detail::frame_handle_cell_count,
+              layout->get_interpreter_below_fp_slots());
+    CodeObject *hash_helper = context.vm()
+                                  .hash_value_helper_function()
+                                  .extract()
+                                  ->code_object.extract();
+    Value import_hook =
+        context.vm().global_builtins_module().extract()->get_own_property(
+            context.vm().get_or_create_interned_string_value(L"__import__"));
+    ASSERT_TRUE(has_native_layout<Function>(import_hook));
+    struct Observation
+    {
+        CodeObject *import_hook;
+        CodeObject *layout;
+        CodeObject *hash_helper;
+        Value *import_hook_low = nullptr;
+        bool saw_initializer = false;
+    } observation{import_hook.get_ptr<Function>()->code_object.extract(),
+                  layout, hash_helper};
+
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *active_thread, Value, Value *fp,
+           CodeObject *code, uint32_t pc_offset,
+           const SafepointScanRecord &record) {
+            auto &observed = *static_cast<Observation *>(opaque);
+            if(pc_offset != bytecode_length(Bytecode::Enter))
+            {
+                return;
+            }
+            if(code == observed.import_hook)
+            {
+                observed.import_hook_low = record.lowest_live_stack_slot;
+                return;
+            }
+            if(code != observed.hash_helper)
+            {
+                return;
+            }
+
+            ASSERT_NE(nullptr, observed.import_hook_low);
+            Value *initializer_fp = observed.layout->interpreter_frame_pointer(
+                observed.import_hook_low);
+            Value *initializer_low =
+                initializer_fp -
+                observed.layout->get_interpreter_below_fp_slots();
+            auto *adapter_fp = decode_frame_payload_ptr<Value *>(
+                fp[FrameHeaderPreviousFpOffset]);
+            EXPECT_EQ(initializer_low,
+                      decode_frame_payload_ptr<Value *>(
+                          adapter_fp[FrameHeaderPreviousFpOffset]));
+            EXPECT_LT(record.lowest_live_stack_slot, initializer_low);
+            EXPECT_EQ(observed.import_hook_low,
+                      decode_frame_payload_ptr<Value *>(
+                          initializer_fp[FrameHeaderPreviousFpOffset]));
+            Value module = initializer_fp[observed.layout->encode_reg(0)];
+            ASSERT_TRUE(has_native_layout<ModuleObject>(module));
+            Value held = initializer_low[0];
+            ASSERT_TRUE(has_native_layout<Float>(held));
+            EXPECT_EQ(137.25, held.get_ptr<Float>()->value());
+            EXPECT_EQ(0, held.get_ptr<Float>()->refcount());
+            for(Value *slot = initializer_low + 3; slot != initializer_fp;
+                ++slot)
+            {
+                EXPECT_TRUE(slot->is_not_present());
+            }
+            ReclamationRootSet roots;
+            collect_reclamation_roots_from_thread(roots, *active_thread);
+            EXPECT_TRUE(roots.contains(held.get_ptr<Float>()));
+            EXPECT_TRUE(roots.contains(module.get_ptr<ModuleObject>()));
+            observed.saw_initializer = true;
+        },
+        &observation);
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    Value result = thread->run_clovervm_code_object(importer);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_FALSE(result.is_exception_marker());
+    EXPECT_TRUE(observation.saw_initializer);
+    EXPECT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
+}
 
 TEST(NativeModuleBuild, TestModuleBuildsIntoBuildStdlib)
 {
@@ -78,8 +172,14 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(L"_test_native");
+    Value *frontier = context.thread()->clover_frame_frontier();
+    Value *lowest_published =
+        context.thread()->safepoint_scan_record().lowest_live_stack_slot;
     Value imported = import_module_absolute(context.thread(), name);
     ASSERT_FALSE(imported.is_exception_marker());
+    EXPECT_EQ(frontier, context.thread()->clover_frame_frontier());
+    EXPECT_EQ(lowest_published,
+              context.thread()->safepoint_scan_record().lowest_live_stack_slot);
     ASSERT_TRUE(has_native_layout<ModuleObject>(imported));
     ModuleObject *module = imported.get_ptr<ModuleObject>();
 
@@ -640,6 +740,8 @@ expect_native_import_error_and_uncached(test::VmTestContext &context,
                                         const wchar_t *module_name,
                                         const wchar_t *expected_message)
 {
+    Value *frontier = context.thread()->clover_frame_frontier();
+    SafepointScanRecord publication = context.thread()->safepoint_scan_record();
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(module_name);
     Value imported = import_module_absolute(context.thread(), name);
@@ -653,6 +755,11 @@ expect_native_import_error_and_uncached(test::VmTestContext &context,
               std::wstring(string_as_wchar_t(
                   cl::test::native_exception_message(exception))));
     EXPECT_FALSE(sys_modules_contains(context, name));
+    EXPECT_EQ(frontier, context.thread()->clover_frame_frontier());
+    EXPECT_EQ(publication.lowest_live_stack_slot,
+              context.thread()->safepoint_scan_record().lowest_live_stack_slot);
+    EXPECT_EQ(publication.frame_pointer,
+              context.thread()->safepoint_scan_record().frame_pointer);
 }
 
 TEST(NativeModuleBuild, ImportingNativeExtensionWithoutInitSymbolRaises)

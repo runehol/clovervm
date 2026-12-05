@@ -1,6 +1,7 @@
 #include "runtime/virtual_machine.h"
 
 #include "api/clover_entry.h"
+#include "api/extension_handle.h"
 #include "bootstrap/builtins.h"
 #include "build_config.h"
 #include "builtin_types/bool.h"
@@ -31,6 +32,7 @@
 #include "builtin_types/unicode.h"
 #include "builtin_types/zip.h"
 #include "bytecode/code_object.h"
+#include "bytecode/code_object_builder.h"
 #include "compiler/codegen.h"
 #include "compiler/parser.h"
 #include "import_system/import_system.h"
@@ -591,6 +593,7 @@ namespace cl
         {
             visitor(HeapReferenceSlot(&adapter));
         }
+        visitor(HeapReferenceSlot(&native_module_initializer_layout_));
         visitor(HeapReferenceSlot(&range_builtin));
         visitor(HeapReferenceSlot(&os_error_errno_map_));
         visitor(HeapReferenceSlot(&hash_value_helper_function_));
@@ -681,6 +684,28 @@ namespace cl
                 make_clover_function_entry_adapter_code_object(this, n_args));
         }
         return Expected<CodeObject *>::ok(adapter);
+    }
+
+    Expected<CodeObject *> VirtualMachine::native_module_initializer_layout()
+    {
+        if(native_module_initializer_layout_ == nullptr)
+        {
+            CodeObjectBuilder builder(this, nullptr, global_builtins_module(),
+                                      nullptr,
+                                      get_or_create_interned_string_value(
+                                          L"<native_module_initializer>"));
+            builder.n_parameters() = 1;
+            builder.n_positional_parameters() = 1;
+            builder.function_signature().n_pos_or_kw_parameters = 1;
+            {
+                CodeObjectBuilder::TemporaryReg handle_cells(
+                    builder, native_handle_detail::frame_handle_cell_count);
+            }
+            // The loader initializes the frame directly and never dispatches
+            // it.
+            native_module_initializer_layout_ = CL_TRY(builder.finalize());
+        }
+        return Expected<CodeObject *>::ok(native_module_initializer_layout_);
     }
 
     void VirtualMachine::install_native_layout_mappings(

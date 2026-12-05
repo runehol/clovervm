@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Partial. Interpreter/native calls and bounded AArch64 entry, return, and side exit are implemented. The frame links and initializer frame described below are planned. |
+| Implementation | Partial. Interpreter/native calls, bounded AArch64 entry and exit, and the layout-only initializer frame are implemented. The frame links described below are planned. |
 | Scope | Contracts for managed-to-native calls and native re-entry into managed execution |
 | Owning layers | Managed frames, interpreter, runtime calls, native APIs, exceptions, and root publication |
 | Validated against | `0d00b781` (2026-12-05) for the current implementation |
@@ -191,10 +191,10 @@ roots. Traceback state is recorded separately from the active frame chain.
 
 ## Native Module Initializer Frame
 
-The loader currently reserves an eight-cell `NativeHandleRootRegion` below the
-frontier and calls the C initializer directly. The reservation lowers the
-frontier without creating a frame. Ordinary extension calls already reserve
-their initial handle cells in the native-call thunk's frame.
+Ordinary extension calls reserve their initial handle cells in the native-call
+thunk's frame. The first initializer slice replaces the loader's standalone
+eight-cell reservation with a frame while using the existing frontier and
+contiguous scan.
 
 Give the initializer one shared, layout-only `CodeObject` with one tagged
 module parameter and eight below-FP handle cells, including the overflow link.
@@ -207,12 +207,12 @@ target stays in the loader's invocation.
 
 ```text
 Execution
-  importing frame -> C++ loader -> initializer frame -> C initializer
+  importing frame -> __import__ -> C++ loader -> initializer frame -> C initializer
     -> native-entry adapter -> Python callback
 
 Frame walk at a poll in the callback
-  callback -> native-entry adapter -> initializer frame -> importing frame
-    -> older frames -> sentinel
+  callback -> native-entry adapter -> initializer frame -> __import__ frame
+    -> import hook entry adapter -> importing frame -> older frames -> sentinel
 ```
 
 On return from the callback, restore the initializer anchor. When the
@@ -315,7 +315,7 @@ Check off a step after its code and verification are complete.
 Verify the initializer frame first using the existing allocation frontier and
 contiguous scan. Keep both mechanisms in place during the linkage changes.
 
-- [ ] Replace the loader's standalone handle reservation with the shared
+- [x] Replace the loader's standalone handle reservation with the shared
   layout-only initializer frame. Publish its derived low address through the
   existing frontier and scan record. Verify the frame's module parameter,
   eight initialized handle cells, and placement below the importing frame.
@@ -324,6 +324,12 @@ contiguous scan. Keep both mechanisms in place during the linkage changes.
   slots intact and that reclamation sees the handle. Verify restoration of the
   previous frontier and scan publication on success and failure, and run the
   existing native import status and exception fixtures.
+- [ ] Make indirect extension handles unconditional. Remove
+  `cl_indirect_handles`, the direct bit-cast helpers, and the direct branches
+  in handle creation, resolution, extension thunks, and module initialization.
+  Remove mode-dependent test branches and update the handle design document.
+  Preserve the public C ABI. Verify argument-slot aliases, overflow chunks,
+  extension calls, and initializer re-entry under forced reclamation.
 - [ ] Introduce scoped publication of the actual interpreter FP and code at
   native crossings. Audit intrinsic and extension calls and direct interpreter
   helpers that can call back, including imports. Preserve explicitly rooted

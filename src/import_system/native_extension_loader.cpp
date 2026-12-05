@@ -6,8 +6,10 @@
 #include "api/native_module_api_internal.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
+#include "bytecode/code_object.h"
 #include "import_system/module_finder.h"
 #include "import_system/native_extension_loader_internal.h"
+#include "memory/scoped_root.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -167,9 +169,40 @@ namespace cl
         clover_status status;
         if constexpr(native_handle_detail::cl_indirect_handles)
         {
-            NativeHandleRootRegion handle_roots(thread);
-            clover_context ctx = handle_roots.make_context();
+            CodeObject *layout = CL_TRY(
+                thread->get_machine()->native_module_initializer_layout());
+            Value *previous_frontier = thread->clover_frame_frontier();
+            Value *fp = layout->interpreter_frame_pointer(previous_frontier);
+            Value *low = fp - layout->get_interpreter_below_fp_slots();
+            assert(low >= thread->clover_stack_begin());
+            assert(layout->get_interpreter_below_fp_slots() ==
+                   native_handle_detail::frame_handle_cell_count);
+            // Keep the current frontier-based link until re-entry changes.
+            fp[FrameHeaderPreviousFpOffset] =
+                encode_frame_payload_ptr(previous_frontier);
+            fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
+            fp[FrameHeaderReturnCodeObjectOffset] = Value::not_present();
+            fp[FrameHeaderReturnPcOffset] = Value::not_present();
+            layout->clear_interpreter_parameter_padding(fp);
+            fp[layout->encode_reg(0)] = Value::from_oop(module);
+            clover_context ctx = make_extension_context(thread, fp);
+
+            SafepointScanRecord previous_scan = thread->safepoint_scan_record();
+            ScopedRoot previous_accumulator(
+                *thread,
+                HeapReferenceSlot(&previous_scan.accumulator_or_not_present));
+            ScopedRoot previous_active_code(
+                *thread, HeapReferenceSlot(
+                             &previous_scan.active_code_object_or_not_present));
+            SafepointScanRecord initializer_scan = previous_scan;
+            initializer_scan.lowest_live_stack_slot = low;
+            thread->set_clover_frame_frontier(low);
+            thread->publish_safepoint_scan_record(initializer_scan);
+
             status = init_function(&ctx, &builder);
+
+            thread->set_clover_frame_frontier(previous_frontier);
+            thread->publish_safepoint_scan_record(previous_scan);
         }
         else
         {

@@ -378,6 +378,7 @@ namespace cl
             return table.step(row);
         }
         Expected<CodeObject *> clover_function_entry_adapter(uint32_t n_args);
+        [[nodiscard]] Expected<CodeObject *> native_module_initializer_layout();
 
         void install_slice_shapes(ClassObject *cls,
                                   Shape *slice_step_none_shape,
@@ -510,6 +511,7 @@ namespace cl
             {};
         std::array<CodeObject *, MaxCloverFunctionEntryAdapterArgs + 1>
             clover_function_entry_adapters = {};
+        CodeObject *native_module_initializer_layout_ = nullptr;
         Owned<Value> range_builtin;
         Owned<Optional<TValue<Dict>>> os_error_errno_map_{
             Optional<TValue<Dict>>::none()};
