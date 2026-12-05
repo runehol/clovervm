@@ -16,9 +16,11 @@ function is represented by a heap cell, and all closures that capture the same
 binding share that cell. Stable identity does not require a fixed address under
 moving GC.
 
-CloverVM supports lexical captures between functions, including forwarding and
-`nonlocal`. Cell operations execute in the interpreter. The AArch64 JIT
-uses its existing interpreter side exits for closure bytecodes.
+CloverVM supports lexical captures in nested functions and lambda expressions,
+including forwarding and writes through `nonlocal` in nested functions.
+Lambda defaults evaluate in the enclosing scope, and the body runs in its
+own function scope. Regression tests cover late binding and isolation between
+factory calls.
 
 ## Properties
 

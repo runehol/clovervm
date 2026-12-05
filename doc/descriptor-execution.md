@@ -5,16 +5,17 @@
 | Document type | Design |
 | Status | Accepted |
 | Implementation | Partial |
-| Scope | Plain-function descriptor reads, writes, and deletes, plus property shortcuts and cache guards |
+| Scope | Descriptor reads, writes, and deletes, direct method lookup, property shortcuts, and cache guards |
 | Owning layers | Object-model lookup and binding, interpreter dispatch, call adaptation, and inline caches |
 | Validated against | `4671784d` (2026-11-23) |
 | Supersedes | N/A |
 
-`LoadAttr`, `StoreAttr`, and `DelAttr` execute descriptor protocol hooks
-implemented as CloverVM functions. The object model resolves precedence and
-returns a plan. The interpreter executes the selected hook through normal
-function call machinery. The built-ins `getattr`, `hasattr`, `setattr`, and
-`delattr` use uncached lookup and execution.
+`LoadAttr`, `StoreAttr`, and `DelAttr` execute descriptor protocol hooks.
+The object model resolves precedence and returns a plan. The interpreter
+executes eligible plain-function hooks through managed call machinery.
+Other supported callable hooks use generic dispatch, including callable
+instances and explicitly wrapped static methods. The built-ins `getattr`,
+`hasattr`, `setattr`, and `delattr` use uncached lookup and execution.
 
 ## Lookup and binding
 
@@ -55,9 +56,9 @@ bindings above. Cached descriptor replay currently covers instance access.
 | Exact built-in `property` on an instance | Load the current `fget` from the property and call it with the current instance. If absent, call the property's `__get__` to raise the normal error. |
 | General descriptor | Call the selected `__get__` with the binding from lookup. |
 
-On a miss, `AttributeReadDescriptor::lookup_value` supplies the descriptor
-object and `AttributeReadPlan::constant_or_getter` supplies the resolved
-plain-function hook. An uncached call stages the three arguments using
+On a plain-function getter miss, `AttributeReadDescriptor::lookup_value`
+supplies the descriptor object and `AttributeReadPlan::constant_or_getter`
+supplies the resolved hook. An uncached call stages the three arguments using
 `prepare_descriptor_get_call`. The getter resumes at the instruction after
 `LoadAttr` and returns into the accumulator.
 
@@ -158,12 +159,11 @@ current invocation.
 
 ## Follow-ups
 
-- Extend descriptor dispatch to additional consumers, including `super`,
-  descriptor-backed `__call__`, and operator special methods. Operators must
-  preserve their operands and reflected-dispatch continuation across hook
-  execution.
-- Arbitrary callable descriptor hooks, class creation's `__set_name__`, and
-  custom `__getattribute__` and `__getattr__` remain separate work.
+- Descriptor-backed `__call__` and supported operator hooks already have
+  generic dispatch paths. Broader guarded coverage and descriptor dispatch
+  for additional consumers such as `super` remain follow-ups.
+- Class creation's `__set_name__`, custom `__getattribute__` and `__getattr__`,
+  and native callback boundaries remain separate work.
 
 ## Open: attribute access initiated by native code
 

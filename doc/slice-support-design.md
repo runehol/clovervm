@@ -268,5 +268,3 @@ Interpreter-level tests should cover:
   method lookup and trusted handler selection.
 - [Known Python Semantic Deviations](python-deviations.md) tracks remaining
   integer-index protocol limitations.
-- [Development Priorities](development-priorities.md) records when builtin list
-  slice mutation should be scheduled.

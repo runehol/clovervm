@@ -495,6 +495,11 @@ The cache records the receiver binding, and each invocation supplies its own
 instance. The binder takes it as a separate positional source or as the
 expanded positional prefix.
 
+When the guarded resolver cannot select a target, the generic path binds
+descriptor-backed `__call__` and follows the resolved value through ordinary
+call-target lookup. This path applies to positional, explicit-keyword, and
+expanded calls, including calls through a pair saved by `LoadMethod`.
+
 Eligible class calls resolve to constructor thunks through the shared callable
 resolver. Thunks mirror the selected `__init__` or `__new__` signature with
 `self`/`cls` removed, shifting keyword remaps and rebuilding default metadata.
@@ -529,8 +534,7 @@ These are existing behavior boundaries, not unfinished expanded-call stages:
 - Generic mapping error translation is limited to the direct `source.keys()`
   call. Later callback exceptions retain their original types.
 - Binding `TypeError` messages remain generic in several paths.
-- Descriptor binding for `__call__`, non-Function targets selected by
-  `__call__`, and native-to-managed keyword-call APIs require separate work.
+- Native-to-managed keyword-call APIs remain separate work.
 
 ## Implementation map
 

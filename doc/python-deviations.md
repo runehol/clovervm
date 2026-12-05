@@ -26,14 +26,14 @@ The current clovervm `with` implementation calls `__exit__` later through
 block exit may affect which `__exit__` implementation runs.
 
 To close: make the `with` lowering load and preserve the exit target before
-calling `__enter__`.
+calling `__enter__`. See [#187](https://github.com/runehol/clovervm/issues/187).
 
 ### Traceback argument to `__exit__`
 
 Python passes `(exc_type, exc_value, traceback)` to `__exit__` on exceptional
 exit. clovervm currently has exception objects but not full traceback objects.
 
-The initial implementation should pass:
+The current implementation passes:
 
 ```python
 (exc_value.__class__, exc_value, None)
@@ -359,21 +359,19 @@ identity. Bound methods are unhashable in CloverVM.
 
 ### `staticmethod` and `classmethod` support explicit wrapping and attribute lookup
 
-Use `f = staticmethod(f)` or `f = classmethod(f)` inside the class body. Static
-methods return the wrapped value unchanged. Class methods bind the lookup
-class, including a subclass that inherits the descriptor. Save the result of
-the read before calling it, since direct method-call instructions do not yet
-execute descriptor getters. Static method wrappers also forward direct calls
-to their wrapped value. Subclassing either wrapper, metadata forwarding, and
-decorator syntax are deferred.
+Both explicit wrapping and decorator syntax are supported. Static methods
+return the wrapped value unchanged. Class methods bind the lookup class,
+including a subclass that inherits the descriptor. Direct method calls run
+the selected descriptor before evaluating arguments. Static method wrappers
+also forward direct calls to their wrapped value. Subclassing either wrapper
+and metadata forwarding remain deferred.
 
 ### Descriptor protocol execution is partial
 
-Attribute bytecodes and the attribute built-ins execute plain-function
-`__get__`, `__set__`, and `__delete__` hooks. The remaining gaps include
-arbitrary callable hooks, descriptor-aware method calls, and class creation
-notifications through `__set_name__`. Class creation still rejects values that
-require that notification. See [descriptor execution](descriptor-execution.md).
+Attribute bytecodes and the attribute built-ins execute `__get__`, `__set__`,
+and `__delete__` hooks, including supported callable-instance hooks through
+generic dispatch. Class creation still rejects values that require
+`__set_name__` notification. See [descriptor execution](descriptor-execution.md).
 
 Internal native reads and method calls can still reach an unchecked loader
 when a Python subclass supplies a descriptor override. The
@@ -652,6 +650,13 @@ Representable allocations use the existing bytes allocator and may terminate
 the VM if slab mapping fails. Recoverable allocation failure is tracked in
 [#157](https://github.com/runehol/clovervm/issues/157).
 
+`int.from_bytes(bytes, byteorder='big', *, signed=False)` accepts stored
+bytes and bytearray payloads, supported `__bytes__` hooks, and supported
+iterables of byte values. Iterable items can use the existing special-call
+path for `__index__`. Sequence-only iteration fallback and the general buffer
+protocol remain unsupported. A subclass call passes the decoded integer to
+the subclass constructor after successful conversion.
+
 ### BigInt support is not yet complete Python `int` semantics
 
 Python integers have arbitrary precision across parsing, arithmetic, indexing,
@@ -705,9 +710,9 @@ new `MemoryError` class.
 
 Remaining families outside this slice are `UnicodeTranslateError`,
 `SystemExit`, `GeneratorExit`, `StopAsyncIteration`, `BaseExceptionGroup`, and
-`ExceptionGroup`. Chaining, full traceback support, and signal handling remain
-separate work. Supplying these classes does not complete specialized exception
-behavior.
+`ExceptionGroup`. Implicit exception context is available on supported raise
+paths. Full chaining behavior, explicit `raise ... from`, traceback objects,
+and signal handling remain separate work.
 
 ### One-shot text codecs are limited to UTF-8 and Latin-1
 

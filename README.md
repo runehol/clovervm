@@ -12,9 +12,9 @@ and standard library are incomplete, and CPython compatibility is not guaranteed
 - Deferred refcounting and an optional AArch64 baseline JIT.
 
 See the [architecture map](doc/architecture.md),
+[calling convention](doc/callee-owned-frame-convention.md),
 [semantic deviations](doc/python-deviations.md),
-[standard-library coverage](doc/stdlib-module-bringup-checklist.md), and
-[development priorities](doc/development-priorities.md) for details.
+and [standard-library coverage](doc/stdlib-module-bringup-checklist.md) for details.
 
 ## Build and run
 

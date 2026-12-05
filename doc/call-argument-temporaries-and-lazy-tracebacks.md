@@ -10,6 +10,12 @@
 | Validated against | `ec7d0ff` (2026-05-30) |
 | Supersedes | N/A |
 
+The call examples record the original argument-window design. For current
+frame placement and argument transfer, see
+[Callee-Owned Frames and Calling Convention](callee-owned-frame-convention.md)
+and [Function Call Adaptation](function-call-adaptation.md). The method lookup
+ordering and lazy traceback lifetime requirements below still apply.
+
 ## Goal
 
 This note ties together two constraints on call lowering:
