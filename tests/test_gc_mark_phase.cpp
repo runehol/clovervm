@@ -3,7 +3,10 @@
 
 #include "builtin_types/float.h"
 #include "gc/clover_heap_adapter.h"
+#include "memory/thread_local_heap.h"
+#include "object_model/function.h"
 #include "object_model/overflow_slots.h"
+#include "object_model/vm_array_backing.h"
 #include "runtime/expanded_call.h"
 #include "test_helpers.h"
 
@@ -304,4 +307,69 @@ TEST(GCCloverHeapAdapter, CustomStorageIsStrongButCacheTargetsAreWeak)
     EXPECT_EQ(weak_refs, weak_only.extract()->refcount());
     EXPECT_EQ(code_lifecycle, code.get()->lifecycle_state());
     EXPECT_EQ(zct_size, thread->zero_count_table_size());
+}
+
+TEST(GCCloverHeapAdapter, AllocationRequestedSafepointTracesStrongCodeSlots)
+{
+    cl::test::VmTestContext context;
+    cl::VirtualMachine &vm = context.vm();
+    cl::ThreadState &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+
+    cl::CodeObject *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::Owned<cl::TValue<cl::CodeObject>> code(
+        cl::TValue<cl::CodeObject>::from_oop(program));
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    cl::Value constant = thread.make_object_value<cl::Float>(5.0).raw_value();
+    program->constant_table.emplace_back(constant);
+
+    // Retain the weak target under RC without registering a tracing root.
+    cl::Owned<cl::TValue<cl::Function>> weak_target(
+        thread.make_object_value<cl::Function>(
+            code.value(), cl::Optional<cl::TValue<cl::String>>::none()));
+    auto &cache = program->inline_caches.function_call_caches.emplace_back();
+    cache.guard = cl::CallTargetGuard::exact(weak_target.extract());
+
+    vm.run_heap_reclamation();
+    vm.clear_safepoint_request();
+    ASSERT_FALSE(vm.fire_every_safepoint_for_testing());
+    ASSERT_FALSE(thread.safepoint_requested());
+    // The backing extent includes its header and exceeds the epoch limit.
+    cl::RawArrayBacking *pressure =
+        thread.make_internal_raw<cl::RawArrayBacking>(
+            cl::ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit);
+    ASSERT_TRUE(thread.safepoint_requested());
+
+    struct Observation
+    {
+        cl::CodeObject *program;
+        cl::Value constant;
+        cl::Function *weak_target;
+        cl::RawArrayBacking *pressure;
+        unsigned polls = 0;
+    } observation{program, constant, weak_target.extract(), pressure};
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            // The first poll can reclaim the pressure allocation.
+            if(++state.polls != 1)
+                return;
+            EXPECT_TRUE(marks.is_marked(state.program));
+            EXPECT_TRUE(marks.is_marked(state.constant.as.ptr));
+            EXPECT_FALSE(marks.is_marked(state.weak_target));
+            EXPECT_FALSE(marks.is_marked(state.pressure));
+            EXPECT_EQ(state.constant,
+                      state.program->constant_table.back().value());
+            EXPECT_EQ(state.weak_target,
+                      state.program->inline_caches.function_call_caches.back()
+                          .guard.identity);
+        },
+        &observation);
+    cl::Value result = thread.run_clovervm_code_object(program);
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+
+    EXPECT_EQ(cl::Value::from_smi(42), result);
+    EXPECT_EQ(1u, observation.polls);
+    EXPECT_FALSE(thread.safepoint_requested());
 }

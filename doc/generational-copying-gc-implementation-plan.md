@@ -97,9 +97,10 @@ order for the remaining work.
 - [x] Trace a canonical immortal class and its MRO with the public binding
   deleted. Verify both mark checks fail when canonical seeding is disabled.
   [Canonical root test](../tests/test_builtin_class_roots.cpp)
-- [ ] **Next proposed slice.** At an allocation-requested committed poll,
-  follow a strong code-object constant, skip a weak cache guard, and verify
-  the trace leaves both cells intact.
+- [x] Trace a committed poll requested by allocation pressure. Follow the
+  code object's strong constant, skip the weak cache guard and the unrooted
+  allocation, and verify both cells retain their original values.
+  [Allocation-requested trace test](../tests/test_gc_mark_phase.cpp)
 - [ ] Complete the supported live-heap root and layout audits, including
   reachable-slot and extent checks where the layout contract requires them.
 - [ ] Compare remembered coverage against an exhaustive scan once the
