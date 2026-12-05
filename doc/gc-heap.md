@@ -1,0 +1,156 @@
+# GC Heap Design
+
+| Field | Value |
+|---|---|
+| Document type | Design |
+| Status | Proposed |
+| Implementation | Partial |
+| Scope | Slab ownership, allocation, and storage reuse in the moving and stable heaps |
+| Owning layers | The heap owns mappings and allocation. The collector owns liveness, reference repair, and retirement. |
+| Validated against | Existing allocator, isolated heap storage, and pointer tags at `6e190c47` (2026-12-05) |
+| Supersedes | N/A |
+
+The [generational GC design](generational-copying-gc.md#heap-spaces-and-movement-policy)
+uses moving storage for ordinary allocations and a stable heap for objects that
+must keep their addresses. The moving heap reuses storage in whole slabs after
+evacuation. The stable heap can reuse individual slots while neighboring
+objects stay in place. Most allocation pressure stays on the moving heap.
+
+## Shared slab allocator
+
+Separate mapping ownership from preparation for allocation. The constructor
+maps the requested extent. The global heap owns and indexes mappings and can
+pool empty slabs by mapping size. The allocator that takes a slab from the
+global heap calls `initialize` before installing it as its current slab or
+allocating from it.
+
+A newly mapped slab starts `Uninitialized`. Returning a slab to the pool
+returns it to that state after the current owner has established that the
+allocations are retired and no holds remain. The pool can manage the mapping
+while it is uninitialized. Allocation and reclamation methods require an
+initialized role.
+
+```cpp
+explicit SlabAllocator(size_t mapping_size);
+void initialize(SlabMode mode, size_t offset, size_t stride = 0);
+```
+
+Initialization derives the first slot from the mapping base and tag offset,
+computes the usable bounds, and prepares the metadata for the selected role.
+Stable slabs require a positive stride that preserves the pointer tag. Both
+bump roles require a zero stride. Initialization requires an uninitialized slab
+and selects one of the three allocation roles.
+
+| Role | Allocation and reclamation |
+|---|---|
+| `Refcounted` | Preserve today's bump allocator and valid-object-start bitmap for deferred reference counting. |
+| `Moving` | Bump-allocate within the mapping. Retire evacuated slabs whole. The allocation path leaves the bitmap untouched. |
+| `Stable` | Allocate fixed-stride slots and recycle individual slots through an inline free-slot bitmap. |
+
+Allocation and reclamation entry points use role prefixes such as
+`refcounted_`, `moving_`, and `stable_`. An enum can record `Uninitialized` or the
+selected role in debug builds so each entry point can assert its precondition.
+The caller selects the entry point. The release allocation path has no mode
+dispatch.
+Each role uses its own release condition because the bitmaps have different
+meanings and an evacuated moving slab can be retired as a whole.
+
+## Moving heap
+
+Use slab-backed bump allocation with variable-sized objects packed into the
+current slab. The moving heap has no size classes. Follow the current
+thread-local heap's inline allocation and out-of-line refill structure. Round
+each full allocation extent once to the pointer-tag alignment. The inline
+moving entry point checks whether the aligned extent fits and advances the
+cursor. On exhaustion, the refill path acquires a slab large enough and
+completes the reservation. `HeapSpace` remains storage for the isolated
+copying collector. [Thread-local allocation](../src/memory/thread_local_heap.h) · [Isolated heap storage](../src/memory/heap_space.cpp)
+
+Worklist evacuation discovers objects through roots and references. The moving
+allocation path can therefore omit per-object occupancy updates. Once evacuation
+has copied the survivors and completed strong and weak reference repair, the
+heap recycles the evacuated source slabs whole. Individual slots in those slabs
+have no separate release step. [Copying design](generational-copying-gc.md)
+
+## Stable heap
+
+Start with eager sweeping and simple size classes. A collection can retire an
+object and make its slot available while live neighbors remain in the slab.
+
+### Slabs and thread ownership
+
+- The stable heap globally owns and indexes every slab. The sweep can enumerate
+  occupied slots in every slab, including slabs that are inactive for allocation.
+- Each ordinary slab serves one size class. A thread acquires a current slab
+  lazily for each class it uses. If that slab is exhausted, the thread first
+  looks for a free slot in its own older slabs of the same class. The shared heap
+  supplies another slab when the thread has no available slots for that class.
+  The normal slot allocation path uses thread-local state.
+- Sweep makes reclaimed slots available to the thread that allocates from the
+  slab. The global heap can reset, reuse, or unmap the whole slab once it is empty
+  and no allocation cursor or other pin still holds it.
+- Large objects get a dedicated page-rounded mapping with one object. The stable
+  heap registers it in the same address lookup and releases the mapping once the
+  object is retired and the mapping has no remaining holds.
+
+This follows the ownership split of the existing allocator. `GlobalHeap` owns
+and registers mappings, and `ThreadLocalHeap` holds the current bump slab. The
+existing allocator already has a dedicated large-object path and an empty-slab
+cache. Stable slabs add reuse within a partially occupied slab. [Global heap](../src/memory/global_heap.cpp) · [Thread-local heap](../src/memory/thread_local_heap.cpp)
+
+### Slot layout and reuse
+
+Classify by the full allocation extent, including the header and trailing
+storage. Pick the smallest supported stride that fits. Every stride is a
+multiple of 32 bytes so all slots preserve the low pointer tag bits. Under the
+current encoding, ordinary managed object addresses are 16 modulo 32, and
+interned addresses are 8 modulo 32. Collectible stable objects use the ordinary
+managed tag. A 48-byte request therefore needs a stride of at least 64 bytes.
+[Pointer tags](../src/object_model/value_tags.h)
+
+Each stable slab has one free bit per slot in an inline bitmap. The index for
+an object start is `(address - first_slot) / stride`. The address must be within
+the slot area and the offset must be divisible by the stride. `first_slot`
+includes the tag offset. The slab's stride supplies the physical slot extent
+even if an object's logical size changes.
+
+A set bit means the slot is available for allocation. The collector can
+enumerate allocated slots by inverting the free bits within the valid slot
+range. Reachability marks separately record which objects survive the current
+collection. After strong closure, the collector clears weak references to dead
+objects and performs any required native teardown. The allocator then sets the
+retired slots' free bits. The first version sweeps eagerly at the safepoint.
+
+Stable initialization derives the active bitmap word count from the number of
+slots. Padding bits in the last active word stay zero. Each current slab keeps
+a word cursor and a cached free mask. Find the next free slot by counting
+trailing zeros in a nonempty mask and clear that bit on allocation. When the
+mask is exhausted, check the active word bound before loading another word.
+Sweep refreshes the affected cursors and masks before threads resume so
+allocation can find newly freed holes earlier in a slab. This keeps free-slot
+bookkeeping in slab metadata and avoids writing links into reclaimed slots.
+
+### First milestone and open choices
+
+Keep one object alive in a stable slab, reclaim its neighbors, and allocate new
+objects of the same class into the freed slots without acquiring another slab.
+The survivor keeps its address. When the last object and allocation hold are
+gone, the global heap can recycle the whole slab.
+
+Choose the initial class sizes, slab sizes, and large-object cutoff from the
+expected stable allocation mix. Decide what happens to partly occupied slabs
+when their allocating thread exits. Native re-entry and handle design remain
+separate from the allocator design.
+
+[Boehm GC](https://github.com/bdwgc/bdwgc/blob/master/docs/gcdescr.md#allocation)
+uses size-segregated free lists. [Go's allocator](https://go.dev/src/runtime/mbitmap.go)
+and [jemalloc](https://jemalloc.net/jemalloc.3.html) show how a bitmap can track
+fixed-size reusable slots.
+
+## First refactor
+
+Separate mapping construction from initialization and convert existing callers
+to the role-specific entry points. Preserve deferred reference counting and
+the current reclamation behavior while establishing the new slab boundary.
+The first refactor leaves production moving allocation, stable allocation, and
+tracing reclamation for their own slices.
