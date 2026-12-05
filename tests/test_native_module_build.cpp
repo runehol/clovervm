@@ -9,6 +9,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/bytecode.h"
 #include "compiler/scope.h"
+#include "gc/clover_heap_adapter.h"
 #include "import_system/import_system.h"
 #include "import_system/module_finder.h"
 #include "memory/heap_reclamation.h"
@@ -313,6 +314,130 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
         context.vm().get_or_create_interned_string_value(L"answer_func");
     EXPECT_TRUE(has_native_layout<Function>(
         replacement_module->get_own_property(answer_func)));
+}
+
+TEST(NativeModuleBuild, SafepointTraceReadsSuspendedRootsBeforeReclamation)
+{
+    test::VmTestContext context;
+    VirtualMachine &vm = context.vm();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    CodeObject *importer = context.compile_file(LR"(
+def make_held(offset):
+    return [19.0 + offset]
+
+def run_import():
+    held = make_held(0.25)
+    import _test_native
+    assert _test_native.initializer_held == 137.25
+    assert held == [19.25]
+run_import()
+)");
+    ASSERT_NE(nullptr, importer);
+    auto *first = thread->make_object_raw<List>();
+    auto *second = thread->make_object_raw<List>();
+    first->append(Value::from_oop(second));
+    second->append(Value::from_oop(first));
+
+    struct Observation
+    {
+        ThreadState *thread;
+        TValue<String> importer_name;
+        TValue<String> held_name;
+        CodeObject *initializer_layout;
+        CodeObject *hash_helper;
+        List *first;
+        List *second;
+        Value *importer_slot = nullptr;
+        Value *handle_slot = nullptr;
+        Value importer_value = Value::not_present();
+        Value handle_value = Value::not_present();
+        Value child = Value::not_present();
+        unsigned observations = 0;
+    } observed{thread,
+               vm.get_or_create_interned_string_value(L"run_import"),
+               vm.get_or_create_interned_string_value(L"held"),
+               vm.native_module_initializer_layout().value(),
+               vm.hash_value_helper_function().extract()->code_object.extract(),
+               first,
+               second};
+
+    vm.set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *, Value, Value *fp, CodeObject *code,
+           uint32_t pc_offset, const PublishedFrameState &) {
+            auto &obs = *static_cast<Observation *>(opaque);
+            obs.handle_slot = nullptr;
+            if(code != obs.hash_helper ||
+               pc_offset != bytecode_length(Bytecode::Enter))
+                return;
+
+            // Find the suspended frames directly from the committed links.
+            Value *frame = fp;
+            CodeObject *frame_code = code;
+            Value *handle_slot = nullptr;
+            Value *importer_slot = nullptr;
+            while(frame != obs.thread->clover_frame_sentinel())
+            {
+                if(frame_code == obs.initializer_layout)
+                    handle_slot = frame_code->interpreter_frame_low(frame);
+                if(frame_code->name.value() == obs.importer_name)
+                {
+                    int32_t reg = frame_code->get_local_scope_ptr()
+                                      ->lookup_slot_index_local(obs.held_name);
+                    ASSERT_GE(reg, 0);
+                    importer_slot =
+                        frame + frame_code->encode_reg(uint32_t(reg));
+                    break;
+                }
+                Value caller_code = frame[FrameHeaderReturnCodeObjectOffset];
+                frame = decode_frame_payload_ptr<Value *>(
+                    frame[FrameHeaderPreviousFpOffset]);
+                if(frame != obs.thread->clover_frame_sentinel())
+                    frame_code = caller_code.get_ptr<CodeObject>();
+            }
+            ASSERT_NE(nullptr, handle_slot);
+            ASSERT_NE(nullptr, importer_slot);
+            ASSERT_TRUE(has_native_layout<Float>(*handle_slot));
+            ASSERT_TRUE(has_native_layout<List>(*importer_slot));
+            EXPECT_EQ(0, handle_slot->as.ptr->refcount());
+            EXPECT_GT(obs.first->refcount(), 0);
+            EXPECT_GT(obs.second->refcount(), 0);
+
+            auto *list = importer_slot->get_ptr<List>();
+            ASSERT_EQ(1u, list->size());
+            obs.child = list->item_unchecked(0);
+            ASSERT_TRUE(has_native_layout<Float>(obs.child));
+            obs.importer_slot = importer_slot;
+            obs.importer_value = *importer_slot;
+            obs.handle_value = *handle_slot;
+            obs.handle_slot = handle_slot;
+        },
+        &observed);
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const gc::CloverHeapAdapter &marks) {
+            auto &obs = *static_cast<Observation *>(opaque);
+            if(obs.handle_slot == nullptr)
+                return;
+            EXPECT_TRUE(marks.is_marked(obs.handle_value.as.ptr));
+            EXPECT_TRUE(marks.is_marked(obs.importer_value.as.ptr));
+            EXPECT_TRUE(marks.is_marked(obs.child.as.ptr));
+            EXPECT_FALSE(marks.is_marked(obs.first));
+            EXPECT_FALSE(marks.is_marked(obs.second));
+            EXPECT_EQ(obs.handle_value, *obs.handle_slot);
+            EXPECT_EQ(obs.importer_value, *obs.importer_slot);
+            EXPECT_EQ(obs.child,
+                      obs.importer_value.get_ptr<List>()->item_unchecked(0));
+            ++obs.observations;
+        },
+        &observed);
+
+    vm.set_fire_every_safepoint_for_testing(true);
+    vm.request_safepoint();
+    EXPECT_FALSE(
+        thread->run_clovervm_code_object(importer).is_exception_marker());
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+    vm.set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_EQ(2u, observed.observations);
 }
 
 TEST(NativeModuleBuild, TestModuleBuildsIntoBuildStdlib)

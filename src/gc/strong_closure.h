@@ -18,6 +18,7 @@ namespace cl::gc
         explicit StrongClosure(Heap &heap) : heap_(heap) {}
 
         void add_root(Slot slot) { discover(slot.load_pointer()); }
+        void add_root_object(Object *object) { discover(object); }
 
         void drain()
         {

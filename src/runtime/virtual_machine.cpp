@@ -35,11 +35,15 @@
 #include "bytecode/code_object_builder.h"
 #include "compiler/codegen.h"
 #include "compiler/parser.h"
+#include "gc/clover_heap_adapter.h"
+#include "gc/strong_closure.h"
 #include "import_system/import_system.h"
 #include "import_system/module_global.h"
 #include "import_system/native_extension_loader_internal.h"
 #include "jit/code_cache.h"
 #include "memory/heap_reclamation.h"
+#include "memory/managed_frame_roots.h"
+#include "memory/scoped_root.h"
 #include "object_model/bound_method.h"
 #include "object_model/cell.h"
 #include "object_model/class_method.h"
@@ -568,8 +572,33 @@ namespace cl
         cl::run_heap_reclamation(threads, roots);
     }
 
+    void VirtualMachine::trace_safepoint_for_testing()
+    {
+        gc::CloverHeapAdapter adapter;
+        gc::StrongClosure trace(adapter);
+        auto add_root = [&trace](HeapReferenceSlot slot) {
+            trace.add_root(slot);
+        };
+        for(const auto &thread: threads)
+        {
+            thread->visit_published_root_slots(add_root);
+            visit_managed_frame_root_slots(*thread, thread->published_frame(),
+                                           add_root);
+            thread->visit_native_root_slots(add_root);
+            thread->visit_persistent_root_slots(add_root);
+        }
+        visit_persistent_root_slots(add_root);
+        for_each_builtin_class(
+            [&trace](ClassObject *cls) { trace.add_root_object(cls); });
+        trace.drain();
+        safepoint_trace_observer_for_testing_(
+            safepoint_trace_context_for_testing_, adapter);
+    }
+
     void VirtualMachine::complete_safepoint()
     {
+        if(safepoint_trace_observer_for_testing_ != nullptr)
+            trace_safepoint_for_testing();
         run_heap_reclamation();
         clear_safepoint_request();
         if(fire_every_safepoint_for_testing())
