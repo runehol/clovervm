@@ -105,6 +105,11 @@ order for the remaining work.
   `Instance`. Check the live value after a deleted slot, the scan count and
   both extents. Verify that shortening the scan loses the live value's mark.
   [Instance trace test](../tests/test_gc_mark_phase.cpp)
+- [x] Trace a shape's class, latent descriptor name and strong successor at a
+  committed poll. Check that the weak predecessor stays unmarked and that
+  the backlink and forward transition retain their targets. Verify both mark
+  failure probes.
+  [Shape transition trace test](../tests/test_gc_mark_phase.cpp)
 - [ ] Complete the supported live-heap root and layout audits, including
   reachable-slot and extent checks where the layout contract requires them.
 - [ ] Compare remembered coverage against an exhaustive scan once the

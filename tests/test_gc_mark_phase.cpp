@@ -2,6 +2,7 @@
 #include "gc_test_heap.h"
 
 #include "builtin_types/float.h"
+#include "builtin_types/str.h"
 #include "gc/clover_heap_adapter.h"
 #include "memory/scoped_root.h"
 #include "memory/thread_local_heap.h"
@@ -9,6 +10,7 @@
 #include "object_model/function.h"
 #include "object_model/instance.h"
 #include "object_model/overflow_slots.h"
+#include "object_model/shape.h"
 #include "object_model/vm_array_backing.h"
 #include "runtime/expanded_call.h"
 #include "test_helpers.h"
@@ -451,4 +453,83 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
     EXPECT_EQ(cl::Value::from_smi(42), result);
     EXPECT_EQ(1u, observation.polls);
     EXPECT_EQ(cl::Value::from_oop(instance), cell);
+}
+
+TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
+{
+    cl::test::VmTestContext context;
+    cl::VirtualMachine &vm = context.vm();
+    cl::ThreadState &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+
+    cl::CodeObject *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::OwnedHeapPtr<cl::CodeObject> code(program);
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    auto class_name = vm.get_or_create_interned_string_value(L"ShapeTrace");
+    auto *cls = thread.make_internal_raw<cl::ClassObject>(
+        class_name, 2, vm.object_class(), cl::NativeLayoutId::Instance);
+    auto latent_name = thread.make_object_value<cl::String>(L"trace-latent");
+    auto added_name = thread.make_object_value<cl::String>(L"trace-added");
+    // Keep the weak predecessor allocated without registering a trace root.
+    cl::OwnedHeapPtr<cl::Shape> predecessor(
+        cl::Shape::make_root_with_single_descriptor(
+            cl::TValue<cl::ClassObject>::from_oop(cls), latent_name,
+            cl::DescriptorInfo::make(
+                {0, cl::StorageKind::Inline},
+                cl::descriptor_flag(cl::DescriptorFlag::StableSlot)),
+            1, 2, cl::shape_flag(cl::ShapeFlag::None)));
+    cl::Shape *middle = predecessor.get()->derive_transition(
+        latent_name, cl::ShapeTransitionVerb::Delete);
+    cl::Shape *successor =
+        middle->derive_transition(added_name, cl::ShapeTransitionVerb::Add);
+    ASSERT_EQ(predecessor.get(), middle->get_previous_shape());
+    ASSERT_TRUE(
+        middle->lookup_descriptor_including_latent(latent_name).is_latent());
+    ASSERT_TRUE(
+        successor->lookup_descriptor_including_latent(latent_name).is_latent());
+    ASSERT_EQ(successor, middle->lookup_transition(
+                             added_name, cl::ShapeTransitionVerb::Add));
+
+    cl::HeapObject *cell = middle;
+    cl::ScopedRoot root(thread, cl::HeapReferenceSlot(&cell));
+    struct Observation
+    {
+        cl::Shape *middle;
+        cl::ClassObject *cls;
+        cl::TValue<cl::String> latent_name;
+        cl::TValue<cl::String> added_name;
+        cl::Shape *successor;
+        cl::Shape *predecessor;
+        unsigned polls = 0;
+    } observation{middle,     cls,       latent_name,
+                  added_name, successor, predecessor.get()};
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            ++state.polls;
+            EXPECT_TRUE(marks.is_marked(state.middle));
+            EXPECT_TRUE(marks.is_marked(state.cls));
+            EXPECT_TRUE(marks.is_marked(state.latent_name.extract()));
+            EXPECT_TRUE(marks.is_marked(state.successor));
+            EXPECT_FALSE(marks.is_marked(state.predecessor));
+            EXPECT_EQ(state.predecessor, state.middle->get_previous_shape());
+            EXPECT_TRUE(
+                state.middle
+                    ->lookup_descriptor_including_latent(state.latent_name)
+                    .is_latent());
+            EXPECT_EQ(state.latent_name, state.middle->get_property_name(0));
+            EXPECT_EQ(state.successor,
+                      state.middle->lookup_transition(
+                          state.added_name, cl::ShapeTransitionVerb::Add));
+        },
+        &observation);
+    vm.request_safepoint();
+    cl::Value result = thread.run_clovervm_code_object(program);
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+
+    EXPECT_EQ(cl::Value::from_smi(42), result);
+    EXPECT_EQ(1u, observation.polls);
+    EXPECT_EQ(middle, cell);
 }
