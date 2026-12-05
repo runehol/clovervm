@@ -38,14 +38,15 @@ namespace
     }
 
     void finish_epoch_and_release_empty_slabs(ThreadLocalHeap &local_heap,
-                                              GlobalHeap &heap)
+                                              GlobalHeap &heap,
+                                              SlabAddressRegistry &registry)
     {
         std::vector<SlabAllocator *> slabs =
             local_heap.finish_reclamation_epoch();
         for(SlabAllocator *slab: slabs)
         {
             slab->drop_epoch_discovery_pin();
-            heap.release_slab_if_empty(slab);
+            ThreadLocalHeap::release_slab_if_empty(&heap, &registry, slab);
         }
     }
 
@@ -88,23 +89,62 @@ TEST(SlabAddressRegistry, RegistersAndUnregistersEveryGranule)
 
 TEST(GlobalHeap, SlabMapFindsAllocatedAddresses)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
 
-    EXPECT_NE(nullptr, heap.slab_for_address_unlocked(memory));
+    EXPECT_NE(nullptr, registry.find_slab_unlocked(memory));
+}
+
+TEST(GlobalHeap, VmRegistryFindsOrdinaryAndInternedSlabs)
+{
+    test::VmTestContext context;
+    auto &vm = context.vm();
+    ThreadState::ActivationScope activation(context.thread());
+    auto *ordinary = context.thread()->make_internal_raw<ValidityCell>(
+        ValidityCellDependencyMutability::Mutable);
+    const auto *interned =
+        vm.get_or_create_interned_string_raw(L"shared-slab-registry-test");
+
+    auto &registry = vm.slab_address_registry();
+    SlabAllocator *ordinary_slab = registry.find_slab_unlocked(ordinary);
+    SlabAllocator *interned_slab = registry.find_slab_unlocked(interned);
+    ASSERT_NE(nullptr, ordinary_slab);
+    ASSERT_NE(nullptr, interned_slab);
+    EXPECT_NE(ordinary_slab, interned_slab);
+    EXPECT_EQ(value_refcounted_ptr_tag,
+              reinterpret_cast<uintptr_t>(ordinary) % value_ptr_granularity);
+    EXPECT_EQ(value_interned_ptr_tag,
+              reinterpret_cast<uintptr_t>(interned) % value_ptr_granularity);
+}
+
+TEST(GlobalHeap, DestructionUnregistersSlabsWithLiveObjects)
+{
+    SlabAddressRegistry registry;
+    const void *address;
+    {
+        GlobalHeap heap = GlobalHeap::interned_heap(&registry);
+        address =
+            heap.make_global_internal_raw<ValidityCell,
+                                          InitialMobilityPolicy::NonMoving>(
+                ValidityCellDependencyMutability::Mutable);
+        ASSERT_TRUE(registry.contains_address(address));
+    }
+    EXPECT_FALSE(registry.contains_address(address));
 }
 
 TEST(GlobalHeap, ThreadLocalHeapPinsActiveAllocatorSlab)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
     char *memory;
 
     {
-        ThreadLocalHeap local_heap(&heap);
+        ThreadLocalHeap local_heap(&heap, &registry);
         memory = local_heap.allocate(sizeof(HeapObject)).memory;
-        SlabAllocator *slab = heap.slab_for_address_unlocked(memory);
+        SlabAllocator *slab = registry.find_slab_unlocked(memory);
 
         EXPECT_EQ(2u, slab->slab_pin_count());
         EXPECT_EQ(1u, local_heap.epoch_slab_count());
@@ -112,16 +152,17 @@ TEST(GlobalHeap, ThreadLocalHeapPinsActiveAllocatorSlab)
                   local_heap.ordinary_inactive_slabs_since_reclamation_count());
     }
 
-    EXPECT_FALSE(heap.has_slab_for_address_for_testing(memory));
+    EXPECT_FALSE(registry.contains_address(memory));
 }
 
 TEST(GlobalHeap, OrdinaryRawAllocationDoesNotPinObject)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *slab = heap.slab_for_address_unlocked(memory);
+    SlabAllocator *slab = registry.find_slab_unlocked(memory);
 
     EXPECT_EQ(2u, slab->slab_pin_count());
     EXPECT_EQ(0u, slab->count_valid_objects_slow());
@@ -129,18 +170,20 @@ TEST(GlobalHeap, OrdinaryRawAllocationDoesNotPinObject)
 
 TEST(GlobalHeap, OpeningNewOrdinarySlabDropsPreviousActivePin)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap(SlabLookupGranuleSize);
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap =
+        GlobalHeap::refcounted_heap(&registry, SlabLookupGranuleSize);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     char *first = local_heap.allocate(SlabLookupGranuleSize / 2).memory;
-    SlabAllocator *first_slab = heap.slab_for_address_unlocked(first);
+    SlabAllocator *first_slab = registry.find_slab_unlocked(first);
     ASSERT_EQ(2u, first_slab->slab_pin_count());
 
     char *second = local_heap.allocate(SlabLookupGranuleSize / 2).memory;
-    SlabAllocator *second_slab = heap.slab_for_address_unlocked(second);
+    SlabAllocator *second_slab = registry.find_slab_unlocked(second);
 
     EXPECT_NE(first_slab, second_slab);
-    EXPECT_TRUE(heap.has_slab_for_address_for_testing(first));
+    EXPECT_TRUE(registry.contains_address(first));
     EXPECT_EQ(1u, first_slab->slab_pin_count());
     EXPECT_EQ(2u, second_slab->slab_pin_count());
     EXPECT_EQ(2u, local_heap.epoch_slab_count());
@@ -149,18 +192,19 @@ TEST(GlobalHeap, OpeningNewOrdinarySlabDropsPreviousActivePin)
 
 TEST(GlobalHeap, SwitchingThreadLocalHeapToNewSlabsDropsPreviousActivePin)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
     char *first = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *first_slab = heap.slab_for_address_unlocked(first);
+    SlabAllocator *first_slab = registry.find_slab_unlocked(first);
     ASSERT_EQ(2u, first_slab->slab_pin_count());
 
     local_heap.switch_to_new_slabs();
     char *second = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *second_slab = heap.slab_for_address_unlocked(second);
+    SlabAllocator *second_slab = registry.find_slab_unlocked(second);
 
     EXPECT_NE(first_slab, second_slab);
-    EXPECT_TRUE(heap.has_slab_for_address_for_testing(first));
+    EXPECT_TRUE(registry.contains_address(first));
     EXPECT_EQ(1u, first_slab->slab_pin_count());
     EXPECT_EQ(2u, second_slab->slab_pin_count());
     EXPECT_EQ(2u, local_heap.epoch_slab_count());
@@ -177,8 +221,7 @@ TEST(GlobalHeap, VmBootstrapSwitchesDefaultThreadToFreshSlab)
     EXPECT_EQ(ValidityCellDependencyMutability::Mutable,
               object->dependency_mutability());
     SlabAllocator *slab =
-        context.vm().get_refcounted_global_heap().slab_for_object_unlocked(
-            object);
+        context.vm().slab_address_registry().find_slab_unlocked(object);
 
     EXPECT_EQ(2u, slab->slab_pin_count());
     EXPECT_EQ(1u, slab->count_valid_objects_slow());
@@ -186,11 +229,12 @@ TEST(GlobalHeap, VmBootstrapSwitchesDefaultThreadToFreshSlab)
 
 TEST(GlobalHeap, DedicatedLargeRawAllocationHasEpochPin)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     char *memory = local_heap.allocate(LargeAllocationSize).memory;
-    SlabAllocator *slab = heap.slab_for_address_unlocked(memory);
+    SlabAllocator *slab = registry.find_slab_unlocked(memory);
 
     EXPECT_EQ(1u, slab->slab_pin_count());
     EXPECT_EQ(0u, slab->count_valid_objects_slow());
@@ -201,12 +245,13 @@ TEST(GlobalHeap, DedicatedLargeRawAllocationHasEpochPin)
 
 TEST(GlobalHeap, NonAlignedDedicatedAllocationReservesRoundedExtent)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
     size_t allocation_size = LargeAllocationSize + 8;
 
     char *memory = local_heap.allocate(allocation_size).memory;
-    SlabAllocator *slab = heap.slab_for_address_unlocked(memory);
+    SlabAllocator *slab = registry.find_slab_unlocked(memory);
     size_t rounded_size = (allocation_size + value_ptr_granularity - 1) &
                           ~(value_ptr_granularity - 1);
 
@@ -215,37 +260,39 @@ TEST(GlobalHeap, NonAlignedDedicatedAllocationReservesRoundedExtent)
 
 TEST(GlobalHeap, DedicatedLargeAbandonedAllocationReleasesAfterEpochFinish)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     char *memory = local_heap.allocate(LargeAllocationSize).memory;
-    ASSERT_TRUE(heap.has_slab_for_address_for_testing(memory));
+    ASSERT_TRUE(registry.contains_address(memory));
 
-    finish_epoch_and_release_empty_slabs(local_heap, heap);
+    finish_epoch_and_release_empty_slabs(local_heap, heap, registry);
 
-    EXPECT_FALSE(heap.has_slab_for_address_for_testing(memory));
+    EXPECT_FALSE(registry.contains_address(memory));
     EXPECT_EQ(1u, local_heap.epoch_slab_count());
     EXPECT_EQ(0u, local_heap.dedicated_large_bytes_since_reclamation_count());
 }
 
 TEST(GlobalHeap, EmptyOrdinarySlabIsCachedAndReused)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
     char *first = nullptr;
     char *second = nullptr;
 
     {
-        ThreadLocalHeap local_heap(&heap);
+        ThreadLocalHeap local_heap(&heap, &registry);
         first = local_heap.allocate(sizeof(HeapObject)).memory;
     }
 
-    EXPECT_FALSE(heap.has_slab_for_address_for_testing(first));
+    EXPECT_FALSE(registry.contains_address(first));
     EXPECT_EQ(1u, heap.empty_slab_cache_size_for_testing());
 
     {
-        ThreadLocalHeap local_heap(&heap);
+        ThreadLocalHeap local_heap(&heap, &registry);
         second = local_heap.allocate(sizeof(HeapObject)).memory;
-        EXPECT_TRUE(heap.has_slab_for_address_for_testing(second));
+        EXPECT_TRUE(registry.contains_address(second));
     }
 
     EXPECT_EQ(first, second);
@@ -254,22 +301,23 @@ TEST(GlobalHeap, EmptyOrdinarySlabIsCachedAndReused)
 TEST(GlobalHeap, EmptyCustomSizedOrdinarySlabIsCachedAndReused)
 {
     constexpr size_t CustomSlabSize = SlabLookupGranuleSize;
-    GlobalHeap heap = GlobalHeap::refcounted_heap(CustomSlabSize);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry, CustomSlabSize);
     char *first = nullptr;
     char *second = nullptr;
 
     {
-        ThreadLocalHeap local_heap(&heap);
+        ThreadLocalHeap local_heap(&heap, &registry);
         first = local_heap.allocate(sizeof(HeapObject)).memory;
     }
 
-    EXPECT_FALSE(heap.has_slab_for_address_for_testing(first));
+    EXPECT_FALSE(registry.contains_address(first));
     EXPECT_EQ(1u, heap.empty_slab_cache_size_for_testing());
 
     {
-        ThreadLocalHeap local_heap(&heap);
+        ThreadLocalHeap local_heap(&heap, &registry);
         second = local_heap.allocate(sizeof(HeapObject)).memory;
-        EXPECT_TRUE(heap.has_slab_for_address_for_testing(second));
+        EXPECT_TRUE(registry.contains_address(second));
     }
 
     EXPECT_EQ(first, second);
@@ -277,20 +325,22 @@ TEST(GlobalHeap, EmptyCustomSizedOrdinarySlabIsCachedAndReused)
 
 TEST(GlobalHeap, DedicatedLargeAbandonedAllocationIsNotCached)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     char *memory = local_heap.allocate(LargeAllocationSize).memory;
-    finish_epoch_and_release_empty_slabs(local_heap, heap);
+    finish_epoch_and_release_empty_slabs(local_heap, heap, registry);
 
-    EXPECT_FALSE(heap.has_slab_for_address_for_testing(memory));
+    EXPECT_FALSE(registry.contains_address(memory));
     EXPECT_EQ(0u, heap.empty_slab_cache_size_for_testing());
 }
 
 TEST(GlobalHeap, ThreadLocalHeapAdoptsEpochStateByMove)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap parent(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap parent(&heap, &registry);
     char *first;
     char *second;
     char *large;
@@ -299,14 +349,14 @@ TEST(GlobalHeap, ThreadLocalHeapAdoptsEpochStateByMove)
     SlabAllocator *large_slab;
 
     {
-        ThreadLocalHeap child(&heap);
+        ThreadLocalHeap child(&heap, &registry);
         first = child.allocate(sizeof(HeapObject)).memory;
-        first_slab = heap.slab_for_address_unlocked(first);
+        first_slab = registry.find_slab_unlocked(first);
         child.switch_to_new_slabs();
         second = child.allocate(sizeof(HeapObject)).memory;
-        second_slab = heap.slab_for_address_unlocked(second);
+        second_slab = registry.find_slab_unlocked(second);
         large = child.allocate(LargeAllocationSize).memory;
-        large_slab = heap.slab_for_address_unlocked(large);
+        large_slab = registry.find_slab_unlocked(large);
 
         ASSERT_EQ(3u, child.epoch_slab_count());
         ASSERT_EQ(1u, child.ordinary_inactive_slabs_since_reclamation_count());
@@ -324,9 +374,9 @@ TEST(GlobalHeap, ThreadLocalHeapAdoptsEpochStateByMove)
         EXPECT_EQ(0u, child.dedicated_large_bytes_since_reclamation_count());
     }
 
-    EXPECT_TRUE(heap.has_slab_for_address_for_testing(first));
-    EXPECT_TRUE(heap.has_slab_for_address_for_testing(second));
-    EXPECT_TRUE(heap.has_slab_for_address_for_testing(large));
+    EXPECT_TRUE(registry.contains_address(first));
+    EXPECT_TRUE(registry.contains_address(second));
+    EXPECT_TRUE(registry.contains_address(large));
     EXPECT_EQ(1u, first_slab->slab_pin_count());
     EXPECT_EQ(1u, second_slab->slab_pin_count());
     EXPECT_EQ(1u, large_slab->slab_pin_count());
@@ -334,9 +384,11 @@ TEST(GlobalHeap, ThreadLocalHeapAdoptsEpochStateByMove)
 
 TEST(GlobalHeap, OrdinarySlowPathRequestsSafepointAtEpochSlabLimit)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap(SlabLookupGranuleSize);
+    SlabAddressRegistry registry;
+    GlobalHeap heap =
+        GlobalHeap::refcounted_heap(&registry, SlabLookupGranuleSize);
     bool safepoint_requested = false;
-    ThreadLocalHeap local_heap(&heap, &safepoint_requested);
+    ThreadLocalHeap local_heap(&heap, &registry, &safepoint_requested);
     char *memory = nullptr;
 
     while(local_heap.inactive_epoch_slab_count() <=
@@ -356,9 +408,10 @@ TEST(GlobalHeap, OrdinarySlowPathRequestsSafepointAtEpochSlabLimit)
 
 TEST(GlobalHeap, DedicatedLargeSlowPathRequestsSafepointAtByteLimit)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
     bool safepoint_requested = false;
-    ThreadLocalHeap local_heap(&heap, &safepoint_requested);
+    ThreadLocalHeap local_heap(&heap, &registry, &safepoint_requested);
 
     while(local_heap.dedicated_large_bytes_since_reclamation_count() <=
           ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit)
@@ -377,28 +430,30 @@ TEST(GlobalHeap, DedicatedLargeSlowPathRequestsSafepointAtByteLimit)
 
 TEST(GlobalHeap, FailedOrdinaryConstructionLeavesActiveSlabUnmarked)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     EXPECT_THROW(
         (local_heap.make<ThrowingHeapObject, InitialMobilityPolicy::Movable>()),
         std::runtime_error);
 
     char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *slab = heap.slab_for_address_unlocked(memory);
+    SlabAllocator *slab = registry.find_slab_unlocked(memory);
     EXPECT_EQ(2u, slab->slab_pin_count());
     EXPECT_EQ(0u, slab->count_valid_objects_slow());
 }
 
 TEST(GlobalHeap, SuccessfulConstructionMarksValidObject)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     ValidityCell *object =
         local_heap.make<ValidityCell, InitialMobilityPolicy::Movable>(
             ValidityCellDependencyMutability::Mutable);
-    SlabAllocator *slab = heap.slab_for_object_unlocked(object);
+    SlabAllocator *slab = registry.find_slab_unlocked(object);
 
     std::vector<HeapObject *> objects = valid_objects_in(slab);
     ASSERT_EQ(1u, objects.size());
@@ -408,26 +463,28 @@ TEST(GlobalHeap, SuccessfulConstructionMarksValidObject)
 
 TEST(GlobalHeap, FailedConstructionDoesNotMarkValidObject)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     EXPECT_THROW(
         (local_heap.make<ThrowingHeapObject, InitialMobilityPolicy::Movable>()),
         std::runtime_error);
 
     char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *slab = heap.slab_for_address_unlocked(memory);
+    SlabAllocator *slab = registry.find_slab_unlocked(memory);
     EXPECT_EQ(0u, slab->count_valid_objects_slow());
 }
 
 TEST(GlobalHeap, ConstructionUsesStorageMovementPolicyBeforePublication)
 {
     auto check_policy = []<InitialMobilityPolicy policy>() {
+        SlabAddressRegistry registry;
         GlobalHeap heap =
             policy == InitialMobilityPolicy::NonMoving
-                ? GlobalHeap::interned_heap(SlabLookupGranuleSize)
-                : GlobalHeap::refcounted_heap(SlabLookupGranuleSize);
-        ThreadLocalHeap local_heap(&heap);
+                ? GlobalHeap::interned_heap(&registry, SlabLookupGranuleSize)
+                : GlobalHeap::refcounted_heap(&registry, SlabLookupGranuleSize);
+        ThreadLocalHeap local_heap(&heap, &registry);
         EXPECT_EQ(policy, heap.initial_mobility_policy());
         auto check = [&](HeapObject *object) {
             EXPECT_EQ(policy == InitialMobilityPolicy::NonMoving,
@@ -437,7 +494,7 @@ TEST(GlobalHeap, ConstructionUsesStorageMovementPolicyBeforePublication)
             EXPECT_EQ(0, object->refcount());
             EXPECT_FALSE(object->is_forwarded());
             auto objects =
-                valid_objects_in(heap.slab_for_object_unlocked(object));
+                valid_objects_in(registry.find_slab_unlocked(object));
             EXPECT_NE(objects.end(),
                       std::find(objects.begin(), objects.end(), object));
         };
@@ -455,7 +512,7 @@ TEST(GlobalHeap, ConstructionUsesStorageMovementPolicyBeforePublication)
             auto *object = local_heap.make<ValidityCell, policy>(
                 ValidityCellDependencyMutability::Mutable);
             check(object);
-            last_slab = heap.slab_for_object_unlocked(object);
+            last_slab = registry.find_slab_unlocked(object);
             if(first_slab == nullptr)
             {
                 first_slab = last_slab;
@@ -474,10 +531,11 @@ TEST(GlobalHeap, ConstructionUsesStorageMovementPolicyBeforePublication)
 #ifndef NDEBUG
 TEST(GlobalHeapDeathTest, RejectsConstructionPolicyThatDisagreesWithStorage)
 {
-    GlobalHeap managed = GlobalHeap::refcounted_heap();
-    GlobalHeap interned = GlobalHeap::interned_heap();
-    ThreadLocalHeap managed_local(&managed);
-    ThreadLocalHeap interned_local(&interned);
+    SlabAddressRegistry registry;
+    GlobalHeap managed = GlobalHeap::refcounted_heap(&registry);
+    GlobalHeap interned = GlobalHeap::interned_heap(&registry);
+    ThreadLocalHeap managed_local(&managed, &registry);
+    ThreadLocalHeap interned_local(&interned, &registry);
     EXPECT_DEATH(
         (managed.make_global_internal_raw<ValidityCell,
                                           InitialMobilityPolicy::NonMoving>(
@@ -501,8 +559,9 @@ TEST(GlobalHeapDeathTest, RejectsConstructionPolicyThatDisagreesWithStorage)
 
 TEST(GlobalHeap, ValidObjectIterationSkipsAbandonedBumpGaps)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     EXPECT_THROW(
         (local_heap.make<ThrowingHeapObject, InitialMobilityPolicy::Movable>()),
@@ -510,7 +569,7 @@ TEST(GlobalHeap, ValidObjectIterationSkipsAbandonedBumpGaps)
     ValidityCell *object =
         local_heap.make<ValidityCell, InitialMobilityPolicy::Movable>(
             ValidityCellDependencyMutability::Mutable);
-    SlabAllocator *slab = heap.slab_for_object_unlocked(object);
+    SlabAllocator *slab = registry.find_slab_unlocked(object);
 
     std::vector<HeapObject *> objects = valid_objects_in(slab);
     ASSERT_EQ(1u, objects.size());
@@ -519,12 +578,13 @@ TEST(GlobalHeap, ValidObjectIterationSkipsAbandonedBumpGaps)
 
 TEST(GlobalHeap, DedicatedLargeObjectMarksOnlyBitZero)
 {
-    GlobalHeap heap = GlobalHeap::refcounted_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::refcounted_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     Tuple *object = local_heap.make<Tuple, InitialMobilityPolicy::Movable>(
         BootstrapObjectTag{}, LargeAllocationSize / sizeof(Value));
-    SlabAllocator *slab = heap.slab_for_object_unlocked(object);
+    SlabAllocator *slab = registry.find_slab_unlocked(object);
 
     std::vector<HeapObject *> objects = valid_objects_in(slab);
     ASSERT_EQ(1u, objects.size());
@@ -535,11 +595,12 @@ TEST(GlobalHeap, DedicatedLargeObjectMarksOnlyBitZero)
 
 TEST(GlobalHeap, InternedHeapTracksSlabPins)
 {
-    GlobalHeap heap = GlobalHeap::interned_heap();
-    ThreadLocalHeap local_heap(&heap);
+    SlabAddressRegistry registry;
+    GlobalHeap heap = GlobalHeap::interned_heap(&registry);
+    ThreadLocalHeap local_heap(&heap, &registry);
 
     char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *slab = heap.slab_for_address_unlocked(memory);
+    SlabAllocator *slab = registry.find_slab_unlocked(memory);
 
     EXPECT_EQ(2u, slab->slab_pin_count());
 }

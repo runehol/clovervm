@@ -2097,8 +2097,8 @@ def probe():
             thread->make_object_value<String>(L"JIT return value");
         void *target_address = target.raw_value().as.ptr;
         VirtualMachine *vm = thread->get_machine();
-        GlobalHeap &heap = vm->get_refcounted_global_heap();
-        ASSERT_TRUE(heap.has_slab_for_address_for_testing(target_address));
+        auto &registry = vm->slab_address_registry();
+        ASSERT_TRUE(registry.contains_address(target_address));
         JitReturnSafepointObservation observation{
             fixture.code_object(L"caller"), target.raw_value()};
         vm->set_safepoint_callback_for_testing(observe_jit_return_safepoint,
@@ -2113,7 +2113,7 @@ def probe():
 
         EXPECT_EQ(target.raw_value(), result);
         EXPECT_TRUE(observation.observed);
-        EXPECT_TRUE(heap.has_slab_for_address_for_testing(target_address));
+        EXPECT_TRUE(registry.contains_address(target_address));
         EXPECT_NE(std::string::npos, trace.find(">>> enter caller\n"));
         EXPECT_EQ(std::string::npos, trace.find(">>> enter identity\n"));
     }

@@ -451,8 +451,8 @@ namespace cl
     }
 
     VirtualMachine::VirtualMachine()
-        : refcounted_global_heap(GlobalHeap::refcounted_heap()),
-          interned_global_heap(GlobalHeap::interned_heap()),
+        : refcounted_global_heap(GlobalHeap::refcounted_heap(&slab_registry)),
+          interned_global_heap(GlobalHeap::interned_heap(&slab_registry)),
           interned_strings(&interned_global_heap), range_builtin(Value::None()),
           hash_value_helper_function_(Optional<TValue<Function>>::none()),
           test_equal_helper_function_(Optional<TValue<Function>>::none()),

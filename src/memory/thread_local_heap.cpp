@@ -1,15 +1,18 @@
 #include "memory/thread_local_heap.h"
 
+#include "memory/slab_address_registry.h"
+
 #include <algorithm>
 #include <iterator>
 
 namespace cl
 {
     ThreadLocalHeap::ThreadLocalHeap(GlobalHeap *_global_heap,
+                                     SlabAddressRegistry *_slab_registry,
                                      bool *_safepoint_requested_ptr)
-        : global_heap(_global_heap),
+        : global_heap(_global_heap), slab_registry(_slab_registry),
           safepoint_requested_ptr(_safepoint_requested_ptr),
-          local_allocator(global_heap->make_new_slab())
+          local_allocator(acquire_slab())
     {
         add_active_allocator_pin(local_allocator);
         remember_ordinary_epoch_slab(local_allocator);
@@ -21,19 +24,41 @@ namespace cl
         drop_epoch_discovery_pins_and_release_slabs();
     }
 
+    SlabAllocator *ThreadLocalHeap::acquire_slab()
+    {
+        assert(slab_registry != nullptr);
+        SlabAllocator *slab = global_heap->make_new_slab();
+        slab_registry->register_slab(*slab);
+        return slab;
+    }
+
+    void ThreadLocalHeap::release_slab_if_empty(GlobalHeap *heap,
+                                                SlabAddressRegistry *registry,
+                                                SlabAllocator *slab)
+    {
+        if(slab->has_reclaim_blockers())
+        {
+            return;
+        }
+
+        registry->unregister_slab(*slab);
+        heap->return_empty_slab(slab);
+    }
+
     HeapAllocation ThreadLocalHeap::allocate_slow(size_t n_bytes)
     {
         if(n_bytes >= LargeAllocationSize)
         {
             HeapAllocation allocation =
                 global_heap->allocate_large_object(n_bytes);
+            slab_registry->register_slab(*allocation.slab);
             remember_dedicated_epoch_slab(allocation.slab, n_bytes);
             request_reclamation_if_policy_triggers();
             return allocation;
         }
 
         SlabAllocator *old_allocator = local_allocator;
-        SlabAllocator *new_allocator = global_heap->make_new_slab();
+        SlabAllocator *new_allocator = acquire_slab();
         local_allocator = new_allocator;
         add_active_allocator_pin(local_allocator);
         remember_ordinary_epoch_slab(local_allocator);
@@ -48,7 +73,7 @@ namespace cl
     void ThreadLocalHeap::switch_to_new_slabs()
     {
         SlabAllocator *old_allocator = local_allocator;
-        local_allocator = global_heap->make_new_slab();
+        local_allocator = acquire_slab();
         add_active_allocator_pin(local_allocator);
         remember_ordinary_epoch_slab(local_allocator);
         ++ordinary_inactive_slabs_since_reclamation;
@@ -59,6 +84,7 @@ namespace cl
     {
         assert(this != &child);
         assert(global_heap == child.global_heap);
+        assert(slab_registry == child.slab_registry);
 #ifndef NDEBUG
         for(SlabAllocator *allocator: child.epoch_slabs_since_reclamation)
         {
@@ -136,7 +162,7 @@ namespace cl
         }
         for(SlabAllocator *allocator: epoch_slabs_since_reclamation)
         {
-            global_heap->release_slab_if_empty(allocator);
+            release_slab_if_empty(global_heap, slab_registry, allocator);
         }
     }
 

@@ -4,7 +4,9 @@
 #include "memory/managed_frame_roots.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/scoped_root.h"
+#include "memory/slab_address_registry.h"
 #include "memory/slab_allocator.h"
+#include "runtime/fatal.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 
@@ -18,8 +20,10 @@ namespace cl
         class ReclamationContext
         {
         public:
-            ReclamationContext(GlobalHeap &heap, std::vector<HeapObject *> &zct)
-                : refcounted_heap(heap), current_zct(zct)
+            ReclamationContext(GlobalHeap &heap, SlabAddressRegistry &registry,
+                               std::vector<HeapObject *> &zct)
+                : refcounted_heap(heap), slab_registry(registry),
+                  current_zct(zct)
             {
             }
 
@@ -65,7 +69,8 @@ namespace cl
             {
                 for(SlabAllocator *slab: release_candidates)
                 {
-                    refcounted_heap.release_slab_if_empty(slab);
+                    ThreadLocalHeap::release_slab_if_empty(
+                        &refcounted_heap, &slab_registry, slab);
                 }
             }
 
@@ -119,14 +124,18 @@ namespace cl
 
             void finish_reclaim_object(HeapObject *obj)
             {
-                SlabAllocator *slab =
-                    refcounted_heap.slab_for_object_unlocked(obj);
+                SlabAllocator *slab = slab_registry.find_slab_unlocked(obj);
+                if(unlikely(slab == nullptr))
+                {
+                    fatal("missing slab for heap address");
+                }
                 obj->set_lifecycle_state(HeapLifecycleState::Dead);
                 slab->clear_valid_object(obj);
                 remember_release_candidate(slab);
             }
 
             GlobalHeap &refcounted_heap;
+            SlabAddressRegistry &slab_registry;
             std::vector<HeapObject *> &current_zct;
             absl::flat_hash_set<SlabAllocator *> release_candidate_set;
             std::vector<SlabAllocator *> release_candidates;
@@ -247,7 +256,7 @@ namespace cl
         std::vector<HeapObject *> &zero_count_table = thread.zero_count_table;
         ReclamationContext reclamation_context(
             thread.get_machine()->get_refcounted_global_heap(),
-            zero_count_table);
+            thread.get_machine()->slab_address_registry(), zero_count_table);
         ThreadState::ActivationScope active_thread(&thread);
         process_zero_count_table_entries(zero_count_table, roots,
                                          reclamation_context);

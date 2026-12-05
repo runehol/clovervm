@@ -1,5 +1,6 @@
 #include "memory/global_heap.h"
 
+#include "memory/slab_address_registry.h"
 #include "memory/thread_local_heap.h"
 #include "runtime/fatal.h"
 
@@ -8,19 +9,11 @@
 
 namespace cl
 {
-    namespace
+    GlobalHeap::GlobalHeap(SlabAddressRegistry *_slab_registry, size_t _offset,
+                           size_t _slab_size)
+        : slab_registry(_slab_registry), offset(_offset), slab_size(_slab_size)
     {
-        [[noreturn]] NOINLINE void
-        abort_missing_slab_for_address(const void *ptr)
-        {
-            (void)ptr;
-            fatal("missing slab for heap address");
-        }
-    }  // namespace
-
-    GlobalHeap::GlobalHeap(size_t _offset, size_t _slab_size)
-        : offset(_offset), slab_size(_slab_size)
-    {
+        assert(slab_registry != nullptr);
         assert(offset < value_ptr_granularity);
     }
 
@@ -34,33 +27,16 @@ namespace cl
         const std::lock_guard<std::mutex> lock(heap_mutex);
         if(actual_slab_size == slab_size)
         {
-            SlabAllocator *cached_slab = try_take_cached_empty_slab_locked();
-            if(cached_slab != nullptr)
+            if(SlabAllocator *cached_slab = try_take_cached_empty_slab_locked())
             {
-                slab_registry.register_slab(*cached_slab);
                 return cached_slab;
             }
         }
 
-        SlabAllocator *slab =
-            slabs
-                .emplace_front(
-                    std::make_unique<SlabAllocator>(offset, actual_slab_size))
-                .get();
-        slab_registry.register_slab(*slab);
-        return slab;
-    }
-
-    SlabAllocator *GlobalHeap::slab_for_address_unlocked(const void *ptr) const
-    {
-        SlabAllocator *slab = slab_registry.find_slab_unlocked(ptr);
-        if(unlikely(slab == nullptr))
-        {
-            assert(false &&
-                   "address is not covered by this heap's slab lookup");
-            abort_missing_slab_for_address(ptr);
-        }
-        return slab;
+        return slabs
+            .emplace_front(
+                std::make_unique<SlabAllocator>(offset, actual_slab_size))
+            .get();
     }
 
     void GlobalHeap::erase_slab_locked(SlabAllocator *slab)
@@ -100,24 +76,19 @@ namespace cl
         return slab;
     }
 
-    bool GlobalHeap::release_slab_if_empty(SlabAllocator *slab)
+    void GlobalHeap::return_empty_slab(SlabAllocator *slab)
     {
         assert(slab != nullptr);
         const std::lock_guard<std::mutex> lock(heap_mutex);
-        if(slab->has_reclaim_blockers())
-        {
-            return false;
-        }
-
-        slab_registry.unregister_slab(*slab);
+        assert(!slab->has_reclaim_blockers());
+        assert(!slab_registry->contains_address(slab->start()));
         if(slab->size() == slab_size)
         {
             cache_empty_slab_locked(slab);
-            return true;
+            return;
         }
 
         erase_slab_locked(slab);
-        return true;
     }
 
     HeapAllocation GlobalHeap::allocate_large_object(size_t n_bytes)
@@ -139,13 +110,9 @@ namespace cl
     {
         const std::lock_guard<std::mutex> lock(global_allocator_mutex);
         if(global_allocator == nullptr)
-            global_allocator = std::make_unique<ThreadLocalHeap>(this);
+            global_allocator =
+                std::make_unique<ThreadLocalHeap>(this, slab_registry);
         return global_allocator->allocate(n_bytes);
-    }
-
-    void GlobalHeap::mark_valid_object(HeapObject *obj)
-    {
-        slab_for_object_unlocked(obj)->mark_valid_object(obj);
     }
 
     uint64_t GlobalHeap::total_reclaim_blockers_for_testing() const
@@ -170,16 +137,19 @@ namespace cl
         return total;
     }
 
-    bool GlobalHeap::has_slab_for_address_for_testing(const void *ptr) const
-    {
-        return slab_registry.contains_address(ptr);
-    }
-
     size_t GlobalHeap::empty_slab_cache_size_for_testing() const
     {
         const std::lock_guard<std::mutex> lock(heap_mutex);
         return empty_slab_cache.size();
     }
 
-    GlobalHeap::~GlobalHeap() = default;
+    GlobalHeap::~GlobalHeap()
+    {
+        global_allocator.reset();
+        for(const auto &slab: slabs)
+        {
+            if(slab_registry->contains_address(slab->start()))
+                slab_registry->unregister_slab(*slab);
+        }
+    }
 }  // namespace cl

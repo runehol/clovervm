@@ -19,10 +19,16 @@ objects stay in place. Most allocation pressure stays on the moving heap.
 ## Shared slab allocator
 
 Separate mapping ownership from preparation for allocation. The constructor
-maps the requested extent. The global heap owns and indexes mappings and can
-pool empty slabs by mapping size. The allocator that takes a slab from the
-global heap calls `initialize` before installing it as its current slab or
-allocating from it.
+maps the requested extent. The global heap owns mappings and can pool empty
+slabs by mapping size. The allocator that takes a slab from the global heap
+calls `initialize` before installing it as its current slab or allocating from
+it.
+
+The VM owns the address registry. The ordinary and interned thread-local
+allocators register slabs after acquisition and unregister them before return.
+The registry uses its own lock for updates. Reclamation looks up slabs without
+locking at a committed safepoint. Moving storage can skip registration, and the
+stable heap can use the registry if a caller needs address-to-slab lookup.
 
 A newly mapped slab starts `Uninitialized`. Returning a slab to the pool
 returns it to that state after the current owner has established that the
@@ -79,7 +85,7 @@ object and make its slot available while live neighbors remain in the slab.
 
 ### Slabs and thread ownership
 
-- The stable heap globally owns and indexes every slab. The sweep can enumerate
+- The stable heap globally owns and tracks every slab. The sweep can enumerate
   occupied slots in every slab, including slabs that are inactive for allocation.
 - Each ordinary slab serves one size class. A thread acquires a current slab
   lazily for each class it uses. If that slab is exhausted, the thread first
@@ -94,9 +100,9 @@ object and make its slot available while live neighbors remain in the slab.
   object is retired and the mapping has no remaining holds.
 
 This follows the ownership split of the existing allocator. `GlobalHeap` owns
-and registers mappings, and `ThreadLocalHeap` holds the current bump slab. The
-existing allocator already has a dedicated large-object path and an empty-slab
-cache. Stable slabs add reuse within a partially occupied slab. [Global heap](../src/memory/global_heap.cpp) · [Thread-local heap](../src/memory/thread_local_heap.cpp)
+mappings, and `ThreadLocalHeap` holds the current bump slab. The existing
+allocator already has a dedicated large-object path and an empty-slab cache.
+Stable slabs add reuse within a partially occupied slab. [Global heap](../src/memory/global_heap.cpp) · [Thread-local heap](../src/memory/thread_local_heap.cpp)
 
 ### Slot layout and reuse
 

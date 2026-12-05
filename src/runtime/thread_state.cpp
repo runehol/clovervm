@@ -91,6 +91,7 @@ namespace cl
         : machine(_machine), code_cache_(_code_cache),
           safepoint_requested_ptr(machine->safepoint_requested_ptr()),
           refcounted_heap(&machine->get_refcounted_global_heap(),
+                          &machine->slab_address_registry(),
                           machine->safepoint_requested_ptr()),
           stack(1024 * 1024)
     {

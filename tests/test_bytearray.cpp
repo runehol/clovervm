@@ -157,9 +157,8 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
     ASSERT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
     context.vm().run_heap_reclamation();
     context.vm().run_heap_reclamation();
-    EXPECT_FALSE(context.vm()
-                     .get_refcounted_global_heap()
-                     .has_slab_for_address_for_testing(backing_address));
+    EXPECT_FALSE(
+        context.vm().slab_address_registry().contains_address(backing_address));
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());
     thread->clear_pending_exception();

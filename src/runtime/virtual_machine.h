@@ -20,6 +20,7 @@
 #include "builtin_types/str.h"
 #include "memory/global_heap.h"
 #include "memory/heap_reference_slot.h"
+#include "memory/slab_address_registry.h"
 #include "object_model/class_object.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/owned.h"
@@ -120,6 +121,7 @@ namespace cl
             return refcounted_global_heap;
         }
         GlobalHeap &get_interned_global_heap() { return interned_global_heap; }
+        SlabAddressRegistry &slab_address_registry() { return slab_registry; }
 
         template <typename Source>
         TValue<String> get_or_create_interned_string_value(const Source &str)
@@ -490,6 +492,8 @@ namespace cl
         // Declared before the heaps so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.
         std::vector<std::unique_ptr<jit::CodeCache>> jit_code_caches;
+        // Both heaps and their thread-local allocators borrow this registry.
+        SlabAddressRegistry slab_registry;
         GlobalHeap refcounted_global_heap;
         GlobalHeap interned_global_heap;
         std::vector<std::unique_ptr<ThreadState>> threads;

@@ -22,6 +22,7 @@ namespace cl
             DefaultSlabSize;
 
         ThreadLocalHeap(GlobalHeap *_global_heap,
+                        SlabAddressRegistry *_slab_registry,
                         bool *_safepoint_requested_ptr = nullptr);
         ~ThreadLocalHeap();
 
@@ -50,10 +51,9 @@ namespace cl
             }
         }
         [[nodiscard]] std::vector<SlabAllocator *> finish_reclamation_epoch();
-        void mark_valid_object(HeapObject *obj)
-        {
-            global_heap->mark_valid_object(obj);
-        }
+        static void release_slab_if_empty(GlobalHeap *heap,
+                                          SlabAddressRegistry *registry,
+                                          SlabAllocator *slab);
         size_t epoch_slab_count() const
         {
             return epoch_slabs_since_reclamation.size();
@@ -86,6 +86,7 @@ namespace cl
 
     private:
         NOINLINE HeapAllocation allocate_slow(size_t n_bytes);
+        SlabAllocator *acquire_slab();
         void add_active_allocator_pin(SlabAllocator *allocator)
         {
             allocator->add_active_allocator_pin();
@@ -107,6 +108,7 @@ namespace cl
         bool owns_epoch_slab(SlabAllocator *allocator) const;
 
         GlobalHeap *global_heap;
+        SlabAddressRegistry *slab_registry;
         bool *safepoint_requested_ptr;
         SlabAllocator *local_allocator;
         std::vector<SlabAllocator *> epoch_slabs_since_reclamation;
