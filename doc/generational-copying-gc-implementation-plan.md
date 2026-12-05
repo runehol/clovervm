@@ -493,6 +493,27 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
 - **4e: Native handles and callers.** Migrate safepoint-crossing native locals
   and settle handle-cell address stability, overflow chunks, and interior
   pointers.
+  A read-only audit of `988198b4` found three open callback paths. Review
+  and verify each as a separate slice before enabling movement:
+  - [ ] **Operator fallback.** The walk reloads its scoped operand cells after
+    a managed callback, but the opcode can dispatch the selected fallback
+    with its earlier copies. Check whether the miss and retry paths can
+    reload the operands from frame registers, the rooted accumulator, and the
+    saved continuation slot. Preserve the cache-hit path.
+  - [ ] **Native module registration.** The initializer frame publishes the
+    module, but the builder caches a raw pointer and the importer holds a
+    separate owning copy. Settle which writable cell registration reads and
+    how the importer releases the relocated module. Preserve the post-init
+    lookup in `sys.modules`.
+  - [ ] **Native dictionary set and contains.** A managed `__hash__` or
+    `__eq__` callback can rewrite the extension handles while the native
+    operation still holds the old receiver or operands. Scope the first fix
+    to `clover_dict_set_item` and `clover_dict_contains`, including their
+    existing probes and mutation checks.
+
+  For each slice, rewrite the authoritative cells in a controlled re-entry
+  test and verify that the resumed consumer reads the replacement. Account
+  for any owning cell the test rewrites.
 - **4f: JIT boundaries and closure audit.** Cover supported JIT safepoints and
   test complete root coverage. Preserve transition execution's no-safepoint
   contract; do not introduce loop-backedge safepoints in this work.
