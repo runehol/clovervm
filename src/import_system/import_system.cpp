@@ -15,6 +15,7 @@
 #include "compiler/source_text.h"
 #include "import_system/module_finder.h"
 #include "import_system/native_extension_loader.h"
+#include "memory/scoped_root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/owned.h"
@@ -513,6 +514,7 @@ namespace cl
             Dict *modules = thread->get_machine()->imported_modules().extract();
             Owned<TValue<ModuleObject>> module(
                 create_module_from_spec(thread, spec, name));
+            ScopedRoot module_root(*thread, HeapReferenceSlot(&module));
             CL_TRY(modules->set_item_for_str(thread, name, module.raw_value()));
 
             Value result =

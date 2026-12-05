@@ -5,14 +5,14 @@
 
 namespace cl
 {
-    class ModuleObject;
     class ThreadState;
+    class Value;
 }  // namespace cl
 
 struct clover_native_module_builder
 {
     cl::ThreadState *thread;
-    cl::ModuleObject *module;
+    const cl::Value *module_slot;
 };
 
 #endif  // CL_NATIVE_MODULE_API_INTERNAL_H

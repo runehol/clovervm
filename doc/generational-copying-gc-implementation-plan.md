@@ -495,21 +495,21 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   pointers.
   A read-only audit of `988198b4` found three open callback paths. Review
   and verify each as a separate slice before enabling movement:
-  - [ ] **Operator fallback.** The walk reloads its scoped operand cells after
-    a managed callback, but the opcode can dispatch the selected fallback
-    with its earlier copies. Check whether the miss and retry paths can
-    reload the operands from frame registers, the rooted accumulator, and the
-    saved continuation slot. Preserve the cache-hit path.
-  - [ ] **Native module registration.** The initializer frame publishes the
-    module, but the builder caches a raw pointer and the importer holds a
-    separate owning copy. Settle which writable cell registration reads and
-    how the importer releases the relocated module. Preserve the post-init
-    lookup in `sys.modules`.
-  - [ ] **Native dictionary set and contains.** A managed `__hash__` or
-    `__eq__` callback can rewrite the extension handles while the native
-    operation still holds the old receiver or operands. Scope the first fix
-    to `clover_dict_set_item` and `clover_dict_contains`, including their
-    existing probes and mutation checks.
+  - [x] **Operator fallback.** After the walk, dispatch reloads operands from
+    frame registers, the rooted accumulator, or the retry slot. An
+    `x += y` regression rewrites both operands during descriptor re-entry
+    inside the retry and verifies that the reflected method uses them.
+    The regular Debug and Release opcode-frame checks passed.
+  - [x] **Native module registration.** The builder reloads the module from
+    the initializer frame's parameter slot at each registration. A scoped
+    root protects the importer's owning cell through its last use. The
+    focused re-entry test rewrites both cells and checks value and function
+    registration, ownership release, and the post-init `sys.modules` lookup.
+  - [x] **Native dictionary set and contains.** The two C API entry points
+    keep the exact-string fast path and use the builtin managed methods
+    for other cases. Their frame slots keep the receiver and operands
+    writable across `__hash__` and `__eq__`. The focused C API regression
+    rewrites those slots and checks that set and contains use the replacements.
 
   For each slice, rewrite the authoritative cells in a controlled re-entry
   test and verify that the resumed consumer reads the replacement. Account

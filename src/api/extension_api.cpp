@@ -11,6 +11,7 @@
 #include "builtin_types/tuple.h"
 #include "builtin_types/unicode.h"
 #include "object_model/class_object.h"
+#include "object_model/function.h"
 #include "object_model/owned.h"
 #include "object_model/typed_value.h"
 #include "runtime/os_error.h"
@@ -88,6 +89,23 @@ namespace cl
                 return nullptr;
             }
             return value.get_ptr<Dict>();
+        }
+
+        bool can_use_string_keyed_dict(ThreadState *thread, const Dict *dict,
+                                       Value key)
+        {
+            return dict->get_shape() ==
+                       thread->get_exact_dict_string_key_shape() &&
+                   is_exact_string(thread, key);
+        }
+
+        TValue<Function> builtin_dict_method(ThreadState *thread,
+                                             const wchar_t *name)
+        {
+            VirtualMachine *vm = thread->get_machine();
+            return TValue<Function>::from_value_assumed(
+                vm->dict_class()->get_own_property(
+                    vm->get_or_create_interned_string_value(name)));
         }
 
         std::optional<Owned<TValue<String>>>
@@ -727,13 +745,25 @@ extern "C" CL_EXPORT clover_status clover_dict_contains(clover_context *ctx,
     {
         return CLOVER_STATUS_ERROR;
     }
-    cl::Expected<bool> result =
-        unwrapped_dict->contains(ctx->thread, unwrapped_key);
-    if(result.has_exception())
+    if(cl::can_use_string_keyed_dict(ctx->thread, unwrapped_dict,
+                                     unwrapped_key))
+    {
+        auto result = unwrapped_dict->contains(ctx->thread, unwrapped_key);
+        if(result.has_exception())
+        {
+            return CLOVER_STATUS_ERROR;
+        }
+        *out = result.value();
+        return CLOVER_STATUS_OK;
+    }
+    cl::Value result = ctx->thread->call_clovervm_function(
+        cl::builtin_dict_method(ctx->thread, L"__contains__"),
+        cl::Value::from_oop(unwrapped_dict), unwrapped_key);
+    if(result.is_exception_marker())
     {
         return CLOVER_STATUS_ERROR;
     }
-    *out = result.value();
+    *out = result == cl::Value::True();
     return CLOVER_STATUS_OK;
 }
 
@@ -751,10 +781,20 @@ extern "C" CL_EXPORT clover_status clover_dict_set_item(clover_context *ctx,
     {
         return CLOVER_STATUS_ERROR;
     }
-    return unwrapped_dict->set_item(ctx->thread, unwrapped_key, unwrapped_value)
-                   .has_exception()
-               ? CLOVER_STATUS_ERROR
-               : CLOVER_STATUS_OK;
+    if(cl::can_use_string_keyed_dict(ctx->thread, unwrapped_dict,
+                                     unwrapped_key))
+    {
+        return unwrapped_dict
+                       ->set_item(ctx->thread, unwrapped_key, unwrapped_value)
+                       .has_exception()
+                   ? CLOVER_STATUS_ERROR
+                   : CLOVER_STATUS_OK;
+    }
+    cl::Value result = ctx->thread->call_clovervm_function(
+        cl::builtin_dict_method(ctx->thread, L"__setitem__"),
+        cl::Value::from_oop(unwrapped_dict), unwrapped_key, unwrapped_value);
+    return result.is_exception_marker() ? CLOVER_STATUS_ERROR
+                                        : CLOVER_STATUS_OK;
 }
 
 extern "C" CL_EXPORT clover_status clover_dict_del_item(clover_context *ctx,

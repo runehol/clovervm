@@ -21,6 +21,7 @@
 #include "import_system/module_global.h"
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/scoped_root.h"
 #include "object_model/attr.h"
 #include "object_model/bound_method.h"
 #include "object_model/cell.h"
@@ -12110,6 +12111,110 @@ for repeat in range(3):
     assert run(Left()) == 42
 True
 )"));
+}
+
+TEST(Interpreter, inplace_operator_retry_reloads_operands_after_reentry)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    OwnedHeapPtr<CodeObject> module{context.compile_file(LR"(
+def decline(other):
+    return NotImplemented
+
+class Fallback:
+    def bind_retry(self, obj, owner):
+        return decline
+    __get__ = bind_retry
+
+class Left:
+    __add__ = Fallback()
+    def __iadd__(self, other):
+        return NotImplemented
+
+class Right:
+    def __radd__(self, other):
+        return 10 * other.marker + self.marker
+
+x = Left()
+x.marker = 2
+y = Right()
+y.marker = 3
+replacement_x = Left()
+replacement_x.marker = 7
+replacement_y = Right()
+replacement_y.marker = 9
+
+def retry(x, y):
+    x += y
+    return x
+)")};
+    ASSERT_FALSE(
+        thread->run_clovervm_code_object(module.get()).is_exception_marker());
+    auto global = [&](const wchar_t *name) {
+        return load_global_from_module_for_test(module.get(),
+                                                interned_string(name));
+    };
+    auto retry = TValue<Function>::from_value_assumed(global(L"retry"));
+    struct Observation
+    {
+        CodeObject *retry;
+        TValue<String> callback;
+        Value x;
+        Value y;
+        Value replacement_x;
+        Value replacement_y;
+        Value *saved_y = nullptr;
+        bool rewrote = false;
+    } observed{retry.extract()->code_object.extract(),
+               interned_string(L"bind_retry"),
+               global(L"x"),
+               global(L"y"),
+               global(L"replacement_x"),
+               global(L"replacement_y")};
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value accumulator, Value *,
+           CodeObject *code, uint32_t offset,
+           const PublishedFrameState &record) {
+            auto &state = *static_cast<Observation *>(opaque);
+            if(code == state.retry &&
+               accumulator.is_not_implemented_singleton() &&
+               Bytecode(code->code[offset]) ==
+                   Bytecode::CheckOperatorNotImplemented)
+            {
+                state.saved_y = record.frame_low();
+                EXPECT_EQ(state.y, *state.saved_y);
+            }
+            if(code->name.value() != state.callback ||
+               offset != bytecode_length(Bytecode::Enter))
+            {
+                return;
+            }
+            ASSERT_NE(nullptr, state.saved_y);
+            auto rewrite = [&](HeapReferenceSlot slot) {
+                if(slot.load_pointer() == state.x.as.ptr)
+                {
+                    slot.rewrite_pointer(state.replacement_x.as.ptr);
+                }
+                else if(slot.load_pointer() == state.y.as.ptr)
+                {
+                    slot.rewrite_pointer(state.replacement_y.as.ptr);
+                }
+            };
+            visit_managed_frame_root_slots(*thread, record, rewrite);
+            thread->visit_published_root_slots(rewrite);
+            thread->visit_native_root_slots(rewrite);
+            EXPECT_EQ(state.replacement_y, *state.saved_y);
+            state.rewrote = true;
+        },
+        &observed);
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    Value result =
+        thread->call_clovervm_function(retry, observed.x, observed.y);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_TRUE(observed.rewrote);
+    EXPECT_EQ(Value::from_smi(79), result);
 }
 
 TEST(Interpreter, return_safepoints_root_pending_continuation_values)
