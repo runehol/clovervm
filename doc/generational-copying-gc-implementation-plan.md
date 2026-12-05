@@ -110,6 +110,10 @@ order for the remaining work.
   the backlink and forward transition retain their targets. Verify both mark
   failure probes.
   [Shape transition trace test](../tests/test_gc_mark_phase.cpp)
+- [x] Trace a list after backing replacement. Verify the replacement's cell
+  count and extents, mark both elements, and leave the retired backing
+  unmarked. Suppressing backing traversal loses both element marks.
+  [List backing trace test](../tests/test_gc_mark_phase.cpp)
 - [ ] Complete the supported live-heap root and layout audits, including
   reachable-slot and extent checks where the layout contract requires them.
 - [ ] Compare remembered coverage against an exhaustive scan once the

@@ -2,6 +2,7 @@
 #include "gc_test_heap.h"
 
 #include "builtin_types/float.h"
+#include "builtin_types/list.h"
 #include "builtin_types/str.h"
 #include "gc/clover_heap_adapter.h"
 #include "memory/scoped_root.h"
@@ -532,4 +533,94 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     EXPECT_EQ(cl::Value::from_smi(42), result);
     EXPECT_EQ(1u, observation.polls);
     EXPECT_EQ(middle, cell);
+}
+
+TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
+{
+    cl::test::VmTestContext context;
+    cl::VirtualMachine &vm = context.vm();
+    cl::ThreadState &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+
+    cl::CodeObject *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::OwnedHeapPtr<cl::CodeObject> code(program);
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    auto *list = thread.make_object_raw<cl::List>();
+    list->reserve(2);
+    const std::array values{
+        thread.make_object_value<cl::Float>(17.25).raw_value(),
+        thread.make_object_value<cl::Float>(29.5).raw_value()};
+    for(cl::Value value: values)
+        list->append(value);
+
+    auto find_backing = [list] {
+        cl::ValueArrayBacking *backing = nullptr;
+        cl::visit_strong_reference_slots(list, [&](cl::HeapReferenceSlot slot) {
+            cl::HeapObject *target = slot.load_pointer();
+            if(target != nullptr && target->native_layout_id() ==
+                                        cl::NativeLayoutId::ValueArrayBacking)
+            {
+                EXPECT_EQ(nullptr, backing);
+                backing = static_cast<cl::ValueArrayBacking *>(target);
+            }
+        });
+        return backing;
+    };
+    // Keep the old backing allocated under RC after the list replaces it.
+    cl::OwnedHeapPtr<cl::ValueArrayBacking> retired(find_backing());
+    ASSERT_NE(nullptr, retired.get());
+    constexpr size_t replacement_capacity = 8;
+    list->reserve(replacement_capacity);
+    cl::ValueArrayBacking *replacement = find_backing();
+    ASSERT_NE(nullptr, replacement);
+    ASSERT_NE(retired.get(), replacement);
+
+    cl::HeapObject *cell = list;
+    cl::ScopedRoot root(thread, cl::HeapReferenceSlot(&cell));
+    struct Observation
+    {
+        cl::List *list;
+        cl::ValueArrayBacking *replacement;
+        cl::ValueArrayBacking *retired;
+        std::array<cl::Value, 2> values;
+        unsigned polls = 0;
+    } observation{list, replacement, retired.get(), values};
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            ++state.polls;
+            EXPECT_TRUE(marks.is_marked(state.list));
+            EXPECT_TRUE(marks.is_marked(state.replacement));
+            EXPECT_FALSE(marks.is_marked(state.retired));
+            ASSERT_EQ(state.values.size(), state.list->size());
+            for(size_t index = 0; index < state.values.size(); ++index)
+            {
+                EXPECT_TRUE(marks.is_marked(state.values[index].as.ptr))
+                    << "list item " << index;
+                EXPECT_EQ(state.values[index],
+                          state.list->item_unchecked(index));
+            }
+
+            size_t visited = 0;
+            cl::visit_strong_reference_slots(
+                state.replacement, [&](cl::HeapReferenceSlot) { ++visited; });
+            EXPECT_EQ(size_t{replacement_capacity}, visited);
+            constexpr size_t expected_extent =
+                CL_OFFSETOF(cl::ValueArrayBacking, elements) +
+                replacement_capacity * sizeof(cl::Value);
+            cl::NativeLayoutInfo info =
+                cl::native_layout_info(state.replacement);
+            EXPECT_EQ(expected_extent, info.allocated_size);
+            EXPECT_EQ(expected_extent, info.copy_size);
+        },
+        &observation);
+    vm.request_safepoint();
+    cl::Value result = thread.run_clovervm_code_object(program);
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+
+    EXPECT_EQ(cl::Value::from_smi(42), result);
+    EXPECT_EQ(1u, observation.polls);
+    EXPECT_EQ(list, cell);
 }
