@@ -7322,6 +7322,8 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
+    test_context.vm().set_fire_every_safepoint_for_testing(true);
+    test_context.vm().request_safepoint();
     TValue<String> dunder_str_name(
         test_context.vm().get_or_create_interned_string_value(L"__str__"));
     TValue<String> dunder_repr_name(
@@ -7343,14 +7345,14 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
         test_context.vm().get_or_create_interned_string_value(L"a'b\n");
     expect_method_string(string.raw_value(), dunder_repr_name, L"'a\\'b\\n'");
 
-    List *list = test_context.thread()->make_object_raw<List>();
-    list->append(Value::from_smi(42));
-    list->append(Value::True());
-    list->append(Value::None());
-    list->append(string.raw_value());
-    expect_method_string(Value::from_oop(list), dunder_repr_name,
+    Owned<TValue<List>> list(test_context.thread()->make_object_value<List>());
+    list.extract()->append(Value::from_smi(42));
+    list.extract()->append(Value::True());
+    list.extract()->append(Value::None());
+    list.extract()->append(string.raw_value());
+    expect_method_string(list.raw_value(), dunder_repr_name,
                          L"[42, True, None, 'a\\'b\\n']");
-    expect_method_string(Value::from_oop(list), dunder_str_name,
+    expect_method_string(list.raw_value(), dunder_str_name,
                          L"[42, True, None, 'a\\'b\\n']");
 
     Tuple *empty_tuple = test_context.thread()->make_object_raw<Tuple>(0);
@@ -7367,7 +7369,9 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
     expect_method_string(Value::from_oop(tuple), dunder_str_name,
                          L"(42, 'a\\'b\\n')");
 
-    Dict *dict = test_context.thread()->make_object_raw<Dict>();
+    Owned<TValue<Dict>> dict_owner(
+        test_context.thread()->make_object_value<Dict>());
+    Dict *dict = dict_owner.extract();
     TValue<String> alpha =
         test_context.vm().get_or_create_interned_string_value(L"alpha");
     TValue<String> beta =
@@ -7399,30 +7403,19 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
         reordered_dict
             ->set_item_for_str(test_context.thread(), alpha, Value::from_smi(1))
             .has_exception());
-    Value dict_str = test_context.thread()->call_clovervm_method(
-        Value::from_oop(dict), dunder_str_name);
-    Value reordered_dict_str = test_context.thread()->call_clovervm_method(
-        Value::from_oop(reordered_dict), dunder_str_name);
-    ASSERT_FALSE(dict_str.is_exception_marker());
-    ASSERT_FALSE(reordered_dict_str.is_exception_marker());
-    ASSERT_TRUE(has_native_layout<String>(dict_str));
-    ASSERT_TRUE(has_native_layout<String>(reordered_dict_str));
-    EXPECT_NE(dict_str, reordered_dict_str);
-    EXPECT_STREQ(L"{'beta': True, 'alpha': 1}",
-                 string_as_wchar_t(
-                     TValue<String>::from_value_assumed(reordered_dict_str)));
-    EXPECT_FALSE(test_context.thread()->has_pending_exception());
+    expect_method_string(Value::from_oop(reordered_dict), dunder_str_name,
+                         L"{'beta': True, 'alpha': 1}");
 
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"Plain"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
         class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
-    Instance *instance =
-        test_context.thread()->make_internal_raw<Instance>(cls);
-    expect_method_string(Value::from_oop(instance), dunder_repr_name,
+    Owned<TValue<Instance>> instance(
+        test_context.thread()->make_internal_value<Instance>(cls));
+    expect_method_string(instance.raw_value(), dunder_repr_name,
                          L"<Plain object>");
-    expect_method_string(Value::from_oop(instance), dunder_str_name,
+    expect_method_string(instance.raw_value(), dunder_str_name,
                          L"<Plain object>");
 }
 
@@ -9541,8 +9534,11 @@ TEST(Interpreter, float_objects_have_builtin_class_and_string_methods)
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
 
-    Value value =
-        test_context.thread()->make_object_value<Float>(1.5).raw_value();
+    test_context.vm().set_fire_every_safepoint_for_testing(true);
+    test_context.vm().request_safepoint();
+    Owned<TValue<Float>> receiver(
+        test_context.thread()->make_object_value<Float>(1.5));
+    Value value = receiver.raw_value();
     ASSERT_TRUE(has_native_layout<Float>(value));
     EXPECT_EQ(NativeLayoutId::Float,
               value.get_ptr<Object>()->native_layout_id());
@@ -9616,8 +9612,9 @@ TEST(Interpreter, float_objects_have_builtin_class_and_string_methods)
         value, dunder_eq_name,
         test_context.thread()->make_object_value<Float>(1.5).raw_value());
     EXPECT_EQ(Value::True(), equal_float);
-    Value one_value =
-        test_context.thread()->make_object_value<Float>(1.0).raw_value();
+    Owned<TValue<Float>> one_receiver(
+        test_context.thread()->make_object_value<Float>(1.0));
+    Value one_value = one_receiver.raw_value();
     EXPECT_EQ(Value::True(),
               test_context.thread()->call_clovervm_method(
                   one_value, dunder_eq_name, Value::from_smi(1)));
