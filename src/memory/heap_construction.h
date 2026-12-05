@@ -74,7 +74,7 @@ namespace cl
         {
             obj->make_non_moving();
         }
-        allocation.slab->mark_valid_object(obj);
+        allocation.slab->tracked_bump_mark_valid_object(obj);
         return obj;
     }
 }  // namespace cl

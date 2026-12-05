@@ -46,7 +46,7 @@ namespace cl
         bool slab_has_valid_object(SlabAllocator *slab, HeapObject *target)
         {
             bool found = false;
-            slab->for_each_valid_object([&](HeapObject *obj) {
+            slab->tracked_bump_for_each_valid_object([&](HeapObject *obj) {
                 if(obj == target)
                 {
                     found = true;
@@ -663,7 +663,7 @@ namespace cl
         ASSERT_TRUE(registry.contains_address(tuple_address));
         SlabAllocator *slab = registry.find_slab_unlocked(tuple);
         EXPECT_EQ(1u, slab->slab_pin_count());
-        ASSERT_EQ(1u, slab->count_valid_objects_slow());
+        ASSERT_EQ(1u, slab->tracked_bump_count_valid_objects_slow());
         uint64_t valid_objects_after_alloc = heap.count_valid_objects_slow();
 
         context.vm().run_heap_reclamation();
@@ -717,7 +717,7 @@ namespace cl
 
         EXPECT_TRUE(registry.contains_address(tuple_address));
         EXPECT_EQ(0u, slab->slab_pin_count());
-        EXPECT_EQ(1u, slab->count_valid_objects_slow());
+        EXPECT_EQ(1u, slab->tracked_bump_count_valid_objects_slow());
         EXPECT_EQ(HeapLifecycleState::InZct, tuple->lifecycle_state());
         EXPECT_TRUE(thread->zero_count_table_contains_for_testing(tuple));
     }

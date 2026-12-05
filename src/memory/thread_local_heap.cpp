@@ -1,6 +1,7 @@
 #include "memory/thread_local_heap.h"
 
 #include "memory/slab_address_registry.h"
+#include "runtime/fatal.h"
 
 #include <algorithm>
 #include <iterator>
@@ -26,32 +27,54 @@ namespace cl
 
     SlabAllocator *ThreadLocalHeap::acquire_slab()
     {
-        assert(slab_registry != nullptr);
-        SlabAllocator *slab = global_heap->make_new_slab();
-        slab_registry->register_slab(*slab);
+        SlabAllocator *slab = global_heap->acquire_slab();
+        initialize_slab(*slab);
         return slab;
+    }
+
+    void ThreadLocalHeap::initialize_slab(SlabAllocator &slab)
+    {
+        assert(slab_registry != nullptr);
+        slab.initialize(SlabMode::TrackedBump, global_heap->slab_offset());
+        slab_registry->register_slab(slab);
     }
 
     void ThreadLocalHeap::release_slab_if_empty(GlobalHeap *heap,
                                                 SlabAddressRegistry *registry,
                                                 SlabAllocator *slab)
     {
-        if(slab->has_reclaim_blockers())
+        if(slab->tracked_bump_has_reclaim_blockers())
         {
             return;
         }
 
         registry->unregister_slab(*slab);
+        slab->tracked_bump_deinitialize();
         heap->return_empty_slab(slab);
+    }
+
+    HeapAllocation ThreadLocalHeap::allocate_large_object(size_t n_bytes)
+    {
+        size_t padding = (size_t(0) - n_bytes) & (value_ptr_granularity - 1);
+        size_t aligned_size = n_bytes + padding;
+        size_t offset = global_heap->slab_offset();
+        if(unlikely(aligned_size < n_bytes || aligned_size > SIZE_MAX - offset))
+        {
+            fatal("large allocation size overflow");
+        }
+
+        SlabAllocator *slab = global_heap->acquire_slab(offset + aligned_size);
+        initialize_slab(*slab);
+        char *memory = slab->tracked_bump_allocate(n_bytes);
+        assert(memory != nullptr);
+        return {memory, slab};
     }
 
     HeapAllocation ThreadLocalHeap::allocate_slow(size_t n_bytes)
     {
         if(n_bytes >= LargeAllocationSize)
         {
-            HeapAllocation allocation =
-                global_heap->allocate_large_object(n_bytes);
-            slab_registry->register_slab(*allocation.slab);
+            HeapAllocation allocation = allocate_large_object(n_bytes);
             remember_dedicated_epoch_slab(allocation.slab, n_bytes);
             request_reclamation_if_policy_triggers();
             return allocation;
@@ -65,7 +88,7 @@ namespace cl
         ++ordinary_inactive_slabs_since_reclamation;
         drop_active_allocator_pin(old_allocator);
         request_reclamation_if_policy_triggers();
-        char *memory = local_allocator->allocate(n_bytes);
+        char *memory = local_allocator->tracked_bump_allocate(n_bytes);
         assert(memory != nullptr);
         return {memory, local_allocator};
     }
@@ -122,7 +145,7 @@ namespace cl
         assert(std::find(epoch_slabs_since_reclamation.begin(),
                          epoch_slabs_since_reclamation.end(),
                          allocator) == epoch_slabs_since_reclamation.end());
-        allocator->add_epoch_discovery_pin();
+        allocator->tracked_bump_add_epoch_discovery_pin();
         epoch_slabs_since_reclamation.push_back(allocator);
     }
 
@@ -158,7 +181,7 @@ namespace cl
     {
         for(SlabAllocator *allocator: epoch_slabs_since_reclamation)
         {
-            allocator->drop_epoch_discovery_pin();
+            allocator->tracked_bump_drop_epoch_discovery_pin();
         }
         for(SlabAllocator *allocator: epoch_slabs_since_reclamation)
         {

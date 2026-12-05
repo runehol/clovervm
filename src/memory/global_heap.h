@@ -39,9 +39,6 @@ namespace cl
             return GlobalHeap(registry, value_interned_ptr_tag, slab_size);
         }
 
-        HeapAllocation allocate_large_object(
-            size_t n_bytes);  // slow path allocation for large objects
-
         HeapAllocation allocate(size_t n_bytes)
         {
             return allocate_global(n_bytes);
@@ -70,19 +67,19 @@ namespace cl
                 std::forward<Args>(args)...));
         }
 
-        SlabAllocator *make_new_slab();
+        size_t slab_offset() const { return offset; }
+        SlabAllocator *acquire_slab() { return acquire_slab(slab_size); }
+        SlabAllocator *acquire_slab(size_t mapping_size);
 
-        // The caller has established that the slab is empty and unpinned and
-        // has removed its registry entries before handing it back.
+        // The caller unregisters and deinitializes the empty slab before
+        // return.
         void return_empty_slab(SlabAllocator *slab);
-        uint64_t total_reclaim_blockers_for_testing() const;
         uint64_t count_valid_objects_slow() const;
         size_t empty_slab_cache_size_for_testing() const;
 
     private:
         static constexpr size_t EmptySlabCacheCapacity = 10;
 
-        SlabAllocator *make_new_slab(size_t actual_slab_size);
         void erase_slab_locked(SlabAllocator *slab);
         void cache_empty_slab_locked(SlabAllocator *slab);
         SlabAllocator *try_take_cached_empty_slab_locked();

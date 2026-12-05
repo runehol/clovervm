@@ -38,9 +38,9 @@ namespace cl
 
     struct HeapSpace::SlabListNode
     {
-        explicit SlabListNode(size_t mapping_size)
-            : slab(tag_offset, mapping_size)
+        explicit SlabListNode(size_t mapping_size) : slab(mapping_size)
         {
+            slab.initialize(SlabMode::TrackedBump, tag_offset);
         }
 
         SlabAllocator slab;
@@ -103,10 +103,13 @@ namespace cl
         }
         size_t allocation_size = checked_round_up(allocated_bytes, stride);
 
-        char *base = slabs_ ? slabs_->slab.allocate(allocation_size) : nullptr;
+        char *base = slabs_
+                         ? slabs_->slab.tracked_bump_allocate(allocation_size)
+                         : nullptr;
         if(base == nullptr)
         {
-            base = add_slab(allocation_size).allocate(allocation_size);
+            base = add_slab(allocation_size)
+                       .tracked_bump_allocate(allocation_size);
             if(base == nullptr)
             {
                 fatal("collector reservation did not fit its new slab");

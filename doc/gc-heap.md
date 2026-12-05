@@ -25,16 +25,18 @@ calls `initialize` before installing it as its current slab or allocating from
 it.
 
 The VM owns the address registry. The ordinary and interned thread-local
-allocators register slabs after acquisition and unregister them before return.
-The registry uses its own lock for updates. Reclamation looks up slabs without
-locking at a committed safepoint. Moving storage can skip registration, and the
-stable heap can use the registry if a caller needs address-to-slab lookup.
+allocators initialize slabs before registering them. On release, they verify
+that the slab is empty and unpinned, unregister it while it is initialized,
+then deinitialize it before returning it to the pool. The registry uses its
+own lock for updates. Reclamation looks up slabs without locking at a committed
+safepoint. Moving storage can skip registration, and the stable heap can use the
+registry if a caller needs address-to-slab lookup.
 
-A newly mapped slab starts `Uninitialized`. Returning a slab to the pool
-returns it to that state after the current owner has established that the
-allocations are retired and no holds remain. The pool can manage the mapping
-while it is uninitialized. Allocation and reclamation methods require an
-initialized role.
+A newly mapped slab starts `Uninitialized`. The pool hands out and takes back
+slabs in that state. Allocation and reclamation methods require an initialized
+role. Heap destruction unmaps the remaining slabs after registry readers have
+stopped. Their entries live until registry destruction. The VM destroys its
+registry after the heaps.
 
 ```cpp
 explicit SlabAllocator(size_t mapping_size);
@@ -45,16 +47,18 @@ Initialization derives the first slot from the mapping base and tag offset,
 computes the usable bounds, and prepares the metadata for the selected role.
 Stable slabs require a positive stride that preserves the pointer tag. Both
 bump roles require a zero stride. Initialization requires an uninitialized slab
-and selects one of the three allocation roles.
+and selects the allocation role. The first implementation supports
+`Uninitialized` and `TrackedBump`. Both ordinary and interned allocation use
+`TrackedBump`.
 
 | Role | Allocation and reclamation |
 |---|---|
-| `Refcounted` | Preserve today's bump allocator and valid-object-start bitmap for deferred reference counting. |
+| `TrackedBump` | Preserve today's bump allocator and valid-object-start bitmap for deferred reference counting. |
 | `Moving` | Bump-allocate within the mapping. Retire evacuated slabs whole. The allocation path leaves the bitmap untouched. |
 | `Stable` | Allocate fixed-stride slots and recycle individual slots through an inline free-slot bitmap. |
 
 Allocation and reclamation entry points use role prefixes such as
-`refcounted_`, `moving_`, and `stable_`. An enum can record `Uninitialized` or the
+`tracked_bump_`, `moving_`, and `stable_`. An enum records `Uninitialized` or the
 selected role in debug builds so each entry point can assert its precondition.
 The caller selects the entry point. The release allocation path has no mode
 dispatch.

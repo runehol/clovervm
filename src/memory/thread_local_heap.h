@@ -31,7 +31,7 @@ namespace cl
         {
             if(likely(n_bytes < LargeAllocationSize))
             {
-                char *result = local_allocator->allocate(n_bytes);
+                char *result = local_allocator->tracked_bump_allocate(n_bytes);
                 if(likely(result != nullptr))
                 {
                     return {result, local_allocator};
@@ -86,14 +86,16 @@ namespace cl
 
     private:
         NOINLINE HeapAllocation allocate_slow(size_t n_bytes);
+        HeapAllocation allocate_large_object(size_t n_bytes);
         SlabAllocator *acquire_slab();
+        void initialize_slab(SlabAllocator &slab);
         void add_active_allocator_pin(SlabAllocator *allocator)
         {
-            allocator->add_active_allocator_pin();
+            allocator->tracked_bump_add_active_allocator_pin();
         }
         void drop_active_allocator_pin(SlabAllocator *allocator)
         {
-            allocator->drop_active_allocator_pin();
+            allocator->tracked_bump_drop_active_allocator_pin();
         }
         void remember_epoch_slab(SlabAllocator *allocator);
         void remember_ordinary_epoch_slab(SlabAllocator *allocator);

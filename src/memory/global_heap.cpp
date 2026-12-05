@@ -1,8 +1,6 @@
 #include "memory/global_heap.h"
 
-#include "memory/slab_address_registry.h"
 #include "memory/thread_local_heap.h"
-#include "runtime/fatal.h"
 
 #include <algorithm>
 #include <cassert>
@@ -17,25 +15,20 @@ namespace cl
         assert(offset < value_ptr_granularity);
     }
 
-    SlabAllocator *GlobalHeap::make_new_slab()
-    {
-        return make_new_slab(slab_size);
-    }
-
-    SlabAllocator *GlobalHeap::make_new_slab(size_t actual_slab_size)
+    SlabAllocator *GlobalHeap::acquire_slab(size_t mapping_size)
     {
         const std::lock_guard<std::mutex> lock(heap_mutex);
-        if(actual_slab_size == slab_size)
+        if(mapping_size == slab_size)
         {
             if(SlabAllocator *cached_slab = try_take_cached_empty_slab_locked())
             {
+                assert(!cached_slab->is_initialized());
                 return cached_slab;
             }
         }
 
         return slabs
-            .emplace_front(
-                std::make_unique<SlabAllocator>(offset, actual_slab_size))
+            .emplace_front(std::make_unique<SlabAllocator>(mapping_size))
             .get();
     }
 
@@ -54,7 +47,6 @@ namespace cl
     {
         assert(slab != nullptr);
         assert(slab->size() == slab_size);
-        slab->reset();
         empty_slab_cache.push_back(slab);
         if(empty_slab_cache.size() > EmptySlabCacheCapacity)
         {
@@ -79,9 +71,8 @@ namespace cl
     void GlobalHeap::return_empty_slab(SlabAllocator *slab)
     {
         assert(slab != nullptr);
+        assert(!slab->is_initialized());
         const std::lock_guard<std::mutex> lock(heap_mutex);
-        assert(!slab->has_reclaim_blockers());
-        assert(!slab_registry->contains_address(slab->start()));
         if(slab->size() == slab_size)
         {
             cache_empty_slab_locked(slab);
@@ -89,21 +80,6 @@ namespace cl
         }
 
         erase_slab_locked(slab);
-    }
-
-    HeapAllocation GlobalHeap::allocate_large_object(size_t n_bytes)
-    {
-        size_t padding = (size_t(0) - n_bytes) & (value_ptr_granularity - 1);
-        size_t aligned_size = n_bytes + padding;
-        if(unlikely(aligned_size < n_bytes || aligned_size > SIZE_MAX - offset))
-        {
-            fatal("large allocation size overflow");
-        }
-        size_t required_slab_size = offset + aligned_size;
-        SlabAllocator *single_allocator = make_new_slab(required_slab_size);
-        char *memory = single_allocator->allocate(n_bytes);
-        assert(memory != nullptr);
-        return {memory, single_allocator};
     }
 
     HeapAllocation GlobalHeap::allocate_global(size_t n_bytes)
@@ -115,24 +91,14 @@ namespace cl
         return global_allocator->allocate(n_bytes);
     }
 
-    uint64_t GlobalHeap::total_reclaim_blockers_for_testing() const
-    {
-        const std::lock_guard<std::mutex> lock(heap_mutex);
-        uint64_t total = 0;
-        for(const std::unique_ptr<SlabAllocator> &slab: slabs)
-        {
-            total += slab->count_reclaim_blockers_slow();
-        }
-        return total;
-    }
-
     uint64_t GlobalHeap::count_valid_objects_slow() const
     {
         const std::lock_guard<std::mutex> lock(heap_mutex);
         uint64_t total = 0;
         for(const std::unique_ptr<SlabAllocator> &slab: slabs)
         {
-            total += slab->count_valid_objects_slow();
+            if(slab->is_initialized())
+                total += slab->tracked_bump_count_valid_objects_slow();
         }
         return total;
     }
@@ -146,10 +112,8 @@ namespace cl
     GlobalHeap::~GlobalHeap()
     {
         global_allocator.reset();
-        for(const auto &slab: slabs)
-        {
-            if(slab_registry->contains_address(slab->start()))
-                slab_registry->unregister_slab(*slab);
-        }
+        // Slab destruction unmaps any remaining mappings. Their registry
+        // entries can remain until registry destruction because lookups have
+        // stopped.
     }
 }  // namespace cl

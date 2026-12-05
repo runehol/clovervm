@@ -130,7 +130,7 @@ namespace cl
                     fatal("missing slab for heap address");
                 }
                 obj->set_lifecycle_state(HeapLifecycleState::Dead);
-                slab->clear_valid_object(obj);
+                slab->tracked_bump_clear_valid_object(obj);
                 remember_release_candidate(slab);
             }
 
@@ -178,29 +178,30 @@ namespace cl
         {
             heap.for_each_epoch_slab([&zero_count_table, &roots,
                                       &context](SlabAllocator *slab) {
-                slab->for_each_valid_object([&zero_count_table, &roots,
-                                             &context](HeapObject *obj) {
-                    assert(obj != nullptr);
-                    if(obj->refcount() > 0)
-                    {
-                        return;
-                    }
-                    if(obj->lifecycle_state() != HeapLifecycleState::Normal)
-                    {
-                        return;
-                    }
+                slab->tracked_bump_for_each_valid_object(
+                    [&zero_count_table, &roots, &context](HeapObject *obj) {
+                        assert(obj != nullptr);
+                        if(obj->refcount() > 0)
+                        {
+                            return;
+                        }
+                        if(obj->lifecycle_state() != HeapLifecycleState::Normal)
+                        {
+                            return;
+                        }
 
-                    assert(obj->refcount() == 0);
-                    if(roots.contains(obj))
-                    {
-                        obj->set_lifecycle_state(HeapLifecycleState::InZct);
-                        zero_count_table.push_back(obj);
-                        return;
-                    }
+                        assert(obj->refcount() == 0);
+                        if(roots.contains(obj))
+                        {
+                            obj->set_lifecycle_state(HeapLifecycleState::InZct);
+                            zero_count_table.push_back(obj);
+                            return;
+                        }
 
-                    obj->set_lifecycle_state(HeapLifecycleState::Reclaiming);
-                    context.reclaim_object(obj);
-                });
+                        obj->set_lifecycle_state(
+                            HeapLifecycleState::Reclaiming);
+                        context.reclaim_object(obj);
+                    });
             });
         }
     }  // namespace
@@ -266,7 +267,7 @@ namespace cl
             thread.refcounted_heap.finish_reclamation_epoch();
         for(SlabAllocator *slab: finished_epoch)
         {
-            slab->drop_epoch_discovery_pin();
+            slab->tracked_bump_drop_epoch_discovery_pin();
             reclamation_context.remember_release_candidate(slab);
         }
         reclamation_context.release_empty_candidate_slabs();

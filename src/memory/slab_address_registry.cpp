@@ -8,6 +8,7 @@ namespace cl
 {
     void SlabAddressRegistry::register_slab(SlabAllocator &slab)
     {
+        assert(slab.is_initialized());
         assert(reinterpret_cast<uintptr_t>(slab.start()) %
                    SlabLookupGranuleSize ==
                0);
@@ -24,6 +25,7 @@ namespace cl
 
     void SlabAddressRegistry::unregister_slab(SlabAllocator &slab)
     {
+        assert(slab.is_initialized());
         const std::lock_guard<std::mutex> lock(mutex);
         uintptr_t first_key = key_for_address(slab.start());
         uintptr_t last_key = key_for_address(slab.end() - 1);

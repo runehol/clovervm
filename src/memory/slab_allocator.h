@@ -12,6 +12,12 @@
 
 namespace cl
 {
+    enum class SlabMode
+    {
+        Uninitialized,
+        TrackedBump,
+    };
+
     class SlabAllocator
     {
     public:
@@ -21,21 +27,34 @@ namespace cl
         static constexpr size_t ValidObjectBitmapWords =
             (ValidObjectBitmapBits + 63) / 64;
 
-        SlabAllocator(size_t offset, size_t slab_size);
+        explicit SlabAllocator(size_t slab_size);
         ~SlabAllocator();
 
-        size_t size() const { return slab_size; }
-        void reset();
+        void initialize(SlabMode mode, size_t offset, size_t stride = 0);
+        void tracked_bump_deinitialize();
 
-        void add_active_allocator_pin() { ++n_slab_pins; }
-        void drop_active_allocator_pin()
+        size_t size() const { return slab_size; }
+        bool is_initialized() const { return first_object_header != nullptr; }
+
+        void tracked_bump_add_active_allocator_pin()
         {
+            assert(mode_ == SlabMode::TrackedBump);
+            ++n_slab_pins;
+        }
+        void tracked_bump_drop_active_allocator_pin()
+        {
+            assert(mode_ == SlabMode::TrackedBump);
             assert(n_slab_pins > 0);
             --n_slab_pins;
         }
-        void add_epoch_discovery_pin() { ++n_slab_pins; }
-        void drop_epoch_discovery_pin()
+        void tracked_bump_add_epoch_discovery_pin()
         {
+            assert(mode_ == SlabMode::TrackedBump);
+            ++n_slab_pins;
+        }
+        void tracked_bump_drop_epoch_discovery_pin()
+        {
+            assert(mode_ == SlabMode::TrackedBump);
             assert(n_slab_pins > 0);
             --n_slab_pins;
         }
@@ -43,10 +62,14 @@ namespace cl
 
         char *start() const { return start_ptr; }
         char *end() const { return start_ptr + slab_size; }
-        char *first_object_slot() const { return first_object_header; }
+        char *tracked_bump_first_object_slot() const
+        {
+            assert(mode_ == SlabMode::TrackedBump);
+            return first_object_header;
+        }
 
-        void mark_valid_object(HeapObject *obj);
-        void clear_valid_object(HeapObject *obj)
+        void tracked_bump_mark_valid_object(HeapObject *obj);
+        void tracked_bump_clear_valid_object(HeapObject *obj)
         {
             size_t bit_idx = valid_object_bit_index(obj);
             uint64_t mask = uint64_t(1) << (bit_idx % 64);
@@ -55,8 +78,9 @@ namespace cl
             word &= ~mask;
         }
 
-        bool has_valid_objects() const
+        bool tracked_bump_has_valid_objects() const
         {
+            assert(mode_ == SlabMode::TrackedBump);
             for(uint64_t word: valid_object_bitmap)
             {
                 if(word != 0)
@@ -69,13 +93,15 @@ namespace cl
 
         bool has_slab_pins() const { return n_slab_pins != 0; }
 
-        bool has_reclaim_blockers() const
+        bool tracked_bump_has_reclaim_blockers() const
         {
-            return has_slab_pins() || has_valid_objects();
+            assert(mode_ == SlabMode::TrackedBump);
+            return has_slab_pins() || tracked_bump_has_valid_objects();
         }
 
-        uint64_t count_valid_objects_slow() const
+        uint64_t tracked_bump_count_valid_objects_slow() const
         {
+            assert(mode_ == SlabMode::TrackedBump);
             uint64_t count = 0;
             for(uint64_t word: valid_object_bitmap)
             {
@@ -84,19 +110,11 @@ namespace cl
             return count;
         }
 
-        uint64_t count_reclaim_blockers_slow() const
-        {
-            return slab_pin_count() + count_valid_objects_slow();
-        }
-
-        template <typename Fn> void for_each_valid_object(Fn &&fn) const
+        template <typename Fn>
+        void tracked_bump_for_each_valid_object(Fn &&fn) const
         {
             static_assert(std::is_invocable_v<Fn, HeapObject *>);
-            if(first_object_header == nullptr)
-            {
-                assert(!has_valid_objects());
-                return;
-            }
+            assert(mode_ == SlabMode::TrackedBump);
 
             for(size_t word_idx = 0; word_idx < valid_object_bitmap.size();
                 ++word_idx)
@@ -118,8 +136,9 @@ namespace cl
             }
         }
 
-        char *allocate(size_t n_bytes)
+        char *tracked_bump_allocate(size_t n_bytes)
         {
+            assert(mode_ == SlabMode::TrackedBump);
             size_t remaining =
                 static_cast<size_t>(allocation_end_ptr - curr_ptr);
             if(unlikely(n_bytes > remaining))
@@ -136,6 +155,7 @@ namespace cl
     private:
         size_t valid_object_bit_index(HeapObject *obj) const
         {
+            assert(mode_ == SlabMode::TrackedBump);
             assert(obj != nullptr);
             assert(first_object_header != nullptr);
             char *object_header = reinterpret_cast<char *>(obj);
@@ -150,15 +170,18 @@ namespace cl
         }
 
         char *start_ptr;
-        char *curr_ptr;
-        char *allocation_end_ptr;
-        char *first_object_header;
+        char *curr_ptr = nullptr;
+        char *allocation_end_ptr = nullptr;
+        char *first_object_header = nullptr;
         size_t slab_size;
         std::array<uint64_t, ValidObjectBitmapWords> valid_object_bitmap = {};
         uint32_t n_slab_pins = 0;
+#ifndef NDEBUG
+        SlabMode mode_ = SlabMode::Uninitialized;
+#endif
     };
 
-    inline void SlabAllocator::mark_valid_object(HeapObject *obj)
+    inline void SlabAllocator::tracked_bump_mark_valid_object(HeapObject *obj)
     {
         assert(obj != nullptr);
         assert(reinterpret_cast<char *>(obj) >= start_ptr);
