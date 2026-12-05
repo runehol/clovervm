@@ -1,20 +1,10 @@
 #include "memory/global_heap.h"
 
-#include "memory/thread_local_heap.h"
-
 #include <algorithm>
 #include <cassert>
 
 namespace cl
 {
-    GlobalHeap::GlobalHeap(SlabAddressRegistry *_slab_registry, size_t _offset,
-                           size_t _slab_size)
-        : slab_registry(_slab_registry), offset(_offset), slab_size(_slab_size)
-    {
-        assert(slab_registry != nullptr);
-        assert(offset < value_ptr_granularity);
-    }
-
     SlabAllocator *GlobalHeap::acquire_slab(size_t mapping_size)
     {
         const std::lock_guard<std::mutex> lock(heap_mutex);
@@ -82,15 +72,6 @@ namespace cl
         erase_slab_locked(slab);
     }
 
-    HeapAllocation GlobalHeap::allocate_global(size_t n_bytes)
-    {
-        const std::lock_guard<std::mutex> lock(global_allocator_mutex);
-        if(global_allocator == nullptr)
-            global_allocator =
-                std::make_unique<ThreadLocalHeap>(this, slab_registry);
-        return global_allocator->allocate(n_bytes);
-    }
-
     uint64_t GlobalHeap::count_valid_objects_slow() const
     {
         const std::lock_guard<std::mutex> lock(heap_mutex);
@@ -109,11 +90,4 @@ namespace cl
         return empty_slab_cache.size();
     }
 
-    GlobalHeap::~GlobalHeap()
-    {
-        global_allocator.reset();
-        // Slab destruction unmaps any remaining mappings. Their registry
-        // entries can remain until registry destruction because lookups have
-        // stopped.
-    }
 }  // namespace cl

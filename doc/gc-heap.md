@@ -24,6 +24,12 @@ slabs by mapping size. The allocator that takes a slab from the global heap
 calls `initialize` before installing it as its current slab or allocating from
 it.
 
+Each `ThreadLocalHeap` supplies its tag offset when it initializes a slab.
+The VM owns the shared, lazily created allocator for immortal allocations.
+Its mutex covers slab acquisition and byte reservation. Object construction
+runs after releasing the mutex. The ordinary and immortal allocators still
+draw from separate global slab pools.
+
 The VM owns the address registry. The ordinary and interned thread-local
 allocators initialize slabs before registering them. On release, they verify
 that the slab is empty and unpinned, unregister it while it is initialized,

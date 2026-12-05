@@ -92,6 +92,7 @@ namespace cl
           safepoint_requested_ptr(machine->safepoint_requested_ptr()),
           refcounted_heap(&machine->get_refcounted_global_heap(),
                           &machine->slab_address_registry(),
+                          value_refcounted_ptr_tag,
                           machine->safepoint_requested_ptr()),
           stack(1024 * 1024)
     {

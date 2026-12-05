@@ -44,6 +44,7 @@
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/scoped_root.h"
+#include "memory/thread_local_heap.h"
 #include "object_model/bound_method.h"
 #include "object_model/cell.h"
 #include "object_model/class_method.h"
@@ -451,9 +452,7 @@ namespace cl
     }
 
     VirtualMachine::VirtualMachine()
-        : refcounted_global_heap(GlobalHeap::refcounted_heap(&slab_registry)),
-          interned_global_heap(GlobalHeap::interned_heap(&slab_registry)),
-          interned_strings(&interned_global_heap), range_builtin(Value::None()),
+        : range_builtin(Value::None()),
           hash_value_helper_function_(Optional<TValue<Function>>::none()),
           test_equal_helper_function_(Optional<TValue<Function>>::none()),
           membership_iter_fallback_function_(
@@ -513,6 +512,17 @@ namespace cl
         initialize_builtins();
         default_thread->switch_to_new_heap_slabs();
         bootstrap_cleanup.armed = false;
+    }
+
+    HeapAllocation VirtualMachine::allocate_immortal(size_t n_bytes)
+    {
+        const std::lock_guard<std::mutex> lock(immortal_allocator_mutex);
+        if(immortal_allocator == nullptr)
+        {
+            immortal_allocator = std::make_unique<ThreadLocalHeap>(
+                &interned_global_heap, &slab_registry, value_interned_ptr_tag);
+        }
+        return immortal_allocator->allocate(n_bytes);
     }
 
     VirtualMachine::~VirtualMachine()

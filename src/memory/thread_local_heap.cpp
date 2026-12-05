@@ -10,8 +10,10 @@ namespace cl
 {
     ThreadLocalHeap::ThreadLocalHeap(GlobalHeap *_global_heap,
                                      SlabAddressRegistry *_slab_registry,
+                                     size_t _slab_offset,
                                      bool *_safepoint_requested_ptr)
         : global_heap(_global_heap), slab_registry(_slab_registry),
+          slab_offset(_slab_offset),
           safepoint_requested_ptr(_safepoint_requested_ptr),
           local_allocator(acquire_slab())
     {
@@ -35,7 +37,7 @@ namespace cl
     void ThreadLocalHeap::initialize_slab(SlabAllocator &slab)
     {
         assert(slab_registry != nullptr);
-        slab.initialize(SlabMode::TrackedBump, global_heap->slab_offset());
+        slab.initialize(SlabMode::TrackedBump, slab_offset);
         slab_registry->register_slab(slab);
     }
 
@@ -57,13 +59,14 @@ namespace cl
     {
         size_t padding = (size_t(0) - n_bytes) & (value_ptr_granularity - 1);
         size_t aligned_size = n_bytes + padding;
-        size_t offset = global_heap->slab_offset();
-        if(unlikely(aligned_size < n_bytes || aligned_size > SIZE_MAX - offset))
+        if(unlikely(aligned_size < n_bytes ||
+                    aligned_size > SIZE_MAX - slab_offset))
         {
             fatal("large allocation size overflow");
         }
 
-        SlabAllocator *slab = global_heap->acquire_slab(offset + aligned_size);
+        SlabAllocator *slab =
+            global_heap->acquire_slab(slab_offset + aligned_size);
         initialize_slab(*slab);
         char *memory = slab->tracked_bump_allocate(n_bytes);
         assert(memory != nullptr);
@@ -102,6 +105,7 @@ namespace cl
         assert(this != &child);
         assert(global_heap == child.global_heap);
         assert(slab_registry == child.slab_registry);
+        assert(slab_offset == child.slab_offset);
 #ifndef NDEBUG
         for(SlabAllocator *allocator: child.epoch_slabs_since_reclamation)
         {

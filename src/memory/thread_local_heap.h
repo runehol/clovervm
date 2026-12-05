@@ -13,6 +13,8 @@
 
 namespace cl
 {
+    class SlabAddressRegistry;
+
     /* thread local heap, for fast lockless allocation in the common case */
     class ThreadLocalHeap
     {
@@ -23,6 +25,7 @@ namespace cl
 
         ThreadLocalHeap(GlobalHeap *_global_heap,
                         SlabAddressRegistry *_slab_registry,
+                        size_t _slab_offset,
                         bool *_safepoint_requested_ptr = nullptr);
         ~ThreadLocalHeap();
 
@@ -79,12 +82,18 @@ namespace cl
         {
             static_assert(std::is_base_of_v<HeapObject, T>);
             static_assert(HasNativeObjectSize<T>::value);
-            assert(policy == global_heap->initial_mobility_policy());
+            assert(policy == initial_mobility_policy());
             return construct_object<T, policy>(this,
                                                std::forward<Args>(args)...);
         }
 
     private:
+        InitialMobilityPolicy initial_mobility_policy() const
+        {
+            return slab_offset == value_interned_ptr_tag
+                       ? InitialMobilityPolicy::NonMoving
+                       : InitialMobilityPolicy::Movable;
+        }
         NOINLINE HeapAllocation allocate_slow(size_t n_bytes);
         HeapAllocation allocate_large_object(size_t n_bytes);
         SlabAllocator *acquire_slab();
@@ -111,6 +120,7 @@ namespace cl
 
         GlobalHeap *global_heap;
         SlabAddressRegistry *slab_registry;
+        size_t slab_offset;
         bool *safepoint_requested_ptr;
         SlabAllocator *local_allocator;
         std::vector<SlabAllocator *> epoch_slabs_since_reclamation;
