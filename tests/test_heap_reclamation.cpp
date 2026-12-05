@@ -118,7 +118,8 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         String *string = thread->make_object_raw<String>(L"accumulator");
-        SafepointScanRecord record = SafepointScanRecord::idle();
+        SafepointScanRecord record =
+            SafepointScanRecord::idle(thread->clover_frame_sentinel());
         record.accumulator_or_not_present = Value::from_oop(string);
         thread->publish_safepoint_scan_record(record);
 
@@ -139,7 +140,8 @@ namespace cl
             name, context.vm().global_builtins_module().raw_value());
         CodeObject *code = thread->make_object_raw<CodeObject>(
             nullptr, TValue<ModuleObject>::from_oop(module), nullptr, name);
-        SafepointScanRecord record = SafepointScanRecord::idle();
+        SafepointScanRecord record =
+            SafepointScanRecord::idle(thread->clover_frame_sentinel());
         record.active_code_object_or_not_present = Value::from_oop(code);
         thread->publish_safepoint_scan_record(record);
 

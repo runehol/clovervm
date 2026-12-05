@@ -68,19 +68,19 @@ namespace
     }
 }  // namespace
 
-TEST(PublishedRoots, IdlePublicationHasNoFramePosition)
+TEST(PublishedRoots, IdlePublicationStartsAtSentinel)
 {
     test::VmTestContext context;
-    context.thread()->publish_safepoint_scan_record(
-        SafepointScanRecord::idle());
-    const SafepointScanRecord &record =
-        context.thread()->safepoint_scan_record();
-    EXPECT_EQ(nullptr, record.frame_low());
-    EXPECT_EQ(nullptr, record.frame_pointer);
+    ThreadState &thread = *context.vm().make_new_thread();
+    Value *sentinel = thread.clover_frame_sentinel();
+    const SafepointScanRecord &record = thread.safepoint_scan_record();
+    EXPECT_EQ(sentinel, record.frame_pointer);
     EXPECT_EQ(nullptr, record.resume_pc);
-    visit_managed_frame_root_slots(
-        *context.thread(), record,
-        [](HeapReferenceSlot) { ADD_FAILURE() << "idle frame slot"; });
+    EXPECT_TRUE(record.active_code_object_or_not_present.is_not_present());
+    EXPECT_TRUE(record.accumulator_or_not_present.is_not_present());
+    visit_managed_frame_root_slots(thread, record, [](HeapReferenceSlot) {
+        ADD_FAILURE() << "idle frame slot";
+    });
 }
 
 TEST(PublishedRoots, FrameVisitorRewritesAliasedCellsAndSkipsPadding)
@@ -141,7 +141,8 @@ TEST(PublishedRoots, RewritesAccumulatorWithoutChangingFrontierOrCode)
     Owned<TValue<Float>> original(thread.make_object_value<Float>(1));
     Owned<TValue<Float>> replacement(thread.make_object_value<Float>(2));
     Owned<Value> code(Value::from_oop(context.compile_file(L"pass\n")));
-    SafepointScanRecord record = SafepointScanRecord::idle();
+    SafepointScanRecord record =
+        SafepointScanRecord::idle(thread.clover_frame_sentinel());
     record.accumulator_or_not_present = original.raw_value();
     record.active_code_object_or_not_present = code.value();
     thread.publish_safepoint_scan_record(record);
@@ -151,7 +152,6 @@ TEST(PublishedRoots, RewritesAccumulatorWithoutChangingFrontierOrCode)
               thread.safepoint_scan_record().accumulator_or_not_present);
     EXPECT_EQ(code.value(),
               thread.safepoint_scan_record().active_code_object_or_not_present);
-    EXPECT_EQ(nullptr, thread.safepoint_scan_record().frame_low());
     ReclamationRootSet roots;
     collect_reclamation_roots_from_thread(roots, thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
@@ -161,7 +161,8 @@ TEST(PublishedRoots, RewritesAccumulatorWithoutChangingFrontierOrCode)
     for(Value immediate:
         {Value::not_present(), Value::None(), Value::from_smi(42)})
     {
-        SafepointScanRecord immediate_record = SafepointScanRecord::idle();
+        SafepointScanRecord immediate_record =
+            SafepointScanRecord::idle(thread.clover_frame_sentinel());
         immediate_record.accumulator_or_not_present = immediate;
         thread.publish_safepoint_scan_record(immediate_record);
         thread.visit_published_root_slots([](HeapReferenceSlot slot) {
@@ -184,7 +185,8 @@ TEST(PublishedRoots, NestedNativeReentryRestoresRewrittenSavedCells)
     Owned<Value> inner_code(Value::from_oop(context.compile_file(L"pass\n")));
     Value *frontier = thread.clover_frame_frontier();
     CodeObject *published_code = code.value().get_ptr<CodeObject>();
-    SafepointScanRecord outer_record = SafepointScanRecord::idle();
+    SafepointScanRecord outer_record =
+        SafepointScanRecord::idle(thread.clover_frame_sentinel());
     outer_record.active_code_object_or_not_present = code.value();
     outer_record.accumulator_or_not_present = outer.raw_value();
     thread.publish_safepoint_scan_record(outer_record);
@@ -200,7 +202,8 @@ TEST(PublishedRoots, NestedNativeReentryRestoresRewrittenSavedCells)
         test::NativeHandleRootRegion outer_region(&thread);
         Value *outer_frontier = thread.clover_frame_frontier();
         EXPECT_EQ(outer_frontier, thread.safepoint_scan_record().frame_low());
-        SafepointScanRecord inner_record = SafepointScanRecord::idle();
+        SafepointScanRecord inner_record =
+            SafepointScanRecord::idle(thread.clover_frame_sentinel());
         inner_record.active_code_object_or_not_present = inner_code.value();
         inner_record.accumulator_or_not_present = inner.raw_value();
         thread.publish_safepoint_scan_record(inner_record);
@@ -208,8 +211,10 @@ TEST(PublishedRoots, NestedNativeReentryRestoresRewrittenSavedCells)
             test::NativeHandleRootRegion inner_region(&thread);
             // Reentry replaces the current record entirely. Only the scoped
             // saved cells can keep the suspended publications visible here.
-            thread.publish_safepoint_scan_record(SafepointScanRecord::idle());
-            EXPECT_EQ(nullptr, thread.safepoint_scan_record().frame_pointer);
+            thread.publish_safepoint_scan_record(
+                SafepointScanRecord::idle(thread.clover_frame_sentinel()));
+            EXPECT_EQ(thread.clover_frame_sentinel(),
+                      thread.safepoint_scan_record().frame_pointer);
             EXPECT_EQ(nullptr, thread.safepoint_scan_record().resume_pc);
             ReclamationRootSet roots;
             collect_reclamation_roots_from_thread(roots, thread);
@@ -232,7 +237,8 @@ TEST(PublishedRoots, NestedNativeReentryRestoresRewrittenSavedCells)
             inner_code.value(),
             thread.safepoint_scan_record().active_code_object_or_not_present);
         EXPECT_EQ(outer_frontier, thread.clover_frame_frontier());
-        EXPECT_EQ(nullptr, thread.safepoint_scan_record().frame_pointer);
+        EXPECT_EQ(thread.clover_frame_sentinel(),
+                  thread.safepoint_scan_record().frame_pointer);
         EXPECT_EQ(nullptr, thread.safepoint_scan_record().resume_pc);
     }
     EXPECT_EQ(replacement.raw_value(),
@@ -240,8 +246,8 @@ TEST(PublishedRoots, NestedNativeReentryRestoresRewrittenSavedCells)
     EXPECT_EQ(code.value(),
               thread.safepoint_scan_record().active_code_object_or_not_present);
     EXPECT_EQ(frontier, thread.clover_frame_frontier());
-    EXPECT_EQ(nullptr, thread.safepoint_scan_record().frame_low());
-    EXPECT_EQ(nullptr, thread.safepoint_scan_record().frame_pointer);
+    EXPECT_EQ(thread.clover_frame_sentinel(),
+              thread.safepoint_scan_record().frame_pointer);
     EXPECT_EQ(nullptr, thread.safepoint_scan_record().resume_pc);
     EXPECT_EQ(outer_refs, outer.extract()->refcount());
     EXPECT_EQ(inner_refs, inner.extract()->refcount());
@@ -250,8 +256,10 @@ TEST(PublishedRoots, NestedNativeReentryRestoresRewrittenSavedCells)
     thread.visit_native_root_slots([&](HeapReferenceSlot slot) {
         EXPECT_NE(replacement.extract(), slot.load_pointer());
     });
-    thread.publish_safepoint_scan_record(SafepointScanRecord::idle());
-    EXPECT_EQ(nullptr, thread.safepoint_scan_record().frame_pointer);
+    thread.publish_safepoint_scan_record(
+        SafepointScanRecord::idle(thread.clover_frame_sentinel()));
+    EXPECT_EQ(thread.clover_frame_sentinel(),
+              thread.safepoint_scan_record().frame_pointer);
     EXPECT_EQ(nullptr, thread.safepoint_scan_record().resume_pc);
 }
 

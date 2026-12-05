@@ -14,7 +14,8 @@ namespace cl
         Value *fp = record.frame_pointer;
         Value code_value = record.active_code_object_or_not_present;
         Value *sentinel = thread.clover_frame_sentinel();
-        while(fp != nullptr && fp != sentinel)
+        assert(fp != nullptr);
+        while(fp != sentinel)
         {
             assert(fp >= thread.clover_stack_begin() && fp < sentinel);
             CodeObject *code = code_value.get_ptr<CodeObject>();

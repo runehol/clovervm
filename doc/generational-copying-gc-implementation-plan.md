@@ -442,8 +442,9 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   - **4d.1: Publish the frame position (implemented on the frame-link branch).**
     At a committed poll, the record holds the active FP, tagged code object,
     resume PC, and saved accumulator. An initializer publishes its own FP
-    and layout-only code object with an empty resume PC. An idle record has
-    a null FP. The code layout supplies the frame extent.
+    and layout-only code object with an empty resume PC. An idle record starts
+    at the sentinel. The code layout supplies the frame extent for an active
+    record.
     See [Native/Managed Boundary Contracts](native-managed-boundaries.md#frame-links-across-native-re-entry).
   - **4d.2: Use the initialized frame layout.** `Enter` initializes the
     ordinary below-FP slots and continuation storage before polling. The

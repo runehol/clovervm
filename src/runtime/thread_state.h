@@ -63,7 +63,13 @@ namespace cl
 
     struct SafepointScanRecord
     {
-        static SafepointScanRecord idle() { return {}; }
+        static SafepointScanRecord idle(Value *sentinel)
+        {
+            assert(sentinel != nullptr);
+            SafepointScanRecord record;
+            record.frame_pointer = sentinel;
+            return record;
+        }
 
         static SafepointScanRecord native_frame(Value *fp, CodeObject &code);
 
@@ -71,12 +77,14 @@ namespace cl
         interpreter(Value *frame_pointer, const uint8_t *resume_pc,
                     CodeObject &code, Value accumulator_or_not_present);
 
-        // Idle records have no frame. A layout-only native frame has no PC.
+        // Idle records start at the sentinel. Layout-only native frames have
+        // no resume PC.
         Value *frame_pointer = nullptr;
         const uint8_t *resume_pc = nullptr;
         Value accumulator_or_not_present = Value::not_present();
         Value active_code_object_or_not_present = Value::not_present();
 
+        // Requires a record for an active frame.
         Value *frame_low() const;
     };
 

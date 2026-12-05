@@ -54,10 +54,9 @@ namespace cl
 
     Value *SafepointScanRecord::frame_low() const
     {
-        return frame_pointer == nullptr
-                   ? nullptr
-                   : active_code_object_or_not_present.get_ptr<CodeObject>()
-                         ->interpreter_frame_low(frame_pointer);
+        assert(frame_pointer != nullptr);
+        return active_code_object_or_not_present.get_ptr<CodeObject>()
+            ->interpreter_frame_low(frame_pointer);
     }
 
     void ThreadState::visit_native_root_slots(StrongSlotVisitor visitor) const
@@ -141,7 +140,7 @@ namespace cl
         clover_frame_sentinel_ptr = sentinel_fp;
         initialize_clover_frame_sentinel(sentinel_fp);
         publish_native_frame({sentinel_fp, Value::not_present()});
-        publish_safepoint_scan_record(SafepointScanRecord::idle());
+        publish_safepoint_scan_record(SafepointScanRecord::idle(sentinel_fp));
         refresh_class_for_native_layout_cache();
     }
 
@@ -183,11 +182,13 @@ namespace cl
     void ThreadState::publish_safepoint_scan_record(
         const SafepointScanRecord &record)
     {
-        assert(record.frame_pointer != nullptr || record.resume_pc == nullptr);
-        if(record.frame_pointer != nullptr)
+        assert(record.frame_pointer != nullptr);
+        assert(record.frame_pointer <= clover_frame_sentinel_ptr);
+        assert(record.frame_pointer != clover_frame_sentinel_ptr ||
+               record.resume_pc == nullptr);
+        if(record.frame_pointer != clover_frame_sentinel_ptr)
         {
             assert(record.frame_pointer >= stack.data());
-            assert(record.frame_pointer <= clover_frame_sentinel_ptr);
             assert(record.active_code_object_or_not_present.is_ptr());
             CodeObject *code =
                 record.active_code_object_or_not_present.get_ptr<CodeObject>();

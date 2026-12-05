@@ -60,7 +60,8 @@ namespace cl
                                       CodeObject *target)
     {
         recorder->target = target;
-        recorder->record = {};
+        recorder->record = SafepointScanRecord::idle(
+            context.thread()->clover_frame_sentinel());
         recorder->pc_offset = 0;
         context.vm().set_fire_every_safepoint_for_testing(true);
         context.vm().set_safepoint_callback_for_testing(
@@ -268,7 +269,8 @@ namespace cl
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_EQ(bytecode_length(Bytecode::Enter), recorder.pc_offset);
-        EXPECT_NE(nullptr, recorder.record.frame_low());
+        EXPECT_NE(thread->clover_frame_sentinel(),
+                  recorder.record.frame_pointer);
         EXPECT_EQ(function.raw_value(),
                   recorder.record.accumulator_or_not_present);
     }
@@ -288,7 +290,8 @@ namespace cl
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_EQ(11u, recorder.pc_offset);
-        EXPECT_NE(nullptr, recorder.record.frame_low());
+        EXPECT_NE(thread->clover_frame_sentinel(),
+                  recorder.record.frame_pointer);
         EXPECT_EQ(Value::from_smi(42),
                   recorder.record.accumulator_or_not_present);
     }

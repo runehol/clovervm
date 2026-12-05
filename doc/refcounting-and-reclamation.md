@@ -206,8 +206,8 @@ The collector conservatively scans the managed stack range described by the
 thread's safepoint record:
 
 1. Derive the low address from the published frame pointer and the
-   `CodeObject`'s below-FP slot count. An idle record has no frame pointer, so
-   the scan starts at the permanent Clover frame sentinel and covers no slots.
+   `CodeObject`'s below-FP slot count. An idle record starts at the
+   permanent Clover frame sentinel and covers no slots.
 2. Scan up to the sentinel, excluding the sentinel itself. The range includes
    frame headers and suspended frames.
 3. Insert refcounted-pointer-shaped values from the range into the root set.
@@ -327,8 +327,8 @@ Future multi-threading should use a
 - `GC`: the thread is stopped or otherwise enrolled in the current safepoint
   reclamation cycle. Its scan record is stable.
 
-Every registered thread has a stack-scan record. An idle record has a null
-frame pointer and publishes `Value::not_present()` as its accumulator.
+Every registered thread has a stack-scan record. An idle record starts at the
+Clover frame sentinel and publishes `Value::not_present()` as its accumulator.
 
 A future native-extension API may support a CPython-like detach operation for
 long-running native code. Detaching must leave behind a stable stack-scan record.
