@@ -202,15 +202,17 @@ ZCTs afterward. Do not build a ZCT-candidate set first and use it to filter stac
 scanning; the stack scanner should remain a simple conservative producer of
 possible heap roots.
 
-The initial implementation should conservatively scan the managed stack slice
-published by safepoint arrival:
+The collector conservatively scans the managed stack range described by the
+thread's safepoint record:
 
-1. Read from `lowest_live_stack_slot` upward to the permanent Clover frame
-   sentinel stored in `ThreadState`.
-2. Include frame headers and any other slots in that published range.
-3. For each slot, if it has refcounted-pointer shape, insert the
-   `HeapObject *` into the root set.
-4. If `accumulator_or_not_present` is a refcounted heap pointer, insert it too.
+1. Derive the low address from the published frame pointer and the
+   `CodeObject`'s below-FP slot count. An idle record has no frame pointer, so
+   the scan starts at the permanent Clover frame sentinel and covers no slots.
+2. Scan up to the sentinel, excluding the sentinel itself. The range includes
+   frame headers and suspended frames.
+3. Insert refcounted-pointer-shaped values from the range into the root set.
+   Add the published accumulator and code, explicit native roots, and
+   persistent thread roots.
 
 This set is only a safepoint-local protection filter. It does not increment
 refcounts and it does not remove objects from the ZCT. If the scanner finds a
@@ -228,35 +230,11 @@ into the Clover stack or code storage rather than to heap object starts. They
 may consume root-set space if scanned conservatively, but they should not cause
 false positive ZCT hits.
 
-The scanner should not infer liveness from frame shape, bytecode, or
-`CodeObject` metadata. When the interpreter arrives at a safepoint, the
-committed call/return slow path writes a normalized stack-scan record into
-`ThreadState`. The explicit safepoint bytecodes were removed; safepoint polling
-now lives in places where the interpreter has already committed to a stable
-frame state. There are two cold helper paths: one publishes the accumulator as
-live, and the other publishes `Value::not_present()`. The record contains:
-
-- the lowest live stack slot for that safepoint;
-- `accumulator_or_not_present`.
-
-The stack scanner consumes this record directly: it scans from
-`lowest_live_stack_slot` upward to the permanent Clover frame sentinel, and it
-adds `accumulator_or_not_present` if that value is a refcounted heap pointer. The
-accumulator is not saved into the frame merely for safepointing; if it is live,
-safepoint arrival publishes it in `accumulator_or_not_present`. Otherwise that
-field is `Value::not_present()`.
-
-An empty managed stack does not need a separate scan-record shape; it is
-represented by `lowest_live_stack_slot` equal to the `ThreadState` sentinel.
-Debug builds should validate that `lowest_live_stack_slot` is within the managed
-stack bounds and does not scan past the sentinel.
-
-The initial scanner does not need to walk frame headers as a linked frame chain.
-If a future scanner needs frame-structured traversal, the safepoint slow path
-can also checkpoint the current `fp`, but that is not part of the
-first root-scanning contract. One likely reason to add this later is support for
-a mixed native/managed stack model where the scanner must recognize transition
-frames between native and managed execution.
+The interpreter publishes the committed FP, tagged code object, resume PC,
+and accumulator state in `ThreadState`. The module initializer publishes its
+own FP and layout-only code object with no resume PC. The scanner uses the
+layout to derive the start of the contiguous range. Frame-by-frame traversal
+and slot selection are follow-up work. Debug builds validate the scan bounds.
 
 Temporary call argument spans are tricky because runtime call adaptation can
 place values on the stack that were not statically pushed by codegen. Examples include
@@ -264,41 +242,12 @@ tuples or dictionaries materialized for `*args` or `**kwargs` adaptation for the
 concrete callee. Codegen may know the lowest argument slot it emitted, but it
 does not necessarily know the full runtime extent created by adaptation.
 
-The initial interpreter reclamation design should therefore only allow
-safepoints at places where call argument preparation is known dead: function
-entry, normal function return to the caller, and loop back branches. Exception
-propagation and unwind paths are not safepoint locations. At those points, the
-temporary call argument span does not need to be scanned as call-entry state.
-
-These safepoint locations also give useful liveness facts:
-
-- At function entry, the callee frame has been established and argument
-  adaptation has completed. The current implementation publishes the
-  frame-owned scan slice computed from the `CodeObject`'s below-frame slot
-  count, and uses the no-accumulator helper path.
-- At normal function return, the safepoint occurs while the returning frame is
-  committed: the caller frame has been restored, and the return value lives in
-  the accumulator carried by the published interpreter state. The implementation
-  again publishes the restored current frame's conservative scan slice and uses
-  the accumulator-live helper path. This keeps return safepoints centralized
-  next to `Return`-style opcodes instead of requiring every opcode that may
-  indirectly call Python code, such as arithmetic or descriptor operations, to
-  identify and safepoint all possible return PCs.
-- At codegen-marked loop back edges, expression temporaries are dead. Locals and
-  frame headers remain live. Loop safepoints are intentionally deferred; when
-  they are added, codegen should mark loop back edges and publish the
-  appropriate lowest live local/header boundary through the no-accumulator
-  helper path.
-
-Only normal function-return safepoints normally publish the accumulator as live.
-Function-entry and future loop-back safepoints normally publish
-`Value::not_present()` for `accumulator_or_not_present`; the committed helper
-selection makes accumulator liveness explicit rather than something the scanner
-guesses.
-
-The first implementation may still conservatively scan broader frame-owned
-storage if that is simpler, but these liveness facts define where eager clearing
-or narrower interpreter scans are allowed without per-PC safepoint maps.
+Interpreter polls occur in committed states. At function entry, argument
+adaptation is complete and `Enter` has initialized the callee frame before
+the poll. On normal return, the caller FP and code have been restored and the
+return value is in the accumulator. AArch64 re-entry polls after restoring
+the interpreter state. Each of these paths publishes the accumulator along
+with the frame. Loop-back polls remain deferred.
 
 Do not try to support safepoints during call preparation or argument adaptation
 by reconstructing a dynamic call-argument extent. That path is too subtle to
@@ -316,7 +265,8 @@ safepoint" location, because call-site and adaptation state may contain transien
 temporary call argument layouts that are not part of the initial root-scanning
 contract.
 
-Safepoints around native/managed transitions need a separate design pass.
+See [Native/Managed Boundary Contracts](native-managed-boundaries.md#frame-links-across-native-re-entry)
+for frame publication across native calls and re-entry.
 
 For the first version, a conservative root set such as
 `absl::flat_hash_set<HeapObject *>` is acceptable. Stale values in dead
@@ -377,14 +327,8 @@ Future multi-threading should use a
 - `GC`: the thread is stopped or otherwise enrolled in the current safepoint
   reclamation cycle. Its scan record is stable.
 
-Every registered thread has a stack-scan record. "No managed Clover stack" is
-represented by a stack slice whose lower bound is the sentinel, not as a separate
-state:
-
-```text
-lowest_live_stack_slot == stack_sentinel
-accumulator_or_not_present == Value::not_present()
-```
+Every registered thread has a stack-scan record. An idle record has a null
+frame pointer and publishes `Value::not_present()` as its accumulator.
 
 A future native-extension API may support a CPython-like detach operation for
 long-running native code. Detaching must leave behind a stable stack-scan record.
@@ -417,15 +361,9 @@ point.
 
 ### 2. Arrival
 
-Attached threads poll the global flag at allowed committed interpreter states:
-function entry and normal function return today, and codegen-marked loop back
-edges later. If the flag is clear, the hot path continues. If the flag is set,
-the slow path
-publishes the thread's stack-scan record:
-
-- `lowest_live_stack_slot`;
-- `accumulator_or_not_present`;
-- any future fields needed by the scanner.
+Attached threads poll the flag at allowed committed interpreter states.
+When the flag is set, the slow path publishes the thread's frame pointer,
+code object, resume PC, and accumulator state.
 
 The multi-threaded design has the thread enter `GC` state and stop mutating
 managed stacks, ZCTs, and heap ownership until reclamation is complete. The
@@ -435,9 +373,8 @@ callback with the active thread still installed, then enters
 `VirtualMachine::complete_safepoint()`.
 
 Detached threads do not need to execute an arrival slow path, but they must have
-left behind a stable scan record at detach time. If the detached thread has no
-managed Clover stack, that record publishes `lowest_live_stack_slot` equal to
-that thread's sentinel.
+left behind a stable scan record at detach time. A detached thread with an
+empty Clover stack can publish an idle record.
 
 ### 3. Quiescence
 
@@ -458,8 +395,8 @@ ZCTs during the safepoint.
 ### 4. Root Collection
 
 The coordinator builds one temporary root set by scanning every registered
-thread's published stack slice and any live accumulator value in that thread's
-scan record. The scanner performs only tag checks for refcounted-pointer shape
+thread's managed stack range and collecting its published, native, and
+persistent roots. The scanner checks stack slots for refcounted-pointer shape
 and inserts matching pointer values into an `absl::flat_hash_set<HeapObject *>`.
 
 Root collection can be parallelized independently of VM thread count. Once

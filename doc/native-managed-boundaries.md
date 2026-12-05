@@ -7,7 +7,7 @@
 | Implementation | Partial. Interpreter/native frame links, native return publication, the layout-only initializer frame, derived stack bounds, and bounded AArch64 entry and exit are implemented. Frame-aware scanning remains follow-up work. |
 | Scope | Contracts for managed-to-native calls and native re-entry into managed execution |
 | Owning layers | Managed frames, interpreter, runtime calls, native APIs, exceptions, and root publication |
-| Validated against | `f8507610` (2026-12-05) for the current implementation |
+| Validated against | `5d1800ed` (2026-12-05) for the current implementation |
 | Supersedes | N/A |
 
 This document defines the contracts for crossing between CloverVM-managed
@@ -133,17 +133,11 @@ make raw code objects public callables.
 
 ## Frame Links Across Native Re-entry
 
-The interpreter publishes its frame pointer and code object before calling
-native code. The entry adapter derives its placement from that pair. The
-contiguous reclamation scan covers the suspended frames, and the links
-through native-entry adapters give a frame walker each suspended frame's
-actual FP and layout.
-
-Publish the actual FP and tagged `CodeObject` reference on `ThreadState` when
-the interpreter hands control to native code. An empty publication represents
-the sentinel. Interpreter dispatch carries its current FP and code, and
-publishes its active frame at a safepoint. If a suspended operation still
-needs its accumulator, root the cell it will reload after re-entry.
+Before calling native code, the interpreter publishes its FP and tagged
+`CodeObject` on `ThreadState`. At host entry, the anchor contains the sentinel
+FP and an empty code cell. Interpreter dispatch publishes the active FP and
+code separately at a safepoint for reclamation. If a suspended operation
+still needs its accumulator, root the cell it will reload after re-entry.
 
 Use the [callee-owned frame layout](callee-owned-frame-convention.md#interpreter-frame-layout)
 to derive the allocation frontier from the anchor.
@@ -170,10 +164,10 @@ enclosing frame so the second adapter links to it.
 A frame-aware scan will start from the active FP and code. Each header
 supplies the next pair until the sentinel. The layout selects the initialized
 tagged parameter, local, temporary, and continuation-value slots and the
-tagged caller-code cell. The bytecode PC is unnecessary for slot selection. The
-interpreter still publishes its resume PC and accumulator as safepoint state.
-Derive the lower bound for the existing contiguous reclamation scan from the
-published frame layout until a frame-aware scanner takes over.
+tagged caller-code cell. The interpreter publishes the resume PC and accumulator
+as safepoint state. The current contiguous reclamation scan derives its lower
+bound from the safepoint record's active FP and code layout and scans up to
+the sentinel.
 
 An initial JIT boundary activation logically preserves:
 
@@ -314,86 +308,16 @@ keeps low-level native call mechanics out of object and module code.
 - Native-to-managed calls reuse managed call semantics rather than reimplementing
   argument binding or constructor policy.
 
-## Implementation Plan
+## Verification
 
-Check off a step after its code and verification are complete.
+The regular Debug suite passed all 2,560 tests and the Release opcode-frame
+check passed for the frame changes. All five safepoint fixture regressions
+passed with the suite-wide trigger. The broader forced Debug run passed 2,441
+tests with no assertion failures. The case or run limits stopped five tests,
+and 114 cases were unreached.
 
-Verify the initializer frame first using the existing allocation frontier and
-contiguous scan. Keep both mechanisms in place during the linkage changes.
-
-- [x] Replace the loader's standalone handle reservation with the shared
-  layout-only initializer frame. Publish its derived low address through the
-  existing frontier and scan record. Verify the frame's module parameter,
-  eight initialized handle cells, and placement below the importing frame.
-  Exercise an initializer that creates a handle and re-enters managed code
-  at a forced poll. Check that callback allocation leaves the initializer
-  slots intact and that reclamation sees the handle. Verify restoration of the
-  previous frontier and scan publication on success and failure, and run the
-  existing native import status and exception fixtures.
-- [x] Make indirect extension handles unconditional. Remove
-  `cl_indirect_handles`, the direct bit-cast helpers, and the direct branches
-  in handle creation, resolution, extension thunks, and module initialization.
-  Remove mode-dependent test branches and update the handle design document.
-  Preserve the public C ABI. Verify argument-slot aliases, overflow chunks,
-  extension calls, and initializer re-entry under forced reclamation.
-- [x] Link native-entry and initializer frames across native re-entry.
-  - [x] Publish the actual FP and code at the native crossing so entry has
-    the pair it will write into the frame header. Audit intrinsic and extension
-    calls and direct interpreter helpers that can call back, including imports.
-    Preserve explicitly rooted accumulators where resumption reads the old value.
-  - [x] Store the published FP and code in native-entry and initializer headers.
-    Use the sentinel at host entry. Keep the existing allocation frontier and
-    contiguous scan during the change.
-  - [x] Republish the enclosing pair from the header in both native return
-    opcode handlers and the exceptional slow path. Restore the frontier from
-    the same caller link. The loader republishes the enclosing frame
-    when it retires the initializer frame.
-  - [x] Verify host entry, nested and successive re-entry, and exceptional
-    return with the pending exception preserved. At a forced poll, follow the
-    headers from the callback through the initializer to the importing frame.
-    Check that the initializer's module and handle slots and the importing
-    frame's live local are discoverable.
-- [ ] Remove the separately stored allocation frontier and the scan record's
-  lowest-slot field once every production reservation has a described frame.
-  Derive the bound for contiguous reclamation from the published frame or
-  sentinel. Convert bare-slot and native handle region fixtures to use a
-  described frame or an explicit root as appropriate. Verify idle publication,
-  ordinary extension calls, and AArch64 return and side-exit polls.
-  The regular Debug suite and Release opcode-frame check pass. The suite-wide
-  every-safepoint run exposed baseline fixture failures and did not complete.
-- [ ] Run the required Debug build and checks. Check opcode frame sizes for
-  any frame-sensitive interpreter changes.
-
-This plan covers the interpreter transition and its frame linkage. The
-frame-aware scanner, relocation of native references, overflow-chunk address
-stability, and safepoint-capable compiled native calls have separate
-implementation boundaries.
-
-## Deferred Every-Safepoint Fixtures
-
-The following cases failed with every-safepoint triggering enabled by
-default on both the derived-bounds slice and its parent, `37365ca2`.
-The four host-side fixtures now enable the trigger themselves and pass in the
-regular Debug suite.
-
-- [x] Own receivers reused across calls in
-  `Interpreter.call_clovervm_method_calls_builtin_repr_methods`.
-  Assert dictionary order through the rendered strings.
-- [x] Own both reused float receivers in
-  `Interpreter.float_objects_have_builtin_class_and_string_methods`.
-- [x] Copy the expected hash before re-entry in
-  `ThreadState.HashValueCallsDunderHashAndCanonicalizesResult`.
-- [x] Keep the result tuple alive across both host equality calls in
-  `ThreadState.TestEqualUsesPythonEqualityAndTruthiness`.
-- [x] Keep the controlled poll schedule in
-  `AArch64Execution.SideExitPollPreservesCallerRootsAndOperatorRetry`
-  when the surrounding suite enables the trigger by default.
-
-All five pass with the suite-wide trigger. The broader forced Debug run
-passed 2,441 cases with no assertion failures. The 50-second case limit
-stopped `calendar_gregorian_cycles`, `heapq_selection`, `search_integer_bounds`,
-and `test_base64_module`. The 12-minute run limit stopped `test_base85_module`
-with 114 cases still unreached. The regular Debug suite passed all 2,560 tests.
+Frame-aware scanning, relocation of native references, overflow-chunk address
+stability, and safepoint-capable compiled native calls remain separate work.
 
 ## Related Documents
 

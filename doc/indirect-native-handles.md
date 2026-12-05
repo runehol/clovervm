@@ -246,10 +246,11 @@ not managed roots. They point into the stable Clover stack or stable
 
 The native module loader creates a frame from a shared, layout-only
 `CodeObject` before calling the C initializer. The loader initializes the
-module parameter and handle cells, then publishes the lower bound for
-reclamation and for placement of a nested managed frame. It constructs
-`clover_context` from those handle cells and restores the enclosing bounds
-when the initializer returns. See [Native/Managed Boundary
+module parameter and handle cells, then publishes the initializer FP and code
+object for reclamation and nested frame placement. It constructs
+`clover_context` from those handle cells. When the initializer returns, the
+loader republishes the enclosing frame from the initializer's caller link and
+restores the previous safepoint record. See [Native/Managed Boundary
 Contracts](native-managed-boundaries.md#native-module-initializer-frame).
 
 ## Resolution
