@@ -495,11 +495,11 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   pointers.
   A read-only audit of `988198b4` found three open callback paths. Review
   and verify each as a separate slice before enabling movement:
-  - [ ] **Operator fallback.** The walk reloads its scoped operand cells after
-    a managed callback, but the opcode can dispatch the selected fallback
-    with its earlier copies. Check whether the miss and retry paths can
-    reload the operands from frame registers, the rooted accumulator, and the
-    saved continuation slot. Preserve the cache-hit path.
+  - [x] **Operator fallback.** After the walk, dispatch reloads operands from
+    frame registers, the rooted accumulator, or the retry slot. An
+    `x += y` regression rewrites both operands during descriptor re-entry
+    inside the retry and verifies that the reflected method uses them.
+    The regular Debug and Release opcode-frame checks passed.
   - [ ] **Native module registration.** The initializer frame publishes the
     module, but the builder caches a raw pointer and the importer holds a
     separate owning copy. Settle which writable cell registration reads and

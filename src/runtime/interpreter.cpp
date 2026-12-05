@@ -1935,7 +1935,7 @@ namespace cl
     }
 
     static ALWAYSINLINE bool
-    binary_operator_retry_uses_immediate(const uint8_t *operator_pc)
+    binary_operator_uses_immediate(const uint8_t *operator_pc)
     {
         return bytecode_info(Bytecode(operator_pc[0])).format ==
                BytecodeFormat::Smi8OperatorCacheWithContinuation;
@@ -1948,7 +1948,7 @@ namespace cl
         if(Bytecode(continuation_pc[0]) ==
            Bytecode::CheckOperatorNotImplemented)
         {
-            Value operand = binary_operator_retry_uses_immediate(
+            Value operand = binary_operator_uses_immediate(
                                 binary_operator_pc_for_retry(continuation_pc))
                                 ? operand0
                                 : operand1;
@@ -2428,6 +2428,17 @@ namespace cl
                 OperatorCacheability::CacheableMaybeReflected, operand0,
                 operand1, Value::not_present(),
                 {fp, pc, code_object, accumulator});
+        // The walk can re-enter managed code and rewrite our operand sources.
+        if(binary_operator_uses_immediate(pc))
+        {
+            operand0 = accumulator;
+            operand1 = Value::from_smi(int8_t(pc[1]));
+        }
+        else
+        {
+            operand0 = fp[int8_t(pc[1])];
+            operand1 = accumulator;
+        }
         return dispatch_binary_operator_walk_result(
             thread, fp, pc, dispatch, code_object, accumulator, operand0,
             operand1, descriptor, pc + continuation_offset, pc + next_offset,
@@ -2477,9 +2488,9 @@ namespace cl
                 OperatorCacheability::CacheableMaybeReflected, operand0,
                 operand1, operand2, {fp, pc, code_object, accumulator});
         return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            operand1, operand2, descriptor, pc + continuation_offset,
-            pc + next_offset, &cache);
+            thread, fp, pc, dispatch, code_object, accumulator,
+            fp[int8_t(pc[1])], fp[int8_t(pc[2])], accumulator, descriptor,
+            pc + continuation_offset, pc + next_offset, &cache);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2648,8 +2659,8 @@ namespace cl
                 OperatorCacheability::CacheableDirectOnly, container, needle,
                 Value::not_present(), {fp, pc, code_object, accumulator});
         return dispatch_membership_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, container,
-            needle, descriptor, pc + next_offset, &cache);
+            thread, fp, pc, dispatch, code_object, accumulator, accumulator,
+            fp[int8_t(pc[1])], descriptor, pc + next_offset, &cache);
     }
 
     static constexpr OperatorDispatchTableId
@@ -2704,6 +2715,26 @@ namespace cl
         }
     }
 
+    static ALWAYSINLINE std::array<Value, 2>
+    read_binary_operator_retry_operands(Value *fp, CodeObject *code_object,
+                                        const uint8_t *operator_pc)
+    {
+        Value saved_operand = continuation_slots(fp, code_object)[-1];
+        if(binary_operator_uses_immediate(operator_pc))
+        {
+            return {saved_operand, Value::from_smi(int8_t(operator_pc[1]))};
+        }
+        return {fp[int8_t(operator_pc[1])], saved_operand};
+    }
+
+    static ALWAYSINLINE std::array<Value, 3>
+    read_ternary_operator_retry_operands(Value *fp, CodeObject *code_object,
+                                         const uint8_t *operator_pc)
+    {
+        return {fp[int8_t(operator_pc[1])], fp[int8_t(operator_pc[2])],
+                continuation_slots(fp, code_object)[-1]};
+    }
+
     static ALWAYSINLINE DispatchTableEntry
     dispatch_binary_operator_from_continuation(
         ThreadState *thread, Value *&fp, const uint8_t *&pc, void *&dispatch,
@@ -2717,19 +2748,9 @@ namespace cl
         Value *prefix = continuation_slots(fp, code_object);
         uint32_t resume_index = read_operator_continuation_resume_index(prefix);
 
-        Value operand0;
-        Value operand1;
-        if(binary_operator_retry_uses_immediate(operator_pc))
-        {
-            operand0 = prefix[-1];
-            operand1 = Value::from_smi(int8_t(operator_pc[1]));
-        }
-        else
-        {
-            operand0 = fp[int8_t(operator_pc[1])];
-            operand1 = prefix[-1];
-        }
-
+        const auto [operand0, operand1] =
+            read_binary_operator_retry_operands(fp, code_object, operator_pc);
+        const auto operator_offset = operator_pc - pc;
         const auto continuation_offset = continuation_pc - pc;
         const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
@@ -2737,10 +2758,11 @@ namespace cl
                 thread, table_id, resume_index,
                 OperatorCacheability::Uncacheable, operand0, operand1,
                 Value::not_present(), {fp, pc, code_object, accumulator});
+        const auto [left, right] = read_binary_operator_retry_operands(
+            fp, code_object, pc + operator_offset);
         return dispatch_binary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            operand1, descriptor, pc + continuation_offset, pc + next_offset,
-            nullptr);
+            thread, fp, pc, dispatch, code_object, accumulator, left, right,
+            descriptor, pc + continuation_offset, pc + next_offset, nullptr);
     }
 
     static ALWAYSINLINE DispatchTableEntry
@@ -2759,10 +2781,9 @@ namespace cl
         Value *prefix = continuation_slots(fp, code_object);
         uint32_t resume_index = read_operator_continuation_resume_index(prefix);
 
-        Value operand0 = fp[int8_t(operator_pc[1])];
-        Value operand1 = fp[int8_t(operator_pc[2])];
-        Value operand2 = prefix[-1];
-
+        const auto [operand0, operand1, operand2] =
+            read_ternary_operator_retry_operands(fp, code_object, operator_pc);
+        const auto operator_offset = operator_pc - pc;
         const auto continuation_offset = continuation_pc - pc;
         const auto next_offset = next_pc - pc;
         OperatorWalkDescriptor descriptor =
@@ -2770,10 +2791,13 @@ namespace cl
                 thread, table_id, resume_index,
                 OperatorCacheability::Uncacheable, operand0, operand1, operand2,
                 {fp, pc, code_object, accumulator});
+        const auto [left, right, modulus] =
+            read_ternary_operator_retry_operands(fp, code_object,
+                                                 pc + operator_offset);
         return dispatch_ternary_operator_walk_result(
-            thread, fp, pc, dispatch, code_object, accumulator, operand0,
-            operand1, operand2, descriptor, pc + continuation_offset,
-            pc + next_offset, nullptr);
+            thread, fp, pc, dispatch, code_object, accumulator, left, right,
+            modulus, descriptor, pc + continuation_offset, pc + next_offset,
+            nullptr);
     }
 
     enum class AttributeLoadPlanStatus : uint8_t
