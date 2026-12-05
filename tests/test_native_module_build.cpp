@@ -13,8 +13,10 @@
 #include "import_system/module_finder.h"
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/scoped_root.h"
 #include "object_model/function.h"
 #include "object_model/owned.h"
+#include "object_model/refcount.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -218,6 +220,89 @@ run_import()
     EXPECT_FALSE(result.is_exception_marker());
     EXPECT_EQ(2, observation.initializer_polls);
     EXPECT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
+}
+
+TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    auto name =
+        context.vm().get_or_create_interned_string_value(L"_test_native");
+    Owned<TValue<ModuleObject>> replacement(
+        TValue<ModuleObject>::from_oop(context.make_test_module_object(
+            name, context.vm().global_builtins_module().raw_value())));
+    auto *replacement_module = replacement.extract();
+    const int32_t replacement_refs = replacement_module->refcount();
+    struct Observation
+    {
+        test::VmTestContext &context;
+        TValue<String> name;
+        ModuleObject *replacement;
+        CodeObject *hash_helper;
+        bool rewrote = false;
+    } observation{context, name, replacement_module,
+                  context.vm()
+                      .hash_value_helper_function()
+                      .extract()
+                      ->code_object.extract()};
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
+           uint32_t offset, const PublishedFrameState &record) {
+            auto &observed = *static_cast<Observation *>(opaque);
+            if(observed.rewrote || code != observed.hash_helper ||
+               offset != bytecode_length(Bytecode::Enter))
+            {
+                return;
+            }
+            Value original = sys_modules_get(observed.context, observed.name);
+            ASSERT_TRUE(has_native_layout<ModuleObject>(original));
+            size_t frame_cells = 0;
+            visit_managed_frame_root_slots(
+                *thread, record, [&](HeapReferenceSlot slot) {
+                    if(slot.load_pointer() == original.as.ptr)
+                    {
+                        slot.rewrite_pointer(observed.replacement);
+                        ++frame_cells;
+                    }
+                });
+            EXPECT_EQ(1u, frame_cells);
+            size_t owning_cells = 0;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                if(slot.load_pointer() == original.as.ptr)
+                {
+                    // Transfer the importer's ownership when substituting a
+                    // different live test object for the original module.
+                    incref(Value::from_oop(observed.replacement));
+                    slot.rewrite_pointer(observed.replacement);
+                    decref(original);
+                    ++owning_cells;
+                }
+            });
+            EXPECT_EQ(1u, owning_cells);
+            observed.rewrote = true;
+        },
+        &observation);
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    Value result = import_module_absolute(thread, name);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+
+    ASSERT_TRUE(observation.rewrote);
+    ASSERT_TRUE(has_native_layout<ModuleObject>(result));
+    EXPECT_EQ(sys_modules_get(context, name), result);
+    EXPECT_NE(replacement.raw_value(), result);
+    EXPECT_EQ(replacement_refs, replacement_module->refcount());
+    auto answer = context.vm().get_or_create_interned_string_value(L"answer");
+    EXPECT_TRUE(result.get_ptr<ModuleObject>()
+                    ->get_own_property(answer)
+                    .is_not_present());
+    EXPECT_EQ(Value::from_smi(42),
+              replacement_module->get_own_property(answer));
+    auto answer_func =
+        context.vm().get_or_create_interned_string_value(L"answer_func");
+    EXPECT_TRUE(has_native_layout<Function>(
+        replacement_module->get_own_property(answer_func)));
 }
 
 TEST(NativeModuleBuild, TestModuleBuildsIntoBuildStdlib)

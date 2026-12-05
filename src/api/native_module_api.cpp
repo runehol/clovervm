@@ -90,7 +90,7 @@ namespace cl
         bool valid_builder(clover_native_module_builder *builder)
         {
             return builder != nullptr && builder->thread != nullptr &&
-                   builder->module != nullptr;
+                   builder->module_slot != nullptr;
         }
 
         clover_status add_function(clover_native_module_builder *builder,
@@ -98,7 +98,8 @@ namespace cl
                                    cl::TValue<cl::Function> function)
         {
             Expected<bool> stored =
-                builder->module->set_own_property(name, function.raw_value());
+                builder->module_slot->get_ptr<ModuleObject>()->set_own_property(
+                    name, function.raw_value());
             if(stored.has_exception())
             {
                 return CLOVER_STATUS_ERROR;
@@ -238,7 +239,8 @@ clover_module_add_value(clover_native_module_builder *builder, const char *name,
     }
 
     cl::Expected<bool> stored =
-        builder->module->set_own_property(*decoded_name, unwrapped);
+        builder->module_slot->get_ptr<cl::ModuleObject>()->set_own_property(
+            *decoded_name, unwrapped);
     if(stored.has_exception())
     {
         return CLOVER_STATUS_ERROR;

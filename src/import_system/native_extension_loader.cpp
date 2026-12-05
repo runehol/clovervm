@@ -164,7 +164,6 @@ namespace cl
 
         auto init_function = reinterpret_cast<clover_status (*)(
             clover_context *, clover_native_module_builder *)>(init_symbol);
-        clover_native_module_builder builder{thread, module};
         clover_status status;
         {
             CodeObject *layout = CL_TRY(
@@ -177,7 +176,9 @@ namespace cl
                    native_handle_detail::frame_handle_cell_count);
             thread->link_native_entry_frame(fp);
             layout->clear_interpreter_parameter_padding(fp);
-            fp[layout->encode_reg(0)] = Value::from_oop(module);
+            Value &module_slot = fp[layout->encode_reg(0)];
+            module_slot = Value::from_oop(module);
+            clover_native_module_builder builder{thread, &module_slot};
             clover_context ctx = make_extension_context(thread, fp);
 
             thread->publish_native_frame(fp, Value::from_oop(layout));

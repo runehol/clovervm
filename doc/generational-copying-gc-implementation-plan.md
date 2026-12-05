@@ -500,11 +500,11 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     `x += y` regression rewrites both operands during descriptor re-entry
     inside the retry and verifies that the reflected method uses them.
     The regular Debug and Release opcode-frame checks passed.
-  - [ ] **Native module registration.** The initializer frame publishes the
-    module, but the builder caches a raw pointer and the importer holds a
-    separate owning copy. Settle which writable cell registration reads and
-    how the importer releases the relocated module. Preserve the post-init
-    lookup in `sys.modules`.
+  - [x] **Native module registration.** The builder reloads the module from
+    the initializer frame's parameter slot at each registration. A scoped
+    root protects the importer's owning cell through its last use. The
+    focused re-entry test rewrites both cells and checks value and function
+    registration, ownership release, and the post-init `sys.modules` lookup.
   - [ ] **Native dictionary set and contains.** A managed `__hash__` or
     `__eq__` callback can rewrite the extension handles while the native
     operation still holds the old receiver or operands. Scope the first fix
