@@ -97,9 +97,9 @@ parts to be valid and every custom-release layout to have a custom scanner.
 Invalid and TestOnly entries remain invalid; TestOnly is excluded from the
 production completeness requirement.
 
-The registry-only composite was 80 bytes on current 64-bit targets: 56 bytes of
-release metadata plus 24 bytes of object-size metadata. The copy-extent query
-adds one eight-byte callback slot, making it 88 bytes with no extra padding.
+The composite is 80 bytes on current 64-bit targets. It combines 48 bytes of
+release and scan metadata, 24 bytes of object-size metadata, and an eight-byte
+copy-extent callback. The custom strong-scan flag fits beside the release kind.
 Null selects full-extent copying; type-local overrides describe smaller copy
 prefixes. Common full-extent layouts incur no extra indirect call in the query.
 This is static metadata, not a per-object header change. It is a preparatory
@@ -161,11 +161,10 @@ further managed references. Owning C++ containers must therefore be emptied by
 the release phase, before their destructors run. Direct `Member` fields retain
 their existing explicit-release behavior; they do not release on destruction.
 Release and destruction each run once, then reclamation retires the allocation.
-Ordinary spans can have a destruction callback too; custom destruction is not a
-reference-enumeration policy. Independent destruction grew `ReleaseDescriptor`
-from 32 to 40 bytes, strong scanning made it 48 bytes, and slice 3c's weak
-callback makes it 56 bytes. These are static table entries, not per-object
-metadata.
+Ordinary spans can have their own destruction callback. The
+`ReleaseDescriptor` is a 48-byte static table entry. It keeps callbacks for
+release, destruction, and weak repair. Strong scanning uses the custom
+scanner flag and dispatches by native layout ID.
 
 `CustomRelease` is also the default-invalid descriptor encoding:
 `custom_release == nullptr` means the table entry is unfilled. Descriptor table
@@ -184,13 +183,13 @@ returns `std::nullopt`, which does not mean the object has no references.
 Custom scanning and destruction are independent of reference release, as in the
 unified descriptor design below.
 
-`visit_strong_reference_slots(object, visitor)` visits this object's ordinary
-span, if supported, then its optional `custom_trace_strong` callback. The
-borrowed `StrongSlotVisitor` is an `absl::FunctionRef<void(HeapReferenceSlot)>`;
-it is not retained. An ordinary span and a supplemental custom callback may
-coexist. Every registered custom-release layout must supply a custom scanner;
-table validation checks this structural requirement, not semantic completeness
-of per-layout reference coverage.
+The header-defined `visit_strong_reference_slots(object, visitor)` visits the
+ordinary span when present, then uses the native layout ID to select any typed
+custom scanner. Both loops pass `HeapReferenceSlot` to the same borrowed
+callable. An ordinary span and a supplemental custom scanner may coexist.
+Every registered custom-release layout must supply a custom scanner. The
+descriptor derives scanner availability from the registered type, and table
+validation checks that structural requirement.
 
 The three custom scanners expose:
 
@@ -588,7 +587,7 @@ struct NativeLayoutDescriptor
 
     NativeLayoutInfo (*custom_query)(const HeapObject *);
 
-    void (*custom_trace_strong)(HeapObject *, StrongSlotVisitor);
+    bool has_custom_strong_slots;
     void (*visit_weak_units)(HeapObject *, WeakUnitVisitor);
 
     void (*custom_release)(HeapObject *);

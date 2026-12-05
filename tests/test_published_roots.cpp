@@ -2,6 +2,7 @@
 #include "bytecode/code_object_builder.h"
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/scoped_root.h"
 #include "native_handle_test_helpers.h"
 #include "object_model/owned.h"
 #include "test_helpers.h"

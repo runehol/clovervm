@@ -130,7 +130,8 @@ namespace cl
         }
 
         // Elements belong to the backing object, not to this wrapper.
-        void visit_strong_reference_slots(StrongSlotVisitor visitor)
+        template <typename Visitor>
+        void visit_strong_reference_slots(Visitor &&visitor)
         {
             visitor(HeapReferenceSlot(&backing));
         }
@@ -435,7 +436,8 @@ namespace cl
         }
 
         // Elements belong to the backing object, not to this wrapper.
-        void visit_strong_reference_slots(StrongSlotVisitor visitor)
+        template <typename Visitor>
+        void visit_strong_reference_slots(Visitor &&visitor)
         {
             visitor(HeapReferenceSlot(&backing));
         }

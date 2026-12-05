@@ -1,6 +1,7 @@
 #ifndef CL_NATIVE_LAYOUT_DESCRIPTOR_H
 #define CL_NATIVE_LAYOUT_DESCRIPTOR_H
 
+#include "bytecode/code_object_strong_slots.h"
 #include "memory/heap_reference_slot.h"
 #include "memory/native_layout_declarations.h"
 #include "memory/native_layout_id.h"
@@ -20,6 +21,7 @@ namespace cl
     struct ReleaseDescriptor
     {
         ReleaseKind kind;
+        bool has_custom_strong_slots;
         uint16_t count_offset_words;
         uint32_t static_release_count;
         uint64_t value_offset_words;
@@ -28,19 +30,17 @@ namespace cl
         // Runs after all managed ownership has been released. Independent of
         // whether the references use an ordinary span or custom release.
         void (*destroy)(HeapObject *);
-        // Supplemental strong slots, independent of release and destruction.
-        void (*custom_trace_strong)(HeapObject *, StrongSlotVisitor);
         void (*visit_weak_units)(HeapObject *, WeakUnitVisitor);
 
         static constexpr ReleaseDescriptor
         static_span(uint64_t value_offset_words, uint32_t release_count)
         {
             return ReleaseDescriptor{ReleaseKind::StaticSpan,
+                                     false,
                                      0,
                                      release_count,
                                      value_offset_words,
                                      0,
-                                     nullptr,
                                      nullptr,
                                      nullptr,
                                      nullptr};
@@ -52,11 +52,11 @@ namespace cl
                          uint32_t additional_release_count)
         {
             return ReleaseDescriptor{ReleaseKind::DynamicSmiSpan,
+                                     false,
                                      count_offset_words,
                                      0,
                                      value_offset_words,
                                      additional_release_count,
-                                     nullptr,
                                      nullptr,
                                      nullptr,
                                      nullptr};
@@ -67,11 +67,11 @@ namespace cl
                          uint32_t additional_release_count)
         {
             return ReleaseDescriptor{ReleaseKind::DynamicAuxSpan,
+                                     false,
                                      0,
                                      0,
                                      value_offset_words,
                                      additional_release_count,
-                                     nullptr,
                                      nullptr,
                                      nullptr,
                                      nullptr};
@@ -81,18 +81,18 @@ namespace cl
         custom(void (*custom_release)(HeapObject *))
         {
             return ReleaseDescriptor{ReleaseKind::CustomRelease,
+                                     false,
                                      0,
                                      0,
                                      0,
                                      0,
                                      custom_release,
                                      nullptr,
-                                     nullptr,
                                      nullptr};
         }
     };
 
-    static_assert(sizeof(ReleaseDescriptor) == 56);
+    static_assert(sizeof(ReleaseDescriptor) == 48);
 
     struct OrdinaryReferenceSpan
     {
@@ -206,6 +206,21 @@ namespace cl
     {
         template <NativeLayoutId native_layout> struct NativeLayoutTraits;
 
+        template <typename T>
+        constexpr bool has_custom_strong_slots =
+            requires(T &object, void (*visit)(HeapReferenceSlot)) {
+                object.visit_custom_strong_slots(visit);
+            };
+
+        template <typename T, typename Visitor>
+        void visit_custom_strong_slots(HeapObject *object, Visitor &visitor)
+        {
+            if constexpr(has_custom_strong_slots<T>)
+            {
+                static_cast<T *>(object)->visit_custom_strong_slots(visitor);
+            }
+        }
+
         template <typename T> struct NativeLayoutReleaseDescriptorBuilder
         {
             static constexpr ReleaseDescriptor build()
@@ -215,11 +230,7 @@ namespace cl
                 {
                     descriptor.destroy = T::native_destroy;
                 }
-                if constexpr(requires { T::native_custom_trace_strong; })
-                {
-                    descriptor.custom_trace_strong =
-                        T::native_custom_trace_strong;
-                }
+                descriptor.has_custom_strong_slots = has_custom_strong_slots<T>;
                 if constexpr(requires { T::native_visit_weak_units; })
                 {
                     descriptor.visit_weak_units = T::native_visit_weak_units;
@@ -343,7 +354,7 @@ namespace cl
             return release_descriptor_is_valid(descriptor.release) &&
                    object_size_descriptor_is_valid(descriptor.object_size) &&
                    (descriptor.release.kind != ReleaseKind::CustomRelease ||
-                    descriptor.release.custom_trace_strong != nullptr);
+                    descriptor.release.has_custom_strong_slots);
         }
 
         constexpr bool native_layout_descriptor_table_is_complete(
@@ -413,11 +424,38 @@ namespace cl
     // count. Allocation size excludes allocator rounding.
     NativeLayoutInfo native_layout_info(const HeapObject *obj);
 
-    // Enumerates this object's own strong cells, not its transitive closure.
-    // Ordinary spans and supplemental custom scanning can coexist. Weak cells
-    // are excluded; no reference counts or reclamation state are changed.
-    void visit_strong_reference_slots(HeapObject *object,
-                                      StrongSlotVisitor visitor);
+    // Synchronously visits this object's own strong cells. Ordinary spans and
+    // supplemental custom scanning can coexist. Slot storage must remain valid
+    // throughout the visit, with no managed allocation, safepoints, or reentry.
+    template <typename Visitor>
+    void visit_strong_reference_slots(HeapObject *object, Visitor &&visitor)
+    {
+        assert(object != nullptr);
+        NativeLayoutId layout = object->native_layout_id();
+        const ReleaseDescriptor &descriptor =
+            native_layout_descriptor_for(layout).release;
+        auto span = resolve_ordinary_reference_span(object, descriptor);
+        assert(span.has_value() || descriptor.has_custom_strong_slots);
+        if(span)
+        {
+            visit_ordinary_reference_slots(object, *span, visitor);
+        }
+        if(descriptor.has_custom_strong_slots)
+        {
+            switch(layout)
+            {
+#define CL_VISIT_CUSTOM_STRONG_SLOTS(type)                                     \
+    case type::native_layout:                                                  \
+        return native_layout_descriptor_detail::visit_custom_strong_slots<     \
+            type>(object, visitor)
+                CL_NATIVE_LAYOUT_REGISTRY(CL_VISIT_CUSTOM_STRONG_SLOTS);
+#undef CL_VISIT_CUSTOM_STRONG_SLOTS
+                default:
+                    assert(false && "custom scanner layout is unregistered");
+                    __builtin_unreachable();
+            }
+        }
+    }
 
     // Enumerates exact repair units, not entire owners for late rescanning.
     // Callbacks may repair early or after strong closure. A callback resetting

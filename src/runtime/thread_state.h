@@ -136,15 +136,18 @@ namespace cl
 
         // Synchronous visit of registered native cells. No chain mutation,
         // managed allocation, safepoints, or reentry during enumeration.
-        void visit_native_root_slots(StrongSlotVisitor visitor) const;
+        template <typename Visitor>
+        void visit_native_root_slots(Visitor &&visitor) const;
 
         // Cached classes/shapes and pending-exception cells only. Interpreter
         // state and scoped native roots have separate enumeration paths.
-        void visit_persistent_root_slots(StrongSlotVisitor visitor);
+        template <typename Visitor>
+        void visit_persistent_root_slots(Visitor &&visitor);
 
         // Published accumulator and active code only, not the conservative
         // stack range. Resume must reload a live accumulator after collection.
-        void visit_published_root_slots(StrongSlotVisitor visitor);
+        template <typename Visitor>
+        void visit_published_root_slots(Visitor &&visitor);
 
         void refresh_class_for_native_layout_cache();
         void cache_class_for_native_layout(NativeLayoutId id, ClassObject *cls);
@@ -532,6 +535,31 @@ namespace cl
 
     static_assert(std::is_standard_layout_v<ThreadState>);
     static_assert(ThreadState::transition_execution_context_offset() == 0);
+
+    template <typename Visitor>
+    void ThreadState::visit_persistent_root_slots(Visitor &&visitor)
+    {
+        for(ClassObject *&cls: class_for_native_layouts)
+        {
+            visitor(HeapReferenceSlot(&cls));
+        }
+        visitor(HeapReferenceSlot(&exact_string_shape_));
+        visitor(HeapReferenceSlot(&exact_tuple_shape_));
+        visitor(HeapReferenceSlot(&exact_list_shape_));
+        visitor(HeapReferenceSlot(&exact_dict_string_key_shape_));
+        visitor(HeapReferenceSlot(&exact_dict_general_shape_));
+        visitor(HeapReferenceSlot(&pending_exception.object));
+        visitor(HeapReferenceSlot(&pending_exception.stop_iteration_value));
+    }
+
+    template <typename Visitor>
+    void ThreadState::visit_published_root_slots(Visitor &&visitor)
+    {
+        visitor(HeapReferenceSlot(
+            &safepoint_scan_record_.accumulator_or_not_present));
+        visitor(HeapReferenceSlot(
+            &safepoint_scan_record_.active_code_object_or_not_present));
+    }
 
     inline ThreadState *active_thread() { return ThreadState::get_active(); }
 

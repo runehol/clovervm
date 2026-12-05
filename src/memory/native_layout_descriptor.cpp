@@ -80,24 +80,6 @@ namespace cl
         }
     }
 
-    void visit_strong_reference_slots(HeapObject *object,
-                                      StrongSlotVisitor visitor)
-    {
-        assert(object != nullptr);
-        const ReleaseDescriptor &descriptor =
-            native_layout_descriptor_for(object->native_layout_id()).release;
-        auto span = resolve_ordinary_reference_span(object, descriptor);
-        assert(span.has_value() || descriptor.custom_trace_strong != nullptr);
-        if(span)
-        {
-            visit_ordinary_reference_slots(object, *span, visitor);
-        }
-        if(descriptor.custom_trace_strong != nullptr)
-        {
-            descriptor.custom_trace_strong(object, visitor);
-        }
-    }
-
     void visit_weak_reference_units(HeapObject *object, WeakUnitVisitor visitor)
     {
         assert(object != nullptr);

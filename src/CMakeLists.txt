@@ -58,6 +58,7 @@ add_library(libclovervm_objects OBJECT
     "${CMAKE_SOURCE_DIR}/include/clovervm/native_module.h"
     bytecode/code_object.cpp
     bytecode/code_object.h
+    bytecode/code_object_strong_slots.h
     bytecode/code_object_builder.cpp
     bytecode/code_object_builder.h
     bytecode/code_object_print.h
@@ -276,7 +277,6 @@ add_library(libclovervm_objects OBJECT
     runtime/runtime_helpers.h
     memory/heap_reclamation.cpp
     memory/heap_reclamation.h
-    memory/managed_frame_roots.cpp
     memory/managed_frame_roots.h
     memory/scoped_root.h
     object_model/shape.cpp

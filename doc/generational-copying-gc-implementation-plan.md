@@ -259,13 +259,15 @@ Implement this stage in bounded slices:
   implemented for `CodeObject`, `Shape`, and `JitCodeObject`; direct phase tests
   check that native destruction does not release managed ownership again.
 - **3b: enumerate and rewrite strong references**, including external owned
-  storage in the three custom layouts. Add a non-owning `StrongSlotVisitor`
-  (`absl::FunctionRef<void(HeapReferenceSlot)>`) and a common
-  `visit_strong_reference_slots(object, visitor)` entry point. Extend the
-  existing descriptor with an optional `custom_trace_strong` callback,
-  independent of release and destruction. Visit ordinary spans and then
-  supplemental custom slots. CodeObject's native constant table and owned
-  expanded-call keyword names are visited directly; its VM array wrappers
+  storage in the three custom layouts. The header-defined
+  `visit_strong_reference_slots(object, visitor)` takes a concrete callable
+  receiving `HeapReferenceSlot`. Visit ordinary spans and then supplemental
+  custom slots. For custom slots, dispatch once on the native layout ID using
+  the existing registry and pass the same callable into the typed scanner.
+  The descriptor derives custom-scan availability from the registered type.
+  Release, destruction, and weak repair retain their existing dispatch.
+  The `CodeObject` scanner visits the native constant table and owned
+  expanded-call keyword names directly. Its VM array wrappers
   expose their backing handles, whose elements are scanned separately through
   the backing objects. Shape exposes class, all descriptor names (including
   latent descriptors), and owned transition names and successors. JitCodeObject
@@ -374,7 +376,7 @@ survives solely through conservative discovery or a positive refcount.
 
 Introduce `ScopedRoot(ThreadState &, HeapReferenceSlot)` as an allocation-free,
 non-copyable, non-movable LIFO registration of one initialized native cell.
-`ThreadState::visit_native_root_slots(StrongSlotVisitor)` visits the actual
+`ThreadState::visit_native_root_slots(visitor)` visits the actual
 writable cells, including distinct cells aliasing the same object. Registration
 borrows storage and performs no retain/release operations. The cell and thread
 must outlive registration; the cell must remain writable and address-stable.
@@ -390,7 +392,7 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
 #### Remaining Root Slices
 
 - **4b.1: Thread persistent roots.**
-  `ThreadState::visit_persistent_root_slots(StrongSlotVisitor)` enumerates the
+  `ThreadState::visit_persistent_root_slots(visitor)` enumerates the
   native-layout class array, five exact-shape caches, and both initialized
   pending-exception cells. Visit all physical aliases without RC operations.
   The method is non-const because it exposes writable member cells; current
@@ -401,7 +403,7 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   unchanged ownership, and reclamation visibility.
 - **4b.2: VM persistent fields.** Enumerate builtin identities, helper
   functions, modules, shapes, and entry adapters through the non-const
-  `VirtualMachine::visit_persistent_root_slots(StrongSlotVisitor)`. Include the
+  `VirtualMachine::visit_persistent_root_slots(visitor)`. Include the
   actual `OperatorStep::dunder_name` cells, not native table-storage pointers.
   Visit initialized null/inline cells and every alias without RC operations.
   Assemble thread and VM roots once in `VirtualMachine::run_heap_reclamation`;
@@ -433,7 +435,7 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   identities and map lookups unchanged. Nursery collections use remembered
   owners; initialization and mutation barriers remain in stage 5.
 - **4c: Published interpreter state (implemented).**
-  `ThreadState::visit_published_root_slots(StrongSlotVisitor)` visits the
+  `ThreadState::visit_published_root_slots(visitor)` visits the
   active code and the accumulator saved in `SafepointScanRecord` as writable
   cells. The safepoint helper returns the saved accumulator after collection,
   and interpreter dispatch reloads that value. Current reclamation reads
@@ -456,9 +458,9 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     and [loop-entry](gc-loop-entry-clears-performance.md) performance reports.
   - **4d.3: Enumerate writable cells at a committed safepoint (implemented).**
     The memory-layer `visit_managed_frame_root_slots` takes the thread for
-    stack bounds, a known-current scan record, and a synchronous
-    `StrongSlotVisitor`. For each frame, the
-    signature and padded parameter count locate the parameter cells.
+    stack bounds, a known-current scan record, and a synchronous callable
+    receiving `HeapReferenceSlot`. The signature and padded parameter count
+    locate each frame's parameter cells.
     `n_locals + n_temporaries` gives the ordinary range immediately below FP.
     If the frame has a continuation, its saved value is at the frame's low
     address. Visit each of these cells as a `HeapReferenceSlot`, including

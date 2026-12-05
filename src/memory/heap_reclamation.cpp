@@ -2,6 +2,7 @@
 
 #include "memory/global_heap.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/scoped_root.h"
 #include "memory/slab_allocator.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
