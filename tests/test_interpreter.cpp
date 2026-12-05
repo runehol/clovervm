@@ -21,6 +21,7 @@
 #include "compiler/tokenizer.h"
 #include "import_system/module_global.h"
 #include "memory/heap_reclamation.h"
+#include "native_handle_test_helpers.h"
 #include "object_model/attr.h"
 #include "object_model/bound_method.h"
 #include "object_model/cell.h"
@@ -238,7 +239,7 @@ static Value native_weave_outer(ThreadState *thread, Value inner_function)
 
 static Value native_reenter_with_handle(ThreadState *thread, Value function)
 {
-    NativeHandleRootRegion roots(thread);
+    test::NativeHandleRootRegion roots(thread);
     clover_context context = roots.make_context();
     Value value = thread->make_object_value<Tuple>(1).raw_value();
     value.get_ptr<Tuple>()->initialize_item_unchecked(0, Value::from_smi(42));

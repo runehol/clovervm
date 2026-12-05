@@ -13,6 +13,7 @@
 #include "compiler/scope.h"
 #include "memory/global_heap.h"
 #include "memory/native_layout_descriptor.h"
+#include "native_handle_test_helpers.h"
 #include "object_model/cell.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -851,7 +852,7 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
     Float *overflow_float = nullptr;
     HandleChunk *first_chunk = nullptr;
     {
-        NativeHandleRootRegion root_region(thread);
+        test::NativeHandleRootRegion root_region(thread);
         clover_context handle_context = root_region.make_context();
         Value *frame_cells = thread->clover_frame_frontier();
 

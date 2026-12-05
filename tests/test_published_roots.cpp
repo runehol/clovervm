@@ -1,6 +1,6 @@
-#include "api/extension_handle.h"
 #include "builtin_types/float.h"
 #include "memory/heap_reclamation.h"
+#include "native_handle_test_helpers.h"
 #include "object_model/owned.h"
 #include "test_helpers.h"
 
@@ -139,7 +139,7 @@ TEST(PublishedRoots, NestedNativeReentryRestoresRewrittenSavedCells)
     int32_t replacement_refs = replacement.extract()->refcount();
     size_t zct_size = thread.zero_count_table_size();
     {
-        NativeHandleRootRegion outer_region(&thread);
+        test::NativeHandleRootRegion outer_region(&thread);
         Value *outer_frontier = thread.clover_frame_frontier();
         EXPECT_EQ(frontier, thread.safepoint_scan_record().frame_pointer);
         EXPECT_EQ(outer_pc, thread.safepoint_scan_record().resume_pc);
@@ -147,7 +147,7 @@ TEST(PublishedRoots, NestedNativeReentryRestoresRewrittenSavedCells)
             outer_frontier, outer_frontier, inner_pc,
             *inner_code.value().get_ptr<CodeObject>(), inner.raw_value()));
         {
-            NativeHandleRootRegion inner_region(&thread);
+            test::NativeHandleRootRegion inner_region(&thread);
             // Reentry replaces the current record entirely. Only the scoped
             // saved cells can keep the suspended publications visible here.
             thread.publish_safepoint_scan_record(

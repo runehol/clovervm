@@ -1,7 +1,6 @@
 #ifndef CL_EXTENSION_HANDLE_H
 #define CL_EXTENSION_HANDLE_H
 
-#include "memory/scoped_root.h"
 #include "object_model/refcount.h"
 #include "object_model/value.h"
 
@@ -101,33 +100,6 @@ namespace cl
             thread, begin,
             begin + native_handle_detail::frame_handle_cell_count - 1, false};
     }
-
-    class NativeHandleRootRegion
-    {
-    public:
-        explicit NativeHandleRootRegion(ThreadState *thread);
-        ~NativeHandleRootRegion();
-
-        NativeHandleRootRegion(const NativeHandleRootRegion &) = delete;
-        NativeHandleRootRegion &
-        operator=(const NativeHandleRootRegion &) = delete;
-
-        clover_context make_context() const
-        {
-            return clover_context{thread, begin, end, false};
-        }
-
-    private:
-        ThreadState *thread;
-        Value *previous_frontier;
-        SafepointScanRecord previous_scan_record;
-        // Reentry may replace the current publication. Keep the saved cells
-        // independently writable until the destructor restores them.
-        ScopedRoot previous_accumulator_root;
-        ScopedRoot previous_active_code_object_root;
-        Value *begin;
-        Value *end;
-    };
 }  // namespace cl
 
 #endif  // CL_EXTENSION_HANDLE_H
