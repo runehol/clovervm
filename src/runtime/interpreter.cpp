@@ -3405,8 +3405,7 @@ namespace cl
         assert(count > 0);
         for(int32_t index = 0; index < count; ++index)
         {
-            fp[-FrameHeaderSizeBelowFp - 1 - index] =
-                closure->item_unchecked(index);
+            fp[-1 - index] = closure->item_unchecked(index);
         }
         COMPLETE();
     }
@@ -3454,14 +3453,14 @@ namespace cl
     static INTERP_CC Value op_ldar##idx(PARAMS)                                \
     {                                                                          \
         START(1);                                                              \
-        int8_t reg = -idx - cl::FrameHeaderSizeBelowFp - 1;                    \
+        int8_t reg = -idx - 1;                                                 \
         accumulator = fp[reg];                                                 \
         COMPLETE();                                                            \
     }                                                                          \
     static INTERP_CC Value op_star##idx(PARAMS)                                \
     {                                                                          \
         START(1);                                                              \
-        int8_t reg = -idx - cl::FrameHeaderSizeBelowFp - 1;                    \
+        int8_t reg = -idx - 1;                                                 \
         fp[reg] = accumulator;                                                 \
         COMPLETE();                                                            \
     }
@@ -6642,7 +6641,7 @@ namespace cl
     get_native_arg_slot(Value *fp, CodeObject *code_object, uint32_t arg_idx)
     {
         int32_t reg = int32_t(code_object->get_padded_n_parameters()) - 1 +
-                      FrameHeaderSizeAboveFp - int32_t(arg_idx);
+                      FrameHeaderSize - int32_t(arg_idx);
         return &fp[reg];
     }
 

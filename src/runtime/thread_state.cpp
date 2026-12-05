@@ -26,10 +26,8 @@
 namespace cl
 {
     static_assert(sizeof(Value) == 8);
-    static_assert(FrameHeaderSizeAboveFp * sizeof(Value) == 32);
-    static_assert((FrameHeaderSizeAboveFp * sizeof(Value)) %
-                      FrameAlignmentBytes ==
-                  0);
+    static_assert(FrameHeaderSize * sizeof(Value) == 32);
+    static_assert((FrameHeaderSize * sizeof(Value)) % FrameAlignmentBytes == 0);
     static_assert(std::has_single_bit(FrameAlignmentBytes));
 
     thread_local ThreadState *ThreadState::current_thread = nullptr;
@@ -110,7 +108,7 @@ namespace cl
     static Value *compute_clover_frame_sentinel(std::vector<Value> &stack)
     {
         Value *highest_fp_with_header =
-            stack.data() + stack.size() - FrameHeaderSizeAboveFp;
+            stack.data() + stack.size() - FrameHeaderSize;
         return align_clover_frame_pointer_down(highest_fp_with_header);
     }
 

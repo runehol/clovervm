@@ -441,7 +441,7 @@ static Value *prepare_clover_function_entry_adapter_frame(ThreadState *thread,
     auto set_parameter = [adapter_fp, adapter](uint32_t parameter_idx,
                                                Value value) {
         int32_t fp_offset = int32_t(adapter->get_padded_n_parameters()) - 1 +
-                            FrameHeaderSizeAboveFp - int32_t(parameter_idx);
+                            FrameHeaderSize - int32_t(parameter_idx);
         adapter_fp[fp_offset] = value;
     };
     set_parameter(0, callable);
@@ -13856,9 +13856,9 @@ TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
         EXPECT_EQ(Value::from_smi(91), fp[-int32_t(padded_slots) - 1]);
         EXPECT_EQ(sentinel_fp, context.thread()->clover_frame_frontier());
         EXPECT_EQ(encode_frame_payload_ptr(sentinel_fp), fp[0]);
-        for(int32_t offset = 1; offset < FrameHeaderSizeAboveFp; ++offset)
+        for(int32_t offset = 1; offset < FrameHeaderSize; ++offset)
             EXPECT_TRUE(fp[offset].is_not_present());
-        for(int32_t offset = FrameHeaderSizeAboveFp; offset < 6; ++offset)
+        for(int32_t offset = FrameHeaderSize; offset < 6; ++offset)
             EXPECT_EQ(Value::from_smi(91), fp[offset]);
 
         if(padded_slots != 0)

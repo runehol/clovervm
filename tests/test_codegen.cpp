@@ -707,7 +707,7 @@ TEST(Codegen, function_varargs_parameter_layout)
                            function_code->function_keyword_remap.name_at(1))));
     EXPECT_EQ(1u, function_code->function_keyword_remap.parameter_index_at(1));
     EXPECT_TRUE(function_code->has_varargs());
-    EXPECT_EQ(7, function_code->get_highest_occupied_frame_offset());
+    EXPECT_EQ(7, function_code->highest_parameter_offset());
 }
 
 TEST(Codegen, lambda_has_source_offsets_and_returns_its_body)
@@ -871,19 +871,19 @@ TEST(Codegen, parameter_frame_offsets_are_padded_to_abi_alignment)
     EXPECT_EQ(5, one_param->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
-                     ->get_highest_occupied_frame_offset());
+                     ->highest_parameter_offset());
     EXPECT_EQ(5, two_params->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
-                     ->get_highest_occupied_frame_offset());
+                     ->highest_parameter_offset());
     EXPECT_EQ(7, three_params->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
-                     ->get_highest_occupied_frame_offset());
+                     ->highest_parameter_offset());
     EXPECT_EQ(7, four_params->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
-                     ->get_highest_occupied_frame_offset());
+                     ->highest_parameter_offset());
 }
 
 TEST(Codegen, binary_expression_reuses_local_register_operand)

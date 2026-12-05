@@ -11,7 +11,7 @@
 namespace cl::jit
 {
     static_assert(FrameHeaderCompiledReturnPcOffset * sizeof(Value) == 8);
-    static_assert(FrameHeaderSizeAboveFp * sizeof(Value) == 32);
+    static_assert(FrameHeaderSize * sizeof(Value) == 32);
 
 #if defined(__aarch64__)
     extern "C" void cl_aarch64_jit_side_exit();

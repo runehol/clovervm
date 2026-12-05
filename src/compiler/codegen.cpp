@@ -4151,9 +4151,9 @@ namespace cl
             CL_TRY(code_obj->emit_return(source_offset));
         }
         CodeObject *code = CL_TRY(code_obj->finalize());
-        if(has_cells && (code->get_highest_occupied_frame_offset() > INT8_MAX ||
+        if(has_cells && (code->highest_parameter_offset() > INT8_MAX ||
                          code->get_padded_n_ordinary_below_frame_slots() >=
-                             uint32_t(-INT8_MIN - FrameHeaderSizeBelowFp)))
+                             uint32_t(-INT8_MIN)))
         {
             return Expected<CodeObject *>::raise_exception(
                 L"SyntaxError",

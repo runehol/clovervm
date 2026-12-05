@@ -225,8 +225,7 @@ namespace cl::jit
             for(uint64_t bits: argument_bits)
             {
                 int32_t frame_offset = int32_t(padded_arity) - 1 +
-                                       FrameHeaderSizeAboveFp -
-                                       int32_t(index++);
+                                       FrameHeaderSize - int32_t(index++);
                 fp[frame_offset].as.integer = static_cast<int64_t>(bits);
             }
 
