@@ -428,13 +428,14 @@ static Value run_truthiness_conversion(test::VmTestContext &test_context,
     return test_context.thread()->run_clovervm_code_object(code_object);
 }
 
-static Value *prepare_native_return_wrapper_frame(ThreadState *thread)
+static Value *prepare_native_return_wrapper_frame(ThreadState *thread,
+                                                  const CodeObject &code)
 {
-    Value *caller_fp = thread->clover_frame_frontier();
-    Value *wrapper_fp = caller_fp - FrameHeaderSizeAboveFp;
-    wrapper_fp[FrameHeaderPreviousFpOffset].as.ptr =
-        reinterpret_cast<Object *>(caller_fp);
-    thread->set_clover_frame_frontier(wrapper_fp);
+    Value *wrapper_fp =
+        code.interpreter_frame_pointer(thread->clover_frame_frontier());
+    thread->link_native_entry_frame(wrapper_fp);
+    thread->set_clover_frame_frontier(wrapper_fp -
+                                      code.get_interpreter_below_fp_slots());
     return wrapper_fp;
 }
 
@@ -444,10 +445,8 @@ static Value *prepare_clover_function_entry_adapter_frame(ThreadState *thread,
                                                           const Value *args,
                                                           uint32_t n_args)
 {
-    Value *caller_fp = thread->clover_frame_frontier();
-    Value *adapter_fp = caller_fp - 64;
-    adapter_fp[FrameHeaderPreviousFpOffset].as.ptr =
-        reinterpret_cast<Object *>(caller_fp);
+    Value *adapter_fp = prepare_native_return_wrapper_frame(thread, *adapter);
+    adapter->clear_interpreter_parameter_padding(adapter_fp);
 
     auto set_parameter = [adapter_fp, adapter](uint32_t parameter_idx,
                                                Value value) {
@@ -461,7 +460,6 @@ static Value *prepare_clover_function_entry_adapter_frame(ThreadState *thread,
         set_parameter(arg_idx + 1, args[arg_idx]);
     }
 
-    thread->set_clover_frame_frontier(adapter_fp);
     return adapter_fp;
 }
 
@@ -7017,7 +7015,8 @@ TEST(Interpreter, return_to_native_restores_clover_frame_frontier)
     CodeObject *code_object = make_return_to_native_code(test_context);
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
     Value *wrapper_fp =
-        prepare_native_return_wrapper_frame(test_context.thread());
+        prepare_native_return_wrapper_frame(
+        test_context.thread(), *code_object);
 
     Value actual =
         run_interpreter(wrapper_fp, code_object, 0, test_context.thread());
@@ -7069,7 +7068,8 @@ TEST(Interpreter,
         make_return_exception_marker_to_native_code(test_context);
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
     Value *wrapper_fp =
-        prepare_native_return_wrapper_frame(test_context.thread());
+        prepare_native_return_wrapper_frame(
+        test_context.thread(), *code_object);
     (void)test_context.thread()->set_pending_stop_iteration_no_value();
 
     Value actual =
@@ -7090,7 +7090,8 @@ TEST(Interpreter, return_exception_marker_to_native_requires_pending_exception)
     CodeObject *code_object =
         make_return_exception_marker_to_native_code(test_context);
     Value *wrapper_fp =
-        prepare_native_return_wrapper_frame(test_context.thread());
+        prepare_native_return_wrapper_frame(
+        test_context.thread(), *code_object);
 
     Value actual =
         run_interpreter(wrapper_fp, code_object, 0, test_context.thread());
@@ -13837,25 +13838,29 @@ TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
         EXPECT_EQ(padded_slots,
                   decode_instruction(*code, 0).operands()[0].value);
 
-        Value *caller_fp = context.thread()->clover_frame_frontier();
-        Value *fp = caller_fp - 32;
+        Value *sentinel_fp = context.thread()->clover_frame_sentinel();
+        Value *caller_low = sentinel_fp - 32;
+        Value *fp = code->interpreter_frame_pointer(caller_low);
         for(int32_t offset = -int32_t(padded_slots) - 1; offset < 6; ++offset)
             fp[offset] = Value::from_smi(91);
-        fp[FrameHeaderPreviousFpOffset] = encode_frame_payload_ptr(caller_fp);
-        context.thread()->set_clover_frame_frontier(fp);
+        context.thread()->link_native_entry_frame(fp);
+        context.thread()->set_clover_frame_frontier(fp - padded_slots);
         EXPECT_EQ(Value::from_smi(0),
                   run_interpreter(fp, code, 0, context.thread()));
         for(uint32_t index = 1; index <= padded_slots; ++index)
             EXPECT_EQ(Value::not_present(), fp[-int32_t(index)]);
         EXPECT_EQ(Value::from_smi(91), fp[-int32_t(padded_slots) - 1]);
-        EXPECT_EQ(encode_frame_payload_ptr(caller_fp), fp[0]);
-        for(int32_t offset = 1; offset < 6; ++offset)
+        EXPECT_EQ(sentinel_fp, context.thread()->clover_frame_frontier());
+        EXPECT_EQ(encode_frame_payload_ptr(sentinel_fp), fp[0]);
+        for(int32_t offset = 1; offset < FrameHeaderSizeAboveFp; ++offset)
+            EXPECT_TRUE(fp[offset].is_not_present());
+        for(int32_t offset = FrameHeaderSizeAboveFp; offset < 6; ++offset)
             EXPECT_EQ(Value::from_smi(91), fp[offset]);
 
         if(padded_slots != 0)
         {
             fp[-1] = Value::from_smi(73);
-            context.thread()->set_clover_frame_frontier(fp);
+            context.thread()->set_clover_frame_frontier(fp - padded_slots);
             EXPECT_EQ(Value::from_smi(0),
                       run_interpreter(fp, code,
                                       bytecode_length(Bytecode::Enter),

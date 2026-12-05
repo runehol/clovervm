@@ -176,12 +176,7 @@ namespace cl
             assert(low >= thread->clover_stack_begin());
             assert(layout->get_interpreter_below_fp_slots() ==
                    native_handle_detail::frame_handle_cell_count);
-            // Keep the current frontier-based link until re-entry changes.
-            fp[FrameHeaderPreviousFpOffset] =
-                encode_frame_payload_ptr(previous_frontier);
-            fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
-            fp[FrameHeaderReturnCodeObjectOffset] = Value::not_present();
-            fp[FrameHeaderReturnPcOffset] = Value::not_present();
+            thread->link_native_entry_frame(fp);
             layout->clear_interpreter_parameter_padding(fp);
             fp[layout->encode_reg(0)] = Value::from_oop(module);
             clover_context ctx = make_extension_context(thread, fp);
@@ -196,6 +191,7 @@ namespace cl
             SafepointScanRecord initializer_scan = previous_scan;
             initializer_scan.lowest_live_stack_slot = low;
             thread->set_clover_frame_frontier(low);
+            thread->publish_native_frame({fp, Value::from_oop(layout)});
             thread->publish_safepoint_scan_record(initializer_scan);
 
             status = init_function(&ctx, &builder);

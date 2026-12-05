@@ -241,6 +241,16 @@ namespace cl
             [arg0, arg1](uint32_t index) { return index == 0 ? arg0 : arg1; });
     }
 
+    void ThreadState::link_native_entry_frame(Value *fp) const
+    {
+        fp[FrameHeaderPreviousFpOffset] =
+            encode_frame_payload_ptr(native_frame_anchor_.fp);
+        fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
+        fp[FrameHeaderReturnCodeObjectOffset] =
+            native_frame_anchor_.code_or_not_present;
+        fp[FrameHeaderReturnPcOffset] = Value::not_present();
+    }
+
     template <typename ArgumentAt>
     Value ThreadState::call_value_with_positional_arguments(
         Value callable, uint32_t n_args, ArgumentAt argument_at)
@@ -250,11 +260,7 @@ namespace cl
             CL_TRY(machine->clover_function_entry_adapter(n_args));
         Value *caller_low = clover_frame_frontier();
         Value *adapter_fp = adapter->interpreter_frame_pointer(caller_low);
-        adapter_fp[FrameHeaderPreviousFpOffset] =
-            encode_frame_payload_ptr(caller_low);
-        adapter_fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
-        adapter_fp[FrameHeaderReturnCodeObjectOffset] = Value::not_present();
-        adapter_fp[FrameHeaderReturnPcOffset] = Value::not_present();
+        link_native_entry_frame(adapter_fp);
         adapter->clear_interpreter_parameter_padding(adapter_fp);
 
         set_clover_entry_adapter_parameter(adapter, adapter_fp, 0, callable);
