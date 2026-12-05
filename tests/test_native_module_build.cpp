@@ -81,7 +81,7 @@ run_import()
         CodeObject *layout;
         CodeObject *hash_helper;
         Float *replacement;
-        NativeFrameAnchor importer{};
+        PublishedFrameState importer{};
         Value *import_hook_fp = nullptr;
         int initializer_polls = 0;
     } observation{
@@ -95,7 +95,7 @@ run_import()
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *active_thread, Value, Value *fp,
            CodeObject *code, uint32_t pc_offset,
-           const SafepointScanRecord &record) {
+           const PublishedFrameState &record) {
             auto &observed = *static_cast<Observation *>(opaque);
             if(pc_offset != bytecode_length(Bytecode::Enter))
             {
@@ -103,7 +103,7 @@ run_import()
             }
             if(code->name.value() == observed.importer_name)
             {
-                observed.importer = {fp, Value::from_oop(code)};
+                observed.importer = record;
                 return;
             }
             if(code == observed.import_hook)
@@ -116,7 +116,7 @@ run_import()
                 return;
             }
 
-            ASSERT_NE(nullptr, observed.importer.fp);
+            ASSERT_NE(nullptr, observed.importer.frame_pointer);
             ASSERT_NE(nullptr, observed.import_hook_fp);
             Value *initializer_fp = observed.layout->interpreter_frame_pointer(
                 observed.import_hook_fp -
@@ -135,9 +135,9 @@ run_import()
                           adapter_fp[FrameHeaderPreviousFpOffset]));
             EXPECT_EQ(Value::from_oop(observed.layout),
                       adapter_fp[FrameHeaderReturnCodeObjectOffset]);
-            EXPECT_EQ(initializer_fp, active_thread->native_frame_anchor().fp);
-            EXPECT_EQ(Value::from_oop(observed.layout),
-                      active_thread->native_frame_anchor().code_or_not_present);
+            EXPECT_EQ(fp, record.frame_pointer);
+            EXPECT_EQ(Value::from_oop(code),
+                      record.active_code_object_or_not_present);
             EXPECT_LT(record.frame_low(), initializer_low);
             EXPECT_EQ(observed.import_hook_fp,
                       decode_frame_payload_ptr<Value *>(
@@ -146,20 +146,21 @@ run_import()
                       initializer_fp[FrameHeaderReturnCodeObjectOffset]);
             auto *hook_adapter_fp = decode_frame_payload_ptr<Value *>(
                 observed.import_hook_fp[FrameHeaderPreviousFpOffset]);
-            EXPECT_EQ(observed.importer.fp,
+            EXPECT_EQ(observed.importer.frame_pointer,
                       decode_frame_payload_ptr<Value *>(
                           hook_adapter_fp[FrameHeaderPreviousFpOffset]));
-            EXPECT_EQ(observed.importer.code_or_not_present,
+            EXPECT_EQ(observed.importer.active_code_object_or_not_present,
                       hook_adapter_fp[FrameHeaderReturnCodeObjectOffset]);
             auto *importer_code =
-                observed.importer.code_or_not_present.get_ptr<CodeObject>();
+                observed.importer.active_code_object_or_not_present
+                    .get_ptr<CodeObject>();
             int32_t held_reg =
                 importer_code->get_local_scope_ptr()->lookup_slot_index_local(
                     observed.held_name);
             ASSERT_GE(held_reg, 0);
             Value importer_held =
-                observed.importer
-                    .fp[importer_code->encode_reg(uint32_t(held_reg))];
+                observed.importer.frame_pointer[importer_code->encode_reg(
+                    uint32_t(held_reg))];
             ASSERT_TRUE(has_native_layout<List>(importer_held));
             Value module = initializer_fp[observed.layout->encode_reg(0)];
             ASSERT_TRUE(has_native_layout<ModuleObject>(module));
@@ -257,12 +258,12 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(L"_test_native");
     Value *frontier = context.thread()->clover_frame_frontier();
-    SafepointScanRecord publication = context.thread()->safepoint_scan_record();
+    PublishedFrameState publication = context.thread()->published_frame();
     Value imported = import_module_absolute(context.thread(), name);
     ASSERT_FALSE(imported.is_exception_marker());
     EXPECT_EQ(frontier, context.thread()->clover_frame_frontier());
     EXPECT_EQ(publication.frame_pointer,
-              context.thread()->safepoint_scan_record().frame_pointer);
+              context.thread()->published_frame().frame_pointer);
     ASSERT_TRUE(has_native_layout<ModuleObject>(imported));
     ModuleObject *module = imported.get_ptr<ModuleObject>();
 
@@ -812,7 +813,7 @@ expect_native_import_error_and_uncached(test::VmTestContext &context,
                                         const wchar_t *expected_message)
 {
     Value *frontier = context.thread()->clover_frame_frontier();
-    SafepointScanRecord publication = context.thread()->safepoint_scan_record();
+    PublishedFrameState publication = context.thread()->published_frame();
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(module_name);
     Value imported = import_module_absolute(context.thread(), name);
@@ -828,9 +829,9 @@ expect_native_import_error_and_uncached(test::VmTestContext &context,
     EXPECT_FALSE(sys_modules_contains(context, name));
     EXPECT_EQ(frontier, context.thread()->clover_frame_frontier());
     EXPECT_EQ(publication.resume_pc,
-              context.thread()->safepoint_scan_record().resume_pc);
+              context.thread()->published_frame().resume_pc);
     EXPECT_EQ(publication.frame_pointer,
-              context.thread()->safepoint_scan_record().frame_pointer);
+              context.thread()->published_frame().frame_pointer);
 }
 
 TEST(NativeModuleBuild, ImportingNativeExtensionWithoutInitSymbolRaises)

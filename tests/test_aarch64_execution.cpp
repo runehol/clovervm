@@ -88,7 +88,7 @@ namespace cl::jit
         observe_jit_return_safepoint(void *context, ThreadState *thread,
                                      Value accumulator, Value *fp,
                                      CodeObject *code, uint32_t pc_offset,
-                                     const SafepointScanRecord &scan_record)
+                                     const PublishedFrameState &scan_record)
         {
             auto *observation =
                 static_cast<JitReturnSafepointObservation *>(context);
@@ -1722,7 +1722,7 @@ second_read = second[0]
         machine->set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *, Value accumulator, Value *,
                CodeObject *current, uint32_t pc_offset,
-               const SafepointScanRecord &record) {
+               const PublishedFrameState &record) {
                 auto &state = *static_cast<Observation *>(opaque);
                 if(current == state.code && !state.observed)
                 {
@@ -1797,7 +1797,7 @@ def run(): return reduce(subtract, [10, 2, 3])
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *, Value accumulator, Value *fp,
                CodeObject *code, uint32_t pc_offset,
-               const SafepointScanRecord &record) {
+               const PublishedFrameState &record) {
                 auto &state = *static_cast<Observation *>(opaque);
                 if(code != state.code ||
                    code->code[pc_offset] !=
@@ -1874,7 +1874,7 @@ def run(): return reduce(subtract, [10, 2, 3])
         context.vm().set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *, Value accumulator, Value *,
                CodeObject *current, uint32_t pc_offset,
-               const SafepointScanRecord &record) {
+               const PublishedFrameState &record) {
                 auto &state = *static_cast<Observation *>(opaque);
                 if(current == state.code && pc_offset == state.copy_pc)
                 {
@@ -1959,7 +1959,7 @@ def run(fail):
         vm->set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *current_thread, Value accumulator,
                Value *fp, CodeObject *code, uint32_t pc_offset,
-               const SafepointScanRecord &record) {
+               const PublishedFrameState &record) {
                 auto &observation = *static_cast<Observation *>(opaque);
                 if(code != observation.target)
                 {
@@ -2054,7 +2054,7 @@ def probe():
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *, Value accumulator, Value *,
                CodeObject *code, uint32_t pc_offset,
-               const SafepointScanRecord &record) {
+               const PublishedFrameState &record) {
                 auto &state = *static_cast<Observation *>(opaque);
                 if(code != state.code ||
                    pc_offset != bytecode_length(Bytecode::Enter))
@@ -2168,7 +2168,7 @@ contains_impl(container, 7)
             fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
                 [](void *opaque, ThreadState *, Value accumulator, Value *,
                    CodeObject *code, uint32_t pc_offset,
-                   const SafepointScanRecord &record) {
+                   const PublishedFrameState &record) {
                     auto *state = static_cast<Observation *>(opaque);
                     // Returns restore the caller before polling. Observe the
                     // exact Contains continuation, not a later safepoint which

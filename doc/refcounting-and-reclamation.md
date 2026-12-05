@@ -203,7 +203,7 @@ scanning; the stack scanner should remain a simple conservative producer of
 possible heap roots.
 
 The collector conservatively scans the managed stack range described by the
-thread's safepoint record:
+thread's `PublishedFrameState`:
 
 1. Derive the low address from the published frame pointer and the
    `CodeObject`'s below-FP slot count. An idle record starts at the
@@ -231,10 +231,12 @@ may consume root-set space if scanned conservatively, but they should not cause
 false positive ZCT hits.
 
 The interpreter publishes the committed FP, tagged code object, resume PC,
-and accumulator state in `ThreadState`. The module initializer publishes its
-own FP and layout-only code object with no resume PC. The scanner uses the
-layout to derive the start of the contiguous range. Frame-by-frame traversal
-and slot selection are follow-up work. Debug builds validate the scan bounds.
+and accumulator at a poll. Native boundaries publish FP and code in the same
+state with empty PC and accumulator fields. The module initializer publishes
+its own FP and layout-only code object. Return to native republishes the
+enclosing frame or the idle sentinel. The scanner uses the layout to derive
+the start of the contiguous range. The cutover to frame-by-frame reclamation
+is follow-up work. Debug builds validate the scan bounds.
 
 Temporary call argument spans are tricky because runtime call adaptation can
 place values on the stack that were not statically pushed by codegen. Examples include

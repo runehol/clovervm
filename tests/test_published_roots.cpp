@@ -3,7 +3,6 @@
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/scoped_root.h"
-#include "native_handle_test_helpers.h"
 #include "object_model/owned.h"
 #include "test_helpers.h"
 
@@ -35,7 +34,7 @@ namespace
 
     void rewrite_at_safepoint(void *opaque, ThreadState *thread, Value,
                               Value *fp, CodeObject *code, uint32_t pc_offset,
-                              const SafepointScanRecord &record)
+                              const PublishedFrameState &record)
     {
         auto &state = *static_cast<AccumulatorRewrite *>(opaque);
         EXPECT_EQ(Value::from_oop(code),
@@ -74,7 +73,7 @@ TEST(PublishedRoots, IdlePublicationStartsAtSentinel)
     test::VmTestContext context;
     ThreadState &thread = *context.vm().make_new_thread();
     Value *sentinel = thread.clover_frame_sentinel();
-    const SafepointScanRecord &record = thread.safepoint_scan_record();
+    const PublishedFrameState &record = thread.published_frame();
     EXPECT_EQ(sentinel, record.frame_pointer);
     EXPECT_EQ(nullptr, record.resume_pc);
     EXPECT_TRUE(record.active_code_object_or_not_present.is_not_present());
@@ -113,7 +112,7 @@ TEST(PublishedRoots, FrameVisitorRewritesAliasedCellsAndSkipsPadding)
     size_t visited = 0;
     size_t rewritten = 0;
     visit_managed_frame_root_slots(
-        thread, SafepointScanRecord::native_frame(fp, *layout),
+        thread, PublishedFrameState::native_frame(fp, Value::from_oop(layout)),
         [&](HeapReferenceSlot slot) {
             ++visited;
             if(slot.load_pointer() == original.extract())
@@ -142,17 +141,17 @@ TEST(PublishedRoots, RewritesAccumulatorWithoutChangingFrontierOrCode)
     Owned<TValue<Float>> original(thread.make_object_value<Float>(1));
     Owned<TValue<Float>> replacement(thread.make_object_value<Float>(2));
     Owned<Value> code(Value::from_oop(context.compile_file(L"pass\n")));
-    SafepointScanRecord record =
-        SafepointScanRecord::idle(thread.clover_frame_sentinel());
+    PublishedFrameState record =
+        PublishedFrameState::idle(thread.clover_frame_sentinel());
     record.accumulator_or_not_present = original.raw_value();
     record.active_code_object_or_not_present = code.value();
-    thread.publish_safepoint_scan_record(record);
+    thread.publish_safepoint(record);
 
     rewrite_published(thread, original.extract(), replacement.extract());
     EXPECT_EQ(replacement.raw_value(),
-              thread.safepoint_scan_record().accumulator_or_not_present);
+              thread.published_frame().accumulator_or_not_present);
     EXPECT_EQ(code.value(),
-              thread.safepoint_scan_record().active_code_object_or_not_present);
+              thread.published_frame().active_code_object_or_not_present);
     ReclamationRootSet roots;
     collect_reclamation_roots_from_thread(roots, thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
@@ -162,106 +161,16 @@ TEST(PublishedRoots, RewritesAccumulatorWithoutChangingFrontierOrCode)
     for(Value immediate:
         {Value::not_present(), Value::None(), Value::from_smi(42)})
     {
-        SafepointScanRecord immediate_record =
-            SafepointScanRecord::idle(thread.clover_frame_sentinel());
+        PublishedFrameState immediate_record =
+            PublishedFrameState::idle(thread.clover_frame_sentinel());
         immediate_record.accumulator_or_not_present = immediate;
-        thread.publish_safepoint_scan_record(immediate_record);
+        thread.publish_safepoint(immediate_record);
         thread.visit_published_root_slots([](HeapReferenceSlot slot) {
             EXPECT_EQ(nullptr, slot.load_pointer());
         });
         EXPECT_EQ(immediate,
-                  thread.safepoint_scan_record().accumulator_or_not_present);
+                  thread.published_frame().accumulator_or_not_present);
     }
-}
-
-TEST(PublishedRoots, NestedNativeReentryRestoresRewrittenSavedCells)
-{
-    test::VmTestContext context;
-    ThreadState &thread = *context.thread();
-    ThreadState::ActivationScope activation(&thread);
-    Owned<TValue<Float>> outer(thread.make_object_value<Float>(1));
-    Owned<TValue<Float>> inner(thread.make_object_value<Float>(2));
-    Owned<TValue<Float>> replacement(thread.make_object_value<Float>(3));
-    Owned<Value> code(Value::from_oop(context.compile_file(L"pass\n")));
-    Owned<Value> inner_code(Value::from_oop(context.compile_file(L"pass\n")));
-    Value *frontier = thread.clover_frame_frontier();
-    CodeObject *published_code = code.value().get_ptr<CodeObject>();
-    SafepointScanRecord outer_record =
-        SafepointScanRecord::idle(thread.clover_frame_sentinel());
-    outer_record.active_code_object_or_not_present = code.value();
-    outer_record.accumulator_or_not_present = outer.raw_value();
-    thread.publish_safepoint_scan_record(outer_record);
-    thread.visit_published_root_slots([&](HeapReferenceSlot slot) {
-        HeapObject *object = slot.load_pointer();
-        EXPECT_TRUE(object == outer.extract() || object == published_code);
-    });
-    int32_t outer_refs = outer.extract()->refcount();
-    int32_t inner_refs = inner.extract()->refcount();
-    int32_t replacement_refs = replacement.extract()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
-    {
-        test::NativeHandleRootRegion outer_region(&thread);
-        Value *outer_frontier = thread.clover_frame_frontier();
-        EXPECT_EQ(outer_frontier, thread.safepoint_scan_record().frame_low());
-        SafepointScanRecord inner_record =
-            SafepointScanRecord::idle(thread.clover_frame_sentinel());
-        inner_record.active_code_object_or_not_present = inner_code.value();
-        inner_record.accumulator_or_not_present = inner.raw_value();
-        thread.publish_safepoint_scan_record(inner_record);
-        {
-            test::NativeHandleRootRegion inner_region(&thread);
-            // Reentry replaces the current record entirely. Only the scoped
-            // saved cells can keep the suspended publications visible here.
-            thread.publish_safepoint_scan_record(
-                SafepointScanRecord::idle(thread.clover_frame_sentinel()));
-            EXPECT_EQ(thread.clover_frame_sentinel(),
-                      thread.safepoint_scan_record().frame_pointer);
-            EXPECT_EQ(nullptr, thread.safepoint_scan_record().resume_pc);
-            ReclamationRootSet roots;
-            collect_reclamation_roots_from_thread(roots, thread);
-            EXPECT_TRUE(roots.contains(outer.extract()));
-            EXPECT_TRUE(roots.contains(inner.extract()));
-            EXPECT_TRUE(roots.contains(code.value().get_ptr<CodeObject>()));
-            EXPECT_TRUE(
-                roots.contains(inner_code.value().get_ptr<CodeObject>()));
-            thread.visit_native_root_slots([&](HeapReferenceSlot slot) {
-                HeapObject *object = slot.load_pointer();
-                if(object == outer.extract() || object == inner.extract())
-                {
-                    slot.rewrite_pointer(replacement.extract());
-                }
-            });
-        }
-        EXPECT_EQ(replacement.raw_value(),
-                  thread.safepoint_scan_record().accumulator_or_not_present);
-        EXPECT_EQ(
-            inner_code.value(),
-            thread.safepoint_scan_record().active_code_object_or_not_present);
-        EXPECT_EQ(outer_frontier, thread.clover_frame_frontier());
-        EXPECT_EQ(thread.clover_frame_sentinel(),
-                  thread.safepoint_scan_record().frame_pointer);
-        EXPECT_EQ(nullptr, thread.safepoint_scan_record().resume_pc);
-    }
-    EXPECT_EQ(replacement.raw_value(),
-              thread.safepoint_scan_record().accumulator_or_not_present);
-    EXPECT_EQ(code.value(),
-              thread.safepoint_scan_record().active_code_object_or_not_present);
-    EXPECT_EQ(frontier, thread.clover_frame_frontier());
-    EXPECT_EQ(thread.clover_frame_sentinel(),
-              thread.safepoint_scan_record().frame_pointer);
-    EXPECT_EQ(nullptr, thread.safepoint_scan_record().resume_pc);
-    EXPECT_EQ(outer_refs, outer.extract()->refcount());
-    EXPECT_EQ(inner_refs, inner.extract()->refcount());
-    EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
-    thread.visit_native_root_slots([&](HeapReferenceSlot slot) {
-        EXPECT_NE(replacement.extract(), slot.load_pointer());
-    });
-    thread.publish_safepoint_scan_record(
-        SafepointScanRecord::idle(thread.clover_frame_sentinel()));
-    EXPECT_EQ(thread.clover_frame_sentinel(),
-              thread.safepoint_scan_record().frame_pointer);
-    EXPECT_EQ(nullptr, thread.safepoint_scan_record().resume_pc);
 }
 
 TEST(PublishedRoots, InterpreterResumesWithRewrittenAccumulator)

@@ -43,12 +43,12 @@ namespace cl
     class Function;
     class List;
     struct NativeLibraryHandleCache;
-    struct SafepointScanRecord;
+    struct PublishedFrameState;
 
     using SafepointCallbackForTesting =
         void (*)(void *context, ThreadState *thread, Value accumulator,
                  Value *fp, CodeObject *code_object, uint32_t pc_offset,
-                 const SafepointScanRecord &scan_record);
+                 const PublishedFrameState &scan_record);
 
     class VirtualMachine
     {
@@ -450,7 +450,7 @@ namespace cl
         void run_safepoint_callback_for_testing(
             ThreadState *thread, Value accumulator, Value *fp,
             CodeObject *code_object, uint32_t pc_offset,
-            const SafepointScanRecord &scan_record)
+            const PublishedFrameState &scan_record)
         {
             if(safepoint_callback_for_testing_ != nullptr)
             {

@@ -133,14 +133,15 @@ make raw code objects public callables.
 
 ## Frame Links Across Native Re-entry
 
-Before calling native code, the interpreter publishes its FP and tagged
-`CodeObject` on `ThreadState`. At host entry, the anchor contains the sentinel
-FP and an empty code cell. Interpreter dispatch publishes the active FP and
-code separately at a safepoint for reclamation. If a suspended operation
-still needs its accumulator, root the cell it will reload after re-entry.
+Each thread has one `PublishedFrameState`. A committed safepoint publishes
+the active FP, tagged `CodeObject`, resume PC, and accumulator. Before
+calling native code, the interpreter publishes the FP and code and clears
+the resume PC and accumulator. An idle thread publishes the sentinel FP
+with the other fields empty. If a suspended operation still needs its
+accumulator, it roots the cell it will reload after re-entry.
 
 Use the [callee-owned frame layout](callee-owned-frame-convention.md#interpreter-frame-layout)
-to derive the allocation frontier from the anchor.
+to derive the allocation frontier from the same published state.
 
 ```text
 live frame:  frontier = fp - code->get_interpreter_below_fp_slots()
@@ -196,13 +197,12 @@ layout.
 
 Give the initializer one shared, layout-only `CodeObject` with one tagged
 module parameter and eight below-FP handle cells, including the overflow link.
-The loader places the frame below the enclosing anchor, writes the module
+The loader places the frame below the enclosing frame, writes the module
 parameter and header, and initializes the handle cells to `not_present` before
-publishing its FP and code object as both the native entry anchor and the
-active scan frame. The layout-only frame has no resume PC. The loader calls
-the resolved C initializer directly with a native-stack `clover_context` and
-module builder. The context uses the frame's handle cells. The resolved C
-target stays in the loader's invocation.
+publishing its FP and code object. The layout-only frame has no resume PC.
+The loader calls the resolved C initializer directly with a native-stack
+`clover_context` and module builder. The context uses the frame's handle
+cells. The resolved C target stays in the loader's invocation.
 
 ```text
 Execution
@@ -216,9 +216,8 @@ Frame walk at a poll in the callback
 
 On return from the callback, the adapter's return opcode republishes the
 initializer frame. When the initializer returns, the loader retires its
-layout-only frame, republishes the enclosing pair from its header, and restores
-the previous scan record before applying the existing status and
-pending-exception checks.
+layout-only frame and republishes the enclosing pair from its header before
+applying the status and pending-exception checks.
 
 ## Rooting And Ownership Across The Boundary
 

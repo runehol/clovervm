@@ -166,7 +166,8 @@ static Value native_sum7(ThreadState *thread, Value arg0, Value arg1,
 static void expect_native_frame_chain_reaches_sentinel(ThreadState *thread)
 {
     EXPECT_TRUE(clover_frame_chain_reaches_terminated_root(
-        thread->native_frame_anchor().fp, thread->clover_frame_sentinel()));
+        thread->published_frame().frame_pointer,
+        thread->clover_frame_sentinel()));
 }
 
 static Value native_weave_inner(ThreadState *thread)
@@ -178,16 +179,21 @@ static Value native_weave_inner(ThreadState *thread)
 static Value native_weave_outer(ThreadState *thread, Value inner_function)
 {
     expect_native_frame_chain_reaches_sentinel(thread);
-    const NativeFrameAnchor caller = thread->native_frame_anchor();
-    EXPECT_TRUE(has_native_layout<CodeObject>(caller.code_or_not_present));
+    const PublishedFrameState caller = thread->published_frame();
+    EXPECT_TRUE(has_native_layout<CodeObject>(
+        caller.active_code_object_or_not_present));
     Value result = Value::None();
     for(int call = 0; call < 2; ++call)
     {
         result = thread->call_clovervm_function(
             TValue<Function>::from_value_assumed(inner_function));
-        EXPECT_EQ(caller.fp, thread->native_frame_anchor().fp);
-        EXPECT_EQ(caller.code_or_not_present,
-                  thread->native_frame_anchor().code_or_not_present);
+        EXPECT_EQ(caller.frame_pointer,
+                  thread->published_frame().frame_pointer);
+        EXPECT_EQ(caller.active_code_object_or_not_present,
+                  thread->published_frame().active_code_object_or_not_present);
+        EXPECT_EQ(nullptr, thread->published_frame().resume_pc);
+        EXPECT_TRUE(thread->published_frame()
+                        .accumulator_or_not_present.is_not_present());
         expect_native_frame_chain_reaches_sentinel(thread);
         if(result.is_exception_marker())
         {
@@ -6903,7 +6909,8 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
                Value::from_oop(outer.extract()->code_object.extract())};
     test_context.vm().set_safepoint_callback_for_testing(
         [](void *context, ThreadState *thread, Value, Value *fp,
-           CodeObject *code, uint32_t offset, const SafepointScanRecord &) {
+           CodeObject *code, uint32_t offset,
+           const PublishedFrameState &record) {
             auto &observation = *static_cast<Observation *>(context);
             if(code->name.value() != observation.inner_name ||
                offset != bytecode_length(Bytecode::Enter))
@@ -6912,19 +6919,19 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
             }
             Value *adapter_fp = decode_frame_payload_ptr<Value *>(
                 fp[FrameHeaderPreviousFpOffset]);
-            const NativeFrameAnchor &outer_frame =
-                thread->native_frame_anchor();
-            EXPECT_EQ(observation.outer_code, outer_frame.code_or_not_present);
+            EXPECT_EQ(fp, record.frame_pointer);
+            EXPECT_EQ(Value::from_oop(code),
+                      record.active_code_object_or_not_present);
             EXPECT_EQ(observation.outer_code,
                       adapter_fp[FrameHeaderReturnCodeObjectOffset]);
-            EXPECT_EQ(outer_frame.fp,
-                      decode_frame_payload_ptr<Value *>(
-                          adapter_fp[FrameHeaderPreviousFpOffset]));
+            Value *outer_fp = decode_frame_payload_ptr<Value *>(
+                adapter_fp[FrameHeaderPreviousFpOffset]);
+            EXPECT_LT(outer_fp, thread->clover_frame_sentinel());
             if(observation.visits++ == 0)
             {
-                observation.outer_fp = outer_frame.fp;
+                observation.outer_fp = outer_fp;
             }
-            EXPECT_EQ(observation.outer_fp, outer_frame.fp);
+            EXPECT_EQ(observation.outer_fp, outer_fp);
         },
         &observed);
     test_context.vm().set_fire_every_safepoint_for_testing(true);
@@ -6936,10 +6943,11 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
     EXPECT_EQ(Value::from_smi(42), actual);
     EXPECT_EQ(2, observed.visits);
     EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
-    EXPECT_EQ(sentinel_fp, test_context.thread()->native_frame_anchor().fp);
-    EXPECT_TRUE(test_context.thread()
-                    ->native_frame_anchor()
-                    .code_or_not_present.is_not_present());
+    const PublishedFrameState &idle = test_context.thread()->published_frame();
+    EXPECT_EQ(sentinel_fp, idle.frame_pointer);
+    EXPECT_EQ(nullptr, idle.resume_pc);
+    EXPECT_TRUE(idle.active_code_object_or_not_present.is_not_present());
+    EXPECT_TRUE(idle.accumulator_or_not_present.is_not_present());
 }
 
 TEST(Interpreter,
@@ -6959,6 +6967,11 @@ TEST(Interpreter,
 
     EXPECT_TRUE(actual.is_exception_marker());
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    const PublishedFrameState &idle = test_context.thread()->published_frame();
+    EXPECT_EQ(caller_fp, idle.frame_pointer);
+    EXPECT_EQ(nullptr, idle.resume_pc);
+    EXPECT_TRUE(idle.active_code_object_or_not_present.is_not_present());
+    EXPECT_TRUE(idle.accumulator_or_not_present.is_not_present());
     EXPECT_TRUE(test_context.thread()->has_pending_exception());
     EXPECT_EQ(PendingExceptionKind::StopIteration,
               test_context.thread()->pending_exception_kind());
@@ -6975,17 +6988,18 @@ TEST(Interpreter, return_exception_marker_to_native_requires_pending_exception)
     Value *caller_fp =
         prepare_native_return_wrapper_frame(thread, *code_object);
     Value caller_code = Value::from_oop(code_object);
-    thread->publish_native_frame({caller_fp, caller_code});
+    thread->publish_native_frame(caller_fp, caller_code);
     Value *wrapper_fp =
         prepare_native_return_wrapper_frame(thread, *code_object);
-    thread->publish_native_frame(
-        {thread->clover_frame_sentinel(), Value::not_present()});
+    thread->publish_native_frame(thread->clover_frame_sentinel(),
+                                 Value::not_present());
 
     Value actual = run_interpreter(wrapper_fp, code_object, 0, thread);
     EXPECT_TRUE(actual.is_exception_marker());
     EXPECT_EQ(caller_fp, thread->clover_frame_frontier());
-    EXPECT_EQ(caller_fp, thread->native_frame_anchor().fp);
-    EXPECT_EQ(caller_code, thread->native_frame_anchor().code_or_not_present);
+    EXPECT_EQ(caller_fp, thread->published_frame().frame_pointer);
+    EXPECT_EQ(caller_code,
+              thread->published_frame().active_code_object_or_not_present);
     expect_thread_python_error(
         thread, L"SystemError",
         L"exception marker native return without pending exception");
@@ -11530,7 +11544,7 @@ struct MethodLoadReturnCheck
 
 static void check_method_load_return_safepoint(
     void *opaque, ThreadState *thread, Value accumulator, Value *,
-    CodeObject *code, uint32_t pc_offset, const SafepointScanRecord &record)
+    CodeObject *code, uint32_t pc_offset, const PublishedFrameState &record)
 {
     auto &check = *static_cast<MethodLoadReturnCheck *>(opaque);
     if(code != check.caller || pc_offset != check.continuation_pc)
@@ -11951,7 +11965,7 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
                                             Value accumulator, Value *fp,
                                             CodeObject *code,
                                             uint32_t pc_offset,
-                                            const SafepointScanRecord &record)
+                                            const PublishedFrameState &record)
 {
     auto &check = *static_cast<ReturnContinuationSafepointCheck *>(opaque);
     EXPECT_EQ(fp, record.frame_pointer);
@@ -12138,7 +12152,7 @@ right = Right()
     } check{prefix - 1, saved_modulus};
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
-           uint32_t, const SafepointScanRecord &record) {
+           uint32_t, const PublishedFrameState &record) {
             auto &check = *static_cast<SafepointCheck *>(opaque);
             EXPECT_LE(record.frame_low(), check.lowest_live_slot);
             EXPECT_EQ(check.saved_modulus, *check.lowest_live_slot);
@@ -12317,7 +12331,7 @@ True
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value accumulator, Value *fp,
            CodeObject *code, uint32_t pc_offset,
-           const SafepointScanRecord &record) {
+           const PublishedFrameState &record) {
             ModuleObject *module = code->get_defining_module().extract();
             auto is_current_function = [&](Value function) {
                 return has_native_layout<Function>(function) &&
@@ -12433,7 +12447,7 @@ True
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value, Value *fp,
            CodeObject *code, uint32_t pc_offset,
-           const SafepointScanRecord &record) {
+           const PublishedFrameState &record) {
             if(pc_offset != bytecode_length(Bytecode::Enter))
             {
                 return;
@@ -12511,7 +12525,7 @@ struct TruthinessSafepointCheck
 static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
                                             Value, Value *fp, CodeObject *code,
                                             uint32_t pc_offset,
-                                            const SafepointScanRecord &record)
+                                            const PublishedFrameState &record)
 {
     auto &check = *static_cast<TruthinessSafepointCheck *>(opaque);
     EXPECT_EQ(fp, record.frame_pointer);

@@ -436,7 +436,7 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   owners; initialization and mutation barriers remain in stage 5.
 - **4c: Published interpreter state (implemented).**
   `ThreadState::visit_published_root_slots(visitor)` visits the
-  active code and the accumulator saved in `SafepointScanRecord` as writable
+  active code and the accumulator saved in `PublishedFrameState` as writable
   cells. The safepoint helper returns the saved accumulator after collection,
   and interpreter dispatch reloads that value. Current reclamation reads
   these cells. Explicit native saves remain roots through `ScopedRoot`.
@@ -479,12 +479,13 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     replacement. Cover initialized slots at interpreter entry and AArch64
     re-entry after recovery. Production reclamation keeps its contiguous scan
     throughout this slice.
-  - **4d.5: Integrate with collection after the publication audit.**
-    `ReturnToNative` republishes the native anchor while the last safepoint
-    record can still describe a returned adapter. Before VM-wide walking,
-    establish when each thread's record describes a current committed frame
-    or an idle stack. Compose frame slots with published roots, registered
-    native roots, and thread and VM persistent roots for that collection.
+  - **4d.5: Unify frame publication, then integrate with collection.**
+    Native transitions and committed safepoints update the same
+    `PublishedFrameState`. On return to native, the adapter or initializer
+    republishes the enclosing FP and code from its frame link. Keep the
+    contiguous scan for the publication change. The frame walker can then
+    use each thread's publication and compose frame slots with published,
+    registered native, and thread and VM persistent roots.
 - **4e: Native handles and callers.** Migrate safepoint-crossing native locals
   and settle handle-cell address stability, overflow chunks, and interior
   pointers.

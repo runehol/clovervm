@@ -3,7 +3,6 @@
 
 #include "api/extension_handle.h"
 #include "bytecode/code_object.h"
-#include "memory/scoped_root.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include <cassert>
@@ -26,25 +25,11 @@ namespace cl::test
     private:
         ThreadState *thread;
         Value *fp;
-        SafepointScanRecord previous_scan_record;
-        // Reentry may replace the current publication. Keep the saved cells
-        // independently writable until the destructor restores them.
-        ScopedRoot previous_accumulator_root;
-        ScopedRoot previous_active_code_object_root;
         clover_context context;
     };
 
     inline NativeHandleRootRegion::NativeHandleRootRegion(ThreadState *_thread)
-        : thread(_thread), fp(nullptr),
-          previous_scan_record(thread->safepoint_scan_record()),
-          previous_accumulator_root(
-              *thread, HeapReferenceSlot(
-                           &previous_scan_record.accumulator_or_not_present)),
-          previous_active_code_object_root(
-              *thread,
-              HeapReferenceSlot(
-                  &previous_scan_record.active_code_object_or_not_present)),
-          context{}
+        : thread(_thread), fp(nullptr), context{}
     {
         CodeObject *layout =
             thread->get_machine()->native_module_initializer_layout().value();
@@ -55,15 +40,12 @@ namespace cl::test
         layout->clear_interpreter_parameter_padding(fp);
         fp[layout->encode_reg(0)] = Value::None();
         context = make_extension_context(thread, fp);
-        thread->publish_native_frame({fp, Value::from_oop(layout)});
-        thread->publish_safepoint_scan_record(
-            SafepointScanRecord::native_frame(fp, *layout));
+        thread->publish_native_frame(fp, Value::from_oop(layout));
     }
 
     inline NativeHandleRootRegion::~NativeHandleRootRegion()
     {
         thread->restore_native_caller(fp);
-        thread->publish_safepoint_scan_record(previous_scan_record);
     }
 }  // namespace cl::test
 

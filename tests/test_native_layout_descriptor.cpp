@@ -842,7 +842,6 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
     {
         test::NativeHandleRootRegion root_region(thread);
         clover_context handle_context = root_region.make_context();
-        Value *frame_cells = thread->clover_frame_frontier();
 
         frame_float = thread->make_object_value<Float>(1.5).extract();
         clover_handle frame_handle =
@@ -875,12 +874,6 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
         EXPECT_TRUE(thread->zero_count_table_contains_for_testing(first_chunk));
         EXPECT_DOUBLE_EQ(1.5, frame_float->value());
         EXPECT_DOUBLE_EQ(2.5, overflow_float->value());
-
-        // Explicitly discard our roots: a restored conservative scan range may
-        // still cover these cells after the handle region ends.
-        for(size_t idx = 0; idx < native_handle_detail::frame_handle_cell_count;
-            ++idx)
-            frame_cells[idx] = Value::not_present();
     }
 
     context.vm().run_heap_reclamation();

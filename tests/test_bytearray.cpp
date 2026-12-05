@@ -155,8 +155,6 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
     EXPECT_EQ(1, source.extract()->refcount());
     source = thread->make_object_value<ByteArray>();
     ASSERT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
-    thread->publish_safepoint_scan_record(
-        SafepointScanRecord::idle(thread->clover_frame_sentinel()));
     context.vm().run_heap_reclamation();
     context.vm().run_heap_reclamation();
     EXPECT_FALSE(context.vm()
@@ -216,7 +214,7 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         size_t safepoints = 0;
         context.vm().set_safepoint_callback_for_testing(
             [](void *state, ThreadState *, Value, Value *, CodeObject *,
-               uint32_t, const SafepointScanRecord &) {
+               uint32_t, const PublishedFrameState &) {
                 ++*static_cast<size_t *>(state);
             },
             &safepoints);
@@ -502,7 +500,7 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         size_t safepoints = 0;
         context.vm().set_safepoint_callback_for_testing(
             [](void *state, ThreadState *, Value, Value *, CodeObject *,
-               uint32_t, const SafepointScanRecord &) {
+               uint32_t, const PublishedFrameState &) {
                 ++*static_cast<size_t *>(state);
             },
             &safepoints);

@@ -36,13 +36,13 @@ namespace cl
     struct TargetSafepointRecorder
     {
         CodeObject *target = nullptr;
-        SafepointScanRecord record;
+        PublishedFrameState record;
         uint32_t pc_offset = 0;
     };
 
     static void record_target_safepoint_callback(
         void *context, ThreadState *, Value, Value *, CodeObject *code_object,
-        uint32_t pc_offset, const SafepointScanRecord &scan_record)
+        uint32_t pc_offset, const PublishedFrameState &scan_record)
     {
         TargetSafepointRecorder *recorder =
             static_cast<TargetSafepointRecorder *>(context);
@@ -60,7 +60,7 @@ namespace cl
                                       CodeObject *target)
     {
         recorder->target = target;
-        recorder->record = SafepointScanRecord::idle(
+        recorder->record = PublishedFrameState::idle(
             context.thread()->clover_frame_sentinel());
         recorder->pc_offset = 0;
         context.vm().set_fire_every_safepoint_for_testing(true);

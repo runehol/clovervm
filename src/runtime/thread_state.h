@@ -61,24 +61,28 @@ namespace cl
         PendingException();
     };
 
-    struct SafepointScanRecord
+    struct PublishedFrameState
     {
-        static SafepointScanRecord idle(Value *sentinel)
+        static PublishedFrameState idle(Value *sentinel)
         {
             assert(sentinel != nullptr);
-            SafepointScanRecord record;
+            PublishedFrameState record;
             record.frame_pointer = sentinel;
             return record;
         }
 
-        static SafepointScanRecord native_frame(Value *fp, CodeObject &code);
+        static PublishedFrameState native_frame(Value *fp, Value code)
+        {
+            return {.frame_pointer = fp,
+                    .active_code_object_or_not_present = code};
+        }
 
-        static SafepointScanRecord
+        static PublishedFrameState
         interpreter(Value *frame_pointer, const uint8_t *resume_pc,
                     CodeObject &code, Value accumulator_or_not_present);
 
-        // Idle records start at the sentinel. Layout-only native frames have
-        // no resume PC.
+        // Idle state starts at the sentinel. Native publications carry only
+        // the frame pointer and code object.
         Value *frame_pointer = nullptr;
         const uint8_t *resume_pc = nullptr;
         Value accumulator_or_not_present = Value::not_present();
@@ -86,12 +90,6 @@ namespace cl
 
         // Requires a record for an active frame.
         Value *frame_low() const;
-    };
-
-    struct NativeFrameAnchor
-    {
-        Value *fp = nullptr;
-        Value code_or_not_present = Value::not_present();
     };
 
     class ThreadState
@@ -234,17 +232,12 @@ namespace cl
         {
             return clover_frame_sentinel_ptr;
         }
-        const NativeFrameAnchor &native_frame_anchor() const
+        void publish_native_frame(Value *fp, Value code)
         {
-            return native_frame_anchor_;
-        }
-        void publish_native_frame(NativeFrameAnchor anchor)
-        {
-            assert(anchor.fp != nullptr);
-            assert(anchor.fp == clover_frame_sentinel()
-                       ? anchor.code_or_not_present.is_not_present()
-                       : anchor.code_or_not_present.is_ptr());
-            native_frame_anchor_ = anchor;
+            assert(fp >= clover_stack_begin() && fp <= clover_frame_sentinel());
+            assert(fp == clover_frame_sentinel() ? code.is_not_present()
+                                                 : code.is_ptr());
+            published_frame_ = PublishedFrameState::native_frame(fp, code);
         }
         void link_native_entry_frame(Value *fp) const;
         void restore_native_caller(Value *fp);
@@ -262,12 +255,12 @@ namespace cl
         {
             return *safepoint_requested_ptr;
         }
-        void publish_safepoint_scan_record(const SafepointScanRecord &record);
+        void publish_safepoint(const PublishedFrameState &record);
         Value handle_safepoint(Value accumulator, Value *fp, const uint8_t *pc,
                                CodeObject *code_object);
-        const SafepointScanRecord &safepoint_scan_record() const
+        const PublishedFrameState &published_frame() const
         {
-            return safepoint_scan_record_;
+            return published_frame_;
         }
 
         bool has_pending_exception() const
@@ -514,16 +507,13 @@ namespace cl
         std::vector<Value> stack;
         std::vector<HeapObject *> zero_count_table;
         PendingException pending_exception;
-        SafepointScanRecord safepoint_scan_record_;
+        // Current at a native boundary or a committed safepoint.
+        PublishedFrameState published_frame_;
         ScopedRoot *native_roots_ = nullptr;
         bool trace_interpreter_instructions_ = false;
         Value *trace_interpreter_frame_ptr_ = nullptr;
         // Permanent root frame for this thread's Clover frame chain.
         Value *clover_frame_sentinel_ptr = nullptr;
-        // Read when entering managed code from native code. At a safepoint
-        // the active code is in the scan record and suspended code is in
-        // the frame headers.
-        NativeFrameAnchor native_frame_anchor_;
 
         static thread_local ThreadState *current_thread;
     };
@@ -555,10 +545,10 @@ namespace cl
     template <typename Visitor>
     void ThreadState::visit_published_root_slots(Visitor &&visitor)
     {
+        visitor(
+            HeapReferenceSlot(&published_frame_.accumulator_or_not_present));
         visitor(HeapReferenceSlot(
-            &safepoint_scan_record_.accumulator_or_not_present));
-        visitor(HeapReferenceSlot(
-            &safepoint_scan_record_.active_code_object_or_not_present));
+            &published_frame_.active_code_object_or_not_present));
     }
 
     inline ThreadState *active_thread() { return ThreadState::get_active(); }

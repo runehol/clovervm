@@ -9,6 +9,7 @@
 #include "memory/global_heap.h"
 #include "memory/heap_reclamation.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/scoped_root.h"
 #include "object_model/overflow_slots.h"
 #include "object_model/refcount.h"
 #include "object_model/shape.h"
@@ -118,10 +119,10 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         String *string = thread->make_object_raw<String>(L"accumulator");
-        SafepointScanRecord record =
-            SafepointScanRecord::idle(thread->clover_frame_sentinel());
+        PublishedFrameState record =
+            PublishedFrameState::idle(thread->clover_frame_sentinel());
         record.accumulator_or_not_present = Value::from_oop(string);
-        thread->publish_safepoint_scan_record(record);
+        thread->publish_safepoint(record);
 
         ReclamationRootSet roots;
         collect_reclamation_roots_from_thread(roots, *thread);
@@ -140,10 +141,10 @@ namespace cl
             name, context.vm().global_builtins_module().raw_value());
         CodeObject *code = thread->make_object_raw<CodeObject>(
             nullptr, TValue<ModuleObject>::from_oop(module), nullptr, name);
-        SafepointScanRecord record =
-            SafepointScanRecord::idle(thread->clover_frame_sentinel());
+        PublishedFrameState record =
+            PublishedFrameState::idle(thread->clover_frame_sentinel());
         record.active_code_object_or_not_present = Value::from_oop(code);
-        thread->publish_safepoint_scan_record(record);
+        thread->publish_safepoint(record);
 
         ReclamationRootSet roots;
         collect_reclamation_roots_from_thread(roots, *thread);

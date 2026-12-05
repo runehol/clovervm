@@ -31,27 +31,19 @@ namespace cl
 
     thread_local ThreadState *ThreadState::current_thread = nullptr;
 
-    SafepointScanRecord SafepointScanRecord::native_frame(Value *fp,
-                                                          CodeObject &code)
-    {
-        SafepointScanRecord record;
-        record.frame_pointer = fp;
-        record.active_code_object_or_not_present = Value::from_oop(&code);
-        return record;
-    }
-
-    SafepointScanRecord
-    SafepointScanRecord::interpreter(Value *frame_pointer,
+    PublishedFrameState
+    PublishedFrameState::interpreter(Value *frame_pointer,
                                      const uint8_t *resume_pc, CodeObject &code,
                                      Value accumulator_or_not_present)
     {
-        SafepointScanRecord record = native_frame(frame_pointer, code);
+        PublishedFrameState record =
+            native_frame(frame_pointer, Value::from_oop(&code));
         record.resume_pc = resume_pc;
         record.accumulator_or_not_present = accumulator_or_not_present;
         return record;
     }
 
-    Value *SafepointScanRecord::frame_low() const
+    Value *PublishedFrameState::frame_low() const
     {
         assert(frame_pointer != nullptr);
         return active_code_object_or_not_present.get_ptr<CodeObject>()
@@ -106,8 +98,7 @@ namespace cl
         Value *sentinel_fp = compute_clover_frame_sentinel(stack);
         clover_frame_sentinel_ptr = sentinel_fp;
         initialize_clover_frame_sentinel(sentinel_fp);
-        publish_native_frame({sentinel_fp, Value::not_present()});
-        publish_safepoint_scan_record(SafepointScanRecord::idle(sentinel_fp));
+        published_frame_ = PublishedFrameState::idle(sentinel_fp);
         refresh_class_for_native_layout_cache();
     }
 
@@ -146,8 +137,7 @@ namespace cl
         }
     }
 
-    void ThreadState::publish_safepoint_scan_record(
-        const SafepointScanRecord &record)
+    void ThreadState::publish_safepoint(const PublishedFrameState &record)
     {
         assert(record.frame_pointer != nullptr);
         assert(record.frame_pointer <= clover_frame_sentinel_ptr);
@@ -165,7 +155,7 @@ namespace cl
                     record.resume_pc < code->code.data() + code->code.size()));
             (void)code;
         }
-        safepoint_scan_record_ = record;
+        published_frame_ = record;
     }
 
     Value ThreadState::handle_safepoint(Value accumulator, Value *fp,
@@ -174,10 +164,10 @@ namespace cl
     {
         machine->run_safepoint_callback_for_testing(
             this, accumulator, fp, code_object,
-            code_object->offset_for_interpreted_pc(pc), safepoint_scan_record_);
+            code_object->offset_for_interpreted_pc(pc), published_frame_);
         NoActiveThreadScope no_active_thread;
         machine->complete_safepoint();
-        return safepoint_scan_record_.accumulator_or_not_present;
+        return published_frame_.accumulator_or_not_present;
     }
 
     Value ThreadState::run_clovervm_code_object(CodeObject *obj)
@@ -222,27 +212,25 @@ namespace cl
     void ThreadState::link_native_entry_frame(Value *fp) const
     {
         fp[FrameHeaderPreviousFpOffset] =
-            encode_frame_payload_ptr(native_frame_anchor_.fp);
+            encode_frame_payload_ptr(published_frame_.frame_pointer);
         fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
         fp[FrameHeaderReturnCodeObjectOffset] =
-            native_frame_anchor_.code_or_not_present;
+            published_frame_.active_code_object_or_not_present;
         fp[FrameHeaderReturnPcOffset] = Value::not_present();
     }
 
     void ThreadState::restore_native_caller(Value *fp)
     {
         publish_native_frame(
-            {decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]),
-             fp[FrameHeaderReturnCodeObjectOffset]});
+            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]),
+            fp[FrameHeaderReturnCodeObjectOffset]);
     }
 
     Value *ThreadState::clover_frame_frontier() const
     {
-        const NativeFrameAnchor &caller = native_frame_anchor_;
-        return caller.fp == clover_frame_sentinel()
-                   ? caller.fp
-                   : caller.code_or_not_present.get_ptr<CodeObject>()
-                         ->interpreter_frame_low(caller.fp);
+        Value *fp = published_frame_.frame_pointer;
+        return fp == clover_frame_sentinel() ? fp
+                                             : published_frame_.frame_low();
     }
 
     template <typename ArgumentAt>

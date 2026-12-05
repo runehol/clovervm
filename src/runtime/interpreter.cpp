@@ -503,7 +503,7 @@ namespace cl
                                                   Value *fp,
                                                   CodeObject *code_object)
     {
-        thread->publish_native_frame({fp, Value::from_oop(code_object)});
+        thread->publish_native_frame(fp, Value::from_oop(code_object));
     }
 
     template <typename Invoke>
@@ -603,7 +603,7 @@ namespace cl
     NOINLINE static INTERP_CC Value
     op_committed_safepoint_with_accumulator_slow(PARAMS)
     {
-        thread->publish_safepoint_scan_record(SafepointScanRecord::interpreter(
+        thread->publish_safepoint(PublishedFrameState::interpreter(
             fp, pc, *code_object, accumulator));
         accumulator =
             thread->handle_safepoint(accumulator, fp, pc, code_object);

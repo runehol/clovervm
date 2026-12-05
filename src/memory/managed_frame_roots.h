@@ -14,7 +14,7 @@ namespace cl
     // the record's accumulator and active code separately.
     template <typename Visitor>
     void visit_managed_frame_root_slots(const ThreadState &thread,
-                                        const SafepointScanRecord &record,
+                                        const PublishedFrameState &record,
                                         Visitor &&visitor)
     {
         Value *fp = record.frame_pointer;

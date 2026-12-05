@@ -9,7 +9,6 @@
 #include "bytecode/code_object.h"
 #include "import_system/module_finder.h"
 #include "import_system/native_extension_loader_internal.h"
-#include "memory/scoped_root.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -181,21 +180,11 @@ namespace cl
             fp[layout->encode_reg(0)] = Value::from_oop(module);
             clover_context ctx = make_extension_context(thread, fp);
 
-            SafepointScanRecord previous_scan = thread->safepoint_scan_record();
-            ScopedRoot previous_accumulator(
-                *thread,
-                HeapReferenceSlot(&previous_scan.accumulator_or_not_present));
-            ScopedRoot previous_active_code(
-                *thread, HeapReferenceSlot(
-                             &previous_scan.active_code_object_or_not_present));
-            thread->publish_native_frame({fp, Value::from_oop(layout)});
-            thread->publish_safepoint_scan_record(
-                SafepointScanRecord::native_frame(fp, *layout));
+            thread->publish_native_frame(fp, Value::from_oop(layout));
 
             status = init_function(&ctx, &builder);
 
             thread->restore_native_caller(fp);
-            thread->publish_safepoint_scan_record(previous_scan);
         }
         if(status == CLOVER_STATUS_OK)
         {

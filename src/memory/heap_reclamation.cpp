@@ -198,7 +198,7 @@ namespace cl
     void collect_reclamation_roots_from_thread(ReclamationRootSet &roots,
                                                ThreadState &thread)
     {
-        const SafepointScanRecord &record = thread.safepoint_scan_record();
+        const PublishedFrameState &record = thread.published_frame();
         Value *sentinel = thread.clover_frame_sentinel();
         Value *lowest_live_stack_slot =
             record.frame_pointer == sentinel ? sentinel : record.frame_low();
