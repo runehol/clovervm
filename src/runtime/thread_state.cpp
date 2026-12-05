@@ -251,6 +251,21 @@ namespace cl
         fp[FrameHeaderReturnPcOffset] = Value::not_present();
     }
 
+    void ThreadState::restore_native_caller(Value *fp)
+    {
+        NativeFrameAnchor caller{
+            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]),
+            fp[FrameHeaderReturnCodeObjectOffset]};
+        publish_native_frame(caller);
+        Value *frontier = caller.fp;
+        if(caller.fp != clover_frame_sentinel())
+        {
+            auto *code = caller.code_or_not_present.get_ptr<CodeObject>();
+            frontier -= code->get_interpreter_below_fp_slots();
+        }
+        set_clover_frame_frontier(frontier);
+    }
+
     template <typename ArgumentAt>
     Value ThreadState::call_value_with_positional_arguments(
         Value callable, uint32_t n_args, ArgumentAt argument_at)

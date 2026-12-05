@@ -247,6 +247,7 @@ namespace cl
             native_frame_anchor_ = anchor;
         }
         void link_native_entry_frame(Value *fp) const;
+        void restore_native_caller(Value *fp);
 
         const Value *clover_stack_begin() const { return stack.data(); }
         const Value *clover_stack_end() const

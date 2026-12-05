@@ -532,9 +532,12 @@ CL_NATIVE_MODULE_EXPORT clover_status clover_module_init__test_native(
     clover_handle held = clover_float_from_double(ctx, 137.25);
     clover_handle dict = clover_dict_new(ctx);
     clover_handle key = clover_int_from_int64(ctx, 1);
-    // An integer key enters the managed hash helper while held lives in a
-    // handle slot. Export held only after the callback has returned.
+    bool found = false;
+    // Both operations enter the managed hash helper while held lives in a
+    // handle slot. Export held after the second callback has returned.
     if(clover_dict_set_item(ctx, dict, key, key) != CLOVER_STATUS_OK ||
+       clover_dict_contains(ctx, dict, key, &found) != CLOVER_STATUS_OK ||
+       !found ||
        clover_module_add_value(builder, "initializer_held", held) !=
            CLOVER_STATUS_OK)
     {

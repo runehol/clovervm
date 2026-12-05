@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Partial. Interpreter/native calls, bounded AArch64 entry and exit, and the layout-only initializer frame are implemented. The frame links described below are planned. |
+| Implementation | Partial. Interpreter/native frame links, native return publication, the layout-only initializer frame, and bounded AArch64 entry and exit are implemented. Removing the stored frontier and switching to frame-aware scanning remain follow-up work. |
 | Scope | Contracts for managed-to-native calls and native re-entry into managed execution |
 | Owning layers | Managed frames, interpreter, runtime calls, native APIs, exceptions, and root publication |
 | Validated against | `f8507610` (2026-12-05) for the current implementation |
@@ -133,11 +133,11 @@ make raw code objects public callables.
 
 ## Frame Links Across Native Re-entry
 
-Today the interpreter publishes the lowest address of its frame before calling
-native code. The entry adapter uses this address to place its frame and saves
-it for return. Its header leaves the caller code and bytecode PC empty. The
-contiguous reclamation scan still covers the suspended frames. A frame walker
-needs the suspended frame's actual FP and layout to continue past the adapter.
+The interpreter publishes the lowest address of its frame before calling
+native code. The entry adapter uses this address to place its frame. The
+contiguous reclamation scan covers the suspended frames, and the links
+through native-entry adapters give a frame walker each suspended frame's
+actual FP and layout.
 
 Publish the actual FP and tagged `CodeObject` reference on `ThreadState` when
 the interpreter hands control to native code. An empty publication represents
@@ -159,9 +159,9 @@ cells, or link to the sentinel at host entry. Leave the bytecode return PC
 empty. `ReturnToNative` and `ReturnExceptionMarkerToNative` read that pair and
 republish it before returning through the native call stack. Use the same
 rule on the exceptional return path that creates a `SystemError` for a
-missing pending exception. The adapter's FP plus its own above-FP extent
-gives the exact frontier that was used to place it while the frontier field
-is still in use.
+missing pending exception. While the frontier field is still in use, derive
+its value from the linked caller's FP and code layout. A link to the sentinel
+restores the sentinel as the frontier.
 
 A native function can re-enter twice with no interpreter dispatch between
 calls. Dictionary insertion, for example, can call managed hashing and then
@@ -336,19 +336,19 @@ contiguous scan. Keep both mechanisms in place during the linkage changes.
   Remove mode-dependent test branches and update the handle design document.
   Preserve the public C ABI. Verify argument-slot aliases, overflow chunks,
   extension calls, and initializer re-entry under forced reclamation.
-- [ ] Link native-entry and initializer frames across native re-entry.
-  - [ ] Publish the actual FP and code at the native crossing so entry has
+- [x] Link native-entry and initializer frames across native re-entry.
+  - [x] Publish the actual FP and code at the native crossing so entry has
     the pair it will write into the frame header. Audit intrinsic and extension
     calls and direct interpreter helpers that can call back, including imports.
     Preserve explicitly rooted accumulators where resumption reads the old value.
-  - [ ] Store the published FP and code in native-entry and initializer headers.
+  - [x] Store the published FP and code in native-entry and initializer headers.
     Use the sentinel at host entry. Keep the existing allocation frontier and
     contiguous scan during the change.
-  - [ ] Republish the enclosing pair from the header in both native return
-    opcode handlers and the exceptional slow path. Restore the frontier using
-    the adapter placement rule. The loader republishes the enclosing frame
+  - [x] Republish the enclosing pair from the header in both native return
+    opcode handlers and the exceptional slow path. Restore the frontier from
+    the same caller link. The loader republishes the enclosing frame
     when it retires the initializer frame.
-  - [ ] Verify host entry, nested and successive re-entry, and exceptional
+  - [x] Verify host entry, nested and successive re-entry, and exceptional
     return with the pending exception preserved. At a forced poll, follow the
     headers from the callback through the initializer to the importing frame.
     Check that the initializer's module and handle slots and the importing

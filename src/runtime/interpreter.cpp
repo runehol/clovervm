@@ -282,9 +282,7 @@ namespace cl
         (void)thread->set_pending_builtin_exception_string(
             L"SystemError",
             L"exception marker native return without pending exception");
-        Value *restored_fp =
-            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-        thread->set_clover_frame_frontier(restored_fp);
+        thread->restore_native_caller(fp);
         return Value::exception_marker();
     }
 
@@ -7287,9 +7285,7 @@ namespace cl
 
     static INTERP_CC Value op_return_to_native(PARAMS)
     {
-        Value *restored_fp =
-            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-        thread->set_clover_frame_frontier(restored_fp);
+        thread->restore_native_caller(fp);
         return accumulator;
     }
 
@@ -7307,9 +7303,7 @@ namespace cl
             MUSTTAIL return op_return_exception_marker_to_native_slow(ARGS);
         }
 
-        Value *restored_fp =
-            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-        thread->set_clover_frame_frontier(restored_fp);
+        thread->restore_native_caller(fp);
         return Value::exception_marker();
     }
 

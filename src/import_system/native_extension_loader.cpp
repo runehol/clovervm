@@ -196,7 +196,7 @@ namespace cl
 
             status = init_function(&ctx, &builder);
 
-            thread->set_clover_frame_frontier(previous_frontier);
+            thread->restore_native_caller(fp);
             thread->publish_safepoint_scan_record(previous_scan);
         }
         if(status == CLOVER_STATUS_OK)

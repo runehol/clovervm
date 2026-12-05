@@ -1,4 +1,3 @@
-#include "api/extension_handle.h"
 #include "builtin_types/bigint.h"
 #include "builtin_types/dict.h"
 #include "builtin_types/float.h"
@@ -21,7 +20,6 @@
 #include "compiler/tokenizer.h"
 #include "import_system/module_global.h"
 #include "memory/heap_reclamation.h"
-#include "native_handle_test_helpers.h"
 #include "object_model/attr.h"
 #include "object_model/bound_method.h"
 #include "object_model/cell.h"
@@ -227,30 +225,24 @@ static Value native_weave_inner(ThreadState *thread)
 static Value native_weave_outer(ThreadState *thread, Value inner_function)
 {
     expect_current_frontier_reaches_initial(5);
-    Value result = active_thread()->call_clovervm_function(
-        TValue<Function>::from_value_assumed(inner_function));
-    expect_current_frontier_reaches_initial(5);
-    if(result.is_exception_marker())
+    const NativeFrameAnchor caller = thread->native_frame_anchor();
+    EXPECT_EQ(thread->clover_frame_frontier(), caller.fp);
+    EXPECT_TRUE(has_native_layout<CodeObject>(caller.code_or_not_present));
+    Value result = Value::None();
+    for(int call = 0; call < 2; ++call)
     {
-        return result;
+        result = thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(inner_function));
+        EXPECT_EQ(caller.fp, thread->native_frame_anchor().fp);
+        EXPECT_EQ(caller.code_or_not_present,
+                  thread->native_frame_anchor().code_or_not_present);
+        expect_current_frontier_reaches_initial(5);
+        if(result.is_exception_marker())
+        {
+            return result;
+        }
     }
     return Value::from_smi(result.get_smi() + 19);
-}
-
-static Value native_reenter_with_handle(ThreadState *thread, Value function)
-{
-    test::NativeHandleRootRegion roots(thread);
-    clover_context context = roots.make_context();
-    Value value = thread->make_object_value<Tuple>(1).raw_value();
-    value.get_ptr<Tuple>()->initialize_item_unchecked(0, Value::from_smi(42));
-    clover_handle handle = allocate_handle(&context, value);
-    Value *frontier = thread->clover_frame_frontier();
-    Value result = thread->call_value_positional(function, nullptr, 0);
-    EXPECT_EQ(frontier, thread->clover_frame_frontier());
-    EXPECT_EQ(value, resolve_handle(handle));
-    EXPECT_EQ(Value::from_smi(42),
-              resolve_handle(handle).get_ptr<Tuple>()->item_unchecked(0));
-    return result;
 }
 
 static Value native_increment(ThreadState *thread, Value value)
@@ -6995,16 +6987,61 @@ TEST(Interpreter, clover_frame_frontier_chain_survives_nested_native_reentry)
     store_global_to_module_for_test(
         test_context, code_obj, L"native_inner",
         make_intrinsic_function(&test_context.vm(), native_weave_inner));
-    store_global_to_module_for_test(
-        test_context, code_obj, L"native_outer",
-        make_intrinsic_function(&test_context.vm(), native_weave_outer));
+    auto outer =
+        make_intrinsic_function(&test_context.vm(), native_weave_outer).value();
+    store_global_to_module_for_test(test_context, code_obj, L"native_outer",
+                                    outer);
+
+    struct Observation
+    {
+        TValue<String> inner_name;
+        Value outer_code;
+        Value *outer_fp = nullptr;
+        int visits = 0;
+    } observed{test_context.vm().get_or_create_interned_string_value(L"inner"),
+               Value::from_oop(outer.extract()->code_object.extract())};
+    test_context.vm().set_safepoint_callback_for_testing(
+        [](void *context, ThreadState *thread, Value, Value *fp,
+           CodeObject *code, uint32_t offset, const SafepointScanRecord &) {
+            auto &observation = *static_cast<Observation *>(context);
+            if(code->name.value() != observation.inner_name ||
+               offset != bytecode_length(Bytecode::Enter))
+            {
+                return;
+            }
+            Value *adapter_fp = decode_frame_payload_ptr<Value *>(
+                fp[FrameHeaderPreviousFpOffset]);
+            const NativeFrameAnchor &outer_frame =
+                thread->native_frame_anchor();
+            EXPECT_EQ(observation.outer_code, outer_frame.code_or_not_present);
+            EXPECT_EQ(observation.outer_code,
+                      adapter_fp[FrameHeaderReturnCodeObjectOffset]);
+            EXPECT_EQ(outer_frame.fp,
+                      decode_frame_payload_ptr<Value *>(
+                          adapter_fp[FrameHeaderPreviousFpOffset]));
+            if(observation.visits++ == 0)
+            {
+                observation.outer_fp = outer_frame.fp;
+            }
+            EXPECT_EQ(observation.outer_fp, outer_frame.fp);
+        },
+        &observed);
+    test_context.vm().set_fire_every_safepoint_for_testing(true);
+    test_context.vm().request_safepoint();
 
     Value actual = test_context.thread()->run_clovervm_code_object(code_obj);
 
+    test_context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(3u, g_weave_frontier_checks);
+    EXPECT_EQ(2, observed.visits);
+    EXPECT_EQ(5u, g_weave_frontier_checks);
     EXPECT_EQ(g_expected_clover_frame_sentinel,
               test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(g_expected_clover_frame_sentinel,
+              test_context.thread()->native_frame_anchor().fp);
+    EXPECT_TRUE(test_context.thread()
+                    ->native_frame_anchor()
+                    .code_or_not_present.is_not_present());
     g_expected_clover_frame_sentinel = nullptr;
 }
 
@@ -7014,8 +7051,7 @@ TEST(Interpreter, return_to_native_restores_clover_frame_frontier)
     ThreadState::ActivationScope activation_scope(test_context.thread());
     CodeObject *code_object = make_return_to_native_code(test_context);
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
-    Value *wrapper_fp =
-        prepare_native_return_wrapper_frame(
+    Value *wrapper_fp = prepare_native_return_wrapper_frame(
         test_context.thread(), *code_object);
 
     Value actual =
@@ -7023,40 +7059,6 @@ TEST(Interpreter, return_to_native_restores_clover_frame_frontier)
 
     EXPECT_EQ(Value::from_smi(42), actual);
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
-}
-
-TEST(Interpreter, native_reentry_preserves_handles_and_suspended_values)
-{
-    test::VmTestContext context;
-    ThreadState::ActivationScope activation(context.thread());
-    CodeObject *code = context.compile_file(LR"(
-def succeed():
-    return 7
-
-def fail():
-    raise ValueError("outer frame survives")
-
-def caller():
-    held = [19]
-    assert native_reenter(succeed) == 7
-    try:
-        native_reenter(fail)
-    except ValueError as exc:
-        assert str(exc) == "outer frame survives"
-    else:
-        assert False
-    return held == [19]
-
-caller()
-)");
-    store_global_to_module_for_test(
-        context, code, L"native_reenter",
-        make_intrinsic_function(&context.vm(), native_reenter_with_handle));
-    context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
-    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
-    EXPECT_EQ(context.thread()->clover_frame_sentinel(),
-              context.thread()->clover_frame_frontier());
 }
 
 TEST(Interpreter,
@@ -7067,8 +7069,7 @@ TEST(Interpreter,
     CodeObject *code_object =
         make_return_exception_marker_to_native_code(test_context);
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
-    Value *wrapper_fp =
-        prepare_native_return_wrapper_frame(
+    Value *wrapper_fp = prepare_native_return_wrapper_frame(
         test_context.thread(), *code_object);
     (void)test_context.thread()->set_pending_stop_iteration_no_value();
 
@@ -7086,18 +7087,26 @@ TEST(Interpreter,
 TEST(Interpreter, return_exception_marker_to_native_requires_pending_exception)
 {
     test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
+    ThreadState *thread = test_context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
     CodeObject *code_object =
         make_return_exception_marker_to_native_code(test_context);
+    Value *caller_fp =
+        prepare_native_return_wrapper_frame(thread, *code_object);
+    Value caller_code = Value::from_oop(code_object);
+    thread->publish_native_frame({caller_fp, caller_code});
     Value *wrapper_fp =
-        prepare_native_return_wrapper_frame(
-        test_context.thread(), *code_object);
+        prepare_native_return_wrapper_frame(thread, *code_object);
+    thread->publish_native_frame(
+        {thread->clover_frame_sentinel(), Value::not_present()});
 
-    Value actual =
-        run_interpreter(wrapper_fp, code_object, 0, test_context.thread());
+    Value actual = run_interpreter(wrapper_fp, code_object, 0, thread);
     EXPECT_TRUE(actual.is_exception_marker());
+    EXPECT_EQ(caller_fp, thread->clover_frame_frontier());
+    EXPECT_EQ(caller_fp, thread->native_frame_anchor().fp);
+    EXPECT_EQ(caller_code, thread->native_frame_anchor().code_or_not_present);
     expect_thread_python_error(
-        test_context.thread(), L"SystemError",
+        thread, L"SystemError",
         L"exception marker native return without pending exception");
 }
 
