@@ -1,6 +1,7 @@
 #include "api/extension_handle.h"
 #include "builtin_types/bytearray.h"
 #include "builtin_types/bytes.h"
+#include "native_handle_test_helpers.h"
 #include "object_model/shape.h"
 #include "runtime/exception_object.h"
 #include "test_helpers.h"
@@ -76,7 +77,7 @@ TEST(ExtensionBytes, Uint32MaskReadsStoredIntegersModuloTwoTo32)
         ThreadState::ActivationScope activation(context.thread());
         Value value = context.run_file(item.source);
         ASSERT_FALSE(value.is_exception_marker());
-        NativeHandleRootRegion roots(context.thread());
+        test::NativeHandleRootRegion roots(context.thread());
         auto ctx = roots.make_context();
         auto handle = allocate_handle(&ctx, value);
         uint32_t number = 77;
@@ -100,7 +101,7 @@ TEST(ExtensionBytes, Uint32MaskRejectsOtherTypesWithoutIndexCallbacks)
         ThreadState::ActivationScope activation(context.thread());
         Value value = context.run_file(source);
         ASSERT_FALSE(value.is_exception_marker());
-        NativeHandleRootRegion roots(context.thread());
+        test::NativeHandleRootRegion roots(context.thread());
         auto ctx = roots.make_context();
         auto handle = allocate_handle(&ctx, value);
         uint32_t number = 77;
@@ -127,7 +128,7 @@ TEST(ExtensionBytes, ReadonlyCallbackBorrowsStoredPayloadWithoutCopying)
         ThreadState::ActivationScope activation(context.thread());
         Value value = context.run_file(source);
         ASSERT_FALSE(value.is_exception_marker());
-        NativeHandleRootRegion roots(context.thread());
+        test::NativeHandleRootRegion roots(context.thread());
         auto ctx = roots.make_context();
         auto handle = allocate_handle(&ctx, value);
         size_t size = 99;
@@ -171,7 +172,7 @@ TEST(ExtensionBytes, InvalidPayloadsNeverInvokeCallback)
         ThreadState::ActivationScope activation(context.thread());
         Value value = context.run_file(source);
         ASSERT_FALSE(value.is_exception_marker());
-        NativeHandleRootRegion roots(context.thread());
+        test::NativeHandleRootRegion roots(context.thread());
         auto ctx = roots.make_context();
         auto handle = allocate_handle(&ctx, value);
         size_t size = 99;
@@ -193,7 +194,7 @@ TEST(ExtensionBytes, InvalidCArgumentsAndExceptionMarkersPropagateErrors)
     ThreadState::ActivationScope activation(context.thread());
     Value value = context.run_file(L"b'abc'");
     ASSERT_FALSE(value.is_exception_marker());
-    NativeHandleRootRegion roots(context.thread());
+    test::NativeHandleRootRegion roots(context.thread());
     auto ctx = roots.make_context();
     auto handle = allocate_handle(&ctx, value);
     EXPECT_EQ(CLOVER_STATUS_ERROR,
@@ -210,13 +211,9 @@ TEST(ExtensionBytes, InvalidCArgumentsAndExceptionMarkersPropagateErrors)
     EXPECT_EQ(CLOVER_STATUS_ERROR, clover_byteslike_size(&ctx, 0, &size));
     EXPECT_EQ(0u, size);
     expect_api_error(context, L"TypeError");
-    if constexpr(native_handle_detail::cl_indirect_handles)
-    {
-        EXPECT_EQ(CLOVER_STATUS_ERROR,
-                  clover_int_as_uint32_mask(&ctx, 0, &number));
-        EXPECT_EQ(0u, number);
-        expect_api_error(context, L"TypeError");
-    }
+    EXPECT_EQ(CLOVER_STATUS_ERROR, clover_int_as_uint32_mask(&ctx, 0, &number));
+    EXPECT_EQ(0u, number);
+    expect_api_error(context, L"TypeError");
     ByteVisit visit{nullptr};
     EXPECT_EQ(CLOVER_STATUS_ERROR,
               clover_byteslike_with_readonly_data(&ctx, 0, sum_bytes, &visit));

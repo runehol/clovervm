@@ -507,11 +507,8 @@ namespace cl
     static constexpr int32_t FrameHeaderCompiledReturnPcOffset = 1;
     static constexpr int32_t FrameHeaderReturnCodeObjectOffset = 2;
     static constexpr int32_t FrameHeaderReturnPcOffset = 3;
-    static constexpr int32_t FrameHeaderSizeAboveFp = 4;
-    static constexpr int32_t FrameHeaderSizeBelowFp = 0;
-    static constexpr int32_t FrameHeaderSize =
-        FrameHeaderSizeAboveFp + FrameHeaderSizeBelowFp;
-    static_assert(FrameHeaderSizeAboveFp ==
+    static constexpr int32_t FrameHeaderSize = 4;
+    static_assert(FrameHeaderSize ==
                   FrameHeaderReturnPcOffset - FrameHeaderPreviousFpOffset + 1);
     static constexpr uint32_t ClassBodyParameterCount = 2;
 
@@ -581,7 +578,7 @@ namespace cl
         // Free variables occupy the first named local slots after the header.
         uint32_t n_freevars = 0;
         uint32_t n_temporaries = 0;
-        uint32_t interpreter_above_fp_slots = FrameHeaderSizeAboveFp;
+        uint32_t interpreter_above_fp_slots = FrameHeaderSize;
         uint16_t interpreter_below_fp_slots = 0;
 
         Scope *get_local_scope_ptr() const { return local_scope.extract(); }
@@ -603,11 +600,6 @@ namespace cl
         std::vector<ExceptionTableEntry> exception_table;
         TrustedHandlerResolver trusted_handler_resolver = nullptr;
 
-        uint32_t get_n_registers() const
-        {
-            return function_signature.n_parameters + n_temporaries + n_locals;
-        }
-
         uint32_t get_padded_n_parameters() const
         {
             return round_up_to_abi_alignment(function_signature.n_parameters);
@@ -621,6 +613,11 @@ namespace cl
         uint32_t get_interpreter_below_fp_slots() const
         {
             return interpreter_below_fp_slots;
+        }
+
+        Value *interpreter_frame_low(Value *fp) const
+        {
+            return fp - get_interpreter_below_fp_slots();
         }
 
         bool has_continuation_slots() const
@@ -638,7 +635,7 @@ namespace cl
         {
             if((function_signature.n_parameters & 1u) != 0)
             {
-                fp[FrameHeaderSizeAboveFp] = Value::not_present();
+                fp[FrameHeaderSize] = Value::not_present();
             }
         }
 
@@ -657,13 +654,13 @@ namespace cl
 
         int8_t encode_reg(uint32_t reg) const
         {
-            return get_padded_n_parameters() - 1 + FrameHeaderSizeAboveFp - reg;
+            return get_padded_n_parameters() - 1 + FrameHeaderSize - reg;
         }
 
         uint32_t decode_reg(int8_t encoded_reg) const
         {
             int32_t reg = int32_t(get_padded_n_parameters()) - 1 +
-                          FrameHeaderSizeAboveFp - encoded_reg;
+                          FrameHeaderSize - encoded_reg;
             assert(reg >= 0);
             assert(uint32_t(reg) <
                    get_padded_n_parameters() + FrameHeaderSize +
@@ -671,14 +668,13 @@ namespace cl
             return uint32_t(reg);
         }
 
-        int32_t get_highest_occupied_frame_offset() const
+        int32_t highest_parameter_offset() const
         {
             if(function_signature.n_parameters == 0)
             {
                 return 0;
             }
-            return int32_t(FrameHeaderSizeAboveFp + get_padded_n_parameters() -
-                           1);
+            return int32_t(FrameHeaderSize + get_padded_n_parameters() - 1);
         }
 
         size_t size() const
@@ -717,14 +713,13 @@ namespace cl
 
         static void release_managed_references(HeapObject *obj);
         static void destroy(HeapObject *obj);
-        static void trace_strong_references(HeapObject *obj,
-                                            StrongSlotVisitor visitor);
+        template <typename Visitor>
+        void visit_custom_strong_slots(Visitor &&visitor);
         static void visit_weak_reference_units(HeapObject *obj,
                                                WeakUnitVisitor visitor);
 
         CL_DECLARE_CUSTOM_RELEASE(CodeObject, release_managed_references);
         CL_DECLARE_NATIVE_DESTROY(CodeObject, destroy);
-        CL_DECLARE_CUSTOM_TRACE_STRONG(CodeObject, trace_strong_references);
         CL_DECLARE_VISIT_WEAK_UNITS(CodeObject, visit_weak_reference_units);
         CL_DECLARE_STATIC_OBJECT_SIZE(CodeObject);
     };

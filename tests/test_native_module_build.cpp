@@ -7,9 +7,14 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "bytecode/bytecode.h"
+#include "compiler/scope.h"
 #include "import_system/import_system.h"
 #include "import_system/module_finder.h"
+#include "memory/heap_reclamation.h"
+#include "memory/managed_frame_roots.h"
 #include "object_model/function.h"
+#include "object_model/owned.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -40,6 +45,180 @@ namespace
             .value();
     }
 }  // namespace
+
+TEST(NativeModuleBuild, InitializerFrameSurvivesManagedReentry)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    CodeObject *importer = context.compile_file(LR"(
+def run_import():
+    held = [19]
+    import _test_native
+    assert _test_native.initializer_held == 381.75
+    assert held == [19]
+run_import()
+)");
+    ASSERT_NE(nullptr, importer);
+    CodeObject *layout =
+        context.vm().native_module_initializer_layout().value();
+    ASSERT_EQ(native_handle_detail::frame_handle_cell_count,
+              layout->get_interpreter_below_fp_slots());
+    CodeObject *hash_helper = context.vm()
+                                  .hash_value_helper_function()
+                                  .extract()
+                                  ->code_object.extract();
+    Value import_hook =
+        context.vm().global_builtins_module().extract()->get_own_property(
+            context.vm().get_or_create_interned_string_value(L"__import__"));
+    ASSERT_TRUE(has_native_layout<Function>(import_hook));
+    Owned<TValue<Float>> replacement(thread->make_object_value<Float>(381.75));
+    struct Observation
+    {
+        TValue<String> importer_name;
+        TValue<String> held_name;
+        CodeObject *import_hook;
+        CodeObject *layout;
+        CodeObject *hash_helper;
+        Float *replacement;
+        PublishedFrameState importer{};
+        Value *import_hook_fp = nullptr;
+        int initializer_polls = 0;
+    } observation{
+        context.vm().get_or_create_interned_string_value(L"run_import"),
+        context.vm().get_or_create_interned_string_value(L"held"),
+        import_hook.get_ptr<Function>()->code_object.extract(),
+        layout,
+        hash_helper,
+        replacement.extract()};
+
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *active_thread, Value, Value *fp,
+           CodeObject *code, uint32_t pc_offset,
+           const PublishedFrameState &record) {
+            auto &observed = *static_cast<Observation *>(opaque);
+            if(pc_offset != bytecode_length(Bytecode::Enter))
+            {
+                return;
+            }
+            if(code->name.value() == observed.importer_name)
+            {
+                observed.importer = record;
+                return;
+            }
+            if(code == observed.import_hook)
+            {
+                observed.import_hook_fp = fp;
+                return;
+            }
+            if(code != observed.hash_helper)
+            {
+                return;
+            }
+
+            ASSERT_NE(nullptr, observed.importer.frame_pointer);
+            ASSERT_NE(nullptr, observed.import_hook_fp);
+            Value *initializer_fp = observed.layout->interpreter_frame_pointer(
+                observed.import_hook_fp -
+                observed.import_hook->get_interpreter_below_fp_slots());
+            Value *initializer_low =
+                initializer_fp -
+                observed.layout->get_interpreter_below_fp_slots();
+            auto *adapter_fp = decode_frame_payload_ptr<Value *>(
+                fp[FrameHeaderPreviousFpOffset]);
+            auto *adapter =
+                fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+            EXPECT_EQ(adapter->interpreter_frame_pointer(initializer_low),
+                      adapter_fp);
+            EXPECT_EQ(initializer_fp,
+                      decode_frame_payload_ptr<Value *>(
+                          adapter_fp[FrameHeaderPreviousFpOffset]));
+            EXPECT_EQ(Value::from_oop(observed.layout),
+                      adapter_fp[FrameHeaderReturnCodeObjectOffset]);
+            EXPECT_EQ(fp, record.frame_pointer);
+            EXPECT_EQ(Value::from_oop(code),
+                      record.active_code_object_or_not_present);
+            EXPECT_LT(record.frame_low(), initializer_low);
+            EXPECT_EQ(observed.import_hook_fp,
+                      decode_frame_payload_ptr<Value *>(
+                          initializer_fp[FrameHeaderPreviousFpOffset]));
+            EXPECT_EQ(Value::from_oop(observed.import_hook),
+                      initializer_fp[FrameHeaderReturnCodeObjectOffset]);
+            auto *hook_adapter_fp = decode_frame_payload_ptr<Value *>(
+                observed.import_hook_fp[FrameHeaderPreviousFpOffset]);
+            EXPECT_EQ(observed.importer.frame_pointer,
+                      decode_frame_payload_ptr<Value *>(
+                          hook_adapter_fp[FrameHeaderPreviousFpOffset]));
+            EXPECT_EQ(observed.importer.active_code_object_or_not_present,
+                      hook_adapter_fp[FrameHeaderReturnCodeObjectOffset]);
+            auto *importer_code =
+                observed.importer.active_code_object_or_not_present
+                    .get_ptr<CodeObject>();
+            int32_t held_reg =
+                importer_code->get_local_scope_ptr()->lookup_slot_index_local(
+                    observed.held_name);
+            ASSERT_GE(held_reg, 0);
+            Value importer_held =
+                observed.importer.frame_pointer[importer_code->encode_reg(
+                    uint32_t(held_reg))];
+            ASSERT_TRUE(has_native_layout<List>(importer_held));
+            Value module = initializer_fp[observed.layout->encode_reg(0)];
+            ASSERT_TRUE(has_native_layout<ModuleObject>(module));
+            Value held = initializer_low[0];
+            ASSERT_TRUE(has_native_layout<Float>(held));
+            if(observed.initializer_polls == 0)
+            {
+                EXPECT_EQ(137.25, held.get_ptr<Float>()->value());
+                EXPECT_EQ(0, held.get_ptr<Float>()->refcount());
+            }
+            else
+            {
+                EXPECT_EQ(Value::from_oop(observed.replacement), held);
+            }
+            for(Value *slot = initializer_low + 3; slot != initializer_fp;
+                ++slot)
+            {
+                EXPECT_TRUE(slot->is_not_present());
+            }
+            ReclamationRootSet roots;
+            collect_reclamation_roots_from_thread(roots, *active_thread);
+            EXPECT_TRUE(roots.contains(held.get_ptr<Float>()));
+            EXPECT_TRUE(roots.contains(module.get_ptr<ModuleObject>()));
+            EXPECT_TRUE(roots.contains(importer_held.get_ptr<List>()));
+
+            bool saw_module = false;
+            bool saw_importer_held = false;
+            unsigned handle_visits = 0;
+            visit_managed_frame_root_slots(
+                *active_thread, record, [&](HeapReferenceSlot slot) {
+                    HeapObject *object = slot.load_pointer();
+                    saw_module |= object == module.as.ptr;
+                    saw_importer_held |= object == importer_held.as.ptr;
+                    if(object == held.as.ptr)
+                    {
+                        ++handle_visits;
+                        if(observed.initializer_polls == 0)
+                        {
+                            slot.rewrite_pointer(observed.replacement);
+                        }
+                    }
+                });
+            EXPECT_TRUE(saw_module);
+            EXPECT_TRUE(saw_importer_held);
+            EXPECT_EQ(1u, handle_visits);
+            EXPECT_EQ(Value::from_oop(observed.replacement),
+                      initializer_low[0]);
+            ++observed.initializer_polls;
+        },
+        &observation);
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    Value result = thread->run_clovervm_code_object(importer);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_FALSE(result.is_exception_marker());
+    EXPECT_EQ(2, observation.initializer_polls);
+    EXPECT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
+}
 
 TEST(NativeModuleBuild, TestModuleBuildsIntoBuildStdlib)
 {
@@ -78,8 +257,13 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(L"_test_native");
+    Value *frontier = context.thread()->clover_frame_frontier();
+    PublishedFrameState publication = context.thread()->published_frame();
     Value imported = import_module_absolute(context.thread(), name);
     ASSERT_FALSE(imported.is_exception_marker());
+    EXPECT_EQ(frontier, context.thread()->clover_frame_frontier());
+    EXPECT_EQ(publication.frame_pointer,
+              context.thread()->published_frame().frame_pointer);
     ASSERT_TRUE(has_native_layout<ModuleObject>(imported));
     ModuleObject *module = imported.get_ptr<ModuleObject>();
 
@@ -108,15 +292,8 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
     ASSERT_TRUE(has_native_layout<Function>(answer_func));
     CodeObject *answer_code =
         answer_func.get_ptr<Function>()->code_object.extract();
-    if constexpr(native_handle_detail::cl_indirect_handles)
-    {
-        EXPECT_EQ(native_handle_detail::frame_handle_cell_count,
-                  answer_code->get_padded_n_ordinary_below_frame_slots());
-    }
-    else
-    {
-        EXPECT_EQ(0u, answer_code->get_padded_n_ordinary_below_frame_slots());
-    }
+    EXPECT_EQ(native_handle_detail::frame_handle_cell_count,
+              answer_code->get_padded_n_ordinary_below_frame_slots());
     Optional<TValue<String>> answer_func_docstring =
         native_cast<Function>(answer_func)->docstring.value();
     ASSERT_TRUE(answer_func_docstring.has_value());
@@ -300,11 +477,6 @@ TEST(NativeModuleBuild, BooleanFactoriesReturnExactSingletons)
 
 TEST(NativeModuleBuild, ExtensionCallCanOverflowIndirectHandleStorage)
 {
-    if constexpr(!native_handle_detail::cl_indirect_handles)
-    {
-        GTEST_SKIP() << "indirect handles are disabled";
-    }
-
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
@@ -640,6 +812,8 @@ expect_native_import_error_and_uncached(test::VmTestContext &context,
                                         const wchar_t *module_name,
                                         const wchar_t *expected_message)
 {
+    Value *frontier = context.thread()->clover_frame_frontier();
+    PublishedFrameState publication = context.thread()->published_frame();
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(module_name);
     Value imported = import_module_absolute(context.thread(), name);
@@ -653,6 +827,11 @@ expect_native_import_error_and_uncached(test::VmTestContext &context,
               std::wstring(string_as_wchar_t(
                   cl::test::native_exception_message(exception))));
     EXPECT_FALSE(sys_modules_contains(context, name));
+    EXPECT_EQ(frontier, context.thread()->clover_frame_frontier());
+    EXPECT_EQ(publication.resume_pc,
+              context.thread()->published_frame().resume_pc);
+    EXPECT_EQ(publication.frame_pointer,
+              context.thread()->published_frame().frame_pointer);
 }
 
 TEST(NativeModuleBuild, ImportingNativeExtensionWithoutInitSymbolRaises)

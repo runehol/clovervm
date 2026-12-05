@@ -8,6 +8,7 @@
 
 #include <cassert>
 #include <functional>
+#include <utility>
 
 namespace cl::gc
 {
@@ -36,8 +37,8 @@ namespace cl::gc
         template <typename Visitor>
         void visit_strong_slots(Object *object, Visitor &&visitor)
         {
-            cl::visit_strong_reference_slots(
-                object, [&](Slot slot) { std::invoke(visitor, slot); });
+            cl::visit_strong_reference_slots(object,
+                                             std::forward<Visitor>(visitor));
         }
 
         template <typename Visitor>

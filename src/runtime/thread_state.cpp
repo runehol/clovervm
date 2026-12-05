@@ -8,7 +8,6 @@
 #include "compiler/parser.h"
 #include "compiler/tokenizer.h"
 #include "memory/heap_reclamation.h"
-#include "memory/scoped_root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -26,58 +25,29 @@
 namespace cl
 {
     static_assert(sizeof(Value) == 8);
-    static_assert(FrameHeaderSizeAboveFp * sizeof(Value) == 32);
-    static_assert((FrameHeaderSizeAboveFp * sizeof(Value)) %
-                      FrameAlignmentBytes ==
-                  0);
+    static_assert(FrameHeaderSize * sizeof(Value) == 32);
+    static_assert((FrameHeaderSize * sizeof(Value)) % FrameAlignmentBytes == 0);
     static_assert(std::has_single_bit(FrameAlignmentBytes));
 
     thread_local ThreadState *ThreadState::current_thread = nullptr;
 
-    SafepointScanRecord
-    SafepointScanRecord::interpreter(Value *lowest_live_stack_slot,
-                                     Value *frame_pointer,
+    PublishedFrameState
+    PublishedFrameState::interpreter(Value *frame_pointer,
                                      const uint8_t *resume_pc, CodeObject &code,
                                      Value accumulator_or_not_present)
     {
-        SafepointScanRecord record = idle(lowest_live_stack_slot);
-        record.frame_pointer = frame_pointer;
+        PublishedFrameState record =
+            native_frame(frame_pointer, Value::from_oop(&code));
         record.resume_pc = resume_pc;
         record.accumulator_or_not_present = accumulator_or_not_present;
-        record.active_code_object_or_not_present = Value::from_oop(&code);
         return record;
     }
 
-    void ThreadState::visit_native_root_slots(StrongSlotVisitor visitor) const
+    Value *PublishedFrameState::frame_low() const
     {
-        for(const ScopedRoot *root = native_roots_; root != nullptr;
-            root = root->previous_)
-        {
-            visitor(root->slot_);
-        }
-    }
-
-    void ThreadState::visit_persistent_root_slots(StrongSlotVisitor visitor)
-    {
-        for(ClassObject *&cls: class_for_native_layouts)
-        {
-            visitor(HeapReferenceSlot(&cls));
-        }
-        visitor(HeapReferenceSlot(&exact_string_shape_));
-        visitor(HeapReferenceSlot(&exact_tuple_shape_));
-        visitor(HeapReferenceSlot(&exact_list_shape_));
-        visitor(HeapReferenceSlot(&exact_dict_string_key_shape_));
-        visitor(HeapReferenceSlot(&exact_dict_general_shape_));
-        visitor(HeapReferenceSlot(&pending_exception.object));
-        visitor(HeapReferenceSlot(&pending_exception.stop_iteration_value));
-    }
-
-    void ThreadState::visit_published_root_slots(StrongSlotVisitor visitor)
-    {
-        visitor(HeapReferenceSlot(
-            &safepoint_scan_record_.accumulator_or_not_present));
-        visitor(HeapReferenceSlot(
-            &safepoint_scan_record_.active_code_object_or_not_present));
+        assert(frame_pointer != nullptr);
+        return active_code_object_or_not_present.get_ptr<CodeObject>()
+            ->interpreter_frame_low(frame_pointer);
     }
 
     PendingException::PendingException()
@@ -96,7 +66,7 @@ namespace cl
     static Value *compute_clover_frame_sentinel(std::vector<Value> &stack)
     {
         Value *highest_fp_with_header =
-            stack.data() + stack.size() - FrameHeaderSizeAboveFp;
+            stack.data() + stack.size() - FrameHeaderSize;
         return align_clover_frame_pointer_down(highest_fp_with_header);
     }
 
@@ -128,8 +98,7 @@ namespace cl
         Value *sentinel_fp = compute_clover_frame_sentinel(stack);
         clover_frame_sentinel_ptr = sentinel_fp;
         initialize_clover_frame_sentinel(sentinel_fp);
-        set_clover_frame_frontier(sentinel_fp);
-        publish_safepoint_scan_record(SafepointScanRecord::idle(sentinel_fp));
+        published_frame_ = PublishedFrameState::idle(sentinel_fp);
         refresh_class_for_native_layout_cache();
     }
 
@@ -168,25 +137,25 @@ namespace cl
         }
     }
 
-    void ThreadState::publish_safepoint_scan_record(
-        const SafepointScanRecord &record)
+    void ThreadState::publish_safepoint(const PublishedFrameState &record)
     {
-        assert(record.lowest_live_stack_slot >= stack.data());
-        assert(record.lowest_live_stack_slot <= clover_frame_sentinel_ptr);
-        assert((record.frame_pointer == nullptr) ==
-               (record.resume_pc == nullptr));
-        if(record.frame_pointer != nullptr)
+        assert(record.frame_pointer != nullptr);
+        assert(record.frame_pointer <= clover_frame_sentinel_ptr);
+        assert(record.frame_pointer != clover_frame_sentinel_ptr ||
+               record.resume_pc == nullptr);
+        if(record.frame_pointer != clover_frame_sentinel_ptr)
         {
             assert(record.frame_pointer >= stack.data());
-            assert(record.frame_pointer <= clover_frame_sentinel_ptr);
             assert(record.active_code_object_or_not_present.is_ptr());
             CodeObject *code =
                 record.active_code_object_or_not_present.get_ptr<CodeObject>();
-            assert(record.resume_pc >= code->code.data());
-            assert(record.resume_pc < code->code.data() + code->code.size());
+            assert(record.frame_low() >= stack.data());
+            assert(record.resume_pc == nullptr ||
+                   (record.resume_pc >= code->code.data() &&
+                    record.resume_pc < code->code.data() + code->code.size()));
             (void)code;
         }
-        safepoint_scan_record_ = record;
+        published_frame_ = record;
     }
 
     Value ThreadState::handle_safepoint(Value accumulator, Value *fp,
@@ -195,10 +164,10 @@ namespace cl
     {
         machine->run_safepoint_callback_for_testing(
             this, accumulator, fp, code_object,
-            code_object->offset_for_interpreted_pc(pc), safepoint_scan_record_);
+            code_object->offset_for_interpreted_pc(pc), published_frame_);
         NoActiveThreadScope no_active_thread;
         machine->complete_safepoint();
-        return safepoint_scan_record_.accumulator_or_not_present;
+        return published_frame_.accumulator_or_not_present;
     }
 
     Value ThreadState::run_clovervm_code_object(CodeObject *obj)
@@ -240,6 +209,30 @@ namespace cl
             [arg0, arg1](uint32_t index) { return index == 0 ? arg0 : arg1; });
     }
 
+    void ThreadState::link_native_entry_frame(Value *fp) const
+    {
+        fp[FrameHeaderPreviousFpOffset] =
+            encode_frame_payload_ptr(published_frame_.frame_pointer);
+        fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
+        fp[FrameHeaderReturnCodeObjectOffset] =
+            published_frame_.active_code_object_or_not_present;
+        fp[FrameHeaderReturnPcOffset] = Value::not_present();
+    }
+
+    void ThreadState::restore_native_caller(Value *fp)
+    {
+        publish_native_frame(
+            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]),
+            fp[FrameHeaderReturnCodeObjectOffset]);
+    }
+
+    Value *ThreadState::clover_frame_frontier() const
+    {
+        Value *fp = published_frame_.frame_pointer;
+        return fp == clover_frame_sentinel() ? fp
+                                             : published_frame_.frame_low();
+    }
+
     template <typename ArgumentAt>
     Value ThreadState::call_value_with_positional_arguments(
         Value callable, uint32_t n_args, ArgumentAt argument_at)
@@ -249,11 +242,7 @@ namespace cl
             CL_TRY(machine->clover_function_entry_adapter(n_args));
         Value *caller_low = clover_frame_frontier();
         Value *adapter_fp = adapter->interpreter_frame_pointer(caller_low);
-        adapter_fp[FrameHeaderPreviousFpOffset] =
-            encode_frame_payload_ptr(caller_low);
-        adapter_fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
-        adapter_fp[FrameHeaderReturnCodeObjectOffset] = Value::not_present();
-        adapter_fp[FrameHeaderReturnPcOffset] = Value::not_present();
+        link_native_entry_frame(adapter_fp);
         adapter->clear_interpreter_parameter_padding(adapter_fp);
 
         set_clover_entry_adapter_parameter(adapter, adapter_fp, 0, callable);
@@ -263,8 +252,6 @@ namespace cl
                                                argument_at(arg_idx));
         }
 
-        set_clover_frame_frontier(adapter_fp -
-                                  adapter->get_interpreter_below_fp_slots());
         return run_interpreter(adapter_fp, adapter, 0, this);
     }
 

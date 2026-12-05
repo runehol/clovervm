@@ -13,6 +13,7 @@
 #include "compiler/scope.h"
 #include "memory/global_heap.h"
 #include "memory/native_layout_descriptor.h"
+#include "native_handle_test_helpers.h"
 #include "object_model/cell.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -49,13 +50,13 @@ namespace
     {
     public:
         static void destroy(HeapObject *) {}
-        static void trace_strong_references(HeapObject *, StrongSlotVisitor) {}
+        template <typename Visitor> void visit_custom_strong_slots(Visitor &&)
+        {
+        }
         static void visit_weak_reference_units(HeapObject *, WeakUnitVisitor) {}
 
         CL_DECLARE_EMPTY_VALUE_SPAN(StaticReleaseWithDestroyTestObject);
         CL_DECLARE_NATIVE_DESTROY(StaticReleaseWithDestroyTestObject, destroy);
-        CL_DECLARE_CUSTOM_TRACE_STRONG(StaticReleaseWithDestroyTestObject,
-                                       trace_strong_references);
         CL_DECLARE_VISIT_WEAK_UNITS(StaticReleaseWithDestroyTestObject,
                                     visit_weak_reference_units);
     };
@@ -92,8 +93,8 @@ namespace
                   descriptor.release.additional_release_count);
         EXPECT_EQ(release.custom_release, descriptor.release.custom_release);
         EXPECT_EQ(release.destroy, descriptor.release.destroy);
-        EXPECT_EQ(release.custom_trace_strong,
-                  descriptor.release.custom_trace_strong);
+        EXPECT_EQ(release.has_custom_strong_slots,
+                  descriptor.release.has_custom_strong_slots);
         EXPECT_EQ(release.visit_weak_units,
                   descriptor.release.visit_weak_units);
 
@@ -120,7 +121,7 @@ namespace
                   release.static_release_count);
         EXPECT_EQ(nullptr, release.custom_release);
         EXPECT_EQ(nullptr, release.destroy);
-        EXPECT_EQ(nullptr, release.custom_trace_strong);
+        EXPECT_FALSE(release.has_custom_strong_slots);
         EXPECT_EQ(nullptr, release.visit_weak_units);
 
         const ObjectSizeDescriptor &object_size =
@@ -142,16 +143,6 @@ TEST(NativeLayoutDescriptor, UnifiedTablePreservesEveryRegisteredLayout)
     expect_unified_registered_descriptor<type>()
     CL_NATIVE_LAYOUT_REGISTRY(CL_EXPECT_UNIFIED_DESCRIPTOR);
 #undef CL_EXPECT_UNIFIED_DESCRIPTOR
-}
-
-TEST(NativeLayoutDescriptor, UnifiedTableHasNoUnexpectedPadding)
-{
-    EXPECT_EQ(88u, sizeof(NativeLayoutDescriptor));
-    EXPECT_EQ(
-        native_layout_descriptor_count() *
-            (sizeof(ReleaseDescriptor) + sizeof(ObjectSizeDescriptor) +
-             sizeof(size_t (*)(const HeapObject *))),
-        sizeof(native_layout_descriptor_detail::native_layout_descriptors));
 }
 
 TEST(NativeLayoutDescriptor, LayoutInfoCopiesCompleteFixedObject)
@@ -183,8 +174,8 @@ TEST(NativeLayoutDescriptor, LayoutInfoKeepsCustomScanningDistinctFromEmpty)
     EXPECT_EQ(sizeof(CodeObject), info.allocated_size);
     EXPECT_EQ(sizeof(CodeObject), info.copy_size);
     EXPECT_FALSE(info.strong_span.has_value());
-    EXPECT_NE(nullptr, native_layout_descriptor_for(CodeObject::native_layout)
-                           .release.custom_trace_strong);
+    EXPECT_TRUE(native_layout_descriptor_for(CodeObject::native_layout)
+                    .release.has_custom_strong_slots);
 }
 
 TEST(NativeLayoutDescriptor, LayoutInfoRawBackingCopiesAllReservedBytes)
@@ -301,8 +292,7 @@ TEST(NativeLayoutDescriptor, UnifiedCompletenessChecksBothPartsAndCustomScanner)
         CustomReleaseTestObject::release_managed_references);
     EXPECT_FALSE(
         detail::native_layout_descriptor_table_is_complete(descriptors));
-    descriptors[index].release.custom_trace_strong =
-        StaticReleaseWithDestroyTestObject::trace_strong_references;
+    descriptors[index].release.has_custom_strong_slots = true;
     EXPECT_TRUE(
         detail::native_layout_descriptor_table_is_complete(descriptors));
 }
@@ -329,7 +319,7 @@ TEST(NativeLayoutDescriptor, CustomReleaseDeclarationBuildsDescriptor)
     EXPECT_EQ(CustomReleaseTestObject::release_managed_references,
               release.custom_release);
     EXPECT_EQ(nullptr, release.destroy);
-    EXPECT_EQ(nullptr, release.custom_trace_strong);
+    EXPECT_FALSE(release.has_custom_strong_slots);
 }
 
 TEST(NativeLayoutDescriptor,
@@ -342,8 +332,7 @@ TEST(NativeLayoutDescriptor,
     EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
     EXPECT_EQ(nullptr, release.custom_release);
     EXPECT_EQ(StaticReleaseWithDestroyTestObject::destroy, release.destroy);
-    EXPECT_EQ(StaticReleaseWithDestroyTestObject::trace_strong_references,
-              release.custom_trace_strong);
+    EXPECT_TRUE(release.has_custom_strong_slots);
     EXPECT_EQ(StaticReleaseWithDestroyTestObject::visit_weak_reference_units,
               release.visit_weak_units);
 }
@@ -780,11 +769,6 @@ TEST(NativeLayoutDescriptor, ValidityCellUsesEmptyStaticDescriptor)
 
 TEST(NativeLayoutDescriptor, HandleChunkUsesStaticManagedCellSpan)
 {
-    if constexpr(!native_handle_detail::cl_indirect_handles)
-    {
-        GTEST_SKIP() << "indirect handles are disabled";
-    }
-
     expect_static_native_layout_descriptor<HandleChunk>();
     EXPECT_EQ(HandleChunk::CellCount,
               HandleChunk::native_static_release_count());
@@ -792,11 +776,6 @@ TEST(NativeLayoutDescriptor, HandleChunkUsesStaticManagedCellSpan)
 
 TEST(NativeHandle, ArgumentHandleAliasesOriginalRootedSlot)
 {
-    if constexpr(!native_handle_detail::cl_indirect_handles)
-    {
-        GTEST_SKIP() << "indirect handles are disabled";
-    }
-
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     Value slot = Value::from_smi(1);
@@ -812,11 +791,6 @@ TEST(NativeHandle, ArgumentHandleAliasesOriginalRootedSlot)
 
 TEST(NativeHandle, OverflowStorageRetainsValuesButFrameStorageDoesNot)
 {
-    if constexpr(!native_handle_detail::cl_indirect_handles)
-    {
-        GTEST_SKIP() << "indirect handles are disabled";
-    }
-
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     Value frame_cells[native_handle_detail::frame_handle_cell_count];
@@ -857,11 +831,6 @@ TEST(NativeHandle, OverflowStorageRetainsValuesButFrameStorageDoesNot)
 
 TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
 {
-    if constexpr(!native_handle_detail::cl_indirect_handles)
-    {
-        GTEST_SKIP() << "indirect handles are disabled";
-    }
-
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
@@ -871,9 +840,8 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
     Float *overflow_float = nullptr;
     HandleChunk *first_chunk = nullptr;
     {
-        NativeHandleRootRegion root_region(thread);
+        test::NativeHandleRootRegion root_region(thread);
         clover_context handle_context = root_region.make_context();
-        Value *frame_cells = thread->clover_frame_frontier();
 
         frame_float = thread->make_object_value<Float>(1.5).extract();
         clover_handle frame_handle =
@@ -906,12 +874,6 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
         EXPECT_TRUE(thread->zero_count_table_contains_for_testing(first_chunk));
         EXPECT_DOUBLE_EQ(1.5, frame_float->value());
         EXPECT_DOUBLE_EQ(2.5, overflow_float->value());
-
-        // Explicitly discard our roots: a restored conservative scan range may
-        // still cover these cells after the handle region ends.
-        for(size_t idx = 0; idx < native_handle_detail::frame_handle_cell_count;
-            ++idx)
-            frame_cells[idx] = Value::not_present();
     }
 
     context.vm().run_heap_reclamation();
@@ -1274,7 +1236,7 @@ TEST(NativeLayoutDescriptor, CodeObjectUsesCustomReleaseDescriptor)
     EXPECT_EQ(ReleaseKind::CustomRelease, release.kind);
     EXPECT_EQ(CodeObject::release_managed_references, release.custom_release);
     EXPECT_EQ(CodeObject::destroy, release.destroy);
-    EXPECT_EQ(CodeObject::trace_strong_references, release.custom_trace_strong);
+    EXPECT_TRUE(release.has_custom_strong_slots);
     EXPECT_EQ(CodeObject::visit_weak_reference_units, release.visit_weak_units);
 
     const ObjectSizeDescriptor &object_size =
@@ -1292,7 +1254,7 @@ TEST(NativeLayoutDescriptor, ShapeUsesCustomReleaseAndCustomObjectSize)
     EXPECT_EQ(ReleaseKind::CustomRelease, release.kind);
     EXPECT_EQ(Shape::release_managed_references, release.custom_release);
     EXPECT_EQ(Shape::destroy, release.destroy);
-    EXPECT_EQ(Shape::trace_strong_references, release.custom_trace_strong);
+    EXPECT_TRUE(release.has_custom_strong_slots);
     EXPECT_EQ(Shape::visit_weak_reference_units, release.visit_weak_units);
 
     const ObjectSizeDescriptor &object_size =

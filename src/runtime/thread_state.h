@@ -61,27 +61,35 @@ namespace cl
         PendingException();
     };
 
-    struct SafepointScanRecord
+    struct PublishedFrameState
     {
-        static SafepointScanRecord idle(Value *lowest_live_stack_slot)
+        static PublishedFrameState idle(Value *sentinel)
         {
-            SafepointScanRecord record;
-            record.lowest_live_stack_slot = lowest_live_stack_slot;
+            assert(sentinel != nullptr);
+            PublishedFrameState record;
+            record.frame_pointer = sentinel;
             return record;
         }
 
-        static SafepointScanRecord
-        interpreter(Value *lowest_live_stack_slot, Value *frame_pointer,
-                    const uint8_t *resume_pc, CodeObject &code,
-                    Value accumulator_or_not_present);
+        static PublishedFrameState native_frame(Value *fp, Value code)
+        {
+            return {.frame_pointer = fp,
+                    .active_code_object_or_not_present = code};
+        }
 
-        Value *lowest_live_stack_slot = nullptr;
-        // Native position metadata, never reference cells. Both are null when
-        // no interpreter frame position is published.
+        static PublishedFrameState
+        interpreter(Value *frame_pointer, const uint8_t *resume_pc,
+                    CodeObject &code, Value accumulator_or_not_present);
+
+        // Idle state starts at the sentinel. Native publications carry only
+        // the frame pointer and code object.
         Value *frame_pointer = nullptr;
         const uint8_t *resume_pc = nullptr;
         Value accumulator_or_not_present = Value::not_present();
         Value active_code_object_or_not_present = Value::not_present();
+
+        // Requires a record for an active frame.
+        Value *frame_low() const;
     };
 
     class ThreadState
@@ -126,15 +134,18 @@ namespace cl
 
         // Synchronous visit of registered native cells. No chain mutation,
         // managed allocation, safepoints, or reentry during enumeration.
-        void visit_native_root_slots(StrongSlotVisitor visitor) const;
+        template <typename Visitor>
+        void visit_native_root_slots(Visitor &&visitor) const;
 
         // Cached classes/shapes and pending-exception cells only. Interpreter
         // state and scoped native roots have separate enumeration paths.
-        void visit_persistent_root_slots(StrongSlotVisitor visitor);
+        template <typename Visitor>
+        void visit_persistent_root_slots(Visitor &&visitor);
 
         // Published accumulator and active code only, not the conservative
         // stack range. Resume must reload a live accumulator after collection.
-        void visit_published_root_slots(StrongSlotVisitor visitor);
+        template <typename Visitor>
+        void visit_published_root_slots(Visitor &&visitor);
 
         void refresh_class_for_native_layout_cache();
         void cache_class_for_native_layout(NativeLayoutId id, ClassObject *cls);
@@ -216,18 +227,21 @@ namespace cl
                                                  TValue<String> name,
                                                  Value arg0, Value arg1,
                                                  Value arg2);
-        void set_clover_frame_frontier(Value *fp)
-        {
-            clover_frame_frontier_ptr = fp;
-        }
-        Value *clover_frame_frontier() const
-        {
-            return clover_frame_frontier_ptr;
-        }
+        Value *clover_frame_frontier() const;
         Value *clover_frame_sentinel() const
         {
             return clover_frame_sentinel_ptr;
         }
+        void publish_native_frame(Value *fp, Value code)
+        {
+            assert(fp >= clover_stack_begin() && fp <= clover_frame_sentinel());
+            assert(fp == clover_frame_sentinel() ? code.is_not_present()
+                                                 : code.is_ptr());
+            published_frame_ = PublishedFrameState::native_frame(fp, code);
+        }
+        void link_native_entry_frame(Value *fp) const;
+        void restore_native_caller(Value *fp);
+
         const Value *clover_stack_begin() const { return stack.data(); }
         const Value *clover_stack_end() const
         {
@@ -241,12 +255,12 @@ namespace cl
         {
             return *safepoint_requested_ptr;
         }
-        void publish_safepoint_scan_record(const SafepointScanRecord &record);
+        void publish_safepoint(const PublishedFrameState &record);
         Value handle_safepoint(Value accumulator, Value *fp, const uint8_t *pc,
                                CodeObject *code_object);
-        const SafepointScanRecord &safepoint_scan_record() const
+        const PublishedFrameState &published_frame() const
         {
-            return safepoint_scan_record_;
+            return published_frame_;
         }
 
         bool has_pending_exception() const
@@ -493,15 +507,11 @@ namespace cl
         std::vector<Value> stack;
         std::vector<HeapObject *> zero_count_table;
         PendingException pending_exception;
-        SafepointScanRecord safepoint_scan_record_;
+        // Current at a native boundary or a committed safepoint.
+        PublishedFrameState published_frame_;
         ScopedRoot *native_roots_ = nullptr;
         bool trace_interpreter_instructions_ = false;
         Value *trace_interpreter_frame_ptr_ = nullptr;
-        // This thread's Clover frame frontier during native execution: the
-        // newest live Clover frame available to native C++ code while the
-        // interpreter is not actively carrying fp in its dispatch state. This
-        // is a frame-chain anchor, not the full stack extent.
-        Value *clover_frame_frontier_ptr = nullptr;
         // Permanent root frame for this thread's Clover frame chain.
         Value *clover_frame_sentinel_ptr = nullptr;
 
@@ -515,6 +525,31 @@ namespace cl
 
     static_assert(std::is_standard_layout_v<ThreadState>);
     static_assert(ThreadState::transition_execution_context_offset() == 0);
+
+    template <typename Visitor>
+    void ThreadState::visit_persistent_root_slots(Visitor &&visitor)
+    {
+        for(ClassObject *&cls: class_for_native_layouts)
+        {
+            visitor(HeapReferenceSlot(&cls));
+        }
+        visitor(HeapReferenceSlot(&exact_string_shape_));
+        visitor(HeapReferenceSlot(&exact_tuple_shape_));
+        visitor(HeapReferenceSlot(&exact_list_shape_));
+        visitor(HeapReferenceSlot(&exact_dict_string_key_shape_));
+        visitor(HeapReferenceSlot(&exact_dict_general_shape_));
+        visitor(HeapReferenceSlot(&pending_exception.object));
+        visitor(HeapReferenceSlot(&pending_exception.stop_iteration_value));
+    }
+
+    template <typename Visitor>
+    void ThreadState::visit_published_root_slots(Visitor &&visitor)
+    {
+        visitor(
+            HeapReferenceSlot(&published_frame_.accumulator_or_not_present));
+        visitor(HeapReferenceSlot(
+            &published_frame_.active_code_object_or_not_present));
+    }
 
     inline ThreadState *active_thread() { return ThreadState::get_active(); }
 

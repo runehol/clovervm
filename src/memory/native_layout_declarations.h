@@ -150,9 +150,6 @@ namespace cl
 #define CL_DECLARE_NATIVE_DESTROY(type, function)                              \
     static constexpr auto native_destroy = function;
 
-#define CL_DECLARE_CUSTOM_TRACE_STRONG(type, function)                         \
-    static constexpr auto native_custom_trace_strong = function;
-
 #define CL_DECLARE_VISIT_WEAK_UNITS(type, function)                            \
     static constexpr auto native_visit_weak_units = function;
 

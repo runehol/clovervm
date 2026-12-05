@@ -282,9 +282,7 @@ namespace cl
         (void)thread->set_pending_builtin_exception_string(
             L"SystemError",
             L"exception marker native return without pending exception");
-        Value *restored_fp =
-            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-        thread->set_clover_frame_frontier(restored_fp);
+        thread->restore_native_caller(fp);
         return Value::exception_marker();
     }
 
@@ -494,25 +492,18 @@ namespace cl
         fp = decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
     }
 
-    static ALWAYSINLINE Value *
-    lowest_live_stack_slot_for_current_frame(Value *fp, CodeObject *code_object)
-    {
-        return fp - code_object->get_interpreter_below_fp_slots();
-    }
-
     static ALWAYSINLINE Value *continuation_slots(Value *fp,
                                                   CodeObject *code_object)
     {
         assert(code_object->has_continuation_slots());
-        return lowest_live_stack_slot_for_current_frame(fp, code_object) + 1;
+        return code_object->interpreter_frame_low(fp) + 1;
     }
 
-    static ALWAYSINLINE void
-    set_clover_frame_frontier_for_native_call(ThreadState *thread, Value *fp,
-                                              CodeObject *code_object)
+    static ALWAYSINLINE void publish_native_frame(ThreadState *thread,
+                                                  Value *fp,
+                                                  CodeObject *code_object)
     {
-        thread->set_clover_frame_frontier(
-            lowest_live_stack_slot_for_current_frame(fp, code_object));
+        thread->publish_native_frame(fp, Value::from_oop(code_object));
     }
 
     template <typename Invoke>
@@ -553,8 +544,7 @@ namespace cl
         ScopedRoot operand1_root(thread, HeapReferenceSlot(&operands[1]));
         ScopedRoot operand2_root(thread, HeapReferenceSlot(&operands[2]));
 
-        set_clover_frame_frontier_for_native_call(&thread, frame.fp,
-                                                  frame.code);
+        publish_native_frame(&thread, frame.fp, frame.code);
 
         const bool reflected = order == OperatorOperandOrder::Reflected;
         OperatorCallResult result = bind_and_call_special_method(
@@ -579,7 +569,7 @@ namespace cl
         // Outgoing call operands still occupy ordinary caller slots here.
         // The native adapter starts below that live frame extent and restores
         // this frontier on both normal and exceptional return.
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         auto result = callback();
         pc = code_object->interpreted_pc_for_offset(offset);
         return result;
@@ -613,9 +603,8 @@ namespace cl
     NOINLINE static INTERP_CC Value
     op_committed_safepoint_with_accumulator_slow(PARAMS)
     {
-        thread->publish_safepoint_scan_record(SafepointScanRecord::interpreter(
-            lowest_live_stack_slot_for_current_frame(fp, code_object), fp, pc,
-            *code_object, accumulator));
+        thread->publish_safepoint(PublishedFrameState::interpreter(
+            fp, pc, *code_object, accumulator));
         accumulator =
             thread->handle_safepoint(accumulator, fp, pc, code_object);
 
@@ -1630,8 +1619,7 @@ namespace cl
         CodeObject *target_code_object, int32_t first_arg_reg,
         uint32_t instr_len)
     {
-        Value *caller_low =
-            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp =
             target_code_object->interpreter_frame_pointer(caller_low);
         uint32_t n_args = target_code_object->function_signature.n_parameters;
@@ -1655,8 +1643,7 @@ namespace cl
         Arguments args, uint32_t instr_len, FunctionCallAdaptation adaptation)
     {
         CodeObject *target_code_object = fun.extract()->code_object.extract();
-        Value *caller_low =
-            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp =
             target_code_object->interpreter_frame_pointer(caller_low);
         uint32_t n_positional = std::min<uint32_t>(
@@ -1714,8 +1701,7 @@ namespace cl
         TValue<Function> function = TValue<Function>::from_oop(cache.function);
         CodeObject *target_code_object = cache.code_object;
         assert(target_code_object == function.extract()->code_object.extract());
-        Value *caller_low =
-            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp =
             target_code_object->interpreter_frame_pointer(caller_low);
         copy_positional_arguments(caller_low - 1, args, args.size());
@@ -1769,8 +1755,7 @@ namespace cl
         uint8_t keyword_names_idx, uint32_t instr_len)
     {
         TValue<Function> fun = TValue<Function>::from_oop(cache.function);
-        Value *caller_low =
-            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp =
             cache.code_object->interpreter_frame_pointer(caller_low);
         uint32_t n_positional = std::min<uint32_t>(
@@ -1877,8 +1862,7 @@ namespace cl
             TValue<Function>::from_oop(cache.function));
         ExpandedCallMode mode = cache.mode;
         CodeObject *target_code = function.extract()->code_object.extract();
-        Value *caller_low =
-            lowest_live_stack_slot_for_current_frame(fp, code_object);
+        Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp = target_code->interpreter_frame_pointer(caller_low);
         Owned<Value> live_prefix(positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
@@ -2176,8 +2160,7 @@ namespace cl
             case OperatorWalkStatus::CallTrustedHandler:
                 {
                     install_operator_cache_if_cacheable(cache, descriptor);
-                    set_clover_frame_frontier_for_native_call(thread, fp,
-                                                              code_object);
+                    publish_native_frame(thread, fp, code_object);
                     accumulator = descriptor.cache_entry.trusted_handler.binary(
                         thread, operand0, operand1);
                     assert(!accumulator.is_not_implemented_singleton());
@@ -2224,8 +2207,7 @@ namespace cl
             case OperatorWalkStatus::CallTrustedHandler:
                 {
                     install_operator_cache_if_cacheable(cache, descriptor);
-                    set_clover_frame_frontier_for_native_call(thread, fp,
-                                                              code_object);
+                    publish_native_frame(thread, fp, code_object);
                     accumulator =
                         descriptor.cache_entry.trusted_handler.ternary(
                             thread, operand0, operand1, operand2);
@@ -2417,8 +2399,7 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
-                set_clover_frame_frontier_for_native_call(thread, fp,
-                                                          code_object);
+                publish_native_frame(thread, fp, code_object);
                 accumulator =
                     cache.trusted_handler.binary(thread, operand0, operand1);
                 assert(!accumulator.is_not_implemented_singleton());
@@ -2467,8 +2448,7 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
-                set_clover_frame_frontier_for_native_call(thread, fp,
-                                                          code_object);
+                publish_native_frame(thread, fp, code_object);
                 accumulator = cache.trusted_handler.ternary(thread, operand0,
                                                             operand1, operand2);
                 assert(!accumulator.is_not_implemented_singleton());
@@ -2558,8 +2538,7 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
-                set_clover_frame_frontier_for_native_call(thread, fp,
-                                                          code_object);
+                publish_native_frame(thread, fp, code_object);
                 accumulator = cache.trusted_handler.ternary(thread, operand0,
                                                             operand1, operand2);
                 if(unlikely(accumulator.is_exception_marker()))
@@ -3426,8 +3405,7 @@ namespace cl
         assert(count > 0);
         for(int32_t index = 0; index < count; ++index)
         {
-            fp[-FrameHeaderSizeBelowFp - 1 - index] =
-                closure->item_unchecked(index);
+            fp[-1 - index] = closure->item_unchecked(index);
         }
         COMPLETE();
     }
@@ -3475,14 +3453,14 @@ namespace cl
     static INTERP_CC Value op_ldar##idx(PARAMS)                                \
     {                                                                          \
         START(1);                                                              \
-        int8_t reg = -idx - cl::FrameHeaderSizeBelowFp - 1;                    \
+        int8_t reg = -idx - 1;                                                 \
         accumulator = fp[reg];                                                 \
         COMPLETE();                                                            \
     }                                                                          \
     static INTERP_CC Value op_star##idx(PARAMS)                                \
     {                                                                          \
         START(1);                                                              \
-        int8_t reg = -idx - cl::FrameHeaderSizeBelowFp - 1;                    \
+        int8_t reg = -idx - 1;                                                 \
         fp[reg] = accumulator;                                                 \
         COMPLETE();                                                            \
     }
@@ -5646,7 +5624,7 @@ namespace cl
     static INTERP_CC Value op_create_dict(PARAMS)
     {
         START(3);
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         Expected<TValue<Dict>> dict =
             create_dict_literal(thread, fp, int8_t(pc[1]), pc[2]);
         if(unlikely(dict.has_exception()))
@@ -5990,7 +5968,7 @@ namespace cl
                    thread->get_exact_dict_string_key_shape() ||
                keywords.extract()->get_shape() ==
                    thread->get_exact_dict_general_shape());
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         DispatchTableEntry jit_entry = nullptr;
         CL_TRY(enter_function_frame_from_expanded_args<CacheUse>(
             accumulator, thread, fp, pc, dispatch, code_object, cache,
@@ -6467,8 +6445,7 @@ namespace cl
                 {
                     cache = entry;
                 }
-                set_clover_frame_frontier_for_native_call(thread, fp,
-                                                          code_object);
+                publish_native_frame(thread, fp, code_object);
                 accumulator = invoke_special_method_trusted_handler<NUserArgs>(
                     thread, entry, fp, receiver_reg, receiver);
                 if(unlikely(accumulator.is_exception_marker()))
@@ -6526,7 +6503,7 @@ namespace cl
             code_object->inline_caches.operator_caches[cache_idx];
         assert(!cache.trusted_handler.is_null());
 
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator = invoke_special_method_trusted_handler<NUserArgs>(
             thread, cache, fp, receiver_reg, receiver);
         if(unlikely(accumulator.is_exception_marker()))
@@ -6664,7 +6641,7 @@ namespace cl
     get_native_arg_slot(Value *fp, CodeObject *code_object, uint32_t arg_idx)
     {
         int32_t reg = int32_t(code_object->get_padded_n_parameters()) - 1 +
-                      FrameHeaderSizeAboveFp - int32_t(arg_idx);
+                      FrameHeaderSize - int32_t(arg_idx);
         return &fp[reg];
     }
 
@@ -6678,7 +6655,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator =
             code_object->native_function_targets[target_idx].fixed0(thread);
         COMPLETE();
@@ -6688,7 +6665,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed1(
             thread, get_native_arg(fp, code_object, 0));
         COMPLETE();
@@ -6698,7 +6675,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed2(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1));
@@ -6709,7 +6686,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed3(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6721,7 +6698,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed4(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6734,7 +6711,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed5(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6748,7 +6725,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed6(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6763,7 +6740,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator = code_object->native_function_targets[target_idx].fixed7(
             thread, get_native_arg(fp, code_object, 0),
             get_native_arg(fp, code_object, 1),
@@ -6779,7 +6756,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension0(&ctx));
@@ -6790,7 +6767,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension1(
@@ -6803,7 +6780,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension2(
@@ -6819,7 +6796,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension3(
@@ -6837,7 +6814,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension4(
@@ -6857,7 +6834,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension5(
@@ -6879,7 +6856,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension6(
@@ -6903,7 +6880,7 @@ namespace cl
     {
         START(2);
         uint8_t target_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         clover_context ctx = make_extension_context(thread, fp);
         accumulator = resolve_handle(
             code_object->native_function_targets[target_idx].extension7(
@@ -6966,8 +6943,7 @@ namespace cl
                 }
             case RuntimeIntrinsic0::ImportStar:
                 {
-                    set_clover_frame_frontier_for_native_call(thread, fp,
-                                                              code_object);
+                    publish_native_frame(thread, fp, code_object);
                     accumulator = import_star(thread, code_object, accumulator);
                     if(unlikely(accumulator.is_exception_marker()))
                     {
@@ -6985,7 +6961,7 @@ namespace cl
         uint8_t name_idx = pc[1];
         uint8_t level = pc[2];
         Value fromlist = accumulator;
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator =
             import_name_from_code(thread, code_object,
                                   TValue<String>::from_value_assumed(
@@ -7002,7 +6978,7 @@ namespace cl
     {
         START(2);
         uint8_t name_idx = pc[1];
-        set_clover_frame_frontier_for_native_call(thread, fp, code_object);
+        publish_native_frame(thread, fp, code_object);
         accumulator = import_from(thread, accumulator,
                                   TValue<String>::from_value_assumed(
                                       code_object->constant_table[name_idx]));
@@ -7286,9 +7262,7 @@ namespace cl
 
     static INTERP_CC Value op_return_to_native(PARAMS)
     {
-        Value *restored_fp =
-            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-        thread->set_clover_frame_frontier(restored_fp);
+        thread->restore_native_caller(fp);
         return accumulator;
     }
 
@@ -7306,9 +7280,7 @@ namespace cl
             MUSTTAIL return op_return_exception_marker_to_native_slow(ARGS);
         }
 
-        Value *restored_fp =
-            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-        thread->set_clover_frame_frontier(restored_fp);
+        thread->restore_native_caller(fp);
         return Value::exception_marker();
     }
 

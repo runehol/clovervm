@@ -6,6 +6,7 @@
 #include "api/native_module_api_internal.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
+#include "bytecode/code_object.h"
 #include "import_system/module_finder.h"
 #include "import_system/native_extension_loader_internal.h"
 #include "runtime/runtime_helpers.h"
@@ -165,16 +166,25 @@ namespace cl
             clover_context *, clover_native_module_builder *)>(init_symbol);
         clover_native_module_builder builder{thread, module};
         clover_status status;
-        if constexpr(native_handle_detail::cl_indirect_handles)
         {
-            NativeHandleRootRegion handle_roots(thread);
-            clover_context ctx = handle_roots.make_context();
+            CodeObject *layout = CL_TRY(
+                thread->get_machine()->native_module_initializer_layout());
+            Value *previous_frontier = thread->clover_frame_frontier();
+            Value *fp = layout->interpreter_frame_pointer(previous_frontier);
+            [[maybe_unused]] Value *low = layout->interpreter_frame_low(fp);
+            assert(low >= thread->clover_stack_begin());
+            assert(layout->get_interpreter_below_fp_slots() ==
+                   native_handle_detail::frame_handle_cell_count);
+            thread->link_native_entry_frame(fp);
+            layout->clear_interpreter_parameter_padding(fp);
+            fp[layout->encode_reg(0)] = Value::from_oop(module);
+            clover_context ctx = make_extension_context(thread, fp);
+
+            thread->publish_native_frame(fp, Value::from_oop(layout));
+
             status = init_function(&ctx, &builder);
-        }
-        else
-        {
-            clover_context ctx{thread, nullptr, nullptr, false};
-            status = init_function(&ctx, &builder);
+
+            thread->restore_native_caller(fp);
         }
         if(status == CLOVER_STATUS_OK)
         {

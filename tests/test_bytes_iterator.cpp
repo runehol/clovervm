@@ -37,7 +37,7 @@ TEST(BytesIterator, DescriptorAndSourceSlotAreCompleteAndRewritable)
     EXPECT_EQ(Object::native_static_release_count() + 2,
               release.static_release_count);
     EXPECT_EQ(sizeof(BytesIterator), object_size_in_bytes(iterator.extract()));
-    EXPECT_EQ(nullptr, release.custom_trace_strong);
+    EXPECT_FALSE(release.has_custom_strong_slots);
     int32_t source_refs = source.extract()->refcount();
     int32_t replacement_refs = replacement.extract()->refcount();
     size_t source_slots = 0;
@@ -72,8 +72,6 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
     Owned<TValue<BytesIterator>> iterator(
         thread->make_object_value<BytesIterator>(source));
     EXPECT_EQ(1, source.extract()->refcount());
-    thread->publish_safepoint_scan_record(
-        SafepointScanRecord::idle(thread->clover_frame_sentinel()));
     context.vm().run_heap_reclamation();
     EXPECT_EQ(1, source.extract()->refcount());
     auto next_name =

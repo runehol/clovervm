@@ -295,7 +295,7 @@ namespace cl
         uint32_t first_arg_reg) const
     {
         int32_t first_arg_encoded_reg = encode_reg(first_arg_reg);
-        int32_t new_fp_reg = first_arg_encoded_reg + 1 - FrameHeaderSizeAboveFp;
+        int32_t new_fp_reg = first_arg_encoded_reg + 1 - FrameHeaderSize;
         return (new_fp_reg & 1) == 0;
     }
 
@@ -1428,7 +1428,7 @@ namespace cl
         assert((n_slots & 1) == 0);
         assert(Bytecode(code_obj->code[0]) == Bytecode::Enter);
         code_obj->interpreter_above_fp_slots =
-            code_obj->get_padded_n_parameters() + FrameHeaderSizeAboveFp;
+            code_obj->get_padded_n_parameters() + FrameHeaderSize;
         code_obj->interpreter_below_fp_slots = uint16_t(n_slots);
         set_uint16(1, code_obj->interpreter_below_fp_slots);
         finalized = true;
@@ -1638,7 +1638,7 @@ namespace cl
     {
         assert(c != Bytecode::Invalid);
         int8_t encoded_reg = encode_reg(reg);
-        int8_t r_offset = -encoded_reg - FrameHeaderSizeBelowFp - 1;
+        int8_t r_offset = -encoded_reg - 1;
         if(r_offset >= 0 && r_offset < n_fastpath_ldar_star)
         {
             if(c == Bytecode::Ldar)

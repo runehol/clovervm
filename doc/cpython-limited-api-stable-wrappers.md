@@ -20,7 +20,7 @@ owns the wrapper representation and native compatibility mechanics.
 
 This design does not target the unrestricted CPython C API. Native CloverVM
 extensions should prefer the cheaper call-scoped `clover_handle` API described
-in [Switchable Indirect Native Handles](indirect-native-handles.md).
+in [Indirect Native Handles](indirect-native-handles.md).
 
 ## Compatibility Target
 

@@ -890,8 +890,7 @@ namespace cl
             instruction.semantic_opcode_ = Bytecode::Ldar;
             instruction.operands_.push_back(
                 {BytecodeOperandKind::Register,
-                 code_object.decode_reg(-int8_t(fast_index) -
-                                        FrameHeaderSizeBelowFp - 1)});
+                 code_object.decode_reg(-int8_t(fast_index) - 1)});
         }
         else if(instruction.encoded_opcode_ >= Bytecode::Star0 &&
                 instruction.encoded_opcode_ <= Bytecode::Star15)
@@ -901,8 +900,7 @@ namespace cl
             instruction.semantic_opcode_ = Bytecode::Star;
             instruction.operands_.push_back(
                 {BytecodeOperandKind::Register,
-                 code_object.decode_reg(-int8_t(fast_index) -
-                                        FrameHeaderSizeBelowFp - 1)});
+                 code_object.decode_reg(-int8_t(fast_index) - 1)});
         }
 
         if(info.compound_role == BytecodeCompoundRole::MethodLoad)

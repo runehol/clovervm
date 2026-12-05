@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | Incremental transition from deferred refcounting to tracing and moving collection, including scanning, rewriting, barriers, and a collector model for Lean proofs |
 | Owning layers | Memory manager owns collection; runtime layouts and root publication supply precise mutable references; mutator store paths own barriers |
-| Validated against | Groundwork through `19cc5f8e` (2026-11-01); further frame-state work paused |
+| Validated against | Groundwork through `19cc5f8e` (2026-11-01); frame-walker prerequisites reviewed against `8dc06e15` (2026-12-05) |
 | Supersedes | N/A |
 
 The target architecture is described in
@@ -259,13 +259,15 @@ Implement this stage in bounded slices:
   implemented for `CodeObject`, `Shape`, and `JitCodeObject`; direct phase tests
   check that native destruction does not release managed ownership again.
 - **3b: enumerate and rewrite strong references**, including external owned
-  storage in the three custom layouts. Add a non-owning `StrongSlotVisitor`
-  (`absl::FunctionRef<void(HeapReferenceSlot)>`) and a common
-  `visit_strong_reference_slots(object, visitor)` entry point. Extend the
-  existing descriptor with an optional `custom_trace_strong` callback,
-  independent of release and destruction. Visit ordinary spans and then
-  supplemental custom slots. CodeObject's native constant table and owned
-  expanded-call keyword names are visited directly; its VM array wrappers
+  storage in the three custom layouts. The header-defined
+  `visit_strong_reference_slots(object, visitor)` takes a concrete callable
+  receiving `HeapReferenceSlot`. Visit ordinary spans and then supplemental
+  custom slots. For custom slots, dispatch once on the native layout ID using
+  the existing registry and pass the same callable into the typed scanner.
+  The descriptor derives custom-scan availability from the registered type.
+  Release, destruction, and weak repair retain their existing dispatch.
+  The `CodeObject` scanner visits the native constant table and owned
+  expanded-call keyword names directly. Its VM array wrappers
   expose their backing handles, whose elements are scanned separately through
   the backing objects. Shape exposes class, all descriptor names (including
   latent descriptors), and owned transition names and successors. JitCodeObject
@@ -374,7 +376,7 @@ survives solely through conservative discovery or a positive refcount.
 
 Introduce `ScopedRoot(ThreadState &, HeapReferenceSlot)` as an allocation-free,
 non-copyable, non-movable LIFO registration of one initialized native cell.
-`ThreadState::visit_native_root_slots(StrongSlotVisitor)` visits the actual
+`ThreadState::visit_native_root_slots(visitor)` visits the actual
 writable cells, including distinct cells aliasing the same object. Registration
 borrows storage and performs no retain/release operations. The cell and thread
 must outlive registration; the cell must remain writable and address-stable.
@@ -390,7 +392,7 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
 #### Remaining Root Slices
 
 - **4b.1: Thread persistent roots.**
-  `ThreadState::visit_persistent_root_slots(StrongSlotVisitor)` enumerates the
+  `ThreadState::visit_persistent_root_slots(visitor)` enumerates the
   native-layout class array, five exact-shape caches, and both initialized
   pending-exception cells. Visit all physical aliases without RC operations.
   The method is non-const because it exposes writable member cells; current
@@ -401,7 +403,7 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   unchanged ownership, and reclamation visibility.
 - **4b.2: VM persistent fields.** Enumerate builtin identities, helper
   functions, modules, shapes, and entry adapters through the non-const
-  `VirtualMachine::visit_persistent_root_slots(StrongSlotVisitor)`. Include the
+  `VirtualMachine::visit_persistent_root_slots(visitor)`. Include the
   actual `OperatorStep::dunder_name` cells, not native table-storage pointers.
   Visit initialized null/inline cells and every alias without RC operations.
   Assemble thread and VM roots once in `VirtualMachine::run_heap_reclamation`;
@@ -433,111 +435,91 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   identities and map lookups unchanged. Nursery collections use remembered
   owners; initialization and mutation barriers remain in stage 5.
 - **4c: Published interpreter state (implemented).**
-  `ThreadState::visit_published_root_slots` exposes the initialized accumulator
-  and active-code cells, not the conservative stack range or native frontier.
-  Current reclamation consumes this visitor read-only. The live-accumulator
-  interpreter safepoint slow path assigns the updated accumulator returned by
-  `handle_safepoint` before dispatch resumes; the dead-accumulator path publishes
-  `not_present()` and discards the return value. `NativeHandleRootRegion`
-  registers its saved accumulator and active-code cells with `ScopedRoot`,
-  so nested reentry restores updated values. Code objects remain non-moving
-  but still require tracing; no PC rebasing is introduced. Controlled rewrite
-  tests cover resumed execution,
-  nested restoration, and RC-neutral writes. AArch64 `Uninitialized` emission
-  now writes `not_present()` so recovery cannot publish stale register bits.
-  No evacuation or new safepoints.
-- **4d: Precise frame roots.** Distinguish parameters, locals, temporaries,
-  saved code objects, and continuation operands from native PCs, frame pointers,
-  padding, and scalar metadata.
-  Further exceptional-flow clearing and frame-map implementation are paused
-  pending a frame-state design: semantic binding, initialized storage, temporary
-  liveness, before/after-instruction and suspended-call positions, handler entry,
-  and the separate needs of GC, traceback/frame observation, and recovery.
-  The existing normal/loop prologue clears are bounded initialization changes,
-  not evidence that precise scanning is designed or complete. The remaining
-  slices below are provisional work breakdowns, not implementation authority.
-  - **4d.1: Publish exact frame position (implemented).**
-    `SafepointScanRecord` carries the frame pointer and resume bytecode PC,
-    alongside the existing stack bound and root cells. Active interpreter
-    safepoints publish the actual current frame and PC, including the restored
-    caller at continuation safepoints. An absent interpreter position is
-    represented by null frame/PC fields. Named `idle(lowest)` and
-    `interpreter(lowest, fp, pc, code, accumulator_or_not_present)` factories
-    distinguish construction of these states; the interpreter factory requires
-    a code-object reference and an explicit accumulator value. Publication
-    takes a complete record. `NativeHandleRootRegion` saves/restores that record
-    while registering its
-    saved accumulator and code cells as before. Reserving native handle storage
-    changes only the lower bound, not the saved frame position. Position fields
-    are native metadata, not root cells; the current conservative scan and
-    mutable-root visitors are unchanged. This supplies context for the later
-    frame walker, not complete frame-root coverage or a claim that a completed
-    interpreter activation remains live after returning to native code.
-  - **4d.2: Codegen establishes ordinary-slot safety; analysis describes it.**
-    Extend the existing `BindingInfo::needs_entry_clear` decision in scope
-    analysis and continue emitting clears through the existing function
-    prologue. Do not add blanket frame initialization, runtime initialization
-    bitmaps, edge-clear insertion, or a bytecode repair pass. Additional clears
-    are selective, once per invocation for affected locals, not per store or
-    loop iteration. Parameters and globals must not be cleared.
-    - **4d.2a: Reachable normal joins.** Use the existing
-      `Presence` and `may_be_entry_value` facts. A non-parameter function local
-      that may be bound after a reachable normal join, but may still contain
-      untouched entry storage, requests `needs_entry_clear`. Add only the
-      internal reachability bookkeeping needed to keep unreachable annotation
-      paths from requesting GC-driven clears. Existing source-level unbound
-      checks remain independent and continue to request their own clears.
-      Normalize normal joins conservatively, without coupling this decision
-      to the current interpreter/JIT polling locations. This may clear a local
-      that is overwritten again before an actual poll; minimizing such clears
-      is not part of the first slice. Do not claim loop/exception coverage or
-      enable precise frame scanning yet.
-      Implemented with structural codegen checks and interpreter regressions;
-      before/after runtime measurements are recorded in
-      [the selective-entry-clear performance report](gc-local-entry-clears-performance.md).
-    - **4d.2b.1: Loop summaries.** Extend the same codegen decision to loop
-      headers/backedges, zero-iteration exits, break/continue, and loop `else`.
-      Use a GC-only copy of the entry flow state with the existing conservative
-      local-touch summary; include assignments in a repeated `while` condition
-      and in a `for` target as well as its body. Do not change source-level
-      presence facts. Normalize joins between break exits and the normal/else
-      exit with the same entry-clear request as other normal joins. All clears
-      remain in the function prologue, never on a backedge or in the loop body.
-      Touch summaries can conservatively request redundant clears; this is not
-      a minimal-clear analysis. Verify structural placement, semantics, and
-      before/after runtime cost before claiming loop-slot coverage.
-      Implemented and verified; see the
-      [loop-entry-clear performance report](gc-loop-entry-clears-performance.md)
-      for the full comparison and unresolved performance outlier.
-    - **4d.2b.2: Exceptional-flow summaries.** Extend the decision to handlers,
-      finally, and suppressed exceptions, accounting for partial execution
-      before an exception. Never clear live bindings at handler entry; any
-      required normalization remains a safe prologue clear. Separate readiness
-      review; not implemented by the loop slice.
-    - **4d.2c: Read-only map derivation and verification.** Analyze emitted
-      bytecode, including handwritten builders, to derive ordinary-frame root
-      selections. Retain potentially bound locals even when bytecode-dead;
-      wholly unbound locals can be omitted without inspecting untouched
-      storage. Mixed bound/untouched states at GC observation points identify
-      an incomplete producer contract, not permission to rewrite bytecode or
-      drop a possible reference. Fix the producing codegen/builder instead.
-      A deleted local contains a valid sentinel, not an object reference.
-      Temporary liveness and instruction/exception write ordering require their
-      own audit before these results can drive root enumeration.
-  - **4d.3: Suspended calls and continuations.** Identify live caller state and
-    binary, ternary, and truthiness prefix operands, excluding dispatch metadata.
-  - **4d.4: Assemble the frame walk.** Cover native-entry boundaries and connect
-    precise frame enumeration to reclamation without dropping coverage for
-    native/JIT state that still awaits conversion.
+  `ThreadState::visit_published_root_slots(visitor)` visits the
+  active code and the accumulator saved in `PublishedFrameState` as writable
+  cells. The safepoint helper returns the saved accumulator after collection,
+  and interpreter dispatch reloads that value. Current reclamation reads
+  these cells. Explicit native saves remain roots through `ScopedRoot`.
+- **4d: Writable managed frame walker.**
+  - **4d.1: Publish the frame position (implemented on the frame-link branch).**
+    At a committed poll, the record holds the active FP, tagged code object,
+    resume PC, and saved accumulator. An initializer publishes its own FP
+    and layout-only code object with an empty resume PC. An idle record starts
+    at the sentinel. The code layout supplies the frame extent for an active
+    record.
+    See [Native/Managed Boundary Contracts](native-managed-boundaries.md#frame-links-across-native-re-entry).
+  - **4d.2: Use the initialized frame layout.** `Enter` initializes the
+    ordinary below-FP slots and continuation storage before polling. The
+    initializer initializes its own slots before publishing. AArch64 recovery
+    materializes the interpreter frame before it can poll. The walker visits
+    every initialized reference-capable slot, including slots that may hold
+    `not_present` after a control-flow join. Earlier selective clearing
+    experiments are recorded in the [normal-entry](gc-local-entry-clears-performance.md)
+    and [loop-entry](gc-loop-entry-clears-performance.md) performance reports.
+  - **4d.3: Enumerate writable cells at a committed safepoint (implemented).**
+    The memory-layer `visit_managed_frame_root_slots` takes the thread for
+    stack bounds, a known-current scan record, and a synchronous callable
+    receiving `HeapReferenceSlot`. The signature and padded parameter count
+    locate each frame's parameter cells.
+    `n_locals + n_temporaries` gives the ordinary range immediately below FP.
+    If the frame has a continuation, its saved value is at the frame's low
+    address. Visit each of these cells as a `HeapReferenceSlot`, including
+    the handle cells in extension and initializer frames and distinct cells
+    that point to the same object. Visit the tagged caller-code header cell
+    and follow it with the saved FP, stopping at the sentinel. The layout
+    skips raw FP and PC fields, alignment padding, and scalar continuation
+    metadata. Keep code objects stationary for this slice.
+  - **4d.4: Verify enumeration and rewriting (verified).** Compose the frame visitor
+    with the existing published-root visitor so the accumulator saved in
+    the record participates in the same root set. At a forced poll, rewrite
+    that accumulator cell and verify the next bytecode reads the replacement.
+    Exercise native re-entry by visiting the outer frames from the callback
+    through its adapter and the initializer. Rewrite a suspended frame slot
+    or an initializer handle cell and verify the resumed consumer reads the
+    replacement. Cover initialized slots at interpreter entry and AArch64
+    re-entry after recovery. Production reclamation kept its contiguous scan
+    throughout this slice.
+  - **4d.5: Unify frame publication and use it for reclamation (verified).**
+    Native transitions and committed safepoints update the same
+    `PublishedFrameState`. On return to native, the adapter or initializer
+    republishes the enclosing FP and code from its frame link. Refcount
+    reclamation starts the frame walker from each thread's publication and
+    composes frame slots with published, registered native, and thread and
+    VM persistent roots. Before the switch, both scans agreed on protection
+    decisions for all zero-count candidates checked by the regular Debug
+    suite across the ZCT and allocation-epoch bitmap paths.
+    The regular Debug suite and Release opcode-frame check passed after the
+    switch.
 - **4e: Native handles and callers.** Migrate safepoint-crossing native locals
   and settle handle-cell address stability, overflow chunks, and interior
   pointers.
+  A read-only audit of `988198b4` found three open callback paths. Review
+  and verify each as a separate slice before enabling movement:
+  - [ ] **Operator fallback.** The walk reloads its scoped operand cells after
+    a managed callback, but the opcode can dispatch the selected fallback
+    with its earlier copies. Check whether the miss and retry paths can
+    reload the operands from frame registers, the rooted accumulator, and the
+    saved continuation slot. Preserve the cache-hit path.
+  - [ ] **Native module registration.** The initializer frame publishes the
+    module, but the builder caches a raw pointer and the importer holds a
+    separate owning copy. Settle which writable cell registration reads and
+    how the importer releases the relocated module. Preserve the post-init
+    lookup in `sys.modules`.
+  - [ ] **Native dictionary set and contains.** A managed `__hash__` or
+    `__eq__` callback can rewrite the extension handles while the native
+    operation still holds the old receiver or operands. Scope the first fix
+    to `clover_dict_set_item` and `clover_dict_contains`, including their
+    existing probes and mutation checks.
+
+  For each slice, rewrite the authoritative cells in a controlled re-entry
+  test and verify that the resumed consumer reads the replacement. Account
+  for any owning cell the test rewrites.
 - **4f: JIT boundaries and closure audit.** Cover supported JIT safepoints and
   test complete root coverage. Preserve transition execution's no-safepoint
   contract; do not introduce loop-backedge safepoints in this work.
 
-Each remaining slice requires its own readiness review. Slice 4a does not enable
-movement or remove conservative root discovery.
+Review the integration, native-root migration, and JIT coverage as separate
+slices before enabling movement.
 
 ### 5. Introduce Barriers Alongside Refcounting
 

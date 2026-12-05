@@ -25,8 +25,9 @@ namespace
 
     // Test-only tracing from accessible roots, not from allocated heap objects.
     // The visited set handles class -> MRO -> class and other graph cycles.
+    template <typename Visitor>
     std::unordered_set<HeapObject *>
-    trace_builtin_roots(const VirtualMachine &vm, StrongSlotVisitor visit_slot)
+    trace_builtin_roots(const VirtualMachine &vm, Visitor &&visit_slot)
     {
         std::vector<HeapObject *> worklist;
         vm.for_each_builtin_class(

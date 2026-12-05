@@ -63,11 +63,6 @@ namespace cl
 
     static_assert(sizeof(HeapObject *) == sizeof(uint64_t));
 
-    // Borrowed, synchronous visit. The object and its slot storage must remain
-    // valid: no managed allocation, safepoints, Python execution, or container
-    // mutation during enumeration. Visiting does not transfer ownership.
-    using StrongSlotVisitor = absl::FunctionRef<void(HeapReferenceSlot)>;
-
     using WeakResolution = gc::WeakResolution<HeapObject>;
     using WeakResolver = gc::WeakResolver<HeapObject>;
     using WeakRepairUnit = gc::WeakRepairUnit<HeapObject>;

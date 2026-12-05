@@ -36,13 +36,13 @@ namespace cl
     struct TargetSafepointRecorder
     {
         CodeObject *target = nullptr;
-        SafepointScanRecord record;
+        PublishedFrameState record;
         uint32_t pc_offset = 0;
     };
 
     static void record_target_safepoint_callback(
         void *context, ThreadState *, Value, Value *, CodeObject *code_object,
-        uint32_t pc_offset, const SafepointScanRecord &scan_record)
+        uint32_t pc_offset, const PublishedFrameState &scan_record)
     {
         TargetSafepointRecorder *recorder =
             static_cast<TargetSafepointRecorder *>(context);
@@ -60,7 +60,8 @@ namespace cl
                                       CodeObject *target)
     {
         recorder->target = target;
-        recorder->record = {};
+        recorder->record = PublishedFrameState::idle(
+            context.thread()->clover_frame_sentinel());
         recorder->pc_offset = 0;
         context.vm().set_fire_every_safepoint_for_testing(true);
         context.vm().set_safepoint_callback_for_testing(
@@ -268,7 +269,8 @@ namespace cl
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_EQ(bytecode_length(Bytecode::Enter), recorder.pc_offset);
-        EXPECT_NE(nullptr, recorder.record.lowest_live_stack_slot);
+        EXPECT_NE(thread->clover_frame_sentinel(),
+                  recorder.record.frame_pointer);
         EXPECT_EQ(function.raw_value(),
                   recorder.record.accumulator_or_not_present);
     }
@@ -288,7 +290,8 @@ namespace cl
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_EQ(11u, recorder.pc_offset);
-        EXPECT_NE(nullptr, recorder.record.lowest_live_stack_slot);
+        EXPECT_NE(thread->clover_frame_sentinel(),
+                  recorder.record.frame_pointer);
         EXPECT_EQ(Value::from_smi(42),
                   recorder.record.accumulator_or_not_present);
     }
@@ -311,6 +314,8 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
+        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().request_safepoint();
         Value pair_value = context.run_file(L"class C:\n"
                                             L"    def __hash__(self):\n"
                                             L"        return 10 ** 100\n"
@@ -319,14 +324,14 @@ namespace cl
         ASSERT_FALSE(pair_value.is_exception_marker());
         ASSERT_TRUE(has_native_layout<Tuple>(pair_value));
         Tuple *pair = pair_value.get_ptr<Tuple>();
-        ASSERT_TRUE(pair->item_unchecked(1).is_smi());
+        Value expected = pair->item_unchecked(1);
+        ASSERT_TRUE(expected.is_smi());
 
         Expected<TValue<SMI>> result =
             thread->hash_value(pair->item_unchecked(0));
 
         ASSERT_FALSE(result.has_exception());
-        EXPECT_EQ(TValue<SMI>::from_value_unchecked(pair->item_unchecked(1)),
-                  result.value());
+        EXPECT_EQ(expected, result.value().raw_value());
         EXPECT_FALSE(thread->has_pending_exception());
     }
 
@@ -399,6 +404,8 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
+        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().request_safepoint();
         Value pair_value = context.run_file(L"class Truthy:\n"
                                             L"    def __eq__(self, other):\n"
                                             L"        return 1\n"
@@ -408,7 +415,9 @@ namespace cl
                                             L"(Truthy(), Falsey())\n");
         ASSERT_FALSE(pair_value.is_exception_marker());
         ASSERT_TRUE(has_native_layout<Tuple>(pair_value));
-        Tuple *pair = pair_value.get_ptr<Tuple>();
+        Owned<TValue<Tuple>> pair_owner(
+            TValue<Tuple>::from_value_unchecked(pair_value));
+        Tuple *pair = pair_owner.extract();
 
         Expected<bool> truthy =
             thread->test_equal(pair->item_unchecked(0), Value::None());

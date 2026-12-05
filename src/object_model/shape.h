@@ -112,7 +112,8 @@ namespace cl
                 return target != nullptr ? target : previous_shape;
             }
 
-            void visit_strong_reference_slots(StrongSlotVisitor visitor)
+            template <typename Visitor>
+            void visit_strong_reference_slots(Visitor &&visitor)
             {
                 visitor(HeapReferenceSlot(&name));
                 visitor(HeapReferenceSlot(&next_shape));
@@ -276,14 +277,28 @@ namespace cl
     public:
         static void release_managed_references(HeapObject *obj);
         static void destroy(HeapObject *obj);
-        static void trace_strong_references(HeapObject *obj,
-                                            StrongSlotVisitor visitor);
+        template <typename Visitor>
+        void visit_custom_strong_slots(Visitor &&visitor)
+        {
+            visitor(HeapReferenceSlot(&class_value));
+            // Latent descriptor names remain owned even when absent from
+            // lookup.
+            for(uint32_t idx = 0; idx < property_count_; ++idx)
+            {
+                visitor(HeapReferenceSlot(&descriptor_names[idx]));
+            }
+            for(Transition &transition: transitions)
+            {
+                transition.visit_strong_reference_slots(visitor);
+            }
+            // previous_shape is non-owning; repair/clearing belongs to weak
+            // work.
+        }
         static void visit_weak_reference_units(HeapObject *obj,
                                                WeakUnitVisitor visitor);
 
         CL_DECLARE_CUSTOM_RELEASE(Shape, release_managed_references);
         CL_DECLARE_NATIVE_DESTROY(Shape, destroy);
-        CL_DECLARE_CUSTOM_TRACE_STRONG(Shape, trace_strong_references);
         CL_DECLARE_VISIT_WEAK_UNITS(Shape, visit_weak_reference_units);
         CL_DECLARE_CUSTOM_OBJECT_SIZE(Shape, Shape::object_size_in_bytes);
     };

@@ -371,9 +371,9 @@ inside the API boundary, without requiring changes to callback callers. Save
 scalar results in caller state and box them only after the API returns.
 
 These APIs return `CLOVER_STATUS_ERROR` with a pending exception on failure.
-Wrong payload/seed types and sentinel handles are rejected; null handles are
-rejected in indirect-handle mode. An existing pending exception carried by an
-error marker is preserved. Null output pointers or a null callback raise
+These APIs reject wrong payload or seed types, sentinel handles, and null
+handles. They preserve a pending exception carried by an error marker.
+Null output pointers or a null callback raise
 `ValueError`. Non-null outputs are initialized
 to zero before conversion. Non-null handles must be valid live API handles;
 arbitrary integer addresses are not validated.

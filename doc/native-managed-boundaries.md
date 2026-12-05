@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Interpreter/native boundaries and initial AArch64 interpreter/JIT entry, return, and side-exit adapters are implemented; safepoint-capable compiled native calls and general managed re-entry remain |
+| Implementation | Partial. Interpreter/native frame links, native return publication, the layout-only initializer frame, frame-aware reclamation, and bounded AArch64 entry and exit are implemented. |
 | Scope | Contracts for managed-to-native calls and native re-entry into managed execution |
 | Owning layers | Managed frames, interpreter, runtime calls, native APIs, exceptions, and root publication |
-| Validated against | `ad0a158` (2026-07-18) |
+| Validated against | `5d1800ed` (2026-12-05) for the current implementation |
 | Supersedes | N/A |
 
 This document defines the contracts for crossing between CloverVM-managed
@@ -56,8 +56,7 @@ knowledge of native implementations.
 Before invoking native code, the boundary must:
 
 - leave the managed frame chain in a walkable state;
-- publish the newest live managed frame through the thread's Clover frame
-  frontier;
+- publish the newest live managed frame for native re-entry;
 - ensure every managed value needed across a safepoint is visible through a
   managed root, native handle, explicit root region, or owning native handle;
 - pass the active thread context explicitly to VM-native implementations that
@@ -86,7 +85,7 @@ pending exception state.
 ## Native To Managed
 
 Native code enters managed execution through a boundary adapter that links a
-new managed frame to the current Clover frame frontier. It must use the normal
+new managed frame to the suspended managed frame. It must use the normal
 managed call path rather than duplicating Python argument binding, defaults,
 constructor behavior, or exception handling in C++.
 
@@ -103,9 +102,9 @@ failure:
   preserve the pending exception for the native caller
 ```
 
-Before returning to native code, the adapter must pop its completed managed
-frame and restore the previous Clover frame frontier. It must do this on both
-normal and exceptional returns.
+Before returning to native code, the adapter's return opcode must republish
+the enclosing FP and code object. The next entry derives its placement from
+that pair. This applies to normal and exceptional returns.
 
 The native caller may propagate the marker, handle and clear the pending
 exception explicitly, or translate it at another defined boundary. It must not
@@ -132,26 +131,43 @@ but that adapter must preserve the same frame-frontier, rooting, and result
 contracts as ordinary native-to-managed entry. The internal adapter does not
 make raw code objects public callables.
 
-## Clover Frame Frontier
+## Frame Links Across Native Re-entry
 
-Each thread maintains a Clover frame frontier: the newest live managed frame
-that native code can use as the anchor of the managed frame chain.
+Each thread has one `PublishedFrameState`. A committed safepoint publishes
+the active FP, tagged `CodeObject`, resume PC, and accumulator. Before
+calling native code, the interpreter publishes the FP and code and clears
+the resume PC and accumulator. An idle thread publishes the sentinel FP
+with the other fields empty. If a suspended operation still needs its
+accumulator, it roots the cell it will reload after re-entry.
 
-The frontier contract is:
+Use the [callee-owned frame layout](callee-owned-frame-convention.md#interpreter-frame-layout)
+to derive the allocation frontier from the same published state.
 
-- while the interpreter or generated managed code is active, its current frame
-  pointer identifies the newest managed frame;
-- before control enters native code, that frame pointer is published as the
-  frontier;
-- native-to-managed entry links its boundary frame to the published frontier;
-- native-to-managed return restores the frontier to the previous live frame;
-- a thread with no active user frame retains a terminated sentinel frame rather
-  than an ambiguous uninitialized frontier.
+```text
+live frame:  frontier = fp - code->get_interpreter_below_fp_slots()
+idle thread: frontier = clover_frame_sentinel()
+```
 
-The frontier is a frame-chain anchor, not a substitute for a complete safepoint
-scan record. Safepoint publication remains responsible for describing the live
-stack extent and any live accumulator or out-of-frame values required by the
-memory manager.
+Place a native-entry adapter immediately below that frontier. Store the
+published FP and code in the adapter's previous-FP and caller-code header
+cells, or link to the sentinel at host entry. Leave the bytecode return PC
+empty. `ReturnToNative` and `ReturnExceptionMarkerToNative` read that pair and
+republish it before returning through the native call stack. Use the same
+rule on the exceptional return path that creates a `SystemError` for a
+missing pending exception. A link to the sentinel makes the sentinel the
+frontier for the next entry.
+
+A native function can re-enter twice with no interpreter dispatch between
+calls. Dictionary insertion, for example, can call managed hashing and then
+managed equality. The first adapter's return opcode must republish the
+enclosing frame so the second adapter links to it.
+
+Reclamation starts its frame walk from the published FP and code. Each header
+supplies the next pair until the sentinel. The layout selects the initialized
+tagged parameter, local, temporary, and continuation-value slots and the
+tagged caller-code cell. At a safepoint the interpreter also publishes the
+resume PC and accumulator. Reclamation adds the accumulator to its root set
+along with the active code and registered roots.
 
 An initial JIT boundary activation logically preserves:
 
@@ -171,6 +187,36 @@ throughout.
 
 Completed boundary frames are not traceback history and must not remain live as
 roots. Traceback state is recorded separately from the active frame chain.
+
+## Native Module Initializer Frame
+
+Ordinary extension calls reserve their initial handle cells in the native-call
+thunk's frame. Module initializers use their own frame with the same handle
+layout.
+
+Give the initializer one shared, layout-only `CodeObject` with one tagged
+module parameter and eight below-FP handle cells, including the overflow link.
+The loader places the frame below the enclosing frame, writes the module
+parameter and header, and initializes the handle cells to `not_present` before
+publishing its FP and code object. The layout-only frame has no resume PC.
+The loader calls the resolved C initializer directly with a native-stack
+`clover_context` and module builder. The context uses the frame's handle
+cells. The resolved C target stays in the loader's invocation.
+
+```text
+Execution
+  importing frame -> __import__ -> C++ loader -> initializer frame -> C initializer
+    -> native-entry adapter -> Python callback
+
+Frame walk at a poll in the callback
+  callback -> native-entry adapter -> initializer frame -> __import__ frame
+    -> import hook entry adapter -> importing frame -> older frames -> sentinel
+```
+
+On return from the callback, the adapter's return opcode republishes the
+initializer frame. When the initializer returns, the loader retires its
+layout-only frame and republishes the enclosing pair from its header before
+applying the status and pending-exception checks.
 
 ## Rooting And Ownership Across The Boundary
 
@@ -203,10 +249,9 @@ Native code may re-enter managed code, which may call native code again:
 managed A -> native f -> managed B -> native g -> managed C
 ```
 
-At every point, the managed frames form one walkable chain. Each native-to-
-managed entry links to the frontier it observed, and each return restores that
-frontier before control resumes in its native caller. Re-entry must not replace,
-detach, or hide the still-live managed frames below it.
+The managed frames form one walkable chain. Each native-to-managed entry
+links to the published frame, and each return republishes the enclosing frame
+before native execution resumes.
 
 During JIT bring-up, the corresponding boundary activations also form a strict
 stack. `managed A -> native f -> managed B -> native g -> managed C` retains
@@ -225,8 +270,10 @@ published after return.
   entry.
 - The interpreter and boundary adapters own transitions between managed frames
   and native execution.
-- `ThreadState` owns the active frontier, safepoint publication, and pending
-  exception state for its thread.
+- `ThreadState` owns the published frame anchor, safepoint publication, and
+  pending exception state for its thread.
+- The native module loader owns initializer target lookup, frame lifetime, and
+  status validation. The boundary code owns frame placement and linkage.
 - Runtime object helpers own allocation, heap stores, and object semantics used
   by native implementations.
 - The Clover C API owns external extension-handle representation and lifetime;
@@ -245,8 +292,8 @@ keeps low-level native call mechanics out of object and module code.
   placed on the native stack or discovered there as roots.
 - Every managed-to-native transition publishes a walkable live managed frame
   chain before native code can safepoint or re-enter managed execution.
-- Every native-to-managed transition links to the current frontier and restores
-  it on every return path.
+- Every native-to-managed transition links to the enclosing frame or sentinel.
+  The return opcode republishes that frame on every native exit path.
 - A normal boundary result has no pending exception.
 - A failed boundary result is `Value::exception_marker()` with pending exception
   state left intact.
@@ -259,6 +306,17 @@ keeps low-level native call mechanics out of object and module code.
 - Native-to-managed calls reuse managed call semantics rather than reimplementing
   argument binding or constructor policy.
 
+## Verification
+
+The regular Debug suite passed all 2,560 tests and the Release opcode-frame
+check passed for the frame changes. All five safepoint fixture regressions
+passed with the suite-wide trigger. The broader forced Debug run passed 2,441
+tests with no assertion failures. The case or run limits stopped five tests,
+and 114 cases were unreached.
+
+Relocation of native references, overflow-chunk address stability, and
+safepoint-capable compiled native calls remain separate work.
+
 ## Related Documents
 
 - [CloverVM Function Calling Convention](function-calling-convention.md) owns
@@ -269,5 +327,5 @@ keeps low-level native call mechanics out of object and module code.
   root-scanning and lifetime model.
 - [Clover C API](clover-c-api.md) owns the external extension API and opaque
   handle contract.
-- [Switchable Indirect Native Handles](indirect-native-handles.md) records the
+- [Indirect Native Handles](indirect-native-handles.md) records the
   current handle representation and migration constraints.
