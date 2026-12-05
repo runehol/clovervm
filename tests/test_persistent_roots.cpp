@@ -1,3 +1,6 @@
+#include "builtin_types/list.h"
+#include "bytecode/bytecode.h"
+#include "gc/clover_heap_adapter.h"
 #include "memory/heap_reclamation.h"
 #include "memory/scoped_root.h"
 #include "object_model/heap_ptr.h"
@@ -10,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 using namespace cl;
@@ -247,6 +251,136 @@ TEST(PersistentRoots, PendingStopIterationVisitsPointerAndInlinePayloads)
         thread.set_pending_stop_iteration_no_value().is_exception_marker());
     EXPECT_EQ(Value::not_present(), thread.pending_stop_iteration_value());
     thread.clear_pending_exception();
+}
+
+static void
+check_safepoint_trace_of_pending_exception(PendingExceptionKind expected_kind)
+{
+    test::VmTestContext context;
+    VirtualMachine &vm = context.vm();
+    ThreadState &thread = *context.thread();
+    ThreadState::ActivationScope activation(&thread);
+    std::wstring source = expected_kind == PendingExceptionKind::Object
+                              ? L"exception_type = ValueError\n"
+                              : L"exception_type = StopIteration\n";
+    source += LR"(
+def raise_with_payload():
+    raise exception_type([19])
+
+def choose_type():
+    return exception_type
+
+def run():
+    try:
+        raise_with_payload()
+    except choose_type() as caught:
+        return caught
+
+run()
+)";
+    CodeObject *program = context.compile_file(source.c_str());
+    ASSERT_NE(nullptr, program);
+
+    struct Observation
+    {
+        ThreadState &thread;
+        TValue<String> selector;
+        PendingExceptionKind expected_kind;
+        Value original = Value::not_present();
+        Value payload = Value::not_present();
+        bool selector_poll = false;
+        unsigned traces = 0;
+    } observation{thread,
+                  vm.get_or_create_interned_string_value(L"choose_type"),
+                  expected_kind};
+
+    vm.set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
+           uint32_t pc, const PublishedFrameState &) {
+            auto &obs = *static_cast<Observation *>(opaque);
+            obs.selector_poll = false;
+            if(code->name.value() != obs.selector ||
+               pc != bytecode_length(Bytecode::Enter))
+                return;
+
+            ASSERT_EQ(PendingExceptionKind::Object,
+                      thread->pending_exception_kind());
+            TValue<Exception> exception = thread->pending_exception_object();
+            auto *args = exception.extract()->args.extract();
+            ASSERT_EQ(1u, args->size());
+            obs.original = exception.raw_value();
+            obs.payload = args->item_unchecked(0);
+            ASSERT_TRUE(has_native_layout<List>(obs.payload));
+            if(obs.expected_kind == PendingExceptionKind::StopIteration)
+            {
+                // Exercise the compact pending-value slot at this real poll.
+                ASSERT_TRUE(
+                    has_native_layout<StopIterationObject>(obs.original));
+                ASSERT_TRUE(
+                    thread->set_pending_stop_iteration_value(obs.payload)
+                        .is_exception_marker());
+            }
+            obs.selector_poll = true;
+        },
+        &observation);
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const gc::CloverHeapAdapter &marks) {
+            auto &obs = *static_cast<Observation *>(opaque);
+            if(!obs.selector_poll)
+                return;
+
+            ++obs.traces;
+            ASSERT_EQ(obs.expected_kind, obs.thread.pending_exception_kind());
+            EXPECT_TRUE(marks.is_marked(obs.payload.as.ptr));
+            if(obs.expected_kind == PendingExceptionKind::Object)
+            {
+                EXPECT_TRUE(marks.is_marked(obs.original.as.ptr));
+                EXPECT_EQ(obs.original,
+                          obs.thread.pending_exception_object().raw_value());
+            }
+            else
+            {
+                EXPECT_FALSE(marks.is_marked(obs.original.as.ptr));
+                EXPECT_EQ(obs.payload,
+                          obs.thread.pending_stop_iteration_value());
+            }
+        },
+        &observation);
+
+    vm.set_fire_every_safepoint_for_testing(true);
+    vm.request_safepoint();
+    Value caught = thread.run_clovervm_code_object(program);
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+    vm.set_safepoint_callback_for_testing(nullptr, nullptr);
+
+    ASSERT_EQ(1u, observation.traces);
+    ASSERT_FALSE(caught.is_exception_marker());
+    EXPECT_FALSE(thread.has_pending_exception());
+    if(expected_kind == PendingExceptionKind::Object)
+    {
+        ASSERT_EQ(observation.original, caught);
+        EXPECT_EQ(
+            observation.payload,
+            caught.get_ptr<ExceptionObject>()->args.extract()->item_unchecked(
+                0));
+    }
+    else
+    {
+        ASSERT_TRUE(has_native_layout<StopIterationObject>(caught));
+        EXPECT_EQ(observation.payload,
+                  caught.get_ptr<StopIterationObject>()->value.value());
+    }
+}
+
+TEST(PersistentRoots, SafepointTraceMarksPendingExceptionAndItsPayload)
+{
+    check_safepoint_trace_of_pending_exception(PendingExceptionKind::Object);
+}
+
+TEST(PersistentRoots, SafepointTraceMarksCompactStopIterationPayload)
+{
+    check_safepoint_trace_of_pending_exception(
+        PendingExceptionKind::StopIteration);
 }
 
 TEST(PersistentRoots, CachedShapeKeepsZeroCountObjectAliveUntilCacheIsRestored)
