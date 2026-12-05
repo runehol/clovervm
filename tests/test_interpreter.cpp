@@ -7027,10 +7027,6 @@ TEST(Interpreter, return_to_native_restores_clover_frame_frontier)
 
 TEST(Interpreter, native_reentry_preserves_handles_and_suspended_values)
 {
-    if constexpr(!native_handle_detail::cl_indirect_handles)
-    {
-        GTEST_SKIP() << "indirect extension handles are disabled";
-    }
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     CodeObject *code = context.compile_file(LR"(

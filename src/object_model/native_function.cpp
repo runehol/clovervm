@@ -67,21 +67,13 @@ namespace cl
             CL_TRY(builder.add_native_function_target(target));
         if(function_kind == NativeFunctionKind::Extension)
         {
-            if constexpr(native_handle_detail::cl_indirect_handles)
-            {
-                // Reserve ordinary frame cells for the extension's initial
-                // handle chunk. TemporaryReg records them in the generated
-                // thunk's frame layout; it does not allocate per invocation.
-                CodeObjectBuilder::TemporaryReg reserved_handle_cells(
-                    builder, native_handle_detail::frame_handle_cell_count);
-                CL_TRY(builder.emit_call_extension(0, call_opcode,
-                                                   uint8_t(target_idx)));
-            }
-            else
-            {
-                CL_TRY(builder.emit_call_extension(0, call_opcode,
-                                                   uint8_t(target_idx)));
-            }
+            // Reserve ordinary frame cells for the extension's initial
+            // handle chunk. TemporaryReg records them in the generated
+            // thunk's frame layout; it does not allocate per invocation.
+            CodeObjectBuilder::TemporaryReg reserved_handle_cells(
+                builder, native_handle_detail::frame_handle_cell_count);
+            CL_TRY(builder.emit_call_extension(0, call_opcode,
+                                               uint8_t(target_idx)));
         }
         else
         {

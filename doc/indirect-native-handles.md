@@ -1,4 +1,4 @@
-# Switchable Indirect Native Handles
+# Indirect Native Handles
 
 | Field | Value |
 |---|---|
@@ -7,31 +7,14 @@
 | Implementation | Implemented |
 | Scope | Call-scoped native handles, root publication, overflow storage, and relocation |
 | Owning layers | Native extension API, managed frames, thread state, and memory management |
-| Validated against | `ef528a2` (2026-07-11) |
+| Validated against | `6a48e2a1` (2026-12-05) for the handle storage and initializer frame |
 | Supersedes | N/A |
 
 ## Purpose
 
 The CloverVM C API exposes `clover_handle` as an opaque machine word. The VM
-should be able to implement that word either as direct `Value` bits or as an
-indirect pointer to a rooted `Value` slot:
-
-```cpp
-namespace cl::native_handle_detail
-{
-    inline constexpr bool cl_indirect_handles = true;
-}
-```
-
-The flag lives in an implementation-detail namespace because it selects one VM
-build strategy. Runtime code outside the handle implementation should not branch
-on it or acquire separate direct/indirect policies.
-
-Indirect handles make the native boundary compatible with movable managed
-objects: a collector rewrites the rooted slot while native code continues to
-hold the same opaque handle. Direct handles preserve the current lower-cost
-representation if CloverVM does not adopt moving collection. Both modes use the
-same public C API and native-module source code.
+represents it as the address of a rooted `Value` slot. A moving collector can
+rewrite the slot while native code continues to hold the same handle.
 
 This design covers handles valid for one active native API call. Persistent
 native roots are separate work.
@@ -44,10 +27,8 @@ The public representation remains opaque and pointer-sized:
 typedef uintptr_t clover_handle;
 ```
 
-Native extensions must not inspect, dereference, compare as identity, or retain
-the representation after the active API call. Changing
-`native_handle_detail::cl_indirect_handles` does not change public function
-signatures or the size of `clover_handle`.
+Native extensions must not inspect or dereference the representation, compare
+handles as object identity, or retain them after the active API call.
 
 Every supported C API call receives a valid `clover_context *` for the active
 native frame. Null, stale, or fabricated contexts are outside the API contract;
@@ -71,66 +52,14 @@ clover_handle allocate_handle(clover_context *ctx, Value value);
 [[nodiscard]] Value resolve_handle(clover_handle handle);
 ```
 
-`handle_from_rooted_slot` does not allocate. Managed arguments already occupy
-stable `Value` slots in the native thunk frame, so their handles use those
-slots directly in indirect mode.
+`handle_from_rooted_slot` returns the address of an existing rooted slot.
+Managed arguments already occupy stable `Value` slots in the native thunk
+frame.
 
-`allocate_handle` is used for values produced by C API operations. In indirect
-mode it claims a rooted API-storage slot and writes the value there. In direct
-mode it encodes the value bits in the handle.
-
-Conceptually:
-
-```cpp
-ALWAYSINLINE clover_handle
-handle_from_rooted_slot(clover_context *ctx, Value *slot)
-{
-    if constexpr(native_handle_detail::cl_indirect_handles)
-    {
-        assert(ctx != nullptr);
-        return reinterpret_cast<uintptr_t>(slot);
-    }
-    else
-    {
-        return direct_handle_from_value(*slot);
-    }
-}
-
-ALWAYSINLINE clover_handle
-allocate_handle(clover_context *ctx, Value value)
-{
-    if constexpr(native_handle_detail::cl_indirect_handles)
-    {
-        assert(ctx->handle_chunk_next < ctx->handle_chunk_end);
-        Value *slot = ctx->handle_chunk_next++;
-        if(ctx->handle_chunk_is_overflow)
-        {
-            incref(value);
-        }
-        *slot = value;
-        if(ctx->handle_chunk_next == ctx->handle_chunk_end)
-        {
-            native_handle_detail::advance_handle_chunk_slow(ctx);
-        }
-        return reinterpret_cast<uintptr_t>(slot);
-    }
-    else
-    {
-        return direct_handle_from_value(value);
-    }
-}
-```
-
-`resolve_handle` follows the same header-inline pattern. With indirect handles
-disabled, `if constexpr` removes every reference to context storage, slot
-allocation, pointer validation, and overflow helpers. The resulting code is the
-direct `Value` bit conversion rather than a runtime abstraction layer.
-
-The indirect allocation fast path remains inline. It stores the value before
-the uncommon chunk-allocation path runs, so the value is already rooted if
-overflow allocation reaches a safepoint. Filling the last allocatable cell
-eagerly prepares the next overflow chunk, even if the native call creates no
-further handles.
+`allocate_handle` claims a rooted slot for a value produced by a C API call
+and writes the value before calling the overflow helper. Filling the last
+allocatable cell eagerly prepares the next overflow chunk, even if the
+native call creates no further handles.
 
 Only that eager chunk transition needs an out-of-line helper:
 
@@ -141,34 +70,19 @@ namespace native_handle_detail
 }
 ```
 
-The allocation helper is infallible at the Python level. Heap allocation may
-request a safepoint and reclamation before satisfying the request, but it does
-not report allocation failure as a pending Python exception.
-
-Indirect handle resolution can directly reinterpret and dereference the opaque
-slot pointer. Debug builds may validate active-frame and chunk ranges to catch
-extension misuse, but runtime validation is not part of the supported API
-contract. Direct mode must not reference indirect validation or chunk helpers.
-
-The existing generic `wrap_clover_handle(Value)` operation should be removed.
-It loses the important distinction between reusing an existing rooted slot and
-allocating storage for a new handle.
+The allocation helper is infallible at the Python level. Heap allocation can
+request reclamation at a subsequent poll. `resolve_handle` dereferences the
+opaque slot pointer.
 
 ## Managed Frame Storage
 
-When an extension thunk is generated in indirect mode, its builder reserves
-`frame_handle_cell_count` ordinary temporary-register cells. This changes the
-recorded frame size of the generated thunk; it is not a dynamic allocation or
-reservation performed on each call. Every invocation therefore enters with a
-fixed-size API-handle chunk already present on the stable Clover stack. The
-storage is separate from the existing argument slots, whose handles continue to
-point directly at those slots.
+An extension thunk's builder reserves `frame_handle_cell_count` ordinary
+temporary-register cells in its recorded frame size. Each invocation enters
+with a fixed API-handle chunk on the Clover stack. Incoming argument handles
+point to their own parameter slots.
 
 The implementation uses a scoped `CodeObjectBuilder::TemporaryReg` while
-emitting the extension call. The C++ object's lifetime is only a code-generation
-device: it makes the cells live in the thunk's frame layout across the emitted
-call. The thunk does not read or initialize a separate temporary value at run
-time. Direct mode omits this reservation entirely.
+emitting the extension call to record those cells in the frame layout.
 
 The final cell is not available for handle allocation. It is a managed link to
 the first overflow chunk:
@@ -330,51 +244,18 @@ not managed roots. They point into the stable Clover stack or stable
 
 ## Native Module Initialization
 
-Native module initializers currently receive a `clover_context` from the module
-loader rather than through an extension thunk. Before calling the initializer,
-the loader reserves a fixed handle region below the current published Clover
-stack frontier.
-
-The reservation is an RAII scope:
-
-1. Save the previous Clover stack frontier.
-2. Reserve enough lower-addressed stack cells for one fixed handle chunk.
-3. Initialize the entire region, including its final link cell, to
-   `Value::not_present()`.
-4. Publish the region's beginning as the new native stack frontier for both GC
-   scanning and nested managed-entry allocation.
-5. Initialize `handle_chunk_next` and `handle_chunk_end` from the reserved
-   region and call the module initializer.
-6. Restore the previous frontier when the initializer returns or unwinds.
-
-Conceptually:
-
-```cpp
-CloverStackRootRegion roots(thread, FrameHandleCellCount);
-clover_context ctx{
-    thread,
-    roots.begin(),
-    roots.end() - 1,
-    false,
-};
-
-clover_status status = init_function(&ctx, &builder);
-```
-
-The context does not own the region. Moving the frontier downward reserves it so
-nested `call_clovervm_function` entry allocates below the handle cells rather
-than overwriting them. Restoring the old frontier removes the region as a stack
-root; any overflow chain then becomes reclaimable through its frame-region link.
-
-The frontier operation used by this scope must publish both meanings together:
-the lowest live stack cell that GC scans while native code is active, and the
-boundary below which nested managed entry may allocate. Merely retaining a local
-pointer to otherwise unreserved stack cells is insufficient.
+The native module loader creates a frame from a shared, layout-only
+`CodeObject` before calling the C initializer. The loader initializes the
+module parameter and handle cells, then publishes the lower bound for
+reclamation and for placement of a nested managed frame. It constructs
+`clover_context` from those handle cells and restores the enclosing bounds
+when the initializer returns. See [Native/Managed Boundary
+Contracts](native-managed-boundaries.md#native-module-initializer-frame).
 
 ## Resolution
 
-In indirect mode, `resolve_handle` interprets the opaque machine word as a
-`Value *` and reads that slot. A supported live handle may point to:
+`resolve_handle` interprets the opaque machine word as a `Value *` and reads
+that slot. A live handle can point to any of these slots.
 
 - an argument slot in the active managed native frame;
 - an occupied slot in the fixed frame API-handle chunk;
@@ -384,36 +265,18 @@ The final link cell of any chunk, unused capacity, a foreign context, an expired
 context, and arbitrary addresses are extension misuse. The public contract does
 not require the VM to detect such misuse before dereferencing the handle.
 
-The context deliberately does not retain `fp` or frame-derived validation
-metadata. Valid handles may originate in an ordinary thunk frame, a temporary
-module-initializer stack-root region, or an overflow chunk. A future debug
-validator would therefore need explicit root-region metadata rather than trying
-to reconstruct every valid source from one frame pointer; such validation is
-not part of this design.
+The context does not retain `fp` or frame-derived validation metadata. Valid
+handles may originate in an ordinary thunk frame, a module initializer frame,
+or an overflow chunk.
 
 The native callback's returned handle must be resolved before its managed frame
 is unwound. An extension may return an incoming argument handle, a fixed-frame
 API handle, or an overflow handle.
 
-## Direct Mode
-
-When `native_handle_detail::cl_indirect_handles` is false:
-
-- argument handles contain copies of the argument `Value` bits;
-- API-produced handles contain their result `Value` bits;
-- `resolve_handle` decodes those bits;
-- no API-handle slot or overflow chunk is allocated.
-
-The unused allocation fields may remain in `clover_context`; removing those few
-words is not worth introducing a second context layout unless measurements show
-a reason.
-
-Both modes must preserve identical pending-exception and API-result behavior.
-
 ## Verification
 
-Both flag values must build and run the complete native-module test suite.
-Indirect-mode tests should additionally cover:
+The native-module checks cover the public C ABI and result and exception
+behavior. Handle tests should cover:
 
 - argument handles aliasing their original managed argument slots;
 - API results using fixed frame storage;

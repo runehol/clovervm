@@ -324,7 +324,7 @@ contiguous scan. Keep both mechanisms in place during the linkage changes.
   slots intact and that reclamation sees the handle. Verify restoration of the
   previous frontier and scan publication on success and failure, and run the
   existing native import status and exception fixtures.
-- [ ] Make indirect extension handles unconditional. Remove
+- [x] Make indirect extension handles unconditional. Remove
   `cl_indirect_handles`, the direct bit-cast helpers, and the direct branches
   in handle creation, resolution, extension thunks, and module initialization.
   Remove mode-dependent test branches and update the handle design document.
@@ -366,5 +366,5 @@ implementation boundaries.
   root-scanning and lifetime model.
 - [Clover C API](clover-c-api.md) owns the external extension API and opaque
   handle contract.
-- [Switchable Indirect Native Handles](indirect-native-handles.md) records the
+- [Indirect Native Handles](indirect-native-handles.md) records the
   current handle representation and migration constraints.

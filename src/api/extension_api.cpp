@@ -55,13 +55,10 @@ namespace cl
         [[nodiscard]] Expected<Value> unwrap_byteslike(clover_context *ctx,
                                                        clover_handle handle)
         {
-            if constexpr(native_handle_detail::cl_indirect_handles)
+            if(handle == 0)
             {
-                if(handle == 0)
-                {
-                    return Expected<Value>::raise_exception(
-                        L"TypeError", L"native extension value handle is null");
-                }
+                return Expected<Value>::raise_exception(
+                    L"TypeError", L"native extension value handle is null");
             }
             Value value;
             if(!unwrap_extension_value(ctx, handle, value))
@@ -520,13 +517,10 @@ extern "C" CL_EXPORT clover_status clover_int_as_uint32_mask(
                                            L"integer output must not be null");
     }
     *out = 0;
-    if constexpr(cl::native_handle_detail::cl_indirect_handles)
+    if(value == 0)
     {
-        if(value == 0)
-        {
-            return cl::set_extension_api_error(
-                ctx, L"TypeError", L"native extension value handle is null");
-        }
+        return cl::set_extension_api_error(
+            ctx, L"TypeError", L"native extension value handle is null");
     }
     cl::Value unwrapped;
     if(!cl::unwrap_extension_value(ctx, value, unwrapped))

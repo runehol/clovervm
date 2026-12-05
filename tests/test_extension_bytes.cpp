@@ -210,13 +210,9 @@ TEST(ExtensionBytes, InvalidCArgumentsAndExceptionMarkersPropagateErrors)
     EXPECT_EQ(CLOVER_STATUS_ERROR, clover_byteslike_size(&ctx, 0, &size));
     EXPECT_EQ(0u, size);
     expect_api_error(context, L"TypeError");
-    if constexpr(native_handle_detail::cl_indirect_handles)
-    {
-        EXPECT_EQ(CLOVER_STATUS_ERROR,
-                  clover_int_as_uint32_mask(&ctx, 0, &number));
-        EXPECT_EQ(0u, number);
-        expect_api_error(context, L"TypeError");
-    }
+    EXPECT_EQ(CLOVER_STATUS_ERROR, clover_int_as_uint32_mask(&ctx, 0, &number));
+    EXPECT_EQ(0u, number);
+    expect_api_error(context, L"TypeError");
     ByteVisit visit{nullptr};
     EXPECT_EQ(CLOVER_STATUS_ERROR,
               clover_byteslike_with_readonly_data(&ctx, 0, sum_bytes, &visit));

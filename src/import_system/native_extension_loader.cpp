@@ -167,7 +167,6 @@ namespace cl
             clover_context *, clover_native_module_builder *)>(init_symbol);
         clover_native_module_builder builder{thread, module};
         clover_status status;
-        if constexpr(native_handle_detail::cl_indirect_handles)
         {
             CodeObject *layout = CL_TRY(
                 thread->get_machine()->native_module_initializer_layout());
@@ -203,11 +202,6 @@ namespace cl
 
             thread->set_clover_frame_frontier(previous_frontier);
             thread->publish_safepoint_scan_record(previous_scan);
-        }
-        else
-        {
-            clover_context ctx{thread, nullptr, nullptr, false};
-            status = init_function(&ctx, &builder);
         }
         if(status == CLOVER_STATUS_OK)
         {

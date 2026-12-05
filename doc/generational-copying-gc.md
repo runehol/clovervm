@@ -631,11 +631,11 @@ explicitly deferred and are not specified by this design.
 
 ### CloverVM C API Handle Storage
 
-The compile-time-switchable representation and storage design is specified in
-[Switchable Indirect Native Handles](indirect-native-handles.md). The public
-`clover_handle` remains an opaque machine word in both modes.
+The representation and storage design is specified in
+[Indirect Native Handles](indirect-native-handles.md). The public
+`clover_handle` is an opaque machine word.
 
-With indirect handles enabled, a handle is internally a pointer to a rooted
+A handle is internally a pointer to a rooted
 `Value` slot. Incoming arguments use their existing managed frame slots. Values
 created through the C API use fixed storage in that frame and then stable,
 managed `HandleChunk` objects linked through the final cell of each chunk. The

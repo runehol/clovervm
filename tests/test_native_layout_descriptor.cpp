@@ -780,11 +780,6 @@ TEST(NativeLayoutDescriptor, ValidityCellUsesEmptyStaticDescriptor)
 
 TEST(NativeLayoutDescriptor, HandleChunkUsesStaticManagedCellSpan)
 {
-    if constexpr(!native_handle_detail::cl_indirect_handles)
-    {
-        GTEST_SKIP() << "indirect handles are disabled";
-    }
-
     expect_static_native_layout_descriptor<HandleChunk>();
     EXPECT_EQ(HandleChunk::CellCount,
               HandleChunk::native_static_release_count());
@@ -792,11 +787,6 @@ TEST(NativeLayoutDescriptor, HandleChunkUsesStaticManagedCellSpan)
 
 TEST(NativeHandle, ArgumentHandleAliasesOriginalRootedSlot)
 {
-    if constexpr(!native_handle_detail::cl_indirect_handles)
-    {
-        GTEST_SKIP() << "indirect handles are disabled";
-    }
-
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     Value slot = Value::from_smi(1);
@@ -812,11 +802,6 @@ TEST(NativeHandle, ArgumentHandleAliasesOriginalRootedSlot)
 
 TEST(NativeHandle, OverflowStorageRetainsValuesButFrameStorageDoesNot)
 {
-    if constexpr(!native_handle_detail::cl_indirect_handles)
-    {
-        GTEST_SKIP() << "indirect handles are disabled";
-    }
-
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     Value frame_cells[native_handle_detail::frame_handle_cell_count];
@@ -857,11 +842,6 @@ TEST(NativeHandle, OverflowStorageRetainsValuesButFrameStorageDoesNot)
 
 TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
 {
-    if constexpr(!native_handle_detail::cl_indirect_handles)
-    {
-        GTEST_SKIP() << "indirect handles are disabled";
-    }
-
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
