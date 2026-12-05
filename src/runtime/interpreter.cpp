@@ -513,6 +513,7 @@ namespace cl
     {
         thread->set_clover_frame_frontier(
             lowest_live_stack_slot_for_current_frame(fp, code_object));
+        thread->publish_native_frame({fp, Value::from_oop(code_object)});
     }
 
     template <typename Invoke>

@@ -84,6 +84,12 @@ namespace cl
         Value active_code_object_or_not_present = Value::not_present();
     };
 
+    struct NativeFrameAnchor
+    {
+        Value *fp = nullptr;
+        Value code_or_not_present = Value::not_present();
+    };
+
     class ThreadState
     {
     public:
@@ -228,6 +234,19 @@ namespace cl
         {
             return clover_frame_sentinel_ptr;
         }
+        const NativeFrameAnchor &native_frame_anchor() const
+        {
+            return native_frame_anchor_;
+        }
+        void publish_native_frame(NativeFrameAnchor anchor)
+        {
+            assert(anchor.fp != nullptr);
+            assert(anchor.fp == clover_frame_sentinel()
+                       ? anchor.code_or_not_present.is_not_present()
+                       : anchor.code_or_not_present.is_ptr());
+            native_frame_anchor_ = anchor;
+        }
+
         const Value *clover_stack_begin() const { return stack.data(); }
         const Value *clover_stack_end() const
         {
@@ -497,13 +516,14 @@ namespace cl
         ScopedRoot *native_roots_ = nullptr;
         bool trace_interpreter_instructions_ = false;
         Value *trace_interpreter_frame_ptr_ = nullptr;
-        // This thread's Clover frame frontier during native execution: the
-        // newest live Clover frame available to native C++ code while the
-        // interpreter is not actively carrying fp in its dispatch state. This
-        // is a frame-chain anchor, not the full stack extent.
+        // Native entry places frames below this address.
         Value *clover_frame_frontier_ptr = nullptr;
         // Permanent root frame for this thread's Clover frame chain.
         Value *clover_frame_sentinel_ptr = nullptr;
+        // Read when entering managed code from native code. At a safepoint
+        // the active code is in the scan record and suspended code is in
+        // the frame headers.
+        NativeFrameAnchor native_frame_anchor_;
 
         static thread_local ThreadState *current_thread;
     };

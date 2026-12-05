@@ -129,6 +129,7 @@ namespace cl
         clover_frame_sentinel_ptr = sentinel_fp;
         initialize_clover_frame_sentinel(sentinel_fp);
         set_clover_frame_frontier(sentinel_fp);
+        publish_native_frame({sentinel_fp, Value::not_present()});
         publish_safepoint_scan_record(SafepointScanRecord::idle(sentinel_fp));
         refresh_class_for_native_layout_cache();
     }
