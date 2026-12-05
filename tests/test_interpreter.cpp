@@ -20,6 +20,7 @@
 #include "compiler/tokenizer.h"
 #include "import_system/module_global.h"
 #include "memory/heap_reclamation.h"
+#include "memory/managed_frame_roots.h"
 #include "object_model/attr.h"
 #include "object_model/bound_method.h"
 #include "object_model/cell.h"
@@ -11977,6 +11978,12 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
     ReclamationRootSet roots;
     collect_reclamation_roots_from_thread(roots, *thread);
     EXPECT_TRUE(roots.contains(object));
+    bool saw_saved_operand = false;
+    visit_managed_frame_root_slots(
+        *thread, record, [&](HeapReferenceSlot slot) {
+            saw_saved_operand |= slot.load_pointer() == object;
+        });
+    EXPECT_TRUE(saw_saved_operand);
     check.saw_zero_refcount_operand |= object->refcount() == 0;
     ++check.observations;
 }
@@ -12372,6 +12379,17 @@ True
             EXPECT_TRUE(roots.contains(held.as.ptr));
             EXPECT_TRUE(roots.contains(argument.as.ptr));
             EXPECT_TRUE(roots.contains(target.as.ptr));
+
+            bool saw_held = false;
+            bool saw_argument = false;
+            visit_managed_frame_root_slots(
+                *thread, record, [&](HeapReferenceSlot slot) {
+                    HeapObject *object = slot.load_pointer();
+                    saw_held |= object == held.as.ptr;
+                    saw_argument |= object == argument.as.ptr;
+                });
+            EXPECT_TRUE(saw_held);
+            EXPECT_TRUE(saw_argument);
         },
         &observation);
     context.vm().set_fire_every_safepoint_for_testing(true);

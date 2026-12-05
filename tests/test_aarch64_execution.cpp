@@ -19,6 +19,7 @@
 #include "jit/machine_address_internal.h"
 #include "jit/register_allocator.h"
 #include "memory/heap_reclamation.h"
+#include "memory/managed_frame_roots.h"
 #include "object_model/cell.h"
 #include "object_model/function.h"
 #include "object_model/validity_cell.h"
@@ -2001,6 +2002,17 @@ def run(fail):
                 ReclamationRootSet roots;
                 collect_reclamation_roots_from_thread(roots, *current_thread);
                 EXPECT_TRUE(roots.contains(held.as.ptr));
+
+                bool saw_caller = false;
+                bool saw_held = false;
+                visit_managed_frame_root_slots(
+                    *current_thread, record, [&](HeapReferenceSlot slot) {
+                        HeapObject *object = slot.load_pointer();
+                        saw_caller |= object == caller;
+                        saw_held |= object == held.as.ptr;
+                    });
+                EXPECT_TRUE(saw_caller);
+                EXPECT_TRUE(saw_held);
             },
             &observation);
         vm->clear_safepoint_request();

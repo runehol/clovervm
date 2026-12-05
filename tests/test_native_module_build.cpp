@@ -12,7 +12,9 @@
 #include "import_system/import_system.h"
 #include "import_system/module_finder.h"
 #include "memory/heap_reclamation.h"
+#include "memory/managed_frame_roots.h"
 #include "object_model/function.h"
+#include "object_model/owned.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -53,7 +55,7 @@ TEST(NativeModuleBuild, InitializerFrameSurvivesManagedReentry)
 def run_import():
     held = [19]
     import _test_native
-    assert _test_native.initializer_held == 137.25
+    assert _test_native.initializer_held == 381.75
     assert held == [19]
 run_import()
 )");
@@ -70,6 +72,7 @@ run_import()
         context.vm().global_builtins_module().extract()->get_own_property(
             context.vm().get_or_create_interned_string_value(L"__import__"));
     ASSERT_TRUE(has_native_layout<Function>(import_hook));
+    Owned<TValue<Float>> replacement(thread->make_object_value<Float>(381.75));
     struct Observation
     {
         TValue<String> importer_name;
@@ -77,14 +80,17 @@ run_import()
         CodeObject *import_hook;
         CodeObject *layout;
         CodeObject *hash_helper;
+        Float *replacement;
         NativeFrameAnchor importer{};
         Value *import_hook_fp = nullptr;
         int initializer_polls = 0;
     } observation{
         context.vm().get_or_create_interned_string_value(L"run_import"),
         context.vm().get_or_create_interned_string_value(L"held"),
-        import_hook.get_ptr<Function>()->code_object.extract(), layout,
-        hash_helper};
+        import_hook.get_ptr<Function>()->code_object.extract(),
+        layout,
+        hash_helper,
+        replacement.extract()};
 
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *active_thread, Value, Value *fp,
@@ -159,8 +165,15 @@ run_import()
             ASSERT_TRUE(has_native_layout<ModuleObject>(module));
             Value held = initializer_low[0];
             ASSERT_TRUE(has_native_layout<Float>(held));
-            EXPECT_EQ(137.25, held.get_ptr<Float>()->value());
-            EXPECT_EQ(0, held.get_ptr<Float>()->refcount());
+            if(observed.initializer_polls == 0)
+            {
+                EXPECT_EQ(137.25, held.get_ptr<Float>()->value());
+                EXPECT_EQ(0, held.get_ptr<Float>()->refcount());
+            }
+            else
+            {
+                EXPECT_EQ(Value::from_oop(observed.replacement), held);
+            }
             for(Value *slot = initializer_low + 3; slot != initializer_fp;
                 ++slot)
             {
@@ -171,6 +184,29 @@ run_import()
             EXPECT_TRUE(roots.contains(held.get_ptr<Float>()));
             EXPECT_TRUE(roots.contains(module.get_ptr<ModuleObject>()));
             EXPECT_TRUE(roots.contains(importer_held.get_ptr<List>()));
+
+            bool saw_module = false;
+            bool saw_importer_held = false;
+            unsigned handle_visits = 0;
+            visit_managed_frame_root_slots(
+                *active_thread, record, [&](HeapReferenceSlot slot) {
+                    HeapObject *object = slot.load_pointer();
+                    saw_module |= object == module.as.ptr;
+                    saw_importer_held |= object == importer_held.as.ptr;
+                    if(object == held.as.ptr)
+                    {
+                        ++handle_visits;
+                        if(observed.initializer_polls == 0)
+                        {
+                            slot.rewrite_pointer(observed.replacement);
+                        }
+                    }
+                });
+            EXPECT_TRUE(saw_module);
+            EXPECT_TRUE(saw_importer_held);
+            EXPECT_EQ(1u, handle_visits);
+            EXPECT_EQ(Value::from_oop(observed.replacement),
+                      initializer_low[0]);
             ++observed.initializer_polls;
         },
         &observation);

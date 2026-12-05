@@ -1,5 +1,7 @@
 #include "builtin_types/float.h"
+#include "bytecode/code_object_builder.h"
 #include "memory/heap_reclamation.h"
+#include "memory/managed_frame_roots.h"
 #include "native_handle_test_helpers.h"
 #include "object_model/owned.h"
 #include "test_helpers.h"
@@ -49,7 +51,16 @@ namespace
         int32_t original_refs = original->refcount();
         int32_t replacement_refs = state.replacement->refcount();
         size_t zct_size = thread->zero_count_table_size();
-        rewrite_published(*thread, original, state.replacement);
+        auto rewrite = [&](HeapReferenceSlot slot) {
+            if(slot.load_pointer() == original)
+            {
+                slot.rewrite_pointer(state.replacement);
+            }
+        };
+        visit_managed_frame_root_slots(*thread, record, rewrite);
+        thread->visit_published_root_slots(rewrite);
+        EXPECT_EQ(Value::from_oop(state.replacement),
+                  record.accumulator_or_not_present);
         EXPECT_EQ(original_refs, original->refcount());
         EXPECT_EQ(replacement_refs, state.replacement->refcount());
         EXPECT_EQ(zct_size, thread->zero_count_table_size());
@@ -67,6 +78,59 @@ TEST(PublishedRoots, IdlePublicationHasNoFramePosition)
     EXPECT_EQ(nullptr, record.frame_low());
     EXPECT_EQ(nullptr, record.frame_pointer);
     EXPECT_EQ(nullptr, record.resume_pc);
+    visit_managed_frame_root_slots(
+        *context.thread(), record,
+        [](HeapReferenceSlot) { ADD_FAILURE() << "idle frame slot"; });
+}
+
+TEST(PublishedRoots, FrameVisitorRewritesAliasedCellsAndSkipsPadding)
+{
+    test::VmTestContext context;
+    ThreadState &thread = *context.thread();
+    ThreadState::ActivationScope activation(&thread);
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<frame-root-test>"));
+    builder.n_parameters() = 1;
+    builder.n_positional_parameters() = 1;
+    builder.function_signature().n_pos_or_kw_parameters = 1;
+    {
+        CodeObjectBuilder::TemporaryReg temporary(builder, 1);
+    }
+    CodeObject *layout = builder.finalize().value();
+    Value *fp =
+        layout->interpreter_frame_pointer(thread.clover_frame_sentinel());
+    thread.link_native_entry_frame(fp);
+    layout->clear_interpreter_parameter_padding(fp);
+    fp[-2] = Value::not_present();
+    Owned<TValue<Float>> original(thread.make_object_value<Float>(1));
+    Owned<TValue<Float>> replacement(thread.make_object_value<Float>(2));
+    Value &parameter = fp[layout->encode_reg(0)];
+    parameter = original.raw_value();
+    fp[-1] = original.raw_value();
+
+    size_t visited = 0;
+    size_t rewritten = 0;
+    visit_managed_frame_root_slots(
+        thread, SafepointScanRecord::native_frame(fp, *layout),
+        [&](HeapReferenceSlot slot) {
+            ++visited;
+            if(slot.load_pointer() == original.extract())
+            {
+                slot.rewrite_pointer(replacement.extract());
+                ++rewritten;
+            }
+        });
+
+    EXPECT_EQ(3u, visited);  // Parameter, temporary, and caller code.
+    EXPECT_EQ(2u, rewritten);
+    EXPECT_EQ(replacement.raw_value(), parameter);
+    EXPECT_EQ(replacement.raw_value(), fp[-1]);
+    EXPECT_EQ(Value::not_present(), fp[-2]);
+    EXPECT_EQ(Value::not_present(), fp[FrameHeaderSize]);
+    EXPECT_EQ(
+        thread.clover_frame_sentinel(),
+        decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]));
 }
 
 TEST(PublishedRoots, RewritesAccumulatorWithoutChangingFrontierOrCode)

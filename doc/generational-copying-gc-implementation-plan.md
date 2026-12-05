@@ -453,9 +453,10 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     `not_present` after a control-flow join. Earlier selective clearing
     experiments are recorded in the [normal-entry](gc-local-entry-clears-performance.md)
     and [loop-entry](gc-loop-entry-clears-performance.md) performance reports.
-  - **4d.3: Enumerate writable cells at a committed safepoint.** The
-    thread-owned `visit_managed_frame_root_slots` takes a known-current scan
-    record and a synchronous `StrongSlotVisitor`. For each frame, the
+  - **4d.3: Enumerate writable cells at a committed safepoint (implemented).**
+    The memory-layer `visit_managed_frame_root_slots` takes the thread for
+    stack bounds, a known-current scan record, and a synchronous
+    `StrongSlotVisitor`. For each frame, the
     signature and padded parameter count locate the parameter cells.
     `n_locals + n_temporaries` gives the ordinary range immediately below FP.
     If the frame has a continuation, its saved value is at the frame's low
@@ -465,7 +466,7 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     and follow it with the saved FP, stopping at the sentinel. The layout
     skips raw FP and PC fields, alignment padding, and scalar continuation
     metadata. Keep code objects stationary for this slice.
-  - **4d.4: Verify enumeration and rewriting.** Compose the frame visitor
+  - **4d.4: Verify enumeration and rewriting (verified).** Compose the frame visitor
     with the existing published-root visitor so the accumulator saved in
     the record participates in the same root set. At a forced poll, rewrite
     that accumulator cell and verify the next bytecode reads the replacement.
