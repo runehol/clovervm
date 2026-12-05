@@ -30,6 +30,9 @@ namespace cl
         explicit SlabAllocator(size_t slab_size);
         ~SlabAllocator();
 
+        SlabAllocator(const SlabAllocator &) = delete;
+        SlabAllocator &operator=(const SlabAllocator &) = delete;
+
         void initialize(SlabMode mode, size_t offset, size_t stride = 0);
         void tracked_bump_deinitialize();
 
@@ -174,7 +177,8 @@ namespace cl
         char *allocation_end_ptr = nullptr;
         char *first_object_header = nullptr;
         size_t slab_size;
-        std::array<uint64_t, ValidObjectBitmapWords> valid_object_bitmap = {};
+        // Initialized when the slab enters TrackedBump mode.
+        std::array<uint64_t, ValidObjectBitmapWords> valid_object_bitmap;
         uint32_t n_slab_pins = 0;
 #ifndef NDEBUG
         SlabMode mode_ = SlabMode::Uninitialized;

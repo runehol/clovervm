@@ -11,8 +11,10 @@ namespace cl
 {
     class SlabAllocator;
 
-    // Indexes slab mappings owned by the caller. Unregister a slab before
-    // releasing its mapping or returning it to the empty cache.
+    // Indexes slab mappings owned by the caller. Unregister before normal
+    // slab return. At final heap shutdown, remaining slabs can be unmapped
+    // with entries still present once lookups and new registrations have
+    // stopped.
     class SlabAddressRegistry
     {
     public:

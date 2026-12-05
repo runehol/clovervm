@@ -80,13 +80,7 @@ namespace cl
             return allocation;
         }
 
-        SlabAllocator *old_allocator = local_allocator;
-        SlabAllocator *new_allocator = acquire_slab();
-        local_allocator = new_allocator;
-        add_active_allocator_pin(local_allocator);
-        remember_ordinary_epoch_slab(local_allocator);
-        ++ordinary_inactive_slabs_since_reclamation;
-        drop_active_allocator_pin(old_allocator);
+        switch_to_new_slabs();
         request_reclamation_if_policy_triggers();
         char *memory = local_allocator->tracked_bump_allocate(n_bytes);
         assert(memory != nullptr);

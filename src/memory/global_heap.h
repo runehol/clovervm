@@ -25,6 +25,8 @@ namespace cl
     public:
         GlobalHeap(SlabAddressRegistry *_slab_registry, size_t _offset,
                    size_t _slab_size);
+        // Destruction can leave entries for unmapped slabs. Registry lookups
+        // and new registrations must have stopped before the heap shuts down.
         ~GlobalHeap();
 
         static GlobalHeap refcounted_heap(SlabAddressRegistry *registry,
@@ -74,6 +76,9 @@ namespace cl
         // The caller unregisters and deinitializes the empty slab before
         // return.
         void return_empty_slab(SlabAllocator *slab);
+
+        // Call with allocation and reclamation quiescent. heap_mutex protects
+        // the mapping list, while slab bitmaps are updated outside that lock.
         uint64_t count_valid_objects_slow() const;
         size_t empty_slab_cache_size_for_testing() const;
 
