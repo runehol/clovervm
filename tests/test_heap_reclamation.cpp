@@ -1,3 +1,4 @@
+#include "native_handle_test_helpers.h"
 #include "test_helpers.h"
 
 #include "builtin_types/dict.h"
@@ -101,9 +102,9 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         String *string = thread->make_object_raw<String>(L"root");
-        Value *slot = thread->clover_frame_sentinel() - 1;
+        test::NativeHandleRootRegion region(thread);
+        Value *slot = region.make_context().handle_chunk_next;
         *slot = Value::from_oop(string);
-        thread->publish_safepoint_scan_record(SafepointScanRecord::idle(slot));
 
         ReclamationRootSet roots;
         collect_reclamation_roots_from_thread(roots, *thread);
@@ -117,8 +118,7 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         String *string = thread->make_object_raw<String>(L"accumulator");
-        SafepointScanRecord record =
-            SafepointScanRecord::idle(thread->clover_frame_sentinel());
+        SafepointScanRecord record = SafepointScanRecord::idle();
         record.accumulator_or_not_present = Value::from_oop(string);
         thread->publish_safepoint_scan_record(record);
 
@@ -139,8 +139,7 @@ namespace cl
             name, context.vm().global_builtins_module().raw_value());
         CodeObject *code = thread->make_object_raw<CodeObject>(
             nullptr, TValue<ModuleObject>::from_oop(module), nullptr, name);
-        SafepointScanRecord record =
-            SafepointScanRecord::idle(thread->clover_frame_sentinel());
+        SafepointScanRecord record = SafepointScanRecord::idle();
         record.active_code_object_or_not_present = Value::from_oop(code);
         thread->publish_safepoint_scan_record(record);
 
@@ -154,11 +153,12 @@ namespace cl
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active_thread(thread);
         Value junk;
         junk.as.integer = 0x1010;
-        Value *slot = thread->clover_frame_sentinel() - 1;
+        test::NativeHandleRootRegion region(thread);
+        Value *slot = region.make_context().handle_chunk_next;
         *slot = junk;
-        thread->publish_safepoint_scan_record(SafepointScanRecord::idle(slot));
 
         ReclamationRootSet roots;
         collect_reclamation_roots_from_thread(roots, *thread);
@@ -240,9 +240,9 @@ namespace cl
         String *string = thread->make_object_raw<String>(L"stack-rooted");
         thread->add_to_zero_count_table_if_needed(string);
         ASSERT_EQ(zct_size_before + 1, thread->zero_count_table_size());
-        Value *slot = thread->clover_frame_sentinel() - 1;
+        test::NativeHandleRootRegion region(thread);
+        Value *slot = region.make_context().handle_chunk_next;
         *slot = Value::from_oop(string);
-        thread->publish_safepoint_scan_record(SafepointScanRecord::idle(slot));
         context.vm().run_heap_reclamation();
 
         EXPECT_EQ(0, string->refcount());
@@ -328,9 +328,8 @@ namespace cl
         EXPECT_EQ(sizeof(StringIterator), object_size_in_bytes(iterator));
 
         // Only the iterator is rooted; the source must survive reclamation.
-        Value *slot = thread->clover_frame_sentinel() - 1;
-        *slot = Value::from_oop(iterator);
-        thread->publish_safepoint_scan_record(SafepointScanRecord::idle(slot));
+        Value rooted = Value::from_oop(iterator);
+        ScopedRoot root(*thread, HeapReferenceSlot(&rooted));
         thread->add_to_zero_count_table_if_needed(iterator);
         context.vm().run_heap_reclamation();
         ASSERT_TRUE(object_is_valid(iterator));
@@ -339,7 +338,7 @@ namespace cl
         EXPECT_EQ(std::wstring_view(L"source"), string_view(iterator->string));
 
         // Dropping the iterator reclaims both objects via its Member edge.
-        *slot = Value::not_present();
+        rooted = Value::not_present();
         context.vm().run_heap_reclamation();
         EXPECT_FALSE(object_is_valid(iterator));
         EXPECT_FALSE(object_is_valid(source_ptr));
@@ -708,9 +707,8 @@ namespace cl
         ASSERT_EQ(1u, slab->slab_pin_count());
         ASSERT_EQ(HeapLifecycleState::Normal, tuple->lifecycle_state());
 
-        Value *slot = thread->clover_frame_sentinel() - 1;
-        *slot = Value::from_oop(tuple);
-        thread->publish_safepoint_scan_record(SafepointScanRecord::idle(slot));
+        Value rooted = Value::from_oop(tuple);
+        ScopedRoot root(*thread, HeapReferenceSlot(&rooted));
 
         context.vm().run_heap_reclamation();
 

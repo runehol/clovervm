@@ -426,8 +426,6 @@ static Value *prepare_native_return_wrapper_frame(ThreadState *thread,
     Value *wrapper_fp =
         code.interpreter_frame_pointer(thread->clover_frame_frontier());
     thread->link_native_entry_frame(wrapper_fp);
-    thread->set_clover_frame_frontier(wrapper_fp -
-                                      code.get_interpreter_below_fp_slots());
     return wrapper_fp;
 }
 
@@ -11665,7 +11663,7 @@ static void check_method_load_return_safepoint(
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     ASSERT_TRUE(accumulator.is_refcounted_ptr());
     EXPECT_EQ(0u, accumulator.as.ptr->refcount());
-    for(Value *slot = record.lowest_live_stack_slot;
+    for(Value *slot = record.frame_low();
         slot < thread->clover_frame_sentinel(); ++slot)
     {
         EXPECT_NE(accumulator, *slot);
@@ -12092,7 +12090,7 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
     EXPECT_EQ(Value::from_oop(code), record.active_code_object_or_not_present);
     ASSERT_TRUE(code->has_continuation_slots());
     Value *prefix = fp - code->get_interpreter_below_fp_slots() + 1;
-    EXPECT_EQ(record.lowest_live_stack_slot, prefix - 1);
+    EXPECT_EQ(record.frame_low(), prefix - 1);
     EXPECT_TRUE(prefix[0].is_smi());
     Value saved_operand = prefix[-1];
     ASSERT_TRUE(saved_operand.is_refcounted_ptr());
@@ -12185,7 +12183,6 @@ operand = Operand()
             EXPECT_FALSE(thread->has_pending_exception());
         }
     }
-    thread->set_clover_frame_frontier(thread->clover_frame_sentinel());
 }
 
 TEST(Interpreter,
@@ -12257,7 +12254,7 @@ right = Right()
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
            uint32_t, const SafepointScanRecord &record) {
             auto &check = *static_cast<SafepointCheck *>(opaque);
-            EXPECT_LE(record.lowest_live_stack_slot, check.lowest_live_slot);
+            EXPECT_LE(record.frame_low(), check.lowest_live_slot);
             EXPECT_EQ(check.saved_modulus, *check.lowest_live_slot);
             ReclamationRootSet roots;
             collect_reclamation_roots_from_thread(roots, *thread);
@@ -12271,7 +12268,6 @@ right = Right()
         *thread, {fp, pc, code, accumulator}, selected, operands,
         OperatorOperandOrder::Reflected, 2);
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
-    thread->set_clover_frame_frontier(thread->clover_frame_sentinel());
 
     EXPECT_EQ(OperatorCallOutcome::Returned, result.outcome);
     ASSERT_TRUE(has_native_layout<Tuple>(result.value));
@@ -12470,7 +12466,7 @@ True
             ASSERT_TRUE(code->has_continuation_slots());
             EXPECT_EQ(code->get_padded_n_ordinary_below_frame_slots() + 2,
                       n_slots);
-            EXPECT_EQ(fp - n_slots, record.lowest_live_stack_slot);
+            EXPECT_EQ(fp - n_slots, record.frame_low());
             for(Value *slot = fp - n_slots; slot < fp; ++slot)
             {
                 EXPECT_EQ(Value::not_present(), *slot);
@@ -12582,7 +12578,7 @@ True
                       caller_fp[caller->encode_reg(0)]);
             EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
                       fp + FrameHeaderSize + code->get_padded_n_parameters());
-            EXPECT_EQ(record.lowest_live_stack_slot,
+            EXPECT_EQ(record.frame_low(),
                       fp - code->get_interpreter_below_fp_slots());
 
             int32_t held_reg =
@@ -12632,7 +12628,7 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
         caller_fp - check.caller->get_interpreter_below_fp_slots() + 1;
     EXPECT_EQ(prefix - 1,
               fp + FrameHeaderSize + code->get_padded_n_parameters());
-    EXPECT_LE(record.lowest_live_stack_slot, prefix - 2);
+    EXPECT_LE(record.frame_low(), prefix - 2);
     EXPECT_EQ(Value::from_smi(int64_t(TruthResultKind::Bool)), prefix[0]);
     EXPECT_EQ(check.saves_receiver ? check.receiver : Value::not_present(),
               prefix[-1]);
@@ -13853,7 +13849,6 @@ TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
         for(int32_t offset = -int32_t(padded_slots) - 1; offset < 6; ++offset)
             fp[offset] = Value::from_smi(91);
         context.thread()->link_native_entry_frame(fp);
-        context.thread()->set_clover_frame_frontier(fp - padded_slots);
         EXPECT_EQ(Value::from_smi(0),
                   run_interpreter(fp, code, 0, context.thread()));
         for(uint32_t index = 1; index <= padded_slots; ++index)
@@ -13869,7 +13864,6 @@ TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
         if(padded_slots != 0)
         {
             fp[-1] = Value::from_smi(73);
-            context.thread()->set_clover_frame_frontier(fp - padded_slots);
             EXPECT_EQ(Value::from_smi(0),
                       run_interpreter(fp, code,
                                       bytecode_length(Bytecode::Enter),

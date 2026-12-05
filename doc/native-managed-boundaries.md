@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Partial. Interpreter/native frame links, native return publication, the layout-only initializer frame, and bounded AArch64 entry and exit are implemented. Removing the stored frontier and switching to frame-aware scanning remain follow-up work. |
+| Implementation | Partial. Interpreter/native frame links, native return publication, the layout-only initializer frame, derived stack bounds, and bounded AArch64 entry and exit are implemented. Frame-aware scanning remains follow-up work. |
 | Scope | Contracts for managed-to-native calls and native re-entry into managed execution |
 | Owning layers | Managed frames, interpreter, runtime calls, native APIs, exceptions, and root publication |
 | Validated against | `f8507610` (2026-12-05) for the current implementation |
@@ -103,8 +103,8 @@ failure:
 ```
 
 Before returning to native code, the adapter's return opcode must republish
-the enclosing FP and code object and restore the previous Clover frame
-frontier. This applies to normal and exceptional returns.
+the enclosing FP and code object. The next entry derives its placement from
+that pair. This applies to normal and exceptional returns.
 
 The native caller may propagate the marker, handle and clear the pending
 exception explicitly, or translate it at another defined boundary. It must not
@@ -133,8 +133,8 @@ make raw code objects public callables.
 
 ## Frame Links Across Native Re-entry
 
-The interpreter publishes the lowest address of its frame before calling
-native code. The entry adapter uses this address to place its frame. The
+The interpreter publishes its frame pointer and code object before calling
+native code. The entry adapter derives its placement from that pair. The
 contiguous reclamation scan covers the suspended frames, and the links
 through native-entry adapters give a frame walker each suspended frame's
 actual FP and layout.
@@ -159,19 +159,18 @@ cells, or link to the sentinel at host entry. Leave the bytecode return PC
 empty. `ReturnToNative` and `ReturnExceptionMarkerToNative` read that pair and
 republish it before returning through the native call stack. Use the same
 rule on the exceptional return path that creates a `SystemError` for a
-missing pending exception. While the frontier field is still in use, derive
-its value from the linked caller's FP and code layout. A link to the sentinel
-restores the sentinel as the frontier.
+missing pending exception. A link to the sentinel makes the sentinel the
+frontier for the next entry.
 
 A native function can re-enter twice with no interpreter dispatch between
 calls. Dictionary insertion, for example, can call managed hashing and then
 managed equality. The first adapter's return opcode must republish the
 enclosing frame so the second adapter links to it.
 
-At a poll, start from the active interpreter FP and code. Each header supplies
-the next pair until the sentinel. The layout selects the initialized tagged
-parameter, local, temporary, and continuation-value slots and the tagged
-caller-code cell. The bytecode PC is unnecessary for slot selection. The
+A frame-aware scan will start from the active FP and code. Each header
+supplies the next pair until the sentinel. The layout selects the initialized
+tagged parameter, local, temporary, and continuation-value slots and the
+tagged caller-code cell. The bytecode PC is unnecessary for slot selection. The
 interpreter still publishes its resume PC and accumulator as safepoint state.
 Derive the lower bound for the existing contiguous reclamation scan from the
 published frame layout until a frame-aware scanner takes over.
@@ -198,15 +197,15 @@ roots. Traceback state is recorded separately from the active frame chain.
 ## Native Module Initializer Frame
 
 Ordinary extension calls reserve their initial handle cells in the native-call
-thunk's frame. The first initializer slice replaces the loader's standalone
-eight-cell reservation with a frame while using the existing frontier and
-contiguous scan.
+thunk's frame. Module initializers use their own frame with the same handle
+layout.
 
 Give the initializer one shared, layout-only `CodeObject` with one tagged
 module parameter and eight below-FP handle cells, including the overflow link.
 The loader places the frame below the enclosing anchor, writes the module
 parameter and header, and initializes the handle cells to `not_present` before
-publishing the frame. The loader performs this initialization itself. It calls
+publishing its FP and code object as both the native entry anchor and the
+active scan frame. The layout-only frame has no resume PC. The loader calls
 the resolved C initializer directly with a native-stack `clover_context` and
 module builder. The context uses the frame's handle cells. The resolved C
 target stays in the loader's invocation.
@@ -223,8 +222,9 @@ Frame walk at a poll in the callback
 
 On return from the callback, the adapter's return opcode republishes the
 initializer frame. When the initializer returns, the loader retires its
-layout-only frame and republishes the enclosing pair before applying the
-existing status and pending-exception checks.
+layout-only frame, republishes the enclosing pair from its header, and restores
+the previous scan record before applying the existing status and
+pending-exception checks.
 
 ## Rooting And Ownership Across The Boundary
 
@@ -359,6 +359,8 @@ contiguous scan. Keep both mechanisms in place during the linkage changes.
   sentinel. Convert bare-slot and native handle region fixtures to use a
   described frame or an explicit root as appropriate. Verify idle publication,
   ordinary extension calls, and AArch64 return and side-exit polls.
+  The regular Debug suite and Release opcode-frame check pass. The suite-wide
+  every-safepoint run exposed baseline fixture failures and did not complete.
 - [ ] Run the required Debug build and checks. Check opcode frame sizes for
   any frame-sensitive interpreter changes.
 

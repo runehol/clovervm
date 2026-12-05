@@ -172,7 +172,7 @@ namespace cl
                 thread->get_machine()->native_module_initializer_layout());
             Value *previous_frontier = thread->clover_frame_frontier();
             Value *fp = layout->interpreter_frame_pointer(previous_frontier);
-            Value *low = fp - layout->get_interpreter_below_fp_slots();
+            [[maybe_unused]] Value *low = layout->interpreter_frame_low(fp);
             assert(low >= thread->clover_stack_begin());
             assert(layout->get_interpreter_below_fp_slots() ==
                    native_handle_detail::frame_handle_cell_count);
@@ -188,11 +188,9 @@ namespace cl
             ScopedRoot previous_active_code(
                 *thread, HeapReferenceSlot(
                              &previous_scan.active_code_object_or_not_present));
-            SafepointScanRecord initializer_scan = previous_scan;
-            initializer_scan.lowest_live_stack_slot = low;
-            thread->set_clover_frame_frontier(low);
             thread->publish_native_frame({fp, Value::from_oop(layout)});
-            thread->publish_safepoint_scan_record(initializer_scan);
+            thread->publish_safepoint_scan_record(
+                SafepointScanRecord::native_frame(fp, *layout));
 
             status = init_function(&ctx, &builder);
 

@@ -2,14 +2,15 @@
 #define CL_NATIVE_HANDLE_TEST_HELPERS_H
 
 #include "api/extension_handle.h"
+#include "bytecode/code_object.h"
 #include "memory/scoped_root.h"
 #include "runtime/thread_state.h"
+#include "runtime/virtual_machine.h"
 #include <cassert>
 
 namespace cl::test
 {
-    // Reserves bare Clover stack slots for tests of the current frontier
-    // protocol.
+    // Gives test handles the same described stack frame as an initializer.
     class NativeHandleRootRegion
     {
     public:
@@ -20,25 +21,21 @@ namespace cl::test
         NativeHandleRootRegion &
         operator=(const NativeHandleRootRegion &) = delete;
 
-        clover_context make_context() const
-        {
-            return clover_context{thread, begin, end, false};
-        }
+        clover_context make_context() const { return context; }
 
     private:
         ThreadState *thread;
-        Value *previous_frontier;
+        Value *fp;
         SafepointScanRecord previous_scan_record;
         // Reentry may replace the current publication. Keep the saved cells
         // independently writable until the destructor restores them.
         ScopedRoot previous_accumulator_root;
         ScopedRoot previous_active_code_object_root;
-        Value *begin;
-        Value *end;
+        clover_context context;
     };
 
     inline NativeHandleRootRegion::NativeHandleRootRegion(ThreadState *_thread)
-        : thread(_thread), previous_frontier(thread->clover_frame_frontier()),
+        : thread(_thread), fp(nullptr),
           previous_scan_record(thread->safepoint_scan_record()),
           previous_accumulator_root(
               *thread, HeapReferenceSlot(
@@ -47,26 +44,25 @@ namespace cl::test
               *thread,
               HeapReferenceSlot(
                   &previous_scan_record.active_code_object_or_not_present)),
-          begin(nullptr), end(nullptr)
+          context{}
     {
-        assert(thread != nullptr);
-        begin = previous_frontier -
-                int32_t(native_handle_detail::frame_handle_cell_count);
-        end = previous_frontier - 1;
-        assert(begin >= thread->clover_stack_begin());
-        for(Value *slot = begin; slot <= end; ++slot)
-        {
-            *slot = Value::not_present();
-        }
-        thread->set_clover_frame_frontier(begin);
-        SafepointScanRecord record = previous_scan_record;
-        record.lowest_live_stack_slot = begin;
-        thread->publish_safepoint_scan_record(record);
+        CodeObject *layout =
+            thread->get_machine()->native_module_initializer_layout().value();
+        fp = layout->interpreter_frame_pointer(thread->clover_frame_frontier());
+        assert(layout->interpreter_frame_low(fp) >=
+               thread->clover_stack_begin());
+        thread->link_native_entry_frame(fp);
+        layout->clear_interpreter_parameter_padding(fp);
+        fp[layout->encode_reg(0)] = Value::None();
+        context = make_extension_context(thread, fp);
+        thread->publish_native_frame({fp, Value::from_oop(layout)});
+        thread->publish_safepoint_scan_record(
+            SafepointScanRecord::native_frame(fp, *layout));
     }
 
     inline NativeHandleRootRegion::~NativeHandleRootRegion()
     {
-        thread->set_clover_frame_frontier(previous_frontier);
+        thread->restore_native_caller(fp);
         thread->publish_safepoint_scan_record(previous_scan_record);
     }
 }  // namespace cl::test

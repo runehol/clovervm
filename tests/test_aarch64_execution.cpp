@@ -1809,8 +1809,8 @@ def run(): return reduce(subtract, [10, 2, 3])
                 EXPECT_EQ(state.expected, accumulator);
                 EXPECT_EQ(state.expected, record.accumulator_or_not_present);
                 EXPECT_EQ(fp - code->get_interpreter_below_fp_slots(),
-                          record.lowest_live_stack_slot);
-                for(Value *slot = record.lowest_live_stack_slot;
+                          record.frame_low());
+                for(Value *slot = record.frame_low();
                     slot < fp - code->n_locals - code->n_temporaries; ++slot)
                 {
                     EXPECT_EQ(Value::not_present(), *slot);
@@ -1967,8 +1967,8 @@ def run(fail):
                 EXPECT_EQ(Bytecode::LdaGlobal, Bytecode(code->code[pc_offset]));
                 EXPECT_EQ(Value::from_smi(3), accumulator);
                 EXPECT_EQ(fp - code->get_interpreter_below_fp_slots(),
-                          record.lowest_live_stack_slot);
-                for(Value *slot = record.lowest_live_stack_slot;
+                          record.frame_low());
+                for(Value *slot = record.frame_low();
                     slot < fp - code->n_locals - code->n_temporaries; ++slot)
                 {
                     EXPECT_EQ(Value::not_present(), *slot);

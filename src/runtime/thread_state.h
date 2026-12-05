@@ -63,25 +63,21 @@ namespace cl
 
     struct SafepointScanRecord
     {
-        static SafepointScanRecord idle(Value *lowest_live_stack_slot)
-        {
-            SafepointScanRecord record;
-            record.lowest_live_stack_slot = lowest_live_stack_slot;
-            return record;
-        }
+        static SafepointScanRecord idle() { return {}; }
+
+        static SafepointScanRecord native_frame(Value *fp, CodeObject &code);
 
         static SafepointScanRecord
-        interpreter(Value *lowest_live_stack_slot, Value *frame_pointer,
-                    const uint8_t *resume_pc, CodeObject &code,
-                    Value accumulator_or_not_present);
+        interpreter(Value *frame_pointer, const uint8_t *resume_pc,
+                    CodeObject &code, Value accumulator_or_not_present);
 
-        Value *lowest_live_stack_slot = nullptr;
-        // Native position metadata, never reference cells. Both are null when
-        // no interpreter frame position is published.
+        // Idle records have no frame. A layout-only native frame has no PC.
         Value *frame_pointer = nullptr;
         const uint8_t *resume_pc = nullptr;
         Value accumulator_or_not_present = Value::not_present();
         Value active_code_object_or_not_present = Value::not_present();
+
+        Value *frame_low() const;
     };
 
     struct NativeFrameAnchor
@@ -222,14 +218,7 @@ namespace cl
                                                  TValue<String> name,
                                                  Value arg0, Value arg1,
                                                  Value arg2);
-        void set_clover_frame_frontier(Value *fp)
-        {
-            clover_frame_frontier_ptr = fp;
-        }
-        Value *clover_frame_frontier() const
-        {
-            return clover_frame_frontier_ptr;
-        }
+        Value *clover_frame_frontier() const;
         Value *clover_frame_sentinel() const
         {
             return clover_frame_sentinel_ptr;
@@ -518,8 +507,6 @@ namespace cl
         ScopedRoot *native_roots_ = nullptr;
         bool trace_interpreter_instructions_ = false;
         Value *trace_interpreter_frame_ptr_ = nullptr;
-        // Native entry places frames below this address.
-        Value *clover_frame_frontier_ptr = nullptr;
         // Permanent root frame for this thread's Clover frame chain.
         Value *clover_frame_sentinel_ptr = nullptr;
         // Read when entering managed code from native code. At a safepoint

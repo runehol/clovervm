@@ -132,7 +132,7 @@ run_import()
             EXPECT_EQ(initializer_fp, active_thread->native_frame_anchor().fp);
             EXPECT_EQ(Value::from_oop(observed.layout),
                       active_thread->native_frame_anchor().code_or_not_present);
-            EXPECT_LT(record.lowest_live_stack_slot, initializer_low);
+            EXPECT_LT(record.frame_low(), initializer_low);
             EXPECT_EQ(observed.import_hook_fp,
                       decode_frame_payload_ptr<Value *>(
                           initializer_fp[FrameHeaderPreviousFpOffset]));
@@ -221,13 +221,12 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(L"_test_native");
     Value *frontier = context.thread()->clover_frame_frontier();
-    Value *lowest_published =
-        context.thread()->safepoint_scan_record().lowest_live_stack_slot;
+    SafepointScanRecord publication = context.thread()->safepoint_scan_record();
     Value imported = import_module_absolute(context.thread(), name);
     ASSERT_FALSE(imported.is_exception_marker());
     EXPECT_EQ(frontier, context.thread()->clover_frame_frontier());
-    EXPECT_EQ(lowest_published,
-              context.thread()->safepoint_scan_record().lowest_live_stack_slot);
+    EXPECT_EQ(publication.frame_pointer,
+              context.thread()->safepoint_scan_record().frame_pointer);
     ASSERT_TRUE(has_native_layout<ModuleObject>(imported));
     ModuleObject *module = imported.get_ptr<ModuleObject>();
 
@@ -792,8 +791,8 @@ expect_native_import_error_and_uncached(test::VmTestContext &context,
                   cl::test::native_exception_message(exception))));
     EXPECT_FALSE(sys_modules_contains(context, name));
     EXPECT_EQ(frontier, context.thread()->clover_frame_frontier());
-    EXPECT_EQ(publication.lowest_live_stack_slot,
-              context.thread()->safepoint_scan_record().lowest_live_stack_slot);
+    EXPECT_EQ(publication.resume_pc,
+              context.thread()->safepoint_scan_record().resume_pc);
     EXPECT_EQ(publication.frame_pointer,
               context.thread()->safepoint_scan_record().frame_pointer);
 }

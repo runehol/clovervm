@@ -268,7 +268,7 @@ namespace cl
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_EQ(bytecode_length(Bytecode::Enter), recorder.pc_offset);
-        EXPECT_NE(nullptr, recorder.record.lowest_live_stack_slot);
+        EXPECT_NE(nullptr, recorder.record.frame_low());
         EXPECT_EQ(function.raw_value(),
                   recorder.record.accumulator_or_not_present);
     }
@@ -288,7 +288,7 @@ namespace cl
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_EQ(11u, recorder.pc_offset);
-        EXPECT_NE(nullptr, recorder.record.lowest_live_stack_slot);
+        EXPECT_NE(nullptr, recorder.record.frame_low());
         EXPECT_EQ(Value::from_smi(42),
                   recorder.record.accumulator_or_not_present);
     }

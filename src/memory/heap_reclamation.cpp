@@ -198,10 +198,12 @@ namespace cl
                                                ThreadState &thread)
     {
         const SafepointScanRecord &record = thread.safepoint_scan_record();
-        Value *lowest_live_stack_slot = record.lowest_live_stack_slot;
         Value *sentinel = thread.clover_frame_sentinel();
-
-        assert(lowest_live_stack_slot != nullptr);
+        Value *lowest_live_stack_slot = record.frame_low();
+        if(lowest_live_stack_slot == nullptr)
+        {
+            lowest_live_stack_slot = sentinel;
+        }
         assert(lowest_live_stack_slot >= thread.clover_stack_begin());
         assert(lowest_live_stack_slot <= sentinel);
         assert(sentinel < thread.clover_stack_end());

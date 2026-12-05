@@ -623,6 +623,11 @@ namespace cl
             return interpreter_below_fp_slots;
         }
 
+        Value *interpreter_frame_low(Value *fp) const
+        {
+            return fp - get_interpreter_below_fp_slots();
+        }
+
         bool has_continuation_slots() const
         {
             return interpreter_below_fp_slots >

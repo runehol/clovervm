@@ -64,13 +64,11 @@ TEST(PersistentRoots, CoversClassArrayShapesAndInitializedExceptionCellsOnly)
     thread.add_to_zero_count_table_if_needed(garbage);
     Owned<TValue<String>> native(thread.make_object_value<String>(L"native"));
     ScopedRoot root(thread, HeapReferenceSlot(&native));
-    SafepointScanRecord record =
-        SafepointScanRecord::idle(thread.clover_frame_sentinel());
+    SafepointScanRecord record = SafepointScanRecord::idle();
     record.accumulator_or_not_present = native.raw_value();
     thread.publish_safepoint_scan_record(record);
     EXPECT_EQ(expected, persistent_roots(thread));
-    thread.publish_safepoint_scan_record(
-        SafepointScanRecord::idle(thread.clover_frame_sentinel()));
+    thread.publish_safepoint_scan_record(SafepointScanRecord::idle());
 }
 
 TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
