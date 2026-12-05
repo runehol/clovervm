@@ -1,8 +1,8 @@
 #include "builtin_types/bytearray.h"
 #include "builtin_types/bytes.h"
-#include "memory/global_heap.h"
 #include "memory/heap_constants.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "platform/file_io.h"
@@ -206,8 +206,8 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         target.extract()->items.resize(2);
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->view().data();
-        auto &heap = context.vm().get_refcounted_global_heap();
-        auto &interned = context.vm().get_interned_global_heap();
+        auto &heap = context.vm().get_refcounted_slab_pool();
+        auto &interned = context.vm().get_interned_slab_pool();
         uint64_t objects_before = heap.count_valid_objects_slow();
         uint64_t interned_before = interned.count_valid_objects_slow();
         size_t safepoints = 0;
@@ -280,8 +280,8 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
         target.extract()->items[1] = 'B';
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->items.data();
-        auto &heap = context.vm().get_refcounted_global_heap();
-        auto &interned = context.vm().get_interned_global_heap();
+        auto &heap = context.vm().get_refcounted_slab_pool();
+        auto &interned = context.vm().get_interned_slab_pool();
         auto objects_before = heap.count_valid_objects_slow();
         auto interned_before = interned.count_valid_objects_slow();
         ASSERT_EQ(Value::None(), thread->call_clovervm_function(
@@ -491,8 +491,8 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         ASSERT_FALSE(mutate().is_exception_marker());
         reset();
         context.vm().clear_safepoint_request();
-        auto &heap = context.vm().get_refcounted_global_heap();
-        auto &interned = context.vm().get_interned_global_heap();
+        auto &heap = context.vm().get_refcounted_slab_pool();
+        auto &interned = context.vm().get_interned_slab_pool();
         uint64_t objects_before = heap.count_valid_objects_slow();
         uint64_t interned_before = interned.count_valid_objects_slow();
         const void *backing = target.extract()->view().data();

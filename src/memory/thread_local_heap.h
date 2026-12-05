@@ -1,8 +1,8 @@
 #ifndef CL_THREAD_LOCAL_HEAP_H
 #define CL_THREAD_LOCAL_HEAP_H
 
-#include "memory/global_heap.h"
 #include "memory/heap_construction.h"
+#include "memory/slab_pool.h"
 #include "object_model/value.h"
 #include <cassert>
 #include <cstdint>
@@ -23,7 +23,7 @@ namespace cl
         static constexpr uint64_t ReclamationPolicyDedicatedLargeBytesLimit =
             DefaultSlabSize;
 
-        ThreadLocalHeap(GlobalHeap *_global_heap,
+        ThreadLocalHeap(SlabPool *_slab_pool,
                         SlabAddressRegistry *_slab_registry,
                         size_t _slab_offset,
                         bool *_safepoint_requested_ptr = nullptr);
@@ -54,7 +54,7 @@ namespace cl
             }
         }
         [[nodiscard]] std::vector<SlabAllocator *> finish_reclamation_epoch();
-        static void release_slab_if_empty(GlobalHeap *heap,
+        static void release_slab_if_empty(SlabPool *pool,
                                           SlabAddressRegistry *registry,
                                           SlabAllocator *slab);
         size_t epoch_slab_count() const
@@ -118,7 +118,7 @@ namespace cl
         void drop_epoch_discovery_pins_and_release_slabs();
         bool owns_epoch_slab(SlabAllocator *allocator) const;
 
-        GlobalHeap *global_heap;
+        SlabPool *slab_pool;
         SlabAddressRegistry *slab_registry;
         size_t slab_offset;
         bool *safepoint_requested_ptr;

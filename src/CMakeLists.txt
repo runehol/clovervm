@@ -133,8 +133,8 @@ add_library(libclovervm_objects OBJECT
     object_model/static_method.cpp
     object_model/function.cpp
     object_model/function.h
-    memory/global_heap.cpp
-    memory/global_heap.h
+    memory/slab_pool.cpp
+    memory/slab_pool.h
     memory/heap_constants.h
     memory/heap_construction.h
     object_model/heap_object.h

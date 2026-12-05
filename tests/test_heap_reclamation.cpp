@@ -6,10 +6,10 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/string_iterator.h"
 #include "builtin_types/tuple.h"
-#include "memory/global_heap.h"
 #include "memory/heap_reclamation.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/scoped_root.h"
+#include "memory/slab_pool.h"
 #include "object_model/overflow_slots.h"
 #include "object_model/refcount.h"
 #include "object_model/shape.h"
@@ -258,7 +258,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_refcounted_slab_pool();
         auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
@@ -283,7 +283,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.vm().make_new_thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_refcounted_slab_pool();
         auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
@@ -520,7 +520,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_refcounted_slab_pool();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
 
@@ -556,7 +556,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_refcounted_slab_pool();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
 
@@ -586,7 +586,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_refcounted_slab_pool();
         auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
@@ -652,7 +652,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_refcounted_slab_pool();
         auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         size_t tuple_size = LargeAllocationSize / sizeof(Value);
@@ -727,7 +727,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_refcounted_slab_pool();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
 
@@ -757,7 +757,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_refcounted_slab_pool();
         context.vm().run_heap_reclamation();
         uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
 

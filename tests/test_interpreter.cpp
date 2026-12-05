@@ -268,7 +268,7 @@ native_capture_every_safepoint_reclamation_target(ThreadState *thread,
     assert(value.is_ptr());
     assert(value.get_ptr<Object>()->native_layout_id() ==
            NativeLayoutId::Tuple);
-    GlobalHeap &heap = thread->get_machine()->get_refcounted_global_heap();
+    SlabPool &heap = thread->get_machine()->get_refcounted_slab_pool();
     g_every_safepoint_reclamation_target_address = value.as.ptr;
     g_every_safepoint_reclamation_valid_objects =
         heap.count_valid_objects_slow();
@@ -6771,7 +6771,7 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
         test_context, code_obj, L"reclamation_ping",
         make_intrinsic_function(&test_context.vm(),
                                 native_every_safepoint_reclamation_ping));
-    GlobalHeap &heap = test_context.vm().get_refcounted_global_heap();
+    SlabPool &heap = test_context.vm().get_refcounted_slab_pool();
     test_context.vm().set_fire_every_safepoint_for_testing(true);
     test_context.vm().request_safepoint();
 

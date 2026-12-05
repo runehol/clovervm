@@ -1,9 +1,9 @@
 #include "builtin_types/float.h"
 #include "builtin_types/list.h"
 #include "gc/clover_heap_adapter.h"
-#include "memory/global_heap.h"
 #include "memory/heap_reclamation.h"
 #include "memory/scoped_root.h"
+#include "memory/slab_pool.h"
 #include "object_model/owned.h"
 #include "object_model/validity_cell.h"
 #include "test_helpers.h"
@@ -166,7 +166,7 @@ TEST(ScopedRoot, ReclamationProtectsOnlyCurrentlyRegisteredReferents)
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
     context.vm().run_heap_reclamation();
-    GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+    SlabPool &heap = context.vm().get_refcounted_slab_pool();
     uint64_t baseline = heap.count_valid_objects_slow();
     ValidityCell *object = thread.make_internal_raw<ValidityCell>(
         ValidityCellDependencyMutability::Mutable);

@@ -1,11 +1,11 @@
 #include "memory/heap_reclamation.h"
 
-#include "memory/global_heap.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/scoped_root.h"
 #include "memory/slab_address_registry.h"
 #include "memory/slab_allocator.h"
+#include "memory/slab_pool.h"
 #include "runtime/fatal.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -20,9 +20,9 @@ namespace cl
         class ReclamationContext
         {
         public:
-            ReclamationContext(GlobalHeap &heap, SlabAddressRegistry &registry,
+            ReclamationContext(SlabPool &pool, SlabAddressRegistry &registry,
                                std::vector<HeapObject *> &zct)
-                : refcounted_heap(heap), slab_registry(registry),
+                : refcounted_slab_pool(pool), slab_registry(registry),
                   current_zct(zct)
             {
             }
@@ -70,7 +70,7 @@ namespace cl
                 for(SlabAllocator *slab: release_candidates)
                 {
                     ThreadLocalHeap::release_slab_if_empty(
-                        &refcounted_heap, &slab_registry, slab);
+                        &refcounted_slab_pool, &slab_registry, slab);
                 }
             }
 
@@ -134,7 +134,7 @@ namespace cl
                 remember_release_candidate(slab);
             }
 
-            GlobalHeap &refcounted_heap;
+            SlabPool &refcounted_slab_pool;
             SlabAddressRegistry &slab_registry;
             std::vector<HeapObject *> &current_zct;
             absl::flat_hash_set<SlabAllocator *> release_candidate_set;
@@ -256,7 +256,7 @@ namespace cl
     {
         std::vector<HeapObject *> &zero_count_table = thread.zero_count_table;
         ReclamationContext reclamation_context(
-            thread.get_machine()->get_refcounted_global_heap(),
+            thread.get_machine()->get_refcounted_slab_pool(),
             thread.get_machine()->slab_address_registry(), zero_count_table);
         ThreadState::ActivationScope active_thread(&thread);
         process_zero_count_table_entries(zero_count_table, roots,

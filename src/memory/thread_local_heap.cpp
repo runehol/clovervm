@@ -8,11 +8,11 @@
 
 namespace cl
 {
-    ThreadLocalHeap::ThreadLocalHeap(GlobalHeap *_global_heap,
+    ThreadLocalHeap::ThreadLocalHeap(SlabPool *_slab_pool,
                                      SlabAddressRegistry *_slab_registry,
                                      size_t _slab_offset,
                                      bool *_safepoint_requested_ptr)
-        : global_heap(_global_heap), slab_registry(_slab_registry),
+        : slab_pool(_slab_pool), slab_registry(_slab_registry),
           slab_offset(_slab_offset),
           safepoint_requested_ptr(_safepoint_requested_ptr),
           local_allocator(acquire_slab())
@@ -29,7 +29,7 @@ namespace cl
 
     SlabAllocator *ThreadLocalHeap::acquire_slab()
     {
-        SlabAllocator *slab = global_heap->acquire_slab();
+        SlabAllocator *slab = slab_pool->acquire_slab();
         initialize_slab(*slab);
         return slab;
     }
@@ -41,7 +41,7 @@ namespace cl
         slab_registry->register_slab(slab);
     }
 
-    void ThreadLocalHeap::release_slab_if_empty(GlobalHeap *heap,
+    void ThreadLocalHeap::release_slab_if_empty(SlabPool *pool,
                                                 SlabAddressRegistry *registry,
                                                 SlabAllocator *slab)
     {
@@ -52,7 +52,7 @@ namespace cl
 
         registry->unregister_slab(*slab);
         slab->tracked_bump_deinitialize();
-        heap->return_empty_slab(slab);
+        pool->return_empty_slab(slab);
     }
 
     HeapAllocation ThreadLocalHeap::allocate_large_object(size_t n_bytes)
@@ -66,7 +66,7 @@ namespace cl
         }
 
         SlabAllocator *slab =
-            global_heap->acquire_slab(slab_offset + aligned_size);
+            slab_pool->acquire_slab(slab_offset + aligned_size);
         initialize_slab(*slab);
         char *memory = slab->tracked_bump_allocate(n_bytes);
         assert(memory != nullptr);
@@ -103,7 +103,7 @@ namespace cl
     void ThreadLocalHeap::adopt_epoch_state_from(ThreadLocalHeap &child)
     {
         assert(this != &child);
-        assert(global_heap == child.global_heap);
+        assert(slab_pool == child.slab_pool);
         assert(slab_registry == child.slab_registry);
         assert(slab_offset == child.slab_offset);
 #ifndef NDEBUG
@@ -183,7 +183,7 @@ namespace cl
         }
         for(SlabAllocator *allocator: epoch_slabs_since_reclamation)
         {
-            release_slab_if_empty(global_heap, slab_registry, allocator);
+            release_slab_if_empty(slab_pool, slab_registry, allocator);
         }
     }
 

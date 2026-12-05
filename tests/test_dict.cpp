@@ -6,7 +6,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_print.h"
 #include "compiler/codegen.h"
-#include "memory/global_heap.h"
+#include "memory/slab_pool.h"
 #include "object_model/function.h"
 #include "object_model/owned.h"
 #include "object_model/typed_value.h"

@@ -409,9 +409,9 @@ large-object movement; layout admission and destination bookkeeping still need
 their own review.
 
 `SlabAllocator` already supplies stable-addressed mappings, bump allocation,
-and valid-object-start metadata. `GlobalHeap` owns slabs, registers address
-lookups, and supports acquiring normal and dedicated large slabs. These are
-useful building blocks, not an instruction to reuse mutator allocation or
+and valid-object-start metadata. `SlabPool` owns normal and oversized slab
+mappings. Allocators register slabs separately when address lookup is needed.
+These are useful building blocks, not an instruction to reuse mutator allocation or
 reclamation-epoch policy inside collection unchanged.
 
 Allocation may append storage while scanning, but existing destination objects

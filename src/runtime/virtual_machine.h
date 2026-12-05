@@ -18,10 +18,10 @@
 #include "builtin_types/intern_store.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
-#include "memory/global_heap.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
 #include "memory/slab_address_registry.h"
+#include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/owned.h"
@@ -118,11 +118,8 @@ namespace cl
             safepoint_trace_context_for_testing_ = context;
         }
 
-        GlobalHeap &get_refcounted_global_heap()
-        {
-            return refcounted_global_heap;
-        }
-        GlobalHeap &get_interned_global_heap() { return interned_global_heap; }
+        SlabPool &get_refcounted_slab_pool() { return refcounted_slab_pool; }
+        SlabPool &get_interned_slab_pool() { return interned_slab_pool; }
         SlabAddressRegistry &slab_address_registry() { return slab_registry; }
 
         template <typename Source>
@@ -492,8 +489,8 @@ namespace cl
         std::vector<std::unique_ptr<jit::CodeCache>> jit_code_caches;
         // The registry and slab pools outlive the allocators that use them.
         SlabAddressRegistry slab_registry;
-        GlobalHeap refcounted_global_heap;
-        GlobalHeap interned_global_heap;
+        SlabPool refcounted_slab_pool;
+        SlabPool interned_slab_pool;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<ThreadLocalHeap> immortal_allocator;
         std::vector<std::unique_ptr<ThreadState>> threads;

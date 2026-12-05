@@ -19,8 +19,8 @@ objects stay in place. Most allocation pressure stays on the moving heap.
 ## Shared slab allocator
 
 Separate mapping ownership from preparation for allocation. The constructor
-maps the requested extent. The global heap owns mappings and can pool empty
-slabs by mapping size. The allocator that takes a slab from the global heap
+maps the requested extent. The slab pool owns mappings and caches empty
+slabs for reuse. The allocator that takes a slab from the pool
 calls `initialize` before installing it as its current slab or allocating from
 it.
 
@@ -103,16 +103,16 @@ object and make its slot available while live neighbors remain in the slab.
   supplies another slab when the thread has no available slots for that class.
   The normal slot allocation path uses thread-local state.
 - Sweep makes reclaimed slots available to the thread that allocates from the
-  slab. The global heap can reset, reuse, or unmap the whole slab once it is empty
+  slab. The slab pool can reuse or unmap the whole slab once it is empty
   and no allocation cursor or other pin still holds it.
 - Large objects get a dedicated page-rounded mapping with one object. The stable
   heap registers it in the same address lookup and releases the mapping once the
   object is retired and the mapping has no remaining holds.
 
-This follows the ownership split of the existing allocator. `GlobalHeap` owns
+This follows the ownership split of the existing allocator. `SlabPool` owns
 mappings, and `ThreadLocalHeap` holds the current bump slab. The existing
 allocator already has a dedicated large-object path and an empty-slab cache.
-Stable slabs add reuse within a partially occupied slab. [Global heap](../src/memory/global_heap.cpp) · [Thread-local heap](../src/memory/thread_local_heap.cpp)
+Stable slabs add reuse within a partially occupied slab. [Slab pool](../src/memory/slab_pool.cpp) · [Thread-local heap](../src/memory/thread_local_heap.cpp)
 
 ### Slot layout and reuse
 
@@ -151,7 +151,7 @@ bookkeeping in slab metadata and avoids writing links into reclaimed slots.
 Keep one object alive in a stable slab, reclaim its neighbors, and allocate new
 objects of the same class into the freed slots without acquiring another slab.
 The survivor keeps its address. When the last object and allocation hold are
-gone, the global heap can recycle the whole slab.
+gone, the slab pool can recycle the whole slab.
 
 Choose the initial class sizes, slab sizes, and large-object cutoff from the
 expected stable allocation mix. Decide what happens to partly occupied slabs

@@ -10,6 +10,10 @@
 | Validated against | `6120300` (2026-05-15) |
 | Supersedes | N/A |
 
+The API names and registry ownership below describe the revision listed
+above. The current mapping pool is `SlabPool`. See the
+[GC heap design](gc-heap.md#shared-slab-allocator) for the current handoff.
+
 ## Overview
 
 This document describes the heap slab allocation and reuse part of CloverVM's

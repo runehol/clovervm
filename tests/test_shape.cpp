@@ -2337,7 +2337,7 @@ TEST(ConstructorAllocatorSelection, OSErrorRebuildsDoNotAllocateImmortalHelpers)
     auto warm = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(warm.has_exception());
     ASSERT_TRUE(warm.value().is_found());
-    auto &immortal_heap = context.vm().get_interned_global_heap();
+    auto &immortal_heap = context.vm().get_interned_slab_pool();
     uint64_t immortal_before = immortal_heap.count_valid_objects_slow();
     for(int i = 0; i < 100; ++i)
     {
@@ -2381,7 +2381,7 @@ TEST(ConstructorAllocatorSelection, IOBaseRebuildsUseReclaimableAllocator)
     auto warm = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(warm.has_exception());
     ASSERT_TRUE(warm.value().is_found());
-    auto &heap = context.vm().get_interned_global_heap();
+    auto &heap = context.vm().get_interned_slab_pool();
     uint64_t before = heap.count_valid_objects_slow();
     for(int i = 0; i < 100; ++i)
     {

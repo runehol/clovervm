@@ -520,7 +520,7 @@ namespace cl
         if(immortal_allocator == nullptr)
         {
             immortal_allocator = std::make_unique<ThreadLocalHeap>(
-                &interned_global_heap, &slab_registry, value_interned_ptr_tag);
+                &interned_slab_pool, &slab_registry, value_interned_ptr_tag);
         }
         return immortal_allocator->allocate(n_bytes);
     }

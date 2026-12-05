@@ -1,13 +1,13 @@
-#include "memory/global_heap.h"
+#include "memory/slab_pool.h"
 
 #include <algorithm>
 #include <cassert>
 
 namespace cl
 {
-    SlabAllocator *GlobalHeap::acquire_slab(size_t mapping_size)
+    SlabAllocator *SlabPool::acquire_slab(size_t mapping_size)
     {
-        const std::lock_guard<std::mutex> lock(heap_mutex);
+        const std::lock_guard<std::mutex> lock(pool_mutex);
         if(mapping_size == slab_size)
         {
             if(SlabAllocator *cached_slab = try_take_cached_empty_slab_locked())
@@ -22,7 +22,7 @@ namespace cl
             .get();
     }
 
-    void GlobalHeap::erase_slab_locked(SlabAllocator *slab)
+    void SlabPool::erase_slab_locked(SlabAllocator *slab)
     {
         auto it = std::find_if(
             slabs.begin(), slabs.end(),
@@ -33,7 +33,7 @@ namespace cl
         slabs.erase(it);
     }
 
-    void GlobalHeap::cache_empty_slab_locked(SlabAllocator *slab)
+    void SlabPool::cache_empty_slab_locked(SlabAllocator *slab)
     {
         assert(slab != nullptr);
         assert(slab->size() == slab_size);
@@ -46,7 +46,7 @@ namespace cl
         }
     }
 
-    SlabAllocator *GlobalHeap::try_take_cached_empty_slab_locked()
+    SlabAllocator *SlabPool::try_take_cached_empty_slab_locked()
     {
         if(empty_slab_cache.empty())
         {
@@ -58,11 +58,11 @@ namespace cl
         return slab;
     }
 
-    void GlobalHeap::return_empty_slab(SlabAllocator *slab)
+    void SlabPool::return_empty_slab(SlabAllocator *slab)
     {
         assert(slab != nullptr);
         assert(!slab->is_initialized());
-        const std::lock_guard<std::mutex> lock(heap_mutex);
+        const std::lock_guard<std::mutex> lock(pool_mutex);
         if(slab->size() == slab_size)
         {
             cache_empty_slab_locked(slab);
@@ -72,9 +72,9 @@ namespace cl
         erase_slab_locked(slab);
     }
 
-    uint64_t GlobalHeap::count_valid_objects_slow() const
+    uint64_t SlabPool::count_valid_objects_slow() const
     {
-        const std::lock_guard<std::mutex> lock(heap_mutex);
+        const std::lock_guard<std::mutex> lock(pool_mutex);
         uint64_t total = 0;
         for(const std::unique_ptr<SlabAllocator> &slab: slabs)
         {
@@ -84,9 +84,9 @@ namespace cl
         return total;
     }
 
-    size_t GlobalHeap::empty_slab_cache_size_for_testing() const
+    size_t SlabPool::empty_slab_cache_size_for_testing() const
     {
-        const std::lock_guard<std::mutex> lock(heap_mutex);
+        const std::lock_guard<std::mutex> lock(pool_mutex);
         return empty_slab_cache.size();
     }
 
