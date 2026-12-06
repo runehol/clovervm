@@ -110,9 +110,9 @@ object and make its slot available while live neighbors remain in the slab.
 - Sweep makes reclaimed slots available to the thread that allocates from the
   slab. The slab pool can reuse or unmap the whole slab once it is empty
   and no allocation cursor or other pin still holds it.
-- Large objects get a dedicated page-rounded mapping with one object. The stable
-  heap registers it in the same address lookup and releases the mapping once the
-  object is retired and the mapping has no remaining holds.
+- Oversized objects get a dedicated mapping with one slot. The stable heap
+  includes these slabs in its visitor and returns the whole slab to the pool
+  after the object is retired.
 
 This follows the ownership split of the existing allocator. `SlabPool` owns
 mappings, and `ThreadLocalHeap` holds the current bump slab. The existing
@@ -162,8 +162,14 @@ objects of the same class into the freed slots without acquiring another slab.
 The survivor keeps its address. When the last object and allocation hold are
 gone, the slab pool can recycle the whole slab.
 
-Choose the initial class sizes, slab sizes, and large-object cutoff from the
-expected stable allocation mix. Decide what happens to partly occupied slabs
+`StableHeap` groups power-of-two strides from 32 bytes through 16 KiB and routes
+larger requests to their own slab. Oversized strides preserve the managed tag.
+Their logical mapping extents are rounded to the slab lookup granule, and the
+mapping can fit only one slot. Tests exercise this heap with the default slab
+pool.
+
+Tune the initial class sizes and large-object cutoff using the stable
+allocation mix. Decide what happens to partly occupied slabs
 when their allocating thread exits. Native re-entry and handle design remain
 separate from the allocator design.
 
