@@ -55,7 +55,7 @@ computes the usable bounds, and prepares the metadata for the selected role.
 Stable slabs require a positive stride that preserves the pointer tag. Both
 bump roles require a zero stride. Initialization requires an uninitialized slab
 and selects the allocation role. The current implementation supports
-`Uninitialized`, `TrackedBump`, and `Bump`.
+`Uninitialized`, `TrackedBump`, `Bump`, and raw `Stable` slots.
 
 | Role | Allocation and reclamation |
 |---|---|
@@ -139,13 +139,13 @@ objects and performs any required native teardown. The allocator then sets the
 retired slots' free bits. The first version sweeps eagerly at the safepoint.
 
 Stable initialization derives the active bitmap word count from the number of
-slots. Padding bits in the last active word stay zero. Each current slab keeps
-a word cursor and a cached free mask. Find the next free slot by counting
-trailing zeros in a nonempty mask and clear that bit on allocation. When the
-mask is exhausted, check the active word bound before loading another word.
-Sweep refreshes the affected cursors and masks before threads resume so
-allocation can find newly freed holes earlier in a slab. This keeps free-slot
-bookkeeping in slab metadata and avoids writing links into reclaimed slots.
+slots. Padding bits in the last active word stay zero. Each slab keeps a word
+cursor and reads the current free mask directly from the bitmap. Allocation
+uses the lowest set bit and clears it. When a word is exhausted, the slow path
+checks the active word bound before loading another word. Releasing a slot
+sets its bit and rewinds the cursor if the slot is in an earlier word. This
+keeps free-slot bookkeeping in slab metadata and avoids writing links into
+reclaimed slots.
 
 ### First milestone and open choices
 

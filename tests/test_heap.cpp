@@ -100,6 +100,49 @@ TEST(SlabAllocator, BumpPreservesTagAndCursorOnFailedAllocation)
     }
 }
 
+TEST(SlabAllocator, StableSlotsReuseHolesAcrossBitmapWords)
+{
+    constexpr size_t stride = 64;
+    constexpr size_t offset = value_refcounted_ptr_tag;
+    for(size_t slot_count: {64u, 65u})
+    {
+        SlabAllocator slab(offset + slot_count * stride);
+        slab.initialize(SlabMode::Stable, offset, stride);
+
+        std::vector<char *> slots;
+        for(size_t i = 0; i < slot_count; ++i)
+        {
+            char *slot = slab.stable_allocate();
+            ASSERT_EQ(slab.start() + offset + i * stride, slot);
+            EXPECT_EQ(offset, reinterpret_cast<uintptr_t>(slot) %
+                                  value_ptr_granularity);
+            slots.push_back(slot);
+        }
+        EXPECT_EQ(nullptr, slab.stable_allocate());
+        EXPECT_EQ(nullptr, slab.stable_allocate());
+
+        char *survivor = slots[1];
+        survivor[0] = 'a';
+        survivor[stride - 1] = 'z';
+        slots.front()[0] = 'x';
+        slab.stable_release_slot(slots.front());
+        slab.stable_release_slot(slots.back());
+        EXPECT_EQ('x', slots.front()[0]);
+        ASSERT_EQ(slots.front(), slab.stable_allocate());
+        ASSERT_EQ(slots.back(), slab.stable_allocate());
+        EXPECT_EQ(nullptr, slab.stable_allocate());
+        EXPECT_EQ('a', survivor[0]);
+        EXPECT_EQ('z', survivor[stride - 1]);
+
+        for(char *slot: slots)
+        {
+            slab.stable_release_slot(slot);
+        }
+        slab.stable_deinitialize();
+        EXPECT_FALSE(slab.is_initialized());
+    }
+}
+
 TEST(SlabAddressRegistry, RegistersAndUnregistersEveryGranule)
 {
     SlabAllocator slab(3 * SlabLookupGranuleSize);
@@ -174,6 +217,27 @@ TEST(SlabPool, ReinitializesReturnedBumpSlabAsTrackedBump)
     pool.return_empty_slab(reused);
 }
 
+TEST(SlabPool, ReinitializesReturnedStableSlabAsBump)
+{
+    SlabPool pool;
+    SlabAllocator *slab = pool.acquire_slab();
+    slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag, 64);
+    char *slot = slab->stable_allocate();
+    ASSERT_NE(nullptr, slot);
+    EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
+    slab->stable_release_slot(slot);
+    slab->stable_deinitialize();
+    pool.return_empty_slab(slab);
+
+    SlabAllocator *reused = pool.acquire_slab();
+    ASSERT_EQ(slab, reused);
+    reused->initialize(SlabMode::Bump, value_interned_ptr_tag);
+    EXPECT_EQ(reused->start() + value_interned_ptr_tag,
+              reused->bump_allocate(value_ptr_granularity));
+    reused->bump_deinitialize();
+    pool.return_empty_slab(reused);
+}
+
 TEST(SlabPool, CountsValidObjectsOnlyInTrackedBumpSlabs)
 {
     SlabAddressRegistry registry;
@@ -198,7 +262,44 @@ TEST(SlabPool, CountsValidObjectsOnlyInTrackedBumpSlabs)
     EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
 }
 
+TEST(SlabAllocatorDeathTest, RejectsInvalidStableLayouts)
+{
+    SlabAllocator slab(64);
+    EXPECT_DEATH(slab.initialize(SlabMode::Stable, value_refcounted_ptr_tag),
+                 "invalid stable slab layout");
 #ifndef NDEBUG
+    EXPECT_DEATH(
+        slab.initialize(SlabMode::Stable, value_refcounted_ptr_tag, 48),
+        "stride % value_ptr_granularity == 0");
+#endif
+    EXPECT_DEATH(
+        slab.initialize(SlabMode::Stable, value_refcounted_ptr_tag, 64),
+        "stable slab slot count out of range");
+
+    SlabAllocator too_large(DefaultSlabSize + value_refcounted_ptr_tag +
+                            value_ptr_granularity);
+    EXPECT_DEATH(too_large.initialize(SlabMode::Stable,
+                                      value_refcounted_ptr_tag,
+                                      value_ptr_granularity),
+                 "stable slab slot count out of range");
+}
+
+#ifndef NDEBUG
+TEST(SlabAllocatorDeathTest, RejectsInvalidStableSlotRelease)
+{
+    constexpr size_t stride = 64;
+    SlabAllocator slab(value_refcounted_ptr_tag + stride);
+    slab.initialize(SlabMode::Stable, value_refcounted_ptr_tag, stride);
+    char *slot = slab.stable_allocate();
+    ASSERT_NE(nullptr, slot);
+    EXPECT_DEATH(slab.stable_release_slot(slot + 1), "delta % stable_stride");
+    EXPECT_DEATH(slab.stable_release_slot(slab.end()),
+                 "slot_index < stable_slot_count");
+    EXPECT_DEATH(slab.stable_deinitialize(), "stable_last_word_mask");
+    slab.stable_release_slot(slot);
+    EXPECT_DEATH(slab.stable_release_slot(slot), "bitmap");
+}
+
 TEST(SlabAllocatorDeathTest, RejectsAllocationBeforeInitialization)
 {
     SlabAllocator slab(64);
