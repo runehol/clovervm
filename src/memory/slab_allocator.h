@@ -20,6 +20,13 @@ namespace cl
         Stable,
     };
 
+    enum class StableSlabOccupancy
+    {
+        Full,
+        Partial,
+        Empty,
+    };
+
     class SlabAllocator
     {
     public:
@@ -185,9 +192,17 @@ namespace cl
         // The caller has retired the object before releasing its slot.
         void stable_release_slot(char *slot);
 
+        SlabBitmap stable_all_free_bitmap() const;
+        size_t stable_slot_index(const char *slot) const;
+
+        // The caller has retired every allocated slot marked free by
+        // free_slots.
+        StableSlabOccupancy stable_apply_sweep(const SlabBitmap &free_slots);
+
     private:
         void clear_bump_state();
         void initialize_stable(size_t offset, size_t stride);
+        void fill_stable_free_bitmap(SlabBitmap &free_slots) const;
         NOINLINE char *stable_allocate_slow();
 
         uint64_t stable_last_word_mask() const

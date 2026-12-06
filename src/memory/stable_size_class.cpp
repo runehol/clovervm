@@ -1,0 +1,68 @@
+#include "memory/stable_size_class.h"
+
+#include "memory/slab_pool.h"
+#include "object_model/value_tags.h"
+
+#include <cassert>
+
+namespace cl
+{
+    StableSizeClass::StableSizeClass(SlabPool &pool, size_t stride)
+        : pool(pool), stride(stride)
+    {
+        assert(stride != 0 && stride % value_ptr_granularity == 0);
+    }
+
+    StableSizeClass::~StableSizeClass() { assert(slabs.empty()); }
+
+    char *StableSizeClass::allocate_slow()
+    {
+        if(available_slabs.empty())
+        {
+            SlabAllocator *slab = pool.acquire_slab();
+            slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag,
+                             stride);
+            slabs.push_back(slab);
+            current_slab = slab;
+        }
+        else
+        {
+            current_slab = available_slabs.back();
+            available_slabs.pop_back();
+        }
+        char *slot = current_slab->stable_allocate();
+        assert(slot != nullptr);
+        return slot;
+    }
+
+    void StableSizeClass::visit_slabs(
+        absl::FunctionRef<void(const SlabAllocator &)> visitor) const
+    {
+        for(const SlabAllocator *slab: slabs)
+        {
+            visitor(*slab);
+        }
+    }
+
+    void StableSizeClass::apply_sweep(FreeBitmapForSlab free_bitmap_for)
+    {
+        available_slabs.reserve(slabs.size());
+        available_slabs.clear();
+        current_slab = nullptr;
+        std::erase_if(slabs, [&](SlabAllocator *slab) {
+            auto occupancy =
+                slab->stable_apply_sweep(free_bitmap_for(*slab).get());
+            if(occupancy == StableSlabOccupancy::Partial)
+            {
+                available_slabs.push_back(slab);
+            }
+            if(occupancy == StableSlabOccupancy::Empty)
+            {
+                slab->stable_deinitialize();
+                pool.return_empty_slab(slab);
+                return true;
+            }
+            return false;
+        });
+    }
+}  // namespace cl

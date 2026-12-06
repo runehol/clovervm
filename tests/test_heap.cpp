@@ -2,17 +2,22 @@
 #include "memory/bump_heap.h"
 #include "memory/slab_address_registry.h"
 #include "memory/slab_bitmap.h"
+#include "memory/stable_size_class.h"
 #include "memory/thread_local_heap.h"
 #include "object_model/refcount.h"
 #include "object_model/validity_cell.h"
 #include "test_helpers.h"
 
+#include <absl/cleanup/cleanup.h>
+
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <gtest/gtest.h>
 #include <limits>
 #include <new>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -185,6 +190,90 @@ TEST(SlabAllocator, StableSlotsReuseHolesAcrossBitmapWords)
         slab.stable_deinitialize();
         EXPECT_FALSE(slab.is_initialized());
     }
+}
+
+TEST(StableSizeClass, SweepReusesOlderSlabAndReturnsEmptySlabs)
+{
+    using BitmapByValue = decltype([](const SlabAllocator &slab) {
+        return slab.stable_all_free_bitmap();
+    });
+    static_assert(!std::is_constructible_v<FreeBitmapForSlab, BitmapByValue>);
+
+    constexpr size_t stride = 64;
+    constexpr size_t slots_per_slab = SlabBitmap::WordBits + 1;
+    SlabPool pool(value_refcounted_ptr_tag + slots_per_slab * stride);
+    StableSizeClass size_class(pool, stride);
+    auto retire_all = [&] {
+        SlabBitmap free_slots;
+        size_class.apply_sweep([&](const SlabAllocator &slab) {
+            free_slots = slab.stable_all_free_bitmap();
+            return std::cref(free_slots);
+        });
+    };
+    absl::Cleanup cleanup = retire_all;
+    auto collect_slabs = [&] {
+        std::vector<const SlabAllocator *> slabs;
+        size_class.visit_slabs(
+            [&](const SlabAllocator &slab) { slabs.push_back(&slab); });
+        return slabs;
+    };
+    EXPECT_TRUE(collect_slabs().empty());
+
+    char *hole = size_class.allocate();
+    char *survivor = size_class.allocate();
+    char *next_hole = size_class.allocate();
+    ASSERT_NE(nullptr, survivor);
+    survivor[0] = 'a';
+    survivor[stride - 1] = 'z';
+    for(size_t index = 3; index < slots_per_slab; ++index)
+    {
+        (void)size_class.allocate();
+    }
+    auto slabs = collect_slabs();
+    ASSERT_EQ(1u, slabs.size());
+    const SlabAllocator *older = slabs.front();
+    EXPECT_EQ(older->start() + value_refcounted_ptr_tag, hole);
+    for(size_t index = 0; index < slots_per_slab; ++index)
+    {
+        (void)size_class.allocate();
+    }
+    ASSERT_EQ(2u, collect_slabs().size());
+
+    SlabBitmap older_free = older->stable_all_free_bitmap();
+    older_free.clear(older->stable_slot_index(survivor));
+    SlabBitmap newer_full{};
+    size_class.apply_sweep([&](const SlabAllocator &slab) {
+        return std::cref(&slab == older ? older_free : newer_full);
+    });
+    EXPECT_EQ(hole, size_class.allocate());
+    EXPECT_EQ(next_hole, size_class.allocate());
+    EXPECT_EQ(2u, collect_slabs().size());
+    EXPECT_EQ('a', survivor[0]);
+    EXPECT_EQ('z', survivor[stride - 1]);
+
+    retire_all();
+    EXPECT_TRUE(collect_slabs().empty());
+    ASSERT_EQ(2u, pool.empty_slab_cache_size_for_testing());
+
+    (void)size_class.allocate();
+    ASSERT_EQ(1u, collect_slabs().size());
+    EXPECT_EQ(1u, pool.empty_slab_cache_size_for_testing());
+}
+
+TEST(SlabAllocatorDeathTest, RejectsInvalidStableSweepBitmap)
+{
+    constexpr size_t stride = 64;
+    SlabAllocator slab(value_refcounted_ptr_tag +
+                       (SlabBitmap::WordBits + 1) * stride);
+    slab.initialize(SlabMode::Stable, value_refcounted_ptr_tag, stride);
+    SlabBitmap free_slots = slab.stable_all_free_bitmap();
+    free_slots.set(SlabBitmap::WordBits + 1);
+    EXPECT_DEATH((void)slab.stable_apply_sweep(free_slots),
+                 "free padding bits");
+    free_slots.clear(SlabBitmap::WordBits + 1);
+    free_slots.clear(0);
+    EXPECT_DEATH((void)slab.stable_apply_sweep(free_slots), "unallocated slot");
+    slab.stable_deinitialize();
 }
 
 TEST(SlabAddressRegistry, RegistersAndUnregistersEveryGranule)

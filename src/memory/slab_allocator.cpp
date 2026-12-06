@@ -77,7 +77,20 @@ namespace cl
         stable_word_count =
             (slot_count + SlabBitmap::WordBits - 1) / SlabBitmap::WordBits;
         stable_word_cursor = 0;
-        auto words = bitmap.words();
+        fill_stable_free_bitmap(bitmap);
+    }
+
+    SlabBitmap SlabAllocator::stable_all_free_bitmap() const
+    {
+        assert(mode_ == SlabMode::Stable);
+        SlabBitmap free_slots;
+        fill_stable_free_bitmap(free_slots);
+        return free_slots;
+    }
+
+    void SlabAllocator::fill_stable_free_bitmap(SlabBitmap &free_slots) const
+    {
+        auto words = free_slots.words();
         auto last = words.begin() + stable_word_count - 1;
         std::fill(words.begin(), last, UINT64_MAX);
         *last = stable_last_word_mask();
@@ -97,7 +110,7 @@ namespace cl
         return nullptr;
     }
 
-    void SlabAllocator::stable_release_slot(char *slot)
+    size_t SlabAllocator::stable_slot_index(const char *slot) const
     {
         assert(mode_ == SlabMode::Stable);
         uintptr_t base = reinterpret_cast<uintptr_t>(first_slot);
@@ -107,10 +120,54 @@ namespace cl
         assert(delta % stable_stride == 0);
         size_t slot_index = delta / stable_stride;
         assert(slot_index < stable_slot_count);
+        return slot_index;
+    }
+
+    void SlabAllocator::stable_release_slot(char *slot)
+    {
+        size_t slot_index = stable_slot_index(slot);
         assert(!bitmap.test(slot_index));
         bitmap.set(slot_index);
         stable_word_cursor =
             std::min(stable_word_cursor, slot_index / SlabBitmap::WordBits);
+    }
+
+    StableSlabOccupancy
+    SlabAllocator::stable_apply_sweep(const SlabBitmap &free_slots)
+    {
+        assert(mode_ == SlabMode::Stable);
+        auto words = free_slots.words();
+        auto old_words = bitmap.words();
+        size_t last_word = stable_word_count - 1;
+        uint64_t last_mask = stable_last_word_mask();
+        if((words[last_word] & ~last_mask) != 0 ||
+           std::any_of(words.begin() + stable_word_count, words.end(),
+                       [](uint64_t word) { return word != 0; }))
+        {
+            fatal("stable sweep bitmap has free padding bits");
+        }
+
+        bool has_free_slots = false;
+        bool all_slots_free = true;
+        for(size_t index = 0; index < stable_word_count; ++index)
+        {
+            uint64_t word = words[index];
+            if((old_words[index] & ~word) != 0)
+            {
+                fatal("stable sweep retains an unallocated slot");
+            }
+            has_free_slots |= word != 0;
+            all_slots_free &=
+                word == (index == last_word ? last_mask : UINT64_MAX);
+        }
+        bitmap = free_slots;
+        stable_word_cursor = 0;
+        if(all_slots_free)
+        {
+            return StableSlabOccupancy::Empty;
+        }
+        return has_free_slots ? StableSlabOccupancy::Partial
+                              : StableSlabOccupancy::Full;
     }
 
     void SlabAllocator::stable_deinitialize()

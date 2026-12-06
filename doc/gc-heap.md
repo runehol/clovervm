@@ -137,21 +137,25 @@ even if an object's logical size changes.
 
 A set bit means the slot is available for allocation. The collector can
 enumerate allocated slots by inverting the free bits within the valid slot
-range. Reachability marks separately record which objects survive the current
-collection. After strong closure, the collector clears weak references to dead
-objects and performs any required native teardown. The allocator then sets the
-retired slots' free bits. The first version sweeps eagerly at the safepoint.
+range. For a sweep, start a separate bitmap with every valid slot free and
+clear the bits for survivors. Keep the original bitmap until the collector has
+cleared weak references and completed any native teardown. The allocator then
+assigns the completed free bitmap and resets the cursor.
 
 Stable initialization derives the active bitmap word count from the number of
 slots. Padding bits in the last active word stay zero. Each slab keeps a word
 cursor and reads the current free mask directly from the bitmap. Allocation
 uses the lowest set bit and clears it. When a word is exhausted, the slow path
 checks the active word bound before loading another word. Releasing a slot
-sets its bit and rewinds the cursor if the slot is in an earlier word. This
-keeps free-slot bookkeeping in slab metadata and avoids writing links into
-reclaimed slots.
+sets its bit and rewinds the cursor if the slot is in an earlier word. A sweep
+updates the bitmap in bulk. Both keep free-slot bookkeeping in slab metadata.
 
 ### First milestone and open choices
+
+`StableSizeClass` owns the allocation state and slab inventory for one
+stride. Tests supply completed sweep bitmaps while allocation is quiescent.
+The size class rebuilds its list of slabs with room and returns empty slabs to
+the pool. A final sweep retires all slots before destruction.
 
 Keep one object alive in a stable slab, reclaim its neighbors, and allocate new
 objects of the same class into the freed slots without acquiring another slab.
