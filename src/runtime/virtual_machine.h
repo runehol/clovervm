@@ -414,10 +414,10 @@ namespace cl
         T *make_immortal_internal_raw(Args &&...args)
         {
             size_t size = allocation_size_for<T>(std::forward<Args>(args)...);
-            HeapAllocation allocation = allocate_immortal(size);
+            char *memory = allocate_immortal(size);
             T *object =
                 construct_object_at<T, InitialMobilityPolicy::NonMoving>(
-                    allocation.memory, std::forward<Args>(args)...);
+                    memory, std::forward<Args>(args)...);
             object->refcount() = -1;
             return object;
         }
@@ -482,7 +482,7 @@ namespace cl
         std::vector<BuiltinClassDefinition> initialize_builtin_types();
         void initialize_module_bootstrap();
         void initialize_builtins();
-        HeapAllocation allocate_immortal(size_t n_bytes);
+        char *allocate_immortal(size_t n_bytes);
 
         // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.

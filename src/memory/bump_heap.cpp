@@ -68,7 +68,7 @@ namespace cl
         return slab;
     }
 
-    HeapAllocation BumpHeap::allocate_slow(size_t n_bytes)
+    char *BumpHeap::allocate_slow(size_t n_bytes)
     {
         SlabAllocator *slab;
         if(n_bytes >= LargeAllocationSize)
@@ -96,6 +96,6 @@ namespace cl
 
         char *memory = slab->bump_allocate(n_bytes);
         assert(memory != nullptr);
-        return {memory, slab};
+        return memory;
     }
 }  // namespace cl

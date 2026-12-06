@@ -514,7 +514,7 @@ namespace cl
         bootstrap_cleanup.armed = false;
     }
 
-    HeapAllocation VirtualMachine::allocate_immortal(size_t n_bytes)
+    char *VirtualMachine::allocate_immortal(size_t n_bytes)
     {
         const std::lock_guard<std::mutex> lock(immortal_allocator_mutex);
         if(immortal_allocator == nullptr)

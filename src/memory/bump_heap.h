@@ -4,7 +4,7 @@
 #include <absl/functional/function_ref.h>
 
 #include "memory/heap_constants.h"
-#include "memory/heap_construction.h"
+#include "memory/slab_allocator.h"
 #include <cassert>
 #include <cstddef>
 #include <vector>
@@ -27,7 +27,7 @@ namespace cl
         BumpHeap &operator=(BumpHeap &&other) noexcept;
 
         // Requires an active heap, before release_slabs() or a move from it.
-        HeapAllocation allocate(size_t n_bytes)
+        char *allocate(size_t n_bytes)
         {
             assert(current_slab != nullptr);
             if(likely(n_bytes < LargeAllocationSize))
@@ -35,7 +35,7 @@ namespace cl
                 char *memory = current_slab->bump_allocate(n_bytes);
                 if(likely(memory != nullptr))
                 {
-                    return {memory, current_slab};
+                    return memory;
                 }
             }
 
@@ -59,7 +59,7 @@ namespace cl
         }
 
     private:
-        NOINLINE HeapAllocation allocate_slow(size_t n_bytes);
+        NOINLINE char *allocate_slow(size_t n_bytes);
         SlabAllocator *initialize_slab(SlabAllocator *slab);
         void take_state(BumpHeap &other) noexcept;
 
