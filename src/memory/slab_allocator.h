@@ -2,8 +2,8 @@
 #define CL_SLAB_ALLOCATOR_H
 
 #include "memory/heap_constants.h"
+#include "memory/slab_bitmap.h"
 #include "object_model/value.h"
-#include <array>
 #include <bit>
 #include <cassert>
 #include <cstdint>
@@ -23,11 +23,10 @@ namespace cl
     class SlabAllocator
     {
     public:
-        static constexpr size_t ValidObjectBitmapGranule = 32;
+        static constexpr size_t ValidObjectBitmapGranule =
+            value_ptr_granularity;
         static constexpr size_t ValidObjectBitmapBits =
             DefaultSlabSize / ValidObjectBitmapGranule;
-        static constexpr size_t ValidObjectBitmapWords =
-            (ValidObjectBitmapBits + 63) / 64;
 
         explicit SlabAllocator(size_t slab_size);
         ~SlabAllocator();
@@ -82,16 +81,14 @@ namespace cl
         void tracked_bump_clear_valid_object(HeapObject *obj)
         {
             size_t bit_idx = valid_object_bit_index(obj);
-            uint64_t mask = uint64_t(1) << (bit_idx % 64);
-            uint64_t &word = bitmap[bit_idx / 64];
-            assert((word & mask) != 0);
-            word &= ~mask;
+            assert(bitmap.test(bit_idx));
+            bitmap.clear(bit_idx);
         }
 
         bool tracked_bump_has_valid_objects() const
         {
             assert(mode_ == SlabMode::TrackedBump);
-            for(uint64_t word: bitmap)
+            for(uint64_t word: bitmap.words())
             {
                 if(word != 0)
                 {
@@ -113,7 +110,7 @@ namespace cl
         {
             assert(mode_ == SlabMode::TrackedBump);
             uint64_t count = 0;
-            for(uint64_t word: bitmap)
+            for(uint64_t word: bitmap.words())
             {
                 count += std::popcount(word);
             }
@@ -135,14 +132,16 @@ namespace cl
             static_assert(std::is_invocable_v<Fn, HeapObject *>);
             assert(mode_ == SlabMode::TrackedBump);
 
-            for(size_t word_idx = 0; word_idx < bitmap.size(); ++word_idx)
+            auto words = bitmap.words();
+            for(size_t word_idx = 0; word_idx < words.size(); ++word_idx)
             {
-                uint64_t word = bitmap[word_idx];
+                uint64_t word = words[word_idx];
                 while(word != 0)
                 {
                     unsigned bit_in_word =
                         static_cast<unsigned>(std::countr_zero(word));
-                    size_t bit_idx = word_idx * 64 + bit_in_word;
+                    size_t bit_idx =
+                        word_idx * SlabBitmap::WordBits + bit_in_word;
                     assert(bit_idx < ValidObjectBitmapBits);
                     char *header =
                         first_slot + bit_idx * ValidObjectBitmapGranule;
@@ -175,7 +174,7 @@ namespace cl
         char *stable_allocate()
         {
             assert(mode_ == SlabMode::Stable);
-            uint64_t free_slots = bitmap[stable_word_cursor];
+            uint64_t free_slots = bitmap.words()[stable_word_cursor];
             if(unlikely(free_slots == 0))
             {
                 return stable_allocate_slow();
@@ -187,8 +186,6 @@ namespace cl
         void stable_release_slot(char *slot);
 
     private:
-        static constexpr size_t BitmapWordBits = 64;
-
         void clear_bump_state();
         void initialize_stable(size_t offset, size_t stride);
         NOINLINE char *stable_allocate_slow();
@@ -196,15 +193,16 @@ namespace cl
         uint64_t stable_last_word_mask() const
         {
             size_t last_word_bits =
-                stable_slot_count - (stable_word_count - 1) * BitmapWordBits;
-            return UINT64_MAX >> (BitmapWordBits - last_word_bits);
+                stable_slot_count -
+                (stable_word_count - 1) * SlabBitmap::WordBits;
+            return UINT64_MAX >> (SlabBitmap::WordBits - last_word_bits);
         }
 
         char *stable_take_slot(uint64_t free_slots)
         {
             size_t bit = static_cast<size_t>(std::countr_zero(free_slots));
-            bitmap[stable_word_cursor] = free_slots & (free_slots - 1);
-            size_t slot_index = stable_word_cursor * BitmapWordBits + bit;
+            bitmap.words()[stable_word_cursor] = free_slots & (free_slots - 1);
+            size_t slot_index = stable_word_cursor * SlabBitmap::WordBits + bit;
             return first_slot + slot_index * stable_stride;
         }
 
@@ -245,7 +243,7 @@ namespace cl
         char *first_slot = nullptr;
         size_t slab_size;
         // Object-start bits in TrackedBump mode, free-slot bits in Stable mode.
-        std::array<uint64_t, ValidObjectBitmapWords> bitmap;
+        SlabBitmap bitmap;
         uint32_t n_slab_pins = 0;
         SlabMode mode_ = SlabMode::Uninitialized;
         size_t stable_stride = 0;
@@ -261,10 +259,8 @@ namespace cl
         assert(reinterpret_cast<char *>(obj) < allocation_end_ptr);
 
         size_t bit_idx = valid_object_bit_index(obj);
-        uint64_t mask = uint64_t(1) << (bit_idx % 64);
-        uint64_t &word = bitmap[bit_idx / 64];
-        assert((word & mask) == 0);
-        word |= mask;
+        assert(!bitmap.test(bit_idx));
+        bitmap.set(bit_idx);
     }
 
 }  // namespace cl

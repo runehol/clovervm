@@ -66,7 +66,7 @@ namespace cl
 
         size_t slot_count = (slab_size - offset) / stride;
         if(unlikely(slot_count == 0 ||
-                    slot_count > bitmap.size() * BitmapWordBits))
+                    slot_count > SlabBitmap::WordCount * SlabBitmap::WordBits))
         {
             fatal("stable slab slot count out of range");
         }
@@ -74,17 +74,21 @@ namespace cl
         first_slot = start_ptr + offset;
         stable_stride = stride;
         stable_slot_count = slot_count;
-        stable_word_count = (slot_count + BitmapWordBits - 1) / BitmapWordBits;
+        stable_word_count =
+            (slot_count + SlabBitmap::WordBits - 1) / SlabBitmap::WordBits;
         stable_word_cursor = 0;
-        std::fill_n(bitmap.begin(), stable_word_count, UINT64_MAX);
-        bitmap[stable_word_count - 1] = stable_last_word_mask();
+        auto words = bitmap.words();
+        auto last = words.begin() + stable_word_count - 1;
+        std::fill(words.begin(), last, UINT64_MAX);
+        *last = stable_last_word_mask();
+        std::fill(last + 1, words.end(), 0);
     }
 
     char *SlabAllocator::stable_allocate_slow()
     {
         while(stable_word_cursor + 1 < stable_word_count)
         {
-            uint64_t free_slots = bitmap[++stable_word_cursor];
+            uint64_t free_slots = bitmap.words()[++stable_word_cursor];
             if(free_slots != 0)
             {
                 return stable_take_slot(free_slots);
@@ -103,20 +107,20 @@ namespace cl
         assert(delta % stable_stride == 0);
         size_t slot_index = delta / stable_stride;
         assert(slot_index < stable_slot_count);
-        size_t word_index = slot_index / BitmapWordBits;
-        uint64_t mask = uint64_t(1) << (slot_index % BitmapWordBits);
-        assert((bitmap[word_index] & mask) == 0);
-        bitmap[word_index] |= mask;
-        stable_word_cursor = std::min(stable_word_cursor, word_index);
+        assert(!bitmap.test(slot_index));
+        bitmap.set(slot_index);
+        stable_word_cursor =
+            std::min(stable_word_cursor, slot_index / SlabBitmap::WordBits);
     }
 
     void SlabAllocator::stable_deinitialize()
     {
         assert(mode_ == SlabMode::Stable);
-        assert(std::all_of(bitmap.begin(),
-                           bitmap.begin() + stable_word_count - 1,
+        assert(std::all_of(bitmap.words().begin(),
+                           bitmap.words().begin() + stable_word_count - 1,
                            [](uint64_t word) { return word == UINT64_MAX; }));
-        assert(bitmap[stable_word_count - 1] == stable_last_word_mask());
+        assert(bitmap.words()[stable_word_count - 1] ==
+               stable_last_word_mask());
         first_slot = nullptr;
         stable_stride = 0;
         stable_slot_count = 0;

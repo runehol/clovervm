@@ -1,6 +1,7 @@
 #include "builtin_types/tuple.h"
 #include "memory/bump_heap.h"
 #include "memory/slab_address_registry.h"
+#include "memory/slab_bitmap.h"
 #include "memory/thread_local_heap.h"
 #include "object_model/refcount.h"
 #include "object_model/validity_cell.h"
@@ -86,6 +87,32 @@ namespace
     }
 
 }  // namespace
+
+TEST(SlabBitmap, AssignmentCopiesIndependentBitsAcrossWords)
+{
+    constexpr size_t last_first_word = SlabBitmap::WordBits - 1;
+    constexpr size_t first_second_word = SlabBitmap::WordBits;
+    constexpr size_t last_bit =
+        SlabBitmap::WordCount * SlabBitmap::WordBits - 1;
+    SlabBitmap source{};
+    EXPECT_FALSE(source.test(last_first_word));
+    EXPECT_FALSE(source.test(first_second_word));
+    EXPECT_FALSE(source.test(last_bit));
+    source.set(last_first_word);
+    source.set(first_second_word);
+
+    SlabBitmap copy{};
+    copy.set(last_bit);
+    copy = source;
+    EXPECT_TRUE(copy.test(last_first_word));
+    EXPECT_TRUE(copy.test(first_second_word));
+    EXPECT_FALSE(copy.test(last_bit));
+
+    copy.clear(last_first_word);
+    source.clear(first_second_word);
+    EXPECT_TRUE(source.test(last_first_word));
+    EXPECT_TRUE(copy.test(first_second_word));
+}
 
 TEST(SlabAllocator, UsesOnlyCompleteAlignedSlots)
 {

@@ -351,6 +351,7 @@ add_library(libclovervm_objects OBJECT
     memory/slab_address_registry.h
     memory/slab_allocator.cpp
     memory/slab_allocator.h
+    memory/slab_bitmap.h
     memory/bump_heap.cpp
     memory/bump_heap.h
     memory/heap_object_copy.cpp
