@@ -1,15 +1,23 @@
 #include "gc/evacuation_spaces.h"
 
+#include "memory/heap_constants.h"
 #include "memory/heap_space.h"
 #include "memory/slab_allocator.h"
 #include "runtime/fatal.h"
 
-#include <algorithm>
 #include <cassert>
-#include <cstddef>
 
 namespace cl::gc
 {
+    namespace
+    {
+        uintptr_t page_key(const void *address)
+        {
+            return reinterpret_cast<uintptr_t>(address) >>
+                   SlabLookupGranuleShift;
+        }
+    }  // namespace
+
     EvacuationSpaces::EvacuationSpaces(
         std::span<const EvacuationSpace> sources) noexcept
     {
@@ -25,39 +33,25 @@ namespace cl::gc
                 fatal("evacuation space generation must be Young or Old");
             }
             source.space->visit_slabs([&](const SlabAllocator &slab) {
-                ranges_.push_back({reinterpret_cast<uintptr_t>(slab.start()),
-                                   reinterpret_cast<uintptr_t>(slab.end()),
-                                   source.generation});
+                uintptr_t first_page = page_key(slab.start());
+                uintptr_t last_page = page_key(slab.end() - 1);
+                PageEntry entry{&slab, source.generation};
+                for(uintptr_t page = first_page; page <= last_page; ++page)
+                {
+                    if(!pages_.emplace(page, entry).second)
+                    {
+                        fatal("evacuation space mappings overlap");
+                    }
+                }
             });
-        }
-        std::sort(ranges_.begin(), ranges_.end(),
-                  [](const SpaceRange &left, const SpaceRange &right) {
-                      return left.begin < right.begin;
-                  });
-        for(size_t index = 1; index < ranges_.size(); ++index)
-        {
-            if(ranges_[index - 1].end > ranges_[index].begin)
-            {
-                fatal("evacuation space mappings overlap");
-            }
         }
     }
 
     bool EvacuationSpaces::contains(const HeapObject *object) const noexcept
     {
         assert(object != nullptr);
-        uintptr_t address = reinterpret_cast<uintptr_t>(object);
-        auto range =
-            std::upper_bound(ranges_.begin(), ranges_.end(), address,
-                             [](uintptr_t value, const SpaceRange &candidate) {
-                                 return value < candidate.begin;
-                             });
-        if(range == ranges_.begin())
-        {
-            return false;
-        }
-        --range;
-        if(address >= range->end)
+        auto page = pages_.find(page_key(object));
+        if(page == pages_.end())
         {
             return false;
         }
@@ -67,7 +61,7 @@ namespace cl::gc
         }
         HeapGenerationState generation = object->generation_state();
         bool matches =
-            range->generation == HeapGenerationState::Young
+            page->second.generation == HeapGenerationState::Young
                 ? generation == HeapGenerationState::Young
                 : generation == HeapGenerationState::Old ||
                       generation == HeapGenerationState::OldRemembered;

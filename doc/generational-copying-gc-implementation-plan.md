@@ -227,8 +227,9 @@ numbers. Byte-copy fixtures leave sources unchanged. Separate raw-space
 evacuation fixtures exercise forwarding without enrolling objects in RC
 ownership; both kinds of fixture remain test-owned and unpublished.
 The classification-only part of 5c now has `gc::EvacuationSpaces`: a snapshot
-of selected HeapSpace mapping ranges with forwarding-safe generation/NonMoving
-checks. It distinguishes fresh destinations from selected sources without
+of selected HeapSpace slabs backed by a private page table, with
+forwarding-safe generation and NonMoving checks. It distinguishes fresh
+destinations from selected sources without
 object enumeration or per-allocation bookkeeping. This does not wire evacuation
 into CloverHeapAdapter or implement full-collection stable-object liveness.
 The isolated test heap separately distinguishes collection participation

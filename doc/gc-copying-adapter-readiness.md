@@ -40,7 +40,7 @@ These preparatory changes do not require a nursery or physical relocation.
 | Current code | Established | Still missing for copying |
 |---|---|---|
 | [HeapObject](../src/object_model/heap_object.h) | Contains standalone eight-byte HeapHeader with generation/lifecycle/native-ID/aux/RC and tested forwarding encoding | Runtime source-space selection, remembered coverage, and admitted production forwarding |
-| [EvacuationSpaces](../src/gc/evacuation_spaces.h) | Sorted selected-space mapping index; validates source generation/NonMoving state even after forwarding | Runtime space-role selection and lifetime, layout admission, and adapter integration |
+| [EvacuationSpaces](../src/gc/evacuation_spaces.h) | Collection-local page table with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission, and adapter integration |
 | [Layout descriptors](../src/memory/native_layout_descriptor.h) | Unified allocation/copy query, ordinary strong spans, custom strong and weak hooks | Explicit relocation admission and forwarding-safe metadata contract |
 | [Instance](../src/object_model/instance.cpp) | Shape-derived capacity, aux-counted lazy initialized prefix | Forwarding-safe metadata contract during real copying |
 | [Array backings](../src/object_model/vm_array_backing.h) | Live reference backings have local capacity counts; raw backings copy full byte storage; old-count zeroing is RC bookkeeping | Relocation admission; no retired-backing copy requirement |
@@ -354,9 +354,10 @@ The classification code builds a collection-scoped `gc::EvacuationSpaces`
 index using `HeapSpace::visit_slabs()`. Callers supply a span of
 `EvacuationSpace` records containing a borrowed space pointer and expected
 Young or Old generation (Old also accepts OldRemembered headers). Construction
-enumerates the selected spaces' slab mappings once, sorts half-open integer
-address ranges, and rejects overlaps. Lookup uses binary search, with no bitmap
-walk, per-object registration, or allocation-path change.
+indexes every page of the selected slabs in a private table. Each entry holds the
+slab pointer and its expected generation. A duplicate page is fatal. Lookups
+use the same address granularity as the refcount registry and run without
+locking once the snapshot has been built.
 
 An object outside the selected mappings is not a collected moving source. An
 object inside must be movable and have the expected generation; contradiction
@@ -366,8 +367,8 @@ not selected as sources, even if both source and destination are movable Old
 objects. This query assumes valid object pointers; mapping membership does not
 prove that an arbitrary address is a constructed object or allocation start.
 
-The index owns only its range metadata. Selected source mappings must outlive
-it, and source allocation stops before the snapshot is built. Destination spaces
+The index owns the page table. Selected source mappings must outlive it, and
+source allocation stops before the snapshot is built. Destination spaces
 may continue growing independently. This slice does not wire copying methods
 into CloverHeapAdapter, activate evacuation, or settle stable-object liveness.
 In particular, returning false does not establish that an outside-source object

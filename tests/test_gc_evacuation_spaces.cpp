@@ -50,6 +50,22 @@ namespace
     }
 }  // namespace
 
+TEST(GCEvacuationSpaces, CopiedIndexRetainsSelectedSlabSnapshot)
+{
+    HeapSpace source;
+    HeapSpace outside;
+    auto *collected = make_header(source, HeapGenerationState::Young);
+    auto *uncollected = make_header(outside, HeapGenerationState::Young);
+    std::array spaces{EvacuationSpace{&source, HeapGenerationState::Young}};
+    auto copy = [&] {
+        EvacuationSpaces original(spaces);
+        return EvacuationSpaces(original);
+    }();
+
+    EXPECT_TRUE(copy.contains(collected));
+    EXPECT_FALSE(copy.contains(uncollected));
+}
+
 TEST(GCEvacuationSpaces, MinorRoutingAppendsToExistingDestinations)
 {
     HeapSpace nursery;
@@ -251,6 +267,25 @@ TEST(GCEvacuationSpaces, FindsEveryMappingAcrossSlabGrowthAndLargeReservations)
     {
         EXPECT_TRUE(selected.contains(object));
     }
+}
+
+TEST(GCEvacuationSpaces, FindsObjectsOnLaterPagesOfTheSameSlab)
+{
+    HeapSpace source;
+    auto *first = make_header(source, HeapGenerationState::Young);
+    (void)source.allocate(SlabLookupGranuleSize);
+    auto *later = make_header(source, HeapGenerationState::Young);
+
+    size_t slab_count = 0;
+    source.visit_slabs([&](const SlabAllocator &) { ++slab_count; });
+    ASSERT_EQ(slab_count, 1u);
+    ASSERT_NE(reinterpret_cast<uintptr_t>(first) >> SlabLookupGranuleShift,
+              reinterpret_cast<uintptr_t>(later) >> SlabLookupGranuleShift);
+
+    std::array spaces{EvacuationSpace{&source, HeapGenerationState::Young}};
+    EvacuationSpaces selected(spaces);
+    EXPECT_TRUE(selected.contains(first));
+    EXPECT_TRUE(selected.contains(later));
 }
 
 TEST(GCEvacuationSpacesDeathTest, RejectsNullSpaceAndInvalidSpaceGeneration)

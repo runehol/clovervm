@@ -3,14 +3,16 @@
 
 #include "object_model/heap_object.h"
 
+#include <absl/container/flat_hash_map.h>
+
 #include <cstdint>
 #include <span>
-#include <vector>
 
 namespace cl
 {
     class HeapSpace;
-}
+    class SlabAllocator;
+}  // namespace cl
 
 namespace cl::gc
 {
@@ -38,14 +40,13 @@ namespace cl::gc
         bool contains(const HeapObject *object) const noexcept;
 
     private:
-        struct SpaceRange
+        struct PageEntry
         {
-            uintptr_t begin;
-            uintptr_t end;
+            const SlabAllocator *slab;
             HeapGenerationState generation;
         };
 
-        std::vector<SpaceRange> ranges_;
+        absl::flat_hash_map<uintptr_t, PageEntry> pages_;
     };
 }  // namespace cl::gc
 
