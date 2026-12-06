@@ -3,12 +3,19 @@
 #include "runtime/fatal.h"
 
 #include <algorithm>
+#include <limits>
 #include <sys/mman.h>
 
 namespace cl
 {
     SlabAllocator::SlabAllocator(size_t _slab_size) : slab_size(_slab_size)
     {
+        // Pointer differences within the mapping must fit in ptrdiff_t.
+        if(slab_size >
+           static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max()))
+        {
+            fatal("slab mapping is too large");
+        }
         void *addr = mmap(nullptr, slab_size, PROT_READ | PROT_WRITE,
                           MAP_PRIVATE | MAP_ANON, -1, 0);
         if(addr == MAP_FAILED)

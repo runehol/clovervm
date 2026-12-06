@@ -8,7 +8,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -214,12 +213,4 @@ TEST(HeapSpaceDeathTest, RejectsMappingRoundingOverflow)
     HeapSpace space;
     constexpr size_t huge = SIZE_MAX & ~(stride - 1);
     EXPECT_DEATH((void)space.allocate(huge), "size overflow");
-}
-
-TEST(HeapSpaceDeathTest, RejectsUnrepresentableMappingBeforeMmap)
-{
-    HeapSpace space;
-    constexpr size_t huge =
-        static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max());
-    EXPECT_DEATH((void)space.allocate(huge), "mapping is too large");
 }

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <limits>
 #include <new>
 #include <stdexcept>
 #include <utility>
@@ -298,6 +299,13 @@ TEST(SlabAllocatorDeathTest, RejectsInvalidStableLayouts)
                                       value_refcounted_ptr_tag,
                                       value_ptr_granularity),
                  "stable slab slot count out of range");
+}
+
+TEST(SlabAllocatorDeathTest, RejectsUnrepresentableMappingBeforeMmap)
+{
+    constexpr size_t huge =
+        static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max()) + 1;
+    EXPECT_DEATH((void)SlabAllocator(huge), "slab mapping is too large");
 }
 
 #ifndef NDEBUG

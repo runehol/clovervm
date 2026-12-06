@@ -6,7 +6,6 @@
 #include "runtime/fatal.h"
 
 #include <algorithm>
-#include <limits>
 #include <new>
 #include <utility>
 
@@ -75,12 +74,6 @@ namespace cl
             std::max(DefaultSlabSize,
                      checked_round_up(checked_add(tag_offset, allocation_size),
                                       SlabLookupGranuleSize));
-        if(mapping_size >
-           static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max()))
-        {
-            fatal("collector reservation mapping is too large");
-        }
-
         // One native bookkeeping allocation per slab, never per reservation.
         // No exception handler is needed in the runtime's no-exceptions build.
         std::unique_ptr<SlabListNode> node(new(std::nothrow)
