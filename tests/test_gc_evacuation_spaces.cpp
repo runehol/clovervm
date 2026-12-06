@@ -1,8 +1,9 @@
 #include "gc/evacuation_spaces.h"
 
+#include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
-#include "memory/heap_space.h"
 #include "memory/slab_allocator.h"
+#include "memory/slab_pool.h"
 
 #include <gtest/gtest.h>
 
@@ -21,7 +22,7 @@ namespace
 {
     // Disposable headers in raw storage, never registered with the RC heap.
     // Oversized reservations below exercise mappings, not layout admission.
-    HeapObject *make_header(HeapSpace &space, HeapGenerationState generation,
+    HeapObject *make_header(BumpHeap &space, HeapGenerationState generation,
                             size_t extent = sizeof(HeapObject))
     {
         auto *object = std::construct_at(
@@ -33,7 +34,7 @@ namespace
 
     using HeaderBytes = std::array<std::byte, sizeof(HeapObject)>;
 
-    void expect_disjoint_mappings(HeapSpace &left, HeapSpace &right)
+    void expect_disjoint_mappings(BumpHeap &left, BumpHeap &right)
     {
         left.visit_slabs([&](const SlabAllocator &left_slab) {
             uintptr_t left_begin =
@@ -52,8 +53,9 @@ namespace
 
 TEST(GCEvacuationSpaces, CopiedIndexRetainsSelectedSlabSnapshot)
 {
-    HeapSpace source;
-    HeapSpace outside;
+    SlabPool pool;
+    BumpHeap source(pool, value_refcounted_ptr_tag);
+    BumpHeap outside(pool, value_refcounted_ptr_tag);
     auto *collected = make_header(source, HeapGenerationState::Young);
     auto *uncollected = make_header(outside, HeapGenerationState::Young);
     std::array spaces{EvacuationSpace{&source, HeapGenerationState::Young}};
@@ -68,9 +70,10 @@ TEST(GCEvacuationSpaces, CopiedIndexRetainsSelectedSlabSnapshot)
 
 TEST(GCEvacuationSpaces, MinorRoutingAppendsToExistingDestinations)
 {
-    HeapSpace nursery;
-    HeapSpace old;
-    HeapSpace non_moving;
+    SlabPool pool;
+    BumpHeap nursery(pool, value_refcounted_ptr_tag);
+    BumpHeap old(pool, value_refcounted_ptr_tag);
+    BumpHeap non_moving(pool, value_refcounted_ptr_tag);
     auto *existing_old = make_header(old, HeapGenerationState::Old);
     auto *existing_fixed = make_header(non_moving, HeapGenerationState::Old);
     existing_fixed->make_non_moving();
@@ -88,7 +91,7 @@ TEST(GCEvacuationSpaces, MinorRoutingAppendsToExistingDestinations)
     // authority. Alternate destinations and force both to grow new mappings.
     for(size_t index = 0; index < inputs.size(); ++index)
     {
-        HeapSpace &destination = index % 2 == 0 ? old : non_moving;
+        BumpHeap &destination = index % 2 == 0 ? old : non_moving;
         auto *copy = make_header(destination, HeapGenerationState::Old,
                                  DefaultSlabSize + 1);
         if(index % 2 != 0)
@@ -111,15 +114,16 @@ TEST(GCEvacuationSpaces, MinorRoutingAppendsToExistingDestinations)
 
 TEST(GCEvacuationSpaces, FullRoutingRetainsFreshOldAndExistingNonMovingStorage)
 {
-    HeapSpace next_old;
-    HeapSpace non_moving;
+    SlabPool pool;
+    BumpHeap next_old(pool, value_refcounted_ptr_tag);
+    BumpHeap non_moving(pool, value_refcounted_ptr_tag);
     auto *existing_fixed = make_header(non_moving, HeapGenerationState::Old);
     existing_fixed->make_non_moving();
     HeaderBytes fixed_before = std::bit_cast<HeaderBytes>(*existing_fixed);
     std::vector<HeapObject *> survivors;
     {
-        HeapSpace nursery;
-        HeapSpace previous_old;
+        BumpHeap nursery(pool, value_refcounted_ptr_tag);
+        BumpHeap previous_old(pool, value_refcounted_ptr_tag);
         std::array inputs{
             make_header(nursery, HeapGenerationState::Young),
             make_header(previous_old, HeapGenerationState::Old),
@@ -142,7 +146,7 @@ TEST(GCEvacuationSpaces, FullRoutingRetainsFreshOldAndExistingNonMovingStorage)
             EXPECT_FALSE(selected.contains(ordinary));
             EXPECT_FALSE(selected.contains(fixed));
         }
-        for(HeapSpace *source: {&nursery, &previous_old})
+        for(BumpHeap *source: {&nursery, &previous_old})
         {
             expect_disjoint_mappings(*source, next_old);
             expect_disjoint_mappings(*source, non_moving);
@@ -165,9 +169,11 @@ TEST(GCEvacuationSpaces, FullRoutingRetainsFreshOldAndExistingNonMovingStorage)
 
 TEST(GCEvacuationSpaces, EmptySelectionAndEmptySpaceContainNoObjects)
 {
-    HeapSpace empty;
-    HeapSpace outside;
+    SlabPool pool;
+    BumpHeap empty(pool, value_refcounted_ptr_tag);
+    BumpHeap outside(pool, value_refcounted_ptr_tag);
     HeapObject *object = make_header(outside, HeapGenerationState::Old);
+    empty.release_slabs();
     EvacuationSpaces no_sources(std::span<const EvacuationSpace>{});
     EXPECT_FALSE(no_sources.contains(object));
     std::array selected{EvacuationSpace{&empty, HeapGenerationState::Young}};
@@ -177,11 +183,12 @@ TEST(GCEvacuationSpaces, EmptySelectionAndEmptySpaceContainNoObjects)
 
 TEST(GCEvacuationSpaces, ContainsSelectedInputsButNotSameGenerationCopies)
 {
-    HeapSpace nursery;
-    HeapSpace old;
-    HeapSpace destination;
-    HeapSpace stable;
-    HeapSpace unselected;
+    SlabPool pool;
+    BumpHeap nursery(pool, value_refcounted_ptr_tag);
+    BumpHeap old(pool, value_refcounted_ptr_tag);
+    BumpHeap destination(pool, value_refcounted_ptr_tag);
+    BumpHeap stable(pool, value_refcounted_ptr_tag);
+    BumpHeap unselected(pool, value_refcounted_ptr_tag);
     auto *young = make_header(nursery, HeapGenerationState::Young);
     auto *old_object = make_header(old, HeapGenerationState::Old);
     auto *remembered = make_header(old, HeapGenerationState::OldRemembered);
@@ -222,8 +229,9 @@ TEST(GCEvacuationSpaces, ForwardingPreservesContainmentWithoutReadingLayout)
         {HeapGenerationState::Young, HeapGenerationState::Old,
          HeapGenerationState::OldRemembered})
     {
-        HeapSpace source;
-        HeapSpace destination;
+        SlabPool pool;
+        BumpHeap source(pool, value_refcounted_ptr_tag);
+        BumpHeap destination(pool, value_refcounted_ptr_tag);
         auto *original = make_header(source, generation);
         auto *copy = make_header(destination, HeapGenerationState::Old);
         auto *fixed_copy = make_header(destination, HeapGenerationState::Old);
@@ -254,7 +262,8 @@ TEST(GCEvacuationSpaces, ForwardingPreservesContainmentWithoutReadingLayout)
 
 TEST(GCEvacuationSpaces, FindsEveryMappingAcrossSlabGrowthAndLargeReservations)
 {
-    HeapSpace source;
+    SlabPool pool;
+    BumpHeap source(pool, value_refcounted_ptr_tag);
     std::vector<HeapObject *> objects;
     for(size_t idx = 0; idx < 16; ++idx)
     {
@@ -271,7 +280,8 @@ TEST(GCEvacuationSpaces, FindsEveryMappingAcrossSlabGrowthAndLargeReservations)
 
 TEST(GCEvacuationSpaces, FindsObjectsOnLaterPagesOfTheSameSlab)
 {
-    HeapSpace source;
+    SlabPool pool;
+    BumpHeap source(pool, value_refcounted_ptr_tag);
     auto *first = make_header(source, HeapGenerationState::Young);
     (void)source.allocate(SlabLookupGranuleSize);
     auto *later = make_header(source, HeapGenerationState::Young);
@@ -290,7 +300,8 @@ TEST(GCEvacuationSpaces, FindsObjectsOnLaterPagesOfTheSameSlab)
 
 TEST(GCEvacuationSpacesDeathTest, RejectsNullSpaceAndInvalidSpaceGeneration)
 {
-    HeapSpace space;
+    SlabPool pool;
+    BumpHeap space(pool, value_refcounted_ptr_tag);
     std::array null_space{EvacuationSpace{nullptr, HeapGenerationState::Young}};
     EXPECT_DEATH((void)EvacuationSpaces(null_space), "must not be null");
     std::array invalid{
@@ -300,7 +311,8 @@ TEST(GCEvacuationSpacesDeathTest, RejectsNullSpaceAndInvalidSpaceGeneration)
 
 TEST(GCEvacuationSpacesDeathTest, RejectsOverlappingSelections)
 {
-    HeapSpace space;
+    SlabPool pool;
+    BumpHeap space(pool, value_refcounted_ptr_tag);
     make_header(space, HeapGenerationState::Young);
     std::array duplicate{EvacuationSpace{&space, HeapGenerationState::Young},
                          EvacuationSpace{&space, HeapGenerationState::Young}};
@@ -310,7 +322,8 @@ TEST(GCEvacuationSpacesDeathTest, RejectsOverlappingSelections)
 TEST(GCEvacuationSpacesDeathTest,
      NeverSkipsNonMovingObjectInsideSelectedStorage)
 {
-    HeapSpace space;
+    SlabPool pool;
+    BumpHeap space(pool, value_refcounted_ptr_tag);
     auto *object = make_header(space, HeapGenerationState::Young);
     object->make_non_moving();
     std::array spaces{EvacuationSpace{&space, HeapGenerationState::Young}};
@@ -321,7 +334,8 @@ TEST(GCEvacuationSpacesDeathTest,
 TEST(GCEvacuationSpacesDeathTest,
      RejectsGenerationMismatchInsideSelectedStorage)
 {
-    HeapSpace space;
+    SlabPool pool;
+    BumpHeap space(pool, value_refcounted_ptr_tag);
     auto *young = make_header(space, HeapGenerationState::Young);
     auto *old = make_header(space, HeapGenerationState::Old);
     auto *remembered = make_header(space, HeapGenerationState::OldRemembered);

@@ -1,9 +1,10 @@
 #include "builtin_types/float.h"
 #include "builtin_types/tuple.h"
+#include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
 #include "memory/heap_object_copy.h"
-#include "memory/heap_space.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/instance.h"
 #include "object_model/overflow_slots.h"
@@ -26,7 +27,7 @@ using namespace cl;
 
 namespace
 {
-    HeapObject *expect_dynamic_copy(HeapSpace *destination,
+    HeapObject *expect_dynamic_copy(BumpHeap *destination,
                                     const HeapObject *source,
                                     size_t allocated_size, size_t copy_size)
     {
@@ -96,7 +97,8 @@ TEST(HeapObjectCopy, PreservesExactFloatBitsAndHeaderWithoutChangingSource)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    HeapSpace destination;
+    SlabPool pool;
+    BumpHeap destination(pool, value_refcounted_ptr_tag);
     for(uint64_t bits:
         {uint64_t{0}, uint64_t{0x8000000000000000},
          uint64_t{0x3ff8000000000000}, uint64_t{0xbfe3333333333333},
@@ -142,7 +144,8 @@ TEST(HeapObjectCopy, CopiesMemberPointersWithoutRetainingOrReleasingThem)
     Shape *shape = source.extract()->get_shape();
     int32_t shape_refs = shape->refcount();
     {
-        HeapSpace destination;
+        SlabPool pool;
+        BumpHeap destination(pool, value_refcounted_ptr_tag);
         Float *first = static_cast<Float *>(
             copy_object_bytes(&destination, source.extract()));
         Float *second = static_cast<Float *>(
@@ -168,7 +171,8 @@ TEST(HeapObjectCopy, CopiesSurviveDestinationSlabGrowth)
     ThreadState::ActivationScope activation_scope(context.thread());
     Owned<TValue<Float>> source(
         context.thread()->make_object_value<Float>(1.5));
-    HeapSpace destination;
+    SlabPool pool;
+    BumpHeap destination(pool, value_refcounted_ptr_tag);
     Float *first =
         static_cast<Float *>(copy_object_bytes(&destination, source.extract()));
     // More than two slabs of Float copies, without constructing VM sources in
@@ -200,7 +204,8 @@ TEST(HeapObjectCopy, CopiesEmptyAndNonemptyTuples)
             source.extract()->initialize_item_unchecked(idx, child.raw_value());
         }
         int32_t child_refs = child.extract()->refcount();
-        HeapSpace destination;
+        SlabPool pool;
+        BumpHeap destination(pool, value_refcounted_ptr_tag);
         size_t allocated = Tuple::allocation_size_for(count);
         Tuple *copy = static_cast<Tuple *>(
             expect_dynamic_copy(&destination, source.extract(), allocated,
@@ -227,7 +232,8 @@ TEST(HeapObjectCopy, CopiesOverflowCapacityNotJustLogicalSize)
         {
             source->set(capacity - 1, Value::from_smi(42));
         }
-        HeapSpace destination;
+        SlabPool pool;
+        BumpHeap destination(pool, value_refcounted_ptr_tag);
         size_t allocated = OverflowSlots::allocation_size_for(capacity);
         OverflowSlots *copy = static_cast<OverflowSlots *>(expect_dynamic_copy(
             &destination, source.get(), allocated,
@@ -267,7 +273,8 @@ TEST(HeapObjectCopy, ReservesInstanceCapacityButCopiesOnlyInitializedPrefix)
                     .value());
         }
         ASSERT_EQ(initialized, source->native_layout_aux_count_value());
-        HeapSpace destination;
+        SlabPool pool;
+        BumpHeap destination(pool, value_refcounted_ptr_tag);
         Instance *copy = static_cast<Instance *>(expect_dynamic_copy(
             &destination, source.get(), Instance::allocation_size_for(7u),
             sizeof(Instance) + initialized * sizeof(Value)));
@@ -295,7 +302,8 @@ TEST(HeapObjectCopy, CopiesLiveValueArrayBackings)
             source->elements[idx] = incref(child.raw_value());
         }
         int32_t child_refs = child.extract()->refcount();
-        HeapSpace destination;
+        SlabPool pool;
+        BumpHeap destination(pool, value_refcounted_ptr_tag);
         size_t allocated = ValueArrayBacking::allocation_size_for(count);
         ValueArrayBacking *copy = static_cast<ValueArrayBacking *>(
             expect_dynamic_copy(&destination, source.get(), allocated,
@@ -325,7 +333,8 @@ TEST(HeapObjectCopy, CopiesLiveHeapPointerArrayBackings)
             source->elements[idx] = child.extract();
         }
         int32_t child_refs = child.extract()->refcount();
-        HeapSpace destination;
+        SlabPool pool;
+        BumpHeap destination(pool, value_refcounted_ptr_tag);
         size_t allocated = HeapPtrArrayBacking::allocation_size_for(count);
         HeapPtrArrayBacking *copy =
             static_cast<HeapPtrArrayBacking *>(expect_dynamic_copy(
@@ -353,7 +362,8 @@ TEST(HeapObjectCopy, CopiesCompleteRawBackingExtent)
         {
             source->bytes[idx] = static_cast<uint8_t>(idx ^ 0xa5);
         }
-        HeapSpace destination;
+        SlabPool pool;
+        BumpHeap destination(pool, value_refcounted_ptr_tag);
         size_t allocated = RawArrayBacking::allocation_size_for(count);
         RawArrayBacking *copy =
             static_cast<RawArrayBacking *>(expect_dynamic_copy(
@@ -391,7 +401,8 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
     incref_heap_ptr(child.extract());
     int32_t child_refs = child.extract()->refcount();
 
-    HeapSpace destination;
+    SlabPool pool;
+    BumpHeap destination(pool, value_refcounted_ptr_tag);
     Float *new_child =
         static_cast<Float *>(copy_object_bytes(&destination, child.extract()));
     Tuple *new_tuple =
@@ -433,7 +444,8 @@ TEST(HeapObjectCopy, RepairsInlineSelfReferenceWithoutScanningLazyTail)
         source->set_own_property(attr, Value::from_oop(source.get())).value());
     ASSERT_EQ(1u, source->native_layout_aux_count_value());
 
-    HeapSpace destination;
+    SlabPool pool;
+    BumpHeap destination(pool, value_refcounted_ptr_tag);
     Instance *copy =
         static_cast<Instance *>(copy_object_bytes(&destination, source.get()));
     repair_copies(thread, {{source.get(), copy}});
@@ -464,7 +476,8 @@ TEST(HeapObjectCopy, RepairsCycleBetweenTwoCopiedInstances)
     ASSERT_TRUE(
         second->set_own_property(attr, Value::from_oop(first.get())).value());
 
-    HeapSpace destination;
+    SlabPool pool;
+    BumpHeap destination(pool, value_refcounted_ptr_tag);
     Instance *new_first =
         static_cast<Instance *>(copy_object_bytes(&destination, first.get()));
     Instance *new_second =
@@ -503,7 +516,8 @@ TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
     ASSERT_NE(nullptr, backing);
     int32_t child_refs = child.extract()->refcount();
 
-    HeapSpace destination;
+    SlabPool pool;
+    BumpHeap destination(pool, value_refcounted_ptr_tag);
     Instance *new_owner =
         static_cast<Instance *>(copy_object_bytes(&destination, owner.get()));
     OverflowSlots *new_backing =

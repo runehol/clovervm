@@ -874,6 +874,14 @@ TEST(SlabPool, DedicatedLargeObjectMarksOnlyBitZero)
     EXPECT_EQ(1u, slab->slab_pin_count());
 }
 
+TEST(BumpHeapDeathTest, RejectsAllocationRoundingOverflow)
+{
+    SlabPool pool;
+    BumpHeap heap(pool, value_refcounted_ptr_tag);
+    EXPECT_DEATH((void)heap.allocate(SIZE_MAX),
+                 "large allocation size overflow");
+}
+
 TEST(BumpHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
 {
     SlabPool pool(SlabLookupGranuleSize);

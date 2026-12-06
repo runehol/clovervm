@@ -1,7 +1,7 @@
 #include "gc/evacuation_spaces.h"
 
+#include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
-#include "memory/heap_space.h"
 #include "memory/slab_allocator.h"
 #include "runtime/fatal.h"
 

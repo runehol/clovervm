@@ -4,7 +4,7 @@
 namespace cl
 {
     class HeapObject;
-    class HeapSpace;
+    class BumpHeap;
 
     // Collector-only byte copying into storage owned by destination. Both
     // arguments are required; source must not be forwarded. This does not
@@ -16,7 +16,7 @@ namespace cl
     // wrappers prevent implicit object creation for some current layouts.
     // Replace them and enforce trivial-copyability for admitted layouts at the
     // RC-wrapper cutover; do not add per-layout relocation constructors.
-    HeapObject *copy_object_bytes(HeapSpace *destination,
+    HeapObject *copy_object_bytes(BumpHeap *destination,
                                   const HeapObject *source);
 }  // namespace cl
 

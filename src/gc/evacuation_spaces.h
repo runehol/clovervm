@@ -10,7 +10,7 @@
 
 namespace cl
 {
-    class HeapSpace;
+    class BumpHeap;
     class SlabAllocator;
 }  // namespace cl
 
@@ -18,7 +18,7 @@ namespace cl::gc
 {
     struct EvacuationSpace
     {
-        HeapSpace *space;
+        BumpHeap *space;
         // Young or Old. Old includes OldRemembered object headers.
         HeapGenerationState generation;
     };

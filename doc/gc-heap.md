@@ -84,8 +84,8 @@ thread-local heap's inline allocation and out-of-line refill structure. Round
 each full allocation extent once to the pointer-tag alignment. The inline
 moving entry point checks whether the aligned extent fits and advances the
 cursor. On exhaustion, the refill path acquires a slab large enough and
-completes the reservation. `HeapSpace` remains storage for the isolated
-copying collector. [Thread-local allocation](../src/memory/thread_local_heap.h) · [Isolated heap storage](../src/memory/heap_space.cpp)
+completes the reservation. `BumpHeap` remains storage for the isolated
+copying collector. [Thread-local allocation](../src/memory/thread_local_heap.h) · [Isolated heap storage](../src/memory/bump_heap.cpp)
 
 Worklist evacuation discovers objects through roots and references. The moving
 allocation path can therefore omit per-object occupancy updates. Once evacuation
