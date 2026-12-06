@@ -1,10 +1,12 @@
 #include "memory/heap_reclamation.h"
 
-#include "memory/global_heap.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/scoped_root.h"
+#include "memory/slab_address_registry.h"
 #include "memory/slab_allocator.h"
+#include "memory/slab_pool.h"
+#include "runtime/fatal.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 
@@ -18,8 +20,9 @@ namespace cl
         class ReclamationContext
         {
         public:
-            ReclamationContext(GlobalHeap &heap, std::vector<HeapObject *> &zct)
-                : refcounted_heap(heap), current_zct(zct)
+            ReclamationContext(SlabPool &pool, SlabAddressRegistry &registry,
+                               std::vector<HeapObject *> &zct)
+                : slab_pool(pool), slab_registry(registry), current_zct(zct)
             {
             }
 
@@ -65,7 +68,8 @@ namespace cl
             {
                 for(SlabAllocator *slab: release_candidates)
                 {
-                    refcounted_heap.release_slab_if_empty(slab);
+                    ThreadLocalHeap::release_slab_if_empty(
+                        &slab_pool, &slab_registry, slab);
                 }
             }
 
@@ -119,14 +123,18 @@ namespace cl
 
             void finish_reclaim_object(HeapObject *obj)
             {
-                SlabAllocator *slab =
-                    refcounted_heap.slab_for_object_unlocked(obj);
+                SlabAllocator *slab = slab_registry.find_slab_unlocked(obj);
+                if(unlikely(slab == nullptr))
+                {
+                    fatal("missing slab for heap address");
+                }
                 obj->set_lifecycle_state(HeapLifecycleState::Dead);
-                slab->clear_valid_object(obj);
+                slab->tracked_bump_clear_valid_object(obj);
                 remember_release_candidate(slab);
             }
 
-            GlobalHeap &refcounted_heap;
+            SlabPool &slab_pool;
+            SlabAddressRegistry &slab_registry;
             std::vector<HeapObject *> &current_zct;
             absl::flat_hash_set<SlabAllocator *> release_candidate_set;
             std::vector<SlabAllocator *> release_candidates;
@@ -169,29 +177,30 @@ namespace cl
         {
             heap.for_each_epoch_slab([&zero_count_table, &roots,
                                       &context](SlabAllocator *slab) {
-                slab->for_each_valid_object([&zero_count_table, &roots,
-                                             &context](HeapObject *obj) {
-                    assert(obj != nullptr);
-                    if(obj->refcount() > 0)
-                    {
-                        return;
-                    }
-                    if(obj->lifecycle_state() != HeapLifecycleState::Normal)
-                    {
-                        return;
-                    }
+                slab->tracked_bump_for_each_valid_object(
+                    [&zero_count_table, &roots, &context](HeapObject *obj) {
+                        assert(obj != nullptr);
+                        if(obj->refcount() > 0)
+                        {
+                            return;
+                        }
+                        if(obj->lifecycle_state() != HeapLifecycleState::Normal)
+                        {
+                            return;
+                        }
 
-                    assert(obj->refcount() == 0);
-                    if(roots.contains(obj))
-                    {
-                        obj->set_lifecycle_state(HeapLifecycleState::InZct);
-                        zero_count_table.push_back(obj);
-                        return;
-                    }
+                        assert(obj->refcount() == 0);
+                        if(roots.contains(obj))
+                        {
+                            obj->set_lifecycle_state(HeapLifecycleState::InZct);
+                            zero_count_table.push_back(obj);
+                            return;
+                        }
 
-                    obj->set_lifecycle_state(HeapLifecycleState::Reclaiming);
-                    context.reclaim_object(obj);
-                });
+                        obj->set_lifecycle_state(
+                            HeapLifecycleState::Reclaiming);
+                        context.reclaim_object(obj);
+                    });
             });
         }
     }  // namespace
@@ -246,8 +255,8 @@ namespace cl
     {
         std::vector<HeapObject *> &zero_count_table = thread.zero_count_table;
         ReclamationContext reclamation_context(
-            thread.get_machine()->get_refcounted_global_heap(),
-            zero_count_table);
+            thread.get_machine()->get_slab_pool(),
+            thread.get_machine()->slab_address_registry(), zero_count_table);
         ThreadState::ActivationScope active_thread(&thread);
         process_zero_count_table_entries(zero_count_table, roots,
                                          reclamation_context);
@@ -257,7 +266,7 @@ namespace cl
             thread.refcounted_heap.finish_reclamation_epoch();
         for(SlabAllocator *slab: finished_epoch)
         {
-            slab->drop_epoch_discovery_pin();
+            slab->tracked_bump_drop_epoch_discovery_pin();
             reclamation_context.remember_release_candidate(slab);
         }
         reclamation_context.release_empty_candidate_slabs();

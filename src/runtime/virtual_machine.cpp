@@ -42,6 +42,7 @@
 #include "import_system/native_extension_loader_internal.h"
 #include "jit/code_cache.h"
 #include "memory/heap_reclamation.h"
+#include "memory/immortal_heap.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/scoped_root.h"
 #include "object_model/bound_method.h"
@@ -451,9 +452,7 @@ namespace cl
     }
 
     VirtualMachine::VirtualMachine()
-        : refcounted_global_heap(GlobalHeap::refcounted_heap()),
-          interned_global_heap(GlobalHeap::interned_heap()),
-          interned_strings(&interned_global_heap), range_builtin(Value::None()),
+        : range_builtin(Value::None()),
           hash_value_helper_function_(Optional<TValue<Function>>::none()),
           test_equal_helper_function_(Optional<TValue<Function>>::none()),
           membership_iter_fallback_function_(
@@ -513,6 +512,24 @@ namespace cl
         initialize_builtins();
         default_thread->switch_to_new_heap_slabs();
         bootstrap_cleanup.armed = false;
+    }
+
+    HeapAllocation VirtualMachine::allocate_immortal(size_t n_bytes)
+    {
+        const std::lock_guard<std::mutex> lock(immortal_allocator_mutex);
+        if(immortal_allocator == nullptr)
+        {
+            immortal_allocator = std::make_unique<ImmortalHeap>(slab_pool);
+        }
+        return immortal_allocator->allocate(n_bytes);
+    }
+
+    size_t VirtualMachine::immortal_bytes_reserved_for_testing()
+    {
+        const std::lock_guard<std::mutex> lock(immortal_allocator_mutex);
+        return immortal_allocator == nullptr
+                   ? 0
+                   : immortal_allocator->bytes_reserved_for_testing();
     }
 
     VirtualMachine::~VirtualMachine()

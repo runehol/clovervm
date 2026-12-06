@@ -252,8 +252,8 @@ disables C++ exceptions, and list destruction is iterative.
 
 These are raw, unpublished bytes, not HeapObjects. There are no managed
 constructors, bitmap marks/walks, RC epoch registrations, source writes,
-forwarding, or GlobalHeap adoption. Oversized byte reservations do not grant
-large-object movement admission. Publication, ownership transfer into a runtime
+forwarding, or adoption by a runtime slab pool. Oversized byte reservations do
+not grant large-object movement admission. Publication, ownership transfer into a runtime
 heap, byte-copy publication, and RC/source retirement remain separate reviews.
 
 The intended runtime owner is the memory manager, with nursery, old, and stable

@@ -116,7 +116,8 @@ work, not for hot allocation.
 Constructed object presence is tracked by each slab's valid-object bitmap.
 Successful construction marks the object's bit. Failed construction leaves the
 reserved bump memory unmarked. Reclamation clears the bit after object teardown
-and later asks the `GlobalHeap` to release empty, unpinned slabs.
+and later returns empty, unpinned slabs to the `SlabPool` after unregistering
+and deinitializing them.
 
 The object header does not store a slab pointer. Slab ownership is found through
 the global slab lookup table.

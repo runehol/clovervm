@@ -18,8 +18,10 @@
 #include "builtin_types/intern_store.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
-#include "memory/global_heap.h"
+#include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
+#include "memory/slab_address_registry.h"
+#include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/owned.h"
@@ -42,6 +44,7 @@ namespace cl
     }
 
     class ThreadState;
+    class ImmortalHeap;
     class CodeObject;
     class Dict;
     class Function;
@@ -115,11 +118,9 @@ namespace cl
             safepoint_trace_context_for_testing_ = context;
         }
 
-        GlobalHeap &get_refcounted_global_heap()
-        {
-            return refcounted_global_heap;
-        }
-        GlobalHeap &get_interned_global_heap() { return interned_global_heap; }
+        SlabPool &get_slab_pool() { return slab_pool; }
+        SlabAddressRegistry &slab_address_registry() { return slab_registry; }
+        size_t immortal_bytes_reserved_for_testing();
 
         template <typename Source>
         TValue<String> get_or_create_interned_string_value(const Source &str)
@@ -136,14 +137,10 @@ namespace cl
                     if(str_class_ != nullptr)
                     {
                         assert(str_instance_root_shape_ != nullptr);
-                        String *string =
-                            interned_global_heap.make_global_internal_raw<
-                                String, InitialMobilityPolicy::NonMoving>(
-                                str_class_, value);
-                        return string;
+                        return make_immortal_internal_raw<String>(str_class_,
+                                                                  value);
                     }
-                    return interned_global_heap.make_global_internal_raw<
-                        String, InitialMobilityPolicy::NonMoving>(value);
+                    return make_immortal_internal_raw<String>(value);
                 });
         }
 
@@ -416,9 +413,11 @@ namespace cl
         template <typename T, typename... Args>
         T *make_immortal_internal_raw(Args &&...args)
         {
-            T *object = interned_global_heap.make_global_internal_raw<
-                T, InitialMobilityPolicy::NonMoving>(
-                std::forward<Args>(args)...);
+            size_t size = allocation_size_for<T>(std::forward<Args>(args)...);
+            HeapAllocation allocation = allocate_immortal(size);
+            T *object =
+                construct_object_at<T, InitialMobilityPolicy::NonMoving>(
+                    allocation.memory, std::forward<Args>(args)...);
             object->refcount() = -1;
             return object;
         }
@@ -437,11 +436,8 @@ namespace cl
             static_assert(HasNativeLayoutId<T>::value);
             ClassObject *cls = class_for_native_layout(T::native_layout);
             assert(cls != nullptr);
-            T *object = interned_global_heap.make_global_internal_raw<
-                T, InitialMobilityPolicy::NonMoving>(
-                cls, std::forward<Args>(args)...);
-            object->refcount() = -1;
-            return object;
+            return make_immortal_internal_raw<T>(cls,
+                                                 std::forward<Args>(args)...);
         }
 
         template <typename T, typename... Args>
@@ -486,12 +482,16 @@ namespace cl
         std::vector<BuiltinClassDefinition> initialize_builtin_types();
         void initialize_module_bootstrap();
         void initialize_builtins();
+        HeapAllocation allocate_immortal(size_t n_bytes);
 
-        // Declared before the heaps so immortal JIT mappings are destroyed
+        // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.
         std::vector<std::unique_ptr<jit::CodeCache>> jit_code_caches;
-        GlobalHeap refcounted_global_heap;
-        GlobalHeap interned_global_heap;
+        // The registry and slab pool outlive the allocators that use them.
+        SlabAddressRegistry slab_registry;
+        SlabPool slab_pool;
+        std::mutex immortal_allocator_mutex;
+        std::unique_ptr<ImmortalHeap> immortal_allocator;
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;
         // Populated only during builtin registration; immutable afterward.

@@ -1,8 +1,8 @@
 #include "builtin_types/enumerate.h"
 #include "builtin_types/tuple_iterator.h"
 #include "builtin_types/zip.h"
-#include "memory/global_heap.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/slab_pool.h"
 #include "test_helpers.h"
 #include <fstream>
 #include <iterator>
@@ -60,8 +60,8 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
     context.vm().run_heap_reclamation();
-    auto &heap = context.vm().get_refcounted_global_heap();
-    uint64_t baseline = heap.count_valid_objects_slow();
+    auto &heap = context.vm().get_slab_pool();
+    uint64_t baseline = heap.count_valid_objects_in_tracked_bump_slabs_slow();
     {
         Owned<TValue<Tuple>> source(thread->make_object_value<Tuple>(0));
         Owned<TValue<TupleIterator>> iterator(
@@ -89,5 +89,5 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
     }
     // Reclaiming the native owners must release their traced source edges.
     context.vm().run_heap_reclamation();
-    EXPECT_EQ(baseline, heap.count_valid_objects_slow());
+    EXPECT_EQ(baseline, heap.count_valid_objects_in_tracked_bump_slabs_slow());
 }

@@ -133,8 +133,8 @@ add_library(libclovervm_objects OBJECT
     object_model/static_method.cpp
     object_model/function.cpp
     object_model/function.h
-    memory/global_heap.cpp
-    memory/global_heap.h
+    memory/slab_pool.cpp
+    memory/slab_pool.h
     memory/heap_constants.h
     memory/heap_construction.h
     object_model/heap_object.h
@@ -347,10 +347,14 @@ add_library(libclovervm_objects OBJECT
     compiler/scope.cpp
     compiler/scope.h
     object_model/shape_descriptor.h
+    memory/slab_address_registry.cpp
+    memory/slab_address_registry.h
     memory/slab_allocator.cpp
     memory/slab_allocator.h
     memory/heap_space.cpp
     memory/heap_space.h
+    memory/immortal_heap.cpp
+    memory/immortal_heap.h
     memory/heap_object_copy.cpp
     memory/heap_object_copy.h
     api/clover_entry.cpp

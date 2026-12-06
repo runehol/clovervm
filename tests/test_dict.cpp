@@ -6,7 +6,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_print.h"
 #include "compiler/codegen.h"
-#include "memory/global_heap.h"
+#include "memory/slab_pool.h"
 #include "object_model/function.h"
 #include "object_model/owned.h"
 #include "object_model/typed_value.h"
@@ -3678,9 +3678,8 @@ namespace
             // Sticky size errors keep the original source (and its payload)
             // alive. Exhaustion and key errors release it while i stays alive.
             EXPECT_EQ(terminal_kind == 2,
-                      context.vm()
-                          .get_refcounted_global_heap()
-                          .has_slab_for_address_for_testing(payload_address));
+                      context.vm().slab_address_registry().contains_address(
+                          payload_address));
             ASSERT_TRUE(
                 thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());

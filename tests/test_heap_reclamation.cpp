@@ -6,10 +6,10 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/string_iterator.h"
 #include "builtin_types/tuple.h"
-#include "memory/global_heap.h"
 #include "memory/heap_reclamation.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/scoped_root.h"
+#include "memory/slab_pool.h"
 #include "object_model/overflow_slots.h"
 #include "object_model/refcount.h"
 #include "object_model/shape.h"
@@ -28,14 +28,14 @@ namespace cl
     namespace
     {
         HeapObject *allocate_until_slab_changes(ThreadState *thread,
-                                                GlobalHeap &heap,
+                                                SlabAddressRegistry &registry,
                                                 SlabAllocator *slab)
         {
             for(size_t idx = 0; idx < 10000; ++idx)
             {
                 HeapObject *obj = thread->make_internal_raw<ValidityCell>(
                     ValidityCellDependencyMutability::Mutable);
-                if(heap.slab_for_object_unlocked(obj) != slab)
+                if(registry.find_slab_unlocked(obj) != slab)
                 {
                     return obj;
                 }
@@ -46,7 +46,7 @@ namespace cl
         bool slab_has_valid_object(SlabAllocator *slab, HeapObject *target)
         {
             bool found = false;
-            slab->for_each_valid_object([&](HeapObject *obj) {
+            slab->tracked_bump_for_each_valid_object([&](HeapObject *obj) {
                 if(obj == target)
                 {
                     found = true;
@@ -62,10 +62,9 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        auto &registry = context.vm().slab_address_registry();
         Shape *general_shape = context.vm().exact_dict_general_shape();
-        SlabAllocator *shape_slab =
-            heap.slab_for_object_unlocked(general_shape);
+        SlabAllocator *shape_slab = registry.find_slab_unlocked(general_shape);
 
         {
             Owned<TValue<Dict>> dict(thread->make_object_value<Dict>());
@@ -259,22 +258,25 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_slab_pool();
+        auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
-        uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_before_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
         ValidityCell *object = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
-        SlabAllocator *slab = heap.slab_for_object_unlocked(object);
+        SlabAllocator *slab = registry.find_slab_unlocked(object);
         thread->add_to_zero_count_table_if_needed(object);
         ASSERT_TRUE(thread->zero_count_table_contains_for_testing(object));
-        uint64_t valid_objects_after_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_after_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
         ASSERT_EQ(valid_objects_before_alloc + 1, valid_objects_after_alloc);
         ASSERT_TRUE(slab_has_valid_object(slab, object));
 
         context.vm().run_heap_reclamation();
 
         EXPECT_EQ(valid_objects_after_alloc - 1,
-                  heap.count_valid_objects_slow());
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(object));
     }
 
@@ -283,9 +285,11 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.vm().make_new_thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_slab_pool();
+        auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
-        uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_before_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
         String *child = thread->make_object_raw<String>(L"zct-child");
         Tuple *owner = thread->make_object_raw<Tuple>(1);
         owner->initialize_item_unchecked(0, Value::from_oop(child));
@@ -293,11 +297,12 @@ namespace cl
         thread->add_to_zero_count_table_if_needed(owner);
         ASSERT_TRUE(thread->zero_count_table_contains_for_testing(owner));
         ASSERT_FALSE(thread->zero_count_table_contains_for_testing(child));
-        SlabAllocator *owner_slab = heap.slab_for_object_unlocked(owner);
-        SlabAllocator *child_slab = heap.slab_for_object_unlocked(child);
+        SlabAllocator *owner_slab = registry.find_slab_unlocked(owner);
+        SlabAllocator *child_slab = registry.find_slab_unlocked(child);
         ASSERT_TRUE(slab_has_valid_object(owner_slab, owner));
         ASSERT_TRUE(slab_has_valid_object(child_slab, child));
-        uint64_t valid_objects_after_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_after_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
         ASSERT_EQ(valid_objects_before_alloc + 2, valid_objects_after_alloc);
 
         {
@@ -306,7 +311,7 @@ namespace cl
         }
 
         EXPECT_EQ(valid_objects_after_alloc - 2,
-                  heap.count_valid_objects_slow());
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(owner));
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(child));
     }
@@ -316,16 +321,15 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         TValue<String> source = thread->make_object_value<String>(L"source");
         String *source_ptr = source.extract();
         StringIterator *iterator =
             thread->make_object_raw<StringIterator>(source);
-        auto object_is_valid = [&heap](HeapObject *object) {
-            return heap.has_slab_for_address_for_testing(object) &&
-                   slab_has_valid_object(heap.slab_for_object_unlocked(object),
-                                         object);
+        auto object_is_valid = [&registry](HeapObject *object) {
+            SlabAllocator *slab = registry.find_slab_unlocked(object);
+            return slab != nullptr && slab_has_valid_object(slab, object);
         };
         ASSERT_EQ(1, source_ptr->refcount());
         EXPECT_EQ(sizeof(StringIterator), object_size_in_bytes(iterator));
@@ -354,7 +358,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         List *owner = thread->make_object_raw<List>();
         String *child = thread->make_object_raw<String>(L"overflow-child");
@@ -363,9 +367,9 @@ namespace cl
         owner->overflow_storage = storage;
         ASSERT_EQ(1, storage->refcount());
         ASSERT_EQ(1, child->refcount());
-        auto *owner_slab = heap.slab_for_object_unlocked(owner);
-        auto *storage_slab = heap.slab_for_object_unlocked(storage);
-        auto *child_slab = heap.slab_for_object_unlocked(child);
+        auto *owner_slab = registry.find_slab_unlocked(owner);
+        auto *storage_slab = registry.find_slab_unlocked(storage);
+        auto *child_slab = registry.find_slab_unlocked(child);
         thread->add_to_zero_count_table_if_needed(owner);
         context.vm().run_heap_reclamation();
         EXPECT_FALSE(slab_has_valid_object(owner_slab, owner));
@@ -420,7 +424,7 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
 
         String *child = thread->make_object_raw<String>(L"code-constant");
@@ -439,9 +443,8 @@ namespace cl
         code_object->overflow_storage = storage;
         ASSERT_EQ(1, storage->refcount());
         ASSERT_EQ(1, overflow_child->refcount());
-        auto *storage_slab = heap.slab_for_object_unlocked(storage);
-        auto *overflow_child_slab =
-            heap.slab_for_object_unlocked(overflow_child);
+        auto *storage_slab = registry.find_slab_unlocked(storage);
+        auto *overflow_child_slab = registry.find_slab_unlocked(overflow_child);
         code_object->constant_table.emplace_back(Value::from_oop(child));
         code_object->inline_caches.expanded_call_caches.emplace_back();
         auto &expanded = code_object->inline_caches.expanded_call_caches.back();
@@ -453,10 +456,10 @@ namespace cl
         code_object->inline_caches.function_call_caches.back().guard =
             CallTargetGuard::exact(child);
         ASSERT_EQ(2, child->refcount());
-        SlabAllocator *child_slab = heap.slab_for_object_unlocked(child);
-        SlabAllocator *module_slab = heap.slab_for_object_unlocked(module);
+        SlabAllocator *child_slab = registry.find_slab_unlocked(child);
+        SlabAllocator *module_slab = registry.find_slab_unlocked(module);
         SlabAllocator *code_object_slab =
-            heap.slab_for_object_unlocked(code_object);
+            registry.find_slab_unlocked(code_object);
         ASSERT_TRUE(slab_has_valid_object(child_slab, child));
         ASSERT_TRUE(slab_has_valid_object(module_slab, module));
         ASSERT_TRUE(slab_has_valid_object(code_object_slab, code_object));
@@ -521,9 +524,10 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_slab_pool();
         context.vm().run_heap_reclamation();
-        uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_before_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
 
         TValue<String> a_name(
             context.vm().get_or_create_interned_string_value(L"a"));
@@ -540,13 +544,14 @@ namespace cl
         ASSERT_TRUE(thread->zero_count_table_contains_for_testing(root_shape));
         ASSERT_FALSE(
             thread->zero_count_table_contains_for_testing(child_shape));
-        uint64_t valid_objects_after_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_after_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
         ASSERT_EQ(valid_objects_before_alloc + 2, valid_objects_after_alloc);
 
         context.vm().run_heap_reclamation();
 
         EXPECT_EQ(valid_objects_after_alloc - 2,
-                  heap.count_valid_objects_slow());
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(root_shape));
         EXPECT_FALSE(
             thread->zero_count_table_contains_for_testing(child_shape));
@@ -557,9 +562,10 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_slab_pool();
         context.vm().run_heap_reclamation();
-        uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_before_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
 
         ValidityCell *child = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
@@ -571,13 +577,14 @@ namespace cl
         thread->add_to_zero_count_table_if_needed(backing);
         ASSERT_TRUE(thread->zero_count_table_contains_for_testing(backing));
         ASSERT_FALSE(thread->zero_count_table_contains_for_testing(child));
-        uint64_t valid_objects_after_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_after_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
         ASSERT_EQ(valid_objects_before_alloc + 2, valid_objects_after_alloc);
 
         context.vm().run_heap_reclamation();
 
         EXPECT_EQ(valid_objects_after_alloc - 2,
-                  heap.count_valid_objects_slow());
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(backing));
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(child));
     }
@@ -587,9 +594,11 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_slab_pool();
+        auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
-        uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_before_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
         String *child = thread->make_object_raw<String>(L"tuple-child");
         Tuple *owner = thread->make_object_raw<Tuple>(1);
         owner->initialize_item_unchecked(0, Value::from_oop(child));
@@ -597,17 +606,18 @@ namespace cl
         thread->add_to_zero_count_table_if_needed(owner);
         ASSERT_TRUE(thread->zero_count_table_contains_for_testing(owner));
         ASSERT_FALSE(thread->zero_count_table_contains_for_testing(child));
-        SlabAllocator *owner_slab = heap.slab_for_object_unlocked(owner);
-        SlabAllocator *child_slab = heap.slab_for_object_unlocked(child);
+        SlabAllocator *owner_slab = registry.find_slab_unlocked(owner);
+        SlabAllocator *child_slab = registry.find_slab_unlocked(child);
         ASSERT_TRUE(slab_has_valid_object(owner_slab, owner));
         ASSERT_TRUE(slab_has_valid_object(child_slab, child));
-        uint64_t valid_objects_after_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_after_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
         ASSERT_EQ(valid_objects_before_alloc + 2, valid_objects_after_alloc);
 
         context.vm().run_heap_reclamation();
 
         EXPECT_EQ(valid_objects_after_alloc - 2,
-                  heap.count_valid_objects_slow());
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(owner));
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(child));
     }
@@ -617,34 +627,33 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        auto &registry = context.vm().slab_address_registry();
 
         ValidityCell *current_object = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
         SlabAllocator *initial_slab =
-            heap.slab_for_object_unlocked(current_object);
+            registry.find_slab_unlocked(current_object);
         HeapObject *fresh_slab_object =
-            allocate_until_slab_changes(thread, heap, initial_slab);
+            allocate_until_slab_changes(thread, registry, initial_slab);
         ASSERT_NE(nullptr, fresh_slab_object);
 
         ValidityCell *target = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
         void *target_address = target;
-        SlabAllocator *target_slab = heap.slab_for_object_unlocked(target);
-        ASSERT_EQ(heap.slab_for_object_unlocked(fresh_slab_object),
-                  target_slab);
-        ASSERT_TRUE(heap.has_slab_for_address_for_testing(target_address));
+        SlabAllocator *target_slab = registry.find_slab_unlocked(target);
+        ASSERT_EQ(registry.find_slab_unlocked(fresh_slab_object), target_slab);
+        ASSERT_TRUE(registry.contains_address(target_address));
 
         HeapObject *next_slab_object =
-            allocate_until_slab_changes(thread, heap, target_slab);
+            allocate_until_slab_changes(thread, registry, target_slab);
         ASSERT_NE(nullptr, next_slab_object);
         void *next_slab_address = next_slab_object;
-        ASSERT_NE(target_slab, heap.slab_for_object_unlocked(next_slab_object));
+        ASSERT_NE(target_slab, registry.find_slab_unlocked(next_slab_object));
 
         context.vm().run_heap_reclamation();
 
-        EXPECT_FALSE(heap.has_slab_for_address_for_testing(target_address));
-        EXPECT_TRUE(heap.has_slab_for_address_for_testing(next_slab_address));
+        EXPECT_FALSE(registry.contains_address(target_address));
+        EXPECT_TRUE(registry.contains_address(next_slab_address));
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(target));
     }
 
@@ -653,24 +662,26 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_slab_pool();
+        auto &registry = context.vm().slab_address_registry();
         context.vm().run_heap_reclamation();
         size_t tuple_size = LargeAllocationSize / sizeof(Value);
         Tuple *tuple = thread->make_object_raw<Tuple>(tuple_size);
         void *tuple_address = tuple;
         thread->add_to_zero_count_table_if_needed(tuple);
         ASSERT_TRUE(thread->zero_count_table_contains_for_testing(tuple));
-        ASSERT_TRUE(heap.has_slab_for_address_for_testing(tuple_address));
-        SlabAllocator *slab = heap.slab_for_object_unlocked(tuple);
+        ASSERT_TRUE(registry.contains_address(tuple_address));
+        SlabAllocator *slab = registry.find_slab_unlocked(tuple);
         EXPECT_EQ(1u, slab->slab_pin_count());
-        ASSERT_EQ(1u, slab->count_valid_objects_slow());
-        uint64_t valid_objects_after_alloc = heap.count_valid_objects_slow();
+        ASSERT_EQ(1u, slab->tracked_bump_count_valid_objects_slow());
+        uint64_t valid_objects_after_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
 
         context.vm().run_heap_reclamation();
 
         EXPECT_EQ(valid_objects_after_alloc - 1,
-                  heap.count_valid_objects_slow());
-        EXPECT_FALSE(heap.has_slab_for_address_for_testing(tuple_address));
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
+        EXPECT_FALSE(registry.contains_address(tuple_address));
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(tuple));
     }
 
@@ -679,19 +690,19 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        auto &registry = context.vm().slab_address_registry();
 
         size_t tuple_size = LargeAllocationSize / sizeof(Value);
         Tuple *tuple = thread->make_object_raw<Tuple>(tuple_size);
         void *tuple_address = tuple;
-        SlabAllocator *slab = heap.slab_for_object_unlocked(tuple);
+        SlabAllocator *slab = registry.find_slab_unlocked(tuple);
         ASSERT_FALSE(thread->zero_count_table_contains_for_testing(tuple));
         ASSERT_EQ(1u, slab->slab_pin_count());
         ASSERT_EQ(HeapLifecycleState::Normal, tuple->lifecycle_state());
 
         context.vm().run_heap_reclamation();
 
-        EXPECT_FALSE(heap.has_slab_for_address_for_testing(tuple_address));
+        EXPECT_FALSE(registry.contains_address(tuple_address));
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(tuple));
     }
 
@@ -700,12 +711,12 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        auto &registry = context.vm().slab_address_registry();
 
         size_t tuple_size = LargeAllocationSize / sizeof(Value);
         Tuple *tuple = thread->make_object_raw<Tuple>(tuple_size);
         void *tuple_address = tuple;
-        SlabAllocator *slab = heap.slab_for_object_unlocked(tuple);
+        SlabAllocator *slab = registry.find_slab_unlocked(tuple);
         ASSERT_FALSE(thread->zero_count_table_contains_for_testing(tuple));
         ASSERT_EQ(1u, slab->slab_pin_count());
         ASSERT_EQ(HeapLifecycleState::Normal, tuple->lifecycle_state());
@@ -715,9 +726,9 @@ namespace cl
 
         context.vm().run_heap_reclamation();
 
-        EXPECT_TRUE(heap.has_slab_for_address_for_testing(tuple_address));
+        EXPECT_TRUE(registry.contains_address(tuple_address));
         EXPECT_EQ(0u, slab->slab_pin_count());
-        EXPECT_EQ(1u, slab->count_valid_objects_slow());
+        EXPECT_EQ(1u, slab->tracked_bump_count_valid_objects_slow());
         EXPECT_EQ(HeapLifecycleState::InZct, tuple->lifecycle_state());
         EXPECT_TRUE(thread->zero_count_table_contains_for_testing(tuple));
     }
@@ -727,9 +738,10 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_slab_pool();
         context.vm().run_heap_reclamation();
-        uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_before_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
 
         ValidityCell *object = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
@@ -738,7 +750,7 @@ namespace cl
         ASSERT_EQ(1, object->refcount());
         ASSERT_EQ(HeapLifecycleState::Normal, object->lifecycle_state());
         ASSERT_EQ(valid_objects_before_alloc + 1,
-                  heap.count_valid_objects_slow());
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
 
         context.vm().run_heap_reclamation();
 
@@ -746,7 +758,7 @@ namespace cl
         EXPECT_EQ(HeapLifecycleState::Normal, object->lifecycle_state());
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(object));
         EXPECT_EQ(valid_objects_before_alloc + 1,
-                  heap.count_valid_objects_slow());
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
 
         decref_heap_ptr(object);
         context.vm().run_heap_reclamation();
@@ -757,9 +769,10 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        SlabPool &heap = context.vm().get_slab_pool();
         context.vm().run_heap_reclamation();
-        uint64_t valid_objects_before_alloc = heap.count_valid_objects_slow();
+        uint64_t valid_objects_before_alloc =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
 
         ValidityCell *in_zct = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
@@ -771,7 +784,7 @@ namespace cl
         reclaiming->set_lifecycle_state(HeapLifecycleState::Reclaiming);
         dead->set_lifecycle_state(HeapLifecycleState::Dead);
         ASSERT_EQ(valid_objects_before_alloc + 3,
-                  heap.count_valid_objects_slow());
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
 
         context.vm().run_heap_reclamation();
 
@@ -786,6 +799,6 @@ namespace cl
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(reclaiming));
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(dead));
         EXPECT_EQ(valid_objects_before_alloc + 3,
-                  heap.count_valid_objects_slow());
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
     }
 }  // namespace cl

@@ -1,8 +1,8 @@
 #include "builtin_types/bytearray.h"
 #include "builtin_types/bytes.h"
-#include "memory/global_heap.h"
 #include "memory/heap_constants.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "platform/file_io.h"
@@ -157,9 +157,8 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
     ASSERT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
     context.vm().run_heap_reclamation();
     context.vm().run_heap_reclamation();
-    EXPECT_FALSE(context.vm()
-                     .get_refcounted_global_heap()
-                     .has_slab_for_address_for_testing(backing_address));
+    EXPECT_FALSE(
+        context.vm().slab_address_registry().contains_address(backing_address));
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());
     thread->clear_pending_exception();
@@ -207,10 +206,11 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         target.extract()->items.resize(2);
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->view().data();
-        auto &heap = context.vm().get_refcounted_global_heap();
-        auto &interned = context.vm().get_interned_global_heap();
-        uint64_t objects_before = heap.count_valid_objects_slow();
-        uint64_t interned_before = interned.count_valid_objects_slow();
+        auto &heap = context.vm().get_slab_pool();
+        uint64_t objects_before =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
+        size_t immortal_bytes_before =
+            context.vm().immortal_bytes_reserved_for_testing();
         size_t safepoints = 0;
         context.vm().set_safepoint_callback_for_testing(
             [](void *state, ThreadState *, Value, Value *, CodeObject *,
@@ -223,8 +223,10 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
         ASSERT_EQ(Value::None(), result);
         EXPECT_EQ(0u, safepoints);
-        EXPECT_EQ(objects_before, heap.count_valid_objects_slow());
-        EXPECT_EQ(interned_before, interned.count_valid_objects_slow());
+        EXPECT_EQ(objects_before,
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
+        EXPECT_EQ(immortal_bytes_before,
+                  context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->view().data());
         EXPECT_EQ(64u, target.extract()->items.capacity());
         EXPECT_EQ(kind >= 3 ? 2u : 4u, target.extract()->size());
@@ -281,15 +283,18 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
         target.extract()->items[1] = 'B';
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->items.data();
-        auto &heap = context.vm().get_refcounted_global_heap();
-        auto &interned = context.vm().get_interned_global_heap();
-        auto objects_before = heap.count_valid_objects_slow();
-        auto interned_before = interned.count_valid_objects_slow();
+        auto &heap = context.vm().get_slab_pool();
+        auto objects_before =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
+        size_t immortal_bytes_before =
+            context.vm().immortal_bytes_reserved_for_testing();
         ASSERT_EQ(Value::None(), thread->call_clovervm_function(
                                      function.value(), target.raw_value(),
                                      key.value(), source.value()));
-        EXPECT_EQ(objects_before, heap.count_valid_objects_slow());
-        EXPECT_EQ(interned_before, interned.count_valid_objects_slow());
+        EXPECT_EQ(objects_before,
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
+        EXPECT_EQ(immortal_bytes_before,
+                  context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->items.data());
         EXPECT_EQ(64u, target.extract()->items.capacity());
         const uint8_t expected[] = {'A', 'C', 'D', 'B'};
@@ -492,10 +497,11 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         ASSERT_FALSE(mutate().is_exception_marker());
         reset();
         context.vm().clear_safepoint_request();
-        auto &heap = context.vm().get_refcounted_global_heap();
-        auto &interned = context.vm().get_interned_global_heap();
-        uint64_t objects_before = heap.count_valid_objects_slow();
-        uint64_t interned_before = interned.count_valid_objects_slow();
+        auto &heap = context.vm().get_slab_pool();
+        uint64_t objects_before =
+            heap.count_valid_objects_in_tracked_bump_slabs_slow();
+        size_t immortal_bytes_before =
+            context.vm().immortal_bytes_reserved_for_testing();
         const void *backing = target.extract()->view().data();
         size_t safepoints = 0;
         context.vm().set_safepoint_callback_for_testing(
@@ -510,8 +516,10 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         EXPECT_EQ(operation == 0 ? Value::from_smi('C') : Value::None(),
                   result);
         EXPECT_EQ(0u, safepoints);
-        EXPECT_EQ(objects_before, heap.count_valid_objects_slow());
-        EXPECT_EQ(interned_before, interned.count_valid_objects_slow());
+        EXPECT_EQ(objects_before,
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
+        EXPECT_EQ(immortal_bytes_before,
+                  context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->view().data());
         EXPECT_EQ(64u, target.extract()->items.capacity());
         std::string expected = operation == 0   ? "AB"

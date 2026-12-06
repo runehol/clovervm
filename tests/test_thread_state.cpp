@@ -132,7 +132,7 @@ namespace cl
     {
         test::VmTestContext context;
         ThreadState *parent = context.thread();
-        GlobalHeap &heap = context.vm().get_refcounted_global_heap();
+        auto &registry = context.vm().slab_address_registry();
         size_t parent_zct_size = parent->zero_count_table_size();
         String *string;
         SlabAllocator *slab;
@@ -144,7 +144,7 @@ namespace cl
                 string = child.make_object_raw<String>(L"adopted-zct");
                 child.add_to_zero_count_table_if_needed(string);
             }
-            slab = heap.slab_for_object_unlocked(string);
+            slab = registry.find_slab_unlocked(string);
             ASSERT_EQ(2u, slab->slab_pin_count());
             ASSERT_TRUE(child.zero_count_table_contains_for_testing(string));
 
@@ -155,7 +155,7 @@ namespace cl
             EXPECT_TRUE(parent->zero_count_table_contains_for_testing(string));
         }
 
-        EXPECT_TRUE(heap.has_slab_for_address_for_testing(string));
+        EXPECT_TRUE(registry.contains_address(string));
         EXPECT_EQ(1u, slab->slab_pin_count());
         EXPECT_TRUE(parent->zero_count_table_contains_for_testing(string));
     }
