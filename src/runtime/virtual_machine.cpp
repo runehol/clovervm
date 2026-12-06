@@ -41,8 +41,8 @@
 #include "import_system/module_global.h"
 #include "import_system/native_extension_loader_internal.h"
 #include "jit/code_cache.h"
+#include "memory/bump_heap.h"
 #include "memory/heap_reclamation.h"
-#include "memory/immortal_heap.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/scoped_root.h"
 #include "object_model/bound_method.h"
@@ -519,7 +519,8 @@ namespace cl
         const std::lock_guard<std::mutex> lock(immortal_allocator_mutex);
         if(immortal_allocator == nullptr)
         {
-            immortal_allocator = std::make_unique<ImmortalHeap>(slab_pool);
+            immortal_allocator =
+                std::make_unique<BumpHeap>(slab_pool, value_interned_ptr_tag);
         }
         return immortal_allocator->allocate(n_bytes);
     }

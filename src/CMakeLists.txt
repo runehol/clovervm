@@ -353,8 +353,8 @@ add_library(libclovervm_objects OBJECT
     memory/slab_allocator.h
     memory/heap_space.cpp
     memory/heap_space.h
-    memory/immortal_heap.cpp
-    memory/immortal_heap.h
+    memory/bump_heap.cpp
+    memory/bump_heap.h
     memory/heap_object_copy.cpp
     memory/heap_object_copy.h
     api/clover_entry.cpp

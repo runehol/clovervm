@@ -1,5 +1,5 @@
 #include "builtin_types/tuple.h"
-#include "memory/immortal_heap.h"
+#include "memory/bump_heap.h"
 #include "memory/slab_address_registry.h"
 #include "memory/thread_local_heap.h"
 #include "object_model/refcount.h"
@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 #include <new>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 using namespace cl;
@@ -168,7 +169,7 @@ TEST(SlabAddressRegistry, RegistersAndUnregistersEveryGranule)
     EXPECT_FALSE(registry.contains_address(slab.end() - 1));
 }
 
-TEST(SlabPool, ImmortalHeapReusesReturnedThreadLocalSlab)
+TEST(SlabPool, BumpHeapReusesReturnedThreadLocalSlab)
 {
     SlabAddressRegistry registry;
     SlabPool pool;
@@ -187,7 +188,7 @@ TEST(SlabPool, ImmortalHeapReusesReturnedThreadLocalSlab)
     EXPECT_FALSE(slab->is_initialized());
     EXPECT_FALSE(registry.contains_address(slab->start()));
 
-    ImmortalHeap immortal_heap(pool);
+    BumpHeap immortal_heap(pool, value_interned_ptr_tag);
     HeapAllocation allocation = immortal_heap.allocate(sizeof(HeapObject));
     ASSERT_EQ(slab, allocation.slab);
     EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
@@ -850,9 +851,12 @@ TEST(SlabPool, DedicatedLargeObjectMarksOnlyBitZero)
     EXPECT_EQ(1u, slab->slab_pin_count());
 }
 
-TEST(ImmortalHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
+TEST(BumpHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
 {
     SlabPool pool(SlabLookupGranuleSize);
+    BumpHeap other_heap(pool, value_refcounted_ptr_tag);
+    HeapAllocation other = other_heap.allocate(1);
+    *other.memory = 'x';
     constexpr size_t small_size = SlabLookupGranuleSize / 2;
     constexpr size_t large_size = LargeAllocationSize + 8;
     constexpr size_t large_extent = LargeAllocationSize + value_ptr_granularity;
@@ -861,7 +865,7 @@ TEST(ImmortalHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
     HeapAllocation large;
 
     {
-        ImmortalHeap heap(pool);
+        BumpHeap heap(pool, value_interned_ptr_tag);
         EXPECT_EQ(0u, heap.bytes_reserved_for_testing());
         first = heap.allocate(small_size);
         EXPECT_EQ(small_size, heap.bytes_reserved_for_testing());
@@ -886,7 +890,116 @@ TEST(ImmortalHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
             EXPECT_EQ(allocation.slab->start() + value_interned_ptr_tag,
                       allocation.memory);
         }
+
+        heap.release_slabs();
+        EXPECT_EQ(0u, heap.bytes_reserved_for_testing());
+        EXPECT_EQ(2u, pool.empty_slab_cache_size_for_testing());
+        heap.release_slabs();
+        EXPECT_EQ(2u, pool.empty_slab_cache_size_for_testing());
     }
 
-    EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
+    EXPECT_EQ(2u, pool.empty_slab_cache_size_for_testing());
+    EXPECT_EQ('x', *other.memory);
+    EXPECT_EQ(other.slab, other_heap.allocate(1).slab);
+    EXPECT_EQ(second.slab, pool.acquire_slab());
+    EXPECT_EQ(first.slab, pool.acquire_slab());
+}
+
+TEST(BumpHeap, DestructionReturnsDedicatedAndOrdinarySlabs)
+{
+    // Use a pool size equal to the dedicated extent so both returns are visible
+    // through the cache.
+    SlabPool pool(LargeAllocationSize + value_refcounted_ptr_tag);
+    SlabAllocator *ordinary_slab;
+    SlabAllocator *dedicated_slab;
+    {
+        BumpHeap heap(pool, value_refcounted_ptr_tag);
+        ordinary_slab = heap.allocate(1).slab;
+        HeapAllocation dedicated = heap.allocate(LargeAllocationSize);
+        dedicated_slab = dedicated.slab;
+        ASSERT_NE(ordinary_slab, dedicated_slab);
+        EXPECT_EQ(dedicated_slab->start() + value_refcounted_ptr_tag,
+                  dedicated.memory);
+    }
+
+    EXPECT_EQ(2u, pool.empty_slab_cache_size_for_testing());
+    EXPECT_EQ(dedicated_slab, pool.acquire_slab());
+    EXPECT_EQ(ordinary_slab, pool.acquire_slab());
+}
+
+TEST(BumpHeap, StandardSwapTransfersPoolsOffsetsAndAllocationState)
+{
+    SlabPool left_pool(SlabLookupGranuleSize);
+    SlabPool right_pool(SlabLookupGranuleSize);
+    SlabAllocator *left_slab;
+    SlabAllocator *right_slab;
+    SlabAllocator *left_refill;
+    SlabAllocator *right_refill;
+    {
+        BumpHeap left(left_pool, value_refcounted_ptr_tag);
+        BumpHeap right(right_pool, value_interned_ptr_tag);
+        HeapAllocation left_first = left.allocate(value_ptr_granularity);
+        HeapAllocation right_first = right.allocate(2 * value_ptr_granularity);
+        left_slab = left_first.slab;
+        right_slab = right_first.slab;
+        *left_first.memory = 'l';
+        *right_first.memory = 'r';
+
+        std::swap(left, right);
+        EXPECT_EQ(0u, left_pool.empty_slab_cache_size_for_testing());
+        EXPECT_EQ(0u, right_pool.empty_slab_cache_size_for_testing());
+        EXPECT_EQ(2 * value_ptr_granularity, left.bytes_reserved_for_testing());
+        EXPECT_EQ(value_ptr_granularity, right.bytes_reserved_for_testing());
+        EXPECT_EQ(right_first.memory + 2 * value_ptr_granularity,
+                  left.allocate(1).memory);
+        EXPECT_EQ(left_first.memory + value_ptr_granularity,
+                  right.allocate(1).memory);
+        EXPECT_EQ('l', *left_first.memory);
+        EXPECT_EQ('r', *right_first.memory);
+
+        constexpr size_t refill_size =
+            SlabLookupGranuleSize - value_ptr_granularity;
+        HeapAllocation left_next = left.allocate(refill_size);
+        HeapAllocation right_next = right.allocate(refill_size);
+        left_refill = left_next.slab;
+        right_refill = right_next.slab;
+        EXPECT_EQ(left_refill->start() + value_interned_ptr_tag,
+                  left_next.memory);
+        EXPECT_EQ(right_refill->start() + value_refcounted_ptr_tag,
+                  right_next.memory);
+    }
+
+    EXPECT_EQ(2u, left_pool.empty_slab_cache_size_for_testing());
+    EXPECT_EQ(2u, right_pool.empty_slab_cache_size_for_testing());
+    EXPECT_EQ(right_refill, left_pool.acquire_slab());
+    EXPECT_EQ(left_slab, left_pool.acquire_slab());
+    EXPECT_EQ(left_refill, right_pool.acquire_slab());
+    EXPECT_EQ(right_slab, right_pool.acquire_slab());
+}
+
+TEST(BumpHeap, MoveAssignmentReturnsTheDestinationsOldSlabs)
+{
+    SlabPool destination_pool;
+    SlabPool source_pool;
+    {
+        BumpHeap destination(destination_pool, value_refcounted_ptr_tag);
+        BumpHeap source(source_pool, value_interned_ptr_tag);
+        SlabAllocator *old_destination_slab = destination.allocate(1).slab;
+        HeapAllocation original_source = source.allocate(1);
+
+        destination = std::move(source);
+        EXPECT_EQ(1u, destination_pool.empty_slab_cache_size_for_testing());
+        EXPECT_EQ(old_destination_slab, destination_pool.acquire_slab());
+        EXPECT_EQ(0u, source_pool.empty_slab_cache_size_for_testing());
+        EXPECT_EQ(0u, source.bytes_reserved_for_testing());
+        source.release_slabs();
+
+        BumpHeap &same_heap = destination;
+        destination = std::move(same_heap);
+        EXPECT_EQ(0u, source_pool.empty_slab_cache_size_for_testing());
+        EXPECT_EQ(original_source.memory + value_ptr_granularity,
+                  destination.allocate(1).memory);
+    }
+
+    EXPECT_EQ(1u, source_pool.empty_slab_cache_size_for_testing());
 }

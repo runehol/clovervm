@@ -1,0 +1,68 @@
+#ifndef CL_BUMP_HEAP_H
+#define CL_BUMP_HEAP_H
+
+#include "memory/heap_constants.h"
+#include "memory/heap_construction.h"
+#include <cassert>
+#include <cstddef>
+#include <vector>
+
+namespace cl
+{
+    class SlabPool;
+
+    // The pool owns the mappings. The caller serializes access and retires
+    // all objects before the heap returns its slabs.
+    class BumpHeap
+    {
+    public:
+        BumpHeap(SlabPool &pool, size_t allocation_offset);
+        ~BumpHeap();
+
+        BumpHeap(const BumpHeap &) = delete;
+        BumpHeap &operator=(const BumpHeap &) = delete;
+        BumpHeap(BumpHeap &&other) noexcept;
+        BumpHeap &operator=(BumpHeap &&other) noexcept;
+
+        // Requires an active heap, before release_slabs() or a move from it.
+        HeapAllocation allocate(size_t n_bytes)
+        {
+            assert(current_slab != nullptr);
+            if(likely(n_bytes < LargeAllocationSize))
+            {
+                char *memory = current_slab->bump_allocate(n_bytes);
+                if(likely(memory != nullptr))
+                {
+                    return {memory, current_slab};
+                }
+            }
+
+            return allocate_slow(n_bytes);
+        }
+
+        // Leaves the heap empty. All references into its slabs must be retired.
+        void release_slabs() noexcept;
+
+        // Includes alignment padding, but excludes unused slab space.
+        size_t bytes_reserved_for_testing() const
+        {
+            return current_slab == nullptr
+                       ? 0
+                       : bytes_reserved_outside_current_slab +
+                             current_slab->bump_bytes_reserved();
+        }
+
+    private:
+        NOINLINE HeapAllocation allocate_slow(size_t n_bytes);
+        SlabAllocator *initialize_slab(SlabAllocator *slab);
+        void take_state(BumpHeap &other) noexcept;
+
+        SlabPool *pool = nullptr;
+        size_t allocation_offset = 0;
+        std::vector<SlabAllocator *> slabs;
+        SlabAllocator *current_slab = nullptr;
+        size_t bytes_reserved_outside_current_slab = 0;
+    };
+}  // namespace cl
+
+#endif  // CL_BUMP_HEAP_H

@@ -25,7 +25,8 @@ calls `initialize` before installing it as its current slab or allocating from
 it.
 
 Each `ThreadLocalHeap` supplies its tag offset when it initializes a slab.
-The VM owns the shared, lazily created `ImmortalHeap` for immortal allocations.
+The VM owns a shared, lazily created `BumpHeap` for immortal allocations.
+The constructor takes the allocation offset used to prepare each slab.
 Its mutex covers slab acquisition and byte reservation. Object construction
 runs after releasing the mutex. The ordinary and immortal allocators share
 one VM slab pool.
@@ -35,9 +36,12 @@ slabs in `TrackedBump` mode before registering them. On release, they verify
 that the slab is empty and unpinned, unregister it while it is initialized,
 then deinitialize it before returning it to the pool. The registry uses its
 own lock for updates. Reclamation looks up slabs without locking at a committed
-safepoint. `ImmortalHeap` uses `Bump` mode, skips registration, and holds its
-slabs for the life of the VM. The stable heap can use the registry if a caller
-needs address-to-slab lookup.
+safepoint. `BumpHeap` uses `Bump` mode and skips registration. It records all
+slabs it acquires and returns them to the pool on explicit release or
+destruction, after its objects have been retired. Move operations transfer
+the slab list, allocation state, and pool association together. The VM's
+immortal allocator holds its slabs until shutdown. The stable heap can use
+the registry when it needs address-to-slab lookup.
 
 A newly mapped slab starts `Uninitialized`. The pool hands out and takes back
 slabs in that state. Allocation and reclamation methods require an initialized
