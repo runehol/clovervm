@@ -550,7 +550,7 @@ but no production copying adapter. The mark phase remains usable.
    The [copying-adapter investigation](gc-copying-adapter-readiness.md) records
    current code evidence and preparatory slices. Source selection and
    single-object copying are exercised in the isolated heap; live-layout queries,
-   the transitional header, and raw HeapSpace allocation do not enable runtime
+   the transitional header, and raw BumpHeap allocation do not enable runtime
    movement.
 
 The first slice's test-only source header models normal versus forwarded state;

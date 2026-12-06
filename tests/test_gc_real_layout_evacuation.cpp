@@ -3,8 +3,9 @@
 #include "gc/evacuation_destinations.h"
 #include "gc/evacuation_spaces.h"
 #include "gc/remembered_set.h"
+#include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
-#include "memory/heap_space.h"
+#include "memory/slab_pool.h"
 #include "object_model/overflow_slots.h"
 #include "runtime/fatal.h"
 
@@ -40,7 +41,7 @@ namespace
     // These objects never enter the RC heap or ZCT. Initialize fixture edges
     // without retaining stores, and discard raw slabs without releasing cells
     // or invoking destructors (including after destructive forwarding).
-    OverflowSlots *make_slots(HeapSpace &space, uint32_t capacity,
+    OverflowSlots *make_slots(BumpHeap &space, uint32_t capacity,
                               HeapGenerationState generation)
     {
         auto *object = std::construct_at(
@@ -245,8 +246,9 @@ namespace
 
     TEST(GCRealLayoutEvacuation, MinorUsesRememberedSlotsAndRetainsDestinations)
     {
-        HeapSpace old;
-        HeapSpace non_moving;
+        SlabPool pool;
+        BumpHeap old(pool, value_refcounted_ptr_tag);
+        BumpHeap non_moving(pool, value_refcounted_ptr_tag);
         auto *old_owner = make_slots(old, 1, HeapGenerationState::Old);
         auto *fixed_owner = make_slots(non_moving, 1, HeapGenerationState::Old);
         fixed_owner->make_non_moving();
@@ -255,7 +257,7 @@ namespace
         RememberedSet remembered;
         WeakRoot dead{nullptr};
         {
-            HeapSpace nursery;
+            BumpHeap nursery(pool, value_refcounted_ptr_tag);
             auto *first = make_slots(nursery, 3, HeapGenerationState::Young);
             auto *second = make_slots(nursery, 1, HeapGenerationState::Young);
             dead.target = make_slots(nursery, 0, HeapGenerationState::Young);
@@ -319,8 +321,9 @@ namespace
 
     TEST(GCRealLayoutEvacuation, SuccessiveMinorsConsumeHandedOffOwners)
     {
-        HeapSpace old;
-        HeapSpace non_moving;
+        SlabPool pool;
+        BumpHeap old(pool, value_refcounted_ptr_tag);
+        BumpHeap non_moving(pool, value_refcounted_ptr_tag);
         auto *owner = make_slots(old, 2, HeapGenerationState::Old);
         auto *fixed = make_slots(non_moving, 1, HeapGenerationState::Old);
         auto *overwritten = make_slots(old, 1, HeapGenerationState::Old);
@@ -330,7 +333,7 @@ namespace
         for(size_t iteration = 0; iteration < 2; ++iteration)
         {
             {
-                HeapSpace nursery;
+                BumpHeap nursery(pool, value_refcounted_ptr_tag);
                 auto *dead = make_slots(nursery, 0, HeapGenerationState::Young);
                 auto *live = make_slots(nursery, 1, HeapGenerationState::Young);
                 connect(live, 0, live);
@@ -419,8 +422,9 @@ namespace
 
     TEST(GCRealLayoutEvacuation, FullRepairsMixedCyclesAndRealWeakRoots)
     {
-        HeapSpace next_old;
-        HeapSpace non_moving;
+        SlabPool pool;
+        BumpHeap next_old(pool, value_refcounted_ptr_tag);
+        BumpHeap non_moving(pool, value_refcounted_ptr_tag);
         auto *owner = make_slots(non_moving, 1, HeapGenerationState::Old);
         auto *dead_fixed = make_slots(non_moving, 0, HeapGenerationState::Old);
         owner->make_non_moving();
@@ -431,8 +435,8 @@ namespace
         WeakRoot fixed{dead_fixed};
         WeakRoot fresh{nullptr};
         {
-            HeapSpace nursery;
-            HeapSpace previous_old;
+            BumpHeap nursery(pool, value_refcounted_ptr_tag);
+            BumpHeap previous_old(pool, value_refcounted_ptr_tag);
             auto *first = make_slots(nursery, 2, HeapGenerationState::Young);
             auto *second =
                 make_slots(previous_old, 1, HeapGenerationState::Old);
@@ -506,11 +510,12 @@ namespace
          CapacityTailEdgesSurviveGrowthAndSourceDisposal)
     {
         constexpr uint32_t capacity = DefaultSlabSize / sizeof(Value) + 1;
-        HeapSpace old;
-        HeapSpace non_moving;
+        SlabPool pool;
+        BumpHeap old(pool, value_refcounted_ptr_tag);
+        BumpHeap non_moving(pool, value_refcounted_ptr_tag);
         HeapObject *root;
         {
-            HeapSpace nursery;
+            BumpHeap nursery(pool, value_refcounted_ptr_tag);
             std::array<OverflowSlots *, 4> objects;
             for(auto &object: objects)
             {
@@ -542,11 +547,10 @@ namespace
             collection.finish();
             ASSERT_EQ(5u, adapter.copies().size());
             adapter.expect_canonical_copies();
-            for(const HeapSpace *space: {&old, &non_moving})
+            for(BumpHeap *space: {&old, &non_moving})
             {
                 size_t mappings = 0;
-                space->visit_memory_ranges(
-                    [&](uintptr_t, uintptr_t) { ++mappings; });
+                space->visit_slabs([&](const SlabAllocator &) { ++mappings; });
                 EXPECT_GE(mappings, 2u);
             }
         }

@@ -25,7 +25,8 @@ calls `initialize` before installing it as its current slab or allocating from
 it.
 
 Each `ThreadLocalHeap` supplies its tag offset when it initializes a slab.
-The VM owns the shared, lazily created `ImmortalHeap` for immortal allocations.
+The VM owns a shared, lazily created `BumpHeap` for immortal allocations.
+The constructor takes the allocation offset used to prepare each slab.
 Its mutex covers slab acquisition and byte reservation. Object construction
 runs after releasing the mutex. The ordinary and immortal allocators share
 one VM slab pool.
@@ -35,9 +36,12 @@ slabs in `TrackedBump` mode before registering them. On release, they verify
 that the slab is empty and unpinned, unregister it while it is initialized,
 then deinitialize it before returning it to the pool. The registry uses its
 own lock for updates. Reclamation looks up slabs without locking at a committed
-safepoint. `ImmortalHeap` uses `Bump` mode, skips registration, and holds its
-slabs for the life of the VM. The stable heap can use the registry if a caller
-needs address-to-slab lookup.
+safepoint. `BumpHeap` uses `Bump` mode and skips registration. It records all
+slabs it acquires and returns them to the pool on explicit release or
+destruction, after its objects have been retired. Move operations transfer
+the slab list, allocation state, and pool association together. The VM's
+immortal allocator holds its slabs until shutdown. The stable heap can use
+the registry when it needs address-to-slab lookup.
 
 A newly mapped slab starts `Uninitialized`. The pool hands out and takes back
 slabs in that state. Allocation and reclamation methods require an initialized
@@ -55,7 +59,7 @@ computes the usable bounds, and prepares the metadata for the selected role.
 Stable slabs require a positive stride that preserves the pointer tag. Both
 bump roles require a zero stride. Initialization requires an uninitialized slab
 and selects the allocation role. The current implementation supports
-`Uninitialized`, `TrackedBump`, and `Bump`.
+`Uninitialized`, `TrackedBump`, `Bump`, and raw `Stable` slots.
 
 | Role | Allocation and reclamation |
 |---|---|
@@ -80,8 +84,8 @@ thread-local heap's inline allocation and out-of-line refill structure. Round
 each full allocation extent once to the pointer-tag alignment. The inline
 moving entry point checks whether the aligned extent fits and advances the
 cursor. On exhaustion, the refill path acquires a slab large enough and
-completes the reservation. `HeapSpace` remains storage for the isolated
-copying collector. [Thread-local allocation](../src/memory/thread_local_heap.h) · [Isolated heap storage](../src/memory/heap_space.cpp)
+completes the reservation. `BumpHeap` remains storage for the isolated
+copying collector. [Thread-local allocation](../src/memory/thread_local_heap.h) · [Isolated heap storage](../src/memory/bump_heap.cpp)
 
 Worklist evacuation discovers objects through roots and references. The moving
 allocation path can therefore omit per-object occupancy updates. Once evacuation
@@ -139,13 +143,13 @@ objects and performs any required native teardown. The allocator then sets the
 retired slots' free bits. The first version sweeps eagerly at the safepoint.
 
 Stable initialization derives the active bitmap word count from the number of
-slots. Padding bits in the last active word stay zero. Each current slab keeps
-a word cursor and a cached free mask. Find the next free slot by counting
-trailing zeros in a nonempty mask and clear that bit on allocation. When the
-mask is exhausted, check the active word bound before loading another word.
-Sweep refreshes the affected cursors and masks before threads resume so
-allocation can find newly freed holes earlier in a slab. This keeps free-slot
-bookkeeping in slab metadata and avoids writing links into reclaimed slots.
+slots. Padding bits in the last active word stay zero. Each slab keeps a word
+cursor and reads the current free mask directly from the bitmap. Allocation
+uses the lowest set bit and clears it. When a word is exhausted, the slow path
+checks the active word bound before loading another word. Releasing a slot
+sets its bit and rewinds the cursor if the slot is in an earlier word. This
+keeps free-slot bookkeeping in slab metadata and avoids writing links into
+reclaimed slots.
 
 ### First milestone and open choices
 

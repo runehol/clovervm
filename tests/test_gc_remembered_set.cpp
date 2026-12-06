@@ -1,6 +1,7 @@
 #include "gc/remembered_set.h"
 
-#include "memory/heap_space.h"
+#include "memory/bump_heap.h"
+#include "memory/slab_pool.h"
 
 #include <gtest/gtest.h>
 
@@ -20,7 +21,7 @@ namespace
     using namespace cl;
     using namespace cl::gc;
 
-    HeapObject *make_header(HeapSpace &space, HeapGenerationState generation)
+    HeapObject *make_header(BumpHeap &space, HeapGenerationState generation)
     {
         auto *object = std::construct_at(
             reinterpret_cast<HeapObject *>(space.allocate(sizeof(HeapObject))),
@@ -45,7 +46,8 @@ namespace
 
     TEST(GCRememberedSet, FiltersStoresAndDeduplicatesWithHeaderState)
     {
-        HeapSpace objects;
+        SlabPool pool;
+        BumpHeap objects(pool, value_refcounted_ptr_tag);
         auto *young = make_header(objects, HeapGenerationState::Young);
         auto *old_child = make_header(objects, HeapGenerationState::Old);
         auto *owner = make_header(objects, HeapGenerationState::Old);
@@ -78,7 +80,8 @@ namespace
 
     TEST(GCRememberedSet, PreconditionedRecordingCrossesAndReusesBlocks)
     {
-        HeapSpace objects;
+        SlabPool pool;
+        BumpHeap objects(pool, value_refcounted_ptr_tag);
         std::vector<HeapObject *> owners;
         for(size_t index = 0; index < 1023; ++index)
         {
@@ -116,7 +119,8 @@ namespace
 
     TEST(GCRememberedSet, PreservesOtherHeaderStateForBothMobilities)
     {
-        HeapSpace objects;
+        SlabPool pool;
+        BumpHeap objects(pool, value_refcounted_ptr_tag);
         auto *young = make_header(objects, HeapGenerationState::Young);
         auto *movable = make_header(objects, HeapGenerationState::Old);
         auto *fixed = make_header(objects, HeapGenerationState::Old);
@@ -141,7 +145,8 @@ namespace
 
     TEST(GCRememberedSet, IteratesOnlyActivePrefixesAcrossBlockReuse)
     {
-        HeapSpace objects;
+        SlabPool pool;
+        BumpHeap objects(pool, value_refcounted_ptr_tag);
         auto *young = make_header(objects, HeapGenerationState::Young);
         std::vector<HeapObject *> owners;
         for(size_t index = 0; index < 1534; ++index)
@@ -188,7 +193,8 @@ namespace
     {
         RememberedSet set;
         {
-            HeapSpace objects;
+            SlabPool pool;
+            BumpHeap objects(pool, value_refcounted_ptr_tag);
             auto *young = make_header(objects, HeapGenerationState::Young);
             for(size_t index = 0; index < 1023; ++index)
             {
@@ -202,7 +208,8 @@ namespace
         EXPECT_EQ(0u, visits);
         set.clear_after_collection();
         {
-            HeapSpace replacement;
+            SlabPool pool;
+            BumpHeap replacement(pool, value_refcounted_ptr_tag);
             auto *young = make_header(replacement, HeapGenerationState::Young);
             auto *owner = make_header(replacement, HeapGenerationState::Old);
             set.record_store(owner, young);
@@ -235,7 +242,8 @@ namespace
                     SCOPED_TRACE(static_cast<int>(cache));
                     SCOPED_TRACE(destination_count);
                     SCOPED_TRACE(source_count);
-                    HeapSpace objects;
+                    SlabPool pool;
+                    BumpHeap objects(pool, value_refcounted_ptr_tag);
                     auto *young =
                         make_header(objects, HeapGenerationState::Young);
                     std::vector<HeapObject *> owners;
@@ -326,7 +334,8 @@ namespace
 
     TEST(GCRememberedSet, SpliceExchangesSpareChainsAndResealsOnRefill)
     {
-        HeapSpace objects;
+        SlabPool pool;
+        BumpHeap objects(pool, value_refcounted_ptr_tag);
         auto *young = make_header(objects, HeapGenerationState::Young);
         auto make_owners = [&](size_t count) {
             std::vector<HeapObject *> owners;
@@ -431,7 +440,8 @@ namespace
 
     TEST(GCRememberedSet, FreshSourcesReceiveTheReceiversDisplacedCache)
     {
-        HeapSpace objects;
+        SlabPool pool;
+        BumpHeap objects(pool, value_refcounted_ptr_tag);
         auto *young = make_header(objects, HeapGenerationState::Young);
         auto *owner = make_header(objects, HeapGenerationState::Old);
         auto *replacement = make_header(objects, HeapGenerationState::Old);
@@ -481,7 +491,8 @@ namespace
 
     TEST(GCRememberedSet, ChainedHandoffsSurviveSourceDestruction)
     {
-        HeapSpace objects;
+        SlabPool pool;
+        BumpHeap objects(pool, value_refcounted_ptr_tag);
         auto *young = make_header(objects, HeapGenerationState::Young);
         std::vector<HeapObject *> owners;
         for(size_t index = 0; index < 1023; ++index)
@@ -521,7 +532,8 @@ namespace
 
     TEST(GCRememberedSet, SourceCanBeReusedWithoutLosingTransferredMembership)
     {
-        HeapSpace objects;
+        SlabPool pool;
+        BumpHeap objects(pool, value_refcounted_ptr_tag);
         auto *young = make_header(objects, HeapGenerationState::Young);
         auto *first = make_header(objects, HeapGenerationState::Old);
         auto *second = make_header(objects, HeapGenerationState::Old);
@@ -557,7 +569,8 @@ namespace
 
     TEST(GCRememberedSet, HeaderMembershipCanBelongToAnotherThreadSet)
     {
-        HeapSpace objects;
+        SlabPool pool;
+        BumpHeap objects(pool, value_refcounted_ptr_tag);
         auto *young = make_header(objects, HeapGenerationState::Young);
         auto *owner = make_header(objects, HeapGenerationState::Old);
         RememberedSet first;

@@ -1,0 +1,101 @@
+#include "memory/bump_heap.h"
+
+#include "memory/slab_pool.h"
+#include "object_model/value_tags.h"
+#include "runtime/fatal.h"
+
+#include <cassert>
+#include <cstdint>
+#include <utility>
+
+namespace cl
+{
+    BumpHeap::BumpHeap(SlabPool &pool, size_t allocation_offset)
+        : pool(&pool), allocation_offset(allocation_offset),
+          current_slab(initialize_slab(pool.acquire_slab()))
+    {
+    }
+
+    BumpHeap::~BumpHeap() { release_slabs(); }
+
+    BumpHeap::BumpHeap(BumpHeap &&other) noexcept { take_state(other); }
+
+    BumpHeap &BumpHeap::operator=(BumpHeap &&other) noexcept
+    {
+        if(this != &other)
+        {
+            release_slabs();
+            take_state(other);
+        }
+        return *this;
+    }
+
+    void BumpHeap::take_state(BumpHeap &other) noexcept
+    {
+        assert(slabs.empty());
+        pool = std::exchange(other.pool, nullptr);
+        allocation_offset = std::exchange(other.allocation_offset, 0);
+        slabs.swap(other.slabs);
+        current_slab = std::exchange(other.current_slab, nullptr);
+        bytes_reserved_outside_current_slab =
+            std::exchange(other.bytes_reserved_outside_current_slab, 0);
+    }
+
+    void BumpHeap::release_slabs() noexcept
+    {
+        for(SlabAllocator *slab: slabs)
+        {
+            slab->bump_deinitialize();
+            pool->return_empty_slab(slab);
+        }
+        slabs.clear();
+        current_slab = nullptr;
+        bytes_reserved_outside_current_slab = 0;
+    }
+
+    void BumpHeap::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
+    {
+        for(SlabAllocator *slab: slabs)
+        {
+            visitor(*slab);
+        }
+    }
+
+    SlabAllocator *BumpHeap::initialize_slab(SlabAllocator *slab)
+    {
+        slab->initialize(SlabMode::Bump, allocation_offset);
+        slabs.push_back(slab);
+        return slab;
+    }
+
+    char *BumpHeap::allocate_slow(size_t n_bytes)
+    {
+        SlabAllocator *slab;
+        if(n_bytes >= LargeAllocationSize)
+        {
+            size_t padding =
+                (size_t(0) - n_bytes) & (value_ptr_granularity - 1);
+            size_t aligned_size = n_bytes + padding;
+            if(unlikely(aligned_size < n_bytes ||
+                        aligned_size > SIZE_MAX - allocation_offset))
+            {
+                fatal("large allocation size overflow");
+            }
+
+            slab = initialize_slab(
+                pool->acquire_slab(allocation_offset + aligned_size));
+            bytes_reserved_outside_current_slab += aligned_size;
+        }
+        else
+        {
+            bytes_reserved_outside_current_slab +=
+                current_slab->bump_bytes_reserved();
+            current_slab = initialize_slab(pool->acquire_slab());
+            slab = current_slab;
+        }
+
+        char *memory = slab->bump_allocate(n_bytes);
+        assert(memory != nullptr);
+        return memory;
+    }
+}  // namespace cl

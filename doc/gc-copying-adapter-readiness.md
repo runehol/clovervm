@@ -20,9 +20,9 @@ placement, RC lifetime authority, or the paused frame-state work.
 
 The generic collector is ahead of the runtime adapter. Strong/weak slot repair
 is implemented. A classification-only index now works with real headers in raw
-HeapSpace storage. Runtime source selection, forwarding, admitted copying, and
-integrated destination ownership are not wired into CloverHeapAdapter. Adding those methods to
-`CloverHeapAdapter` now would hide missing invariants behind an apparently
+BumpHeap storage. Runtime source selection, forwarding, admitted copying, and
+integrated destination ownership are not wired into CloverHeapAdapter. Adding
+those methods to `CloverHeapAdapter` now would hide missing invariants behind an apparently
 complete interface.
 
 Raw byte copying, source containment, borrowed destination storage, and
@@ -40,12 +40,12 @@ These preparatory changes do not require a nursery or physical relocation.
 | Current code | Established | Still missing for copying |
 |---|---|---|
 | [HeapObject](../src/object_model/heap_object.h) | Contains standalone eight-byte HeapHeader with generation/lifecycle/native-ID/aux/RC and tested forwarding encoding | Runtime source-space selection, remembered coverage, and admitted production forwarding |
-| [EvacuationSpaces](../src/gc/evacuation_spaces.h) | Sorted selected-space mapping index; validates source generation/NonMoving state even after forwarding | Runtime space-role selection and lifetime, layout admission, and adapter integration |
+| [EvacuationSpaces](../src/gc/evacuation_spaces.h) | Collection-local page table with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission, and adapter integration |
 | [Layout descriptors](../src/memory/native_layout_descriptor.h) | Unified allocation/copy query, ordinary strong spans, custom strong and weak hooks | Explicit relocation admission and forwarding-safe metadata contract |
 | [Instance](../src/object_model/instance.cpp) | Shape-derived capacity, aux-counted lazy initialized prefix | Forwarding-safe metadata contract during real copying |
 | [Array backings](../src/object_model/vm_array_backing.h) | Live reference backings have local capacity counts; raw backings copy full byte storage; old-count zeroing is RC bookkeeping | Relocation admission; no retired-backing copy requirement |
 | [SlabAllocator](../src/memory/slab_allocator.h) | Stable mappings, bump reservation, valid-object bitmap | Collector-only ownership/publication protocol |
-| [HeapSpace](../src/memory/heap_space.h) | Owns a singly linked slab list, supplies checked raw allocation, and visits mapping ranges | Runtime ownership transfer, source-role lifecycle, and publication |
+| [BumpHeap](../src/memory/bump_heap.h) | Reserves raw bytes, visits slabs, and returns them to its pool | Runtime ownership transfer, source-role lifecycle, and publication |
 | [ThreadLocalHeap](../src/memory/thread_local_heap.cpp) | Mutator allocation and RC epoch bookkeeping | Destination allocation independent of RC reclamation scheduling |
 | [ReclamationRootSet](../src/memory/heap_reclamation.h) | Conservative object identities used to protect RC reclamation | Complete precise mutable root locations |
 | [Reclamation](../src/memory/heap_reclamation.cpp) | Reference release, native destruction, ZCT and bitmap retirement | Tracing lifetime authority and safe source abandonment |
@@ -163,7 +163,7 @@ separate from byte copying.
 Copying invokes no constructors, assignment operators, or destructors. There
 is no native-layout switch selecting relocation constructors and no per-layout
 relocation-constructor API. The memory layer obtains `NativeLayoutInfo` before
-source metadata is overwritten, reserves `allocated_size` bytes from HeapSpace,
+source metadata is overwritten, reserves `allocated_size` bytes from BumpHeap,
 and uses `std::memcpy` to preserve exactly `copy_size` bytes. Allocator rounding
 is not the copy bound. Lazy spare slots remain uninitialized; zero-length
 trailing placeholders are not read.
@@ -232,39 +232,21 @@ separately. The new nursery/copy worklist must not depend on those bitmaps.
 Do not disguise global mutator allocation as collector allocation merely
 because both eventually call a bump allocator.
 
-### Raw HeapSpace Allocation
+### Raw BumpHeap Allocation
 
-`HeapSpace` in `src/memory/heap_space.h` reuses SlabAllocator mappings and bump
-allocation, not ThreadLocalHeap. `allocate(size_t allocated_bytes)` accepts a
-positive allocated extent and returns one byte address. The extent is rounded
-to the current 32-byte stride. The address retains the refcounted encoding,
-including for any future stable destination. This does not derive generation
-from addresses.
+The isolated collector uses [BumpHeap](../src/memory/bump_heap.h) with the
+refcounted pointer tag offset. Its caller supplies a SlabPool that outlives the
+heap. Small reservations advance the current slab cursor. Large reservations use
+dedicated slabs and leave that cursor available for subsequent small
+allocations. Releasing a heap returns its slabs to the pool.
 
-The space owns its slabs until destruction through a singly linked list of
-`SlabListNode` entries. The head is the current allocation slab; there is no
-duplicate current-slab pointer. A reservation that does not fit causes a new
-slab; an oversized object receives a sufficiently large mapping. Earlier
-mappings and returned addresses never move. Rounding, mapping overhead, and
-pointer-difference bounds are checked before allocation. Sizing/mapping/native
-bookkeeping failure is fatal. Nodes use nothrow allocation because the runtime
-disables C++ exceptions, and list destruction is iterative.
+The reservations provide raw, unpublished storage. The collector still needs
+separate layout admission, publication, and source-retirement rules for runtime
+movement.
 
-These are raw, unpublished bytes, not HeapObjects. There are no managed
-constructors, bitmap marks/walks, RC epoch registrations, source writes,
-forwarding, or adoption by a runtime slab pool. Oversized byte reservations do
-not grant large-object movement admission. Publication, ownership transfer into a runtime
-heap, byte-copy publication, and RC/source retirement remain separate reviews.
-
-The intended runtime owner is the memory manager, with nursery, old, and stable
-spaces surviving individual collections. Thread-local allocation cursors will
-borrow nursery slabs; a minor collection covers the whole VM nursery, not just
-one thread's slabs. That ownership and cursor integration is future work: the
-current space is an unsynchronized raw allocator, used exclusively by its caller.
-Tracing, forwarding, construction, and safepoint policy remain outside this class.
-
-The single-object simplification passed 50 focused GC/storage tests and full
-Debug/Release checks. These checks do not enable production evacuation.
+The planned memory manager owns the nursery, old, and stable spaces across
+collections. A runtime minor collection covers the entire VM nursery, including
+slabs borrowed by different thread-local cursors.
 
 ## Source Classification and Initial Admission
 
@@ -272,8 +254,8 @@ Debug/Release checks. These checks do not enable production evacuation.
 
 Space ownership is persistent; collection roles are temporary. Distinct spaces
 own disjoint slab mappings. Copies and originals may represent the same logical
-object, but never share storage or mapping ownership. No HeapSpace swap, slab
-transfer, or allocation-group mechanism is needed for minor promotion.
+object, but never share storage or mapping ownership. Minor promotion appends
+to the existing destination heaps.
 
 | Collection | Frozen evacuation inputs | Ordinary destination | NonMoving destination |
 |---|---|---|---|
@@ -281,7 +263,7 @@ transfer, or allocation-group mechanism is needed for minor promotion.
 | Full moving | Nursery and selected movable old spaces | Fresh old space, outside every selected mapping | Append to existing NonMoving space |
 
 The memory manager owns destinations beyond the collection. The destination
-component borrows two distinct `HeapSpace` references, `old` and `non_moving`.
+component borrows two distinct `BumpHeap` references, `old` and `non_moving`.
 `gc::EvacuationDestinations::copy_to_old()` and `copy_to_non_moving()` call the
 existing byte-copy primitive and prepare the destination generation/mobility.
 They return unpublished copies, without marking, forwarding, or reference repair.
@@ -350,13 +332,14 @@ authorize runtime retirement. The isolated collector's
 `OrdinaryAndStablePathsJoinSameClosure` test independently covers strong closure
 across ordinary and NonMoving promotion paths.
 
-The classification-only slice implements `HeapSpace::visit_memory_ranges()` and
-a collection-scoped `gc::EvacuationSpaces` index. Callers supply a span of
+The classification code builds a collection-scoped `gc::EvacuationSpaces`
+index using `BumpHeap::visit_slabs()`. Callers supply a span of
 `EvacuationSpace` records containing a borrowed space pointer and expected
 Young or Old generation (Old also accepts OldRemembered headers). Construction
-enumerates the selected spaces' slab mappings once, sorts half-open integer
-address ranges, and rejects overlaps. Lookup uses binary search, with no bitmap
-walk, per-object registration, or allocation-path change.
+indexes every page of the selected slabs in a private table. Each entry holds the
+slab pointer and its expected generation. A duplicate page is fatal. Lookups
+use the same address granularity as the refcount registry and run without
+locking once the snapshot has been built.
 
 An object outside the selected mappings is not a collected moving source. An
 object inside must be movable and have the expected generation; contradiction
@@ -366,8 +349,8 @@ not selected as sources, even if both source and destination are movable Old
 objects. This query assumes valid object pointers; mapping membership does not
 prove that an arbitrary address is a constructed object or allocation start.
 
-The index owns only its range metadata. Selected source mappings must outlive
-it, and source allocation stops before the snapshot is built. Destination spaces
+The index owns the page table. Selected source mappings must outlive it, and
+source allocation stops before the snapshot is built. Destination spaces
 may continue growing independently. This slice does not wire copying methods
 into CloverHeapAdapter, activate evacuation, or settle stable-object liveness.
 In particular, returning false does not establish that an outside-source object
@@ -425,7 +408,7 @@ The adapter and its explicit placement policy are test-only plumbing, with
 separate Young/Full template instantiations. No production adapter copying
 methods or runtime placement/pinning policy are introduced.
 
-Fixtures construct actual OverflowSlots objects in raw HeapSpace storage,
+Fixtures construct actual OverflowSlots objects in raw BumpHeap storage,
 outside RC registration and the ZCT. Reference cells are initialized without
 retaining setters; source and copied storage are discarded without destruction
 or reference release. Full-copy tests snapshot source payloads before forwarding
@@ -523,10 +506,10 @@ containment helper, not a collector adapter predicate.
    allocations as Old. Independent state tests and before/after benchmarks are
    complete. HeapObject contains HeapHeader, with fully inline accessors and
    memcpy forwarding; production forwarding remains disabled.
-5. **Byte-copy groundwork, then admission.** Raw HeapSpace reservation is
+5. **Byte-copy groundwork, then admission.** Raw BumpHeap reservation is
    implemented. Continue in these bounded slices, without relocation constructors:
    - **5a: Generic byte-copy primitive and exact-Float tests (implemented).**
-     `copy_object_bytes(HeapSpace *, const HeapObject *)` lives in
+     `copy_object_bytes(BumpHeap *, const HeapObject *)` lives in
      `src/memory/heap_object_copy.{h,cpp}`; both pointers are required.
      The memory layer
      queries layout, reserves allocated extent, and memcpys the copy extent.
@@ -609,7 +592,7 @@ No production allocation, collection, forwarding, or retirement path changes.
 The original investigation was source/design inspection. Subsequent isolated
 tests exercise moving-source selection, strong and weak repair, and copied
 graph preservation; they do not validate production evacuation, full non-moving
-collection, or RC/tracing cutover. The standalone header and raw HeapSpace
+collection, or RC/tracing cutover. The standalone header and raw BumpHeap
 allocator are implemented groundwork, not movement activation.
 
 The single-object simplification removes grouped placement and its adjacency

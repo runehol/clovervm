@@ -9,7 +9,7 @@
 namespace cl::gc
 {
     EvacuationDestinations::EvacuationDestinations(
-        HeapSpace &old, HeapSpace &non_moving) noexcept
+        BumpHeap &old, BumpHeap &non_moving) noexcept
         : old_(old), non_moving_(non_moving)
     {
         if(&old == &non_moving)

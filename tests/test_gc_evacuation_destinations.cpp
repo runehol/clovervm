@@ -2,8 +2,10 @@
 
 #include "builtin_types/float.h"
 #include "builtin_types/tuple.h"
+#include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
-#include "memory/heap_space.h"
+#include "memory/slab_allocator.h"
+#include "memory/slab_pool.h"
 #include "object_model/overflow_slots.h"
 #include "object_model/shape.h"
 #include "test_helpers.h"
@@ -21,11 +23,13 @@ using namespace cl::gc;
 
 namespace
 {
-    bool contains_address(const HeapSpace &space, const HeapObject *object)
+    bool contains_address(BumpHeap &space, const HeapObject *object)
     {
         uintptr_t address = reinterpret_cast<uintptr_t>(object);
         bool found = false;
-        space.visit_memory_ranges([&](uintptr_t begin, uintptr_t end) {
+        space.visit_slabs([&](const SlabAllocator &slab) {
+            uintptr_t begin = reinterpret_cast<uintptr_t>(slab.start());
+            uintptr_t end = reinterpret_cast<uintptr_t>(slab.end());
             found |= begin <= address && address < end;
         });
         return found;
@@ -36,8 +40,9 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    HeapSpace old;
-    HeapSpace non_moving;
+    SlabPool pool;
+    BumpHeap old(pool, value_refcounted_ptr_tag);
+    BumpHeap non_moving(pool, value_refcounted_ptr_tag);
     EvacuationDestinations destinations(old, non_moving);
     for(uint64_t bits:
         {uint64_t{0}, uint64_t{0x8000000000000000},
@@ -109,8 +114,9 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRCOrZctTraffic)
         int32_t shape_refs = source.extract()->get_shape()->refcount();
         size_t zct_size = context.thread()->zero_count_table_size();
         {
-            HeapSpace old;
-            HeapSpace non_moving;
+            SlabPool pool;
+            BumpHeap old(pool, value_refcounted_ptr_tag);
+            BumpHeap non_moving(pool, value_refcounted_ptr_tag);
             EvacuationDestinations destinations(old, non_moving);
             auto *ordinary = static_cast<Tuple *>(
                 destinations.copy_to_old(source.extract()));
@@ -155,8 +161,9 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
     OverflowSlots *overflow =
         context.thread()->make_internal_raw<OverflowSlots>(0u, 2u);
     source.extract()->overflow_storage = overflow;
-    HeapSpace old;
-    HeapSpace non_moving;
+    SlabPool pool;
+    BumpHeap old(pool, value_refcounted_ptr_tag);
+    BumpHeap non_moving(pool, value_refcounted_ptr_tag);
     Float *first_old;
     Float *first_fixed;
     {
@@ -195,6 +202,7 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
 
 TEST(GCEvacuationDestinationsDeathTest, RejectsAliasedDestinationSpaces)
 {
-    HeapSpace space;
+    SlabPool pool;
+    BumpHeap space(pool, value_refcounted_ptr_tag);
     EXPECT_DEATH((void)EvacuationDestinations(space, space), "distinct spaces");
 }
