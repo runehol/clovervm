@@ -110,9 +110,9 @@ object and make its slot available while live neighbors remain in the slab.
 - Sweep makes reclaimed slots available to the thread that allocates from the
   slab. The slab pool can reuse or unmap the whole slab once it is empty
   and no allocation cursor or other pin still holds it.
-- Large objects get a dedicated page-rounded mapping with one object. The stable
-  heap registers it in the same address lookup and releases the mapping once the
-  object is retired and the mapping has no remaining holds.
+- Oversized objects get a dedicated mapping with one slot. The stable heap
+  includes these slabs in its visitor and returns the whole slab to the pool
+  after the object is retired.
 
 This follows the ownership split of the existing allocator. `SlabPool` owns
 mappings, and `ThreadLocalHeap` holds the current bump slab. The existing
@@ -137,29 +137,39 @@ even if an object's logical size changes.
 
 A set bit means the slot is available for allocation. The collector can
 enumerate allocated slots by inverting the free bits within the valid slot
-range. Reachability marks separately record which objects survive the current
-collection. After strong closure, the collector clears weak references to dead
-objects and performs any required native teardown. The allocator then sets the
-retired slots' free bits. The first version sweeps eagerly at the safepoint.
+range. For a sweep, start a separate bitmap with every valid slot free and
+clear the bits for survivors. Keep the original bitmap until the collector has
+cleared weak references and completed any native teardown. The allocator then
+assigns the completed free bitmap and resets the cursor.
 
 Stable initialization derives the active bitmap word count from the number of
 slots. Padding bits in the last active word stay zero. Each slab keeps a word
 cursor and reads the current free mask directly from the bitmap. Allocation
 uses the lowest set bit and clears it. When a word is exhausted, the slow path
 checks the active word bound before loading another word. Releasing a slot
-sets its bit and rewinds the cursor if the slot is in an earlier word. This
-keeps free-slot bookkeeping in slab metadata and avoids writing links into
-reclaimed slots.
+sets its bit and rewinds the cursor if the slot is in an earlier word. A sweep
+updates the bitmap in bulk. Both keep free-slot bookkeeping in slab metadata.
 
 ### First milestone and open choices
+
+`StableSizeClass` owns the allocation state and slab inventory for one
+stride. Tests supply completed sweep bitmaps while allocation is quiescent.
+The size class rebuilds its list of slabs with room and returns empty slabs to
+the pool. A final sweep retires all slots before destruction.
 
 Keep one object alive in a stable slab, reclaim its neighbors, and allocate new
 objects of the same class into the freed slots without acquiring another slab.
 The survivor keeps its address. When the last object and allocation hold are
 gone, the slab pool can recycle the whole slab.
 
-Choose the initial class sizes, slab sizes, and large-object cutoff from the
-expected stable allocation mix. Decide what happens to partly occupied slabs
+`StableHeap` groups power-of-two strides from 32 bytes through 16 KiB and routes
+larger requests to their own slab. Oversized strides preserve the managed tag.
+Their logical mapping extents are rounded to the slab lookup granule, and the
+mapping can fit only one slot. Tests exercise this heap with the default slab
+pool.
+
+Tune the initial class sizes and large-object cutoff using the stable
+allocation mix. Decide what happens to partly occupied slabs
 when their allocating thread exits. Native re-entry and handle design remain
 separate from the allocator design.
 
