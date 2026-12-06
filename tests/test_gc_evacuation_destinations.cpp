@@ -4,6 +4,7 @@
 #include "builtin_types/tuple.h"
 #include "memory/heap_constants.h"
 #include "memory/heap_space.h"
+#include "memory/slab_allocator.h"
 #include "object_model/overflow_slots.h"
 #include "object_model/shape.h"
 #include "test_helpers.h"
@@ -21,11 +22,13 @@ using namespace cl::gc;
 
 namespace
 {
-    bool contains_address(const HeapSpace &space, const HeapObject *object)
+    bool contains_address(HeapSpace &space, const HeapObject *object)
     {
         uintptr_t address = reinterpret_cast<uintptr_t>(object);
         bool found = false;
-        space.visit_memory_ranges([&](uintptr_t begin, uintptr_t end) {
+        space.visit_slabs([&](const SlabAllocator &slab) {
+            uintptr_t begin = reinterpret_cast<uintptr_t>(slab.start());
+            uintptr_t end = reinterpret_cast<uintptr_t>(slab.end());
             found |= begin <= address && address < end;
         });
         return found;

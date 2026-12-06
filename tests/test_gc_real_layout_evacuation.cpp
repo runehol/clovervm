@@ -542,11 +542,10 @@ namespace
             collection.finish();
             ASSERT_EQ(5u, adapter.copies().size());
             adapter.expect_canonical_copies();
-            for(const HeapSpace *space: {&old, &non_moving})
+            for(HeapSpace *space: {&old, &non_moving})
             {
                 size_t mappings = 0;
-                space->visit_memory_ranges(
-                    [&](uintptr_t, uintptr_t) { ++mappings; });
+                space->visit_slabs([&](const SlabAllocator &) { ++mappings; });
                 EXPECT_GE(mappings, 2u);
             }
         }

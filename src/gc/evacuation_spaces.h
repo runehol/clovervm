@@ -16,7 +16,7 @@ namespace cl::gc
 {
     struct EvacuationSpace
     {
-        const HeapSpace *space;
+        HeapSpace *space;
         // Young or Old. Old includes OldRemembered object headers.
         HeapGenerationState generation;
     };

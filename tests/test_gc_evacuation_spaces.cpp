@@ -2,6 +2,7 @@
 
 #include "memory/heap_constants.h"
 #include "memory/heap_space.h"
+#include "memory/slab_allocator.h"
 
 #include <gtest/gtest.h>
 
@@ -32,11 +33,17 @@ namespace
 
     using HeaderBytes = std::array<std::byte, sizeof(HeapObject)>;
 
-    void expect_disjoint_mappings(const HeapSpace &left, const HeapSpace &right)
+    void expect_disjoint_mappings(HeapSpace &left, HeapSpace &right)
     {
-        left.visit_memory_ranges([&](uintptr_t left_begin, uintptr_t left_end) {
-            right.visit_memory_ranges([&](uintptr_t right_begin,
-                                          uintptr_t right_end) {
+        left.visit_slabs([&](const SlabAllocator &left_slab) {
+            uintptr_t left_begin =
+                reinterpret_cast<uintptr_t>(left_slab.start());
+            uintptr_t left_end = reinterpret_cast<uintptr_t>(left_slab.end());
+            right.visit_slabs([&](const SlabAllocator &right_slab) {
+                uintptr_t right_begin =
+                    reinterpret_cast<uintptr_t>(right_slab.start());
+                uintptr_t right_end =
+                    reinterpret_cast<uintptr_t>(right_slab.end());
                 EXPECT_TRUE(left_end <= right_begin || right_end <= left_begin);
             });
         });
@@ -119,7 +126,7 @@ TEST(GCEvacuationSpaces, FullRoutingRetainsFreshOldAndExistingNonMovingStorage)
             EXPECT_FALSE(selected.contains(ordinary));
             EXPECT_FALSE(selected.contains(fixed));
         }
-        for(const HeapSpace *source: {&nursery, &previous_old})
+        for(HeapSpace *source: {&nursery, &previous_old})
         {
             expect_disjoint_mappings(*source, next_old);
             expect_disjoint_mappings(*source, non_moving);

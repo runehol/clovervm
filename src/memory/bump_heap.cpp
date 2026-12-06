@@ -53,6 +53,14 @@ namespace cl
         bytes_reserved_outside_current_slab = 0;
     }
 
+    void BumpHeap::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
+    {
+        for(SlabAllocator *slab: slabs)
+        {
+            visitor(*slab);
+        }
+    }
+
     SlabAllocator *BumpHeap::initialize_slab(SlabAllocator *slab)
     {
         slab->initialize(SlabMode::Bump, allocation_offset);

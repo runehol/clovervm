@@ -927,6 +927,36 @@ TEST(BumpHeap, DestructionReturnsDedicatedAndOrdinarySlabs)
     EXPECT_EQ(ordinary_slab, pool.acquire_slab());
 }
 
+TEST(BumpHeap, SlabVisitorFollowsMoveAndRelease)
+{
+    SlabPool pool(SlabLookupGranuleSize);
+    BumpHeap heap(pool, value_interned_ptr_tag);
+    SlabAllocator *first = heap.allocate(SlabLookupGranuleSize / 2).slab;
+    SlabAllocator *second = heap.allocate(SlabLookupGranuleSize / 2).slab;
+    SlabAllocator *dedicated = heap.allocate(LargeAllocationSize).slab;
+    ASSERT_NE(first, second);
+    ASSERT_NE(first, dedicated);
+    ASSERT_NE(second, dedicated);
+
+    std::vector<SlabAllocator *> visited;
+    auto record = [&](SlabAllocator &slab) { visited.push_back(&slab); };
+    BumpHeap moved(std::move(heap));
+    heap.visit_slabs(record);
+    EXPECT_TRUE(visited.empty());
+
+    moved.visit_slabs(record);
+    ASSERT_EQ(3u, visited.size());
+    for(SlabAllocator *expected: {first, second, dedicated})
+    {
+        EXPECT_EQ(1, std::count(visited.begin(), visited.end(), expected));
+    }
+
+    visited.clear();
+    moved.release_slabs();
+    moved.visit_slabs(record);
+    EXPECT_TRUE(visited.empty());
+}
+
 TEST(BumpHeap, StandardSwapTransfersPoolsOffsetsAndAllocationState)
 {
     SlabPool left_pool(SlabLookupGranuleSize);

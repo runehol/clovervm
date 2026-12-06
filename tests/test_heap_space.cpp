@@ -1,5 +1,6 @@
 #include "memory/heap_constants.h"
 #include "memory/heap_space.h"
+#include "memory/slab_allocator.h"
 #include "object_model/value_tags.h"
 
 #include <gtest/gtest.h>
@@ -153,37 +154,37 @@ TEST(HeapSpace, OwnershipCannotBeCopiedOrMoved)
     static_assert(std::is_nothrow_constructible_v<HeapSpace>);
 }
 
-TEST(HeapSpace, VisitsHalfOpenMappingsWithoutEnumeratingObjects)
+TEST(HeapSpace, VisitsSlabsWithHalfOpenMappingBounds)
 {
     HeapSpace space;
-    std::vector<std::pair<uintptr_t, uintptr_t>> ranges;
-    auto record = [&](uintptr_t begin, uintptr_t end) {
-        ranges.emplace_back(begin, end);
-    };
-    space.visit_memory_ranges(record);
-    EXPECT_TRUE(ranges.empty());
+    std::vector<const SlabAllocator *> slabs;
+    auto record = [&](SlabAllocator &slab) { slabs.push_back(&slab); };
+    space.visit_slabs(record);
+    EXPECT_TRUE(slabs.empty());
     std::byte *small = space.allocate(8);
-    space.visit_memory_ranges(record);
-    ASSERT_EQ(1u, ranges.size());
-    EXPECT_EQ(address(small) - value_refcounted_ptr_tag, ranges[0].first);
-    EXPECT_EQ(ranges[0].first + DefaultSlabSize, ranges[0].second);
+    space.visit_slabs(record);
+    ASSERT_EQ(1u, slabs.size());
+    const SlabAllocator *original = slabs[0];
+    EXPECT_EQ(address(small) - value_refcounted_ptr_tag,
+              reinterpret_cast<uintptr_t>(original->start()));
+    EXPECT_EQ(original->start() + DefaultSlabSize, original->end());
 
     size_t extent = DefaultSlabSize * 2 + 7;
     std::byte *large = space.allocate(extent);
-    auto original = ranges[0];
-    ranges.clear();
-    space.visit_memory_ranges(record);
-    ASSERT_EQ(2u, ranges.size());
+    slabs.clear();
+    space.visit_slabs(record);
+    ASSERT_EQ(2u, slabs.size());
     size_t small_matches = 0;
     size_t large_matches = 0;
-    for(auto [begin, end]: ranges)
+    for(const SlabAllocator *slab: slabs)
     {
+        uintptr_t begin = reinterpret_cast<uintptr_t>(slab->start());
+        uintptr_t end = reinterpret_cast<uintptr_t>(slab->end());
         EXPECT_LT(begin, end);
         EXPECT_EQ(0u, begin % SlabLookupGranuleSize);
         EXPECT_EQ(0u, end % SlabLookupGranuleSize);
-        if(begin == original.first)
+        if(slab == original)
         {
-            EXPECT_EQ(original.second, end);
             ++small_matches;
         }
         if(begin <= address(large) && address(large) < end)

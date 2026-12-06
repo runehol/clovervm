@@ -59,14 +59,13 @@ namespace cl
         }
     }
 
-    void HeapSpace::visit_memory_ranges(
-        absl::FunctionRef<void(uintptr_t begin, uintptr_t end)> visitor) const
+    void
+    HeapSpace::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
     {
-        for(const SlabListNode *node = slabs_.get(); node != nullptr;
+        for(SlabListNode *node = slabs_.get(); node != nullptr;
             node = node->next.get())
         {
-            visitor(reinterpret_cast<uintptr_t>(node->slab.start()),
-                    reinterpret_cast<uintptr_t>(node->slab.end()));
+            visitor(node->slab);
         }
     }
 

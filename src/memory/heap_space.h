@@ -4,7 +4,6 @@
 #include <absl/functional/function_ref.h>
 
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 
 namespace cl
@@ -28,12 +27,9 @@ namespace cl
         // allocation failure is fatal. This does not construct a HeapObject.
         [[nodiscard]] std::byte *allocate(size_t allocated_bytes) noexcept;
 
-        // Half-open slab mapping ranges, not allocated extents or object
-        // enumeration. The caller must exclude changes to this space during
-        // the visit. The visitor must not retain ownership of the mappings.
-        void visit_memory_ranges(
-            absl::FunctionRef<void(uintptr_t begin, uintptr_t end)> visitor)
-            const;
+        // Visits borrowed slabs synchronously. Keep the slab list unchanged
+        // during the visit and the mappings alive while using their pointers.
+        void visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
 
     private:
         struct SlabListNode;

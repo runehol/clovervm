@@ -1,6 +1,8 @@
 #ifndef CL_BUMP_HEAP_H
 #define CL_BUMP_HEAP_H
 
+#include <absl/functional/function_ref.h>
+
 #include "memory/heap_constants.h"
 #include "memory/heap_construction.h"
 #include <cassert>
@@ -42,6 +44,10 @@ namespace cl
 
         // Leaves the heap empty. All references into its slabs must be retired.
         void release_slabs() noexcept;
+
+        // Visits borrowed slabs synchronously. Keep the slab list unchanged
+        // during the visit and the mappings alive while using their pointers.
+        void visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
 
         // Includes alignment padding, but excludes unused slab space.
         size_t bytes_reserved_for_testing() const

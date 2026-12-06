@@ -350,8 +350,8 @@ authorize runtime retirement. The isolated collector's
 `OrdinaryAndStablePathsJoinSameClosure` test independently covers strong closure
 across ordinary and NonMoving promotion paths.
 
-The classification-only slice implements `HeapSpace::visit_memory_ranges()` and
-a collection-scoped `gc::EvacuationSpaces` index. Callers supply a span of
+The classification code builds a collection-scoped `gc::EvacuationSpaces`
+index using `HeapSpace::visit_slabs()`. Callers supply a span of
 `EvacuationSpace` records containing a borrowed space pointer and expected
 Young or Old generation (Old also accepts OldRemembered headers). Construction
 enumerates the selected spaces' slab mappings once, sorts half-open integer

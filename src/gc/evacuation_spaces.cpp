@@ -1,6 +1,7 @@
 #include "gc/evacuation_spaces.h"
 
 #include "memory/heap_space.h"
+#include "memory/slab_allocator.h"
 #include "runtime/fatal.h"
 
 #include <algorithm>
@@ -23,10 +24,11 @@ namespace cl::gc
             {
                 fatal("evacuation space generation must be Young or Old");
             }
-            source.space->visit_memory_ranges(
-                [&](uintptr_t begin, uintptr_t end) {
-                    ranges_.push_back({begin, end, source.generation});
-                });
+            source.space->visit_slabs([&](const SlabAllocator &slab) {
+                ranges_.push_back({reinterpret_cast<uintptr_t>(slab.start()),
+                                   reinterpret_cast<uintptr_t>(slab.end()),
+                                   source.generation});
+            });
         }
         std::sort(ranges_.begin(), ranges_.end(),
                   [](const SpaceRange &left, const SpaceRange &right) {
