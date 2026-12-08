@@ -1,4 +1,4 @@
-"""Pack and unpack fixed-width integers and padding."""
+"""Pack and unpack fixed-width integers, booleans, byte strings, and padding."""
 
 import sys as _sys
 
@@ -18,6 +18,8 @@ _WIDTHS = {
     "i": 4, "I": 4,
     "l": 4, "L": 4,
     "q": 8, "Q": 8,
+    "?": 1, "c": 1,
+    "s": 1, "p": 1,
     "x": 1,
 }
 _ORDERS = {"<": "little", ">": "big", "!": "big", "=": _sys.byteorder}
@@ -88,13 +90,18 @@ def _compile(format):
         if native and code not in "bBx":
             raise error("native struct format requires an explicit standard-size prefix")
         width = _WIDTHS[code]
-        if count > (_SIZE_MAX - size) // width:
+        if code in "sp":
+            width = count
+            count = 1
+        field_size = count * width
+        if field_size > _SIZE_MAX - size:
             raise error("total struct size too long")
         if code != "x" and count != 0:
+            if count > _SIZE_MAX - arity:
+                raise error("total struct size too long")
             fields.append((size, width, code, count))
-            # Each value uses at least one byte, so arity is bounded by size.
             arity += count
-        size += count * width
+        size += field_size
 
     return text, order, size, arity, tuple(fields)
 
@@ -110,6 +117,40 @@ def _pack_integer(value, code, width, order, signed):
     minimum = -limit if signed else 0
     raise error("'" + code + "' format requires " + str(minimum) +
                 " <= number <= " + str(limit - 1))
+
+
+def _pack_bytes_or_bool(value, code, width, _order, _signed):
+    if code == "?":
+        try:
+            return b"\x01" if value else b"\x00"
+        except OverflowError:
+            # CPython translates this failure only for integer arguments.
+            if not isinstance(value, int):
+                raise
+        raise error("int too large to convert")
+    if code == "c":
+        if not isinstance(value, bytes) or bytes.__len__(value) != 1:
+            raise error("char format requires a bytes object of length 1")
+        return bytes.__getitem__(value, slice(0, 1))
+    if isinstance(value, bytes):
+        container = bytes
+    elif isinstance(value, bytearray):
+        container = bytearray
+    else:
+        raise error("argument for '" + code + "' must be a bytes object")
+
+    capacity = width - 1 if code == "p" else width
+    length = container.__len__(value)
+    if length > capacity:
+        length = capacity
+    if length <= 0:
+        return b""
+    payload = container.__getitem__(value, slice(0, length))
+    if container is bytearray:
+        payload = bytes(payload)
+    if code == "p":
+        return bytes((255 if length > 255 else length,)) + payload
+    return payload
 
 
 def _pack(plan, values):
@@ -137,11 +178,15 @@ def _pack(plan, values):
             # value has passed conversion.
             padding.append((len(chunks), offset - previous_end))
             chunks.append(None)
+        encode = _pack_bytes_or_bool if code in "?csp" else _pack_integer
         signed = code in "bhilq"
         for _ in range(count):
-            chunks.append(_pack_integer(values[arg], code, width, order, signed))
+            chunk = encode(values[arg], code, width, order, signed)
+            chunks.append(chunk)
             arg += 1
-        previous_end = offset + width * count
+        # String fields have one value and may encode less than their width.
+        # The next gap (or the final tail) supplies the rest of their padding.
+        previous_end = offset + (len(chunk) if code in "sp" else width * count)
     for gap in padding:
         chunks[gap[0]] = bytes(gap[1])
     if size > previous_end:
@@ -165,12 +210,26 @@ def _unpack_record(plan, buffer, container, start):
         width = field[1]
         code = field[2]
         count = field[3]
-        signed = code in "bhilq"
-        for _ in range(count):
-            end = offset + width
-            chunk = container.__getitem__(buffer, slice(offset, end))
-            values.append(int.from_bytes(chunk, order, signed=signed))
-            offset = end
+        if code == "?":
+            for index in range(offset, offset + count):
+                values.append(container.__getitem__(buffer, index) != 0)
+        elif code in "csp":
+            if code == "p" and width:
+                length = container.__getitem__(buffer, offset)
+                offset += 1
+                width = length if length < width else width - 1
+            for _ in range(count):
+                end = offset + width
+                chunk = container.__getitem__(buffer, slice(offset, end))
+                values.append(chunk if container is bytes else bytes(chunk))
+                offset = end
+        else:
+            signed = code in "bhilq"
+            for _ in range(count):
+                end = offset + width
+                chunk = container.__getitem__(buffer, slice(offset, end))
+                values.append(int.from_bytes(chunk, order, signed=signed))
+                offset = end
     return tuple(values)
 
 
@@ -225,8 +284,8 @@ def _pack_into(plan, args):
     size = plan[2]
     start = _buffer_offset(args[1], bytearray.__len__(buffer), size, "pack_into")
 
-    # Clear the record before converting fields. Only successfully encoded
-    # fields replace their zeros, and earlier writes survive a later error.
+    # Clear the record before converting fields. Write only the encoded bytes
+    # so earlier writes and callback edits to padding survive.
     for offset in range(start, start + size):
         buffer[offset] = 0
 
@@ -237,9 +296,10 @@ def _pack_into(plan, args):
         width = field[1]
         code = field[2]
         count = field[3]
+        encode = _pack_bytes_or_bool if code in "?csp" else _pack_integer
         signed = code in "bhilq"
         for _ in range(count):
-            chunk = _pack_integer(args[arg], code, width, order, signed)
+            chunk = encode(args[arg], code, width, order, signed)
             for octet in chunk:
                 buffer[offset] = octet
                 offset += 1

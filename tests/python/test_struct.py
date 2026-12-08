@@ -1,4 +1,4 @@
-"""Independent byte fixtures and public API assertions for the integer slice."""
+"""Independent byte fixtures and public API assertions for struct."""
 
 import struct
 import sys
@@ -253,12 +253,165 @@ def check_buffer_operations():
 
 check_buffer_operations()
 
+
+def check_byte_fields():
+    for prefix in "<>!=":
+        fixture(prefix + "2?2c0s4s0p4pBx",
+                (False, True, b"A", b"\x80", b"", b"BC\x00\x00", b"", b"DE", 7),
+                b"\x00\x01A\x80BC\x00\x00\x02DE\x00\x07\x00")
+        assert struct.unpack(prefix + "2?", b"\x80\xff") == (True, True)
+        assert struct.unpack(prefix + "?", b"\x00")[0] is False
+        assert struct.pack(prefix + "4?", [], [0], 0, -1) == b"\x00\x01\x00\x01"
+
+    fixture(">0?0c0s0p", (b"", b""), b"")
+    fixture(">B0p0sB", (7, b"", b"", 9), b"\x07\x09")
+    fixture(">1p", (b"",), b"\x00")
+    fixture(">0c0?", (), b"")
+    assert struct.pack(">c3s4p", Payload(b"A"), bytearray(b"BCDE"),
+                       Payload(b"FG")) == b"ABCD\x02FG\x00"
+    assert struct.pack(">3p", bytearray(b"ABC")) == b"\x02AB"
+    assert struct.unpack(">4p", bytearray(b"\xffABC")) == (b"ABC",)
+    assert struct.unpack(">1p", b"\xff") == (b"",)
+    assert struct.pack(">0s0p1p", b"a", bytearray(b"b"), b"c") == b"\x00"
+    assert struct.pack(">5s", b"A\x00B") == b"A\x00B\x00\x00"
+    assert struct.pack(">2s", b"A\x00B") == b"A\x00"
+    payload = bytes(255) + b"BCDEFG"
+    assert struct.pack(">255p", payload) == b"\xfe" + payload[:254]
+    assert struct.pack(">256p", payload) == b"\xff" + payload[:255]
+    assert struct.pack(">260p", payload) == b"\xff" + payload[:259]
+    assert struct.unpack(">260p", b"\xff" + payload[:259]) == (payload[:255],)
+
+    for value in (b"", b"AB", bytearray(b"A"), "A", 65):
+        assert raises(struct.error, struct.pack, ">c", value) == (
+            "char format requires a bytes object of length 1")
+    for code in "sp":
+        for width in ("0", "1", "4"):
+            for value in ("A", 65, None):
+                assert raises(struct.error, struct.pack, ">" + width + code, value) == (
+                    "argument for '" + code + "' must be a bytes object")
+    assert raises(struct.error, struct.pack, ">0s0p", b"") == (
+        "pack expected 2 items for packing (got 1)")
+    assert raises(struct.error, struct.pack, ">0?0c", b"") == (
+        "pack expected 0 items for packing (got 1)")
+    assert raises(struct.error, struct.iter_unpack, ">0p0s", b"") == (
+        "cannot iteratively unpack with a struct of length 0")
+    assert list(struct.iter_unpack(">0p?0sc", b"\xffA\x00B")) == [
+        (b"", True, b"", b"A"), (b"", False, b"", b"B")]
+    assert struct.calcsize(">9223372036854775807s0p") == max_size
+    for format in (">9223372036854775807?0s", ">9223372036854775807pB",
+                   ">9223372036854775808s"):
+        assert raises(struct.error, struct.calcsize, format) == "total struct size too long"
+
+
+def check_field_writes():
+    class Observe:
+        def __init__(self, target, calls):
+            self.target = target
+            self.calls = calls
+
+        def __bool__(self):
+            assert self.target == b"<\x07" + bytes(10) + b">"
+            self.calls.append("bool")
+            self.target[3:11] = b"ABCDEFGH"
+            return True
+
+    class Length:
+        def __init__(self, calls):
+            self.calls = calls
+
+        def __len__(self):
+            self.calls.append("len")
+            return 0
+
+    class Fail:
+        def __init__(self, target):
+            self.target = target
+
+        def __bool__(self):
+            assert self.target == b"<\x07\x00\x00>"
+            self.target[3] = 65
+            raise ValueError("truth failed")
+
+    class Resize:
+        def __init__(self, target):
+            self.target = target
+
+        def __bool__(self):
+            self.target.clear()
+            return True
+
+    spec = struct.Struct(">B?3s3p2xB")
+    for offset in (1, -12):
+        target = bytearray(b"<...........>")
+        calls = []
+        assert spec.pack_into(target, offset, 7, Observe(target, calls), b"x", b"", 66) is None
+        assert target == b"<\x07\x01xBCDEFGHB>"
+        assert spec.unpack_from(target, offset) == (7, True, b"xBC", b"EF", 66)
+        assert calls == ["bool"]
+
+    calls = []
+    length = Length(calls)
+    assert struct.pack(">0?2?", length, length) == b"\x00\x00"
+    assert calls == ["len", "len"]
+    for offset in (1, -4):
+        target = bytearray(b"<...>")
+        assert raises(ValueError, struct.pack_into, ">B?B", target, offset,
+                      7, Fail(target), 9) == "truth failed"
+        assert target == b"<\x07\x00A>"
+        target = bytearray(b"<...>")
+        raises(struct.error, struct.pack_into, ">BcB", target, offset, 7, b"xx", 9)
+        assert target == b"<\x07\x00\x00>"
+        target = bytearray(b"<...>")
+        raises(struct.error, struct.pack_into, ">B0p2x", target, offset, 7, None)
+        assert target == b"<\x07\x00\x00>"
+    for case in (("s", b"ZZ\x00\x00E"), ("p", b"Z\x02Z\x00E")):
+        target = bytearray(b"ABCDE")
+        struct.pack_into(">B3" + case[0], target, 0, 90, target)
+        assert target == case[1]
+
+    target = bytearray(b"ABC")
+    if sys.implementation.name == "clovervm":
+        raises(IndexError, struct.pack_into, ">B?", target, 0, 7, Resize(target))
+        assert target == b""
+    else:
+        raises(BufferError, struct.pack_into, ">B?", target, 0, 7, Resize(target))
+        assert target == b"\x07\x00C"
+
+
+def check_truth_overflow():
+    class IntTruth(int):
+        def __bool__(self):
+            raise OverflowError("integer truth")
+
+    class ObjectTruth:
+        def __bool__(self):
+            raise OverflowError("object truth")
+
+    spec = struct.Struct(">B?B")
+    try:
+        spec.pack(7, IntTruth(1), 9)
+    except struct.error as exc:
+        assert str(exc) == "int too large to convert"
+        assert getattr(exc, "__context__", None) is None
+    else:
+        raise AssertionError
+    assert raises(OverflowError, spec.pack, 7, ObjectTruth(), 9) == "object truth"
+    target = bytearray(b"<...>")
+    assert raises(struct.error, spec.pack_into, target, 1, 7, IntTruth(1), 9) == (
+        "int too large to convert")
+    assert target == b"<\x07\x00\x00>"
+
+
+check_byte_fields()
+check_field_writes()
+check_truth_overflow()
+
 if sys.implementation.name == "clovervm":
     over_storage = sys.maxsize + 1
     pad_format = ">" + str(over_storage) + "x"
     assert struct.calcsize(pad_format) == over_storage
     raises(OverflowError, struct.pack, pad_format)
-    for text in ("bI", "@b0I", "@l", ">s", ">?", "@n", "<f", ">0d"):
+    for text in ("bI", "@b0I", "@l", "s", "@?", "c", "@0p", "@n", "<f", ">0d"):
         raises(struct.error, struct.calcsize, text)
     for call in (struct.Struct, struct.calcsize, struct.pack):
         assert raises(struct.error, call, b">\xff") == "bad char in struct format"

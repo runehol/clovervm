@@ -1,4 +1,4 @@
-"""Compare the fixed-width struct slice with CPython 3.14.10."""
+"""Compare CloverVM's supported struct formats with CPython 3.14.10."""
 
 import argparse
 from difflib import unified_diff
@@ -79,6 +79,12 @@ def valid_case(format, values):
 def cases():
     randomizer = random.Random(0x53545255)
     for order in "<>!=":
+        yield valid_case(order + "0?0c0s0p", (b"ignored", bytearray(b"ignored")))
+        yield valid_case(order + "x0p2?4s2c260p0sH", (
+            b"ignored", None, [0], bytearray(b"a\x00"), b"B", b"C",
+            bytes(range(256)) + b"ABCDE", b"ignored", 1025,
+        ))
+        yield f"check({(order + '2?4p')!r}, (True, False, b'ABC'), {b'\xff\x00\xffABC'!r})"
         for code in OPTIONS:
             low, high = limits(code)
             yield valid_case(order + "4" + code, (low, high, 0, True))
@@ -88,10 +94,18 @@ def cases():
             fields = [order]
             values = []
             for _ in range(randomizer.randrange(1, 12)):
-                code = randomizer.choice(OPTIONS + ("x",))
+                code = randomizer.choice(OPTIONS + ("x", "?", "c", "s", "p"))
                 count = randomizer.randrange(5)
                 fields.append(f"{count}{code}")
-                if code != "x":
+                if code in "sp":
+                    payload = randomizer.randbytes(randomizer.randrange(9))
+                    values.append(bytearray(payload) if randomizer.randrange(2) else payload)
+                elif code == "c":
+                    values.extend(randomizer.randbytes(1) for _ in range(count))
+                elif code == "?":
+                    values.extend(randomizer.choice((False, True, None, 4, b"", b"x"))
+                                  for _ in range(count))
+                elif code != "x":
                     values.extend(randomizer.randint(*limits(code)) for _ in range(count))
             yield valid_case(" ".join(fields), tuple(values))
 
