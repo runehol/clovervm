@@ -1,13 +1,14 @@
-"""A bounded proleptic Gregorian calendar, without datetime or locale support.
+"""Proleptic Gregorian calendars with English plain-text formatting.
 
-Weekday and month constants/results are plain integers. Custom __index__
-conversion, enum classes, and calendar formatting are not implemented.
+Weekday and month constants and results are plain integers.
 """
 
 # Portions adapted from CPython's Lib/calendar.py at v3.14.5.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
+# The calendar classes also draw on Lib/calendar.py at v3.14.10.
 
+from itertools import chain as _chain, repeat as _repeat
 from operator import index as _index
 
 
@@ -55,14 +56,19 @@ class IllegalWeekdayError(ValueError):
 __all__ = [
     "IllegalMonthError", "IllegalWeekdayError", "setfirstweekday",
     "firstweekday", "isleap", "leapdays", "weekday", "monthrange",
-    "monthcalendar", "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY",
+    "monthcalendar", "Calendar", "TextCalendar",
+    "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY",
     "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER",
     "DECEMBER", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY",
     "SATURDAY", "SUNDAY",
 ]
 
 _mdays = (0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
-_firstweekday = MONDAY
+_day_name = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+             "Saturday", "Sunday")
+_day_abbr = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_month_name = ("", "January", "February", "March", "April", "May", "June",
+               "July", "August", "September", "October", "November", "December")
 
 
 def isleap(year):
@@ -117,17 +123,317 @@ def weekday(year, month, day):
     return (days + day - 1) % 7
 
 
-def monthrange(year, month):
-    """Return (weekday of first day, number of days) for the month."""
+def _validate_month(month):
     if not 1 <= month <= 12:
         raise IllegalMonthError(month)
+
+
+def monthrange(year, month):
+    """Return (weekday of first day, number of days) for the month."""
+    _validate_month(month)
     day1 = weekday(year, month, 1)
     return day1, _monthlen(year, month)
 
 
+class _CalendarIterator:
+    """Defer source acquisition and close the iterator on exhaustion or error."""
+
+    def __init__(self, start, convert=None):
+        self._start = start
+        self._source = None
+        self._convert = convert
+        self._running = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._running:
+            raise ValueError("generator already executing")
+        self._running = True
+        try:
+            if self._start is not None:
+                try:
+                    self._source = iter(self._start())
+                except StopIteration:
+                    raise RuntimeError("generator raised StopIteration")
+                self._start = None
+            if self._source is None:
+                raise StopIteration
+            item = next(self._source)
+            if self._convert is None:
+                return item
+            try:
+                return self._convert(item)
+            except StopIteration:
+                raise RuntimeError("generator raised StopIteration")
+        except BaseException:
+            self._start = None
+            self._source = None
+            self._convert = None
+            raise
+        finally:
+            self._running = False
+
+
+def _previous_month(year, month):
+    if month == JANUARY:
+        return year - 1, DECEMBER
+    return year, month - 1
+
+
+def _next_month(year, month):
+    if month == DECEMBER:
+        return year + 1, JANUARY
+    return year, month + 1
+
+
+def _groups(items, width):
+    # Wider steps have the same grouping but may exceed the VM's range limit.
+    width = max(-1, min(_index(width), len(items) + 1))
+    groups = []
+    for start in range(0, len(items), width):
+        groups.append(items[start:start + width])
+    return groups
+
+
+def _unpack(items, count):
+    # Consume at most one item beyond the requested arity, as unpacking does.
+    source = iter(items)
+    values = []
+    for unused in range(count):
+        try:
+            values.append(next(source))
+        except StopIteration:
+            raise ValueError("not enough values to unpack")
+    try:
+        next(source)
+    except StopIteration:
+        return values
+    raise ValueError("too many values to unpack")
+
+
+class Calendar:
+    """Provide weekday and week-grid data for the proleptic Gregorian calendar."""
+
+    def __init__(self, firstweekday=0):
+        self.firstweekday = firstweekday
+
+    def getfirstweekday(self):
+        return self._firstweekday % 7
+
+    def setfirstweekday(self, firstweekday):
+        self._firstweekday = firstweekday
+
+    firstweekday = property(getfirstweekday, setfirstweekday)
+
+    def iterweekdays(self):
+        """Iterate over the seven weekdays in calendar order."""
+        return _CalendarIterator(
+            lambda: range(self.firstweekday, self.firstweekday + 7),
+            lambda weekday: weekday % 7)
+
+    def itermonthdays(self, year, month):
+        """Iterate over day numbers, using zero outside the requested month."""
+        def start():
+            bounds = monthrange(year, month)
+            day1 = bounds[0]
+            ndays = bounds[1]
+            before = (day1 - self.firstweekday) % 7
+            # Read firstweekday again only when entering the trailing padding.
+            after = _CalendarIterator(
+                lambda: _repeat(0, (self.firstweekday - day1 - ndays) % 7))
+            return _chain(_repeat(0, before), range(1, ndays + 1), after)
+
+        return _CalendarIterator(start)
+
+    def itermonthdays2(self, year, month):
+        """Iterate over (day, weekday) pairs, with zero for padding days."""
+        return _CalendarIterator(
+            lambda: enumerate(self.itermonthdays(year, month), self.firstweekday),
+            lambda item: (item[1], item[0] % 7))
+
+    def itermonthdays3(self, year, month):
+        """Iterate over (year, month, day) triples, including adjacent dates."""
+        def start():
+            bounds = monthrange(year, month)
+            day1 = bounds[0]
+            ndays = bounds[1]
+            before = (day1 - self.firstweekday) % 7
+            after = (self.firstweekday - day1 - ndays) % 7
+            previous = _previous_month(year, month)
+            end = _monthlen(previous[0], previous[1]) + 1
+            previous_days = _CalendarIterator(
+                lambda: range(end - before, end),
+                lambda day: (previous[0], previous[1], day))
+            current_days = _CalendarIterator(
+                lambda: range(1, ndays + 1), lambda day: (year, month, day))
+
+            def following_days():
+                following = _next_month(year, month)
+                return _CalendarIterator(
+                    lambda: range(1, after + 1),
+                    lambda day: (following[0], following[1], day))
+
+            return _chain(previous_days, current_days,
+                          _CalendarIterator(following_days))
+
+        return _CalendarIterator(start)
+
+    def itermonthdays4(self, year, month):
+        """Iterate over (year, month, day, weekday) tuples."""
+        def with_weekday(item):
+            index = item[0]
+            date = _unpack(item[1], 3)
+            return date[0], date[1], date[2], (self.firstweekday + index) % 7
+
+        return _CalendarIterator(
+            lambda: enumerate(self.itermonthdays3(year, month)), with_weekday)
+
+    def monthdayscalendar(self, year, month):
+        """Return the month as lists of day numbers, one list per week."""
+        return _groups(list(self.itermonthdays(year, month)), 7)
+
+    def monthdays2calendar(self, year, month):
+        """Return the month as week lists of (day, weekday) pairs."""
+        return _groups(list(self.itermonthdays2(year, month)), 7)
+
+    def yeardayscalendar(self, year, width=3):
+        """Return month grids grouped into rows of up to width months."""
+        months = []
+        for month in range(JANUARY, DECEMBER + 1):
+            months.append(self.monthdayscalendar(year, month))
+        return _groups(months, width)
+
+    def yeardays2calendar(self, year, width=3):
+        """Return (day, weekday) month grids in rows of up to width months."""
+        months = []
+        for month in range(JANUARY, DECEMBER + 1):
+            months.append(self.monthdays2calendar(year, month))
+        return _groups(months, width)
+
+
+def _format_columns(columns, width, separator):
+    centered = []
+    for column in columns:
+        try:
+            centered.append(column.center(width))
+        except StopIteration:
+            raise RuntimeError("generator raised StopIteration")
+    return separator.join(centered).rstrip()
+
+
+class TextCalendar(Calendar):
+    """Render an English plain-text calendar."""
+
+    def formatday(self, day, weekday, width):
+        if day == 0:
+            return "".center(width)
+        if not isinstance(day, (int, float)):
+            raise TypeError("day must be a real number")
+        return str(int(day)).rjust(2).center(width)
+
+    def formatweek(self, theweek, width):
+        days = []
+        for entry in theweek:
+            try:
+                pair = _unpack(entry, 2)
+                days.append(self.formatday(pair[0], pair[1], width))
+            except StopIteration:
+                raise RuntimeError("generator raised StopIteration")
+        return " ".join(days)
+
+    def prweek(self, theweek, width):
+        print(self.formatweek(theweek, width), end="")
+
+    def formatweekday(self, day, width):
+        names = _day_name if width >= 9 else _day_abbr
+        day = _index(day)
+        if not -len(names) <= day < len(names):
+            raise IndexError("weekday index out of range")
+        return names[day][:width].center(width)
+
+    def formatweekheader(self, width):
+        names = []
+        for day in self.iterweekdays():
+            try:
+                names.append(self.formatweekday(day, width))
+            except StopIteration:
+                raise RuntimeError("generator raised StopIteration")
+        return " ".join(names)
+
+    def formatmonthname(self, theyear, themonth, width, withyear=True):
+        _validate_month(themonth)
+        name = _month_name[themonth]
+        if withyear:
+            name += " " + repr(theyear)
+        return name.center(width)
+
+    def formatmonth(self, theyear, themonth, w=0, l=0):
+        w = max(2, w)
+        l = max(1, l)
+        title = self.formatmonthname(theyear, themonth, 7 * (w + 1) - 1).rstrip()
+        newline = "".ljust(l, "\n")
+        lines = [title, self.formatweekheader(w).rstrip()]
+        for week in self.monthdays2calendar(theyear, themonth):
+            lines.append(self.formatweek(week, w).rstrip())
+        return newline.join(lines) + newline
+
+    def prmonth(self, theyear, themonth, w=0, l=0):
+        print(self.formatmonth(theyear, themonth, w, l), end="")
+
+    def formatyear(self, theyear, w=2, l=1, c=6, m=3):
+        w = max(2, w)
+        l = max(1, l)
+        c = max(2, c)
+        colwidth = (w + 1) * 7 - 1
+        title = repr(theyear).center(colwidth * m + c * (m - 1)).rstrip()
+        newline = "".ljust(l, "\n")
+        lines = [title]
+        header = self.formatweekheader(w)
+        for entry in enumerate(self.yeardays2calendar(theyear, m)):
+            index = entry[0]
+            row = entry[1]
+            separator = "".ljust(c)
+            names = []
+            headers = []
+            for month in range(m * index + 1, min(m * (index + 1) + 1, 13)):
+                headers.append(header)
+                try:
+                    name = self.formatmonthname(theyear, month, colwidth, False)
+                    names.append(name.center(colwidth))
+                except StopIteration:
+                    raise RuntimeError("generator raised StopIteration")
+            lines.append("")
+            lines.append(separator.join(names).rstrip())
+            lines.append(_format_columns(headers, colwidth, separator))
+
+            heights = []
+            for weeks in row:
+                try:
+                    heights.append(len(weeks))
+                except StopIteration:
+                    raise RuntimeError("generator raised StopIteration")
+            for week in range(max(heights)):
+                columns = []
+                for weeks in row:
+                    if week < len(weeks):
+                        columns.append(self.formatweek(weeks[week], w))
+                    else:
+                        columns.append("")
+                lines.append(_format_columns(columns, colwidth, separator))
+        return newline.join(lines) + newline
+
+    def pryear(self, theyear, w=0, l=0, c=6, m=3):
+        print(self.formatyear(theyear, w, l, c, m), end="")
+
+
+_default_calendar = Calendar()
+
+
 def firstweekday():
     """Return the current first weekday, Monday=0."""
-    return _firstweekday % 7
+    return _default_calendar.firstweekday
 
 
 def setfirstweekday(firstweekday):
@@ -136,20 +442,22 @@ def setfirstweekday(firstweekday):
     # integral padding counts and rejects them there.
     if not MONDAY <= firstweekday <= SUNDAY:
         raise IllegalWeekdayError(firstweekday)
-    global _firstweekday
-    _firstweekday = firstweekday
+    _default_calendar.firstweekday = firstweekday
 
 
 def monthcalendar(year, month):
     """Return fresh seven-day week lists, with zeroes outside this month."""
     bounds = monthrange(year, month)
-    before = (bounds[0] - firstweekday()) % 7
+    day1 = bounds[0]
+    ndays = bounds[1]
+    before = (day1 - _default_calendar.firstweekday) % 7
+    # This API needs the whole grid, so fill it directly from ranges.
     days = []
     for unused in range(before):
         days.append(0)
-    for day in range(1, bounds[1] + 1):
+    for day in range(1, ndays + 1):
         days.append(day)
-    after = (firstweekday() - bounds[0] - bounds[1]) % 7
+    after = (_default_calendar.firstweekday - day1 - ndays) % 7
     for unused in range(after):
         days.append(0)
     weeks = []
