@@ -320,6 +320,15 @@ TEST(HeavyPythonSourceFiles,
     }
 }
 
+TEST(HeavyPythonSourceFiles, HtmlSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/test_html.py");
+    cl::test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles,
      UnittestClassAttributeSurvivesEverySafepointReclamation)
 {
