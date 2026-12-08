@@ -209,57 +209,10 @@ ninja -C build-debug all check
 
 Also run focused tests while iterating. Before finalizing, check `git diff --check` and summarize any limitations left intentionally out of scope.
 
-11. Review the completed code with `clovervm-correctness-review`.
+11. Review and deliver the completed changes.
 
-Before review, account for temporary scaffolding as described in the parallel
-intent review when applicable: remove disposable edits, preserve useful evidence,
-or explicitly include an agreed production/test change. Do not discard unrelated
-work.
-
-After implementation and verification, apply that skill to all intended task
-changes and relevant surrounding code without waiting for another user prompt.
-Inventory modified, staged and untracked files; ordinary `git diff` alone omits
-untracked new modules and tests. Read those files explicitly. State the reviewed
-files and content/revision so later changes can be identified. This is
-a bug-finding pass, not a summary of the implementation or an inference from
-green tests. Name the reviewed scope and report findings, residual risk, and
-verification. Do not imply an independent reviewer was used unless one was.
-
-Fix confirmed in-scope defects, add meaningful regressions, and rerun affected
-checks. Re-review the changed paths and any affected assumptions before declaring
-the result ready. Do not repeat unchanged checks merely for ceremony; repository
-requirements, including exact-HEAD checks before push, still apply. Follow any
-explicit user instruction to stop on a finding rather than fix it. Material scope
-changes and unrelated prerequisites retain their approval gates.
-
-12. Complete the authorized delivery stage.
-
-Keep the requested end state explicit: readiness only, reviewed uncommitted
-changes, or a reviewed PR. The default after a clean local review is a human
-delivery gate: present the concrete reviewed result, checks and remaining limits,
-and leave it uncommitted for inspection. Suggest a concise next prompt such as
-“Commit the reviewed changes, run the required checks at that commit, push, and
-open a PR.” This is a proposed human instruction, not permission to execute it.
-Do not suggest publication while unresolved blockers prevent readiness.
-
-Implementation approval and local correctness review do not by themselves
-authorize publication. If the user already authorized
-commit, push, and PR creation after a clean review and passing required checks,
-complete those steps without asking again or stopping at “ready to commit.”
-Respect a “no commits or pushes” instruction until the user supersedes it.
-
-For authorized PR delivery, commit only the intended changes, run the required
-release checks at the exact HEAD being pushed, push the branch, create and attach
-the PR using the available project tools, and report the commit and PR link with
-verification and limitations. Follow the repository branch/base and integration
-rules. Tie the local review and human delivery approval to the reviewed content.
-After a rebase, conflict resolution or other integration edit, inspect what
-changed from that content, review the affected differences and assumptions, and
-rerun relevant checks. Do not claim the earlier review covers new edits merely
-because tests pass. Return to the user if the implementation boundary materially
-changes; a changed commit hash alone does not require renewed approval. Required
-exact-HEAD pre-push checks still apply.
-
-Do not claim GitHub CI or automated review passed before checking them.
-PR creation does not authorize merging, posting a review, or ongoing monitoring;
-follow the user's actual authorization for those actions.
+Follow the
+[worker review and delivery workflow](../clovervm-parallel-wave-coordinator/references/worker-review-and-delivery.md)
+after local verification. Leave the reviewed changes uncommitted by default.
+When the user authorizes opening a PR, follow it through landing, subject to
+any explicit stop.

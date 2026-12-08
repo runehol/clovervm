@@ -48,15 +48,14 @@ edits and preserve unrelated changes in the original checkout. Verify the new
 base and working directory before coding. Approval to implement does not waive
 worktree isolation; do not wait for the human to notice or request the move.
 
-Each launch must state the goal, concrete exclusions, review gate and publication
-permissions and intended end state: readiness only, reviewed uncommitted changes,
-or reviewed PR delivery. Carry any existing standing delivery authorization into
-the launch faithfully; do not invent it or make the user repeat it. Require
-`clovervm-parallel-intent-review`, then explicit human
-agreement before implementation, even for a simple task. Honor existing explicit
-authorization for the actual boundary rather than repeatedly requesting it. No
-commits/pushes/PRs/merges unless authorized; launch approval alone supplies none
-of those permissions.
+Each launch must state the goal, concrete exclusions, review gate, publication
+permissions, and intended end state. The end state may be readiness only,
+reviewed uncommitted changes, or delivery through PR landing. Carry forward any
+standing delivery authorization. Require `clovervm-parallel-intent-review` and
+explicit human agreement before implementation, even for a simple task. Honor
+existing authorization that covers the actual boundary. Commits, pushes, and PRs
+require user authorization. Authorization to open a PR starts the delivery
+lifecycle below, subject to any explicit stop.
 
 Explicitly exclude core bytecode operations, interpreter execution machinery and
 core code generation changes. A discovered need for these requires a prominent,
@@ -126,32 +125,11 @@ only if requested, rather than assuming background monitoring permission.
 
 ## Review and report outcomes precisely
 
-Require implementation chats to apply `clovervm-correctness-review` after code and
-verification, fix and recheck in-scope findings unless instructed to stop, and
-report residual risks. Make this part of the launch so the user need not request
-the local review separately. Require its inventory to include intended staged,
-unstaged and untracked files, with exploratory edits accounted for. It is distinct
-from GitHub automated review and CI. Commands in referenced skills still obey the
-wave's host resource controls.
-
-Default to a human delivery gate after the reviewed implementation: show the
-result and verification, then suggest the next prompt to commit, run exact-HEAD
-checks, push and create the PR. Do not treat that suggestion as authorization or
-send it to another chat on the user's behalf without permission.
-
-Where the user has explicitly authorized reviewed PR delivery, the chat should continue
-through commit, required exact-HEAD checks, push, and PR creation once local review
-and required checks pass, without another publication prompt. Otherwise stop at
-the authorized end state. A readiness approval does not silently expand a
-no-commit instruction. Merging remains separately governed by user authorization.
-
-Before publication/landing, follow the current repository checks and actual user
-authorization. Verify exact head, CI/review findings and target branch where the
-requested action depends on them. A clean diff, local green tests, completed
-review, green CI and merged ancestry are different claims. If integration changes
-the reviewed content, require review of the affected differences and relevant
-checks before delivery. Material boundary changes return to the human; commit
-hash changes alone do not create a new approval gate.
+Include the [worker review and delivery workflow](references/worker-review-and-delivery.md)
+in implementation launches. The worker owns the four local reviews and, when
+authorized to open a PR, follows it through landing in the same chat. Record the
+worker's outcome in the backlog and verify landing before treating it as evidence
+that a prerequisite is available.
 
 Name tested configurations and important skips, especially JIT ON versus OFF.
 Do not describe a standard release pass with tiering disabled as full JIT coverage.
