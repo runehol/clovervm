@@ -136,17 +136,15 @@ both result families retain the same concise call-site behavior.
 
 The target assembler constructs its emitter with one architectural maximum
 span selected from the attempt's pool mode and maximum unit size. The cache
-applies its code granularity, page separation, and pool alignment to decide
-whether the complete layout fits. It does not know what instruction or target
-imposed that bound. The emitter calls
+computes the minimum slab size from code granularity, page separation, and pool
+alignment. For a nonempty pool, it compares the target's bound with the larger
+of that minimum and the configured standard slab size. The emitter calls
 `fits_within_span` before proposing placement, while the JIT driver owns any
 near-to-far retry. The emitter must not call `propose` after a failed fit query.
-The configured standard slab size must itself satisfy every target's
-normal near-placement limit when that target uses standard slabs; violating
-that is a cache configuration error, not a condition for `propose` to route
-around. A proposal may allocate a slab so it
-can return real stable code and pool addresses, but it does not advance either
-allocation frontier and exposes no writable pointers. `CodeAllocationProposal`
+For a near attempt, a standard slab wider than the near span fails this query.
+A proposal may allocate a slab to return real, stable code and pool addresses,
+with both allocation frontiers intact and no writable pointers exposed.
+`CodeAllocationProposal`
 directly holds the selected slab and prospective offsets. It is move-only so it
 cannot be duplicated, and commit disarms it. Destroying it before commit
 requires no action: the cache owns the slab, no frontier has moved, and no
@@ -213,8 +211,8 @@ Placement first tries existing standard slabs. If none fits and the unit's
 minimum page-rounded footprint is at most the standard slab size, the cache
 allocates a new standard slab. Otherwise it allocates a dedicated, minimally
 page-rounded slab for that unit, with code at the beginning and pool pages at
-the end. The emitter's preceding `fits_within_span` query establishes that the
-unit satisfies its target's numeric bound.
+the end. For a unit with a pool, the preceding `fits_within_span` query
+establishes that the selected slab satisfies the target's numeric bound.
 
 The emitter uses one proposal at a time. Once finalization reports the actual
 code size, commit advances the code frontier by only the rounded final size,

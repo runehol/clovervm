@@ -35,11 +35,24 @@ namespace cl::jit
 
     TEST(CodeCache, ComputesRoundedSpanWithoutTargetSpecificPolicy)
     {
-        CacheAndPlatform fixture(16);
+        CacheAndPlatform fixture(16, CacheAndPlatform::PageSize);
 
         EXPECT_TRUE(fixture.cache->fits_within_span(17, 1, 1, 8192));
         EXPECT_FALSE(fixture.cache->fits_within_span(17, 1, 1, 8191));
         EXPECT_TRUE(fixture.cache->fits_within_span(128 * 1024, 0, 1, 1));
+    }
+
+    TEST(CodeCache, ChecksSpanAgainstSelectedStandardSlabSize)
+    {
+        constexpr size_t NearSpan = 1024 * 1024;
+        constexpr size_t LargeSlabSize = 2 * NearSpan;
+        CacheAndPlatform near(16, NearSpan);
+        CacheAndPlatform far(16, LargeSlabSize);
+
+        EXPECT_TRUE(near.cache->fits_within_span(4, 8, 8, NearSpan));
+        EXPECT_FALSE(far.cache->fits_within_span(4, 8, 8, NearSpan));
+        EXPECT_TRUE(far.cache->fits_within_span(4, 8, 8, LargeSlabSize));
+        EXPECT_TRUE(far.cache->fits_within_span(4, 0, 8, NearSpan));
     }
 
     TEST(CodeCache, ProposalFixesCodeAndPoolAddressesWithoutWritableSlices)

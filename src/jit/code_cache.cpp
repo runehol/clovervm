@@ -1,5 +1,6 @@
 #include "jit/code_cache.h"
 
+#include <algorithm>
 #include <bit>
 #include <cassert>
 #include <cstdint>
@@ -298,7 +299,8 @@ namespace cl::jit
     {
         size_t minimum_size = minimum_slab_size(
             pessimistic_code_size, constant_pool_size, constant_pool_alignment);
-        return constant_pool_size == 0 || minimum_size <= maximum_span;
+        return constant_pool_size == 0 ||
+               std::max(minimum_size, standard_slab_size_) <= maximum_span;
     }
 
     Result<CodeAllocationProposal, JitCodeError>
@@ -331,8 +333,7 @@ namespace cl::jit
         }
         if(slab == nullptr)
         {
-            size_t slab_size =
-                use_standard_slab ? standard_slab_size_ : minimum_size;
+            size_t slab_size = std::max(minimum_size, standard_slab_size_);
             std::unique_ptr<PlatformCodeSlab> platform_slab =
                 CL_TRY(platform_memory_->allocate_slab(slab_size));
             slab = slabs_

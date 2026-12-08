@@ -3360,4 +3360,53 @@ def replace_equal():
         code.tagged_values()[0] = Value::False();
         EXPECT_EQ(static_cast<uint64_t>(Value::False().as.integer), function());
     }
+
+    TEST(AArch64Execution, RetriesFarPoolForLargeCacheSlab)
+    {
+        test::VmTestContext context;
+        ThreadState::ActivationScope activation_scope(context.thread());
+        CodeObject *code_object = context.compile_file(L"pass\n");
+        code_object->function_signature.n_parameters = 0;
+
+        constexpr uint64_t NegativeZeroBits = 0x8000000000000000;
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Machine);
+        builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
+        Block *entry = builder.emplace_block();
+        auto constant = builder.emplace_instruction<ConstF64Instruction>(
+            entry, NegativeZeroBits);
+        auto boxed = builder.emplace_instruction<BoxF64Instruction>(
+            entry, F64Ref(constant));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(boxed));
+        ControlFlowGraph *graph = builder.finalize();
+
+        insert_aarch64_link_register_preservation(session, *graph);
+        auto constraints = make_aarch64_allocation_constraints(*graph);
+        auto allocation = allocate_registers(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+
+        CodeCache cache(2 * CodeCache::DefaultSlabSize);
+        auto emission =
+            emit_aarch64_from_cfg(*graph, allocation.value().locations(), cache,
+                                  no_side_exit_thunk());
+        ASSERT_TRUE(emission);
+        PublishedCode code = std::move(emission).value();
+
+        ASSERT_EQ(sizeof(NegativeZeroBits), code.constant_pool().size());
+        const void *instructions = reinterpret_cast<const void *>(
+            code.entry().bits_for_indirect_target());
+        EXPECT_EQ(0x90000000u, instruction_at(instructions, 1) & 0x9f000000u);
+        EXPECT_EQ(0x91000000u, instruction_at(instructions, 2) & 0xffc00000u);
+
+        Value result;
+        result.as.integer = static_cast<int64_t>(
+            execute_published_jit(code, {}, context.thread()));
+        Owned<Value> owned_result(result);
+        ASSERT_TRUE(has_native_layout<Float>(owned_result.raw_value()));
+        EXPECT_EQ(NegativeZeroBits,
+                  std::bit_cast<uint64_t>(
+                      owned_result.raw_value().get_ptr<Float>()->value()));
+        EXPECT_FALSE(context.thread()->has_pending_exception());
+    }
 }  // namespace cl::jit
