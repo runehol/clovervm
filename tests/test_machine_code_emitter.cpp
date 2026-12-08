@@ -325,6 +325,22 @@ namespace cl::jit
         EXPECT_TRUE(fixture.platform->requested_sizes.empty());
     }
 
+    TEST(MachineCodeEmitter, RejectsOversizedStandardSlabBeforeAllocation)
+    {
+        constexpr size_t MaximumPoolSpan = 64 * 1024;
+        CacheAndPlatform fixture(16, 2 * MaximumPoolSpan);
+        TestEmitter emitter(MaximumPoolSpan);
+        emitter.add_value_to_constant_pool(Value::None());
+        uint8_t instruction = 0;
+        emitter.emit_bytes(&instruction, sizeof(instruction));
+
+        auto result = emitter.finalize(*fixture.cache);
+
+        ASSERT_FALSE(result);
+        EXPECT_EQ(JitCodeError::PoolOutOfRange, result.error());
+        EXPECT_TRUE(fixture.platform->requested_sizes.empty());
+    }
+
     TEST(MachineCodeEmitter, ReportsAllocationFailure)
     {
         CacheAndPlatform fixture(16);
