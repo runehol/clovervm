@@ -1,10 +1,10 @@
-"""Wrap or fill a single paragraph of text."""
+"""Wrap, fill, shorten, and adjust the indentation of text."""
 
 # The chunk and line-breaking rules are adapted from CPython's Lib/textwrap.py
 # at v3.14.10. Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 
-__all__ = ["TextWrapper", "wrap", "fill"]
+__all__ = ["TextWrapper", "wrap", "fill", "dedent", "indent", "shorten"]
 
 _TOKEN_WHITESPACE = " \t\n\r\v\f"
 # Token boundaries and the Unicode whitespace trimmed at line edges differ.
@@ -269,3 +269,71 @@ def wrap(text, width=70, **kwargs):
 def fill(text, width=70, **kwargs):
     """Return text wrapped with the supplied settings and joined by newlines."""
     return TextWrapper(width=width, **kwargs).fill(text)
+
+
+def shorten(text, width, **kwargs):
+    """Collapse whitespace and truncate the text to fit on one line."""
+    wrapper = TextWrapper(width=width, max_lines=1, **kwargs)
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    words = []
+    start = 0
+    pos = 0
+    size = len(text)
+    while pos < size:
+        if text[pos] in _TRIM_WHITESPACE:
+            if start < pos:
+                words.append(text[start:pos])
+            start = pos + 1
+        pos += 1
+    if start < size:
+        words.append(text[start:])
+    return wrapper.fill(" ".join(words))
+
+
+def _is_blank(line):
+    for character in line:
+        if character not in _TRIM_WHITESPACE:
+            return False
+    return True
+
+
+def dedent(text):
+    """Remove the common leading spaces and tabs from nonblank lines."""
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    lines = text.split("\n")
+    reference = None
+    margin = 0
+    for index in range(len(lines)):
+        line = lines[index]
+        if _is_blank(line):
+            lines[index] = ""
+        elif reference is None:
+            reference = line
+            size = len(line)
+            while margin < size and line[margin] in " \t":
+                margin += 1
+        elif margin:
+            # The first line bounds the margin, which can only shrink.
+            limit = min(margin, len(line))
+            common = 0
+            while common < limit and line[common] == reference[common]:
+                common += 1
+            margin = common
+    if margin:
+        for index in range(len(lines)):
+            if lines[index]:
+                lines[index] = lines[index][margin:]
+    return "\n".join(lines)
+
+
+def indent(text, prefix, predicate=None):
+    """Add prefix to the selected lines, skipping blank lines by default."""
+    parts = []
+    for line in text.splitlines(True):
+        selected = not _is_blank(line) if predicate is None else predicate(line)
+        if selected:
+            parts.append(prefix)
+        parts.append(line)
+    return "".join(parts)
