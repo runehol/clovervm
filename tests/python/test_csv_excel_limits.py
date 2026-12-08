@@ -23,8 +23,14 @@ def check_dialect_boundary(factory, arg):
         assert False
     except TypeError:
         pass
+    for quoting in (2, 4, 5):
+        try:
+            factory(arg, quoting=quoting)
+            assert False
+        except TypeError:
+            pass
     try:
-        factory(arg, delimiter=";")
+        factory(arg, escapechar="\\")
         assert False
     except TypeError:
         pass
@@ -32,7 +38,7 @@ def check_dialect_boundary(factory, arg):
 
 check_dialect_boundary(csv.reader, [])
 check_dialect_boundary(csv.writer, sink)
-for options in ({"dialect": object()}, {"delimiter": ";"}):
+for options in ({"dialect": object()}, {"escapechar": "\\"}):
     try:
         csv.DictReader([], **options)
         assert False
@@ -54,6 +60,11 @@ class NestedWrite:
 
 writer.writerow(["outer", NestedWrite(), "tail"])
 assert sink.chunks == ["inner\r\n", "outer,converted,tail\r\n"]
+
+sink = Sink()
+writer = csv.writer(sink, delimiter=";", quotechar="!", lineterminator="END")
+writer.writerow(["outer;", NestedWrite(), "D"])
+assert sink.chunks == ["innerEND", "!outer;!;converted;!D!END"]
 
 
 class NestedRead:

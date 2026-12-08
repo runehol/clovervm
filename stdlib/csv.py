@@ -1,6 +1,16 @@
-"""Read and write CSV using the default Excel dialect."""
+"""Read and write CSV with Excel defaults and optional format overrides."""
 
-__all__ = ["Error", "reader", "writer", "DictReader"]
+__all__ = ["Error", "reader", "writer", "DictReader",
+           "QUOTE_MINIMAL", "QUOTE_ALL", "QUOTE_NONE"]
+
+_QUOTE_MINIMAL = 0
+_QUOTE_ALL = 1
+_QUOTE_NONE = 3
+QUOTE_MINIMAL = _QUOTE_MINIMAL
+QUOTE_ALL = _QUOTE_ALL
+QUOTE_NONE = _QUOTE_NONE
+
+_QUOTING_UNSET = object()
 
 _FIELD_LIMIT = 131072
 
@@ -25,10 +35,67 @@ def _check_dialect(dialect):
         raise Error("unknown dialect")
 
 
+def _format_char(value, name):
+    if not isinstance(value, str):
+        raise TypeError(name + " must be a one-character string")
+    value = str.__str__(value)
+    if len(value) != 1:
+        raise TypeError(name + " must be a one-character string")
+    return value
+
+
+def _check_format_char(value, name, lineterminator):
+    if value == "\r" or value == "\n":
+        raise ValueError("bad " + name + " value")
+    if value in lineterminator:
+        raise ValueError("bad " + name + " or lineterminator value")
+
+
+class _Format:
+    def __init__(self, /, dialect=None, *, delimiter=",", doublequote=True,
+                 lineterminator="\r\n", quotechar='"', quoting=_QUOTING_UNSET):
+        _check_dialect(dialect)
+        delimiter = _format_char(delimiter, "delimiter")
+        doublequote = bool(doublequote)
+        if not isinstance(lineterminator, str):
+            raise TypeError("lineterminator must be a string")
+        lineterminator = str.__str__(lineterminator)
+        if quotechar is not None:
+            quotechar = _format_char(quotechar, "quotechar")
+
+        if quoting is _QUOTING_UNSET:
+            # The named Excel dialect supplies its own quoting default.
+            quoting = _QUOTE_NONE if quotechar is None and dialect is None else _QUOTE_MINIMAL
+        else:
+            if quoting.__class__ is not int:
+                raise TypeError("quoting must be an integer")
+            if quoting < -2147483648 or quoting > 2147483647:
+                raise OverflowError("Python int too large to convert to C int")
+            if quoting not in (_QUOTE_MINIMAL, _QUOTE_ALL, _QUOTE_NONE):
+                raise TypeError("unsupported quoting value")
+        if quotechar is None and quoting != _QUOTE_NONE:
+            raise TypeError("quotechar must be set if quoting enabled")
+
+        _check_format_char(delimiter, "delimiter", lineterminator)
+        if quotechar is not None:
+            _check_format_char(quotechar, "quotechar", lineterminator)
+            if delimiter == quotechar:
+                raise ValueError("bad delimiter or quotechar value")
+
+        self.delimiter = delimiter
+        self.doublequote = doublequote
+        self.lineterminator = lineterminator
+        self.quotechar = quotechar
+        self.quoting = quoting
+
+
 class _Reader:
-    def __init__(self, source):
+    def __init__(self, source, options):
         self._source = source
         self._line_num = 0
+        self._delimiter = options.delimiter
+        self._quotechar = None if options.quoting == _QUOTE_NONE else options.quotechar
+        self._after_quote_state = _AFTER_QUOTE if options.doublequote else _UNQUOTED
 
     @property
     def line_num(self):
@@ -41,6 +108,8 @@ class _Reader:
         row = []
         field = []
         state = _START_RECORD
+        delimiter = self._delimiter
+        quotechar = self._quotechar
         while True:
             try:
                 line = next(self._source)
@@ -55,38 +124,37 @@ class _Reader:
             self._line_num += 1
             line = str.__str__(line)
 
-            if state == _START_RECORD and '"' not in line:
+            if state == _START_RECORD and (quotechar is None or quotechar not in line):
                 body = line.rstrip("\r\n")
                 # A short, unquoted record needs no per-character scan. A
                 # longer record may still contain only fields within the limit.
                 if len(body) <= _FIELD_LIMIT and "\r" not in body and "\n" not in body:
                     if not body:
                         return row
-                    return body.split(",")
+                    return body.split(delimiter)
 
             for char in line:
-                if state == _AFTER_NEWLINE:
+                if state == _QUOTED:
+                    if char == quotechar:
+                        state = self._after_quote_state
+                        continue
+                elif state == _AFTER_NEWLINE:
                     if char != "\r" and char != "\n":
                         raise Error("new-line character seen in unquoted field (use newline='')")
                     continue
-
-                if state == _QUOTED:
-                    if char == '"':
-                        state = _AFTER_QUOTE
-                        continue
-                elif state == _AFTER_QUOTE and char == '"':
+                elif state == _AFTER_QUOTE and char == quotechar:
                     state = _QUOTED
                 elif char == "\r" or char == "\n":
                     if state != _START_RECORD:
                         row.append("".join(field))
                     state = _AFTER_NEWLINE
                     continue
-                elif char == ",":
+                elif char == delimiter:
                     row.append("".join(field))
                     field = []
                     state = _START_FIELD
                     continue
-                elif char == '"' and (state == _START_RECORD or state == _START_FIELD):
+                elif char == quotechar and (state == _START_RECORD or state == _START_FIELD):
                     state = _QUOTED
                     continue
                 else:
@@ -105,11 +173,12 @@ class _Reader:
             return row
 
 
-def reader(source, /, dialect="excel"):
+def reader(source, /, *dialect_args, **fmtparams):
     """Return an iterator over the CSV records in an iterable of text lines."""
+    if len(dialect_args) > 1:
+        raise TypeError("reader takes at most two positional arguments")
     lines = iter(source)
-    _check_dialect(dialect)
-    return _Reader(lines)
+    return _Reader(lines, _Format(*dialect_args, **fmtparams))
 
 
 class DictReader:
@@ -167,9 +236,33 @@ class DictReader:
         return result
 
 
+def _contains_terminator_char(text, terminator_chars):
+    for char in text:
+        if char in terminator_chars:
+            return True
+    return False
+
+
 class _Writer:
-    def __init__(self, write):
+    def __init__(self, write, options):
         self._write = write
+        self._delimiter = options.delimiter
+        self._quotechar = options.quotechar
+        self._quote_all = options.quoting == _QUOTE_ALL
+        self._quote_none = options.quoting == _QUOTE_NONE
+        self._doubled_quote = None
+        if not self._quote_none and options.doublequote:
+            self._doubled_quote = options.quotechar + options.quotechar
+        self._lineterminator = options.lineterminator
+        # CR/LF are always special. Index extra characters once so the field
+        # scan is linear even for a long custom terminator.
+        extra_chars = options.lineterminator.strip("\r\n")
+        terminator_chars = None
+        if extra_chars:
+            terminator_chars = {}
+            for char in extra_chars:
+                terminator_chars[char] = None
+        self._terminator_chars = terminator_chars
 
     def writerow(self, row, /):
         """Write one record and return the result of the stream's write call."""
@@ -178,6 +271,12 @@ class _Writer:
         except TypeError:
             raise Error("iterable expected")
 
+        delimiter = self._delimiter
+        quotechar = self._quotechar
+        quote_all = self._quote_all
+        quote_none = self._quote_none
+        doubled_quote = self._doubled_quote
+        terminator_chars = self._terminator_chars
         encoded = []
         while True:
             try:
@@ -191,15 +290,23 @@ class _Writer:
             else:
                 text = str.__str__(str(field))
 
-            if '"' in text:
-                text = '"' + text.replace('"', '""') + '"'
-            elif "," in text or "\r" in text or "\n" in text:
-                text = '"' + text + '"'
+            if quotechar is not None and quotechar in text:
+                if doubled_quote is None:
+                    raise Error("need to escape, but no escapechar set")
+                text = quotechar + text.replace(quotechar, doubled_quote) + quotechar
+            elif (quote_all or delimiter in text or "\r" in text or "\n" in text
+                  or (terminator_chars is not None
+                      and _contains_terminator_char(text, terminator_chars))):
+                if quote_none:
+                    raise Error("need to escape, but no escapechar set")
+                text = quotechar + text + quotechar
             encoded.append(text)
 
         if len(encoded) == 1 and encoded[0] == "":
-            encoded[0] = '""'
-        return self._write(",".join(encoded) + "\r\n")
+            if quote_none:
+                raise Error("single empty field record must be quoted")
+            encoded[0] = quotechar + quotechar
+        return self._write(delimiter.join(encoded) + self._lineterminator)
 
     def writerows(self, rows, /):
         """Write each record from an iterable of rows."""
@@ -207,13 +314,14 @@ class _Writer:
             _Writer.writerow(self, row)
 
 
-def writer(stream, /, dialect="excel"):
+def writer(stream, /, *dialect_args, **fmtparams):
     """Return a CSV writer for a stream with a callable write method."""
+    if len(dialect_args) > 1:
+        raise TypeError("writer takes at most two positional arguments")
     try:
         write = stream.write
     except AttributeError:
         raise TypeError('argument 1 must have a "write" method')
     if not callable(write):
         raise TypeError('argument 1 must have a "write" method')
-    _check_dialect(dialect)
-    return _Writer(write)
+    return _Writer(write, _Format(*dialect_args, **fmtparams))
