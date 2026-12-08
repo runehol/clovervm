@@ -677,7 +677,6 @@ def delete_equality():
             if(bits == uint64_t{0x3ff8000000000000})
             {
                 EXPECT_TRUE(code.constant_pool().empty());
-                EXPECT_EQ(24u, code.encoded_code_size());
                 const void *instructions = reinterpret_cast<const void *>(
                     code.entry().bits_for_indirect_target());
                 EXPECT_EQ(0x1e6f1000u, instruction_at(instructions, 1));
@@ -685,15 +684,17 @@ def delete_equality():
             else if(bits == uint64_t{0x0000000000000000})
             {
                 EXPECT_TRUE(code.constant_pool().empty());
-                EXPECT_EQ(24u, code.encoded_code_size());
                 const void *instructions = reinterpret_cast<const void *>(
                     code.entry().bits_for_indirect_target());
                 EXPECT_EQ(0x2f00e400u, instruction_at(instructions, 1));
             }
             else if(bits == uint64_t{0x8000000000000000})
             {
-                EXPECT_EQ(8u, code.constant_pool().size());
-                EXPECT_EQ(28u, code.encoded_code_size());
+                uint64_t pool_bits;
+                ASSERT_EQ(sizeof(pool_bits), code.constant_pool().size());
+                std::memcpy(&pool_bits, code.constant_pool().data(),
+                            sizeof(pool_bits));
+                EXPECT_EQ(bits, pool_bits);
             }
 
             Value result;

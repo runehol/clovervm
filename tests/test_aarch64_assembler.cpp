@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -600,6 +601,53 @@ namespace cl::jit
         EXPECT_EQ(0xf2c00010, instruction_at(code, 3));
         EXPECT_EQ(0xf2e24690, instruction_at(code, 4));
         EXPECT_EQ(0xd63f0200, instruction_at(code, 5));
+    }
+
+    TEST(AArch64Assembler, SelectsCallEncodingAtDisplacementLimits)
+    {
+        constexpr uintptr_t Base = 0x10000000;
+        constexpr int64_t Limit = 128 * 1024 * 1024;
+        const MachineAddress source =
+            detail::MachineAddressAccess::from_bits(Base);
+        struct CallCase
+        {
+            int64_t displacement;
+            uint32_t size;
+        };
+        constexpr CallCase cases[] = {
+            {-Limit - 4, 20}, {-Limit, 4}, {Limit - 4, 4}, {Limit, 20}};
+
+        for(const auto &call_case: cases)
+        {
+            SCOPED_TRACE(call_case.displacement);
+            const uintptr_t target_bits = static_cast<uintptr_t>(
+                static_cast<int64_t>(Base) + call_case.displacement);
+            const MachineAddress target =
+                detail::MachineAddressAccess::from_bits(target_bits);
+            auto call = AArch64Relaxation::call(target, XRegister(16));
+            ASSERT_EQ(call_case.size, call.select(source, target));
+
+            std::array<uint32_t, 5> code{};
+            call.encode(code.data(), source, target);
+            if(call_case.size == 4)
+            {
+                const uint32_t immediate =
+                    static_cast<uint32_t>(call_case.displacement / 4) &
+                    0x03ffffffu;
+                EXPECT_EQ(0x94000000u | immediate, code[0]);
+            }
+            else
+            {
+                for(uint32_t i = 0; i < 4; ++i)
+                {
+                    const uint32_t opcode = i == 0 ? 0xd2800010u : 0xf2800010u;
+                    const uint32_t immediate = static_cast<uint32_t>(
+                        (uint64_t{target_bits} >> (i * 16)) & 0xffffu);
+                    EXPECT_EQ(opcode | (i << 21) | (immediate << 5), code[i]);
+                }
+                EXPECT_EQ(0xd63f0200u, code[4]);
+            }
+        }
     }
 
 }  // namespace cl::jit
