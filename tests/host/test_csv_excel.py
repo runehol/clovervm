@@ -1,4 +1,4 @@
-"""Compare the managed Excel slice with CPython's csv (run with python3.14)."""
+"""Compare the managed CSV slice with CPython's csv (run with python3.14)."""
 
 import csv
 import importlib.util
@@ -12,8 +12,8 @@ managed = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(managed)
 
 
-def read_events(module, lines):
-    reader = module.reader(lines)
+def read_events(module, lines, **options):
+    reader = module.reader(lines, **options)
     events = []
     while True:
         try:
@@ -27,8 +27,8 @@ def read_events(module, lines):
             events.append((row, reader.line_num))
 
 
-def dict_read_events(module, lines, names):
-    reader = module.DictReader(lines, names, restkey="a", restval="-")
+def dict_read_events(module, lines, names, **options):
+    reader = module.DictReader(lines, names, restkey="a", restval="-", **options)
     events = []
     while True:
         try:
@@ -52,9 +52,13 @@ class Sink:
         return len(text)
 
 
-def write_record(module, row):
+def write_record(module, row, **options):
     sink = Sink()
-    result = module.writer(sink).writerow(row)
+    writer = module.writer(sink, **options)
+    try:
+        result = writer.writerow(row)
+    except module.Error:
+        result = "error"
     return sink.chunks, result
 
 
@@ -79,4 +83,40 @@ for length in range(4):
 limit = csv.field_size_limit()
 lines = ["\u00e9" * limit, "\u00e9" * (limit + 1), "next"]
 assert read_events(managed, lines) == read_events(csv, lines)
-print("Excel CSV differential passed")
+
+formats = (
+    dict(delimiter=";", quotechar="!", lineterminator="END"),
+    dict(delimiter=";", quotechar="!", doublequote=False, lineterminator=""),
+    dict(delimiter=";", quotechar="!", quoting=csv.QUOTE_ALL),
+    dict(delimiter=";", quotechar="!", quoting=csv.QUOTE_NONE, lineterminator="D"),
+    dict(delimiter=";", quotechar=None),
+    dict(delimiter="\x00", quotechar="\u2603", lineterminator="\u2602\n"),
+    dict(delimiter="\U0001f9ca", quotechar="\x00"),
+)
+for options in formats:
+    delimiter = options["delimiter"]
+    quote = options["quotechar"] if options["quotechar"] is not None else '"'
+    for length in range(4):
+        for chars in product("a\r\nD" + delimiter + quote, repeat=length):
+            line = "".join(chars)
+            for cut in range(length + 1):
+                lines = [line[:cut], line[cut:], "next"]
+                assert read_events(managed, lines, **options) == read_events(csv, lines, **options), (
+                    lines, options,
+                )
+        for row in product(("", "plain", delimiter, quote, "\r", "\n", "D\u2602", None, 42),
+                           repeat=length):
+            assert write_record(managed, row, **options) == write_record(csv, row, **options), (
+                row, options,
+            )
+    # DictReader always passes a dialect explicitly. Spell out QUOTE_NONE for
+    # a disabled quote character so Excel's quoting default is overridden.
+    dict_options = options if options["quotechar"] is not None else dict(options, quoting=csv.QUOTE_NONE)
+    for lines in (["x" + delimiter + "y", "", "a" + delimiter + "b"],
+                  ["a" + delimiter + "b" + delimiter + "c", "x"]):
+        for names in (None, ("a", "b")):
+            assert dict_read_events(managed, lines, names, **dict_options) == dict_read_events(
+                csv, lines, names, **dict_options,
+            ), (lines, names, dict_options)
+
+print("CSV differential passed for Excel and seven format configurations")

@@ -84,6 +84,9 @@ assert list(reader) == [[], ["last"]] and source.acquisitions == 1
 
 
 class Text(str):
+    def __len__(self):
+        raise AssertionError
+
     def __iter__(self):
         raise AssertionError
 
@@ -112,8 +115,10 @@ def replacement(self, text):
     raise AssertionError
 
 
+original_write = Sink.write
 Sink.write = replacement
 assert writer.writerow([Text('a"b'), None, True, 1.5, b"x"]) is sink.result
+Sink.write = original_write
 assert sink.chunks == ['"a""b",,True,1.5,b\'x\'\r\n']
 writer.writerow([None])
 writer.writerow(["", None])
@@ -185,3 +190,130 @@ for invalid_sink in (object(), NonCallableSink()):
         assert False
     except TypeError:
         pass
+
+
+def expect_error(expected, function, *args, **kwargs):
+    try:
+        function(*args, **kwargs)
+    except expected as caught:
+        return caught
+    raise AssertionError("expected CSV call to fail")
+
+
+class IntOption(int):
+    pass
+
+
+def check_format_options():
+    assert (csv.QUOTE_MINIMAL, csv.QUOTE_ALL, csv.QUOTE_NONE) == (0, 1, 3)
+    options = {"delimiter": ";", "quotechar": "!", "lineterminator": "END"}
+    sink = Sink()
+    writer = csv.writer(sink, "excel", **options)
+    assert writer.writerow(["a;b", "a!b", "aD", "a\nb", "a\rb", "long", None]) is sink.result
+    assert sink.chunks == ["!a;b!;!a!!b!;!aD!;!a\nb!;!a\rb!;long;END"]
+    reader = csv.reader(["left;!up\n", "down!!there!;END\r\n", "END;x"], **options)
+    assert next(reader) == ["left", "up\ndown!there", "END"] and reader.line_num == 2
+    assert next(reader) == ["END", "x"] and reader.line_num == 3
+
+    reader = csv.DictReader(["!a;a!;b", "x;!q!!r!"], **options)
+    assert next(reader) == {"a;a": "x", "b": "q!r"}
+    assert reader.line_num == 2
+    assert list(csv.reader(['!a!!b!;c'], delimiter=";", quotechar="!", doublequote=False)) == [
+        ['a!b!', 'c'],
+    ]
+    assert list(csv.reader(['"a,b"'], quotechar=None)) == [['"a', 'b"']]
+    assert list(csv.reader(['"a,b"'], quoting=csv.QUOTE_NONE)) == [['"a', 'b"']]
+    assert list(csv.reader(['a,b'], quoting=csv.QUOTE_ALL)) == [['a', 'b']]
+    assert list(csv.reader(['a\x00b\x00'], delimiter="\x00")) == [['a', 'b', '']]
+
+    sink = Sink()
+    writer = csv.writer(sink, quoting=csv.QUOTE_ALL, delimiter=Text("\u2603"),
+                        quotechar=Text("!"), lineterminator=Text(""))
+    writer.writerows([[], [None], ["a", 2, "!"]])
+    assert sink.chunks == ["", "!!", "!a!\u2603!2!\u2603!!!!"]
+
+
+def check_option_validation():
+    for factory in (csv.reader, csv.writer):
+        target = [] if factory is csv.reader else Sink()
+        for bad in ({"delimiter": ""}, {"delimiter": None}, {"quotechar": "!!"},
+                    {"lineterminator": None}, {"quoting": True}, {"quoting": IntOption(1)},
+                    {"quoting": None}, {"quoting": -1}, {"quotechar": None, "quoting": 0}):
+            expect_error(TypeError, factory, target, **bad)
+        for bad in ({"delimiter": "\n"}, {"quotechar": "\r"}, {"quotechar": ","},
+                    {"lineterminator": "x,"}, {"lineterminator": 'x"', "quoting": 3}):
+            expect_error(ValueError, factory, target, **bad)
+        expect_error(OverflowError, factory, target, quoting=2 ** 31)
+        expect_error(TypeError, factory, target, "excel", quotechar=None)
+    expect_error(TypeError, csv.DictReader, [], quotechar=None)
+    assert list(csv.DictReader(['"a,b"', 'x,y'], dialect=None, quotechar=None)) == [
+        {'"a': 'x', 'b"': 'y'},
+    ]
+
+    quote_all = csv.QUOTE_ALL
+    csv.QUOTE_ALL = 99
+    try:
+        sink = Sink()
+        csv.writer(sink, quoting=quote_all).writerow(["a"])
+        assert sink.chunks == ['"a"\r\n']
+    finally:
+        csv.QUOTE_ALL = quote_all
+
+
+def check_option_callbacks():
+    class DoubleQuote:
+        def __init__(self, failure=None):
+            self.calls = 0
+            self.failure = failure
+
+        def __bool__(self):
+            self.calls += 1
+            if self.failure is not None:
+                raise self.failure
+            return False
+
+    class LookupSink(Sink):
+        def __init__(self):
+            Sink.__init__(self)
+            self.lookups = 0
+
+        @property
+        def write(self):
+            self.lookups += 1
+            return self.write_record
+
+        def write_record(self, text):
+            self.chunks.append(text)
+            return self.result
+
+    sink = LookupSink()
+    failure = ValueError("truth failed")
+    option = DoubleQuote(failure)
+    source = Source([], failure)
+    expect_error(TypeError, csv.reader, source, delimiter="", doublequote=option)
+    assert source.acquisitions == 1 and option.calls == 0
+    expect_error(TypeError, csv.reader, source, "excel", dialect=None)
+    assert source.acquisitions == 2
+    assert expect_error(ValueError, csv.writer, sink, doublequote=option, quotechar="") is failure
+    assert sink.lookups == 1 and option.calls == 1
+
+    option = DoubleQuote()
+    writer = csv.writer(sink, delimiter=";", quotechar="!", doublequote=option)
+    row = Source([Converted("bad!"), failure], failure)
+    expect_error(csv.Error, writer.writerow, row)
+    assert row.index == 1 and sink.chunks == []
+    assert writer.writerow(["a;b"]) is sink.result
+    assert option.calls == 1 and sink.lookups == 2
+
+    sink = Sink()
+    writer = csv.writer(sink, quoting=csv.QUOTE_NONE, lineterminator="END")
+    for value in (None, "\n", "\r", ",", '"', "aD"):
+        expect_error(csv.Error, writer.writerow, [value])
+    assert sink.chunks == []
+    writer.writerows([[], ["", ""], ["ok"]])
+    assert sink.chunks == ["END", ",END", "okEND"]
+
+
+check_format_options()
+check_option_validation()
+check_option_callbacks()
