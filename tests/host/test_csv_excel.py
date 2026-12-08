@@ -27,6 +27,22 @@ def read_events(module, lines):
             events.append((row, reader.line_num))
 
 
+def dict_read_events(module, lines, names):
+    reader = module.DictReader(lines, names, restkey="a", restval="-")
+    events = []
+    while True:
+        try:
+            row = next(reader)
+        except StopIteration:
+            events.append(("eof", reader.line_num))
+            events.append((reader.fieldnames, reader.line_num))
+            return events
+        except module.Error:
+            events.append(("error", reader.line_num))
+        else:
+            events.append((list(row.items()), reader.line_num))
+
+
 class Sink:
     def __init__(self):
         self.chunks = []
@@ -48,6 +64,12 @@ for length in range(5):
         for cut in range(len(text) + 1):
             lines = [text[:cut], text[cut:], "next"]
             assert read_events(managed, lines) == read_events(csv, lines), lines
+
+records = ("", "a", "a,a", "x,y,z", '""', '"a\nb",c', "bad\nline", b"not text")
+for lines in product(records, repeat=3):
+    for names in (None, (), ("a",), ("a", "b", "a")):
+        expected = dict_read_events(csv, lines, names)
+        assert dict_read_events(managed, lines, names) == expected, (lines, names)
 
 for length in range(4):
     for row in product(("", "a", " a ", ",", '"', "\r", "\n", "\0\u00e9", None, 42),
