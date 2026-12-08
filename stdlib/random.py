@@ -6,10 +6,14 @@ An omitted seed or None reads from the system entropy device.
 
 import _random
 from _io import FileIO as _FileIO
+from bisect import bisect_right as _bisect_right
+from itertools import accumulate as _accumulate, repeat as _repeat
+from math import floor as _floor, isfinite as _isfinite
 
 __all__ = ("Random",)
 _ONE = 1
 _ENTROPY_BYTES = 624 * 4
+_SSIZE_MAX = (1 << 63) - 1
 
 
 def _read_seed():
@@ -27,6 +31,40 @@ def _index(value):
     if not isinstance(value, int):
         raise TypeError("expected an integer")
     return int.__index__(value)
+
+
+# Sampling and weighted-choice algorithms adapted from CPython's Lib/random.py
+# at v3.14.10. Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+def _sample(randbelow, population, n, k):
+    # None represents the virtual population of indices used by counts.
+    if not 0 <= k <= n:
+        raise ValueError("Sample larger than population or is negative")
+    k = _index(k)
+    setsize = 21
+    if k > 5:
+        table_size = 1
+        while table_size < 3 * k:
+            table_size *= 4
+        setsize += table_size
+
+    result = []
+    if n <= setsize:
+        pool = list(range(n)) if population is None else list(population)
+        for _ in _repeat(None, k):
+            j = randbelow(n)
+            result.append(pool[j])
+            n -= 1
+            pool[j] = pool[n]
+    else:
+        selected = {}
+        for _ in _repeat(None, k):
+            j = randbelow(n)
+            while j in selected:
+                j = randbelow(n)
+            selected[j] = None
+            result.append(j if population is None else population[j])
+    return result
 
 
 class Random:
@@ -112,6 +150,61 @@ class Random:
             x[i] = item_j
             x[j] = item_i
             i -= 1
+
+    def sample(self, population, k, *, counts=None):
+        """Return k selections without replacement, in selection order."""
+        if not isinstance(population, (list, tuple, str, bytes, bytearray)):
+            raise TypeError("Population must be a sequence")
+        n = len(population)
+        if counts is None:
+            return _sample(self._randbelow, population, n, k)
+
+        cumulative = list(_accumulate(counts))
+        if len(cumulative) != n:
+            raise ValueError("The number of counts does not match the population")
+        total = cumulative.pop() if cumulative else 0
+        if not isinstance(total, int):
+            raise TypeError("Counts must be integers")
+        if total < 0:
+            raise ValueError("Counts must be non-negative")
+        if total > _SSIZE_MAX:
+            raise OverflowError("Python int too large to convert to C ssize_t")
+
+        selections = _sample(self._randbelow, None, _index(total), k)
+        result = []
+        for index in selections:
+            result.append(population[_bisect_right(cumulative, index)])
+        return result
+
+    def choices(self, population, weights=None, *, cum_weights=None, k=1):
+        """Return k selections with replacement, optionally weighted."""
+        random = self.random
+        n = len(population)
+        result = []
+        if cum_weights is None:
+            if weights is None:
+                n += 0.0
+                for _ in _repeat(None, k):
+                    result.append(population[_floor(random() * n)])
+                return result
+            cum_weights = list(_accumulate(weights))
+        elif weights is not None:
+            raise TypeError("Cannot specify both weights and cumulative weights")
+
+        if len(cum_weights) != n:
+            raise ValueError("The number of weights does not match the population")
+        total = cum_weights[-1] + 0.0
+        if total <= 0.0:
+            raise ValueError("Total of weights must be greater than zero")
+        if not _isfinite(total):
+            raise ValueError("Total of weights must be finite")
+
+        # Exclude the final bound so rounding up to total stays in range.
+        hi = n - 1
+        for _ in _repeat(None, k):
+            index = _bisect_right(cum_weights, random() * total, 0, hi)
+            result.append(population[index])
+        return result
 
     def getstate(self):
         """Return a portable snapshot of the generator."""

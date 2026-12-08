@@ -354,3 +354,189 @@ events = []
 r = SequenceDraws(17)
 assert r.randint(a=-2, b=3) == -2
 assert events == [("draw", 6)]
+
+
+def check_sampling_streams():
+    # The CPython 3.14.10 cutoff for k=5 is 21. The sparse draw retries 9.
+    r = Random(17)
+    assert r.sample(population=list(range(21)), k=5) == [16, 13, 9, 11, 18]
+    reference = Random(17)
+    for _ in range(7):
+        reference.getrandbits(32)
+    assert r.getstate() == reference.getstate()
+    assert r.getrandbits(32) == 750280511
+
+    r.seed(17)
+    assert r.sample(tuple(range(22)), 5) == [16, 13, 9, 11, 5]
+    reference.getrandbits(32)
+    assert r.getstate() == reference.getstate()
+    assert r.getrandbits(32) == 3290406397
+
+    r.seed(17)
+    population = [[], {}, []]
+    selections = r.sample(population, len(population))
+    assert selections[0] is population[2]
+    assert selections[1] is population[1]
+    assert selections[2] is population[0]
+    assert Random(17).sample("abc", True) == ["c"]
+    assert Random(17).sample(b"abc", 1) == [99]
+    assert Random(17).sample(bytearray(b"abc"), 1) == [99]
+
+    for counts in ([0, 2, 3], [0, 20, 25]):
+        expanded = []
+        for i in range(3):
+            for _ in range(counts[i]):
+                expanded.append(population[i])
+        r.seed(17)
+        reference.seed(17)
+        actual = r.sample(population, 5, counts=iter(counts))
+        expected = reference.sample(expanded, 5)
+        for i in range(5):
+            assert actual[i] is expected[i]
+        assert r.getstate() == reference.getstate()
+
+    r.seed(17)
+    assert r.sample("abc", 5, counts=[10, -4, 10]) == ["c", "c", "a", "a", "c"]
+    assert r.getstate()[1][-1] == 7
+    r.seed(17)
+    assert r.sample("ab", 4, counts=[1 << 60, 1 << 60]) == ["b", "b", "b", "a"]
+    assert r.getstate()[1][-1] == 8
+    assert r.getrandbits(32) == 3290406397
+
+
+def check_sampling_validation():
+    r = Random(17)
+    before = r.getstate()
+    raises(TypeError, r.sample, {0: "a"}, 0)
+    raises(TypeError, r.sample, [1], 1, [1])
+    raises(TypeError, r.sample, [1], 1.0)
+    raises(ValueError, r.sample, [1], 2.0)
+    raises(ValueError, r.sample, [1], "invalid k", counts=[])
+    raises(TypeError, r.sample, [1], -1, counts=[1.0])
+    raises(ValueError, r.sample, [1], "invalid k", counts=[-1])
+    raises(OverflowError, r.sample, [1], -1, counts=[1 << 63])
+    assert r.sample([], 0, counts=[]) == []
+    assert r.sample([1], 0, counts=[0]) == []
+    assert r.getstate() == before
+
+
+class SamplingTrace(list):
+    def __len__(self):
+        events.append("len")
+        return list.__len__(self)
+
+    def __iter__(self):
+        events.append("iter")
+        return list.__iter__(self)
+
+    def __getitem__(self, i):
+        events.append(("get", i))
+        return list.__getitem__(self, i)
+
+
+class TracedSampler(Random):
+    def _randbelow(self, n):
+        draw = Random._randbelow(self, n)
+        events.append(("draw", n, draw))
+        return draw
+
+    def random(self):
+        events.append("random")
+        return Random.random(self)
+
+
+def check_sampling_access():
+    r = TracedSampler(17)
+    events.clear()
+    assert r.sample(SamplingTrace(list(range(21))), 0) == []
+    # The managed list constructor uses __iter__ without a length hint.
+    assert events == ["len", "iter"]
+
+    events.clear()
+    assert r.sample(SamplingTrace(list(range(22))), 5) == [16, 13, 9, 11, 5]
+    assert events == ["len", ("draw", 22, 16), ("get", 16),
+                      ("draw", 22, 13), ("get", 13),
+                      ("draw", 22, 9), ("get", 9),
+                      ("draw", 22, 11), ("get", 11),
+                      ("draw", 22, 9), ("draw", 22, 5), ("get", 5)]
+
+    # For k=6 the threshold grows to 21 + 4**3.
+    for n in (85, 86):
+        events.clear()
+        r.seed(17)
+        assert r.sample(SamplingTrace(list(range(n))), 6) == [66, 53, 38, 46, 37, 22]
+        if n == 85:
+            assert events[:3] == ["len", "iter", ("draw", 85, 66)]
+        else:
+            assert events[:3] == ["len", ("draw", 86, 66), ("get", 66)]
+
+    events.clear()
+    r.seed(17)
+    assert r.sample(SamplingTrace(["a", "b", "c"]), 5, counts=[0, 20, 25]) == [
+        "c", "c", "b", "c", "b"]
+    assert events == ["len", ("draw", 45, 33), ("draw", 45, 26),
+                      ("draw", 45, 19), ("draw", 45, 23), ("draw", 45, 18),
+                      ("get", 2), ("get", 2), ("get", 1), ("get", 2), ("get", 1)]
+
+
+def check_choices_streams_and_validation():
+    r = Random(17)
+    reference = Random(17)
+    assert r.choices(population="abc", k=5) == ["b", "c", "c", "a", "c"]
+    for _ in range(5):
+        reference.random()
+    assert r.getstate() == reference.getstate()
+    assert r.getrandbits(32) == 3024601294
+
+    r.seed(17)
+    assert r.choices("abc", iter([1, 0.5, 3]), k=5) == ["c", "c", "c", "b", "c"]
+    assert r.getstate() == reference.getstate()
+    r.seed(17)
+    assert r.choices("abc", cum_weights=(1, 1.5, 4.5), k=5) == ["c", "c", "c", "b", "c"]
+    assert r.getstate() == reference.getstate()
+    assert Random(17).choices("ab", [False, True], k=True) == ["b"]
+
+    before = r.getstate()
+    raises(TypeError, r.choices, "ab", [1, 1], None)
+    raises(TypeError, r.choices, "ab", [1, 1], cum_weights=[1, 2], k=0)
+    raises(TypeError, r.choices, "ab", 1)
+    raises(ValueError, r.choices, "ab", [1], k=-1)
+    raises(ValueError, r.choices, "ab", [0, 0], k=2.0)
+    raises(ValueError, r.choices, "ab", cum_weights=[1, -1], k=0)
+    raises(ValueError, r.choices, "a", [float("inf")])
+    raises(ValueError, r.choices, "a", [float("nan")])
+    raises(OverflowError, r.choices, "a", [1 << 1100])
+    raises(IndexError, r.choices, [], [], k=0)
+    raises(TypeError, r.choices, "ab", [1, 1], k=2.0)
+    raises(OverflowError, r.choices, "ab", k=1 << 63)
+    assert r.choices([], k=0) == []
+    assert r.choices("ab", [1, 1], k=-1) == []
+    assert r.getstate() == before
+
+
+def check_choices_access():
+    r = TracedSampler(17)
+    events.clear()
+    raises(IndexError, r.choices, SamplingTrace(), k=1)
+    assert events == ["len", "random", ("get", 0)]
+    assert r.getstate()[1][-1] == 2
+    assert r.getrandbits(32) == 3464710496
+
+    r.seed(17)
+    events.clear()
+    assert r.choices(SamplingTrace(["a", "b", "c"]),
+                     cum_weights=SamplingTrace([1, 1.5, 4.5]), k=2) == ["c", "c"]
+    assert events == ["len", "len", ("get", -1),
+                      "random", ("get", 1), ("get", 2),
+                      "random", ("get", 1), ("get", 2)]
+
+    # The largest binary64 draw below 1 rounds back to the subnormal total.
+    r.random = lambda: 0.9999999999999999
+    assert r.choices("ab", [1e-323, 1e-323]) == ["b"]
+
+
+check_sampling_streams()
+check_sampling_validation()
+check_sampling_access()
+check_choices_streams_and_validation()
+check_choices_access()
