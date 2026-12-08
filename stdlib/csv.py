@@ -1,6 +1,6 @@
 """Read and write CSV using the default Excel dialect."""
 
-__all__ = ["Error", "reader", "writer"]
+__all__ = ["Error", "reader", "writer", "DictReader"]
 
 _FIELD_LIMIT = 131072
 
@@ -110,6 +110,61 @@ def reader(source, /, dialect="excel"):
     lines = iter(source)
     _check_dialect(dialect)
     return _Reader(lines)
+
+
+class DictReader:
+    """Map CSV rows to dictionaries using supplied or inferred field names."""
+
+    def __init__(self, f, fieldnames=None, restkey=None, restval=None,
+                 dialect="excel", *args, **fmtparams):
+        if fieldnames is not None and iter(fieldnames) is fieldnames:
+            fieldnames = list(fieldnames)
+        self._fieldnames = fieldnames
+        self.restkey = restkey
+        self.restval = restval
+        self.reader = reader(f, dialect, *args, **fmtparams)
+        self.dialect = dialect
+        self.line_num = 0
+
+    @property
+    def fieldnames(self):
+        if self._fieldnames is None:
+            try:
+                names = next(self.reader)
+            except StopIteration:
+                pass
+            else:
+                self._fieldnames = names
+        self.line_num = self.reader.line_num
+        return self._fieldnames
+
+    @fieldnames.setter
+    def fieldnames(self, names):
+        self._fieldnames = names
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.line_num == 0:
+            self.fieldnames  # Infer the header before reading a data row.
+
+        fields = next(self.reader)
+        # Publish the first read's count even if skipping blanks later fails.
+        self.line_num = self.reader.line_num
+        while fields == []:
+            fields = next(self.reader)
+
+        result = dict(zip(self.fieldnames, fields))
+        # Key callbacks during dict construction can replace the header.
+        header_length = len(self.fieldnames)
+        row_length = len(fields)
+        if row_length > header_length:
+            result[self.restkey] = fields[header_length:]
+        elif row_length < header_length:
+            for name in self.fieldnames[row_length:]:
+                result[name] = self.restval
+        return result
 
 
 class _Writer:

@@ -32,6 +32,17 @@ def check_dialect_boundary(factory, arg):
 
 check_dialect_boundary(csv.reader, [])
 check_dialect_boundary(csv.writer, sink)
+for options in ({"dialect": object()}, {"delimiter": ";"}):
+    try:
+        csv.DictReader([], **options)
+        assert False
+    except TypeError:
+        pass
+try:
+    csv.DictReader([], dialect="unix")
+    assert False
+except csv.Error:
+    pass
 writer = csv.writer(sink, dialect=None)
 
 
