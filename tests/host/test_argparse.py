@@ -1,0 +1,88 @@
+"""Compare the supported argparse slice with CPython 3.14.10.
+
+Run: python3.14 tests/host/test_argparse.py build-debug/src/clovervm
+"""
+import itertools
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+DRIVER = """
+import argparse
+
+def run(positional_count, tail, cases):
+    parser = argparse.ArgumentParser("tool", add_help=False, exit_on_error=False)
+    parser.suggest_on_error = False
+    parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("-q", action="store_false")
+    parser.add_argument("-n", "--number", type=int)
+    parser.add_argument("--number-format", nargs="?", const="hex", choices=["dec", "hex"])
+    for index in range(positional_count):
+        parser.add_argument("p" + str(index))
+    if tail is not None:
+        parser.add_argument("tail", nargs=tail)
+    for args in cases:
+        namespace = argparse.Namespace(existing=True)
+        message = None
+        try:
+            parser.parse_args(args, namespace)
+        except argparse.ArgumentError as error:
+            message = str(error)
+        print(str(message) + " | " + repr(namespace))
+"""
+
+
+def run(command, path):
+    return subprocess.run(
+        [command, str(path)], check=True, capture_output=True, text=True
+    ).stdout.splitlines()
+
+
+def main():
+    vm = str(Path(sys.argv[1]).resolve())
+    shared = Path(__file__).resolve().parents[1] / "python"
+    for fixture in ("test_argparse.py", "test_argparse_callbacks.py"):
+        run(sys.executable, shared / fixture)
+        run(vm, shared / fixture)
+
+    tokens = ("a", "-", "--", "-2", "-v", "-n", "-vq", "-vn",
+              "-vn=2", "--numb", "--number-format", "--number=2", "--bad")
+    cases = list(itertools.chain.from_iterable(
+        itertools.product(tokens, repeat=count) for count in range(3)
+    ))
+    cases.extend([
+        ("a", "-v", "b", "--", "-n"),
+        ("a", "b", "-v", "c"),
+        ("-v", "--", "--", "--"),
+        ("a", "-n", "--", "b"),
+        ("--number-format", "hex", "a", "-v"),
+        ("--number-format", "oct", "--bad"),
+        ("a", "b", "--", "-q", "-n"),
+        ("-n", "-2x", "a"),
+        ("-v-q", "a"),
+    ])
+    checked = 0
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "probe.py"
+        for count, tail in itertools.product(range(3), (None, "?", "*", "+")):
+            for start in range(0, len(cases), 80):
+                batch = cases[start:start + 80]
+                path.write_text(DRIVER + f"\nrun({count}, {tail!r}, {batch!r})\n")
+                expected = run(sys.executable, path)
+                actual = run(vm, path)
+                if len(expected) != len(batch) or len(actual) != len(batch):
+                    raise AssertionError((count, tail, len(expected), len(actual)))
+                for argv, reference, result in zip(batch, expected, actual):
+                    if reference != result:
+                        raise AssertionError(
+                            f"positionals={count}, tail={tail!r}, argv={argv!r}\n"
+                            f"CPython {reference}\nCloverVM {result}"
+                        )
+                checked += len(batch)
+    print(f"CPython and CloverVM matched on {checked} argument lists")
+
+
+if __name__ == "__main__":
+    main()
