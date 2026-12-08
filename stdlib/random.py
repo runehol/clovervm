@@ -86,6 +86,33 @@ class Random:
             raise ValueError("empty range for randrange()")
         return first + stride * self._randbelow(count)
 
+    def randint(self, a, b):
+        """Return a random integer between a and b, inclusive."""
+        a = _index(a)
+        b = _index(b)
+        if b < a:
+            raise ValueError("empty range for randint()")
+        return a + self._randbelow(b - a + 1)
+
+    def choice(self, seq):
+        """Choose an element from a nonempty sequence."""
+        # CPython checks the length separately for emptiness and for the draw.
+        if not len(seq):
+            raise IndexError("Cannot choose from an empty sequence")
+        return seq[self._randbelow(len(seq))]
+
+    def shuffle(self, x):
+        """Shuffle the sequence in place and return None."""
+        randbelow = self._randbelow
+        i = len(x) - 1
+        while i > 0:
+            j = randbelow(i + 1)
+            item_j = x[j]
+            item_i = x[i]
+            x[i] = item_j
+            x[j] = item_i
+            i -= 1
+
     def getstate(self):
         """Return a portable snapshot of the generator."""
         state = self._state

@@ -190,3 +190,167 @@ try:
     assert closed == [True, True]
 finally:
     random._FileIO = original
+
+
+# Sequence and inclusive integer draws, with fixtures from CPython 3.14.10.
+def check_sequence_and_integer_draws():
+    r = Random(17)
+    reference = Random(17)
+    assert r.choice(seq="abcdef") == "e"
+    reference.getrandbits(32)
+    assert r.getstate() == reference.getstate()
+
+    items = [0, 1, 2, 3, 4, 5]
+    alias = items
+    assert r.shuffle(x=items) is None
+    assert alias == [5, 0, 1, 4, 2, 3]
+    for i in range(7):
+        reference.getrandbits(32)
+    assert r.getstate() == reference.getstate()
+
+    assert r.randint(a=-(1 << 70), b=1 << 70) == 141327572527171081967
+    for i in range(6):
+        reference.getrandbits(32)
+    assert r.getstate() == reference.getstate()
+    assert r.getrandbits(32) == 473142372
+
+    marker = object()
+    for sequence in ([marker], (marker,), {0: marker}):
+        assert r.choice(sequence) is marker
+    assert Random(17).choice(b"abc") == 99
+    binary = bytearray(b"abc")
+    binary_draws = Random(17)
+    assert binary_draws.choice(binary) == 99
+    assert binary_draws.shuffle(binary) is None
+    assert binary == bytearray(b"acb")
+
+    before = r.getstate()
+    raises(IndexError, r.choice, [])
+    raises(TypeError, r.choice, 3)
+    raises(TypeError, r.choice, population=[marker])
+    raises(TypeError, r.shuffle, 3)
+    raises(TypeError, r.shuffle, [], None)
+    raises(TypeError, r.randint, 1)
+    raises(TypeError, r.randint, 1.0, 2)
+    raises(TypeError, r.randint, 5, 2.0)
+    raises(ValueError, r.randint, 5, 2)
+    assert r.shuffle([]) is None
+    assert r.shuffle((marker,)) is None
+    assert r.getstate() == before
+
+    r = Random(17)
+    reference = Random(17)
+    raises(KeyError, r.choice, {1: marker})
+    for i in range(2):
+        reference.getrandbits(32)
+    assert r.getstate() == reference.getstate()
+    raises(TypeError, r.shuffle, (1, 2))
+    for i in range(2):
+        reference.getrandbits(32)
+    assert r.getstate() == reference.getstate()
+    assert r.randint(Payload(2), Payload(2)) == 2
+    for i in range(2):
+        reference.getrandbits(32)
+    assert r.getstate() == reference.getstate()
+    assert r.randint(False, False) == 0
+    reference.getrandbits(32)
+    assert r.getstate() == reference.getstate()
+
+
+check_sequence_and_integer_draws()
+
+
+def check_inverted_bigint_bounds():
+    r = Random(17)
+    before = r.getstate()
+    try:
+        r.randint(1 << 15000, 0)
+    except ValueError as error:
+        # The diagnostic omits the bounds to avoid decimal conversion.
+        assert str(error) == "empty range for randint()"
+    else:
+        raise AssertionError("randint accepted inverted bounds")
+    assert r.getstate() == before
+
+
+check_inverted_bigint_bounds()
+
+
+class SequenceDraws(Random):
+    def _randbelow(self, width):
+        events.append(("draw", width))
+        return 0
+
+    def randrange(self, *args):
+        raise AssertionError("randint routed through randrange")
+
+
+def replacement(width):
+    raise AssertionError("in-progress draw reloaded _randbelow")
+
+
+failure = RuntimeError("sequence callback")
+
+
+class CallbackSequence:
+    def __init__(self, fail_on):
+        self.data = [10, 20, 30]
+        self.length_calls = 0
+        self.fail_on = fail_on
+
+    def __bool__(self):
+        raise AssertionError("choice tested sequence truth")
+
+    def __len__(self):
+        events.append("len")
+        self.length_calls += 1
+        if self.fail_on == "len" and self.length_calls == 2:
+            raise failure
+        if self.fail_on == "set" or self.length_calls == 2:
+            r._randbelow = replacement
+            return 3
+        return 2
+
+    def __getitem__(self, index):
+        events.append(("get", index))
+        return self.data[index]
+
+    def __setitem__(self, index, value):
+        events.append(("set", index, value))
+        if self.fail_on == "set" and index == 0:
+            raise failure
+        self.data[index] = value
+
+
+events = []
+r = SequenceDraws(17)
+assert r.choice(CallbackSequence(None)) == 10
+assert events == ["len", "len", ("draw", 3), ("get", 0)]
+
+events = []
+r = SequenceDraws(17)
+try:
+    r.choice(CallbackSequence("len"))
+except RuntimeError as error:
+    assert error is failure
+else:
+    raise AssertionError("choice ignored the second length failure")
+assert events == ["len", "len"]
+
+events = []
+r = SequenceDraws(17)
+sequence = CallbackSequence("set")
+try:
+    r.shuffle(sequence)
+except RuntimeError as error:
+    assert error is failure
+else:
+    raise AssertionError("shuffle ignored the second store failure")
+assert events == ["len", ("draw", 3), ("get", 0), ("get", 2),
+                  ("set", 2, 10), ("set", 0, 30)]
+assert sequence.data == [10, 20, 10]
+
+events = []
+r = SequenceDraws(17)
+assert r.randint(a=-2, b=3) == -2
+assert events == [("draw", 6)]
