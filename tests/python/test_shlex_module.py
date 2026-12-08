@@ -7,7 +7,7 @@
 import shlex
 
 
-assert shlex.__all__ == ["split", "quote", "join"]
+assert shlex.__all__ == ["shlex", "split", "quote", "join"]
 
 # POSIX examples adapted from CPython's posix_data; the original upstream
 # data set was from shellwords, by Hartmut Goebel.

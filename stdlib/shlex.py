@@ -1,11 +1,12 @@
 """String-based shell-style splitting and quoting.
 
-Both POSIX and non-POSIX split modes are supported. Streams, source inclusion,
-and the configurable shlex class are intentionally omitted. Unlike CPython's
-stream-capable split, non-string input (other than None) raises TypeError.
+Both POSIX and non-POSIX modes are supported. The configurable shlex class
+reads strings lazily. Streams and source inclusion are outside this subset.
+For split, non-string input (other than None) raises TypeError.
 join accepts iterables supported by the VM; string iteration is not yet available.
 """
 # Scanner semantics and quoting adapted from CPython Lib/shlex.py, v3.14.5.
+# Configurable lexer behavior adapted from the same file at v3.14.10.
 # Original module by Eric S. Raymond; POSIX support by Gustavo Niemeyer.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
@@ -13,7 +14,10 @@ join accepts iterables supported by the VM; string iteration is not yet availabl
 from builtins import __clover_runtime_type__ as _runtime_type
 
 
-__all__ = ["split", "quote", "join"]
+__all__ = ["shlex", "split", "quote", "join"]
+
+_wordchars = "abcdfeghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+_posix_wordchars = "ßàáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿÀÁÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞ"
 
 _safe_chars = (
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -100,6 +104,193 @@ def split(s, comments=False, posix=True):
     if started:
         result.append("".join(token))
     return result
+
+
+class shlex:
+    """Read shell-like tokens lazily from a string."""
+
+    def __init__(self, instream=None, infile=None, posix=False, punctuation_chars=False):
+        if not isinstance(instream, str):
+            raise TypeError("instream must be a string")
+        self.infile = infile
+        self.posix = posix
+        self.eof = None if posix else ""
+        self.lineno = 1
+        self.commenters = "#"
+        self.whitespace = " \t\r\n"
+        self.whitespace_split = False
+        self.quotes = "'\""
+        self.escape = "\\"
+        self.escapedquotes = '"'
+        self._text = instream
+        self._length = str.__len__(instream)
+        self._cursor = 0
+        self._pushback = []
+        self._lookahead = ""
+        self._error = None
+
+        if not punctuation_chars:
+            punctuation_chars = ""
+        elif punctuation_chars is True:
+            punctuation_chars = "();<>|&"
+        elif not isinstance(punctuation_chars, str):
+            raise TypeError("punctuation_chars must be a string or bool")
+        self._punctuation_chars = punctuation_chars
+
+        wordchars = _wordchars + _posix_wordchars if posix else _wordchars
+        if punctuation_chars:
+            wordchars += "~-./*?="
+            kept = []
+            for index in range(len(wordchars)):
+                ch = wordchars[index]
+                if ch not in punctuation_chars:
+                    kept.append(ch)
+            wordchars = "".join(kept)
+        self.wordchars = wordchars
+
+    @property
+    def punctuation_chars(self):
+        return self._punctuation_chars
+
+    def push_token(self, tok):
+        """Return tok before scanning any more input."""
+        self._pushback.append(tok)
+
+    def get_token(self):
+        """Pop a pending token or scan the next token."""
+        if self._pushback:
+            return self._pushback.pop()
+        return self._read_token()
+
+    def _read_token(self):
+        if self._error is not None:
+            raise ValueError(self._error)
+
+        text = self._text
+        length = self._length
+        cursor = self._cursor
+        ch = self._lookahead
+        self._lookahead = ""
+        posix = self.posix
+        punctuation_chars = self.punctuation_chars
+        wordchars = self.wordchars
+        whitespace = self.whitespace
+        commenters = self.commenters
+        quotes = self.quotes
+        escape_chars = self.escape
+        escapedquotes = self.escapedquotes
+        whitespace_split = self.whitespace_split
+
+        token = []
+        # Match the reference's precedence when syntax settings overlap.
+        state = " "
+        escaped_state = " "
+        quoted = False
+
+        while ch or cursor < length:
+            if not ch:
+                ch = str.__getitem__(text, cursor)
+                cursor += 1
+            if ch == "\n":
+                self.lineno += 1
+
+            if state != " " and state in quotes:
+                quoted = True
+                if ch == state:
+                    if not posix:
+                        token.append(ch)
+                        break
+                    state = "a"
+                elif posix and ch in escape_chars and state in escapedquotes:
+                    escaped_state = state
+                    state = ch
+                else:
+                    token.append(ch)
+            elif state != " " and state in escape_chars:
+                # Inside quotes, preserve escapes before other characters.
+                if escaped_state in quotes and ch != escaped_state and ch != state:
+                    token.append(state)
+                token.append(ch)
+                state = escaped_state
+            elif ch in whitespace:
+                state = " "
+                if token or (posix and quoted):
+                    break
+            elif ch in commenters:
+                # StringIO.readline() consumes through LF, including after a CR.
+                newline = str.find(text, "\n", cursor)
+                cursor = length if newline == -1 else newline + 1
+                self.lineno += 1
+                if posix and state != " ":
+                    state = " "
+                    if token or quoted:
+                        break
+            elif state == "c":
+                if ch not in punctuation_chars:
+                    self._lookahead = ch
+                    break
+                token.append(ch)
+            elif state == "a":
+                if posix and ch in quotes:
+                    state = ch
+                elif posix and ch in escape_chars:
+                    escaped_state = "a"
+                    state = ch
+                elif (ch in wordchars or ch in quotes
+                      or (whitespace_split and ch not in punctuation_chars)):
+                    token.append(ch)
+                else:
+                    state = " "
+                    if punctuation_chars:
+                        # Reclassify this character with the next pull's settings.
+                        if not (token or (posix and quoted)):
+                            continue
+                        self._lookahead = ch
+                    else:
+                        self._pushback.append(ch)
+                    if token or (posix and quoted):
+                        break
+            elif posix and ch in escape_chars:
+                escaped_state = "a"
+                state = ch
+            elif ch in wordchars:
+                token = [ch]
+                state = "a"
+            elif ch in punctuation_chars:
+                token = [ch]
+                state = "c"
+            elif ch in quotes:
+                state = ch
+                if not posix:
+                    token = [ch]
+            else:
+                token = [ch]
+                if not whitespace_split:
+                    break
+                state = "a"
+            ch = ""
+
+        self._cursor = cursor
+        # A boundary leaves ch set. Diagnose unfinished syntax only at EOF.
+        if not ch and state != " ":
+            if state in quotes:
+                self._error = "No closing quotation"
+            elif state in escape_chars:
+                self._error = "No escaped character"
+        if self._error is not None:
+            raise ValueError(self._error)
+        if token or (posix and quoted):
+            return "".join(token)
+        return self.eof
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        token = self.get_token()
+        if token == self.eof:
+            raise StopIteration
+        return token
 
 
 def quote(s):
