@@ -76,6 +76,12 @@ routine choices within that boundary need no repeated gate.
 If a material assumption fails during coding, stop with evidence and a revised
 boundary. Do not silently expand the task or fabricate a missing VM protocol.
 
+Carry the authorized end state into implementation. After implementation and
+local verification, follow the
+[worker review and delivery workflow](../clovervm-parallel-wave-coordinator/references/worker-review-and-delivery.md).
+Agreement to the implementation boundary by itself authorizes reviewed local
+changes. Opening a PR requires user authorization.
+
 ## When a dependency ends this attempt
 
 For wave-based work, a blocked chat can finish discovery successfully while its
