@@ -204,6 +204,57 @@ def test_string_predicates_and_comparison():
     assert nested_string_add_wrong_type() is NotImplemented
 
 
+def test_string_whitespace():
+    whitespace = "\t\n\v\f\r\x1c\x1d\x1e\x1f "
+    whitespace += "\x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000"
+    whitespace += "\u2000\u2001\u2002\u2003\u2004\u2005"
+    whitespace += "\u2006\u2007\u2008\u2009\u200a"
+
+    assert whitespace.isspace()
+    assert not "".isspace()
+    assert not (whitespace + "x").isspace()
+    assert whitespace.strip() == ""
+    assert whitespace.split() == []
+    assert whitespace.rsplit() == []
+
+    candidates = whitespace + "\x84\x86\x9f\xa1\u167f\u1681\u180e"
+    candidates += "\u1fff\u200b\u2027\u202a\u202e\u2030\u205e\u2060"
+    candidates += "\u2fff\u3001\ufeff\U00010000"
+    for code_point in range(128):
+        candidates += chr(code_point)
+
+    for ch in candidates:
+        padded = ch + "x" + ch
+        separated = "x" + ch + "y"
+        if ch in whitespace:
+            assert ch.isspace(), ord(ch)
+            assert padded.strip() == "x"
+            assert padded.lstrip() == "x" + ch
+            assert padded.rstrip() == ch + "x"
+            assert separated.split() == ["x", "y"]
+            assert separated.rsplit() == ["x", "y"]
+        else:
+            assert not ch.isspace(), ord(ch)
+            assert padded.strip() == padded
+            assert padded.lstrip() == padded
+            assert padded.rstrip() == padded
+            assert separated.split() == [separated]
+            assert separated.rsplit() == [separated]
+
+    padded = "\x85x\x1f"
+    assert padded.strip(None) == "x"
+    assert padded.lstrip(None) == "x\x1f"
+    assert padded.rstrip(None) == "\x85x"
+    assert padded.strip(" ") == padded
+    assert padded.lstrip("\x85") == "x\x1f"
+    assert padded.rstrip("\x1f") == "\x85x"
+    assert "x\x85y\x1fz".split(None, 1) == ["x", "y\x1fz"]
+    assert "x\x85y\x1fz".rsplit(None, 1) == ["x\x85y", "z"]
+    assert "x\x85y".split(" ") == ["x\x85y"]
+    assert "x\x85y".rsplit(" ") == ["x\x85y"]
+
+
 test_string_construction_and_search()
 test_string_split_replace_and_strip()
 test_string_predicates_and_comparison()
+test_string_whitespace()
