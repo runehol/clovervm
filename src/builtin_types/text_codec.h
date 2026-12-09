@@ -16,6 +16,10 @@ namespace cl
                                       ClCodecEncoding);
     [[nodiscard]] Value decode_bytes(ThreadState *, TValue<Bytes>,
                                      ClCodecEncoding);
+    // Returns (decoded text, consumed bytes), leaving an incomplete suffix
+    // unconsumed for a non-final chunk.
+    [[nodiscard]] Value decode_utf8_stream_chunk(ThreadState *, Value data,
+                                                 Value final);
     void install_text_codec_methods(VirtualMachine *);
 }  // namespace cl
 
