@@ -888,7 +888,22 @@ namespace cl
                           width, L'0', PaddingKind::Zero);
     }
 
-    static bool is_strip_space(wchar_t ch);
+    static constexpr bool is_python_str_whitespace(wchar_t ch)
+    {
+        // CPython 3.14 str whitespace, including the ASCII separators.
+        const auto code_point = static_cast<uint32_t>(ch);
+        if(code_point <= 0x7f)
+        {
+            return (0x09 <= code_point && code_point <= 0x0d) ||
+                   (0x1c <= code_point && code_point <= 0x20);
+        }
+        return code_point == 0x0085 || code_point == 0x00a0 ||
+               code_point == 0x1680 ||
+               (0x2000 <= code_point && code_point <= 0x200a) ||
+               code_point == 0x2028 || code_point == 0x2029 ||
+               code_point == 0x202f || code_point == 0x205f ||
+               code_point == 0x3000;
+    }
 
     static Value split_whitespace(Value self, int64_t maxsplit, bool reverse)
     {
@@ -902,7 +917,7 @@ namespace cl
             int64_t splits = 0;
             while(pos < view.size())
             {
-                while(pos < view.size() && is_strip_space(view[pos]))
+                while(pos < view.size() && is_python_str_whitespace(view[pos]))
                 {
                     ++pos;
                 }
@@ -916,7 +931,7 @@ namespace cl
                     return result.value().raw_value();
                 }
                 size_t start = pos;
-                while(pos < view.size() && !is_strip_space(view[pos]))
+                while(pos < view.size() && !is_python_str_whitespace(view[pos]))
                 {
                     ++pos;
                 }
@@ -931,7 +946,7 @@ namespace cl
         int64_t splits = 0;
         while(end > 0)
         {
-            while(end > 0 && is_strip_space(view[end - 1]))
+            while(end > 0 && is_python_str_whitespace(view[end - 1]))
             {
                 --end;
             }
@@ -945,7 +960,7 @@ namespace cl
                 if(splits > 0)
                 {
                     while(remaining_start < end &&
-                          is_strip_space(view[remaining_start]))
+                          is_python_str_whitespace(view[remaining_start]))
                     {
                         ++remaining_start;
                     }
@@ -955,7 +970,7 @@ namespace cl
                 break;
             }
             size_t start = end;
-            while(start > 0 && !is_strip_space(view[start - 1]))
+            while(start > 0 && !is_python_str_whitespace(view[start - 1]))
             {
                 --start;
             }
@@ -1221,8 +1236,6 @@ namespace cl
                       max_count)
             .raw_value();
     }
-
-    static bool is_strip_space(wchar_t ch) { return std::iswspace(ch) != 0; }
 
     static Value native_str_strip(ThreadState *thread, Value self,
                                   Value chars_value)
@@ -1708,8 +1721,7 @@ namespace cl
         StripRange range;
         if(chars == nullptr)
         {
-            range = scan_strip(view, mode,
-                               [](wchar_t ch) { return is_strip_space(ch); });
+            range = scan_strip(view, mode, is_python_str_whitespace);
         }
         else
         {
@@ -1753,8 +1765,8 @@ namespace cl
         return strip_string(this, StripMode::Right, chars);
     }
 
-    static bool classify_string(const String *str,
-                                int (*predicate)(std::wint_t))
+    template <typename Predicate>
+    static bool classify_string(const String *str, Predicate predicate)
     {
         if(str->count.extract() == 0)
         {
@@ -1762,7 +1774,7 @@ namespace cl
         }
         for(size_t idx = 0; idx < size_t(str->count.extract()); ++idx)
         {
-            if(predicate(str->data[idx]) == 0)
+            if(!predicate(str->data[idx]))
             {
                 return false;
             }
@@ -1835,7 +1847,7 @@ namespace cl
 
     bool String::isspace() const
     {
-        return classify_string(this, std::iswspace);
+        return classify_string(this, is_python_str_whitespace);
     }
 
     bool String::isupper() const
