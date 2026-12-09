@@ -1082,6 +1082,43 @@ def _clover_io_enter(self, /):
     return self
 
 
+def _clover_io_iter(self, /):
+    _clover_io_check_closed(self)
+    return self
+
+
+def _clover_io_next(self, /):
+    _clover_io_validate(self)
+    line = self.readline()
+    if len(line) == 0:
+        raise StopIteration
+    return line
+
+
+def _clover_io_readline(self, size=-1, /):
+    _clover_io_validate(self)
+    limit = -1 if size is None else _clover_rawio_read_size(_clover_rawio_index(size))
+    result = bytearray()
+    while limit < 0 or bytearray.__len__(result) < limit:
+        try:
+            chunk = self.read(1)
+        except OSError as error:
+            if _clover_rawio_is_eintr(error):
+                continue
+            raise
+        if not isinstance(chunk, bytes):
+            raise OSError(
+                "read() should have returned a bytes object, not '" +
+                _clover_io_runtime_type(chunk).__name__ + "'"
+            )
+        if bytes.__len__(chunk) == 0:
+            break
+        bytearray.extend(result, chunk)
+        if bytes.endswith(chunk, b'\n'):
+            break
+    return bytes(result)
+
+
 def _clover_io_isatty(self, /):
     _clover_io_check_closed(self)
     return False
@@ -1137,6 +1174,7 @@ def _clover_buffered_readonly(getter):
 class BufferedReader(BufferedIOBase):
     __module__ = '_io'
     _clover_bufferedio_attachment = None
+    _busy = False
 
     def _property_raw(self):
         if not isinstance(self, BufferedReader):
@@ -1319,6 +1357,51 @@ class BufferedReader(BufferedIOBase):
             return self._read_sized(raw, size)
         finally:
             self._busy = False
+
+    def readline(self, size=-1, /):
+        remaining = -1 if size is None else _clover_rawio_read_size(_clover_rawio_index(size))
+        raw = self._begin()
+        try:
+            if remaining == 0 and self._pos == self._end:
+                self._raw_open(raw)
+            chunks = []
+            while remaining != 0:
+                if self._pos == self._end and not self._fill(raw):
+                    break
+                end = self._end
+                if 0 < remaining < end - self._pos:
+                    end = self._pos + remaining
+                newline = bytearray.find(self._buffer, b'\n', self._pos, end)
+                if newline >= 0:
+                    end = newline + 1
+                count = end - self._pos
+                chunk = self._take(count)
+                if newline >= 0 or count == remaining:
+                    if not chunks:
+                        return chunk
+                    chunks.append(chunk)
+                    break
+                chunks.append(chunk)
+                if remaining > 0:
+                    remaining -= count
+            return b''.join(chunks)
+        finally:
+            self._busy = False
+
+    def __next__(self, /):
+        if _clover_io_runtime_type(self) is BufferedReader:
+            line = BufferedReader.readline(self)
+        else:
+            _clover_buffered_require_attachment(BufferedReader._property_raw(self))
+            line = self.readline()
+            if not isinstance(line, bytes):
+                raise OSError(
+                    "readline() should have returned a bytes object, not '" +
+                    _clover_io_runtime_type(line).__name__ + "'"
+                )
+        if bytes.__len__(line) == 0:
+            raise StopIteration
+        return line
 
     def read1(self, size=-1, /):
         size = _clover_rawio_read_size(_clover_rawio_index(size))
