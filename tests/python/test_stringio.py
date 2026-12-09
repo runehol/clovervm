@@ -88,6 +88,8 @@ def test_cursor_and_errors():
 
     assert io.StringIO(None).getvalue() == ""
     raises(TypeError, io.StringIO, b"x")
+    raises(TypeError, io.StringIO, newline=b"\n")
+    raises(ValueError, io.StringIO, newline="invalid")
     raises(TypeError, stream.write, b"x")
     raises(TypeError, stream.read, 1.0)
     raises(TypeError, stream.readline, BadIndex())
@@ -127,12 +129,56 @@ def test_reentrant_index():
 
 
 def test_newline_modes():
-    text = io.StringIO("a\rb\nc\r\nd")
-    assert text.getvalue() == "a\rb\nc\r\nd"
-    assert text.readline() == "a\rb\n"
-    assert text.readline() == "c\r\n"
-    assert text.readline() == "d"
-    assert text.readline() == ""
+    cases = (
+        (None, "a\nb\nc\nd", ("a\n", "b\n", "c\n", "d"), ("\r", "\n", "\r\n")),
+        ("", "a\rb\nc\r\nd", ("a\r", "b\n", "c\r\n", "d"), ("\r", "\n", "\r\n")),
+        ("\n", "a\rb\nc\r\nd", ("a\rb\n", "c\r\n", "d"), None),
+        ("\r", "a\rb\rc\r\rd", ("a\r", "b\r", "c\r", "\r", "d"), None),
+        ("\r\n", "a\rb\r\nc\r\r\nd", ("a\rb\r\n", "c\r\r\n", "d"), None),
+    )
+    for case in cases:
+        mode = case[0]
+        text = io.StringIO("a\rb\nc\r\nd", newline=Text(mode) if mode is not None else None)
+        assert text.getvalue() == case[1]
+        assert text.tell() == 0
+        assert text.newlines == case[3]
+        for line in case[2]:
+            assert text.readline() == line
+        assert text.readline() == ""
+
+    for mode in (None, ""):
+        text = io.StringIO(newline=mode)
+        assert text.newlines is None
+        assert text.write("\r") == 1
+        assert text.newlines == "\r"
+        assert text.write("\n") == 1
+        assert text.newlines == ("\r", "\n")
+        assert text.write("\r\n") == 2
+        assert text.newlines == ("\r", "\n", "\r\n")
+        assert text.getvalue() == ("\n\n\n" if mode is None else "\r\n\r\n")
+        assert text.tell() == (3 if mode is None else 4)
+
+    text = io.StringIO(newline="\r\n")
+    assert text.write("\n") == 1
+    assert text.tell() == 2
+    assert text.getvalue() == "\r\n"
+    assert text.seek(0) == 0
+    assert text.readline(1) == "\r"
+    assert text.readline() == "\n"
+
+
+def test_newline_errors():
+    surrogate = chr(55296)
+    for newline in (surrogate, "\r\0" + surrogate):
+        raises(UnicodeEncodeError, io.StringIO, newline=newline)
+    assert io.StringIO("a\n", newline="\r\0extra").getvalue() == "a\r"
+    for mode in (None, ""):
+        text = io.StringIO(newline=mode)
+        text.seek(2**63 - 1)
+        raises(OverflowError, text.write, "\r\n")
+        assert text.newlines == "\r\n"
+        assert text.tell() == 2**63 - 1
+        assert text.getvalue() == ""
 
 
 def test_internal_lengths():
@@ -149,11 +195,23 @@ def test_internal_lengths():
 
 
 def test_block_boundaries():
-    # Doubling works on both reference Python and CloverVM.
+    # Place CR and LF in different storage blocks, including when a limit splits
+    # them. Doubling works on both reference Python and CloverVM.
     block = "x"
     for i in range(10):
         block += block
     prefix = block[:-1]
+    for mode in ("", "\r\n"):
+        text = io.StringIO(prefix + ("\r\n" if mode == "" else "\n") + "tail", newline=mode)
+        assert text.readline() == prefix + "\r\n"
+        assert text.tell() == 1025
+        assert text.readline() == "tail"
+        assert text.seek(1023) == 1023
+        assert text.readline(0) == ""
+        assert text.readline(1) == "\r"
+        tail = "\n" if mode == "" else "\ntail"
+        assert text.readline() == tail
+
     text = io.StringIO(block + block + "tail")
     assert text.seek(1023) == 1023
     assert text.write("A\0B") == 3
@@ -232,6 +290,7 @@ def test_close_receiver():
 test_cursor_and_errors()
 test_reentrant_index()
 test_newline_modes()
+test_newline_errors()
 test_internal_lengths()
 test_block_boundaries()
 test_capture()
