@@ -21,3 +21,7 @@ clovervm_add_native_module(_json
 clovervm_add_native_module(_binascii
     SOURCES
         native_modules/binascii_module.c)
+
+clovervm_add_native_module(_struct_ieee
+    SOURCES
+        native_modules/struct_ieee_module.c)

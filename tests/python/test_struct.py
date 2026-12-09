@@ -1,6 +1,7 @@
 """Independent byte fixtures and public API assertions for struct."""
 
 import struct
+from binascii import unhexlify
 import sys
 
 
@@ -402,16 +403,94 @@ def check_truth_overflow():
     assert target == b"<\x07\x00\x00>"
 
 
+def check_float_fields():
+    class FloatPayload(float):
+        def __float__(self):
+            raise AssertionError
+
+    fixture(">He2fd0e", (258, 1.5, -0.0, 1.25, -2.0),
+            unhexlify("01023e00800000003fa00000c000000000000000"))
+    for prefix in "<>!=":
+        assert struct.calcsize(prefix + "2e3f4d") == 48
+        assert struct.pack(prefix + "0e0f0d") == b""
+        assert struct.unpack(prefix + "0e0f0d", b"") == ()
+        for code in "efd":
+            format = prefix + code
+            wire = struct.pack(format, 1.25)
+            assert struct.pack(format, FloatPayload(1.25)) == wire
+            assert struct.pack(format, Number(1)) == struct.pack(format, True)
+            assert struct.unpack(format, bytearray(wire))[0].__class__ is float
+            assert raises(struct.error, struct.pack, format, 1 << 1024) == (
+                "required argument is not a float")
+            for value in ("1.5", b"1.5", bytearray(b"1.5"), None):
+                assert raises(struct.error, struct.pack, format, value) == (
+                    "required argument is not a float")
+
+    for case in (
+        (">e", "0x1.002p+0", "3c00"),
+        (">e", "0x1.0020000000001p+0", "3c01"),
+        (">e", "0x1.006p+0", "3c02"),
+        (">e", "-0x1p-25", "8000"),
+        (">e", "0x3p-25", "0002"),
+        (">e", "0x1.ffcp-15", "0400"),
+        (">e", "0x1.ffdfffffffffp+15", "7bff"),
+        (">f", "0x1.000001p+0", "3f800000"),
+        (">f", "0x1.000003p+0", "3f800002"),
+        (">f", "-0x1p-150", "80000000"),
+        (">f", "0x3p-150", "00000002"),
+        (">f", "0x1.fffffep-127", "00800000"),
+        (">f", "0x1.fffffefffffffp+127", "7f7fffff"),
+        (">d", "0x1p-1074", "0000000000000001"),
+        (">d", "-0x0p+0", "8000000000000000"),
+        (">d", "0x1.fffffffffffffp+1023", "7fefffffffffffff"),
+    ):
+        assert struct.pack(case[0], float.fromhex(case[1])) == unhexlify(case[2])
+
+    for case in (
+        (">e", "7c00", "7ff0000000000000"),
+        (">e", "fd55", "fff5540000000000"),
+        (">f", "ff800000", "fff0000000000000"),
+        (">f", "7f800001", "7ff0000020000000"),
+        (">d", "fff0123456789abc", "fff0123456789abc"),
+    ):
+        wire = unhexlify(case[1])
+        wide = unhexlify(case[2])
+        assert struct.pack(">d", struct.unpack(case[0], wire)[0]) == wide
+        assert struct.pack(case[0], struct.unpack(">d", wide)[0]) == wire
+    tiny_nan = struct.unpack(">d", unhexlify("fff0000000000001"))[0]
+    assert struct.pack(">e", tiny_nan) == unhexlify("fe00")
+    assert struct.pack(">f", tiny_nan) == unhexlify("ffc00000")
+
+    for case in (("e", 65520), ("f", 1 << 128)):
+        code = case[0]
+        spec = struct.Struct(">B" + code + "B")
+        record = b"\x07" + bytes(spec.size - 1)
+        for offset in (1, -(spec.size + 1)):
+            target = bytearray(b"<" + bytes(spec.size) + b">")
+            assert raises(OverflowError, spec.pack_into, target, offset,
+                          7, -float(case[1]), 9) == (
+                "float too large to pack with " + code + " format")
+            assert target == b"<" + record + b">"
+            assert raises(struct.error, spec.pack, 7, case[1], 9) == (
+                "int too large to convert")
+            assert spec.unpack_from(target, offset) == (7, 0.0, 0)
+
+    spec = struct.Struct("!efd")
+    wire = spec.pack(-0.0, 1.25, 3.5)
+    assert list(spec.iter_unpack(wire + wire)) == [(-0.0, 1.25, 3.5), (-0.0, 1.25, 3.5)]
+
+
 check_byte_fields()
 check_field_writes()
 check_truth_overflow()
+check_float_fields()
 
 if sys.implementation.name == "clovervm":
     over_storage = sys.maxsize + 1
     pad_format = ">" + str(over_storage) + "x"
     assert struct.calcsize(pad_format) == over_storage
     raises(OverflowError, struct.pack, pad_format)
-    for text in ("bI", "@b0I", "@l", "s", "@?", "c", "@0p", "@n", "<f", ">0d"):
+    for text in ("bI", "@b0I", "@l", "s", "@?", "c", "@0p", "@n", "@f", "d", "@0e"):
         raises(struct.error, struct.calcsize, text)
     for call in (struct.Struct, struct.calcsize, struct.pack):
         assert raises(struct.error, call, b">\xff") == "bad char in struct format"
