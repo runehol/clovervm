@@ -272,6 +272,8 @@ assert sys.stdout.write('captured') == 8
 assert sys.stdout.text == 'captured'
 assert sys.__stdout__.write('\u20ac\U0001f600') == 2
 assert sys.__stdout__.flush() is None
+sys.stdout = sys.__stdout__
+assert print('\u20ac', '\U0001f600', sep='|', flush=True) is None
 sys.__stdout__.close()
 assert sys.__stdout__.closed
 try:
@@ -290,7 +292,8 @@ except ValueError:
             if(lseek(STDIN_FILENO, 0, SEEK_SET) < 0 ||
                lseek(STDOUT_FILENO, 0, SEEK_SET) < 0)
                 _exit(6);
-            const char expected[] = "\xe2\x82\xac\xf0\x9f\x98\x80!";
+            const char expected[] =
+                "\xe2\x82\xac\xf0\x9f\x98\x80\xe2\x82\xac|\xf0\x9f\x98\x80\n!";
             char bytes[sizeof(expected) - 1];
             if(read(STDOUT_FILENO, bytes, sizeof(bytes)) != sizeof(bytes) ||
                std::memcmp(bytes, expected, sizeof(bytes)) != 0)
@@ -317,6 +320,7 @@ TEST(CloverApi, StandardStreamsAllowMissingDescriptors)
                 "import sys\n"
                 "assert sys.stdin is sys.__stdin__ is None\n"
                 "assert sys.stdout is sys.__stdout__ is None\n"
+                "assert print('discarded', flush=True) is None\n"
                 "assert sys.stderr is sys.__stderr__ and sys.stderr.fileno() "
                 "== 2\n",
                 0);
