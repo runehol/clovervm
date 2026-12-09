@@ -67,7 +67,6 @@
 #include <cassert>
 #include <cerrno>
 #include <cstdint>
-#include <cwchar>
 #include <initializer_list>
 #include <string>
 
@@ -655,16 +654,6 @@ namespace cl
         if(fire_every_safepoint_for_testing())
         {
             request_safepoint();
-        }
-    }
-
-    void VirtualMachine::write_stdout(TValue<String> value)
-    {
-        String *string = value.extract();
-        size_t count = static_cast<size_t>(string->count.extract());
-        for(size_t idx = 0; idx < count; ++idx)
-        {
-            std::fputwc(string->data[idx], stdout_file_);
         }
     }
 

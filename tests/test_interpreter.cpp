@@ -8015,21 +8015,6 @@ TEST(Interpreter, user_code_cannot_use_clover_call_special_as_intrinsic)
         L"NameError", L"name '__clover_call_special__' is not defined");
 }
 
-TEST(Interpreter, user_code_cannot_use_clover_write_stdout_as_intrinsic)
-{
-    expect_python_error(L"__clover_write_stdout__(\"hello\")\n", L"NameError",
-                        L"name '__clover_write_stdout__' is not defined");
-}
-
-TEST(Interpreter, user_defined_clover_write_stdout_name_is_ordinary_function)
-{
-    test::VmTestContext context;
-    Value result = context.run_file(L"def __clover_write_stdout__(value):\n"
-                                    L"    return 456\n"
-                                    L"__clover_write_stdout__(\"hello\")\n");
-    EXPECT_EQ(Value::from_smi(456), result);
-}
-
 TEST(Interpreter, user_code_cannot_use_clover_globals_as_intrinsic)
 {
     expect_python_error(L"__clover_globals__()\n", L"NameError",

@@ -4867,22 +4867,6 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_write_stdout(PARAMS)
-    {
-        START(1);
-        if(!has_native_layout<String>(accumulator))
-        {
-            accumulator = thread->set_pending_builtin_exception_string(
-                L"TypeError", L"__clover_write_stdout__ expects str");
-            MUSTTAIL return propagate_pending_exception(ARGS);
-        }
-
-        thread->get_machine()->write_stdout(
-            TValue<String>::from_value_assumed(accumulator));
-        accumulator = Value::None();
-        COMPLETE();
-    }
-
     [[nodiscard]] static NOINLINE Value validate_truthiness_result(
         ThreadState *thread, Value result, TruthResultKind kind)
     {
@@ -7482,7 +7466,6 @@ namespace cl
         SET_TABLE_ENTRY(Bytecode::BuildClass, op_build_class);
         SET_TABLE_ENTRY(Bytecode::CheckInitReturnedNone,
                         op_check_init_returned_none);
-        SET_TABLE_ENTRY(Bytecode::WriteStdout, op_write_stdout);
         SET_TABLE_ENTRY(Bytecode::RaiseAssertionError,
                         op_raise_assertion_error);
         SET_TABLE_ENTRY(Bytecode::RaiseAssertionErrorWithMessage,
