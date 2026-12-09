@@ -708,8 +708,15 @@ checks, warning emission, finalization detection, and emergency `MemoryError`
 allocation are absent. Ordinary allocation failure is not converted into the
 new `MemoryError` class.
 
+`SystemExit` derives directly from `BaseException`. Its writable `code` uses
+ordinary attributes with a class default of `None`, so deletion follows
+ordinary attribute rules. Passing a tuple to `sys.exit()` preserves its
+argument values and, for a multi-item tuple, the original object as `code`.
+The `args` tuple may be rebuilt. An uncaught `SystemExit` still uses the
+existing top-level error path.
+
 Remaining families outside this slice are `UnicodeTranslateError`,
-`SystemExit`, `GeneratorExit`, `StopAsyncIteration`, `BaseExceptionGroup`, and
+`GeneratorExit`, `StopAsyncIteration`, `BaseExceptionGroup`, and
 `ExceptionGroup`. Implicit exception context is available on supported raise
 paths. Full chaining behavior, explicit `raise ... from`, traceback objects,
 and signal handling remain separate work.
