@@ -10,6 +10,7 @@
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "runtime/exception_object.h"
+#include "runtime/system_exit.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include <csignal>
@@ -25,9 +26,14 @@
 
 struct clover_vm
 {
-    explicit clover_vm(std::span<const std::wstring> argv) : vm(argv) {}
+    explicit clover_vm(std::span<const std::wstring> argv,
+                       clover_system_exit_output output)
+        : vm(argv), system_exit_output(output)
+    {
+    }
 
     cl::VirtualMachine vm;
+    clover_system_exit_output system_exit_output;
 };
 
 namespace
@@ -38,7 +44,9 @@ namespace
     }
 
     clover_status run_code_object(cl::ThreadState *thread, cl::CodeObject *code,
-                                  bool print_bytecode, int *exit_code)
+                                  bool print_bytecode,
+                                  clover_system_exit_output output,
+                                  int *exit_code)
     {
         if(print_bytecode)
         {
@@ -48,7 +56,7 @@ namespace
         cl::Value result = thread->run_clovervm_code_object(code);
         if(result.is_exception_marker())
         {
-            if(cl::consume_system_exit(*thread, exit_code))
+            if(cl::consume_system_exit(*thread, output, exit_code))
                 return CLOVER_STATUS_OK;
             std::wcerr << cl::format_pending_python_exception(thread) << L"\n";
             thread->clear_pending_exception();
@@ -93,7 +101,8 @@ namespace
             thread->clear_pending_exception();
             return CLOVER_STATUS_ERROR;
         }
-        return run_code_object(thread, code.value(), print_bytecode, exit_code);
+        return run_code_object(thread, code.value(), print_bytecode,
+                               api_vm->system_exit_output, exit_code);
     }
 
     clover_status run_string_impl(clover_vm *api_vm, const char *source,
@@ -121,7 +130,8 @@ namespace
             thread->clear_pending_exception();
             return CLOVER_STATUS_ERROR;
         }
-        return run_code_object(thread, code.value(), print_bytecode, exit_code);
+        return run_code_object(thread, code.value(), print_bytecode,
+                               api_vm->system_exit_output, exit_code);
     }
 }  // namespace
 
@@ -131,7 +141,8 @@ extern "C"
     CL_EXPORT void clover_vm_config_init(clover_vm_config *config)
     {
         if(config != nullptr)
-            *config = {CLOVER_SIGNALS_LEAVE_UNCHANGED, 0, nullptr};
+            *config = {CLOVER_SIGNALS_LEAVE_UNCHANGED, 0, nullptr,
+                       CLOVER_SYSTEM_EXIT_SILENT};
     }
 
     CL_EXPORT clover_vm *clover_vm_new(const clover_vm_config *config)
@@ -144,6 +155,14 @@ extern "C"
         if(config->argc != 0 && config->argv == nullptr)
         {
             std::cerr << "clover_vm_new called with null argv\n";
+            return nullptr;
+        }
+        std::underlying_type_t<clover_system_exit_output> output;
+        std::memcpy(&output, &config->system_exit_output, sizeof(output));
+        if(output != CLOVER_SYSTEM_EXIT_SILENT &&
+           output != CLOVER_SYSTEM_EXIT_REPORT)
+        {
+            std::cerr << "invalid clover SystemExit output policy\n";
             return nullptr;
         }
         std::vector<std::wstring> argv;
@@ -181,7 +200,7 @@ extern "C"
         }
         // The config is not retained. Signal disposition is process-wide and
         // is intentionally not restored by clover_vm_destroy.
-        return new clover_vm(argv);
+        return new clover_vm(argv, config->system_exit_output);
     }
 
     CL_EXPORT void clover_vm_destroy(clover_vm *vm)

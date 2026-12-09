@@ -100,6 +100,8 @@ add_library(libclovervm_objects OBJECT
     runtime/os_error.h
     runtime/exception_object.cpp
     runtime/exception_object.h
+    runtime/system_exit.cpp
+    runtime/system_exit.h
     runtime/exception_propagation.h
     runtime/call_target.cpp
     runtime/call_target.h

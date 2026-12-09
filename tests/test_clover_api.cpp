@@ -52,7 +52,9 @@ TEST(CloverApi, ConfigurationDefaultsLeaveSignalsUnchanged)
     EXPECT_EQ(CLOVER_SIGNALS_LEAVE_UNCHANGED, config.signal_policy);
     EXPECT_EQ(0u, config.argc);
     EXPECT_EQ(nullptr, config.argv);
+    EXPECT_EQ(CLOVER_SYSTEM_EXIT_SILENT, config.system_exit_output);
     config.signal_policy = CLOVER_SIGNALS_INSTALL;
+    config.system_exit_output = CLOVER_SYSTEM_EXIT_REPORT;
     const char *arguments[] = {"script.py"};
     config.argc = 1;
     config.argv = arguments;
@@ -60,6 +62,7 @@ TEST(CloverApi, ConfigurationDefaultsLeaveSignalsUnchanged)
     EXPECT_EQ(CLOVER_SIGNALS_LEAVE_UNCHANGED, config.signal_policy);
     EXPECT_EQ(0u, config.argc);
     EXPECT_EQ(nullptr, config.argv);
+    EXPECT_EQ(CLOVER_SYSTEM_EXIT_SILENT, config.system_exit_output);
 }
 
 TEST(CloverApi, ConfigurationCopiesArgvIntoTheNewVm)
@@ -518,5 +521,27 @@ TEST(CloverApi, RunFileReturnsSystemExitToTheHost)
     EXPECT_EQ(CLOVER_STATUS_ERROR,
               clover_vm_run_file(vm, path.c_str(), 0, &code));
     EXPECT_EQ(1, code);
+    clover_vm_destroy(vm);
+}
+
+TEST(CloverApi, SystemExitReportingIsIndependentOfTheExitCodePointer)
+{
+    clover_vm_config config;
+    clover_vm_config_init(&config);
+    config.system_exit_output = CLOVER_SYSTEM_EXIT_REPORT;
+    clover_vm *vm = clover_vm_new(&config);
+    ASSERT_NE(nullptr, vm);
+    clover_vm_config_init(&config);
+
+    testing::internal::CaptureStderr();
+    const auto status =
+        clover_vm_run_string(vm, "raise SystemExit('message')", 0, nullptr);
+    EXPECT_EQ("message\n", testing::internal::GetCapturedStderr());
+    EXPECT_EQ(CLOVER_STATUS_OK, status);
+
+    int code;
+    EXPECT_EQ(CLOVER_STATUS_OK,
+              clover_vm_run_string(vm, "assert 1 + 2 == 3", 0, &code));
+    EXPECT_EQ(0, code);
     clover_vm_destroy(vm);
 }

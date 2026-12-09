@@ -144,6 +144,7 @@ int main(int argc, const char *argv[])
     clover_vm_config config;
     clover_vm_config_init(&config);
     config.signal_policy = CLOVER_SIGNALS_INSTALL;
+    config.system_exit_output = CLOVER_SYSTEM_EXIT_REPORT;
     if(command_line.script_index != 0)
     {
         config.argc = static_cast<size_t>(argc - command_line.script_index);
