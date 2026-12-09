@@ -252,7 +252,9 @@ assert sys.stdin.__class__ is TextIOWrapper and isinstance(sys.stdin, TextIOBase
 assert sys.stdout.__class__ is TextIOWrapper
 assert sys.stderr.__class__ is TextIOWrapper
 assert sys.stdout.encoding == 'utf-8' and sys.stdout.errors == 'strict'
-assert sys.stdout.write_through and sys.stderr.write_through
+assert not sys.stdout.write_through and not sys.stderr.write_through
+assert not sys.stdout.isatty() and not sys.stdout.line_buffering
+assert sys.stderr.line_buffering
 assert sys.stdin.read(0) == ''
 first = sys.stdin.read(8192)
 assert len(first) == 8192 and first[-1] == '\u20ac'
@@ -326,6 +328,71 @@ TEST(CloverApi, StandardStreamsAllowMissingDescriptors)
                 0);
             clover_vm_destroy(vm);
             _exit(status == CLOVER_STATUS_OK ? 0 : 3);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
+TEST(CloverApi, DestroyFlushesBufferedAndReplacedStandardStreams)
+{
+    ASSERT_EXIT(
+        {
+            FILE *output = std::tmpfile();
+            if(output == nullptr)
+                _exit(1);
+            const int output_fd =
+                fcntl(fileno(output), F_DUPFD, STDERR_FILENO + 1);
+            std::fclose(output);
+            if(output_fd < 0 || dup2(output_fd, STDOUT_FILENO) < 0)
+                _exit(2);
+            close(output_fd);
+
+            clover_vm_config config;
+            clover_vm_config_init(&config);
+            clover_vm *vm = clover_vm_new(&config);
+            if(vm == nullptr ||
+               clover_vm_run_string(vm, "print('buffered', end='')", 0) !=
+                   CLOVER_STATUS_OK ||
+               lseek(STDOUT_FILENO, 0, SEEK_CUR) != 0)
+                _exit(3);
+            clover_vm_destroy(vm);
+            if(lseek(STDOUT_FILENO, 0, SEEK_CUR) != 8)
+                _exit(4);
+
+            vm = clover_vm_new(&config);
+            const char *source = R"PY(
+import sys
+from io import FileIO
+raw = FileIO(1, 'wb', closefd=False)
+
+class ReplacementStderr:
+    def flush(self):
+        raw.write(b':stderr')
+
+class ReplacementStdout:
+    def flush(self):
+        raw.write(b':stdout')
+        sys.stderr = ReplacementStderr()
+        raise ValueError('ignored during shutdown')
+
+sys.stdout = ReplacementStdout()
+sys.stderr = None
+raise RuntimeError('pending at shutdown')
+)PY";
+            if(vm == nullptr ||
+               clover_vm_run_string(vm, source, 0) != CLOVER_STATUS_ERROR ||
+               lseek(STDOUT_FILENO, 0, SEEK_CUR) != 8)
+                _exit(5);
+            clover_vm_destroy(vm);
+            const char expected[] = "buffered:stdout:stderr";
+            if(lseek(STDOUT_FILENO, 0, SEEK_CUR) !=
+                   static_cast<off_t>(sizeof(expected) - 1) ||
+               lseek(STDOUT_FILENO, 0, SEEK_SET) < 0)
+                _exit(6);
+            char actual[sizeof(expected) - 1];
+            if(read(STDOUT_FILENO, actual, sizeof(actual)) != sizeof(actual) ||
+               std::memcmp(actual, expected, sizeof(actual)) != 0)
+                _exit(7);
+            _exit(0);
         },
         ::testing::ExitedWithCode(0), "");
 }

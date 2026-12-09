@@ -580,6 +580,21 @@ namespace cl
         }
     }
 
+    void VirtualMachine::flush_standard_streams_for_shutdown()
+    {
+        ThreadState *thread = get_default_thread();
+        ThreadState::ActivationScope activation_scope(thread);
+        // A failed script can leave a pending exception on this dying VM.
+        thread->clear_pending_exception();
+        Value flush_streams = builtin_implementation_module_->get_own_property(
+            interned_string(L"_clover_flush_standard_streams"));
+        assert(has_native_layout<Function>(flush_streams));
+        Value result = thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(flush_streams));
+        if(result.is_exception_marker())
+            thread->clear_pending_exception();
+    }
+
     NativeLibraryHandleCache &VirtualMachine::native_library_handle_cache()
     {
         return *native_library_handles_;

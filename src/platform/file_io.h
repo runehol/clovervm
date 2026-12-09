@@ -26,6 +26,7 @@ namespace cl
 
     FileResult platform_file_open(const char *path, uint8_t access);
     FileResult platform_file_validate(int fd);
+    bool platform_file_isatty(int fd);
     FileResult platform_file_read(int fd, void *data, size_t size);
     FileResult platform_file_write(int fd, const void *data, size_t size);
     bool platform_file_seek_whence_is_valid(int whence);

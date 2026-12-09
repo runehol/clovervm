@@ -83,6 +83,8 @@ namespace cl
         return {0, 0};
     }
 
+    bool platform_file_isatty(int fd) { return isatty(fd) != 0; }
+
     FileResult platform_file_read(int fd, void *data, size_t size)
     {
         size = std::min(size, max_read_size);

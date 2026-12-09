@@ -1763,9 +1763,11 @@ def _clover_make_standard_stream(text_io_wrapper, file_io, fd, mode, bad_fd, dir
         raise
     if mode == 'rb':
         return text_io_wrapper(BufferedReader(raw, 8192), newline='\n')
-    # Write-through drains the text layer. A one-byte binary buffer sends
-    # each nonempty blocking write directly to the borrowed descriptor.
-    return text_io_wrapper(BufferedWriter(raw, 1), newline='\n', write_through=True)
+    is_stderr = fd == 2
+    line_buffering = is_stderr or raw.isatty()
+    return text_io_wrapper(
+        BufferedWriter(raw), newline='\n', line_buffering=line_buffering,
+        write_through=False)
 
 
 def _clover_install_standard_streams(text_io_wrapper, file_io, bad_fd, directory):
@@ -1778,6 +1780,14 @@ def _clover_install_standard_streams(text_io_wrapper, file_io, bad_fd, directory
     sys.stderr = _clover_make_standard_stream(
         text_io_wrapper, file_io, 2, 'wb', bad_fd, directory)
     sys.__stderr__ = sys.stderr
+
+
+def _clover_flush_standard_streams():
+    for name in ("stdout", "stderr"):
+        try:
+            getattr(sys, name).flush()
+        except BaseException:
+            pass
 
 
 # Structured Unicode errors retain the ordinary ExceptionObject layout. Managed

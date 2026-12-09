@@ -48,6 +48,8 @@ extern "C"
     // Invalid configuration or signal setup failure returns null before
     // constructing the VM.
     CL_EXPORT clover_vm *clover_vm_new(const clover_vm_config *config);
+    // After execution has stopped, attempt to flush the current standard
+    // output streams before releasing the VM. Flush failures are ignored.
     CL_EXPORT void clover_vm_destroy(clover_vm *vm);
     CL_EXPORT void clover_vm_set_trace_instructions(clover_vm *vm, int enabled);
     CL_EXPORT clover_status clover_vm_run_file(clover_vm *vm, const char *path,
