@@ -1,6 +1,7 @@
-"""Pack and unpack fixed-width integers, booleans, byte strings, and padding."""
+"""Pack and unpack fixed-width numbers, booleans, byte strings, and padding."""
 
 import sys as _sys
+from _struct_ieee import pack_bits as _pack_ieee, unpack_bits as _unpack_ieee
 
 __all__ = [
     "Struct", "calcsize", "error", "iter_unpack", "pack", "pack_into",
@@ -18,6 +19,7 @@ _WIDTHS = {
     "i": 4, "I": 4,
     "l": 4, "L": 4,
     "q": 8, "Q": 8,
+    "e": 2, "f": 4, "d": 8,
     "?": 1, "c": 1,
     "s": 1, "p": 1,
     "x": 1,
@@ -119,6 +121,25 @@ def _pack_integer(value, code, width, order, signed):
                 " <= number <= " + str(limit - 1))
 
 
+def _pack_float(value, _code, width, order, _signed):
+    if isinstance(value, float):
+        return int.to_bytes(_pack_ieee(value, width), width, order)
+    if isinstance(value, int):
+        try:
+            number = float(value)
+        except OverflowError:
+            pass
+        else:
+            try:
+                bits = _pack_ieee(number, width)
+            except OverflowError:
+                pass
+            else:
+                return int.to_bytes(bits, width, order)
+            raise error("int too large to convert")
+    raise error("required argument is not a float")
+
+
 def _pack_bytes_or_bool(value, code, width, _order, _signed):
     if code == "?":
         try:
@@ -178,7 +199,10 @@ def _pack(plan, values):
             # value has passed conversion.
             padding.append((len(chunks), offset - previous_end))
             chunks.append(None)
-        encode = _pack_bytes_or_bool if code in "?csp" else _pack_integer
+        if code in "efd":
+            encode = _pack_float
+        else:
+            encode = _pack_bytes_or_bool if code in "?csp" else _pack_integer
         signed = code in "bhilq"
         for _ in range(count):
             chunk = encode(values[arg], code, width, order, signed)
@@ -222,6 +246,12 @@ def _unpack_record(plan, buffer, container, start):
                 end = offset + width
                 chunk = container.__getitem__(buffer, slice(offset, end))
                 values.append(chunk if container is bytes else bytes(chunk))
+                offset = end
+        elif code in "efd":
+            for _ in range(count):
+                end = offset + width
+                chunk = container.__getitem__(buffer, slice(offset, end))
+                values.append(_unpack_ieee(int.from_bytes(chunk, order), width))
                 offset = end
         else:
             signed = code in "bhilq"
@@ -296,7 +326,10 @@ def _pack_into(plan, args):
         width = field[1]
         code = field[2]
         count = field[3]
-        encode = _pack_bytes_or_bool if code in "?csp" else _pack_integer
+        if code in "efd":
+            encode = _pack_float
+        else:
+            encode = _pack_bytes_or_bool if code in "?csp" else _pack_integer
         signed = code in "bhilq"
         for _ in range(count):
             chunk = encode(args[arg], code, width, order, signed)

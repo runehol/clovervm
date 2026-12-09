@@ -124,6 +124,7 @@ add_dependencies(test_clovervm clovervm
                              clovervm_native_module__json
                              clovervm_native_module__math
                              clovervm_native_module__os
+                             clovervm_native_module__struct_ieee
                              clovervm_native_module__time)
 
 set(CLOVERVM_TEST_EXTENSION_API_SYMBOLS
