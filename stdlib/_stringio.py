@@ -1,12 +1,14 @@
 """Managed in-memory text streams."""
 
 from _textio import TextIOBase, _C_INT_LIMIT, _C_INT_MIN, _SSIZE_LIMIT, _SSIZE_MIN
+from builtins import __clover_runtime_type__ as _runtime_type
 
 
 _BLOCK_SIZE = 1024
 # String lengths use CloverVM's signed tagged integers on 64-bit targets.
 _MAX_CONTENT_SIZE = 2**58 - 1
 _NEWLINE_KINDS = ("\r", "\n", "\r\n")
+_UNINITIALIZED = object()
 
 # String repetition is unavailable. Build one reusable block of padding.
 _NUL_BLOCK = "\0"
@@ -60,6 +62,8 @@ def _require_receiver(stream):
 class StringIO(TextIOBase):
     """A seekable text stream stored in memory."""
 
+    _blocks = _UNINITIALIZED
+
     def __init__(self, /, initial_value="", newline="\n"):
         mode = _newline_mode(newline)
         if initial_value is not None and not isinstance(initial_value, str):
@@ -74,12 +78,18 @@ class StringIO(TextIOBase):
             self._pos = 0
 
     def _require_open(self):
-        if self._blocks is None:
+        blocks = self._blocks
+        if blocks is None:
             raise ValueError("I/O operation on closed file")
+        if blocks is _UNINITIALIZED:
+            raise ValueError("I/O operation on uninitialized object")
 
     @property
     def closed(self):
-        return self._blocks is None
+        blocks = self._blocks
+        if blocks is _UNINITIALIZED:
+            raise ValueError("I/O operation on uninitialized object")
+        return blocks is None
 
     @property
     def newlines(self):
@@ -284,6 +294,22 @@ class StringIO(TextIOBase):
 
     def readline(self, size=-1, /):
         return StringIO._read(self, size, True)
+
+    def __next__(self, /):
+        if _runtime_type(self) is StringIO:
+            line = StringIO._read(self, -1, True)
+        else:
+            _require_receiver(self)
+            StringIO._require_open(self)
+            line = self.readline()
+            if not isinstance(line, str):
+                raise OSError(
+                    "readline() should have returned a str object, not '" +
+                    _runtime_type(line).__name__ + "'"
+                )
+        if str.__len__(line) == 0:
+            raise StopIteration
+        return line
 
     def getvalue(self, /):
         StringIO._require_open(self)

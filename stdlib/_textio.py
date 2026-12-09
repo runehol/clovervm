@@ -287,6 +287,24 @@ class TextIOWrapper(TextIOBase):
     def readline(self, size=-1, /):
         return self._read_chunks(_read_count(size, _SSIZE_MIN, _SSIZE_LIMIT), True)
 
+    def __next__(self, /):
+        if _runtime_type(self) is TextIOWrapper:
+            line = TextIOWrapper._read_chunks(self, -1, True)
+        else:
+            if not isinstance(self, TextIOWrapper):
+                raise TypeError('TextIOWrapper method requires a TextIOWrapper instance')
+            if self._buffer is None:
+                raise ValueError('I/O operation on uninitialized object')
+            line = self.readline()
+            if not isinstance(line, str):
+                raise OSError(
+                    "readline() should have returned a str object, not '" +
+                    _runtime_type(line).__name__ + "'"
+                )
+        if str.__len__(line) == 0:
+            raise StopIteration
+        return line
+
     def _drain(self):
         if self._pending_write:
             data = bytes(self._pending_write)

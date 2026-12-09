@@ -655,6 +655,15 @@ namespace cl
 
     void install_io_base_helpers(VirtualMachine *vm, ModuleObject *module)
     {
+        Value runtime_type =
+            vm->global_builtins_module().extract()->get_own_property(
+                interned_string(L"__clover_runtime_type__"));
+        assert(has_native_layout<Function>(runtime_type));
+        unwrap_bootstrap_expected(
+            vm,
+            module->set_own_property(
+                interned_string(L"_clover_io_runtime_type"), runtime_type),
+            "retaining runtime type lookup for I/O");
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
@@ -748,6 +757,9 @@ namespace cl
             {NativeLayoutId::IOBase, L"_checkClosed",
              L"_clover_io_check_closed"},
             {NativeLayoutId::IOBase, L"__enter__", L"_clover_io_enter"},
+            {NativeLayoutId::IOBase, L"__iter__", L"_clover_io_iter"},
+            {NativeLayoutId::IOBase, L"__next__", L"_clover_io_next"},
+            {NativeLayoutId::IOBase, L"readline", L"_clover_io_readline"},
             {NativeLayoutId::IOBase, L"isatty", L"_clover_io_isatty"},
             {NativeLayoutId::BufferedIOBase, L"read",
              L"_clover_bufferedio_read"},
