@@ -111,6 +111,36 @@ namespace cl
         return Value::None();
     }
 
+    [[nodiscard]] static Value
+    native_system_exit_init(ThreadState *thread, Value self, Value packed_args)
+    {
+        if(!is_subclass_of(thread->class_of_value(self),
+                           thread->get_machine()->builtin_class_by_name(
+                               interned_string(L"SystemExit"))))
+        {
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError",
+                L"SystemExit.__init__ expects a SystemExit receiver");
+        }
+        auto exception = TValue<Exception>::from_value_assumed(self);
+        auto args = TValue<Tuple>::from_value_assumed(packed_args);
+        exception.extract()->args = args;
+        Tuple *tuple = args.extract();
+        // With no arguments, reinitialization leaves the existing code alone.
+        if(tuple->empty())
+            return Value::None();
+
+        Value code =
+            tuple->size() == 1 ? tuple->item_unchecked(0) : args.raw_value();
+        if(!CL_TRY(exception.extract()->set_own_property(
+               interned_string(L"code"), code)))
+        {
+            return thread->set_pending_builtin_exception_string(
+                L"AttributeError", L"cannot set SystemExit.code");
+        }
+        return Value::None();
+    }
+
     static Value native_exception_str(ThreadState *thread, Value self)
     {
         TValue<Exception> exception =
@@ -217,6 +247,19 @@ namespace cl
                 vm, vm->class_for_native_layout(NativeLayoutId::StopIteration),
                 stop_iteration_methods, std::size(stop_iteration_methods)),
             "installing StopIteration initializer");
+
+        ClassObject *system_exit =
+            vm->builtin_class_by_name(interned_string(L"SystemExit"));
+        unwrap_bootstrap_expected(vm,
+                                  system_exit->set_own_property(
+                                      interned_string(L"code"), Value::None()),
+                                  "installing SystemExit default code");
+        const auto init = with_varargs(
+            builtin_intrinsic_method(L"__init__", native_system_exit_init,
+                                     L"Initialize exit arguments."));
+        unwrap_bootstrap_expected(
+            vm, install_builtin_intrinsic_methods(vm, system_exit, &init, 1),
+            "installing SystemExit initializer");
     }
 
     BuiltinClassDefinition make_exception_class(VirtualMachine *vm,

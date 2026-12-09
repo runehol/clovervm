@@ -1,5 +1,9 @@
 _recursion_limit = 1000
 _switch_interval = 0.005
+_system_exit_type = SystemExit
+_exit_isinstance = isinstance
+_exit_tuple_type = tuple
+_exit_slice_type = slice
 
 
 class _Implementation:
@@ -11,6 +15,23 @@ implementation.name = "clovervm"
 implementation.version = version_info
 implementation.hexversion = hexversion
 implementation.cache_tag = None
+
+
+def exit(status=None, /):
+    """Raise SystemExit with the supplied status."""
+    if status is None:
+        raise _system_exit_type()
+    if _exit_isinstance(status, _system_exit_type):
+        raise status
+    if not _exit_isinstance(status, _exit_tuple_type):
+        raise _system_exit_type(status)
+
+    # Slice through the base tuple method before unpacking to bypass overrides.
+    args = _exit_tuple_type.__getitem__(status, _exit_slice_type(None))
+    error = _system_exit_type(*args)
+    if _exit_tuple_type.__len__(args) > 1:
+        error.code = status
+    raise error
 
 
 def getdefaultencoding():

@@ -3,7 +3,9 @@
 #include "build_config.h"
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <fcntl.h>
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -34,7 +36,8 @@ namespace
             _exit(2);
         // Caller configuration is not retained by the VM.
         config.signal_policy = CLOVER_SIGNALS_INSTALL;
-        if(clover_vm_run_string(vm, "assert 1 + 2 == 3", 0) != CLOVER_STATUS_OK)
+        if(clover_vm_run_string(vm, "assert 1 + 2 == 3", 0, nullptr) !=
+           CLOVER_STATUS_OK)
             _exit(3);
         clover_vm_destroy(vm);
         if(!has_sigpipe_handler(handler))
@@ -50,7 +53,9 @@ TEST(CloverApi, ConfigurationDefaultsLeaveSignalsUnchanged)
     EXPECT_EQ(CLOVER_SIGNALS_LEAVE_UNCHANGED, config.signal_policy);
     EXPECT_EQ(0u, config.argc);
     EXPECT_EQ(nullptr, config.argv);
+    EXPECT_EQ(CLOVER_SYSTEM_EXIT_SILENT, config.system_exit_output);
     config.signal_policy = CLOVER_SIGNALS_INSTALL;
+    config.system_exit_output = CLOVER_SYSTEM_EXIT_REPORT;
     const char *arguments[] = {"script.py"};
     config.argc = 1;
     config.argv = arguments;
@@ -58,6 +63,7 @@ TEST(CloverApi, ConfigurationDefaultsLeaveSignalsUnchanged)
     EXPECT_EQ(CLOVER_SIGNALS_LEAVE_UNCHANGED, config.signal_policy);
     EXPECT_EQ(0u, config.argc);
     EXPECT_EQ(nullptr, config.argv);
+    EXPECT_EQ(CLOVER_SYSTEM_EXIT_SILENT, config.system_exit_output);
 }
 
 TEST(CloverApi, ConfigurationCopiesArgvIntoTheNewVm)
@@ -79,7 +85,7 @@ TEST(CloverApi, ConfigurationCopiesArgvIntoTheNewVm)
                   "import sys\n"
                   "assert sys.argv == ['script.py', '', 'caf\\u00e9']\n"
                   "assert sys.orig_argv == ['']\n",
-                  0));
+                  0, nullptr));
     clover_vm_destroy(vm);
 }
 
@@ -122,8 +128,8 @@ TEST(CloverApi, InstallationIsProcessWideAndNotRestoredByDestruction)
             clover_vm_destroy(installed);
             if(!has_sigpipe_handler(SIG_IGN))
                 _exit(4);
-            if(clover_vm_run_string(unchanged, "assert 1 + 2 == 3", 0) !=
-               CLOVER_STATUS_OK)
+            if(clover_vm_run_string(unchanged, "assert 1 + 2 == 3", 0,
+                                    nullptr) != CLOVER_STATUS_OK)
                 _exit(5);
             clover_vm_destroy(unchanged);
             if(!has_sigpipe_handler(SIG_IGN))
@@ -284,7 +290,7 @@ try:
 except ValueError:
     pass
 )PY";
-            if(clover_vm_run_string(vm, source, 0) != CLOVER_STATUS_OK)
+            if(clover_vm_run_string(vm, source, 0, nullptr) != CLOVER_STATUS_OK)
                 _exit(4);
             // Check explicit close before destruction and abandonment after
             // destruction, then inspect the bytes written through stdout.
@@ -325,7 +331,7 @@ TEST(CloverApi, StandardStreamsAllowMissingDescriptors)
                 "assert print('discarded', flush=True) is None\n"
                 "assert sys.stderr is sys.__stderr__ and sys.stderr.fileno() "
                 "== 2\n",
-                0);
+                0, nullptr);
             clover_vm_destroy(vm);
             _exit(status == CLOVER_STATUS_OK ? 0 : 3);
         },
@@ -350,8 +356,8 @@ TEST(CloverApi, DestroyFlushesBufferedAndReplacedStandardStreams)
             clover_vm_config_init(&config);
             clover_vm *vm = clover_vm_new(&config);
             if(vm == nullptr ||
-               clover_vm_run_string(vm, "print('buffered', end='')", 0) !=
-                   CLOVER_STATUS_OK ||
+               clover_vm_run_string(vm, "print('buffered', end='')", 0,
+                                    nullptr) != CLOVER_STATUS_OK ||
                lseek(STDOUT_FILENO, 0, SEEK_CUR) != 0)
                 _exit(3);
             clover_vm_destroy(vm);
@@ -379,7 +385,8 @@ sys.stderr = None
 raise RuntimeError('pending at shutdown')
 )PY";
             if(vm == nullptr ||
-               clover_vm_run_string(vm, source, 0) != CLOVER_STATUS_ERROR ||
+               clover_vm_run_string(vm, source, 0, nullptr) !=
+                   CLOVER_STATUS_ERROR ||
                lseek(STDOUT_FILENO, 0, SEEK_CUR) != 8)
                 _exit(5);
             clover_vm_destroy(vm);
@@ -392,6 +399,193 @@ raise RuntimeError('pending at shutdown')
             if(read(STDOUT_FILENO, actual, sizeof(actual)) != sizeof(actual) ||
                std::memcmp(actual, expected, sizeof(actual)) != 0)
                 _exit(7);
+            _exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
+TEST(CloverApi, SystemExitMapsTheRequestedCode)
+{
+    clover_vm_config config;
+    clover_vm_config_init(&config);
+    clover_vm *vm = clover_vm_new(&config);
+    ASSERT_NE(nullptr, vm);
+
+    const struct
+    {
+        const char *source;
+        int code;
+    } cases[] = {
+        {"raise SystemExit", 0},
+        {"raise SystemExit(True)", 1},
+        {"raise SystemExit(-7)", -7},
+        {"raise SystemExit(2**63)", -1},
+        {"raise SystemExit('message')", 1},
+        {"class Exit(SystemExit):\n"
+         "    @property\n"
+         "    def code(self): return 7\n"
+         "raise Exit",
+         7},
+        {"class Exit(SystemExit):\n"
+         "    @property\n"
+         "    def code(self): raise ValueError\n"
+         "raise Exit",
+         1},
+    };
+    for(const auto &test: cases)
+    {
+        SCOPED_TRACE(test.source);
+        int code = 42;
+        EXPECT_EQ(CLOVER_STATUS_OK,
+                  clover_vm_run_string(vm, test.source, 0, &code));
+        EXPECT_EQ(test.code, code);
+    }
+
+    int code = 42;
+    EXPECT_EQ(CLOVER_STATUS_OK,
+              clover_vm_run_string(vm, "assert 1 + 2 == 3", 0, &code));
+    EXPECT_EQ(0, code);
+    code = 42;
+    EXPECT_EQ(CLOVER_STATUS_ERROR,
+              clover_vm_run_string(vm, "raise ValueError", 0, &code));
+    EXPECT_EQ(1, code);
+    code = 42;
+    EXPECT_EQ(CLOVER_STATUS_ERROR, clover_vm_run_string(vm, "def", 0, &code));
+    EXPECT_EQ(1, code);
+    clover_vm_destroy(vm);
+}
+
+TEST(CloverApi, SystemExitSkipsUnrequestedCallbacks)
+{
+    clover_vm_config config;
+    clover_vm_config_init(&config);
+    clover_vm *vm = clover_vm_new(&config);
+    ASSERT_NE(nullptr, vm);
+
+    const char *payload = R"PY(
+import sys
+sys.rendered_exit = False
+class Payload:
+    def __str__(self):
+        sys.rendered_exit = True
+        return 'unexpected rendering'
+sys.exit(Payload())
+)PY";
+    int code = 42;
+    testing::internal::CaptureStderr();
+    auto status = clover_vm_run_string(vm, payload, 0, &code);
+    EXPECT_EQ("", testing::internal::GetCapturedStderr());
+    EXPECT_EQ(CLOVER_STATUS_OK, status);
+    EXPECT_EQ(1, code);
+
+    const char *descriptor = R"PY(
+import sys
+sys.read_exit_code = False
+class Exit(SystemExit):
+    @property
+    def code(self):
+        sys.read_exit_code = True
+        return 7
+raise Exit
+)PY";
+    EXPECT_EQ(CLOVER_STATUS_OK,
+              clover_vm_run_string(vm, descriptor, 0, nullptr));
+    EXPECT_EQ(
+        CLOVER_STATUS_OK,
+        clover_vm_run_string(
+            vm,
+            "import sys\nassert not (sys.rendered_exit or sys.read_exit_code)",
+            0, nullptr));
+    clover_vm_destroy(vm);
+}
+
+TEST(CloverApi, RunFileReturnsSystemExitToTheHost)
+{
+    std::string path =
+        (std::filesystem::temp_directory_path() / "clover-exit-XXXXXX")
+            .string();
+    int file = mkstemp(path.data());
+    ASSERT_GE(file, 0);
+    const char source[] = "import sys\nsys.exit(7)\n";
+    EXPECT_EQ(sizeof(source) - 1, write(file, source, sizeof(source) - 1));
+    EXPECT_EQ(0, close(file));
+
+    clover_vm_config config;
+    clover_vm_config_init(&config);
+    clover_vm *vm = clover_vm_new(&config);
+    EXPECT_NE(nullptr, vm);
+    int code = 42;
+    EXPECT_EQ(CLOVER_STATUS_OK, clover_vm_run_file(vm, path.c_str(), 0, &code));
+    EXPECT_EQ(7, code);
+    EXPECT_EQ(0, unlink(path.c_str()));
+    code = 42;
+    EXPECT_EQ(CLOVER_STATUS_ERROR,
+              clover_vm_run_file(vm, path.c_str(), 0, &code));
+    EXPECT_EQ(1, code);
+    clover_vm_destroy(vm);
+}
+
+TEST(CloverApi, SystemExitReportingIsIndependentOfTheExitCodePointer)
+{
+    clover_vm_config config;
+    clover_vm_config_init(&config);
+    config.system_exit_output = CLOVER_SYSTEM_EXIT_REPORT;
+    clover_vm *vm = clover_vm_new(&config);
+    ASSERT_NE(nullptr, vm);
+    clover_vm_config_init(&config);
+
+    testing::internal::CaptureStderr();
+    const auto status =
+        clover_vm_run_string(vm, "raise SystemExit('message')", 0, nullptr);
+    EXPECT_EQ("message\n", testing::internal::GetCapturedStderr());
+    EXPECT_EQ(CLOVER_STATUS_OK, status);
+
+    int code;
+    EXPECT_EQ(CLOVER_STATUS_OK,
+              clover_vm_run_string(vm, "assert 1 + 2 == 3", 0, &code));
+    EXPECT_EQ(0, code);
+    clover_vm_destroy(vm);
+}
+
+TEST(CloverApi, SystemExitCanReportToWideOrientedProcessStderr)
+{
+    ASSERT_EXIT(
+        {
+            std::string path = (std::filesystem::temp_directory_path() /
+                                "clover-wide-stderr-XXXXXX")
+                                   .string();
+            int fd = mkstemp(path.data());
+            if(fd < 0)
+                _exit(1);
+            close(fd);
+            FILE *stream = std::freopen(path.c_str(), "w+", stderr);
+            unlink(path.c_str());
+            if(stream == nullptr ||
+               std::setvbuf(stream, nullptr, _IOFBF, BUFSIZ) != 0 ||
+               std::fwide(stream, 1) <= 0 ||
+               std::fputws(L"earlier\n", stream) < 0)
+                _exit(2);
+
+            clover_vm_config config;
+            clover_vm_config_init(&config);
+            config.system_exit_output = CLOVER_SYSTEM_EXIT_REPORT;
+            clover_vm *vm = clover_vm_new(&config);
+            int code;
+            if(vm == nullptr ||
+               clover_vm_run_string(vm,
+                                    "import sys\nsys.stderr = None\n"
+                                    "raise SystemExit('caf\\u00e9')",
+                                    0, &code) != CLOVER_STATUS_OK ||
+               code != 1)
+                _exit(3);
+            clover_vm_destroy(vm);
+
+            const char expected[] = "earlier\ncaf\xc3\xa9\n";
+            char actual[sizeof(expected)];
+            if(pread(fileno(stream), actual, sizeof(actual), 0) !=
+                   sizeof(expected) - 1 ||
+               std::memcmp(actual, expected, sizeof(expected) - 1) != 0)
+                _exit(4);
             _exit(0);
         },
         ::testing::ExitedWithCode(0), "");

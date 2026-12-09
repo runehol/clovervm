@@ -144,6 +144,7 @@ int main(int argc, const char *argv[])
     clover_vm_config config;
     clover_vm_config_init(&config);
     config.signal_policy = CLOVER_SIGNALS_INSTALL;
+    config.system_exit_output = CLOVER_SYSTEM_EXIT_REPORT;
     if(command_line.script_index != 0)
     {
         config.argc = static_cast<size_t>(argc - command_line.script_index);
@@ -172,12 +173,13 @@ int main(int argc, const char *argv[])
         return 1;
     }
     clover_vm_set_trace_instructions(vm, command_line.trace_instructions);
-    clover_status status =
-        command_line.has_command
-            ? clover_vm_run_string(vm, command_line.command.c_str(),
-                                   command_line.print_bytecode)
-            : clover_vm_run_file(vm, command_line.source_file.c_str(),
-                                 command_line.print_bytecode);
+    int exit_code;
+    if(command_line.has_command)
+        clover_vm_run_string(vm, command_line.command.c_str(),
+                             command_line.print_bytecode, &exit_code);
+    else
+        clover_vm_run_file(vm, command_line.source_file.c_str(),
+                           command_line.print_bytecode, &exit_code);
     clover_vm_destroy(vm);
-    return status == CLOVER_STATUS_OK ? 0 : 1;
+    return exit_code;
 }

@@ -708,8 +708,20 @@ checks, warning emission, finalization detection, and emergency `MemoryError`
 allocation are absent. Ordinary allocation failure is not converted into the
 new `MemoryError` class.
 
+`SystemExit` derives directly from `BaseException`. Its writable `code` uses
+ordinary attributes with a class default of `None`, so deletion follows
+ordinary attribute rules. Passing a tuple to `sys.exit()` preserves its
+argument values and, for a multi-item tuple, the original object as `code`.
+The `args` tuple may be rebuilt. The C file and string runners treat an
+uncaught `SystemExit` as successful completion and can return the mapped exit
+code. Normal completion writes 0, and an ordinary execution error writes 1.
+The launcher returns the resulting code and reports non-integer payloads to
+the current `sys.stderr`, with process stderr as a fallback. C embedders can
+opt into reporting. The default managed stderr uses strict UTF-8, while
+CPython's default stderr uses backslash replacement for encoding errors.
+
 Remaining families outside this slice are `UnicodeTranslateError`,
-`SystemExit`, `GeneratorExit`, `StopAsyncIteration`, `BaseExceptionGroup`, and
+`GeneratorExit`, `StopAsyncIteration`, `BaseExceptionGroup`, and
 `ExceptionGroup`. Implicit exception context is available on supported raise
 paths. Full chaining behavior, explicit `raise ... from`, traceback objects,
 and signal handling remain separate work.

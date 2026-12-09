@@ -8,6 +8,7 @@
 #include "object_model/attr.h"
 #include "object_model/function.h"
 #include "runtime/exception_propagation.h"
+#include "runtime/method_call.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 
@@ -30,6 +31,32 @@ namespace cl
         DescriptorGetCall call = prepare_descriptor_get_call(receiver, read);
         const Value args[] = {call.descriptor, call.object, call.owner};
         return thread.call_value_positional(call.getter, args, 3);
+    }
+
+    Value call_special_method(ThreadState &thread, Value receiver,
+                              TValue<String> name)
+    {
+        const auto read =
+            resolve_special_method_read_descriptor(receiver, name);
+        Value callable;
+        Value self;
+        const auto target = prepare_method_call_target_from_descriptor(
+            receiver, read, callable, self);
+        switch(target)
+        {
+            case MethodCallTargetStatus::Missing:
+                return thread.set_pending_builtin_exception_none(
+                    L"AttributeError");
+            case MethodCallTargetStatus::RequiresDescriptorDispatch:
+                callable = execute_attribute_read(thread, receiver, read);
+                CL_PROPAGATE_EXCEPTION(callable);
+                break;
+            case MethodCallTargetStatus::Ready:
+                break;
+        }
+        return self.is_not_present()
+                   ? thread.call_value_positional(callable, nullptr, 0)
+                   : thread.call_value_positional(callable, &self, 1);
     }
 
     Expected<void>

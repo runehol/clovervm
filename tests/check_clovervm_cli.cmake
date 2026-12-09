@@ -47,6 +47,39 @@ expect_cli(attached-command 0 "^attached\n$" "^$" "-cprint('attached')")
 expect_cli(command-with-operand 1 "^$" "cannot specify both" -c "print('unused')" extra)
 expect_cli(command-with-help 0 "Usage:" "^$" -c "print('unused')" --help)
 
+file(WRITE "${TEST_DIR}/system_exit.py" [=[
+import sys
+try:
+    sys.exit(7)
+finally:
+    print('cleanup', end='')
+]=])
+expect_cli(script-system-exit 7 "^cleanup$" "^$" system_exit.py)
+expect_cli(command-system-exit-default 0 "^$" "^$" -c "import sys\nsys.exit()")
+expect_cli(command-system-exit-negative 255 "^$" "^$" -c "raise SystemExit(-1)")
+expect_cli(command-system-exit-message 1 "^$" "^message\n$" -c "raise SystemExit('message')")
+expect_cli(command-system-exit-redirected 1 "^message\n$" "^$" -c
+    "import sys\nsys.stderr = sys.stdout\nraise SystemExit('message')")
+expect_cli(command-system-exit-fallback 1 "^$" "^café\n$" -c
+    "import sys\nsys.stderr = None\nraise SystemExit('caf\\u00e9')")
+expect_cli(command-system-exit-fallback-invalid-unicode 1 "^$" "^\n$" -c
+    "import sys\nsys.stderr = None\nraise SystemExit(chr(55296))")
+expect_cli(command-system-exit-str-descriptor 1 "^$" "^message\n$" -c
+    "class Payload:\n @staticmethod\n def __str__(): return 'message'\nraise SystemExit(Payload())")
+expect_cli(command-system-exit-failed-conversion 1 "^$" "^\n$" -c
+    "class Payload:\n def __str__(self): raise ValueError\nraise SystemExit(Payload())")
+expect_cli(command-unhandled-exception 1 "^$" "^ValueError: failure\n$" -c
+    "raise ValueError('failure')")
+
+execute_process(
+    COMMAND "${RUNNER}" -c "print('buffered', end='')\nraise SystemExit('message')"
+    WORKING_DIRECTORY "${TEST_DIR}"
+    RESULT_VARIABLE status OUTPUT_VARIABLE merged ERROR_VARIABLE merged
+    TIMEOUT 15)
+if(NOT status STREQUAL "1" OR NOT merged STREQUAL "message\nbuffered")
+    message(FATAL_ERROR "SystemExit output ordering failed (${status})\noutput: ${merged}")
+endif()
+
 # Pass each argument directly to preserve the empty entry and the semicolon.
 execute_process(
     COMMAND "${RUNNER}" "./show, argv.py" --help --version -c

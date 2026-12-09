@@ -114,3 +114,36 @@ else:
     assert False
 
 assert replacing(1, 2, 3, 4, 5, 6, 7, 8, scale=1) == 36
+
+
+class StaticString:
+    @staticmethod
+    def __str__():
+        return "static"
+
+
+class ClassString:
+    @classmethod
+    def __str__(cls):
+        return cls.__name__
+
+
+class PropertyRepr:
+    @property
+    def __repr__(self):
+        return lambda: "property"
+
+
+class Render:
+    def __call__(self):
+        return "callable"
+
+
+class CallableString:
+    __str__ = Render()
+
+
+assert str(StaticString()) == "static"
+assert str(ClassString()) == "ClassString"
+assert repr(PropertyRepr()) == "property"
+assert str(CallableString()) == "callable"

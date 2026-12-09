@@ -16,6 +16,11 @@ namespace cl
     execute_attribute_read(ThreadState &thread, Value receiver,
                            const AttributeReadDescriptor &read);
 
+    // Look up the special method on the receiver's type and call it with no
+    // explicit arguments. A missing method raises AttributeError.
+    [[nodiscard]] Value call_special_method(ThreadState &thread, Value receiver,
+                                            TValue<String> name);
+
     [[nodiscard]] Expected<void>
     execute_descriptor_mutation(ThreadState &thread,
                                 const AttributeMutationPlan &plan,
