@@ -112,32 +112,50 @@ def locals():
     return __clover_locals__()
 
 
+def _clover_print_text(value):
+    text = __clover_call_special__(
+        value, "__str__", TypeError, "object has no __str__"
+    )
+    if not isinstance(text, str):
+        raise TypeError("__str__ returned non-str")
+    return text
+
+
 def print(*args, sep=" ", end="\n", file=None, flush=False):
     """print(*args, sep=' ', end='\\n', file=None, flush=False)
 
-Print the values to standard output."""
+Print the values to a stream, or to sys.stdout by default."""
+    flush = True if flush else False
+    if file is None:
+        try:
+            file = sys.stdout
+        except AttributeError:
+            pass
+        else:
+            if file is None:
+                return None
+        if file is None:
+            # A missing slot is an error without a lookup exception as context.
+            raise RuntimeError("lost sys.stdout")
     if sep is None:
         sep = " "
     elif not isinstance(sep, str):
-        raise TypeError
+        raise TypeError("sep must be None or a string")
     if end is None:
         end = "\n"
     elif not isinstance(end, str):
-        raise TypeError
-    if file is not None:
-        raise TypeError
+        raise TypeError("end must be None or a string")
+    # Look up each writer before conversion, which may change file.write.
     first = True
     for obj in args:
         if first:
             first = False
         else:
-            __clover_write_stdout__(sep)
-        __clover_write_stdout__(
-            __clover_call_special__(
-                obj, "__str__", TypeError, "object has no __str__"
-            )
-        )
-    __clover_write_stdout__(end)
+            file.write(_clover_print_text(sep))
+        file.write(_clover_print_text(obj))
+    file.write(_clover_print_text(end))
+    if flush:
+        file.flush()
 
 
 def pow(a, b, modulo=None):
@@ -1828,9 +1846,11 @@ def _clover_make_standard_stream(text_io_wrapper, file_io, fd, mode, bad_fd, dir
         raise
     if mode == 'rb':
         return text_io_wrapper(BufferedReader(raw, 8192), newline='\n')
-    # Write-through drains the text layer. A one-byte binary buffer sends
-    # each nonempty blocking write directly to the borrowed descriptor.
-    return text_io_wrapper(BufferedWriter(raw, 1), newline='\n', write_through=True)
+    is_stderr = fd == 2
+    line_buffering = is_stderr or raw.isatty()
+    return text_io_wrapper(
+        BufferedWriter(raw), newline='\n', line_buffering=line_buffering,
+        write_through=False)
 
 
 def _clover_install_standard_streams(text_io_wrapper, file_io, bad_fd, directory):
@@ -1843,6 +1863,14 @@ def _clover_install_standard_streams(text_io_wrapper, file_io, bad_fd, directory
     sys.stderr = _clover_make_standard_stream(
         text_io_wrapper, file_io, 2, 'wb', bad_fd, directory)
     sys.__stderr__ = sys.stderr
+
+
+def _clover_flush_standard_streams():
+    for name in ("stdout", "stderr"):
+        try:
+            getattr(sys, name).flush()
+        except BaseException:
+            pass
 
 
 # Structured Unicode errors retain the ordinary ExceptionObject layout. Managed

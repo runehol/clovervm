@@ -175,7 +175,12 @@ extern "C"
         return new clover_vm(argv);
     }
 
-    CL_EXPORT void clover_vm_destroy(clover_vm *vm) { delete vm; }
+    CL_EXPORT void clover_vm_destroy(clover_vm *vm)
+    {
+        if(vm != nullptr)
+            vm->vm.flush_standard_streams_for_shutdown();
+        delete vm;
+    }
 
     CL_EXPORT void clover_vm_set_trace_instructions(clover_vm *vm, int enabled)
     {

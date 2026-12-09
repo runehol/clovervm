@@ -546,12 +546,6 @@ namespace cl
     }
 
     Expected<uint32_t>
-    CodeObjectBuilder::emit_write_stdout(uint32_t source_offset)
-    {
-        return emit_opcode(source_offset, Bytecode::WriteStdout);
-    }
-
-    Expected<uint32_t>
     CodeObjectBuilder::emit_create_os_error(uint32_t source_offset,
                                             uint32_t class_reg)
     {

@@ -2052,34 +2052,6 @@ TEST(Codegen, user_clover_call_special_name_is_ordinary_call)
     EXPECT_NE(std::string::npos, actual.find("CallPositional"));
 }
 
-TEST(Codegen, trusted_clover_write_stdout_lowers_to_opcode)
-{
-    std::string actual = trusted_builtin_bytecode_str_from_file(
-        L"def write(value):\n"
-        L"    return __clover_write_stdout__(value)\n");
-
-    EXPECT_NE(std::string::npos, actual.find("WriteStdout"));
-    EXPECT_EQ(std::string::npos, actual.find("CallPositional"));
-}
-
-TEST(Codegen, trusted_clover_write_stdout_rejects_wrong_arity)
-{
-    expect_trusted_builtin_compile_python_error(
-        L"def write():\n"
-        L"    return __clover_write_stdout__()\n",
-        L"SyntaxError", L"__clover_write_stdout__ expects exactly 1 argument");
-}
-
-TEST(Codegen, user_clover_write_stdout_name_is_ordinary_call)
-{
-    std::string actual =
-        bytecode_str_from_file(L"def write(value):\n"
-                               L"    return __clover_write_stdout__(value)\n");
-
-    EXPECT_EQ(std::string::npos, actual.find("WriteStdout"));
-    EXPECT_NE(std::string::npos, actual.find("CallPositional"));
-}
-
 TEST(Codegen, trusted_clover_globals_lowers_to_intrinsic)
 {
     std::string actual = trusted_builtin_bytecode_str_from_file(

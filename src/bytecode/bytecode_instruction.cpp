@@ -689,11 +689,6 @@ namespace cl
                 effects.destination_accumulator();
                 break;
 
-            case Bytecode::WriteStdout:
-                effects.source_accumulator();
-                effects.destination_accumulator();
-                break;
-
             case Bytecode::RaiseAssertionErrorWithMessage:
             case Bytecode::RaiseUnwind:
                 effects.source_accumulator();

@@ -5,7 +5,6 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -66,6 +65,7 @@ namespace cl
     public:
         explicit VirtualMachine(std::span<const std::wstring> argv = {});
         ~VirtualMachine();
+        void flush_standard_streams_for_shutdown();
 
         ThreadState *get_default_thread() { return threads[0].get(); }
 
@@ -178,12 +178,6 @@ namespace cl
         {
             assert(module != nullptr);
             global_builtins_module_ = module;
-        }
-        void write_stdout(TValue<String> value);
-        void set_stdout_file(FILE *file)
-        {
-            assert(file != nullptr);
-            stdout_file_ = file;
         }
 
         // Canonical builtin identities, independent of public module bindings.
@@ -569,7 +563,6 @@ namespace cl
         SafepointTraceObserverForTesting safepoint_trace_observer_for_testing_ =
             nullptr;
         void *safepoint_trace_context_for_testing_ = nullptr;
-        FILE *stdout_file_ = stdout;
     };
 
     template <typename Visitor>

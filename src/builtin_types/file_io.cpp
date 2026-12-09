@@ -259,6 +259,13 @@ namespace cl
             return CL_TRY(int_value_from_int64(thread, file.extract()->fd));
         }
 
+        [[nodiscard]] Value native_file_isatty(ThreadState *, Value self)
+        {
+            auto file = CL_TRY(open_file_receiver(self));
+            return platform_file_isatty(file.extract()->fd) ? Value::True()
+                                                            : Value::False();
+        }
+
         Value native_file_read(ThreadState *thread, Value self,
                                Value size_value)
         {
@@ -485,6 +492,7 @@ namespace cl
                 names, 3, 1),
             builtin_intrinsic_method(L"close", native_file_close),
             builtin_intrinsic_method(L"fileno", native_file_fileno),
+            builtin_intrinsic_method(L"isatty", native_file_isatty),
             with_defaults(builtin_intrinsic_method(L"read", native_file_read),
                           read_defaults.value()),
             builtin_intrinsic_method(L"readinto", native_file_readinto),

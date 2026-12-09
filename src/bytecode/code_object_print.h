@@ -945,7 +945,6 @@ template <> struct fmt::formatter<cl::CodeObject>
 
             case cl::Bytecode::BuildClass:
             case cl::Bytecode::CheckInitReturnedNone:
-            case cl::Bytecode::WriteStdout:
             case cl::Bytecode::RaiseAssertionError:
             case cl::Bytecode::RaiseAssertionErrorWithMessage:
             case cl::Bytecode::RaiseUnwind:

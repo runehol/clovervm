@@ -995,7 +995,6 @@ namespace cl
         {
             None,
             CallSpecial,
-            WriteStdout,
             Globals,
             Locals,
             Sqrt,
@@ -1039,12 +1038,6 @@ namespace cl
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::CallSpecial);
-            }
-            if(name_value ==
-               interned_string(L"__clover_write_stdout__").raw_value())
-            {
-                return Expected<TrustedCloverCall>::ok(
-                    TrustedCloverCall::WriteStdout);
             }
             if(name_value == interned_string(L"__clover_globals__").raw_value())
             {
@@ -1263,24 +1256,6 @@ namespace cl
                 source_offset, call_args, method_name_idx,
                 uint8_t(args.size() - 4), missing_exception_type_idx,
                 missing_exception_message_idx));
-            return Expected<void>::ok();
-        }
-
-        Expected<void>
-        codegen_trusted_clover_write_stdout(uint32_t source_offset,
-                                            AstChildren args)
-        {
-            CL_TRY(require_positional_call_arguments(
-                args, L"__clover_write_stdout__"));
-            if(args.size() != 1)
-            {
-                return Expected<void>::raise_exception(
-                    L"SyntaxError",
-                    L"__clover_write_stdout__ expects exactly 1 argument");
-            }
-
-            CL_TRY(codegen_node(call_argument_value(args[0])));
-            CL_TRY(code_obj->emit_write_stdout(source_offset));
             return Expected<void>::ok();
         }
 
@@ -1584,10 +1559,6 @@ namespace cl
                     return Expected<bool>::ok(false);
                 case TrustedCloverCall::CallSpecial:
                     CL_TRY(codegen_trusted_clover_call_special(source_offset,
-                                                               args));
-                    return Expected<bool>::ok(true);
-                case TrustedCloverCall::WriteStdout:
-                    CL_TRY(codegen_trusted_clover_write_stdout(source_offset,
                                                                args));
                     return Expected<bool>::ok(true);
                 case TrustedCloverCall::Globals:

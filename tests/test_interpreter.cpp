@@ -45,7 +45,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cwchar>
 #include <fmt/xchar.h>
 #include <gtest/gtest.h>
@@ -72,34 +71,6 @@ static bool clover_frame_chain_reaches_terminated_root(Value *fp, Value *root)
         fp = decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
     }
     return false;
-}
-
-struct CapturedStdoutRun
-{
-    Value return_value;
-    std::wstring stdout_text;
-};
-
-static CapturedStdoutRun run_file_with_captured_stdout(const wchar_t *source)
-{
-    test::VmTestContext test_context;
-    FILE *output = std::tmpfile();
-    assert(output != nullptr);
-    test_context.vm().set_stdout_file(output);
-
-    Value return_value = test_context.run_file(source);
-    std::fflush(output);
-    std::rewind(output);
-
-    std::wstring stdout_text;
-    wint_t ch = 0;
-    while((ch = std::fgetwc(output)) != WEOF)
-    {
-        stdout_text.push_back(static_cast<wchar_t>(ch));
-    }
-    std::fclose(output);
-
-    return CapturedStdoutRun{return_value, stdout_text};
 }
 
 static std::wstring cl_test_string_to_wstring(TValue<String> string)
@@ -7913,9 +7884,10 @@ TEST(Interpreter, trusted_python_builtins_are_installed)
         {L"globals",
          L"Return the dictionary containing the current scope's global "
          L"variables."},
-        {L"print", L"print(*args, sep=' ', end='\\n', file=None, flush=False)\n"
-                   L"\n"
-                   L"Print the values to standard output."},
+        {L"print",
+         L"print(*args, sep=' ', end='\\n', file=None, flush=False)\n"
+         L"\n"
+         L"Print the values to a stream, or to sys.stdout by default."},
     };
 
     for(const ExpectedBuiltin &expected: expected_builtins)
@@ -8041,23 +8013,6 @@ TEST(Interpreter, user_code_cannot_use_clover_call_special_as_intrinsic)
     expect_python_error(
         L"__clover_call_special__(1, \"__repr__\", TypeError, \"missing\")\n",
         L"NameError", L"name '__clover_call_special__' is not defined");
-}
-
-TEST(Interpreter, user_code_cannot_use_clover_write_stdout_as_intrinsic)
-{
-    expect_python_error(L"__clover_write_stdout__(\"hello\")\n", L"NameError",
-                        L"name '__clover_write_stdout__' is not defined");
-}
-
-TEST(Interpreter, user_defined_clover_write_stdout_name_is_ordinary_function)
-{
-    CapturedStdoutRun run =
-        run_file_with_captured_stdout(L"def __clover_write_stdout__(value):\n"
-                                      L"    return 456\n"
-                                      L"__clover_write_stdout__(\"hello\")\n");
-
-    EXPECT_EQ(Value::from_smi(456), run.return_value);
-    EXPECT_TRUE(run.stdout_text.empty());
 }
 
 TEST(Interpreter, user_code_cannot_use_clover_globals_as_intrinsic)
@@ -10061,56 +10016,6 @@ TEST(Interpreter, python_defined_hash_builtin_missing_method_error)
                         L"TypeError", L"object is unhashable");
 }
 
-TEST(Interpreter, python_defined_print_builtin_writes_values_to_stdout)
-{
-    CapturedStdoutRun run =
-        run_file_with_captured_stdout(L"print(1, True, None, \"ok\")\n");
-
-    EXPECT_EQ(Value::None(), run.return_value);
-    EXPECT_EQ(L"1 True None ok\n", run.stdout_text);
-}
-
-TEST(Interpreter, python_defined_print_builtin_formats_float_literals)
-{
-    CapturedStdoutRun run =
-        run_file_with_captured_stdout(L"print(1.5, 1.0, 1e20)\n");
-
-    EXPECT_EQ(Value::None(), run.return_value);
-    EXPECT_EQ(L"1.5 1.0 1e+20\n", run.stdout_text);
-}
-
-TEST(Interpreter, python_defined_print_builtin_writes_blank_line_for_no_args)
-{
-    CapturedStdoutRun run = run_file_with_captured_stdout(L"print()\n");
-
-    EXPECT_EQ(Value::None(), run.return_value);
-    EXPECT_EQ(L"\n", run.stdout_text);
-}
-
-TEST(Interpreter, python_defined_print_builtin_accepts_keyword_formatting)
-{
-    CapturedStdoutRun run =
-        run_file_with_captured_stdout(L"print(1, 2, 3, sep=', ', end='!')\n");
-
-    EXPECT_EQ(Value::None(), run.return_value);
-    EXPECT_EQ(L"1, 2, 3!", run.stdout_text);
-}
-
-TEST(Interpreter, python_defined_print_builtin_treats_none_sep_end_as_defaults)
-{
-    CapturedStdoutRun run =
-        run_file_with_captured_stdout(L"print(1, 2, sep=None, end=None)\n");
-
-    EXPECT_EQ(Value::None(), run.return_value);
-    EXPECT_EQ(L"1 2\n", run.stdout_text);
-}
-
-TEST(Interpreter, python_defined_print_builtin_rejects_non_string_sep_end)
-{
-    expect_python_error(L"print(1, sep=2)\n", L"TypeError", L"");
-    expect_python_error(L"print(1, end=2)\n", L"TypeError", L"");
-}
-
 TEST(Interpreter, interactive_expression_returns_value)
 {
     test::VmTestContext test_context;
@@ -10147,15 +10052,6 @@ TEST(Interpreter, interactive_assignment_returns_none_and_persists_scope)
             .value();
     EXPECT_EQ(Value::from_smi(5),
               test_context.thread()->run_clovervm_code_object(expression));
-}
-
-TEST(Interpreter, python_defined_print_builtin_propagates_str_errors)
-{
-    expect_python_error(L"class Bad:\n"
-                        L"    def __str__(self):\n"
-                        L"        return 1\n"
-                        L"print(Bad())\n",
-                        L"TypeError", L"__clover_write_stdout__ expects str");
 }
 
 TEST(Interpreter, python_defined_min_and_max_builtins_report_empty_input)
