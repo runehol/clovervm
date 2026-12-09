@@ -36,7 +36,7 @@ The default end state after local review is reviewed, uncommitted changes.
 Implementation agreement alone leaves that delivery gate in place. Before
 publishing, require passing local verification and completed local reviews with
 actionable in-scope findings resolved, subject to any user-approved exception to
-the review gate. When the user authorizes opening a PR, commit only intended
+local review. When the user authorizes opening a PR, commit only intended
 changes, run repository-required checks at the revision being pushed, and push
 the PR branch. Open and attach the PR against the authorized repository and
 target branch. When delivery includes landing, mark a draft PR ready for review
@@ -44,16 +44,28 @@ and continue in the same chat. Authorization to open the PR covers monitoring
 and merging once the conditions below are met. Honor explicit instructions to
 stop before publication or merge or to leave the PR in draft.
 
-Watch GitHub review and required CI for the current PR head. Address actionable
-in-scope findings and recoverable failures. After changes, review affected
-differences, rerun relevant local checks, and verify review and required CI again
-on the new head. A rebase or conflict resolution that changes reviewed content
-also requires this revalidation. Pause for material scope or design decisions,
-an explicit stop, or a blocker the worker cannot resolve within its authority.
+### Verify review on GitHub before merging
 
-Merge only after confirming that review has passed and required CI is green for
-the current head. Immediately before merging, confirm the PR still targets the
-authorized repository and branch. Use the repository's normal merge rules and
-bind the merge to the verified head.
+Read the review on the GitHub PR itself, including its findings, inline
+discussions, and applicable PR comments. Require positive evidence that the
+applicable GitHub review passed for the exact head SHA. A designated automated
+review must explicitly report success or no outstanding findings for that SHA.
+If human approval is required, confirm that GitHub records the applicable
+approval. Local reviews and green CI are separate requirements. A completed
+review with no verdict, a comment without a passing verdict, or an empty review
+list leaves the review gate pending.
+
+Monitor GitHub review and required CI. Address actionable in-scope findings
+and recoverable failures, then rerun relevant local checks. Verify review and
+CI for each new head, including after a fix, rebase, or conflict resolution. If
+an applicable finding or requested change remains open, or the review verdict
+is unavailable or unclear, leave the PR open and report what is pending. Pause
+for material scope or design decisions and blockers outside your authority.
+
+Immediately before merging, recheck the target repository and branch, head
+SHA, passing GitHub review, and green required CI. Use the normal merge
+operation bound to the verified head SHA. Do not use an administrative bypass
+or merge based on the repository merely allowing it.
+
 Verify that GitHub reports the PR merged and that the resulting merge revision
 is present on the target branch. Report the PR, landed revision, and verification.

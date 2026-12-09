@@ -126,10 +126,11 @@ only if requested, rather than assuming background monitoring permission.
 ## Review and report outcomes precisely
 
 Include the [worker review and delivery workflow](references/worker-review-and-delivery.md)
-in implementation launches. The worker owns the four local reviews and, when
-authorized to open a PR, follows it through landing in the same chat. Record the
-worker's outcome in the backlog and verify landing before treating it as evidence
-that a prerequisite is available.
+in implementation launches. The worker owns the four local reviews and follows
+authorized landing in the same chat. Before merging, verify a passing review on
+GitHub itself for the exact PR head, along with required CI. Record the worker's
+outcome in the backlog and verify landing before treating it as evidence that a
+prerequisite is available.
 
 Name tested configurations and important skips, especially JIT ON versus OFF.
 Do not describe a standard release pass with tiering disabled as full JIT coverage.
