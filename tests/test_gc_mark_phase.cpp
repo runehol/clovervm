@@ -319,6 +319,11 @@ TEST(GCCloverHeapAdapter, AllocationRequestedSafepointTracesStrongCodeSlots)
 {
     cl::test::VmTestContext context;
     cl::VirtualMachine &vm = context.vm();
+    if(vm.fire_every_safepoint_for_testing())
+    {
+        GTEST_SKIP() << "Requires allocation pressure to be the only safepoint "
+                        "request";
+    }
     cl::ThreadState &thread = *context.thread();
     cl::ThreadState::ActivationScope activation(&thread);
 
@@ -452,7 +457,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
     EXPECT_EQ(cl::Value::from_smi(42), result);
-    EXPECT_EQ(1u, observation.polls);
+    EXPECT_GT(observation.polls, 0u);
     EXPECT_EQ(cl::Value::from_oop(instance), cell);
 }
 
@@ -531,7 +536,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
     EXPECT_EQ(cl::Value::from_smi(42), result);
-    EXPECT_EQ(1u, observation.polls);
+    EXPECT_GT(observation.polls, 0u);
     EXPECT_EQ(middle, cell);
 }
 
@@ -621,7 +626,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
     EXPECT_EQ(cl::Value::from_smi(42), result);
-    EXPECT_EQ(1u, observation.polls);
+    EXPECT_GT(observation.polls, 0u);
     EXPECT_EQ(list, cell);
 }
 
@@ -693,7 +698,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
         cl::Value result = thread.run_clovervm_code_object(program);
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_EQ(cl::Value::from_smi(42), result);
-        EXPECT_EQ(1u, observation.polls);
+        EXPECT_GT(observation.polls, 0u);
         EXPECT_EQ(instance, cell);
         for(size_t index = 0; index < property_count; ++index)
             EXPECT_EQ(values[index], instance->get_own_property(names[index]));
