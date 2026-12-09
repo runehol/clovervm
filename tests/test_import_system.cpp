@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 #include <optional>
 #include <string>
+#include <unistd.h>
 
 using namespace cl;
 
@@ -258,6 +259,30 @@ TEST(ImportSystem, ImportModuleAbsoluteLoadsExistingSourceTreeModule)
                   .wstring(),
               value_as_wstring(module_attr(context, module, L"__file__")));
     EXPECT_EQ(Value::from_smi(3), module_attr(context, module, L"marker"));
+}
+
+TEST(ImportSystem, StandardStreamBootstrapUsesBundledTextIO)
+{
+    TemporaryImportRoot root;
+    root.write_file(L"_textio.py", "raise RuntimeError('shadow _textio')\n");
+    root.write_file(L"io.py", "from _textio import TextIOWrapper\n"
+                              "marker = 42\n");
+
+    ASSERT_EXIT(
+        {
+            std::filesystem::current_path(root.path);
+            cl::test::VmTestContext context;
+            const wchar_t *source = LR"PY(
+import sys
+assert 'io' not in sys.modules
+assert '_textio' in sys.modules
+import io
+assert io.marker == 42
+assert io.TextIOWrapper is sys.modules['_textio'].TextIOWrapper
+)PY";
+            _exit(context.run_file(source).is_exception_marker() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode(0), "");
 }
 
 TEST(ImportSystem, ImportModuleAbsoluteReturnsExistingSysModulesValue)

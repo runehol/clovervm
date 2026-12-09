@@ -5,3 +5,7 @@ static constexpr const wchar_t *trusted_builtin_source = LR"CL_BUILTINS(
 static constexpr const wchar_t *trusted_sys_source = LR"CL_SYS(
 @CL_TRUSTED_SYS_SOURCE@
 )CL_SYS";
+
+static constexpr const wchar_t *trusted_textio_source = LR"CL_TEXTIO(
+@CL_TRUSTED_TEXTIO_SOURCE@
+)CL_TEXTIO";

@@ -43,6 +43,14 @@ namespace cl
             return nullptr;
         }
 
+        void settle_bootstrap_reclamation(VirtualMachine &vm)
+        {
+            // The first epoch can discover bootstrap temporaries whose
+            // dependents are reclaimed in the following epoch.
+            vm.run_heap_reclamation();
+            vm.run_heap_reclamation();
+        }
+
         bool slab_has_valid_object(SlabAllocator *slab, HeapObject *target)
         {
             bool found = false;
@@ -260,7 +268,7 @@ namespace cl
         ThreadState::ActivationScope active_thread(thread);
         SlabPool &heap = context.vm().get_slab_pool();
         auto &registry = context.vm().slab_address_registry();
-        context.vm().run_heap_reclamation();
+        settle_bootstrap_reclamation(context.vm());
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
         ValidityCell *object = thread->make_internal_raw<ValidityCell>(
@@ -287,7 +295,7 @@ namespace cl
         ThreadState::ActivationScope active_thread(thread);
         SlabPool &heap = context.vm().get_slab_pool();
         auto &registry = context.vm().slab_address_registry();
-        context.vm().run_heap_reclamation();
+        settle_bootstrap_reclamation(context.vm());
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
         String *child = thread->make_object_raw<String>(L"zct-child");
@@ -525,7 +533,7 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         SlabPool &heap = context.vm().get_slab_pool();
-        context.vm().run_heap_reclamation();
+        settle_bootstrap_reclamation(context.vm());
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
 
@@ -563,7 +571,7 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         SlabPool &heap = context.vm().get_slab_pool();
-        context.vm().run_heap_reclamation();
+        settle_bootstrap_reclamation(context.vm());
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
 
@@ -596,7 +604,7 @@ namespace cl
         ThreadState::ActivationScope active_thread(thread);
         SlabPool &heap = context.vm().get_slab_pool();
         auto &registry = context.vm().slab_address_registry();
-        context.vm().run_heap_reclamation();
+        settle_bootstrap_reclamation(context.vm());
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
         String *child = thread->make_object_raw<String>(L"tuple-child");
@@ -664,7 +672,7 @@ namespace cl
         ThreadState::ActivationScope active_thread(thread);
         SlabPool &heap = context.vm().get_slab_pool();
         auto &registry = context.vm().slab_address_registry();
-        context.vm().run_heap_reclamation();
+        settle_bootstrap_reclamation(context.vm());
         size_t tuple_size = LargeAllocationSize / sizeof(Value);
         Tuple *tuple = thread->make_object_raw<Tuple>(tuple_size);
         void *tuple_address = tuple;
@@ -739,7 +747,7 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         SlabPool &heap = context.vm().get_slab_pool();
-        context.vm().run_heap_reclamation();
+        settle_bootstrap_reclamation(context.vm());
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
 
@@ -770,7 +778,7 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         SlabPool &heap = context.vm().get_slab_pool();
-        context.vm().run_heap_reclamation();
+        settle_bootstrap_reclamation(context.vm());
         uint64_t valid_objects_before_alloc =
             heap.count_valid_objects_in_tracked_bump_slabs_slow();
 

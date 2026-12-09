@@ -59,6 +59,8 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
+    // Measure after bootstrap temporaries discovered in the first epoch clear.
+    context.vm().run_heap_reclamation();
     context.vm().run_heap_reclamation();
     auto &heap = context.vm().get_slab_pool();
     uint64_t baseline = heap.count_valid_objects_in_tracked_bump_slabs_slow();

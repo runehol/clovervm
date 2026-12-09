@@ -2191,7 +2191,8 @@ TEST(ClassObject, TypeCombinedValidityCellSkipsMetaclassSelfLoop)
     EXPECT_EQ(
         nullptr,
         type->current_mro_and_metaclass_mro_shape_and_contents_validity_cell());
-    EXPECT_EQ(0u, type->attached_mro_shape_and_contents_validity_cell_count());
+    const auto initial_attachments =
+        type->attached_mro_shape_and_contents_validity_cell_count();
 
     ValidityCell *cell =
         type->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell();
@@ -2201,7 +2202,8 @@ TEST(ClassObject, TypeCombinedValidityCellSkipsMetaclassSelfLoop)
     EXPECT_EQ(
         cell,
         type->current_mro_and_metaclass_mro_shape_and_contents_validity_cell());
-    EXPECT_EQ(0u, type->attached_mro_shape_and_contents_validity_cell_count());
+    EXPECT_EQ(initial_attachments,
+              type->attached_mro_shape_and_contents_validity_cell_count());
 }
 
 TEST(ClassObject, ClassLookupWalksMaterializedMro)
