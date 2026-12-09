@@ -632,6 +632,103 @@ TEST(BufferedWriter, AbandonmentDoesNotFlushOrCloseOwnedDescriptor)
     EXPECT_EQ(0, lseek(descriptor.fd, 0, SEEK_CUR));
 }
 
+TEST(TextIOWrapper, ReadsFromLivePipeAndLeavesBorrowedDescriptorOpen)
+{
+    ASSERT_EXIT(
+        {
+            alarm(5);
+            int descriptors[2];
+            if(pipe(descriptors) != 0)
+                _exit(1);
+            TestFd reader(descriptors[0]);
+            TestFd writer(descriptors[1]);
+            // The first read1 must end in the middle of the UTF-8 sequence.
+            // Keep the write end open throughout both VM reads.
+            test::VmTestContext context;
+            std::wstring fd = std::to_wstring(reader.fd);
+            if(write(writer.fd, "\xe2", 1) != 1 ||
+               run(context, L"io.raw = io.FileIO(" + fd +
+                                L", 'rb', closefd=False)\n"
+                                L"io.binary = io.BufferedReader(io.raw, 1)\n"
+                                L"assert io.binary.peek(1) == b'\\xe2'\n"
+                                L"io.text = io.TextIOWrapper(io.binary, "
+                                L"newline='\\r\\n')\n"
+                                L"True\n") != Value::True())
+                _exit(2);
+            if(write(writer.fd, "\x82\xac\r\nx\r", 6) != 6 ||
+               run(context, L"assert io.text.read(1) == '\\u20ac'\n"
+                            L"assert io.text.readline() == '\\r\\n'\n"
+                            L"assert io.text.read(2) == 'x\\r'\n"
+                            L"io.text.close()\n"
+                            L"assert io.text.closed and io.raw.closed\n"
+                            L"True\n") != Value::True())
+                _exit(3);
+            if(fcntl(reader.fd, F_GETFD) < 0)
+                _exit(4);
+            _exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
+TEST(TextIOWrapper, ClosesOwnedDescriptorAfterFlushError)
+{
+    ASSERT_EXIT(
+        {
+            alarm(5);
+            if(signal(SIGPIPE, SIG_IGN) == SIG_ERR)
+                _exit(1);
+            int descriptors[2];
+            if(pipe(descriptors) != 0)
+                _exit(2);
+            close(descriptors[0]);
+            test::VmTestContext context;
+            if(run(context,
+                   L"raw = io.FileIO(" + std::to_wstring(descriptors[1]) +
+                       L", 'wb')\n"
+                       L"text = io.TextIOWrapper(io.BufferedWriter(raw, 4))\n"
+                       L"assert text.write('\\u20ac') == 1\n"
+                       L"try:\n"
+                       L"    text.close()\n"
+                       L"    assert False\n"
+                       L"except BrokenPipeError:\n"
+                       L"    pass\n"
+                       L"assert text.closed and raw.closed\n"
+                       L"assert text.close() is None\n"
+                       L"True\n") != Value::True())
+                _exit(3);
+            if(fcntl(descriptors[1], F_GETFD) != -1 || errno != EBADF)
+                _exit(4);
+            _exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
+TEST(TextIOWrapper, ConstructorCallbackCannotReplaceAnAttachedBuffer)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), run(context, LR"(
+first = io.BufferedReader(io.FileIO('/dev/null'))
+second = io.BufferedReader(io.FileIO('/dev/null'))
+text = io.TextIOWrapper.__new__(io.TextIOWrapper)
+
+class Flag:
+    def __bool__(self):
+        text.__init__(first)
+        return False
+
+try:
+    text.__init__(second, line_buffering=Flag())
+    assert False
+except ValueError:
+    pass
+assert text.buffer is first
+text.close()
+assert first.closed and not second.closed
+second.close()
+True
+)"));
+}
+
 TEST(FileIO, PathOpenIsNonInheritable)
 {
     test::VmTestContext context;

@@ -1,6 +1,13 @@
-"""Shared base for text streams."""
+"""Sequential UTF-8 text streams for io."""
 
-from _io import IOBase, UnsupportedOperation
+from _io import (
+    IOBase, FileIO, BufferedReader, BufferedWriter, UnsupportedOperation,
+    _decode_utf8_stream_chunk,
+)
+from builtins import __clover_runtime_type__ as _runtime_type
+
+
+_CHUNK_SIZE = 8192
 
 
 def _read_count(size, limit):
@@ -44,3 +51,286 @@ class TextIOBase(IOBase):
 
     def detach(self, /):
         raise UnsupportedOperation('detach')
+
+
+class TextIOWrapper(TextIOBase):
+    __module__ = 'io'
+    _buffer = None
+
+    def __init__(self, buffer, encoding=None, errors=None, newline=None,
+                 line_buffering=False, write_through=False):
+        if self._buffer is not None:
+            raise ValueError('TextIOWrapper is already initialized')
+        if encoding is not None:
+            if not isinstance(encoding, str):
+                raise TypeError('encoding must be str or None')
+            if not str.__eq__(encoding, 'utf-8'):
+                raise LookupError('TextIOWrapper supports only utf-8')
+        if errors is not None:
+            if not isinstance(errors, str):
+                raise TypeError('errors must be str or None')
+            if not str.__eq__(errors, 'strict'):
+                raise LookupError('TextIOWrapper supports only strict errors')
+        if newline is not None:
+            if not isinstance(newline, str):
+                raise TypeError('newline must be str or None')
+            # Store a base str so later operations cannot dispatch to overrides.
+            newline = str.__str__(newline)
+            if newline not in ('', '\n', '\r', '\r\n'):
+                raise ValueError('illegal newline value')
+        line_buffering = bool(line_buffering)
+        write_through = bool(write_through)
+
+        buffer_type = _runtime_type(buffer)
+        if buffer_type is not BufferedReader and buffer_type is not BufferedWriter:
+            raise TypeError('TextIOWrapper requires a BufferedReader or BufferedWriter')
+        if buffer.raw is None or buffer.closed:
+            raise ValueError('TextIOWrapper requires an open, attached buffer')
+        if _runtime_type(buffer.raw) is not FileIO:
+            raise TypeError('TextIOWrapper requires a FileIO raw stream')
+
+        # Flag conversion can run Python code and initialize this instance.
+        if self._buffer is not None:
+            raise ValueError('TextIOWrapper is already initialized')
+        self._reading = buffer_type is BufferedReader
+        self._newline = newline
+        self._line_buffering = line_buffering
+        self._write_through = write_through
+        self._decoded = ''
+        self._pos = 0
+        self._utf8_tail = b''
+        self._pending_cr = False
+        self._seen_cr = False
+        self._seen_lf = False
+        self._seen_crlf = False
+        self._pending_write = bytearray()
+        self._buffer = buffer
+
+    @property
+    def buffer(self):
+        return self._buffer
+
+    @property
+    def closed(self):
+        return self._buffer is None or self._buffer.closed
+
+    @property
+    def encoding(self):
+        return 'utf-8'
+
+    @property
+    def errors(self):
+        return 'strict'
+
+    @property
+    def line_buffering(self):
+        return self._line_buffering
+
+    @property
+    def write_through(self):
+        return self._write_through
+
+    @property
+    def newlines(self):
+        endings = []
+        if self._seen_cr:
+            endings.append('\r')
+        if self._seen_lf:
+            endings.append('\n')
+        if self._seen_crlf:
+            endings.append('\r\n')
+        if not endings:
+            return None
+        if len(endings) == 1:
+            return endings[0]
+        return tuple(endings)
+
+    def _check_open(self):
+        if self.closed:
+            raise ValueError('I/O operation on closed file.')
+
+    def readable(self, /):
+        self._check_open()
+        return self._reading
+
+    def writable(self, /):
+        self._check_open()
+        return not self._reading
+
+    def seekable(self, /):
+        self._check_open()
+        return False
+
+    def fileno(self, /):
+        self._check_open()
+        return self._buffer.fileno()
+
+    def isatty(self, /):
+        self._check_open()
+        return self._buffer.isatty()
+
+    def _decode(self, data, final):
+        if self._utf8_tail:
+            data = self._utf8_tail + data
+        decoded = _decode_utf8_stream_chunk(data, final)
+        text = decoded[0]
+        consumed = decoded[1]
+        self._utf8_tail = data[consumed:] if consumed != len(data) else b''
+
+        newline = self._newline
+        if newline is not None and newline != '':
+            return text
+        if self._pending_cr:
+            text = '\r' + text
+        self._pending_cr = not final and bool(text) and text[-1] == '\r'
+        if self._pending_cr:
+            text = text[:-1]
+
+        pairs = text.count('\r\n')
+        self._seen_crlf = self._seen_crlf or pairs != 0
+        self._seen_cr = self._seen_cr or text.count('\r') > pairs
+        self._seen_lf = self._seen_lf or text.count('\n') > pairs
+        if newline is None and (pairs or text.find('\r') >= 0):
+            text = text.replace('\r\n', '\n').replace('\r', '\n')
+        return text
+
+    def _line_end(self, text, end):
+        newline = self._newline
+        if newline == '':
+            # A missing terminator stays cached until the next refill.
+            if self._next_cr < self._pos:
+                cr = text.find('\r', self._pos)
+                self._next_cr = len(text) if cr < 0 else cr
+            if self._next_lf < self._pos:
+                lf = text.find('\n', self._pos)
+                self._next_lf = len(text) if lf < 0 else lf
+            cr = self._next_cr
+            lf = self._next_lf
+            if cr < end and cr < lf:
+                return cr + 2 if lf == cr + 1 and lf < end else cr + 1
+            return lf + 1 if lf < end else -1
+        if newline is None:
+            newline = '\n'
+        found = text.find(newline, self._pos, end)
+        return found + len(newline) if found >= 0 else -1
+
+    def _read_chunks(self, size, line):
+        self._check_open()
+        if not self._reading:
+            raise UnsupportedOperation('not readable')
+        if size == 0:
+            return ''
+        if size < 0 and not line:
+            data = self._buffer.read()
+            if data is None:
+                raise BlockingIOError('binary stream would block')
+            tail = self._decode(data, True)
+            prefix = self._decoded[self._pos:]
+            self._decoded = ''
+            self._pos = 0
+            if not prefix:
+                return tail
+            if not tail:
+                return prefix
+            return prefix + tail
+
+        parts = []
+        eof = False
+        fixed_crlf = line and self._newline == '\r\n'
+        split_crlf = False
+        while size != 0 or split_crlf:
+            if self._pos == len(self._decoded):
+                if eof:
+                    break
+                data = self._buffer.read1(_CHUNK_SIZE)
+                eof = not data
+                self._decoded = self._decode(data, eof)
+                self._pos = 0
+                self._next_cr = -1
+                self._next_lf = -1
+                if not self._decoded:
+                    continue
+            if size == 0:
+                break
+            end = len(self._decoded)
+            if size >= 0:
+                end = self._pos + min(size, end - self._pos)
+            if split_crlf and self._decoded[self._pos] == '\n':
+                line_end = self._pos + 1
+            else:
+                line_end = self._line_end(self._decoded, end) if line else -1
+            if line_end >= 0:
+                end = line_end
+            parts.append(self._decoded[self._pos:end])
+            if size > 0:
+                size -= end - self._pos
+            self._pos = end
+            if line_end >= 0:
+                break
+            # Only a current readline can use a CR already returned by the scan.
+            # Look ahead even when its size limit leaves the possible LF unread.
+            split_crlf = (
+                fixed_crlf and end == len(self._decoded) and self._decoded[end - 1] == '\r'
+            )
+        return ''.join(parts)
+
+    def read(self, size=-1, /):
+        size = -1 if size is None else _read_count(size, 1 << 63)
+        return self._read_chunks(size, False)
+
+    def readline(self, size=-1, /):
+        return self._read_chunks(_read_count(size, 1 << 63), True)
+
+    def _drain(self):
+        if self._pending_write:
+            data = bytes(self._pending_write)
+            # On failure the binary writer can already have accepted a prefix.
+            self._pending_write.clear()
+            self._buffer.write(data)
+
+    def write(self, text, /):
+        if not isinstance(text, str):
+            raise TypeError('write() argument must be str')
+        self._check_open()
+        if self._reading:
+            raise UnsupportedOperation('not writable')
+        count = str.__len__(text)
+        newline = self._newline
+        line_flush = self._line_buffering and (
+            str.find(text, '\n') >= 0 or str.find(text, '\r') >= 0
+        )
+        if newline == '\r' or newline == '\r\n':
+            text = str.replace(text, '\n', newline)
+        data = str.encode(text, 'utf-8')
+        if len(data) >= _CHUNK_SIZE or self._write_through:
+            self._drain()
+            if data:
+                self._buffer.write(data)
+        else:
+            self._pending_write.extend(data)
+            if len(self._pending_write) >= _CHUNK_SIZE or line_flush:
+                self._drain()
+        if line_flush:
+            self._buffer.flush()
+        return count
+
+    def flush(self, /):
+        self._check_open()
+        self._drain()
+        return self._buffer.flush()
+
+    def close(self, /):
+        if self._buffer is None:
+            return
+        try:
+            if not self.closed:
+                try:
+                    self.flush()
+                finally:
+                    self._buffer.close()
+        finally:
+            self._decoded = ''
+            self._pos = 0
+            self._utf8_tail = b''
+            self._pending_cr = False
+            self._pending_write.clear()
