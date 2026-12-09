@@ -43,12 +43,14 @@ Non-goals:
 ## VM startup configuration
 
 The embedder API in `clovervm/clovervm.h` creates a VM from an explicit
-configuration. Initialize the structure before selecting a signal policy:
+configuration. Initialize the structure before setting optional fields:
 
 ```c
 clover_vm_config config;
 clover_vm_config_init(&config);
 config.signal_policy = CLOVER_SIGNALS_INSTALL;
+config.argc = script_argc;
+config.argv = script_argv;
 clover_vm *vm = clover_vm_new(&config);
 ```
 
@@ -60,17 +62,24 @@ signal setup are separate work. Internal C++ VirtualMachine construction has
 no signal-policy side effects.
 
 Configuration is borrowed only during creation and is not retained. A null
-configuration, invalid signal enum, or signal installation failure returns
-null before VM construction. This does not change the existing VM bootstrap
-and allocation failure behavior. Signal disposition is process-wide: leaving
+configuration, invalid signal enum, invalid argument vector, or signal
+installation failure returns null before VM construction. Bootstrap and
+allocation failure behavior follows the existing VM policy. Signal disposition is process-wide: leaving
 it unchanged does not undo another VM's installation, and destroying a VM
 does not restore the previous disposition. Initialization is a caller-controlled
 process policy decision; creating multiple VMs does not give each a separate
 signal policy. Callers must coordinate changes to the host's signal policy.
 
+`argc` and `argv` supply the exact UTF-8 strings to copy into the VM's
+`sys.argv`, including element zero. A zero count selects `[""]` and ignores
+`argv`. With a positive count, the array and each counted entry must be
+non-null, and no trailing null pointer is required. Empty strings are valid.
+Validation and decoding happen before applying the signal policy. The caller
+can release the array and strings when `clover_vm_new` returns.
+
 The config initializer is an embedder export, not a native-extension export.
-This changes the VM-creation signature; in-repository callers use the new
-configuration API directly.
+The argument fields extend the configuration layout, so binary callers
+compiled against the earlier layout need to rebuild.
 
 ## Conventions
 

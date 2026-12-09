@@ -220,3 +220,17 @@ USES_TERMINAL
 
 add_dependencies(check check_gc_cpp)
 add_dependencies(check-all check_gc_cpp)
+
+set(clovervm_cli_check_command
+    "${CMAKE_COMMAND}"
+    "-DRUNNER=$<TARGET_FILE:clovervm>"
+    "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli-check"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check_clovervm_cli.cmake")
+add_custom_target(check_clovervm_cli
+    COMMAND ${clovervm_cli_check_command}
+    DEPENDS clovervm
+    VERBATIM)
+add_test(NAME CloverVMCLI COMMAND ${clovervm_cli_check_command})
+set_tests_properties(CloverVMCLI PROPERTIES LABELS "regular;full")
+add_dependencies(check check_clovervm_cli)
+add_dependencies(check-all check_clovervm_cli)

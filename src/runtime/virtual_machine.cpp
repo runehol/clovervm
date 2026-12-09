@@ -202,11 +202,28 @@ namespace cl
         return L"big";
     }
 
-    static void install_sys_static_attributes(VirtualMachine *vm,
-                                              ModuleObject *sys_module)
+    static void
+    install_sys_static_attributes(VirtualMachine *vm, ModuleObject *sys_module,
+                                  std::span<const std::wstring> argv)
     {
-        install_module_value(vm, sys_module, L"argv",
-                             make_string_list(vm, {L""}));
+        if(argv.empty())
+        {
+            install_module_value(vm, sys_module, L"argv",
+                                 make_string_list(vm, {L""}));
+        }
+        else
+        {
+            ThreadState *thread = vm->get_default_thread();
+            Owned<TValue<List>> arguments(thread->make_object_value<List>());
+            arguments.extract()->reserve(argv.size());
+            for(const std::wstring &argument: argv)
+            {
+                arguments.extract()->append(
+                    thread->make_object_value<String>(argument).raw_value());
+            }
+            install_module_value(vm, sys_module, L"argv",
+                                 arguments.raw_value());
+        }
         install_module_value(vm, sys_module, L"orig_argv",
                              make_string_list(vm, {L""}));
         install_module_value(vm, sys_module, L"warnoptions",
@@ -452,7 +469,7 @@ namespace cl
                           ->get_item_for_str(active_thread(), top_name));
     }
 
-    VirtualMachine::VirtualMachine()
+    VirtualMachine::VirtualMachine(std::span<const std::wstring> argv)
         : range_builtin(Value::None()),
           hash_value_helper_function_(Optional<TValue<Function>>::none()),
           test_equal_helper_function_(Optional<TValue<Function>>::none()),
@@ -510,7 +527,7 @@ namespace cl
         // make the main thread
         ThreadState *default_thread = make_new_thread();
         ThreadState::ActivationScope activation_scope(default_thread);
-        initialize_builtins();
+        initialize_builtins(argv);
         default_thread->switch_to_new_heap_slabs();
         bootstrap_cleanup.armed = false;
     }
@@ -1415,7 +1432,8 @@ namespace cl
         return builtin_classes;
     }
 
-    void VirtualMachine::initialize_module_bootstrap()
+    void VirtualMachine::initialize_module_bootstrap(
+        std::span<const std::wstring> argv)
     {
         TValue<ModuleObject> builtins_module = global_builtins_module();
 
@@ -1494,7 +1512,7 @@ namespace cl
         (void)installed_modules;
         (void)installed_path;
 
-        install_sys_static_attributes(this, sys_module_);
+        install_sys_static_attributes(this, sys_module_, argv);
 
         unwrap_bootstrap_expected(
             this,
@@ -1508,13 +1526,13 @@ namespace cl
                                   "installing builtins module");
     }
 
-    void VirtualMachine::initialize_builtins()
+    void VirtualMachine::initialize_builtins(std::span<const std::wstring> argv)
     {
         std::vector<BuiltinClassDefinition> builtin_classes =
             initialize_builtin_types();
         get_default_thread()->refresh_class_for_native_layout_cache();
 
-        initialize_module_bootstrap();
+        initialize_module_bootstrap(argv);
 
         ModuleObject *builtins_module = global_builtins_module().extract();
         // This module is VM-owned but deliberately absent from import

@@ -17,11 +17,16 @@
 #include <fmt/core.h>
 #include <iostream>
 #include <optional>
+#include <span>
 #include <string>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 struct clover_vm
 {
+    explicit clover_vm(std::span<const std::wstring> argv) : vm(argv) {}
+
     cl::VirtualMachine vm;
 };
 
@@ -117,7 +122,7 @@ extern "C"
     CL_EXPORT void clover_vm_config_init(clover_vm_config *config)
     {
         if(config != nullptr)
-            config->signal_policy = CLOVER_SIGNALS_LEAVE_UNCHANGED;
+            *config = {CLOVER_SIGNALS_LEAVE_UNCHANGED, 0, nullptr};
     }
 
     CL_EXPORT clover_vm *clover_vm_new(const clover_vm_config *config)
@@ -126,6 +131,24 @@ extern "C"
         {
             std::cerr << "clover_vm_new called with null config\n";
             return nullptr;
+        }
+        if(config->argc != 0 && config->argv == nullptr)
+        {
+            std::cerr << "clover_vm_new called with null argv\n";
+            return nullptr;
+        }
+        std::vector<std::wstring> argv;
+        argv.reserve(config->argc);
+        for(size_t index = 0; index < config->argc; ++index)
+        {
+            auto argument = decode_api_string(config->argv[index]);
+            if(!argument.has_value())
+            {
+                std::cerr << "invalid UTF-8 or null argv entry at index "
+                          << index << "\n";
+                return nullptr;
+            }
+            argv.push_back(std::move(*argument));
         }
         // Reject malformed C input without loading an out-of-range C++ enum.
         std::underlying_type_t<clover_signal_policy> policy;
@@ -149,7 +172,7 @@ extern "C"
         }
         // The config is not retained. Signal disposition is process-wide and
         // is intentionally not restored by clover_vm_destroy.
-        return new clover_vm();
+        return new clover_vm(argv);
     }
 
     CL_EXPORT void clover_vm_destroy(clover_vm *vm) { delete vm; }

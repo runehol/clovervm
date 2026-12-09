@@ -1,6 +1,8 @@
 #ifndef CLOVERVM_CLOVERVM_H
 #define CLOVERVM_CLOVERVM_H
 
+#include <stddef.h>
+
 #ifdef _WIN32
 #ifdef CLOVERVM_BUILDING_SHARED
 #define CL_EXPORT __declspec(dllexport)
@@ -33,12 +35,18 @@ extern "C"
     typedef struct clover_vm_config
     {
         clover_signal_policy signal_policy;
+        // The exact UTF-8 entries for sys.argv, including element zero.
+        // A zero count selects the default [""] and ignores argv.
+        size_t argc;
+        const char *const *argv;
     } clover_vm_config;
 
-    // Defaults to leaving the host's signal policy unchanged.
+    // Defaults to leaving signals unchanged and using the default sys.argv.
     CL_EXPORT void clover_vm_config_init(clover_vm_config *config);
-    // Configuration is borrowed only for this call. Null/invalid configuration
-    // or signal setup failure returns null before constructing the VM.
+    // Configuration and argument strings are borrowed only for this call.
+    // With a positive count, argv and each counted entry must be non-null.
+    // Invalid configuration or signal setup failure returns null before
+    // constructing the VM.
     CL_EXPORT clover_vm *clover_vm_new(const clover_vm_config *config);
     CL_EXPORT void clover_vm_destroy(clover_vm *vm);
     CL_EXPORT void clover_vm_set_trace_instructions(clover_vm *vm, int enabled);
