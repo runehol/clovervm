@@ -7,12 +7,14 @@
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/value_string.h"
+#include "platform/file_io.h"
 #include "runtime/exception_object.h"
 #include "runtime/protocol_helper_functions.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include <cstdio>
+#include <span>
 
 namespace cl
 {
@@ -25,16 +27,33 @@ namespace cl
             return execute_attribute_read(thread, stream, read);
         }
 
+        void write_process_stderr(std::span<const uint8_t> bytes)
+        {
+            int fd = fileno(stderr);
+            if(fd < 0)
+                return;
+
+            // The host may have buffered wide-character output on stderr.
+            // Flush it before bypassing the FILE's orientation.
+            std::fflush(stderr);
+            while(!bytes.empty())
+            {
+                auto result =
+                    platform_file_write(fd, bytes.data(), bytes.size());
+                if(result.value <= 0)
+                    break;
+                bytes = bytes.subspan(static_cast<size_t>(result.value));
+            }
+        }
+
         void write_process_stderr(ThreadState &thread, TValue<String> text)
         {
             Value bytes = encode_string(&thread, text, CL_CODEC_UTF8);
             if(bytes.is_exception_marker())
                 return;
 
-            const auto encoded =
-                bytes_view(TValue<Bytes>::from_value_assumed(bytes));
-            std::fwrite(encoded.data(), 1, encoded.size(), stderr);
-            std::fflush(stderr);
+            write_process_stderr(
+                bytes_view(TValue<Bytes>::from_value_assumed(bytes)));
         }
 
         void report_system_exit(ThreadState &thread, Value payload)
@@ -84,8 +103,8 @@ namespace cl
                 }
                 thread.clear_pending_exception();
             }
-            std::fputc('\n', stderr);
-            std::fflush(stderr);
+            const uint8_t newline = '\n';
+            write_process_stderr({&newline, 1});
         }
     }  // namespace
 

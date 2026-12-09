@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <fcntl.h>
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -544,4 +545,48 @@ TEST(CloverApi, SystemExitReportingIsIndependentOfTheExitCodePointer)
               clover_vm_run_string(vm, "assert 1 + 2 == 3", 0, &code));
     EXPECT_EQ(0, code);
     clover_vm_destroy(vm);
+}
+
+TEST(CloverApi, SystemExitCanReportToWideOrientedProcessStderr)
+{
+    ASSERT_EXIT(
+        {
+            std::string path = (std::filesystem::temp_directory_path() /
+                                "clover-wide-stderr-XXXXXX")
+                                   .string();
+            int fd = mkstemp(path.data());
+            if(fd < 0)
+                _exit(1);
+            close(fd);
+            FILE *stream = std::freopen(path.c_str(), "w+", stderr);
+            unlink(path.c_str());
+            if(stream == nullptr ||
+               std::setvbuf(stream, nullptr, _IOFBF, BUFSIZ) != 0 ||
+               std::fwide(stream, 1) <= 0 ||
+               std::fputws(L"earlier\n", stream) < 0)
+                _exit(2);
+
+            clover_vm_config config;
+            clover_vm_config_init(&config);
+            config.system_exit_output = CLOVER_SYSTEM_EXIT_REPORT;
+            clover_vm *vm = clover_vm_new(&config);
+            int code;
+            if(vm == nullptr ||
+               clover_vm_run_string(vm,
+                                    "import sys\nsys.stderr = None\n"
+                                    "raise SystemExit('caf\\u00e9')",
+                                    0, &code) != CLOVER_STATUS_OK ||
+               code != 1)
+                _exit(3);
+            clover_vm_destroy(vm);
+
+            const char expected[] = "earlier\ncaf\xc3\xa9\n";
+            char actual[sizeof(expected)];
+            if(pread(fileno(stream), actual, sizeof(actual), 0) !=
+                   sizeof(expected) - 1 ||
+               std::memcmp(actual, expected, sizeof(expected) - 1) != 0)
+                _exit(4);
+            _exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
 }

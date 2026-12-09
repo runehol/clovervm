@@ -1,4 +1,5 @@
 # Checked against CPython 3.14.10. No CPython test code copied.
+import builtins
 import sys
 
 
@@ -87,3 +88,21 @@ expect_type_error(sys.exit, status=7)
 expect_type_error(sys.exit, 7, 8)
 expect_type_error(SystemExit, code=7)
 expect_type_error(SystemExit.__init__, BaseException(), 7)
+
+saved_builtins = (builtins.isinstance, builtins.tuple, builtins.slice, builtins.len)
+try:
+    builtins.isinstance = None
+    builtins.tuple = None
+    builtins.slice = None
+    builtins.len = lambda obj: 100
+    try:
+        sys.exit((42,))
+    except SystemExit as error:
+        assert error.args == (42,) and error.code == 42
+    else:
+        raise AssertionError("sys.exit returned")
+finally:
+    builtins.isinstance = saved_builtins[0]
+    builtins.tuple = saved_builtins[1]
+    builtins.slice = saved_builtins[2]
+    builtins.len = saved_builtins[3]
