@@ -1,5 +1,6 @@
 from configparser import (
-    DEFAULTSECT, DuplicateOptionError, NoSectionError, ParsingError, RawConfigParser,
+    DEFAULTSECT, DuplicateOptionError, InvalidWriteError, NoSectionError,
+    ParsingError, RawConfigParser,
 )
 
 
@@ -119,3 +120,140 @@ except TypeError:
     pass
 else:
     assert False
+
+
+class EventRecorder:
+    def __init__(self, events):
+        self.events = events
+
+
+def check_mutation_callbacks():
+    events = []
+
+    class Parser(RawConfigParser):
+        def optionxform(self, option):
+            self.events.append(("option", option))
+            return option.lower()
+
+    class Value(EventRecorder):
+        def __bool__(self):
+            self.events.append("truth")
+            return False
+
+    parser = Parser()
+    parser.events = events
+    value = Value(events)
+    try:
+        parser.set("missing", "Name", value)
+    except NoSectionError:
+        pass
+    else:
+        assert False
+    assert events == ["truth"]
+
+    class FailingValue:
+        def __bool__(self):
+            raise RuntimeError("value truth failed")
+
+    try:
+        parser.set("missing", "Name", FailingValue())
+    except RuntimeError as error:
+        assert error.args == ("value truth failed",)
+    else:
+        assert False
+    assert events == ["truth"]
+    parser.add_section("s")
+    parser.set("s", "Name", value)
+    assert events == ["truth", "truth", ("option", "Name")]
+    assert parser.get("s", "name") is value
+    assert parser.remove_option("s", "NAME") is True
+    assert events[-2:] == [("option", "name"), ("option", "NAME")]
+
+
+def check_write_callbacks():
+    events = []
+
+    class Spacing(EventRecorder):
+        def __bool__(self):
+            self.events.append("spacing")
+            return False
+
+    class Value(EventRecorder):
+        def __str__(self):
+            self.events.append("str")
+            return "printed"
+
+    class Sink(EventRecorder):
+        @property
+        def write(self):
+            self.events.append("lookup")
+            return self.consume
+
+        def consume(self, text):
+            self.events.append(text)
+            if text == "a=printed\n":
+                self.parser.set("s", "b", "new")
+            return 0
+
+    class FailingSink(EventRecorder):
+        @property
+        def write(self):
+            self.events.append("lookup")
+            if self.events[-2:] == ["str", "lookup"]:
+                raise OSError("sink lookup failed")
+            return self.events.append
+
+    parser = RawConfigParser()
+    assert parser.write(None, Spacing(events)) is None
+    assert events == ["spacing"]
+    events.clear()
+    parser.add_section("s")
+    parser.set("s", "a", Value(events))
+    parser.set("s", "b", "old")
+    sink = Sink(events)
+    sink.parser = parser
+    assert parser.write(sink, Spacing(events)) is None
+    assert events == ["spacing", "lookup", "[s]\n", "str", "lookup",
+                      "a=printed\n", "lookup", "b=new\n", "lookup", "\n"]
+    events.clear()
+    try:
+        parser.write(FailingSink(events))
+    except OSError as error:
+        assert error.args == ("sink lookup failed",)
+    else:
+        assert False
+    assert events == ["lookup", "[s]\n", "str", "lookup"]
+
+    class ResizingSink(EventRecorder):
+        def write(self, text):
+            self.events.append(text)
+            if text == "a = printed\n":
+                self.parser.set("s", "c", "added")
+
+    events.clear()
+    sink = ResizingSink(events)
+    sink.parser = parser
+    try:
+        parser.write(sink)
+    except RuntimeError:
+        pass
+    else:
+        assert False
+    assert events == ["[s]\n", "str", "a = printed\n"]
+    assert parser.get("s", "c") == "added"
+
+    events.clear()
+    parser = RawConfigParser()
+    parser.add_section("s")
+    parser.set("s", "[invalid]", Value(events))
+    try:
+        parser.write(Sink(events))
+    except InvalidWriteError:
+        pass
+    else:
+        assert False
+    assert events == ["lookup", "[s]\n"]
+
+
+check_mutation_callbacks()
+check_write_callbacks()

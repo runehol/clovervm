@@ -2,11 +2,14 @@
 # v3.14.10. Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 
+import os
+
 from configparser import (
-    DEFAULTSECT, DuplicateOptionError, DuplicateSectionError, Error,
+    DEFAULTSECT, DuplicateOptionError, DuplicateSectionError, Error, InvalidWriteError,
     MissingSectionHeaderError, MultilineContinuationError, NoOptionError,
     NoSectionError, ParsingError, RawConfigParser,
 )
+from io import BufferedReader, FileIO, StringIO, TextIOWrapper
 
 p = RawConfigParser({"Number": 4, "z": "last", " padded ": True})
 assert p.defaults() == {"number": 4, "z": "last", " padded ": True}
@@ -218,3 +221,244 @@ assert p.get("s", "key") == "one\ntwo"
 p = RawConfigParser()
 p.read_string("[s]\r\nx=one\rtwo\u2028three\r\n")
 assert p.get("s", "x") == "one\rtwo\u2028three"
+
+
+def check_read_text_stream(stream):
+    parser = RawConfigParser()
+    assert parser.read_file(stream) is None
+    assert parser.sections() == ["S"]
+    assert parser.get("S", "name") == "caf\u00e9\nsecond line"
+    assert parser.getboolean("S", "flag") is True
+    assert parser.get("S", "shared") == "inherited"
+
+
+stream_config = (
+    "[DEFAULT]\r\nshared = inherited\r\n[S]\n"
+    + "name = caf\u00e9\r\n  second line\r\nflag = yes"
+)
+with StringIO(stream_config) as stream:
+    check_read_text_stream(stream)
+
+path = "clover-configparser-stream-" + str(os.getpid())
+raw = FileIO(path, "x")
+try:
+    with raw:
+        raw.write(stream_config.encode("utf-8"))
+    with TextIOWrapper(BufferedReader(FileIO(path), 2)) as stream:
+        check_read_text_stream(stream)
+finally:
+    os.unlink(path)
+
+
+def check_mutation():
+    parser = RawConfigParser(default_section="base", strict=False)
+    assert parser.add_section(section="S") is None
+    assert parser.add_section("s") is None
+    assert parser.add_section(12) is None
+    assert parser.add_section("") is None
+    for section in (None, "", 0, "base"):
+        assert parser.set(section, "Shared", "default") is None
+    assert parser.defaults() == {"shared": "default"}
+    assert not parser.has_section("base")
+    assert parser.remove_section(section="base") is False
+    assert parser.remove_option("S", "SHARED") is False
+    assert parser.set("S", option="Shared", value="local") is None
+    assert parser.set("S", " Second ", 42) is None
+    assert parser.set("S", "SHARED", "overwritten") is None
+    assert parser.options("S") == ["shared", " second "]
+    assert parser.get("S", " second ") == 42
+    assert parser.remove_option("S", "shared") is True
+    assert parser.get("S", "shared") == "default"
+    parser.set("S", "Shared", "reinserted")
+    assert parser.options("S") == [" second ", "shared"]
+    assert parser.remove_option(None, "SHARED") is True
+    assert parser.remove_option("", "Shared") is False
+    assert parser.get("S", "shared") == "reinserted"
+    assert parser.remove_section("s") is True
+    assert parser.remove_section("s") is False
+    parser.add_section("s")
+    assert parser.sections() == ["S", 12, "", "s"]
+
+    try:
+        parser.add_section("base")
+    except ValueError as error:
+        assert error.args == ("Invalid section name: 'base'",)
+    else:
+        assert False
+    try:
+        parser.add_section("s")
+    except DuplicateSectionError as error:
+        assert error.args == ("s", None, None)
+    else:
+        assert False
+    for mutate in (parser.set, parser.remove_option):
+        try:
+            mutate("missing", "x")
+        except NoSectionError as error:
+            assert error.args == ("missing",)
+        else:
+            assert False
+
+    case_sensitive = CaseSensitive()
+    case_sensitive.add_section("s")
+    value = ["keep the raw object"]
+    case_sensitive.set("s", "Key", value)
+    case_sensitive.set("s", "key", True)
+    assert case_sensitive.get("s", "Key") is value
+    assert case_sensitive.remove_option("s", "key") is True
+    assert case_sensitive.options("s") == ["Key"]
+
+
+def check_write_round_trip(allow_no_value, spaced):
+    def new_parser():
+        return RawConfigParser(
+            allow_no_value=allow_no_value, delimiters=("=>", ":"), default_section="base",
+        )
+
+    parser = new_parser()
+    parser.read_string("[empty]\n[S]\n# comment\nOld: from reading")
+    parser.set("base", "Inherited", "default")
+    parser.set("S", "Mixed", "one\r\ntwo\rthree\nfour")
+    parser.set("S", "Flag")
+    parser.set("S", "Literal", "%")
+    parser.set("S", "Number", 42)
+    stream = StringIO()
+    if spaced:
+        assert parser.write(fp=stream) is None
+        delimiter = " => "
+    else:
+        assert parser.write(stream, space_around_delimiters=False) is None
+        delimiter = "=>"
+    flag_line = "flag\n" if allow_no_value else "flag" + delimiter + "None\n"
+    assert stream.getvalue() == (
+        "[base]\ninherited" + delimiter + "default\n\n[empty]\n\n[S]\nold"
+        + delimiter + "from reading\nmixed" + delimiter + "one\n\ttwo\n\tthree\n\tfour\n"
+        + flag_line + "literal" + delimiter + "%\nnumber" + delimiter + "42\n\n"
+    )
+    stream.seek(0)
+    restored = new_parser()
+    restored.read_file(stream)
+    assert restored.sections() == ["empty", "S"]
+    assert restored.options("S") == ["old", "mixed", "flag", "literal", "number", "inherited"]
+    assert restored.get("S", "mixed") == "one\ntwo\nthree\nfour"
+    assert restored.get("S", "flag") == (None if allow_no_value else "None")
+    assert restored.get("S", "literal") == "%"
+    assert restored.getint("S", "number") == 42
+    assert restored.get("S", "inherited") == "default"
+
+
+def check_invalid_write():
+    for case in (
+        ("bad:=>key", "contains delimiter =>"),
+        ("bad:key", "contains delimiter :"),
+        ("[section]:tail", "begins with section pattern"),
+        ("[]]", "begins with section pattern"),
+    ):
+        key = case[0]
+        reason = case[1]
+        parser = RawConfigParser(delimiters=("=>", ":"))
+        parser.add_section("s")
+        parser.set("s", "good", 1)
+        parser.set("s", key, 2)
+        stream = StringIO()
+        try:
+            parser.write(stream, False)
+        except InvalidWriteError as error:
+            assert isinstance(error, Error)
+            assert error.args == ("Cannot write key " + key + "; " + reason,)
+        else:
+            assert False
+        assert stream.getvalue() == "[s]\ngood=>1\n"
+
+    parser = RawConfigParser()
+    parser.add_section(12)
+    for key in ("[]", " [s]", "[x\ny]", "#comment"):
+        parser.set(12, key, 3)
+    stream = StringIO()
+    parser.write(stream)
+    assert stream.getvalue() == "[12]\n[] = 3\n [s] = 3\n[x\ny] = 3\n#comment = 3\n\n"
+    parser = CaseSensitive()
+    parser.set(None, 1, "value")
+    stream = StringIO()
+    try:
+        parser.write(stream)
+    except TypeError:
+        pass
+    else:
+        assert False
+    assert stream.getvalue() == "[DEFAULT]\n"
+
+
+def check_write_converted_text():
+    class ConvertedText(str):
+        def __str__(self):
+            return self
+
+        def __repr__(self):
+            return self
+
+        def __add__(self, other):
+            raise AssertionError("unexpected addition")
+
+        def __radd__(self, other):
+            raise AssertionError("unexpected reverse addition")
+
+    class RawValue(str):
+        def __str__(self):
+            return self
+
+        def replace(self, old, new):
+            return self
+
+        def __radd__(self, other):
+            assert other == " = "
+            return 17
+
+    section = ConvertedText("S")
+    parser = CaseSensitive(default_section=section)
+    for mutate in (parser.set, parser.remove_option):
+        try:
+            mutate(ConvertedText("missing"), "key")
+        except NoSectionError as error:
+            assert str(error) == "No section: missing"
+        else:
+            assert False
+    try:
+        parser.add_section(section)
+    except ValueError as error:
+        assert error.args == ("Invalid section name: S",)
+    else:
+        assert False
+    parser.default_section = DEFAULTSECT
+    parser.add_section(section)
+    try:
+        parser.add_section(section)
+    except DuplicateSectionError as error:
+        assert str(error) == "Section S already exists"
+    else:
+        assert False
+    parser.set(section, ConvertedText("key"), "value")
+    parser.set(section, "converted", RawValue("raw"))
+    serialized = "[S]\nkey = value\nconverted17\n"
+    stream = StringIO()
+    parser.write(stream)
+    assert stream.getvalue() == serialized + "\n"
+    for key in (ConvertedText("[bad]"), ConvertedText("bad:key")):
+        parser.set(section, key, "value")
+        stream = StringIO()
+        try:
+            parser.write(stream)
+        except InvalidWriteError:
+            pass
+        else:
+            assert False
+        assert stream.getvalue() == serialized
+        parser.remove_option(section, key)
+
+
+check_mutation()
+for allow_no_value in (False, True):
+    for spaced in (False, True):
+        check_write_round_trip(allow_no_value, spaced)
+check_invalid_write()
+check_write_converted_text()

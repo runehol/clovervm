@@ -1,4 +1,4 @@
-"""Read raw INI configuration from strings and iterables of text lines."""
+"""Read, edit, and write raw INI configuration."""
 
 # Parse and lookup semantics referenced to CPython Lib/configparser.py v3.14.10.
 # Portions of the diagnostics are adapted from that file.
@@ -8,7 +8,7 @@
 __all__ = [
     "RawConfigParser", "DEFAULTSECT", "NoSectionError", "NoOptionError",
     "DuplicateSectionError", "DuplicateOptionError", "ParsingError",
-    "MissingSectionHeaderError", "MultilineContinuationError",
+    "MissingSectionHeaderError", "MultilineContinuationError", "InvalidWriteError",
 ]
 
 DEFAULTSECT = "DEFAULT"
@@ -28,11 +28,15 @@ class Error(Exception):
     __str__ = __repr__
 
 
+class InvalidWriteError(Error):
+    """Raised when an option key would be parsed as a header or split at a delimiter."""
+
+
 class NoSectionError(Error):
     def __init__(self, section):
         Exception.__init__(self, section)
         self.section = section
-        self.message = "No section: " + repr(section)
+        self.message = "".join(("No section: ", repr(section)))
 
 
 class NoOptionError(Error):
@@ -45,7 +49,7 @@ class NoOptionError(Error):
 
 def _duplicate_message(kind, description, source, lineno):
     if source is None:
-        return kind.capitalize() + " " + description + " already exists"
+        return "".join((kind.capitalize(), " ", description, " already exists"))
     location = "While reading from " + repr(source)
     if lineno is not None:
         location += " [line " + str(lineno).rjust(2) + "]"
@@ -152,7 +156,7 @@ def _comment_prefixes(prefixes):
 
 
 class RawConfigParser:
-    """Read INI values without interpolation."""
+    """Read, edit, and write INI values without interpolation."""
 
     BOOLEAN_STATES = {
         "1": True, "yes": True, "true": True, "on": True,
@@ -200,6 +204,43 @@ class RawConfigParser:
 
     def has_section(self, section):
         return section in self._sections
+
+    def add_section(self, section):
+        if section == self.default_section:
+            raise ValueError("".join(("Invalid section name: ", repr(section))))
+        if section in self._sections:
+            raise DuplicateSectionError(section)
+        self._sections[section] = {}
+
+    def remove_section(self, section):
+        existed = section in self._sections
+        if existed:
+            del self._sections[section]
+        return existed
+
+    def _mutation_options(self, section):
+        if not section or section == self.default_section:
+            return self._defaults
+        try:
+            return self._sections[section]
+        except KeyError:
+            pass
+        # Raise after handling the lookup error to avoid displaying it as context.
+        raise NoSectionError(section)
+
+    def set(self, section, option, value=None):
+        # The raw parser truth-tests the value before resolving the section.
+        bool(value)
+        options = self._mutation_options(section)
+        options[self.optionxform(option)] = value
+
+    def remove_option(self, section, option):
+        options = self._mutation_options(section)
+        option = self.optionxform(option)
+        existed = option in options
+        if existed:
+            del options[option]
+        return existed
 
     def options(self, section):
         try:
@@ -282,6 +323,49 @@ class RawConfigParser:
         if value.lower() not in self.BOOLEAN_STATES:
             raise ValueError("Not a boolean: " + str(value))
         return self.BOOLEAN_STATES[value.lower()]
+
+    def write(self, fp, space_around_delimiters=True):
+        """Write this configuration to a text sink."""
+        spaced = bool(space_around_delimiters)
+        delimiter = self._delimiters[0]
+        if spaced:
+            delimiter = " " + delimiter + " "
+        if self._defaults:
+            self._write_section(fp, self.default_section, self._defaults.items(), delimiter)
+        for section in self._sections:
+            self._write_section(fp, section, self._sections[section].items(), delimiter)
+
+    def _write_section(self, fp, section, items, delimiter):
+        fp.write("".join(("[", str(section), "]\n")))
+        for item in items:
+            key = item[0]
+            value = item[1]
+            self._validate_key_contents(key)
+            if value is None and self._allow_no_value:
+                suffix = ""
+            else:
+                text = str(value).replace("\r\n", "\n").replace("\r", "\n")
+                suffix = delimiter + text.replace("\n", "\n\t")
+            # Converted text can still be a subclass with arithmetic hooks.
+            fp.write("".join((str(key), str(suffix), "\n")))
+        fp.write("\n")
+
+    def _validate_key_contents(self, key):
+        if not isinstance(key, str):
+            raise TypeError("option keys must be strings to write")
+        # CPython's header pattern is anchored here and needs at least one
+        # character between '[' and a closing ']' on the first line.
+        if str.startswith(key, "["):
+            line_end = str.find(key, "\n")
+            if line_end == -1:
+                line_end = str.__len__(key)
+            if str.find(key, "]", 2, line_end) != -1:
+                message = "".join(("Cannot write key ", str(key), "; begins with section pattern"))
+                raise InvalidWriteError(message)
+        for delimiter in self._delimiters:
+            if delimiter in key:
+                message = "".join(("Cannot write key ", str(key), "; contains delimiter ", delimiter))
+                raise InvalidWriteError(message)
 
     def read_string(self, string, source="<string>"):
         """Read an INI string, preserving LF and CRLF in diagnostics."""
