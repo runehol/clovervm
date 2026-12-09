@@ -1,23 +1,226 @@
 # Portions adapted from CPython's Lib/urllib/parse.py, Python 3.14.10.
 # Copyright (c) Python Software Foundation.
 # Derived portions are licensed under the PSF License Agreement.
-"""Bounded URL percent conversion, referenced to CPython 3.14.10.
+"""URL splitting, reconstruction and percent conversion.
 
-Inputs use stored str/bytes/subclass payloads or builtin bytearrays, without
-subclass transformation hooks. Text encoding supports the VM's UTF-8/Latin-1
-strict codecs. URL parsing, text unquoting, query helpers and networking are
-not implemented. General buffers and arbitrary input conversion protocols are
-outside this slice.
+URL splitting accepts text and supports ASCII authorities without brackets.
+Percent conversion uses stored str/bytes/subclass payloads or builtin
+bytearrays. Text encoding supports the VM's UTF-8/Latin-1 strict codecs.
 """
 
 from builtins import (bytes as _bytes, bytearray as _bytearray, str as _str,
-                      isinstance as _isinstance, len as _len, ord as _ord,
+                      tuple as _tuple, isinstance as _isinstance,
+                      len as _len, ord as _ord,
                       range as _range, slice as _slice, chr as _chr,
                       TypeError as _TypeError)
 
-__all__ = ['quote_from_bytes', 'unquote_to_bytes', 'quote', 'quote_plus']
+__all__ = ['quote_from_bytes', 'unquote_to_bytes', 'quote', 'quote_plus',
+           'urlsplit', 'urlunsplit', 'SplitResult']
+_c0_or_space = ('\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f' +
+                '\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f ')
+_scheme_letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+_scheme_chars = _scheme_letters + '0123456789+-.'
+_uses_netloc = ('ftp', 'http', 'gopher', 'nntp', 'telnet', 'imap', 'wais',
+                'file', 'mms', 'https', 'shttp', 'snews', 'prospero', 'rtsp',
+                'rtsps', 'rtspu', 'rsync', 'svn', 'svn+ssh', 'sftp', 'nfs',
+                'git', 'git+ssh', 'ws', 'wss', 'itms-services')
 _hex = '0123456789ABCDEF'
 _unreserved = b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~'
+
+
+def _lower_ascii(text):
+    # Byte lowercasing is independent of the process locale.
+    return text.encode().lower().decode()
+
+
+def _check_netloc(netloc):
+    opening = netloc.find('[')
+    closing = netloc.find(']')
+    if (opening < 0) != (closing < 0):
+        raise ValueError('Invalid IPv6 URL')
+    if opening >= 0:
+        host = netloc.rfind('@') + 1
+        opening = netloc.find('[', host)
+        if opening >= 0:
+            closing = netloc.find(']', opening + 1)
+            if opening != host or (0 <= closing < len(netloc) - 1 and
+                                   netloc[closing + 1] != ':'):
+                raise ValueError('Invalid IPv6 URL')
+        raise NotImplementedError('bracketed URL authorities require IP address validation')
+    if not netloc.isascii():
+        raise NotImplementedError('non-ASCII URL authorities require NFKC validation')
+
+
+class SplitResult(tuple):
+    """Five URL components with derived authority properties."""
+
+    def __new__(cls, scheme, netloc, path, query, fragment):
+        scheme = _str.__str__(scheme)
+        netloc = _str.__str__(netloc)
+        path = _str.__str__(path)
+        query = _str.__str__(query)
+        fragment = _str.__str__(fragment)
+        _check_netloc(netloc)
+        return _tuple.__new__(cls, (scheme, netloc, path, query, fragment))
+
+    @property
+    def scheme(self):
+        return _tuple.__getitem__(self, 0)
+
+    @property
+    def netloc(self):
+        return _tuple.__getitem__(self, 1)
+
+    @property
+    def path(self):
+        return _tuple.__getitem__(self, 2)
+
+    @property
+    def query(self):
+        return _tuple.__getitem__(self, 3)
+
+    @property
+    def fragment(self):
+        return _tuple.__getitem__(self, 4)
+
+    @property
+    def username(self):
+        netloc = self.netloc
+        at = netloc.rfind('@')
+        if at < 0:
+            return None
+        colon = netloc.find(':', 0, at)
+        if colon < 0:
+            return netloc[:at]
+        return netloc[:colon]
+
+    @property
+    def password(self):
+        netloc = self.netloc
+        at = netloc.rfind('@')
+        if at < 0:
+            return None
+        colon = netloc.find(':', 0, at)
+        if colon < 0:
+            return None
+        return netloc[colon + 1:at]
+
+    @property
+    def hostname(self):
+        netloc = self.netloc
+        start = netloc.rfind('@') + 1
+        end = netloc.find(':', start)
+        if end < 0:
+            end = len(netloc)
+        if start == end:
+            return None
+        percent = netloc.find('%', start, end)
+        if percent < 0:
+            return _lower_ascii(netloc[start:end])
+        return _lower_ascii(netloc[start:percent]) + netloc[percent:end]
+
+    @property
+    def port(self):
+        netloc = self.netloc
+        colon = netloc.find(':', netloc.rfind('@') + 1)
+        if colon < 0 or colon == len(netloc) - 1:
+            return None
+        text = netloc[colon + 1:]
+        if not text.isdigit():
+            raise ValueError('Port could not be cast to integer value as ' + repr(text))
+        # The authority is ASCII. Reduce leading zeros before bounding int().
+        digits = text.lstrip('0')
+        if not digits:
+            return 0
+        if len(digits) <= 5:
+            port = int(digits)
+            if port <= 65535:
+                return port
+        raise ValueError('Port out of range 0-65535')
+
+    def __repr__(self):
+        return (self.__class__.__name__ + '(scheme=' + repr(self.scheme) +
+                ', netloc=' + repr(self.netloc) + ', path=' + repr(self.path) +
+                ', query=' + repr(self.query) + ', fragment=' +
+                repr(self.fragment) + ')')
+
+    def __str__(self):
+        return repr(self)
+
+    def geturl(self):
+        return urlunsplit(self)
+
+
+def _remove_url_whitespace(text):
+    for ch in '\t\r\n':
+        if ch in text:
+            text = text.replace(ch, '')
+    return text
+
+
+def urlsplit(url, scheme='', allow_fragments=True):
+    """Split a text URL into scheme, netloc, path, query and fragment."""
+    url = _remove_url_whitespace(_str.__str__(url).lstrip(_c0_or_space))
+    scheme = _remove_url_whitespace(_str.__str__(scheme).strip(_c0_or_space))
+    allow_fragments = bool(allow_fragments)
+    colon = url.find(':')
+    if colon > 0 and url[0] in _scheme_letters:
+        for i in range(1, colon):
+            if url[i] not in _scheme_chars:
+                break
+        else:
+            scheme = _lower_ascii(url[:colon])
+            url = url[colon + 1:]
+
+    netloc = ''
+    query = ''
+    fragment = ''
+    if url.startswith('//'):
+        end = len(url)
+        for ch in '/?#':
+            pos = url.find(ch, 2)
+            if 0 <= pos < end:
+                end = pos
+        netloc = url[2:end]
+        url = url[end:]
+    if allow_fragments:
+        mark = url.find('#')
+        if mark >= 0:
+            fragment = url[mark + 1:]
+            url = url[:mark]
+    mark = url.find('?')
+    if mark >= 0:
+        query = url[mark + 1:]
+        url = url[:mark]
+    return SplitResult(scheme, netloc, url, query, fragment)
+
+
+def urlunsplit(components):
+    """Recombine an iterable of five text URL components."""
+    parts = _tuple(components)
+    # CPython reads the scheme before checking the count, so empty input
+    # raises IndexError.
+    scheme = parts[0]
+    if len(parts) != 5:
+        raise ValueError('urlunsplit() requires five components')
+    scheme = _str.__str__(scheme)
+    netloc = _str.__str__(parts[1])
+    path = _str.__str__(parts[2])
+    query = _str.__str__(parts[3])
+    fragment = _str.__str__(parts[4])
+    if netloc or (scheme in _uses_netloc and (not path or path.startswith('/'))):
+        if path and not path.startswith('/'):
+            path = '/' + path
+        path = '//' + netloc + path
+    elif path.startswith('//'):
+        path = '//' + path
+    if scheme:
+        path = scheme + ':' + path
+    if query:
+        path += '?' + query
+    if fragment:
+        path += '#' + fragment
+    return path
 
 
 def _binary(data):
