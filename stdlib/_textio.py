@@ -9,14 +9,20 @@ from builtins import __clover_runtime_type__ as _runtime_type
 
 _CHUNK_SIZE = 8192
 
+# Signed C argument bounds on CloverVM's 64-bit targets. Upper bounds are exclusive.
+_C_INT_LIMIT = 1 << 31
+_C_INT_MIN = -_C_INT_LIMIT
+_SSIZE_LIMIT = 1 << 63
+_SSIZE_MIN = -_SSIZE_LIMIT
 
-def _read_count(size, limit):
+
+def _read_count(size, minimum, limit):
     if not isinstance(size, int):
         size = __clover_call_special__(
             size, '__index__', TypeError, 'object cannot be interpreted as an integer'
         )
     size = int.__index__(size)
-    if size < -limit or size >= limit:
+    if size < minimum or size >= limit:
         raise OverflowError('read size is out of range')
     return size
 
@@ -37,11 +43,11 @@ class TextIOBase(IOBase):
         return None
 
     def read(self, size=-1, /):
-        _read_count(size, 1 << 31)
+        _read_count(size, _C_INT_MIN, _C_INT_LIMIT)
         raise UnsupportedOperation('read')
 
     def readline(self, size=-1, /):
-        _read_count(size, 1 << 31)
+        _read_count(size, _C_INT_MIN, _C_INT_LIMIT)
         raise UnsupportedOperation('readline')
 
     def write(self, s, /):
@@ -275,11 +281,11 @@ class TextIOWrapper(TextIOBase):
         return ''.join(parts)
 
     def read(self, size=-1, /):
-        size = -1 if size is None else _read_count(size, 1 << 63)
+        size = -1 if size is None else _read_count(size, _SSIZE_MIN, _SSIZE_LIMIT)
         return self._read_chunks(size, False)
 
     def readline(self, size=-1, /):
-        return self._read_chunks(_read_count(size, 1 << 63), True)
+        return self._read_chunks(_read_count(size, _SSIZE_MIN, _SSIZE_LIMIT), True)
 
     def _drain(self):
         if self._pending_write:
