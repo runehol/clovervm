@@ -52,11 +52,17 @@ extern "C"
     // output streams before releasing the VM. Flush failures are ignored.
     CL_EXPORT void clover_vm_destroy(clover_vm *vm);
     CL_EXPORT void clover_vm_set_trace_instructions(clover_vm *vm, int enabled);
+    // A non-null exit_code receives 0 on normal completion, the mapped code
+    // for an uncaught SystemExit, or 1 on failure. SystemExit counts as
+    // successful completion and is consumed silently. A null pointer skips
+    // reading SystemExit.code.
     CL_EXPORT clover_status clover_vm_run_file(clover_vm *vm, const char *path,
-                                               int print_bytecode);
+                                               int print_bytecode,
+                                               int *exit_code);
     CL_EXPORT clover_status clover_vm_run_string(clover_vm *vm,
                                                  const char *source,
-                                                 int print_bytecode);
+                                                 int print_bytecode,
+                                                 int *exit_code);
     CL_EXPORT clover_status clover_vm_run_interactive(clover_vm *vm,
                                                       int print_bytecode);
 

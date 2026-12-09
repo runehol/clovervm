@@ -177,6 +177,9 @@ namespace cl
 
     [[nodiscard]] Value exception_args_to_string(ThreadState *thread,
                                                  TValue<Exception> exception);
+    // Consume a pending SystemExit and optionally map its code. Leave other
+    // exceptions and their caller's exit_code untouched.
+    [[nodiscard]] bool consume_system_exit(ThreadState &thread, int *exit_code);
     // Handles string conversion failures locally and restores pending state.
     std::wstring format_pending_python_exception(ThreadState *thread);
 

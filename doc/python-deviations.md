@@ -712,8 +712,11 @@ new `MemoryError` class.
 ordinary attributes with a class default of `None`, so deletion follows
 ordinary attribute rules. Passing a tuple to `sys.exit()` preserves its
 argument values and, for a multi-item tuple, the original object as `code`.
-The `args` tuple may be rebuilt. An uncaught `SystemExit` still uses the
-existing top-level error path.
+The `args` tuple may be rebuilt. The C file and string runners treat an
+uncaught `SystemExit` as successful completion and can return the mapped exit
+code. Normal completion writes 0, and an ordinary execution error writes 1.
+The launcher returns the resulting code. Reporting non-integer exit payloads
+to stderr is pending.
 
 Remaining families outside this slice are `UnicodeTranslateError`,
 `GeneratorExit`, `StopAsyncIteration`, `BaseExceptionGroup`, and

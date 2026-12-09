@@ -38,7 +38,7 @@ namespace
     }
 
     clover_status run_code_object(cl::ThreadState *thread, cl::CodeObject *code,
-                                  bool print_bytecode)
+                                  bool print_bytecode, int *exit_code)
     {
         if(print_bytecode)
         {
@@ -48,14 +48,19 @@ namespace
         cl::Value result = thread->run_clovervm_code_object(code);
         if(result.is_exception_marker())
         {
+            if(cl::consume_system_exit(*thread, exit_code))
+                return CLOVER_STATUS_OK;
             std::wcerr << cl::format_pending_python_exception(thread) << L"\n";
+            thread->clear_pending_exception();
             return CLOVER_STATUS_ERROR;
         }
+        if(exit_code != nullptr)
+            *exit_code = 0;
         return CLOVER_STATUS_OK;
     }
 
     clover_status run_file_impl(clover_vm *api_vm, const char *path,
-                                bool print_bytecode)
+                                bool print_bytecode, int *exit_code)
     {
         if(api_vm == nullptr)
         {
@@ -79,18 +84,20 @@ namespace
         }
 
         cl::ThreadState *thread = api_vm->vm.get_default_thread();
+        cl::ThreadState::ActivationScope activation(thread);
         cl::Expected<cl::CodeObject *> code = thread->compile(
             file_contents->c_str(), cl::StartRule::File, filename->c_str());
         if(code.has_exception())
         {
             std::wcerr << cl::format_pending_python_exception(thread) << L"\n";
+            thread->clear_pending_exception();
             return CLOVER_STATUS_ERROR;
         }
-        return run_code_object(thread, code.value(), print_bytecode);
+        return run_code_object(thread, code.value(), print_bytecode, exit_code);
     }
 
     clover_status run_string_impl(clover_vm *api_vm, const char *source,
-                                  bool print_bytecode)
+                                  bool print_bytecode, int *exit_code)
     {
         if(api_vm == nullptr)
         {
@@ -105,14 +112,16 @@ namespace
             return CLOVER_STATUS_ERROR;
         }
         cl::ThreadState *thread = api_vm->vm.get_default_thread();
+        cl::ThreadState::ActivationScope activation(thread);
         cl::Expected<cl::CodeObject *> code =
             thread->compile(source_text->c_str(), cl::StartRule::File);
         if(code.has_exception())
         {
             std::wcerr << cl::format_pending_python_exception(thread) << L"\n";
+            thread->clear_pending_exception();
             return CLOVER_STATUS_ERROR;
         }
-        return run_code_object(thread, code.value(), print_bytecode);
+        return run_code_object(thread, code.value(), print_bytecode, exit_code);
     }
 }  // namespace
 
@@ -193,16 +202,26 @@ extern "C"
     }
 
     CL_EXPORT clover_status clover_vm_run_file(clover_vm *vm, const char *path,
-                                               int print_bytecode)
+                                               int print_bytecode,
+                                               int *exit_code)
     {
-        return run_file_impl(vm, path, print_bytecode != 0);
+        const clover_status status =
+            run_file_impl(vm, path, print_bytecode != 0, exit_code);
+        if(status == CLOVER_STATUS_ERROR && exit_code != nullptr)
+            *exit_code = 1;
+        return status;
     }
 
     CL_EXPORT clover_status clover_vm_run_string(clover_vm *vm,
                                                  const char *source,
-                                                 int print_bytecode)
+                                                 int print_bytecode,
+                                                 int *exit_code)
     {
-        return run_string_impl(vm, source, print_bytecode != 0);
+        const clover_status status =
+            run_string_impl(vm, source, print_bytecode != 0, exit_code);
+        if(status == CLOVER_STATUS_ERROR && exit_code != nullptr)
+            *exit_code = 1;
+        return status;
     }
 
     CL_EXPORT clover_status clover_vm_run_interactive(clover_vm *vm,

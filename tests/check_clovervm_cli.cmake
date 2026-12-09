@@ -47,6 +47,20 @@ expect_cli(attached-command 0 "^attached\n$" "^$" "-cprint('attached')")
 expect_cli(command-with-operand 1 "^$" "cannot specify both" -c "print('unused')" extra)
 expect_cli(command-with-help 0 "Usage:" "^$" -c "print('unused')" --help)
 
+file(WRITE "${TEST_DIR}/system_exit.py" [=[
+import sys
+try:
+    sys.exit(7)
+finally:
+    print('cleanup', end='')
+]=])
+expect_cli(script-system-exit 7 "^cleanup$" "^$" system_exit.py)
+expect_cli(command-system-exit-default 0 "^$" "^$" -c "import sys\nsys.exit()")
+expect_cli(command-system-exit-negative 255 "^$" "^$" -c "raise SystemExit(-1)")
+expect_cli(command-system-exit-quiet-message 1 "^$" "^$" -c "raise SystemExit('message')")
+expect_cli(command-unhandled-exception 1 "^$" "^ValueError: failure\n$" -c
+    "raise ValueError('failure')")
+
 # Pass each argument directly to preserve the empty entry and the semicolon.
 execute_process(
     COMMAND "${RUNNER}" "./show, argv.py" --help --version -c

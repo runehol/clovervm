@@ -1,14 +1,17 @@
 #include "runtime/exception_object.h"
 
+#include "builtin_types/int.h"
 #include "builtin_types/str.h"
 #include "builtin_types/string_builder.h"
 #include "builtin_types/tuple.h"
+#include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/native_function.h"
 #include "object_model/shape.h"
 #include "object_model/value_string.h"
 #include "runtime/exception_propagation.h"
 #include "runtime/os_error.h"
+#include "runtime/protocol_helper_functions.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -380,6 +383,46 @@ namespace cl
         args.extract()->initialize_item_unchecked(0,
                                                   retained_value.raw_value());
         return allocate_stop_iteration_object(thread, cls, args.value());
+    }
+
+    bool consume_system_exit(ThreadState &thread, int *exit_code)
+    {
+        if(thread.pending_exception_kind() != PendingExceptionKind::Object)
+            return false;
+
+        ThreadState::ActivationScope activation(&thread);
+        TValue<Exception> pending = thread.pending_exception_object();
+        ClassObject *system_exit = thread.get_machine()->builtin_class_by_name(
+            interned_string(L"SystemExit"));
+        if(!is_subclass_of(thread.class_of_value(pending.raw_value()),
+                           system_exit))
+            return false;
+
+        Owned<TValue<Exception>> exception(pending);
+        thread.clear_pending_exception();
+        if(exit_code == nullptr)
+            return true;
+
+        auto read = resolve_attr_value_read_descriptor(
+            exception.raw_value(), interned_string(L"code"));
+        Value code =
+            execute_attribute_read(thread, exception.raw_value(), read);
+        int status = 1;
+        if(code.is_none())
+            status = 0;
+        else if(is_intlike_value(code))
+        {
+            SmiViewStorage storage;
+            auto integer =
+                bigint_to_int64(intlike_value_bigint_view(code, &storage));
+            status = integer.has_exception()
+                         ? -1
+                         : static_cast<int>(integer.value());
+        }
+        // Attribute lookup and integer overflow can leave a pending exception.
+        thread.clear_pending_exception();
+        *exit_code = status;
+        return true;
     }
 
     std::wstring format_pending_python_exception(ThreadState *thread)
