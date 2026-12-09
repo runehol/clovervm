@@ -9,6 +9,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -62,7 +64,7 @@ namespace cl
     class VirtualMachine
     {
     public:
-        VirtualMachine();
+        explicit VirtualMachine(std::span<const std::wstring> argv = {});
         ~VirtualMachine();
 
         ThreadState *get_default_thread() { return threads[0].get(); }
@@ -480,8 +482,8 @@ namespace cl
         void install_bootstrap_tuple_class(
             const std::vector<BuiltinClassDefinition> &builtin_classes);
         std::vector<BuiltinClassDefinition> initialize_builtin_types();
-        void initialize_module_bootstrap();
-        void initialize_builtins();
+        void initialize_module_bootstrap(std::span<const std::wstring> argv);
+        void initialize_builtins(std::span<const std::wstring> argv);
         char *allocate_immortal(size_t n_bytes);
 
         // Declared before the slab pool so immortal JIT mappings are destroyed

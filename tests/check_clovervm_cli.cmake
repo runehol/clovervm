@@ -1,0 +1,68 @@
+file(MAKE_DIRECTORY "${TEST_DIR}")
+file(WRITE "${TEST_DIR}/plain.py" [=[
+import sys
+assert sys.argv == ['plain.py']
+assert sys.orig_argv == ['']
+print('plain')
+]=])
+file(WRITE "${TEST_DIR}/show, argv.py" [=[
+import sys
+assert sys.argv == ['./show, argv.py', '--help', '--version', '-c',
+                    '--trace-instructions', '--', '--unknown', 'two words',
+                    '', 'a,b', 'a;b', 'café', '😀']
+print('script ran')
+]=])
+file(WRITE "${TEST_DIR}/-dash.py" [=[
+import sys
+assert sys.argv == ['-dash.py', '--', '-']
+print('dash')
+]=])
+
+function(expect_cli name expected_status expected_stdout expected_stderr)
+    execute_process(
+        COMMAND "${RUNNER}" ${ARGN}
+        WORKING_DIRECTORY "${TEST_DIR}"
+        RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr
+        TIMEOUT 15)
+    if(NOT status STREQUAL expected_status OR
+       NOT stdout MATCHES "${expected_stdout}" OR
+       NOT stderr MATCHES "${expected_stderr}")
+        message(FATAL_ERROR "${name} failed (${status})\nstdout: ${stdout}\nstderr: ${stderr}")
+    endif()
+endfunction()
+
+expect_cli(script-only 0 "^plain\n$" "^$" plain.py)
+expect_cli(end-of-options 0 "^dash\n$" "^$" -- -dash.py -- -)
+expect_cli(launcher-help 0 "Usage:" "^$" --help plain.py)
+expect_cli(launcher-version 0 "^clovervm " "^$" --version plain.py)
+expect_cli(unknown-launcher-option 1 "^$" "launcher-unknown" --launcher-unknown plain.py)
+expect_cli(command 0 "^command\n$" "^$" -c
+    "import sys\nassert sys.argv == ['']\nprint('command')")
+expect_cli(attached-command 0 "^attached\n$" "^$" "-cprint('attached')")
+expect_cli(command-with-operand 1 "^$" "cannot specify both" -c "print('unused')" extra)
+expect_cli(command-with-help 0 "Usage:" "^$" -c "print('unused')" --help)
+
+# Pass each argument directly to preserve the empty entry and the semicolon.
+execute_process(
+    COMMAND "${RUNNER}" --print-bytecode "./show, argv.py" --help --version -c
+        --trace-instructions -- --unknown "two words" "" "a,b" "a;b" "café" "😀"
+    WORKING_DIRECTORY "${TEST_DIR}"
+    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr
+    TIMEOUT 15)
+if(NOT status STREQUAL "0" OR NOT stdout MATCHES ".+\nscript ran\n$" OR
+   NOT stderr STREQUAL "")
+    message(FATAL_ERROR "script arguments failed (${status})\nstdout: ${stdout}\nstderr: ${stderr}")
+endif()
+
+file(WRITE "${TEST_DIR}/repl-input.txt"
+    "import sys; assert sys.argv == ['']; print('interactive')\n")
+execute_process(
+    COMMAND "${RUNNER}"
+    WORKING_DIRECTORY "${TEST_DIR}"
+    INPUT_FILE "${TEST_DIR}/repl-input.txt"
+    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr
+    TIMEOUT 15)
+if(NOT status STREQUAL "0" OR NOT stdout MATCHES ">>> interactive\n" OR
+   NOT stderr STREQUAL "")
+    message(FATAL_ERROR "interactive mode failed (${status})\nstdout: ${stdout}\nstderr: ${stderr}")
+endif()

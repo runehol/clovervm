@@ -48,9 +48,39 @@ TEST(CloverApi, ConfigurationDefaultsLeaveSignalsUnchanged)
     clover_vm_config config;
     clover_vm_config_init(&config);
     EXPECT_EQ(CLOVER_SIGNALS_LEAVE_UNCHANGED, config.signal_policy);
+    EXPECT_EQ(0u, config.argc);
+    EXPECT_EQ(nullptr, config.argv);
     config.signal_policy = CLOVER_SIGNALS_INSTALL;
+    const char *arguments[] = {"script.py"};
+    config.argc = 1;
+    config.argv = arguments;
     clover_vm_config_init(&config);
     EXPECT_EQ(CLOVER_SIGNALS_LEAVE_UNCHANGED, config.signal_policy);
+    EXPECT_EQ(0u, config.argc);
+    EXPECT_EQ(nullptr, config.argv);
+}
+
+TEST(CloverApi, ConfigurationCopiesArgvIntoTheNewVm)
+{
+    clover_vm_config config;
+    clover_vm_config_init(&config);
+    char script[] = "script.py";
+    const char *arguments[] = {script, "", "caf\xc3\xa9"};
+    config.argc = 3;
+    config.argv = arguments;
+    clover_vm *vm = clover_vm_new(&config);
+    ASSERT_NE(nullptr, vm);
+    script[0] = 'X';
+    arguments[2] = nullptr;
+    clover_vm_config_init(&config);
+    EXPECT_EQ(CLOVER_STATUS_OK,
+              clover_vm_run_string(
+                  vm,
+                  "import sys\n"
+                  "assert sys.argv == ['script.py', '', 'caf\\u00e9']\n"
+                  "assert sys.orig_argv == ['']\n",
+                  0));
+    clover_vm_destroy(vm);
 }
 
 TEST(CloverApi, DefaultConfigurationPreservesDefaultSignalDisposition)
@@ -121,6 +151,33 @@ TEST(CloverApi, InvalidConfigurationDoesNotChangeSignalDisposition)
             if(clover_vm_new(&config) != nullptr ||
                !has_sigpipe_handler(host_sigpipe_handler))
                 _exit(3);
+            _exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
+TEST(CloverApi, InvalidArgvDoesNotChangeSignalDisposition)
+{
+    ASSERT_EXIT(
+        {
+            if(signal(SIGPIPE, host_sigpipe_handler) == SIG_ERR)
+                _exit(1);
+            clover_vm_config config;
+            clover_vm_config_init(&config);
+            config.signal_policy = CLOVER_SIGNALS_INSTALL;
+            config.argc = 1;
+            if(clover_vm_new(&config) != nullptr ||
+               !has_sigpipe_handler(host_sigpipe_handler))
+                _exit(2);
+            const char *arguments[] = {nullptr};
+            config.argv = arguments;
+            if(clover_vm_new(&config) != nullptr ||
+               !has_sigpipe_handler(host_sigpipe_handler))
+                _exit(3);
+            arguments[0] = "\xff";
+            if(clover_vm_new(&config) != nullptr ||
+               !has_sigpipe_handler(host_sigpipe_handler))
+                _exit(4);
             _exit(0);
         },
         ::testing::ExitedWithCode(0), "");
