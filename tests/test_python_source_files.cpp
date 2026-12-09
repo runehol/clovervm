@@ -133,6 +133,20 @@ TEST(PythonSourceFiles, BoundMethodSurvivesEverySafepointReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
+TEST(PythonSourceFiles, ArgumentParsingSurvivesEverySafepointReclamation)
+{
+    for(const char *path: {"tests/python/test_argparse.py",
+                           "tests/python/test_argparse_callbacks.py"})
+    {
+        SCOPED_TRACE(path);
+        std::wstring source = read_source_file(path);
+        cl::test::VmTestContext context;
+        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().request_safepoint();
+        EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+    }
+}
+
 TEST(PythonSourceFiles, CallableDescriptorMutationSurvivesReclamation)
 {
     std::wstring source =
