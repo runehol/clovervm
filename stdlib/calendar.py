@@ -1,4 +1,4 @@
-"""Proleptic Gregorian calendars with English plain-text formatting.
+"""Proleptic Gregorian calendars with English plain-text and HTML formatting.
 
 Weekday and month constants and results are plain integers.
 """
@@ -10,6 +10,7 @@ Weekday and month constants and results are plain integers.
 
 from itertools import chain as _chain, repeat as _repeat
 from operator import index as _index
+from sys import maxsize as _maxsize
 
 
 MONDAY = 0
@@ -56,7 +57,7 @@ class IllegalWeekdayError(ValueError):
 __all__ = [
     "IllegalMonthError", "IllegalWeekdayError", "setfirstweekday",
     "firstweekday", "isleap", "leapdays", "weekday", "monthrange",
-    "monthcalendar", "Calendar", "TextCalendar",
+    "monthcalendar", "Calendar", "TextCalendar", "HTMLCalendar",
     "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY",
     "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER",
     "DECEMBER", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY",
@@ -426,6 +427,131 @@ class TextCalendar(Calendar):
 
     def pryear(self, theyear, w=0, l=0, c=6, m=3):
         print(self.formatyear(theyear, w, l, c, m), end="")
+
+
+def _clip_html_slice_component(value):
+    if value is None:
+        return None
+    return max(-_maxsize - 1, min(_index(value), _maxsize))
+
+
+def _has_builtin_weekday_indexing(items):
+    if not isinstance(items, (list, tuple, str)):
+        return False
+    # Inspect the definition without invoking a custom descriptor again.
+    for cls in items.__class__.__mro__:
+        try:
+            getitem = cls.__dict__["__getitem__"]
+        except KeyError:
+            continue
+        return (getitem is list.__getitem__ or getitem is tuple.__getitem__
+                or getitem is str.__getitem__)
+    return False
+
+
+def _html_weekday_item(items, day):
+    try:
+        return items[day]
+    except OverflowError:
+        # Normalize overflow from builtin indexing and preserve custom lookup errors.
+        if not _has_builtin_weekday_indexing(items):
+            raise
+        if isinstance(day, int):
+            raise IndexError("weekday index out of range")
+        if isinstance(day, slice):
+            # Saturated bounds and strides select the same items in builtin sequences.
+            step = _clip_html_slice_component(day.step)
+            start = _clip_html_slice_component(day.start)
+            stop = _clip_html_slice_component(day.stop)
+            return items[slice(start, stop, step)]
+        raise
+
+
+class HTMLCalendar(Calendar):
+    """Render an English calendar as HTML tables."""
+
+    cssclasses = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    cssclasses_weekday_head = cssclasses
+    cssclass_noday = "noday"
+    cssclass_month_head = "month"
+    cssclass_month = "month"
+    cssclass_year_head = "year"
+    cssclass_year = "year"
+
+    def formatday(self, day, weekday):
+        if day == 0:
+            return '<td class="' + str(self.cssclass_noday) + '">&nbsp;</td>'
+        cssclass = str(_html_weekday_item(self.cssclasses, weekday))
+        if not isinstance(day, (int, float)):
+            raise TypeError("day must be a real number")
+        return '<td class="' + cssclass + '">' + str(int(day)) + '</td>'
+
+    def formatweek(self, theweek):
+        cells = []
+        for entry in theweek:
+            try:
+                pair = _unpack(entry, 2)
+                cells.append(self.formatday(pair[0], pair[1]))
+            except StopIteration:
+                raise RuntimeError("generator raised StopIteration")
+        return '<tr>' + "".join(cells) + '</tr>'
+
+    def formatweekday(self, day):
+        cssclass = _html_weekday_item(self.cssclasses_weekday_head, day)
+        name = _html_weekday_item(_day_abbr, day)
+        if isinstance(day, slice):
+            # CPython's localized abbreviation sequence returns a list for slices.
+            name = list(name)
+        return '<th class="' + str(cssclass) + '">' + str(name) + '</th>'
+
+    def formatweekheader(self):
+        cells = []
+        for day in self.iterweekdays():
+            try:
+                cells.append(self.formatweekday(day))
+            except StopIteration:
+                raise RuntimeError("generator raised StopIteration")
+        return '<tr>' + "".join(cells) + '</tr>'
+
+    def formatmonthname(self, theyear, themonth, withyear=True):
+        _validate_month(themonth)
+        withyear = bool(withyear)
+        name = _month_name[themonth]
+        if withyear:
+            name += " " + str(theyear)
+        return ('<tr><th colspan="7" class="' + str(self.cssclass_month_head)
+                + '">' + name + '</th></tr>')
+
+    def formatmonth(self, theyear, themonth, withyear=True):
+        table = ['<table border="0" cellpadding="0" cellspacing="0" class="'
+                 + str(self.cssclass_month) + '">\n',
+                 self.formatmonthname(theyear, themonth, withyear=withyear), "\n",
+                 self.formatweekheader(), "\n"]
+        for week in self.monthdays2calendar(theyear, themonth):
+            table.append(self.formatweek(week))
+            table.append("\n")
+        table.append("</table>\n")
+        return "".join(table)
+
+    def formatyear(self, theyear, width=3):
+        width = max(width, 1)
+        table = ['<table border="0" cellpadding="0" cellspacing="0" class="'
+                 + str(self.cssclass_year) + '">\n']
+        heading_class = self.cssclass_year_head
+        # Render the heading before requiring an integer step, as CPython does.
+        table.append('<tr><th colspan="' + str(int(width)) + '" class="'
+                     + str(heading_class) + '">' + str(theyear) + '</th></tr>')
+        # Keep the requested colspan but bound the step for CloverVM's range.
+        step = min(_index(width), DECEMBER)
+        for start in range(JANUARY, DECEMBER + 1, step):
+            table.append("<tr>")
+            for month in range(start, min(start + step, DECEMBER + 1)):
+                table.append("<td>")
+                table.append(self.formatmonth(theyear, month, withyear=False))
+                table.append("</td>")
+            table.append("</tr>")
+        table.append("</table>")
+        return "".join(table)
 
 
 _default_calendar = Calendar()
