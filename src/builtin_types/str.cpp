@@ -956,17 +956,7 @@ namespace cl
             }
             if(maxsplit >= 0 && splits == maxsplit)
             {
-                size_t remaining_start = 0;
-                if(splits > 0)
-                {
-                    while(remaining_start < end &&
-                          is_python_str_whitespace(view[remaining_start]))
-                    {
-                        ++remaining_start;
-                    }
-                }
-                pieces.push_back(
-                    view.substr(remaining_start, end - remaining_start));
+                pieces.push_back(view.substr(0, end));
                 break;
             }
             size_t start = end;
