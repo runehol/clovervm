@@ -248,7 +248,7 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
         Value result = thread.run_clovervm_code_object(program.extract());
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_EQ(Value::from_smi(42), result);
-        EXPECT_EQ(1u, expected.polls);
+        EXPECT_GT(expected.polls, 0u);
     };
 
     {

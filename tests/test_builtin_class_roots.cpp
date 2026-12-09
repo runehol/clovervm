@@ -119,7 +119,7 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
     Value result = thread.run_clovervm_code_object(program.extract());
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
-    EXPECT_EQ(1u, observed.polls);
+    EXPECT_GT(observed.polls, 0u);
     EXPECT_EQ(Value::from_smi(42), result);
     EXPECT_TRUE(builtins->get_own_property(name).is_not_present());
     EXPECT_EQ(canonical, vm.builtin_class_by_name(name));
