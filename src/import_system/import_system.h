@@ -10,6 +10,8 @@ namespace cl
     class String;
     class ThreadState;
 
+    [[nodiscard]] Value load_bootstrap_textio(ThreadState *thread,
+                                              const wchar_t *source);
     [[nodiscard]] Value import_module_absolute(ThreadState *thread,
                                                TValue<String> name);
     [[nodiscard]] Value import_name_from_code(ThreadState *thread,

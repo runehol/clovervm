@@ -1736,6 +1736,32 @@ class BufferedWriter(BufferedIOBase):
                 self._busy = False
 
 
+def _clover_make_standard_stream(text_io_wrapper, file_io, fd, mode, bad_fd, directory):
+    try:
+        raw = file_io(fd, mode, closefd=False)
+    except OSError as error:
+        if error.errno == bad_fd or error.errno == directory:
+            return None
+        raise
+    if mode == 'rb':
+        return text_io_wrapper(BufferedReader(raw, 8192), newline='\n')
+    # Write-through drains the text layer. A one-byte binary buffer sends
+    # each nonempty blocking write directly to the borrowed descriptor.
+    return text_io_wrapper(BufferedWriter(raw, 1), newline='\n', write_through=True)
+
+
+def _clover_install_standard_streams(text_io_wrapper, file_io, bad_fd, directory):
+    sys.stdin = _clover_make_standard_stream(
+        text_io_wrapper, file_io, 0, 'rb', bad_fd, directory)
+    sys.__stdin__ = sys.stdin
+    sys.stdout = _clover_make_standard_stream(
+        text_io_wrapper, file_io, 1, 'wb', bad_fd, directory)
+    sys.__stdout__ = sys.stdout
+    sys.stderr = _clover_make_standard_stream(
+        text_io_wrapper, file_io, 2, 'wb', bad_fd, directory)
+    sys.__stderr__ = sys.stderr
+
+
 # Structured Unicode errors retain the ordinary ExceptionObject layout. Managed
 # attribute operations use the interpreter's ordinary attribute path.
 def _clover_unicode_encode_init(self, encoding, obj, start, end, reason, /):

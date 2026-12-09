@@ -65,6 +65,7 @@
 #include "runtime/unicode_error.h"
 #include <bit>
 #include <cassert>
+#include <cerrno>
 #include <cstdint>
 #include <cwchar>
 #include <initializer_list>
@@ -1888,6 +1889,28 @@ namespace cl
         {
             definition.cls->freeze();
         }
+
+        // Preload the bundled implementation so startup imports cannot
+        // resolve io or _textio from the working directory.
+        result = load_bootstrap_textio(thread, trusted_textio_source);
+        if(result.is_exception_marker())
+            fatal_bootstrap_python_exception(thread, "loading trusted _textio");
+        if(!has_native_layout<ModuleObject>(result))
+            fatal("trusted _textio did not produce a module");
+        Value wrapper = native_cast<ModuleObject>(result)->get_own_property(
+            interned_string(L"TextIOWrapper"));
+        Value install_streams = implementation_module->get_own_property(
+            interned_string(L"_clover_install_standard_streams"));
+        if(!has_native_layout<ClassObject>(wrapper) ||
+           !has_native_layout<Function>(install_streams))
+            fatal("trusted bootstrap did not define standard stream setup");
+        result = thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(install_streams), wrapper,
+            Value::from_oop(class_for_native_layout(NativeLayoutId::FileIO)),
+            Value::from_smi(EBADF), Value::from_smi(EISDIR));
+        if(result.is_exception_marker())
+            fatal_bootstrap_python_exception(thread,
+                                             "installing standard streams");
     }
 
     TValue<ClassObject> VirtualMachine::buffered_reader_class() const

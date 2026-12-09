@@ -449,7 +449,8 @@ namespace cl
         }
 
         Value exec_source_module(ThreadState *thread, const ModuleSpec &spec,
-                                 TValue<String> name, ModuleObject *module)
+                                 TValue<String> name, ModuleObject *module,
+                                 const wchar_t *embedded_source)
         {
             bool remove_module_on_exit = true;
             struct RemoveImportedModuleOnExit
@@ -468,11 +469,14 @@ namespace cl
             } remove_imported_module_on_exit{thread, name,
                                              &remove_module_on_exit};
 
-            std::optional<std::wstring> source =
-                read_source_text_file(spec.origin);
-            if(!source.has_value())
+            std::optional<std::wstring> file_source;
+            const wchar_t *source = embedded_source;
+            if(source == nullptr)
             {
-                return set_module_load_failed(thread, spec.name);
+                file_source = read_source_text_file(spec.origin);
+                if(!file_source.has_value())
+                    return set_module_load_failed(thread, spec.name);
+                source = file_source->c_str();
             }
 
             LanguageMode language_mode =
@@ -480,7 +484,7 @@ namespace cl
                     ? LanguageMode::TrustedCloverExtensions
                     : LanguageMode::StandardsCompliant;
             Expected<CodeObject *> code = thread->compile_in_module(
-                source->c_str(), StartRule::File, module, language_mode);
+                source, StartRule::File, module, language_mode);
             if(code.has_exception())
             {
                 return Value::exception_marker();
@@ -497,13 +501,15 @@ namespace cl
         }
 
         Value load_source_module(ThreadState *thread, const ModuleSpec &spec,
-                                 TValue<String> name)
+                                 TValue<String> name,
+                                 const wchar_t *embedded_source = nullptr)
         {
             Dict *modules = thread->get_machine()->imported_modules().extract();
             Owned<TValue<ModuleObject>> module(
                 create_module_from_spec(thread, spec, name));
             CL_TRY(modules->set_item_for_str(thread, name, module.raw_value()));
-            return exec_source_module(thread, spec, name, module.extract());
+            return exec_source_module(thread, spec, name, module.extract(),
+                                      embedded_source);
         }
 
         Value load_namespace_module(ThreadState *thread, const ModuleSpec &spec,
@@ -669,6 +675,19 @@ namespace cl
                 L"AttributeError", string_value(thread, message));
         }
     }  // namespace
+
+    Value load_bootstrap_textio(ThreadState *thread, const wchar_t *source)
+    {
+        const ModuleSpec spec{
+            .kind = ModuleSpecKind::Source,
+            .name = L"_textio",
+            .origin = L"<bootstrap _textio>",
+            .trusted_clover_extensions = true,
+            .submodule_search_locations = {},
+        };
+        return load_source_module(thread, spec,
+                                  interned_string(thread, spec.name), source);
+    }
 
     Value import_module_absolute(ThreadState *thread, TValue<String> name)
     {

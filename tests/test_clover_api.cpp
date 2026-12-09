@@ -1,7 +1,10 @@
 #include <clovervm/clovervm.h>
 
 #include "build_config.h"
+#include <cerrno>
+#include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <signal.h>
@@ -145,6 +148,123 @@ TEST(CloverApi, CliInstallsSignalPolicyBeforeRunningPython)
             execl(executable.c_str(), executable.c_str(), "-c", source.c_str(),
                   static_cast<char *>(nullptr));
             _exit(127);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
+TEST(CloverApi, StandardStreamsUseBorrowedDescriptors)
+{
+    ASSERT_EXIT(
+        {
+            FILE *input = std::tmpfile();
+            FILE *output = std::tmpfile();
+            if(input == nullptr || output == nullptr)
+                _exit(1);
+            // The first 8 KiB refill ends after the first byte of the euro
+            // sign. The next refill also includes a four-byte character.
+            const std::string data =
+                std::string(8191, 'a') + "\xe2\x82\xac\xf0\x9f\x98\x80\r\nz";
+            if(std::fwrite(data.data(), 1, data.size(), input) != data.size() ||
+               std::fflush(input) != 0 || lseek(fileno(input), 0, SEEK_SET) < 0)
+                _exit(2);
+            // tmpfile can reuse a standard descriptor closed by the runner.
+            const int input_fd =
+                fcntl(fileno(input), F_DUPFD, STDERR_FILENO + 1);
+            const int output_fd =
+                fcntl(fileno(output), F_DUPFD, STDERR_FILENO + 1);
+            std::fclose(input);
+            std::fclose(output);
+            if(input_fd < 0 || output_fd < 0 ||
+               dup2(input_fd, STDIN_FILENO) < 0 ||
+               dup2(output_fd, STDOUT_FILENO) < 0)
+                _exit(2);
+            close(input_fd);
+            close(output_fd);
+            clover_vm_config config;
+            clover_vm_config_init(&config);
+            clover_vm *vm = clover_vm_new(&config);
+            if(vm == nullptr)
+                _exit(3);
+            const char *source = R"PY(
+import sys
+from io import TextIOBase, TextIOWrapper
+assert sys.stdin is sys.__stdin__ and sys.stdin.fileno() == 0
+assert sys.stdout is sys.__stdout__ and sys.stdout.fileno() == 1
+assert sys.stderr is sys.__stderr__ and sys.stderr.fileno() == 2
+assert sys.stdin.__class__ is TextIOWrapper and isinstance(sys.stdin, TextIOBase)
+assert sys.stdout.__class__ is TextIOWrapper
+assert sys.stderr.__class__ is TextIOWrapper
+assert sys.stdout.encoding == 'utf-8' and sys.stdout.errors == 'strict'
+assert sys.stdout.write_through and sys.stderr.write_through
+assert sys.stdin.read(0) == ''
+first = sys.stdin.read(8192)
+assert len(first) == 8192 and first[-1] == '\u20ac'
+assert first[:-1].strip('a') == ''
+assert sys.stdin.readline(1) == '\U0001f600'
+assert sys.stdin.readline() == '\r\n'
+assert sys.stdin.read(None) == 'z'
+assert sys.stdin.read() == ''
+
+class Capture:
+    def write(self, text):
+        self.text = text
+        return len(text)
+
+sys.stdout = Capture()
+assert sys.stdout.write('captured') == 8
+assert sys.stdout.text == 'captured'
+assert sys.__stdout__.write('\u20ac\U0001f600') == 2
+assert sys.__stdout__.flush() is None
+sys.__stdout__.close()
+assert sys.__stdout__.closed
+try:
+    sys.__stdout__.write('closed')
+    assert False
+except ValueError:
+    pass
+)PY";
+            if(clover_vm_run_string(vm, source, 0) != CLOVER_STATUS_OK)
+                _exit(4);
+            // Check explicit close before destruction and abandonment after
+            // destruction, then inspect the bytes written through stdout.
+            if(write(STDOUT_FILENO, "!", 1) != 1)
+                _exit(5);
+            clover_vm_destroy(vm);
+            if(lseek(STDIN_FILENO, 0, SEEK_SET) < 0 ||
+               lseek(STDOUT_FILENO, 0, SEEK_SET) < 0)
+                _exit(6);
+            const char expected[] = "\xe2\x82\xac\xf0\x9f\x98\x80!";
+            char bytes[sizeof(expected) - 1];
+            if(read(STDOUT_FILENO, bytes, sizeof(bytes)) != sizeof(bytes) ||
+               std::memcmp(bytes, expected, sizeof(bytes)) != 0)
+                _exit(7);
+            _exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
+TEST(CloverApi, StandardStreamsAllowMissingDescriptors)
+{
+    ASSERT_EXIT(
+        {
+            if((close(STDIN_FILENO) < 0 && errno != EBADF) ||
+               (close(STDOUT_FILENO) < 0 && errno != EBADF))
+                _exit(1);
+            clover_vm_config config;
+            clover_vm_config_init(&config);
+            clover_vm *vm = clover_vm_new(&config);
+            if(vm == nullptr)
+                _exit(2);
+            const auto status = clover_vm_run_string(
+                vm,
+                "import sys\n"
+                "assert sys.stdin is sys.__stdin__ is None\n"
+                "assert sys.stdout is sys.__stdout__ is None\n"
+                "assert sys.stderr is sys.__stderr__ and sys.stderr.fileno() "
+                "== 2\n",
+                0);
+            clover_vm_destroy(vm);
+            _exit(status == CLOVER_STATUS_OK ? 0 : 3);
         },
         ::testing::ExitedWithCode(0), "");
 }
