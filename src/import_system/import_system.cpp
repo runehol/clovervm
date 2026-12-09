@@ -8,6 +8,7 @@
 #include "builtin_types/module_spec_object.h"
 #include "builtin_types/random_engine.h"
 #include "builtin_types/str.h"
+#include "builtin_types/text_codec.h"
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object.h"
 #include "compiler/codegen.h"
@@ -18,6 +19,7 @@
 #include "memory/scoped_root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "object_model/native_function.h"
 #include "object_model/owned.h"
 #include "object_model/slot_dict.h"
 #include "runtime/exception_object.h"
@@ -406,6 +408,13 @@ namespace cl
                         L"UnsupportedOperation"),
                     Value::from_oop(thread->class_for_builtin_name(
                         L"UnsupportedOperation"))));
+                auto decode = builtin_intrinsic_method(
+                    L"_decode_utf8_stream_chunk", decode_utf8_stream_chunk);
+                Owned<TValue<Function>> decode_function(
+                    CL_TRY(make_intrinsic_function(machine, decode)));
+                CL_TRY(io.extract()->set_own_property(
+                    interned_string(thread, decode.name),
+                    decode_function.raw_value()));
                 CL_TRY(machine->imported_modules().extract()->set_item_for_str(
                     thread, name, io.raw_value()));
                 return io.raw_value();

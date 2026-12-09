@@ -278,22 +278,28 @@ namespace cl
         return output.raw_value();
     }
 
-    Value decode_bytes(ThreadState *thread, TValue<Bytes> input,
-                       ClCodecEncoding encoding)
+    [[nodiscard]] static Value decode_bytes_prefix(ThreadState *thread,
+                                                   TValue<Bytes> input,
+                                                   ClCodecEncoding encoding,
+                                                   InputEnd end,
+                                                   size_t &consumed)
     {
         Owned<TValue<Bytes>> source(input);
         size_t size = source.extract()->count.extract();
         auto measured = cl_codec_measure_decode(encoding, {nullptr, 0},
                                                 {source.extract()->data, size});
         if(measured.status == CL_CODEC_INVALID_INPUT ||
-           measured.status == CL_CODEC_INCOMPLETE_INPUT)
+           (measured.status == CL_CODEC_INCOMPLETE_INPUT &&
+            end == InputEnd::Final))
             return raise_unicode_error(
                 thread, Direction::Decode, encoding, source.raw_value(),
                 measured.input_consumed,
                 measured.input_consumed + measured.error_length,
                 decode_reason(measured.error));
-        if(measured.status != CL_CODEC_COMPLETE)
+        if(measured.status != CL_CODEC_COMPLETE &&
+           measured.status != CL_CODEC_INCOMPLETE_INPUT)
             return codec_failure(thread, measured.status);
+        const size_t prefix_size = measured.input_consumed;
         size_t required = measured.output_count;
         if(required > size_t(value_smi_max) ||
            required > (std::numeric_limits<size_t>::max() - sizeof(String) -
@@ -304,14 +310,15 @@ namespace cl
             TValue<SMI>::from_smi(int64_t(required))));
         CodecDecoder decoder(encoding);
         size_t offset = 0, written = 0;
-        while(offset < size)
+        while(offset < prefix_size)
         {
-            auto chunk =
-                decoder.decode({source.extract()->data + offset, size - offset},
-                               InputEnd::Final);
+            auto chunk = decoder.decode(
+                {source.extract()->data + offset, prefix_size - offset},
+                InputEnd::Final);
             if((chunk.status != CL_CODEC_COMPLETE &&
                 chunk.status != CL_CODEC_INCOMPLETE_INPUT) ||
-               !chunk.input_accepted || chunk.input_accepted > size - offset ||
+               !chunk.input_accepted ||
+               chunk.input_accepted > prefix_size - offset ||
                chunk.output.size() > required - written)
                 return codec_failure(
                     thread, chunk.status == CL_CODEC_COMPLETE ||
@@ -327,7 +334,35 @@ namespace cl
         }
         if(written != required || !decoder.pending().empty())
             return codec_failure(thread, CL_CODEC_INVALID_ARGUMENT);
+        consumed = prefix_size;
         return output.raw_value();
+    }
+
+    Value decode_bytes(ThreadState *thread, TValue<Bytes> input,
+                       ClCodecEncoding encoding)
+    {
+        size_t consumed;
+        return decode_bytes_prefix(thread, input, encoding, InputEnd::Final,
+                                   consumed);
+    }
+
+    Value decode_utf8_stream_chunk(ThreadState *thread, Value data, Value final)
+    {
+        auto input = CL_TRY(TValue<Bytes>::from_value_or_raise(
+            data, L"TypeError", L"UTF-8 stream input must be bytes"));
+        auto at_end = CL_TRY(TValue<Bool>::from_value_or_raise(
+            final, L"TypeError", L"UTF-8 final flag must be bool"));
+        size_t consumed;
+        Value result = decode_bytes_prefix(
+            thread, input, CL_CODEC_UTF8,
+            at_end.extract() ? InputEnd::Final : InputEnd::More, consumed);
+        CL_PROPAGATE_EXCEPTION(result);
+        Owned<Value> text(result);
+        auto chunk = thread->make_object_value<Tuple>(2);
+        chunk.extract()->initialize_item_unchecked(0, text.value());
+        chunk.extract()->initialize_item_unchecked(
+            1, Value::from_smi(static_cast<int64_t>(consumed)));
+        return chunk.raw_value();
     }
 
     void install_text_codec_methods(VirtualMachine *vm)
