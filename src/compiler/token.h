@@ -123,6 +123,8 @@ namespace cl
         ERRORTOKEN_UNTERMINATED_STRING,
         ERRORTOKEN_UNTERMINATED_TRIPLE_STRING,
         ERRORTOKEN_OPEN_BRACKET_EOF,
+        ERRORTOKEN_INVALID_LINE_JOIN,
+        ERRORTOKEN_LINE_JOIN_EOF,
     };
 
     const wchar_t *to_wstring(Token t);

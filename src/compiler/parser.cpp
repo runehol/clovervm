@@ -527,7 +527,9 @@ namespace cl
             return token == Token::ERRORTOKEN_INVALID_CHARACTER ||
                    token == Token::ERRORTOKEN_UNTERMINATED_STRING ||
                    token == Token::ERRORTOKEN_UNTERMINATED_TRIPLE_STRING ||
-                   token == Token::ERRORTOKEN_OPEN_BRACKET_EOF;
+                   token == Token::ERRORTOKEN_OPEN_BRACKET_EOF ||
+                   token == Token::ERRORTOKEN_INVALID_LINE_JOIN ||
+                   token == Token::ERRORTOKEN_LINE_JOIN_EOF;
         }
 
         std::wstring expected_token_message(Token expected, Token actual,
@@ -590,6 +592,13 @@ namespace cl
                     return {L"incomplete input" +
                                 format_error_context(source_pos),
                             true, error_indentation_level};
+                case Token::ERRORTOKEN_INVALID_LINE_JOIN:
+                    return {L"unexpected character after line continuation "
+                            L"character" +
+                            format_error_context(source_pos)};
+                case Token::ERRORTOKEN_LINE_JOIN_EOF:
+                    return {L"unexpected EOF while parsing" +
+                            format_error_context(source_pos)};
                 default:
                     return {unexpected_token_message(token, source_pos)};
             }

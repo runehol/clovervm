@@ -203,6 +203,10 @@ namespace cl
                 return L"ERRORTOKEN_UNTERMINATED_TRIPLE_STRING";
             case Token::ERRORTOKEN_OPEN_BRACKET_EOF:
                 return L"ERRORTOKEN_OPEN_BRACKET_EOF";
+            case Token::ERRORTOKEN_INVALID_LINE_JOIN:
+                return L"ERRORTOKEN_INVALID_LINE_JOIN";
+            case Token::ERRORTOKEN_LINE_JOIN_EOF:
+                return L"ERRORTOKEN_LINE_JOIN_EOF";
         }
         return L"<unknown>";
     };
