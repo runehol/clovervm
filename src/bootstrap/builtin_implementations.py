@@ -158,6 +158,19 @@ Print the values to a stream, or to sys.stdout by default."""
         file.flush()
 
 
+def _clover_flush_current_output_streams():
+    previous = None
+    for name in ("stdout", "stderr"):
+        try:
+            stream = getattr(sys, name)
+            if stream is previous:
+                continue
+            previous = stream
+            stream.flush()
+        except BaseException:
+            pass
+
+
 def pow(a, b, modulo=None):
     """Return a raised to the power b, optionally reduced modulo modulo."""
     if modulo is None:

@@ -178,3 +178,55 @@ if(NOT status STREQUAL "0" OR NOT stdout MATCHES ">>> interactive\n" OR
    NOT stderr STREQUAL "")
     message(FATAL_ERROR "interactive mode failed (${status})\nstdout: ${stdout}\nstderr: ${stderr}")
 endif()
+
+function(expect_repl name input expected_output)
+    file(WRITE "${TEST_DIR}/${name}.txt" "${input}")
+    execute_process(
+        COMMAND "${RUNNER}" ${ARGN}
+        WORKING_DIRECTORY "${TEST_DIR}"
+        INPUT_FILE "${TEST_DIR}/${name}.txt"
+        RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output
+        TIMEOUT 15)
+    if(NOT status STREQUAL "0" OR NOT output MATCHES "${expected_output}")
+        message(FATAL_ERROR "${name} failed (${status})\noutput: ${output}")
+    endif()
+endfunction()
+
+expect_repl(repl-flush-before-prompt [=[
+print('partial', end='')
+42
+]=] "^>>> partial>>> 42\n>>> \n$")
+
+expect_repl(repl-flush-before-result [=[
+class Item:
+    def __repr__(self):
+        print('from repr ', end='')
+        return 'item'
+
+Item()
+]=] ">>> from repr item\n>>> \n$")
+
+expect_repl(repl-flush-before-error [=[
+import sys
+class BrokenOutput:
+    def flush(self):
+        raise RuntimeError('flush failed')
+
+class Message:
+    def __str__(self):
+        sys.stderr.write('from str ')
+        return 'original error'
+
+sys.stderr = sys.stdout; sys.stdout = BrokenOutput(); raise ValueError(Message())
+42
+]=] ">>> from str ValueError: original error\n>>> 42\n>>> \n$")
+
+expect_repl(repl-flush-bytecode [=[
+print('python output', flush=True)
+]=] "^>>> Code object:.*\npython output\n>>> \n$" --print-bytecode)
+
+expect_repl(repl-flush-current-streams [=[
+import sys; from io import StringIO
+_ = sys.stdout.write('retained'); sys.stdout = StringIO()
+sys.stdout = sys.__stdout__; print('current', end='')
+]=] "^>>> >>> >>> retainedcurrent>>> \n$")

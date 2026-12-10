@@ -15,6 +15,7 @@
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include <algorithm>
+#include <cstdio>
 #include <fmt/core.h>
 #include <iostream>
 #include <optional>
@@ -36,16 +37,34 @@ namespace cl
         return std::wstring(str->data, size_t(str->count.extract()));
     }
 
+    static void flush_native_output()
+    {
+        std::cout.flush();
+        std::wcout.flush();
+        std::fflush(stdout);
+        std::fflush(stderr);
+    }
+
+    static void flush_python_output(ThreadState *thread)
+    {
+        // Rendering may have run Python with instruction tracing enabled.
+        flush_native_output();
+        thread->get_machine()->flush_current_output_streams();
+    }
+
     static void print_pending_exception_and_clear(ThreadState *thread)
     {
-        std::wcerr << format_pending_python_exception(thread) << L"\n";
+        std::wstring message = format_pending_python_exception(thread);
         thread->clear_pending_exception();
+        flush_python_output(thread);
+        std::wcerr << message << L"\n";
     }
 
     static void print_value_repr(Value value, ThreadState *thread)
     {
         if(value == Value::None())
         {
+            flush_python_output(thread);
             return;
         }
 
@@ -56,9 +75,10 @@ namespace cl
             return;
         }
 
-        std::wcout << cl_string_to_wstring(
-                          TValue<String>::from_value_checked(repr).value())
-                   << L"\n";
+        std::wstring text = cl_string_to_wstring(
+            TValue<String>::from_value_checked(repr).value());
+        flush_python_output(thread);
+        std::wcout << text << L"\n" << std::flush;
     }
 
     static bool is_blank_line(const std::wstring &line)
@@ -161,7 +181,9 @@ namespace cl
                 fmt::print("{}\n", *code_obj.value());
             }
 
+            flush_native_output();
             Value result = thr->run_clovervm_code_object(code_obj.value());
+            flush_native_output();
             if(result.is_exception_marker())
             {
                 print_pending_exception_and_clear(thr);
