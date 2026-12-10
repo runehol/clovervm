@@ -1854,6 +1854,7 @@ def _clover_make_standard_stream(text_io_wrapper, file_io, fd, mode, bad_fd, dir
 
 
 def _clover_install_standard_streams(text_io_wrapper, file_io, bad_fd, directory):
+    global _clover_original_output_streams
     sys.stdin = _clover_make_standard_stream(
         text_io_wrapper, file_io, 0, 'rb', bad_fd, directory)
     sys.__stdin__ = sys.stdin
@@ -1863,14 +1864,34 @@ def _clover_install_standard_streams(text_io_wrapper, file_io, bad_fd, directory
     sys.stderr = _clover_make_standard_stream(
         text_io_wrapper, file_io, 2, 'wb', bad_fd, directory)
     sys.__stderr__ = sys.stderr
+    _clover_original_output_streams = (sys.stdout, sys.stderr)
 
 
 def _clover_flush_standard_streams():
-    for name in ("stdout", "stderr"):
+    attempted = []
+
+    def flush_once(stream):
+        if stream is None:
+            return
+        for previous in attempted:
+            if stream is previous:
+                return
+        attempted.append(stream)
         try:
-            getattr(sys, name).flush()
+            stream.flush()
         except BaseException:
             pass
+
+    # Look up each current stream when needed. Its callback can write to a
+    # replaced startup stream, so flush the retained originals afterward.
+    for name in ("stdout", "stderr"):
+        try:
+            stream = getattr(sys, name)
+        except BaseException:
+            continue
+        flush_once(stream)
+    for stream in _clover_original_output_streams:
+        flush_once(stream)
 
 
 # Structured Unicode errors retain the ordinary ExceptionObject layout. Managed
