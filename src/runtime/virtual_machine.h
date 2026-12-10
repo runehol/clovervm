@@ -66,6 +66,7 @@ namespace cl
         explicit VirtualMachine(std::span<const std::wstring> argv = {});
         ~VirtualMachine();
         void flush_standard_streams_for_shutdown();
+        void flush_current_output_streams();
 
         ThreadState *get_default_thread() { return threads[0].get(); }
 
