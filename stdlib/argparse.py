@@ -1,8 +1,6 @@
-"""Managed argument parsing for explicit argument lists.
+"""Managed command-line argument parsing."""
 
-Supply prog, add_help=False, and exit_on_error=False. Use format_usage()
-to obtain plain usage text and catch ArgumentError to handle parse failures.
-"""
+import sys as _sys
 
 __all__ = ["ArgumentError", "ArgumentParser", "ArgumentTypeError", "Namespace"]
 
@@ -224,12 +222,12 @@ def _looks_negative(token):
 
 
 class ArgumentParser:
-    """Parse explicitly supplied arguments without process I/O or exit."""
+    """Parse command-line arguments into a namespace."""
 
-    def __init__(self, prog, *, add_help, exit_on_error, allow_abbrev=True):
-        if add_help or exit_on_error:
-            raise NotImplementedError(
-                "argparse requires add_help=False and exit_on_error=False")
+    def __init__(self, prog=None, *, add_help=True, exit_on_error=True, allow_abbrev=True):
+        if prog is None:
+            import posixpath
+            prog = posixpath.basename(_sys.argv[0])
         if not isinstance(prog, str):
             raise TypeError("prog must be a string")
         self.prog = prog
@@ -240,6 +238,12 @@ class ArgumentParser:
         self._positionals = []
         self._options = {}
         self._has_negative_option = False
+        self._help_action = None
+        if add_help:
+            self._help_action = _Action(
+                ["-h", "--help"], None, 0, None, None, None, None, False, None,
+                "show this help message and exit")
+            self._register_action(self._help_action)
 
     def add_argument(self, *names, **kwargs):
         """Register one positional argument or one or more option spellings."""
@@ -344,6 +348,11 @@ class ArgumentParser:
         if choices is not None and metavar is None:
             # The reference validates the generated metavar before checking aliases.
             entry._usage_metavar()
+        self._register_action(entry)
+        return entry
+
+    def _register_action(self, entry):
+        options = entry.option_strings
         negative_option = False
         if not self._has_negative_option:
             for option in options:
@@ -358,18 +367,17 @@ class ArgumentParser:
             if len(conflicts) != 1:
                 label += "s"
             raise ArgumentError(entry, label + ": " + ", ".join(conflicts))
-        if positional and self._positionals and self._positionals[-1].nargs is not None:
+        if not options and self._positionals and self._positionals[-1].nargs is not None:
             raise ValueError("only the final positional may have variable nargs")
 
         entry._index = len(self._actions)
         self._actions.append(entry)
-        if positional:
+        if not options:
             self._positionals.append(entry)
         for option in options:
             self._options[option] = entry
         if negative_option:
             self._has_negative_option = True
-        return entry
 
     def format_usage(self):
         """Return a plain one-line usage summary."""
@@ -384,6 +392,73 @@ class ArgumentParser:
             if part:
                 parts.append(part)
         return "usage: " + " ".join(parts) + "\n"
+
+    def format_help(self):
+        """Return plain usage and argument descriptions."""
+        option_rows = []
+        positional_rows = []
+        width = 0
+        for action in self._actions:
+            if action.option_strings:
+                label = ", ".join(action.option_strings)
+                if action.nargs != 0:
+                    metavar = action._usage_metavar()
+                    if action.nargs == "?":
+                        metavar = "[" + metavar + "]"
+                    label += " " + metavar
+                rows = option_rows
+            else:
+                label = action._usage_metavar()
+                rows = positional_rows
+            rows.append((label, action.help))
+            width = max(width, len(label))
+
+        # Keep a long label from widening every help row.
+        width = min(width, 24)
+        lines = [self.format_usage()]
+        for section in (("positional arguments", positional_rows),
+                        ("options", option_rows)):
+            heading = section[0]
+            rows = section[1]
+            if rows:
+                lines.append("\n" + heading + ":\n")
+                for row in rows:
+                    label = row[0]
+                    help_text = row[1]
+                    line = "  " + label
+                    if help_text:
+                        line = line.ljust(width + 2) + "  " + str(help_text)
+                    lines.append(line + "\n")
+        return "".join(lines)
+
+    def _print_message(self, message, file):
+        if message:
+            stream = file or _sys.stderr
+            try:
+                stream.write(message)
+            except AttributeError:
+                pass
+            except OSError:
+                pass
+
+    def print_usage(self, file=None):
+        if file is None:
+            file = _sys.stdout
+        self._print_message(self.format_usage(), file)
+
+    def print_help(self, file=None):
+        if file is None:
+            file = _sys.stdout
+        self._print_message(self.format_help(), file)
+
+    def exit(self, status=0, message=None):
+        if message:
+            self._print_message(message, _sys.stderr)
+        _sys.exit(status)
+
+    def error(self, message):
+        self.print_usage(_sys.stderr)
+        self.exit(2, self.prog + ": error: " + message + "\n")
 
     def _classify(self, token):
         if not isinstance(token, str):
@@ -473,6 +548,10 @@ class ArgumentParser:
         return stop
 
     def _take(self, action, tokens, namespace, seen):
+        if action is self._help_action:
+            self.print_help()
+            self.exit()
+            return
         seen[action._index] = True
         value = action._value(tokens)
         setattr(namespace, action.dest, value)
@@ -507,15 +586,33 @@ class ArgumentParser:
             self._take(action_values[0], action_values[1], namespace, seen)
         return start, positional
 
-    def parse_args(self, args, namespace=None):
-        """Parse an explicit iterable of strings and return the namespace."""
-        argv = list(args)
+    def parse_args(self, args=None, namespace=None):
+        """Parse args, or the current script arguments when args is None."""
+        argv = _sys.argv[1:] if args is None else list(args)
         if namespace is None:
             namespace = Namespace()
         for action in self._actions:
-            if not hasattr(namespace, action.dest):
+            if action is not self._help_action and not hasattr(namespace, action.dest):
                 setattr(namespace, action.dest, action.default)
 
+        if self.exit_on_error:
+            try:
+                extras = self._parse_args(argv, namespace)
+            except ArgumentError as error:
+                self.error(str(error))
+                return namespace
+        else:
+            extras = self._parse_args(argv, namespace)
+
+        if extras:
+            message = "unrecognized arguments: " + " ".join(extras)
+            if self.exit_on_error:
+                self.error(message)
+            else:
+                raise ArgumentError(None, message)
+        return namespace
+
+    def _parse_args(self, argv, namespace):
         kinds = []
         after_delimiter = False
         for token in argv:
@@ -564,6 +661,4 @@ class ArgumentParser:
         if required:
             raise ArgumentError(None, "the following arguments are required: "
                                 + ", ".join(required))
-        if extras:
-            raise ArgumentError(None, "unrecognized arguments: " + " ".join(extras))
-        return namespace
+        return extras

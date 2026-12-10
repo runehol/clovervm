@@ -3,6 +3,7 @@
 Run: python3.14 tests/host/test_argparse.py build-debug/src/clovervm
 """
 import itertools
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -36,14 +37,15 @@ def run(positional_count, tail, cases):
 
 def run(command, path):
     return subprocess.run(
-        [command, str(path)], check=True, capture_output=True, text=True
+        [command, str(path)], check=True, capture_output=True, text=True,
+        env=dict(os.environ, COLUMNS="80", PYTHON_COLORS="0"),
     ).stdout.splitlines()
 
 
 def main():
     vm = str(Path(sys.argv[1]).resolve())
     shared = Path(__file__).resolve().parents[1] / "python"
-    for fixture in ("test_argparse.py", "test_argparse_callbacks.py"):
+    for fixture in ("test_argparse.py", "test_argparse_callbacks.py", "test_argparse_cli.py"):
         run(sys.executable, shared / fixture)
         run(vm, shared / fixture)
 
