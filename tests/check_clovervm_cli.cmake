@@ -47,6 +47,34 @@ expect_cli(attached-command 0 "^attached\n$" "^$" "-cprint('attached')")
 expect_cli(command-with-operand 1 "^$" "cannot specify both" -c "print('unused')" extra)
 expect_cli(command-with-help 0 "Usage:" "^$" -c "print('unused')" --help)
 
+file(MAKE_DIRECTORY "${TEST_DIR}/nested")
+file(WRITE "${TEST_DIR}/nested/argparse_demo.py" [=[
+import argparse
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--count", type=int, help="number of runs")
+parser.add_argument("name")
+args = parser.parse_args()
+print(args.name, args.count)
+]=])
+set(argparse_usage "^usage: argparse_demo[.]py \\[-h\\] \\[--count COUNT\\] name\n")
+expect_cli(argparse-script-argv 0 "^two words 3\n$" "^$"
+    nested/argparse_demo.py --count 3 "two words")
+foreach(help_flag IN ITEMS -h --help)
+    expect_cli(argparse-help-${help_flag} 0
+        "${argparse_usage}\npositional arguments:\n  name\n\noptions:\n  -h, --help +show this help message and exit\n  --count COUNT +number of runs\n$"
+        "^$" nested/argparse_demo.py ${help_flag})
+endforeach()
+expect_cli(argparse-required 2 "^$"
+    "${argparse_usage}argparse_demo[.]py: error: the following arguments are required: name\n$"
+    nested/argparse_demo.py)
+expect_cli(argparse-invalid-value 2 "^$"
+    "${argparse_usage}argparse_demo[.]py: error: argument --count: invalid int value: 'bad'\n$"
+    nested/argparse_demo.py --count bad name)
+expect_cli(argparse-extra 2 "^$"
+    "${argparse_usage}argparse_demo[.]py: error: unrecognized arguments: --extra\n$"
+    nested/argparse_demo.py name --extra)
+
 file(WRITE "${TEST_DIR}/system_exit.py" [=[
 import sys
 try:
