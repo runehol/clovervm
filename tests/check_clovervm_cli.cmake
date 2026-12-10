@@ -99,6 +99,51 @@ expect_cli(command-system-exit-failed-conversion 1 "^$" "^\n$" -c
 expect_cli(command-unhandled-exception 1 "^$" "^ValueError: failure\n$" -c
     "raise ValueError('failure')")
 
+file(WRITE "${TEST_DIR}/rebind_output.py" [=[
+import sys
+from io import StringIO
+
+sys.stdout.write('out')
+sys.stderr.write('err')
+sys.stdout = StringIO()
+sys.stderr = StringIO()
+if sys.argv[1:]:
+    sys.__stdout__ = None
+    sys.__stderr__ = None
+]=])
+expect_cli(rebind-output 0 "^out$" "^err$" rebind_output.py)
+expect_cli(rebind-output-and-backups 0 "^out$" "^err$" rebind_output.py clear-backups)
+
+file(WRITE "${TEST_DIR}/alias_output.py" [=[
+import sys
+
+out = sys.stdout
+err = sys.stderr
+original_flush = out.flush
+
+def flush():
+    err.write('flush')
+    original_flush()
+    raise SystemExit(9)
+
+out.write('out')
+out.flush = flush
+sys.stderr = out
+]=])
+expect_cli(alias-output 0 "^out$" "^flush$" alias_output.py)
+
+file(WRITE "${TEST_DIR}/closed_and_missing_output.py" [=[
+import sys
+from io import StringIO
+
+sys.stdout.write('out')
+sys.stderr.write('err')
+sys.stdout = StringIO()
+sys.stdout.close()
+del sys.stderr
+]=])
+expect_cli(closed-and-missing-output 0 "^out$" "^err$" closed_and_missing_output.py)
+
 execute_process(
     COMMAND "${RUNNER}" -c "print('buffered', end='')\nraise SystemExit('message')"
     WORKING_DIRECTORY "${TEST_DIR}"
