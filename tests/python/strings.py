@@ -93,7 +93,9 @@ def test_string_split_replace_and_strip():
     assert_items("".split())
     assert_items("".split(","), "")
     assert_items("a,b,c".rsplit(",", 1), "a,b", "c")
-    assert_items(" a  b ".rsplit(maxsplit=1), "a", "b")
+    assert_items(" a  b ".rsplit(maxsplit=0), " a  b")
+    assert_items(" a  b ".rsplit(maxsplit=1), " a", "b")
+    assert_items(" a  b ".rsplit(maxsplit=2), "a", "b")
     assert_items("a,b,c".rsplit(sep=",", maxsplit=1), "a,b", "c")
     assert_items("a=b=c".partition("="), "a", "=", "b=c")
     assert_items("a=b=c".rpartition("="), "a=b", "=", "c")
@@ -216,6 +218,7 @@ def test_string_whitespace():
     assert whitespace.strip() == ""
     assert whitespace.split() == []
     assert whitespace.rsplit() == []
+    assert whitespace.rsplit(maxsplit=0) == []
 
     candidates = whitespace + "\x84\x86\x9f\xa1\u167f\u1681\u180e"
     candidates += "\u1fff\u200b\u2027\u202a\u202e\u2030\u205e\u2060"
@@ -250,6 +253,7 @@ def test_string_whitespace():
     assert padded.rstrip("\x1f") == "\x85x"
     assert "x\x85y\x1fz".split(None, 1) == ["x", "y\x1fz"]
     assert "x\x85y\x1fz".rsplit(None, 1) == ["x\x85y", "z"]
+    assert "\u2003x\x85\x1fy\u3000".rsplit(None, 1) == ["\u2003x", "y"]
     assert "x\x85y".split(" ") == ["x\x85y"]
     assert "x\x85y".rsplit(" ") == ["x\x85y"]
 
