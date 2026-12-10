@@ -276,6 +276,38 @@ TEST(Parser, open_bracket_inside_suite_reports_current_indentation_level)
     EXPECT_EQ(1u, compile_continuation_info.next_indentation_level);
 }
 
+TEST(Parser, line_join_at_eof_reports_current_indentation_level)
+{
+    for(StartRule rule: {StartRule::Interactive, StartRule::File})
+    {
+        CompileContinuationInfo continuation;
+        EXPECT_TRUE(
+            parse_ast_with_start_rule(L"x = 1 + \\\n", rule, &continuation)
+                .has_exception());
+        EXPECT_TRUE(continuation.incomplete_input);
+        EXPECT_EQ(0u, continuation.next_indentation_level);
+
+        EXPECT_TRUE(parse_ast_with_start_rule(L"if True:\n"
+                                              L"    x = 1 + \\\n",
+                                              rule, &continuation)
+                        .has_exception());
+        EXPECT_TRUE(continuation.incomplete_input);
+        EXPECT_EQ(1u, continuation.next_indentation_level);
+    }
+}
+
+TEST(Parser, malformed_line_join_is_a_hard_syntax_error)
+{
+    for(const wchar_t *source: {L"x = 1 + \\ \n", L"x = 1 + \\# comment\n"})
+    {
+        CompileContinuationInfo continuation;
+        EXPECT_TRUE(parse_ast_with_start_rule(source, StartRule::Interactive,
+                                              &continuation)
+                        .has_exception());
+        EXPECT_FALSE(continuation.incomplete_input);
+    }
+}
+
 TEST(Parser, if_stmt)
 {
     std::string expected = ("if a < b:\n"

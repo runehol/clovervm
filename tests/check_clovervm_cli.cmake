@@ -210,6 +210,20 @@ function(expect_repl name input expected_output)
     endif()
 endfunction()
 
+set(continuation_prompt "[.][.][.] ")
+expect_repl(repl-line-continuation
+    "x = 1 + ${backslash}\n  2\nx\n"
+    "^>>> ${continuation_prompt}>>> 3\n>>> \n$")
+expect_repl(repl-line-continuation-in-suite
+    "if True:\n    x = 1 + ${backslash}\n2\n\nx\n"
+    "^>>> ${continuation_prompt}${continuation_prompt}${continuation_prompt}>>> 3\n>>> \n$")
+expect_repl(repl-invalid-line-continuation
+    "x = 1 + ${backslash} # comment\n42\n"
+    "^>>> SyntaxError: unexpected character after line continuation character [^\n]*\n>>> 42\n>>> \n$")
+expect_repl(repl-line-continuation-stdin-eof
+    "x = 1 + ${backslash}\n"
+    "^>>> ${continuation_prompt}\n$")
+
 expect_repl(repl-flush-before-prompt [=[
 print('partial', end='')
 42

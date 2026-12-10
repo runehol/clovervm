@@ -598,7 +598,8 @@ namespace cl
                             format_error_context(source_pos)};
                 case Token::ERRORTOKEN_LINE_JOIN_EOF:
                     return {L"unexpected EOF while parsing" +
-                            format_error_context(source_pos)};
+                                format_error_context(source_pos),
+                            true, error_indentation_level};
                 default:
                     return {unexpected_token_message(token, source_pos)};
             }
