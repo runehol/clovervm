@@ -311,13 +311,31 @@ namespace cl
         uint32_t bracket_depth = 0;
         static constexpr uint32_t tabsize = 8;
 
+        auto consume_line_join = [&] {
+            const uint32_t follower = ++pos;
+            if(pos < end && source_code[pos] == L'\r')
+            {
+                ++pos;
+            }
+            if(pos < end && source_code[pos] == L'\n')
+            {
+                ++pos;
+            }
+
+            if(pos == end || pos == follower)
+            {
+                tokens.emplace_back(pos == end
+                                        ? Token::ERRORTOKEN_LINE_JOIN_EOF
+                                        : Token::ERRORTOKEN_INVALID_LINE_JOIN,
+                                    follower);
+                pos = end;
+            }
+        };
+
         enum
         {
             START_LINE,
             NORMAL,
-            // IN_PAREN,
-            // CONTINUED,
-            // CONTSTR
         } state = START_LINE;
 
         while(pos < end)
@@ -327,6 +345,7 @@ namespace cl
                 case START_LINE:
                     {
                         uint32_t column = 0;
+                        uint32_t continued_column = 0;
                         while(pos < end)
                         {
                             wchar_t c = source_code[pos];
@@ -341,6 +360,17 @@ namespace cl
                             else if(c == '\f')
                             {
                                 column = 0;
+                            }
+                            else if(c == '\\')
+                            {
+                                // Keep the first nonzero indentation before a
+                                // join, as CPython does.
+                                if(continued_column == 0)
+                                {
+                                    continued_column = column;
+                                }
+                                consume_line_join();
+                                continue;
                             }
                             else
                             {
@@ -360,6 +390,10 @@ namespace cl
                             break;
                         }
 
+                        if(continued_column != 0)
+                        {
+                            column = continued_column;
+                        }
                         if(column > indents.back())
                         {
                             indents.push_back(column);
@@ -695,6 +729,9 @@ namespace cl
                                 {
                                     tokens.emplace_back(Token::AT, pos++);
                                 }
+                                break;
+                            case '\\':
+                                consume_line_join();
                                 break;
                             case '\n':
                             case '\r':

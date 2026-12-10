@@ -379,6 +379,90 @@ TEST(Tokenizer, comments_inside_brackets_do_not_end_statement)
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
+TEST(Tokenizer, explicit_line_joins_preserve_physical_token_offsets)
+{
+    for(std::wstring_view newline: {L"\n", L"\r\n", L"\r"})
+    {
+        std::wstring source = L"x = 1 + \\";
+        source += newline;
+        const uint32_t operand_offset = source.size() + 2;
+        source += L"  2";
+        const uint32_t newline_offset = source.size();
+        source += newline;
+        CompilationUnit input(source);
+        TokenVector tv = tokenize(input).value();
+
+        EXPECT_EQ(tv.tokens,
+                  (std::vector{Token::NAME, Token::EQUAL, Token::INT_NUMBER,
+                               Token::PLUS, Token::INT_NUMBER, Token::NEWLINE,
+                               Token::ENDMARKER}));
+        EXPECT_EQ(
+            tv.source_offsets,
+            (std::vector<uint32_t>{0, 2, 4, 6, operand_offset, newline_offset,
+                                   uint32_t(source.size())}));
+        EXPECT_EQ(input.get_line_column(operand_offset), (std::pair{2u, 3u}));
+    }
+}
+
+TEST(Tokenizer, explicit_line_joins_before_code_preserve_indentation)
+{
+    CompilationUnit input(L"if True:\n"
+                          L"    \\\n"  // Joined blank line.
+                          L"\n"
+                          L"    \\\n"
+                          L"  \\\n"
+                          L"x = 1\n"
+                          L"y = 2\n");
+    TokenVector tv = tokenize(input).value();
+    EXPECT_EQ(tv.tokens,
+              (std::vector{Token::IF, Token::TRUE, Token::COLON, Token::NEWLINE,
+                           Token::INDENT, Token::NAME, Token::EQUAL,
+                           Token::INT_NUMBER, Token::NEWLINE, Token::DEDENT,
+                           Token::NAME, Token::EQUAL, Token::INT_NUMBER,
+                           Token::NEWLINE, Token::ENDMARKER}));
+}
+
+TEST(Tokenizer, explicit_line_joins_keep_token_and_comment_boundaries)
+{
+    CompilationUnit input(L"(first\\\n"
+                          L"second)  # comment \\\n"
+                          L"third \\\n"
+                          L"\n"
+                          L"fourth\n");
+    TokenVector tv = tokenize(input).value();
+    EXPECT_EQ(tv.tokens,
+              (std::vector{Token::LPAR, Token::NAME, Token::NAME, Token::RPAR,
+                           Token::NEWLINE, Token::NAME, Token::NEWLINE,
+                           Token::NAME, Token::NEWLINE, Token::ENDMARKER}));
+}
+
+TEST(Tokenizer, explicit_line_join_errors_point_after_the_backslash)
+{
+    struct Case
+    {
+        const wchar_t *source;
+        Token error;
+        uint32_t offset;
+    };
+    for(const Case &test: {
+            Case{L"x = 1 \\ \n2", Token::ERRORTOKEN_INVALID_LINE_JOIN, 7},
+            Case{L"x = 1 \\\t\n2", Token::ERRORTOKEN_INVALID_LINE_JOIN, 7},
+            Case{L"\\# comment\n2", Token::ERRORTOKEN_INVALID_LINE_JOIN, 1},
+            Case{L"x = 1 \\", Token::ERRORTOKEN_LINE_JOIN_EOF, 7},
+            Case{L"x = 1 \\\n", Token::ERRORTOKEN_LINE_JOIN_EOF, 7},
+            Case{L"\\\r\n", Token::ERRORTOKEN_LINE_JOIN_EOF, 1},
+        })
+    {
+        SCOPED_TRACE(test.source);
+        CompilationUnit input(test.source);
+        TokenVector tv = tokenize(input).value();
+        ASSERT_GE(tv.size(), 3u);
+        const size_t error_index = tv.size() - 3;
+        EXPECT_EQ(tv.tokens[error_index], test.error);
+        EXPECT_EQ(tv.source_offsets[error_index], test.offset);
+    }
+}
+
 TEST(Tokenizer, bad_indentation)
 {
     expect_tokenize_error(L"if True:\n"

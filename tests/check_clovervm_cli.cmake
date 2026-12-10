@@ -47,6 +47,24 @@ expect_cli(attached-command 0 "^attached\n$" "^$" "-cprint('attached')")
 expect_cli(command-with-operand 1 "^$" "cannot specify both" -c "print('unused')" extra)
 expect_cli(command-with-help 0 "Usage:" "^$" -c "print('unused')" --help)
 
+set(continued_source [=[x = 1 + \
+  2
+print(x)
+]=])
+file(WRITE "${TEST_DIR}/continued.py" "${continued_source}")
+expect_cli(script-line-continuation 0 "^3\n$" "^$" continued.py)
+expect_cli(command-line-continuation 0 "^3\n$" "^$" -c "${continued_source}")
+
+string(ASCII 92 backslash)
+expect_cli(command-line-continuation-location 1 "^$"
+    "SyntaxError: .*line 2, column 3" -c "x = 1 + ${backslash}\r\n  )")
+expect_cli(command-invalid-line-continuation 1 "^$"
+    "SyntaxError: unexpected character after line continuation character .*line 1, column 10"
+    -c "x = 1 + ${backslash} # comment\n2")
+expect_cli(command-line-continuation-eof 1 "^$"
+    "SyntaxError: unexpected EOF while parsing .*line 1, column 8"
+    -c "x = 1 ${backslash}\n")
+
 file(MAKE_DIRECTORY "${TEST_DIR}/nested")
 file(WRITE "${TEST_DIR}/nested/argparse_demo.py" [=[
 import argparse
@@ -191,6 +209,20 @@ function(expect_repl name input expected_output)
         message(FATAL_ERROR "${name} failed (${status})\noutput: ${output}")
     endif()
 endfunction()
+
+set(continuation_prompt "[.][.][.] ")
+expect_repl(repl-line-continuation
+    "x = 1 + ${backslash}\n  2\nx\n"
+    "^>>> ${continuation_prompt}>>> 3\n>>> \n$")
+expect_repl(repl-line-continuation-in-suite
+    "if True:\n    x = 1 + ${backslash}\n2\n\nx\n"
+    "^>>> ${continuation_prompt}${continuation_prompt}${continuation_prompt}>>> 3\n>>> \n$")
+expect_repl(repl-invalid-line-continuation
+    "x = 1 + ${backslash} # comment\n42\n"
+    "^>>> SyntaxError: unexpected character after line continuation character [^\n]*\n>>> 42\n>>> \n$")
+expect_repl(repl-line-continuation-stdin-eof
+    "x = 1 + ${backslash}\n"
+    "^>>> ${continuation_prompt}\n$")
 
 expect_repl(repl-flush-before-prompt [=[
 print('partial', end='')
