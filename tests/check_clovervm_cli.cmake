@@ -214,6 +214,21 @@ set(continuation_prompt "[.][.][.] ")
 expect_repl(repl-line-continuation
     "x = 1 + ${backslash}\n  2\nx\n"
     "^>>> ${continuation_prompt}>>> 3\n>>> \n$")
+expect_repl(repl-not-in-continuation
+    "print(1 not ${backslash}\nin [2])\n42\n"
+    "^>>> ${continuation_prompt}True\n>>> 42\n>>> \n$")
+expect_repl(repl-keyword-boundary-continuation
+    "print(1, 2, sep=\":\", ${backslash}\nend=\"!\")\n42\n"
+    "^>>> ${continuation_prompt}1:2!>>> 42\n>>> \n$")
+expect_repl(repl-keyword-name-continuation
+    "print(1, 2, sep=\":\", end${backslash}\n=\"!\")\n42\n"
+    "^>>> ${continuation_prompt}1:2!>>> 42\n>>> \n$")
+expect_repl(repl-invalid-keyword-join
+    "f(x=1, y${backslash}#bad\n42\n"
+    "^>>> SyntaxError: unexpected character after line continuation character .*line 1, column 10[^\n]*\n>>> 42\n>>> \n$")
+expect_repl(repl-positional-after-keyword
+    "f(x=1, y${backslash}\n + 1)\n42\n"
+    "^>>> ${continuation_prompt}SyntaxError: positional argument follows keyword argument\n>>> 42\n>>> \n$")
 expect_repl(repl-line-continuation-in-suite
     "if True:\n    x = 1 + ${backslash}\n2\n\nx\n"
     "^>>> ${continuation_prompt}${continuation_prompt}${continuation_prompt}>>> 3\n>>> \n$")

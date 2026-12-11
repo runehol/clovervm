@@ -296,6 +296,43 @@ TEST(Parser, line_join_at_eof_reports_current_indentation_level)
     }
 }
 
+TEST(Parser, interactive_comparison_and_keyword_joins)
+{
+    for(const wchar_t *prefix:
+        {L"print(1 not", L"print(1, 2, sep=':',", L"print(1, 2, sep=':', end",
+         L"print(**{}, end"})
+    {
+        SCOPED_TRACE(prefix);
+        for(const wchar_t *ending: {L"\\\n", L"\n"})
+        {
+            std::wstring source =
+                std::wstring(L"if True:\n    ") + prefix + ending;
+            CompileContinuationInfo continuation;
+            EXPECT_TRUE(parse_ast_with_start_rule(source.c_str(),
+                                                  StartRule::Interactive,
+                                                  &continuation)
+                            .has_exception());
+            EXPECT_TRUE(continuation.incomplete_input);
+            EXPECT_EQ(1u, continuation.next_indentation_level);
+        }
+    }
+}
+
+TEST(Parser, interactive_comparison_and_keyword_errors_are_final)
+{
+    for(const wchar_t *source:
+        {L"f(1 not \\#bad\n", L"f(x=1, \\#bad\n", L"f(x=1, y\\#bad\n",
+         L"f(1 not 2)\n", L"f(x=1, y)\n", L"f(x=1, 42)\n"})
+    {
+        SCOPED_TRACE(source);
+        CompileContinuationInfo continuation;
+        EXPECT_TRUE(parse_ast_with_start_rule(source, StartRule::Interactive,
+                                              &continuation)
+                        .has_exception());
+        EXPECT_FALSE(continuation.incomplete_input);
+    }
+}
+
 TEST(Parser, malformed_line_join_is_a_hard_syntax_error)
 {
     for(const wchar_t *source: {L"x = 1 + \\ \n", L"x = 1 + \\# comment\n"})
