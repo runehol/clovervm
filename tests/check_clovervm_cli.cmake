@@ -229,6 +229,18 @@ expect_repl(repl-invalid-keyword-join
 expect_repl(repl-positional-after-keyword
     "f(x=1, y${backslash}\n + 1)\n42\n"
     "^>>> ${continuation_prompt}SyntaxError: positional argument follows keyword argument\n>>> 42\n>>> \n$")
+expect_repl(repl-positional-only-continuation
+    "def f(x, /\n): print(x)\nf(7)\n"
+    "^>>> ${continuation_prompt}>>> 7\n>>> \n$")
+expect_repl(repl-kwargs-comma-continuation
+    "print((lambda **kw,${backslash}\n: 7)())\n42\n"
+    "^>>> ${continuation_prompt}7\n>>> 42\n>>> \n$")
+expect_repl(repl-parameter-default-continuation
+    "def f(x=1, y${backslash}\n=7): print(y)\nf()\n"
+    "^>>> ${continuation_prompt}>>> 7\n>>> \n$")
+expect_repl(repl-invalid-parameter-join
+    "def f(x=1, y${backslash}#bad\n42\n"
+    "^>>> SyntaxError: unexpected character after line continuation character .*line 1, column 14[^\n]*\n>>> 42\n>>> \n$")
 expect_repl(repl-line-continuation-in-suite
     "if True:\n    x = 1 + ${backslash}\n2\n\nx\n"
     "^>>> ${continuation_prompt}${continuation_prompt}${continuation_prompt}>>> 3\n>>> \n$")
