@@ -872,13 +872,8 @@ namespace cl
                     case Token::GREATER:
                     case Token::IN:
                     case Token::IS:
-                        valid_lookahead = true;
-                        break;
                     case Token::NOT:
-                        if(peek2() == Token::IN)
-                        {
-                            valid_lookahead = true;
-                        }
+                        valid_lookahead = true;
                         break;
                     default:
                         break;
@@ -939,9 +934,8 @@ namespace cl
             {
                 ok = AstOperatorKind::IN;
             }
-            else if(peek() == Token::NOT && peek2() == Token::IN)
+            else if(match(Token::NOT))
             {
-                CL_TRY(consume(Token::NOT));
                 CL_TRY(consume(Token::IN));
                 ok = AstOperatorKind::NOT_IN;
             }
@@ -1296,6 +1290,16 @@ namespace cl
                 {
                     if(seen_keyword)
                     {
+                        if(peek() == Token::NAME && is_tokenizer_error(peek2()))
+                        {
+                            advance();
+                        }
+                        if(is_tokenizer_error(peek()))
+                        {
+                            return raise_parse_error_for_tokenizer_error<
+                                int32_t>(peek(), source_pos_for_token(),
+                                         indentation_level);
+                        }
                         return Expected<int32_t>::raise_exception(
                             L"SyntaxError",
                             L"positional argument follows keyword argument");
