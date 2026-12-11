@@ -559,6 +559,7 @@ namespace cl
                    TValue<String> _name)
             : Object(cls, native_layout), defining_module(_defining_module),
               local_scope(_local_scope), name(_name),
+              lexical_qualname(Optional<TValue<String>>::none()),
               docstring(Optional<TValue<String>>::none()),
               compilation_unit(_compilation_unit)
         {
@@ -567,6 +568,8 @@ namespace cl
         Member<TValue<ModuleObject>> defining_module;
         MemberHeapPtr<Scope> local_scope;
         Member<TValue<String>> name;
+        // Source definitions only. Independent of mutable runtime names.
+        Member<Optional<TValue<String>>> lexical_qualname;
         Member<Optional<TValue<String>>> docstring;
         const CompilationUnit *compilation_unit;
         MemberHeapPtr<jit::JitCodeObject> jit_code;

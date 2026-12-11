@@ -217,6 +217,13 @@ namespace cl
             code_obj->name = name;
         }
 
+        void set_lexical_qualname(TValue<String> qualname)
+        {
+            assert_not_finalized();
+            code_obj->lexical_qualname =
+                Optional<TValue<String>>::some(qualname);
+        }
+
         void set_docstring(Optional<TValue<String>> docstring)
         {
             assert_not_finalized();

@@ -5539,6 +5539,209 @@ def read_dynamic(obj):
     }
 }
 
+TEST(Interpreter, intrinsic_registration_preserves_public_names)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+import builtins
+for name in ("isinstance", "issubclass", "setattr", "delattr", "callable",
+             "bin", "oct", "hex", "ord", "chr", "range", "__import__"):
+    fn = getattr(builtins, name)
+    assert fn.__name__ == fn.__qualname__ == name
+    assert fn.__module__ == "builtins"
+
+assert __import__("builtins") is builtins
+assert list(range(3)) == [0, 1, 2]
+assert list(range(2, 4)) == [2, 3]
+
+class Child(list): pass
+assert Child.append is list.append
+assert Child.append.__qualname__ == "list.append"
+assert str.__len__.__qualname__ == "str.__len__"
+assert list.pop.__qualname__ == "list.pop"
+assert list.pop([1, 2]) == 2
+
+def check_methods(obj, names):
+    methods = vars(obj.__class__)
+    for name in names:
+        assert methods[name].__name__ == name
+        assert methods[name].__qualname__ == obj.__class__.__name__ + "." + name
+
+for seq in ([], (), "", range(0), b"", bytearray()):
+    check_methods(iter(seq), ("__iter__", "__next__"))
+for view in ({}.keys(), {}.values(), {}.items()):
+    check_methods(view, ("__len__", "__iter__"))
+    check_methods(iter(view), ("__iter__", "__next__", "__length_hint__"))
+True
+)"));
+}
+
+TEST(Interpreter, generated_builtin_methods_use_declaring_class_names)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def check(owner, names):
+    for name in names:
+        fn = getattr(owner, name)
+        assert fn.__name__ == name
+        assert fn.__qualname__ == owner.__name__ + "." + name
+        assert fn.__module__ is None
+
+check(dict, ("__eq__", "__ne__", "__getitem__", "__contains__", "__setitem__",
+             "__delitem__", "get", "setdefault", "pop"))
+check(object, ("__ne__",))
+check(bool, ("__new__",))
+check(tuple, ("__new__",))
+check(OSError, ("__new__", "__init__"))
+
+class Child(dict): pass
+assert Child.get is dict.get
+assert Child.get.__qualname__ == "dict.get"
+assert bool.__new__(bool) is False
+assert tuple.__new__(tuple) == ()
+d = {}
+assert d.get("missing") is None
+assert d.setdefault("k") is None
+assert d.pop("k") is None
+assert d.pop("missing", 42) == 42
+True
+)"));
+}
+
+TEST(Interpreter, intrinsic_registration_snapshots_module_names)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+import builtins
+import _io
+import _random
+
+builtins.__name__ = "changed"
+_io.__name__ = "changed"
+_random.__name__ = "changed"
+assert ord.__module__ == "builtins"
+assert _io._decode_utf8_stream_chunk.__module__ == "_io"
+for name in ("seed_from_int", "seed_from_entropy", "random", "getrandbits",
+             "getstate", "restore_state"):
+    fn = getattr(_random, name)
+    assert fn.__module__ == "_random"
+    assert fn.__qualname__ == name
+assert list.append.__module__ is None
+True
+)"));
+}
+
+TEST(Interpreter, function_metadata_reads_share_receiver_slots)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    OwnedHeapPtr<CodeObject> module{context.compile_file(LR"(
+def read(fn):
+    return fn.__name__, fn.__qualname__, fn.__module__
+
+def source(): pass
+native = list.append
+assert source.__class__.__name__ == "function"
+assert read(native) == ("append", "list.append", None)
+assert read(source) == ("source", "source", "__main__")
+assert repr(source) == "<function source>"
+assert repr(native) == "<function object>"
+for fn in (source, native):
+    for field in ("__name__", "__qualname__", "__module__"):
+        assert vars(fn)[field] == getattr(fn, field)
+        try:
+            setattr(fn, field, "changed")
+            raise AssertionError
+        except AttributeError:
+            pass
+        try:
+            delattr(fn, field)
+            raise AssertionError
+        except AttributeError:
+            pass
+        try:
+            vars(fn)[field] = "changed"
+            raise AssertionError
+        except TypeError:
+            pass
+assert read(native) == ("append", "list.append", None)
+assert read(source) == ("source", "source", "__main__")
+)")};
+    ASSERT_FALSE(context.thread()
+                     ->run_clovervm_code_object(module.get())
+                     .is_exception_marker());
+    auto global = [&](const wchar_t *name) {
+        return load_global_from_module_for_test(module.get(),
+                                                interned_string(name));
+    };
+    auto *reader = native_cast<Function>(global(L"read"));
+    const auto &caches =
+        reader->code_object.extract()->inline_caches.attribute_read_caches;
+    ASSERT_EQ(3u, caches.size());
+    for(const auto &cache: caches)
+    {
+        EXPECT_TRUE(cache.matches(global(L"source")));
+        EXPECT_TRUE(cache.matches(global(L"native")));
+        EXPECT_EQ(AttributeReadPlanKind::ReceiverSlot, cache.plan.kind);
+        EXPECT_EQ(nullptr, cache.plan.storage_owner);
+    }
+}
+
+TEST(Interpreter, function_metadata_rejects_direct_mutation)
+{
+    expect_python_error(L"def f(): pass\nf.__name__ = 'other'\n",
+                        L"AttributeError", L"cannot assign attribute");
+    expect_python_error(L"def f(): pass\ndel f.__module__\n", L"AttributeError",
+                        L"");
+    expect_python_error(L"def f(): pass\nf.__class__.__repr__(1)\n",
+                        L"TypeError",
+                        L"function.__repr__ expects a function receiver");
+}
+
+TEST(Interpreter, function_metadata_survives_every_safepoint_reclamation)
+{
+    test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().request_safepoint();
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def rename_module():
+    global __name__
+    __name__ = 42
+    return 3
+
+def factory(x):
+    def captured():
+        return x
+    def both(y=rename_module()):
+        return x + y
+    def defaults(callback=lambda: 7):
+        return callback
+    return captured, both, defaults
+
+functions = factory(4)
+assert factory.__module__ == functions[0].__module__ == "__main__"
+assert functions[1].__module__ == functions[2].__module__ == 42
+assert functions[0]() == 4 and functions[1]() == 7 and functions[2]()() == 7
+assert functions[1].__qualname__ == "factory.<locals>.both"
+assert functions[2]().__name__ == "<lambda>"
+assert functions[2]().__qualname__ == "factory.<locals>.<lambda>"
+second = factory(8)[0]
+assert second.__code__ is functions[0].__code__
+assert second.__module__ == 42 and functions[0].__module__ == "__main__"
+
+class Outer:
+    class Inner:
+        def method(self):
+            return lambda: 1
+
+assert Outer.Inner.method.__qualname__ == "Outer.Inner.method"
+assert repr(Outer.Inner().method()) == "<function Outer.Inner.method.<locals>.<lambda>>"
+del __name__
+assert (lambda: None).__module__ is None
+True
+)"));
+}
+
 TEST(Interpreter, function_reads_cache_binding_and_return_bound_methods)
 {
     test::VmTestContext context;

@@ -329,41 +329,27 @@ namespace cl
             L"__clover_runtime_type__",
             CL_TRY(make_intrinsic_function(vm, builtin_runtime_type))
                 .raw_value());
-        install_builtin_function_binding(
-            vm, vm->global_builtins_module().extract(), L"isinstance",
-            CL_TRY(make_intrinsic_function(vm, builtin_isinstance))
-                .raw_value());
-        install_builtin_function_binding(
-            vm, vm->global_builtins_module().extract(), L"issubclass",
-            CL_TRY(make_intrinsic_function(vm, builtin_issubclass))
-                .raw_value());
-        install_builtin_function_binding(
-            vm, vm->global_builtins_module().extract(), L"setattr",
-            CL_TRY(make_intrinsic_function(vm, builtin_setattr)).raw_value());
-        install_builtin_function_binding(
-            vm, vm->global_builtins_module().extract(), L"delattr",
-            CL_TRY(make_intrinsic_function(vm, builtin_delattr)).raw_value());
-        install_builtin_function_binding(
-            vm, vm->global_builtins_module().extract(), L"callable",
-            CL_TRY(make_intrinsic_function(vm, builtin_callable)).raw_value());
-        install_builtin_function_binding(
-            vm, vm->global_builtins_module().extract(), L"bin",
-            CL_TRY(make_intrinsic_function(vm, builtin_int_base<1>))
-                .raw_value());
-        install_builtin_function_binding(
-            vm, vm->global_builtins_module().extract(), L"oct",
-            CL_TRY(make_intrinsic_function(vm, builtin_int_base<3>))
-                .raw_value());
-        install_builtin_function_binding(
-            vm, vm->global_builtins_module().extract(), L"hex",
-            CL_TRY(make_intrinsic_function(vm, builtin_int_base<4>))
-                .raw_value());
-        install_builtin_function_binding(
-            vm, vm->global_builtins_module().extract(), L"ord",
-            CL_TRY(make_intrinsic_function(vm, builtin_ord)).raw_value());
-        install_builtin_function_binding(
-            vm, vm->global_builtins_module().extract(), L"chr",
-            CL_TRY(make_intrinsic_function(vm, builtin_chr)).raw_value());
+        const BuiltinIntrinsicMethod functions[] = {
+            builtin_intrinsic_method(L"isinstance", builtin_isinstance),
+            builtin_intrinsic_method(L"issubclass", builtin_issubclass),
+            builtin_intrinsic_method(L"setattr", builtin_setattr),
+            builtin_intrinsic_method(L"delattr", builtin_delattr),
+            builtin_intrinsic_method(L"callable", builtin_callable),
+            builtin_intrinsic_method(L"bin", builtin_int_base<1>),
+            builtin_intrinsic_method(L"oct", builtin_int_base<3>),
+            builtin_intrinsic_method(L"hex", builtin_int_base<4>),
+            builtin_intrinsic_method(L"ord", builtin_ord),
+            builtin_intrinsic_method(L"chr", builtin_chr),
+        };
+        const auto metadata = NativeFunctionMetadata::for_builtin_module(
+            *vm->global_builtins_module().extract());
+        for(const auto &function: functions)
+        {
+            install_builtin_function_binding(
+                vm, vm->global_builtins_module().extract(), function.name,
+                CL_TRY(make_intrinsic_function(vm, function, metadata))
+                    .raw_value());
+        }
         install_builtin_function_binding(
             vm, implementation_module, L"_clover_builtin_getattr",
             CL_TRY(make_intrinsic_function(vm, builtin_getattr)).raw_value());

@@ -63,6 +63,7 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsButNotWeakCaches)
         nullptr, TValue<ModuleObject>::from_oop(module.get()), scope.get(),
         name.value()));
     code.get()->overflow_storage = overflow.get();
+    code.get()->lexical_qualname = Optional<TValue<String>>::some(name.value());
     code.get()->docstring = Optional<TValue<String>>(name.value());
     code.get()->function_keyword_remap.add(name.value(), 7);
     code.get()->constant_table.reserve(12);
@@ -95,11 +96,12 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsButNotWeakCaches)
     int32_t name_refs = name.extract()->refcount();
     int32_t replacement_refs = replacement.extract()->refcount();
     size_t zct_size = thread->zero_count_table_size();
-    expect_references(
-        code.get(), {code.get()->get_shape(), overflow.get(), module.get(),
-                     scope.get(), name.extract(), name.extract(), nullptr,
-                     names_backing, indexes_backing, name.extract(),
-                     name.extract(), nullptr, name.extract(), name.extract()});
+    expect_references(code.get(),
+                      {code.get()->get_shape(), overflow.get(), module.get(),
+                       scope.get(), name.extract(), name.extract(),
+                       name.extract(), nullptr, names_backing, indexes_backing,
+                       name.extract(), name.extract(), nullptr, name.extract(),
+                       name.extract()});
 
     size_t rewrites = 0;
     visit_strong_reference_slots(code.get(), [&](HeapReferenceSlot slot) {
@@ -109,8 +111,10 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsButNotWeakCaches)
             ++rewrites;
         }
     });
-    EXPECT_EQ(6u, rewrites);
+    EXPECT_EQ(7u, rewrites);
     EXPECT_EQ(replacement.value(), code.get()->name.value());
+    EXPECT_EQ(replacement.raw_value(),
+              code.get()->lexical_qualname.raw_value());
     EXPECT_EQ(replacement.raw_value(), code.get()->docstring.raw_value());
     EXPECT_EQ(replacement.raw_value(), code.get()->constant_table[0].value());
     EXPECT_EQ(replacement.raw_value(), code.get()->constant_table[1].value());

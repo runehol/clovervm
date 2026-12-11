@@ -16,6 +16,19 @@ namespace cl
 {
     class ClassObject;
     class VirtualMachine;
+    class ModuleObject;
+
+    struct NativeFunctionMetadata
+    {
+        Optional<TValue<String>> qualname = Optional<TValue<String>>::none();
+        Optional<TValue<String>> module = Optional<TValue<String>>::none();
+
+        static NativeFunctionMetadata
+        for_builtin_module(const ModuleObject &module);
+        static NativeFunctionMetadata
+        for_builtin_method(VirtualMachine *vm, const ClassObject &owner,
+                           TValue<String> name);
+    };
 
     class Function : public InlineSlotObject
     {
@@ -27,7 +40,10 @@ namespace cl
         static constexpr uint32_t kDefaultParametersSlot = 1;
         static constexpr uint32_t kDocstringSlot = 2;
         static constexpr uint32_t kClosureSlot = 3;
-        static constexpr uint32_t kPredefinedInlineSlotCount = kClosureSlot + 1;
+        static constexpr uint32_t kNameSlot = 4;
+        static constexpr uint32_t kQualnameSlot = 5;
+        static constexpr uint32_t kModuleSlot = 6;
+        static constexpr uint32_t kPredefinedInlineSlotCount = kModuleSlot + 1;
         static constexpr uint32_t kInlineSlotCount = kPredefinedInlineSlotCount;
 
         Function(
@@ -35,10 +51,17 @@ namespace cl
             Optional<TValue<String>> _docstring,
             Optional<TValue<Tuple>> _default_parameters =
                 Optional<TValue<Tuple>>::none(),
-            Optional<TValue<Tuple>> closure = Optional<TValue<Tuple>>::none())
+            Optional<TValue<Tuple>> closure = Optional<TValue<Tuple>>::none(),
+            NativeFunctionMetadata metadata = {})
             : InlineSlotObject(cls, native_layout), code_object(_code_object),
               default_parameters(_default_parameters), docstring(_docstring),
-              closure_(closure)
+              closure_(closure), name_(_code_object.extract()->name.value()),
+              qualname_(metadata.qualname.has_value()
+                            ? metadata.qualname.value()
+                            : initial_qualname(*_code_object.extract())),
+              module_(metadata.module.has_value()
+                          ? metadata.module.value().raw_value()
+                          : initial_module(*_code_object.extract()))
         {
             uint32_t n_freevars = _code_object.extract()->n_freevars;
             if(n_freevars != 0 || closure.has_value())
@@ -132,9 +155,13 @@ namespace cl
 
     private:
         Member<Optional<TValue<Tuple>>> closure_;
+        Member<TValue<String>> name_;
+        Member<TValue<String>> qualname_;
+        Member<Value> module_;
 
     public:
         Optional<TValue<Tuple>> closure() const { return closure_.value(); }
+        TValue<String> qualname() const { return qualname_.value(); }
 
         FunctionCallSignature call_signature;
 
@@ -143,6 +170,13 @@ namespace cl
         CL_DECLARE_STATIC_OBJECT_SIZE(Function);
 
     private:
+        static TValue<String> initial_qualname(const CodeObject &code)
+        {
+            auto qualname = code.lexical_qualname.value();
+            return qualname.has_value() ? qualname.value() : code.name.value();
+        }
+        static Value initial_module(const CodeObject &code);
+
         static void validate_closure(uint32_t n_freevars,
                                      Optional<TValue<Tuple>> closure);
 

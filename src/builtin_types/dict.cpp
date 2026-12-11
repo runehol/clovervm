@@ -532,13 +532,23 @@ namespace cl
                    : Value::False();
     }
 
+    static TValue<Function> make_generated_dict_method(
+        VirtualMachine *vm, TValue<CodeObject> code,
+        Optional<TValue<Tuple>> defaults = Optional<TValue<Tuple>>::none())
+    {
+        return vm->make_immortal_object_value<Function>(
+            code, Optional<TValue<String>>::none(), defaults,
+            Optional<TValue<Tuple>>::none(),
+            NativeFunctionMetadata::for_builtin_method(
+                vm, *vm->dict_class(), code.extract()->name.value()));
+    }
+
     static Expected<TValue<Function>>
-    make_dict_equal_function(VirtualMachine *vm)
+    make_dict_equal_function(VirtualMachine *vm, TValue<String> name)
     {
         Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
-        CodeObjectBuilder code(
-            vm, nullptr, vm->global_builtins_module(), scope,
-            vm->get_or_create_interned_string_value(L"<dict.__eq__>"));
+        CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
+                               name);
         code.configure_positional_function(2);
         code.function_signature().n_pos_or_kw_parameters = 0;
         uint8_t dict_class =
@@ -645,18 +655,16 @@ namespace cl
         TValue<CodeObject> object =
             TValue<CodeObject>::from_oop(CL_TRY(code.finalize()));
         return Expected<TValue<Function>>::ok(
-            vm->make_immortal_object_value<Function>(
-                object, Optional<TValue<String>>::none(),
-                Optional<TValue<Tuple>>::none()));
+            make_generated_dict_method(vm, object));
     }
 
     static Expected<TValue<Function>>
-    make_dict_not_equal_function(VirtualMachine *vm, TValue<Function> equal)
+    make_dict_not_equal_function(VirtualMachine *vm, TValue<String> name,
+                                 TValue<Function> equal)
     {
         Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
-        CodeObjectBuilder code(
-            vm, nullptr, vm->global_builtins_module(), scope,
-            vm->get_or_create_interned_string_value(L"<dict.__ne__>"));
+        CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
+                               name);
         code.configure_positional_function(2);
         code.function_signature().n_pos_or_kw_parameters = 0;
         uint8_t dict_class =
@@ -702,41 +710,35 @@ namespace cl
         TValue<CodeObject> object =
             TValue<CodeObject>::from_oop(CL_TRY(code.finalize()));
         return Expected<TValue<Function>>::ok(
-            vm->make_immortal_object_value<Function>(
-                object, Optional<TValue<String>>::none(),
-                Optional<TValue<Tuple>>::none()));
+            make_generated_dict_method(vm, object));
     }
 
     static Expected<TValue<Function>> make_dict_read_function(
-        VirtualMachine *vm, DictReadKind kind, ClassObject *type_error_class,
+        VirtualMachine *vm, TValue<String> name, DictReadKind kind,
+        ClassObject *type_error_class,
         TrustedHandlerResolver trusted_handler_resolver = nullptr)
     {
-        const wchar_t *name_text;
         IntrinsicFunction0 receiver_error_function;
         uint32_t n_parameters;
         switch(kind)
         {
             case DictReadKind::GetItem:
-                name_text = L"<dict.__getitem__>";
                 receiver_error_function = dict_getitem_receiver_error;
                 n_parameters = 2;
                 break;
             case DictReadKind::Get:
-                name_text = L"<dict.get>";
                 receiver_error_function = dict_get_receiver_error;
                 n_parameters = 3;
                 break;
             case DictReadKind::Contains:
-                name_text = L"<dict.__contains__>";
                 receiver_error_function = dict_contains_receiver_error;
                 n_parameters = 2;
                 break;
         }
 
         Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
-        CodeObjectBuilder code(
-            vm, nullptr, vm->global_builtins_module(), local_scope,
-            vm->get_or_create_interned_string_value(name_text));
+        CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
+                               local_scope, name);
         code.configure_positional_function(n_parameters);
         if(kind == DictReadKind::Get)
         {
@@ -877,8 +879,7 @@ namespace cl
                 make_single_default(vm, Value::None()));
         }
         return Expected<TValue<Function>>::ok(
-            vm->make_immortal_object_value<Function>(
-                code_object, Optional<TValue<String>>::none(), defaults));
+            make_generated_dict_method(vm, code_object, defaults));
     }
 
     // Emits a restartable probe. The caller owns the found/missing actions.
@@ -989,27 +990,24 @@ namespace cl
     }
 
     static Expected<TValue<Function>> make_dict_insert_function(
-        VirtualMachine *vm, DictInsertKind kind, ClassObject *type_error_class,
+        VirtualMachine *vm, TValue<String> name, DictInsertKind kind,
+        ClassObject *type_error_class,
         TrustedHandlerResolver trusted_handler_resolver = nullptr)
     {
-        const wchar_t *name_text;
         IntrinsicFunction0 receiver_error_function;
         switch(kind)
         {
             case DictInsertKind::SetItem:
-                name_text = L"<dict.__setitem__>";
                 receiver_error_function = dict_setitem_receiver_error;
                 break;
             case DictInsertKind::SetDefault:
-                name_text = L"<dict.setdefault>";
                 receiver_error_function = dict_setdefault_receiver_error;
                 break;
         }
 
         Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
-        CodeObjectBuilder code(
-            vm, nullptr, vm->global_builtins_module(), local_scope,
-            vm->get_or_create_interned_string_value(name_text));
+        CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
+                               local_scope, name);
         code.configure_positional_function(3);
         if(kind == DictInsertKind::SetDefault)
         {
@@ -1116,25 +1114,20 @@ namespace cl
                 make_single_default(vm, Value::None()));
         }
         return Expected<TValue<Function>>::ok(
-            vm->make_immortal_object_value<Function>(
-                code_object, Optional<TValue<String>>::none(), defaults));
+            make_generated_dict_method(vm, code_object, defaults));
     }
 
     static Expected<TValue<Function>> make_dict_delete_function(
-        VirtualMachine *vm, DictDeleteKind kind, ClassObject *type_error_class,
-        Value pop_missing_sentinel,
+        VirtualMachine *vm, TValue<String> name, DictDeleteKind kind,
+        ClassObject *type_error_class, Value pop_missing_sentinel,
         TrustedHandlerResolver trusted_handler_resolver = nullptr)
     {
-        const wchar_t *name_text = kind == DictDeleteKind::DelItem
-                                       ? L"<dict.__delitem__>"
-                                       : L"<dict.pop>";
         IntrinsicFunction0 receiver_error_function =
             kind == DictDeleteKind::DelItem ? dict_delitem_receiver_error
                                             : dict_pop_receiver_error;
         Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
-        CodeObjectBuilder code(
-            vm, nullptr, vm->global_builtins_module(), local_scope,
-            vm->get_or_create_interned_string_value(name_text));
+        CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
+                               local_scope, name);
         code.configure_positional_function(kind == DictDeleteKind::DelItem ? 2
                                                                            : 3);
         if(kind == DictDeleteKind::Pop)
@@ -1311,8 +1304,7 @@ namespace cl
                 make_single_default(vm, pop_missing_sentinel));
         }
         return Expected<TValue<Function>>::ok(
-            vm->make_immortal_object_value<Function>(
-                code_object, Optional<TValue<String>>::none(), defaults));
+            make_generated_dict_method(vm, code_object, defaults));
     }
 
     static Value normalize_call_keyword_key(ThreadState *thread, Value,
@@ -1692,47 +1684,54 @@ namespace cl
         DescriptorFlags method_flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
-        auto install_generated = [&](const wchar_t *name, DictReadKind kind,
-                                     TrustedHandlerResolver resolver =
-                                         nullptr) {
-            bool stored = cls->define_own_property(
-                vm->get_or_create_interned_string_value(name),
-                unwrap_bootstrap_expected(
-                    vm,
-                    make_dict_read_function(vm, kind, type_error_class,
-                                            resolver),
-                    "creating generated dict read function")
-                    .raw_value(),
-                method_flags);
-            assert(stored);
-            (void)stored;
-        };
-        auto install_generated_insert =
-            [&](const wchar_t *name, DictInsertKind kind,
+        auto install_generated =
+            [&](const wchar_t *name_text, DictReadKind kind,
                 TrustedHandlerResolver resolver = nullptr) {
+                TValue<String> name =
+                    vm->get_or_create_interned_string_value(name_text);
                 bool stored = cls->define_own_property(
-                    vm->get_or_create_interned_string_value(name),
+                    name,
                     unwrap_bootstrap_expected(
                         vm,
-                        make_dict_insert_function(vm, kind, type_error_class,
-                                                  resolver),
+                        make_dict_read_function(vm, name, kind,
+                                                type_error_class, resolver),
+                        "creating generated dict read function")
+                        .raw_value(),
+                    method_flags);
+                assert(stored);
+                (void)stored;
+            };
+        auto install_generated_insert =
+            [&](const wchar_t *name_text, DictInsertKind kind,
+                TrustedHandlerResolver resolver = nullptr) {
+                TValue<String> name =
+                    vm->get_or_create_interned_string_value(name_text);
+                bool stored = cls->define_own_property(
+                    name,
+                    unwrap_bootstrap_expected(
+                        vm,
+                        make_dict_insert_function(vm, name, kind,
+                                                  type_error_class, resolver),
                         "creating generated dict insertion function")
                         .raw_value(),
                     method_flags);
                 assert(stored);
                 (void)stored;
             };
+        TValue<String> equal_name =
+            vm->get_or_create_interned_string_value(L"__eq__");
         TValue<Function> equal = unwrap_bootstrap_expected(
-            vm, make_dict_equal_function(vm), "creating dict equality");
+            vm, make_dict_equal_function(vm, equal_name),
+            "creating dict equality");
+        TValue<String> not_equal_name =
+            vm->get_or_create_interned_string_value(L"__ne__");
         TValue<Function> not_equal = unwrap_bootstrap_expected(
-            vm, make_dict_not_equal_function(vm, equal),
+            vm, make_dict_not_equal_function(vm, not_equal_name, equal),
             "creating dict inequality");
         bool equal_stored = cls->define_own_property(
-            vm->get_or_create_interned_string_value(L"__eq__"),
-            equal.raw_value(), method_flags);
+            equal_name, equal.raw_value(), method_flags);
         bool not_equal_stored = cls->define_own_property(
-            vm->get_or_create_interned_string_value(L"__ne__"),
-            not_equal.raw_value(), method_flags);
+            not_equal_name, not_equal.raw_value(), method_flags);
         assert(equal_stored && not_equal_stored);
         (void)equal_stored;
         (void)not_equal_stored;
@@ -1741,12 +1740,14 @@ namespace cl
         install_generated_insert(L"__setitem__", DictInsertKind::SetItem,
                                  resolve_trusted_dict_setitem_handler);
         {
+            TValue<String> name =
+                vm->get_or_create_interned_string_value(L"__delitem__");
             bool stored = cls->define_own_property(
-                vm->get_or_create_interned_string_value(L"__delitem__"),
+                name,
                 unwrap_bootstrap_expected(
                     vm,
                     make_dict_delete_function(
-                        vm, DictDeleteKind::DelItem, type_error_class,
+                        vm, name, DictDeleteKind::DelItem, type_error_class,
                         Value::None(), resolve_trusted_dict_delitem_handler),
                     "creating generated dict delitem function")
                     .raw_value(),
@@ -1761,11 +1762,13 @@ namespace cl
         TValue<Tuple> pop_missing_sentinel =
             vm->make_immortal_object_value<Tuple>(0);
         {
+            TValue<String> name =
+                vm->get_or_create_interned_string_value(L"pop");
             bool stored = cls->define_own_property(
-                vm->get_or_create_interned_string_value(L"pop"),
+                name,
                 unwrap_bootstrap_expected(
                     vm,
-                    make_dict_delete_function(vm, DictDeleteKind::Pop,
+                    make_dict_delete_function(vm, name, DictDeleteKind::Pop,
                                               type_error_class,
                                               pop_missing_sentinel.raw_value()),
                     "creating generated dict pop function")

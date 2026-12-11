@@ -1607,20 +1607,23 @@ namespace cl
             get_or_create_interned_string_value(L"Ellipsis"),
             Value::Ellipsis());
 
-        TValue<String> range_name =
-            get_or_create_interned_string_value(L"range");
         TValue<Tuple> range_defaults = make_object_value<Tuple>(2);
         range_defaults.extract()->initialize_item_unchecked(0, Value::None());
         range_defaults.extract()->initialize_item_unchecked(1, Value::None());
+        const auto builtin_metadata =
+            NativeFunctionMetadata::for_builtin_module(*builtins_module);
+        const auto range_method = with_defaults(
+            builtin_intrinsic_method(L"range", builtin_range), range_defaults);
         ThreadState *thread = get_default_thread();
-        range_builtin = unwrap_bootstrap_expected(
-                            this,
-                            make_intrinsic_function(
-                                this, builtin_range,
-                                Optional<TValue<Tuple>>::some(range_defaults)),
-                            "installing range")
-                            .raw_value();
-        install_builtin_binding(range_name, range_builtin);
+        range_builtin =
+            unwrap_bootstrap_expected(
+                this,
+                make_intrinsic_function(this, range_method, builtin_metadata),
+                "installing range")
+                .raw_value();
+        install_builtin_binding(
+            get_or_create_interned_string_value(range_method.name),
+            range_builtin);
         for(const wchar_t *alias: {L"IOError", L"EnvironmentError"})
             install_builtin_binding(get_or_create_interned_string_value(alias),
                                     Value::from_oop(class_for_native_layout(
@@ -1630,8 +1633,6 @@ namespace cl
             install_builtin_function_bindings(this, implementation_module),
             "installing builtin functions");
 
-        TValue<String> import_name =
-            get_or_create_interned_string_value(L"__import__");
         TValue<Tuple> import_defaults = make_object_value<Tuple>(4);
         import_defaults.extract()->initialize_item_unchecked(0, Value::None());
         import_defaults.extract()->initialize_item_unchecked(1, Value::None());
@@ -1639,13 +1640,14 @@ namespace cl
             2, make_object_value<Tuple>(0).raw_value());
         import_defaults.extract()->initialize_item_unchecked(
             3, Value::from_smi(0));
+        const auto import_method = with_defaults(
+            builtin_intrinsic_method(L"__import__", builtin_import),
+            import_defaults);
         install_builtin_binding(
-            import_name,
+            get_or_create_interned_string_value(import_method.name),
             unwrap_bootstrap_expected(
                 this,
-                make_intrinsic_function(
-                    this, builtin_import,
-                    Optional<TValue<Tuple>>::some(import_defaults)),
+                make_intrinsic_function(this, import_method, builtin_metadata),
                 "installing __import__")
                 .raw_value());
 

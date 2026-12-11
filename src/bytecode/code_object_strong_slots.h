@@ -14,6 +14,7 @@ namespace cl
         visitor(HeapReferenceSlot(&defining_module));
         visitor(HeapReferenceSlot(&local_scope));
         visitor(HeapReferenceSlot(&name));
+        visitor(HeapReferenceSlot(&lexical_qualname));
         visitor(HeapReferenceSlot(&docstring));
         visitor(HeapReferenceSlot(&jit_code));
         function_keyword_remap.keyword_bindable_names

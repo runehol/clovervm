@@ -6,6 +6,7 @@
 #include <cassert>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -147,7 +148,7 @@ namespace cl
             Expected<CompilationScopeAnalysis> run()
             {
                 CL_TRY(analyze_scope(av.root_node, CodegenMode::Module, {},
-                                     nullptr));
+                                     nullptr, {}));
                 return Expected<CompilationScopeAnalysis>::ok(
                     std::move(compilation));
             }
@@ -156,11 +157,45 @@ namespace cl
             const AstVector &av;
             CompilationScopeAnalysis compilation;
 
+            std::wstring child_qualname(const AnalysisState &parent,
+                                        int32_t definition_idx) const
+            {
+                std::wstring_view name = L"<lambda>";
+                if(av.kinds[definition_idx].node_kind !=
+                   AstNodeKind::EXPRESSION_LAMBDA)
+                {
+                    Value identifier = av.constants[definition_idx];
+                    name = string_view(ast_string_constant(identifier));
+                    // Named definitions have already been collected. Only an
+                    // explicit global directive gives one a global binding
+                    // here.
+                    const BindingInfo *binding =
+                        find_binding(parent, identifier);
+                    if(binding != nullptr &&
+                       binding->scope == BindingScope::Global)
+                    {
+                        return std::wstring(name);
+                    }
+                }
+                if(parent.result.mode == CodegenMode::Module)
+                {
+                    return std::wstring(name);
+                }
+                std::wstring result = parent.result.lexical_qualname;
+                result += parent.result.mode == CodegenMode::Function
+                              ? L".<locals>."
+                              : L".";
+                result += name;
+                return result;
+            }
+
             Expected<void> analyze_scope(int32_t body_idx, CodegenMode mode,
                                          const AstChildren &param_children,
-                                         AnalysisState *parent)
+                                         AnalysisState *parent,
+                                         std::wstring lexical_qualname)
             {
                 AnalysisState analysis(mode, parent);
+                analysis.result.lexical_qualname = std::move(lexical_qualname);
                 auto declarations = CL_TRY(
                     validate_declarations(mode, body_idx, param_children));
                 for(auto [name, kind]: declarations.directives)
@@ -198,15 +233,17 @@ namespace cl
                     if(av.kinds[definition_idx].node_kind ==
                        AstNodeKind::STATEMENT_CLASS_DEF)
                     {
-                        CL_TRY(analyze_scope(children[1], CodegenMode::Class,
-                                             {}, &analysis));
+                        CL_TRY(analyze_scope(
+                            children[1], CodegenMode::Class, {}, &analysis,
+                            child_qualname(analysis, definition_idx)));
                     }
                     else
                     {
                         CL_TRY(analyze_scope(
                             children[1], CodegenMode::Function,
                             signature_parameter_nodes(av, children[0]),
-                            &analysis));
+                            &analysis,
+                            child_qualname(analysis, definition_idx)));
                     }
                 }
                 assign_slots(analysis, parameter_binding_end,

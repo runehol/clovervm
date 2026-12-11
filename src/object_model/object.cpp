@@ -197,12 +197,11 @@ namespace cl
     }
 
     static Expected<TValue<Function>>
-    make_object_not_equal_function(VirtualMachine *vm)
+    make_object_not_equal_function(VirtualMachine *vm, TValue<String> name)
     {
         Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
-        CodeObjectBuilder code(
-            vm, nullptr, vm->global_builtins_module(), scope,
-            vm->get_or_create_interned_string_value(L"<object.__ne__>"));
+        CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
+                               name);
         code.configure_positional_function(2);
         code.function_signature().n_pos_or_kw_parameters = 0;
         uint8_t object_class =
@@ -253,10 +252,18 @@ namespace cl
             CL_TRY(code.emit_to_bool_not(0));
             CL_TRY(code.emit_return(0));
         }
-        return code.finalize_immortal_function(
-            vm, Optional<TValue<String>>::some(
+        TValue<CodeObject> object =
+            TValue<CodeObject>::from_oop(CL_TRY(code.finalize()));
+        return Expected<TValue<Function>>::ok(
+            vm->make_immortal_object_value<Function>(
+                object,
+                Optional<TValue<String>>::some(
                     vm->get_or_create_interned_string_value(
-                        L"Return self != value.")));
+                        L"Return self != value.")),
+                Optional<TValue<Tuple>>::none(),
+                Optional<TValue<Tuple>>::none(),
+                NativeFunctionMetadata::for_builtin_method(
+                    vm, *vm->object_class(), name)));
     }
 
     void install_object_class_methods(VirtualMachine *vm)
@@ -274,12 +281,13 @@ namespace cl
             install_builtin_intrinsic_methods(vm, vm->object_class(), methods,
                                               std::size(methods)),
             "installing intrinsic methods");
-        TValue<Function> not_equal =
-            unwrap_bootstrap_expected(vm, make_object_not_equal_function(vm),
-                                      "creating object inequality");
+        TValue<String> name =
+            vm->get_or_create_interned_string_value(L"__ne__");
+        TValue<Function> not_equal = unwrap_bootstrap_expected(
+            vm, make_object_not_equal_function(vm, name),
+            "creating object inequality");
         bool stored = vm->object_class()->define_own_property(
-            vm->get_or_create_interned_string_value(L"__ne__"),
-            not_equal.raw_value(),
+            name, not_equal.raw_value(),
             descriptor_flag(DescriptorFlag::ReadOnly) |
                 descriptor_flag(DescriptorFlag::StableSlot));
         assert(stored);

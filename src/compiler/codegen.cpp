@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <fmt/core.h>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace cl
@@ -3999,6 +4000,17 @@ namespace cl
             TValue<String>::from_value_assumed(av.constants[expression_idx]));
     }
 
+    static TValue<String> materialize_qualname(const ScopeAnalysis &scope,
+                                               TValue<String> short_name)
+    {
+        std::wstring_view qualname = scope.lexical_qualname;
+        if(qualname == string_view(short_name))
+        {
+            return short_name;
+        }
+        return make_object_value<String>(qualname);
+    }
+
     Expected<CodeObject *>
     codegen_function(const AstVector &av,
                      const CompilationScopeAnalysis &scopes,
@@ -4012,8 +4024,8 @@ namespace cl
             CL_TRY(supported_runtime_parameter_order(av, children[0]));
         Scope *local_scope =
             make_internal_raw<Scope>(parent_code_obj->local_scope());
-        install_scope_layout(*local_scope,
-                             scopes.scopes_by_body.at(children[1]));
+        const ScopeAnalysis &scope = scopes.scopes_by_body.at(children[1]);
+        install_scope_layout(*local_scope, scope);
         TValue<String> function_name =
             is_lambda
                 ? interned_string(L"<lambda>")
@@ -4022,6 +4034,8 @@ namespace cl
                                   TValue<ModuleObject>::from_oop(module),
                                   local_scope, function_name,
                                   is_lambda ? av.source_offsets[node_idx] : 0);
+        fun_obj.set_lexical_qualname(
+            materialize_qualname(scope, function_name));
 
         if(!is_lambda)
         {
@@ -4080,10 +4094,13 @@ namespace cl
         int32_t body_idx = children[1];
         Scope *local_scope =
             make_internal_raw<Scope>(parent_code_obj->local_scope());
-        install_scope_layout(*local_scope, scopes.scopes_by_body.at(body_idx));
+        const ScopeAnalysis &scope = scopes.scopes_by_body.at(body_idx);
+        install_scope_layout(*local_scope, scope);
         CodeObjectBuilder class_obj(av.compilation_unit,
                                     TValue<ModuleObject>::from_oop(module),
                                     local_scope, parent_code_obj->name());
+        class_obj.set_lexical_qualname(
+            materialize_qualname(scope, ast_string_constant(av, node_idx)));
 
         class_obj.n_parameters() = ClassBodyParameterCount;
         AstCodegen class_builder(av, &class_obj, scopes, body_idx,

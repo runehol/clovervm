@@ -204,21 +204,17 @@ namespace cl
     {
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictKeysView};
-        BuiltinClassMethod methods[] = {
-            {vm->get_or_create_interned_string_value(L"__len__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, native_dict_keys_view_len),
-                 "creating intrinsic function")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__iter__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, native_dict_keys_view_iter),
-                 "creating intrinsic function")
-                 .raw_value()},
-        };
         ClassObject *cls = ClassObject::make_builtin_class<DictKeysView>(
-            vm->get_or_create_interned_string_value(L"dict_keys"), 0, methods,
-            std::size(methods), vm->object_class(), SubclassPolicy::Disallowed);
+            vm->get_or_create_interned_string_value(L"dict_keys"), 0, nullptr,
+            0, vm->object_class(), SubclassPolicy::Disallowed);
+        const BuiltinIntrinsicMethod methods[] = {
+            builtin_intrinsic_method(L"__len__", native_dict_keys_view_len),
+            builtin_intrinsic_method(L"__iter__", native_dict_keys_view_iter),
+        };
+        unwrap_bootstrap_expected(vm,
+                                  install_builtin_intrinsic_methods(
+                                      vm, cls, methods, std::size(methods)),
+                                  "installing intrinsic methods");
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }
@@ -227,21 +223,17 @@ namespace cl
     {
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictValuesView};
-        BuiltinClassMethod methods[] = {
-            {vm->get_or_create_interned_string_value(L"__len__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, native_dict_values_view_len),
-                 "creating intrinsic function")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__iter__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, native_dict_values_view_iter),
-                 "creating intrinsic function")
-                 .raw_value()},
-        };
         ClassObject *cls = ClassObject::make_builtin_class<DictValuesView>(
-            vm->get_or_create_interned_string_value(L"dict_values"), 0, methods,
-            std::size(methods), vm->object_class(), SubclassPolicy::Disallowed);
+            vm->get_or_create_interned_string_value(L"dict_values"), 0, nullptr,
+            0, vm->object_class(), SubclassPolicy::Disallowed);
+        const BuiltinIntrinsicMethod methods[] = {
+            builtin_intrinsic_method(L"__len__", native_dict_values_view_len),
+            builtin_intrinsic_method(L"__iter__", native_dict_values_view_iter),
+        };
+        unwrap_bootstrap_expected(vm,
+                                  install_builtin_intrinsic_methods(
+                                      vm, cls, methods, std::size(methods)),
+                                  "installing intrinsic methods");
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }
@@ -250,21 +242,17 @@ namespace cl
     {
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictItemsView};
-        BuiltinClassMethod methods[] = {
-            {vm->get_or_create_interned_string_value(L"__len__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, native_dict_items_view_len),
-                 "creating intrinsic function")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__iter__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, native_dict_items_view_iter),
-                 "creating intrinsic function")
-                 .raw_value()},
-        };
         ClassObject *cls = ClassObject::make_builtin_class<DictItemsView>(
-            vm->get_or_create_interned_string_value(L"dict_items"), 0, methods,
-            std::size(methods), vm->object_class(), SubclassPolicy::Disallowed);
+            vm->get_or_create_interned_string_value(L"dict_items"), 0, nullptr,
+            0, vm->object_class(), SubclassPolicy::Disallowed);
+        const BuiltinIntrinsicMethod methods[] = {
+            builtin_intrinsic_method(L"__len__", native_dict_items_view_len),
+            builtin_intrinsic_method(L"__iter__", native_dict_items_view_iter),
+        };
+        unwrap_bootstrap_expected(vm,
+                                  install_builtin_intrinsic_methods(
+                                      vm, cls, methods, std::size(methods)),
+                                  "installing intrinsic methods");
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }
@@ -273,29 +261,22 @@ namespace cl
     {
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictKeyIterator};
-        BuiltinClassMethod methods[] = {
-            {vm->get_or_create_interned_string_value(L"__iter__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, native_dict_key_iterator_iter),
-                 "creating intrinsic function")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__next__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, native_dict_key_iterator_next),
-                 "creating intrinsic function")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__length_hint__"),
-             unwrap_bootstrap_expected(
-                 vm,
-                 make_intrinsic_function(
-                     vm, native_dict_iterator_length_hint<DictKeyIterator>),
-                 "creating intrinsic function")
-                 .raw_value()},
-        };
         ClassObject *cls = ClassObject::make_builtin_class<DictKeyIterator>(
             vm->get_or_create_interned_string_value(L"dict_keyiterator"), 0,
-            methods, std::size(methods), vm->object_class(),
-            SubclassPolicy::Disallowed);
+            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
+        const BuiltinIntrinsicMethod methods[] = {
+            builtin_intrinsic_method(L"__iter__",
+                                     native_dict_key_iterator_iter),
+            builtin_intrinsic_method(L"__next__",
+                                     native_dict_key_iterator_next),
+            builtin_intrinsic_method(
+                L"__length_hint__",
+                native_dict_iterator_length_hint<DictKeyIterator>),
+        };
+        unwrap_bootstrap_expected(vm,
+                                  install_builtin_intrinsic_methods(
+                                      vm, cls, methods, std::size(methods)),
+                                  "installing intrinsic methods");
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }
@@ -304,31 +285,22 @@ namespace cl
     {
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictValueIterator};
-        BuiltinClassMethod methods[] = {
-            {vm->get_or_create_interned_string_value(L"__iter__"),
-             unwrap_bootstrap_expected(
-                 vm,
-                 make_intrinsic_function(vm, native_dict_value_iterator_iter),
-                 "creating intrinsic function")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__next__"),
-             unwrap_bootstrap_expected(
-                 vm,
-                 make_intrinsic_function(vm, native_dict_value_iterator_next),
-                 "creating intrinsic function")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__length_hint__"),
-             unwrap_bootstrap_expected(
-                 vm,
-                 make_intrinsic_function(
-                     vm, native_dict_iterator_length_hint<DictValueIterator>),
-                 "creating intrinsic function")
-                 .raw_value()},
-        };
         ClassObject *cls = ClassObject::make_builtin_class<DictValueIterator>(
             vm->get_or_create_interned_string_value(L"dict_valueiterator"), 0,
-            methods, std::size(methods), vm->object_class(),
-            SubclassPolicy::Disallowed);
+            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
+        const BuiltinIntrinsicMethod methods[] = {
+            builtin_intrinsic_method(L"__iter__",
+                                     native_dict_value_iterator_iter),
+            builtin_intrinsic_method(L"__next__",
+                                     native_dict_value_iterator_next),
+            builtin_intrinsic_method(
+                L"__length_hint__",
+                native_dict_iterator_length_hint<DictValueIterator>),
+        };
+        unwrap_bootstrap_expected(vm,
+                                  install_builtin_intrinsic_methods(
+                                      vm, cls, methods, std::size(methods)),
+                                  "installing intrinsic methods");
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }
@@ -337,31 +309,22 @@ namespace cl
     {
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictItemIterator};
-        BuiltinClassMethod methods[] = {
-            {vm->get_or_create_interned_string_value(L"__iter__"),
-             unwrap_bootstrap_expected(
-                 vm,
-                 make_intrinsic_function(vm, native_dict_item_iterator_iter),
-                 "creating intrinsic function")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__next__"),
-             unwrap_bootstrap_expected(
-                 vm,
-                 make_intrinsic_function(vm, native_dict_item_iterator_next),
-                 "creating intrinsic function")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__length_hint__"),
-             unwrap_bootstrap_expected(
-                 vm,
-                 make_intrinsic_function(
-                     vm, native_dict_iterator_length_hint<DictItemIterator>),
-                 "creating intrinsic function")
-                 .raw_value()},
-        };
         ClassObject *cls = ClassObject::make_builtin_class<DictItemIterator>(
             vm->get_or_create_interned_string_value(L"dict_itemiterator"), 0,
-            methods, std::size(methods), vm->object_class(),
-            SubclassPolicy::Disallowed);
+            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
+        const BuiltinIntrinsicMethod methods[] = {
+            builtin_intrinsic_method(L"__iter__",
+                                     native_dict_item_iterator_iter),
+            builtin_intrinsic_method(L"__next__",
+                                     native_dict_item_iterator_next),
+            builtin_intrinsic_method(
+                L"__length_hint__",
+                native_dict_iterator_length_hint<DictItemIterator>),
+        };
+        unwrap_bootstrap_expected(vm,
+                                  install_builtin_intrinsic_methods(
+                                      vm, cls, methods, std::size(methods)),
+                                  "installing intrinsic methods");
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }

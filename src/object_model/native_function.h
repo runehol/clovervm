@@ -114,7 +114,8 @@ namespace cl
                                 Optional<TValue<Tuple>>::none());
     Expected<TValue<Function>>
     make_intrinsic_function(VirtualMachine *vm,
-                            const BuiltinIntrinsicMethod &method);
+                            const BuiltinIntrinsicMethod &method,
+                            NativeFunctionMetadata metadata = {});
     Expected<TValue<Function>>
     make_extension_function(VirtualMachine *vm, TValue<String> name,
                             clover_extension_fn_0 function,

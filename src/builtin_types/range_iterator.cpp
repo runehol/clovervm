@@ -49,22 +49,17 @@ namespace cl
     {
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::RangeIterator};
-        BuiltinClassMethod methods[] = {
-            {vm->get_or_create_interned_string_value(L"__iter__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, native_range_iterator_iter),
-                 "creating intrinsic function")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__next__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, native_range_iterator_next),
-                 "creating intrinsic function")
-                 .raw_value()},
-        };
         ClassObject *cls = ClassObject::make_builtin_class<RangeIterator>(
             vm->get_or_create_interned_string_value(L"range_iterator"), 0,
-            methods, std::size(methods), vm->object_class(),
-            SubclassPolicy::Disallowed);
+            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
+        const BuiltinIntrinsicMethod methods[] = {
+            builtin_intrinsic_method(L"__iter__", native_range_iterator_iter),
+            builtin_intrinsic_method(L"__next__", native_range_iterator_next),
+        };
+        unwrap_bootstrap_expected(vm,
+                                  install_builtin_intrinsic_methods(
+                                      vm, cls, methods, std::size(methods)),
+                                  "installing intrinsic methods");
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }
