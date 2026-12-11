@@ -18,7 +18,9 @@ assert m.__self__ is o
 assert callable(m)
 assert m(1, extra=2) == (o, 1, 2)
 assert m(*(3,), **{"extra": 4}) == (o, 3, 4)
-assert repr(m) == "<bound method f of receiver>"
+assert repr(m) == "<bound method Receiver.f of receiver>"
+assert repr([].append) == "<bound method list.append of []>"
+assert repr({}.get) == "<bound method dict.get of {}>"
 
 saved = o.f
 assert saved is not o.f

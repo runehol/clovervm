@@ -51,8 +51,7 @@ namespace cl
         if(auto *function =
                try_native_cast<Function>(method.extract()->callable()))
         {
-            builder.append_string(
-                function->code_object.extract()->name.value());
+            builder.append_string(function->qualname());
         }
         else
         {
