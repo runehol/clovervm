@@ -5539,6 +5539,34 @@ def read_dynamic(obj):
     }
 }
 
+TEST(Interpreter, intrinsic_registration_preserves_public_names)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+import builtins
+for name in ("isinstance", "issubclass", "setattr", "delattr", "callable",
+             "bin", "oct", "hex", "ord", "chr", "range", "__import__"):
+    fn = getattr(builtins, name)
+    assert fn.__name__ == fn.__qualname__ == name
+
+assert __import__("builtins") is builtins
+assert list(range(3)) == [0, 1, 2]
+assert list(range(2, 4)) == [2, 3]
+
+def check_methods(obj, names):
+    methods = vars(obj.__class__)
+    for name in names:
+        assert methods[name].__name__ == name
+
+for seq in ([], (), "", range(0), b"", bytearray()):
+    check_methods(iter(seq), ("__iter__", "__next__"))
+for view in ({}.keys(), {}.values(), {}.items()):
+    check_methods(view, ("__len__", "__iter__"))
+    check_methods(iter(view), ("__iter__", "__next__", "__length_hint__"))
+True
+)"));
+}
+
 TEST(Interpreter, function_metadata_reads_share_receiver_slots)
 {
     test::VmTestContext context;

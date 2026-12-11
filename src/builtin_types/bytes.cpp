@@ -1826,21 +1826,17 @@ namespace cl
     {
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::BytesIterator};
-        BuiltinClassMethod methods[] = {
-            {vm->get_or_create_interned_string_value(L"__iter__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, bytes_iterator_iter),
-                 "bytes iterator")
-                 .raw_value()},
-            {vm->get_or_create_interned_string_value(L"__next__"),
-             unwrap_bootstrap_expected(
-                 vm, make_intrinsic_function(vm, bytes_iterator_next),
-                 "bytes iterator")
-                 .raw_value()}};
         auto cls = ClassObject::make_builtin_class<BytesIterator>(
             vm->get_or_create_interned_string_value(L"bytes_iterator"), 0,
-            methods, std::size(methods), vm->object_class(),
-            SubclassPolicy::Disallowed);
+            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
+        const BuiltinIntrinsicMethod methods[] = {
+            builtin_intrinsic_method(L"__iter__", bytes_iterator_iter),
+            builtin_intrinsic_method(L"__next__", bytes_iterator_next),
+        };
+        unwrap_bootstrap_expected(vm,
+                                  install_builtin_intrinsic_methods(
+                                      vm, cls, methods, std::size(methods)),
+                                  "installing intrinsic methods");
         return builtin_class_definition(cls, layouts,
                                         BuiltinsVisibility::Internal);
     }
