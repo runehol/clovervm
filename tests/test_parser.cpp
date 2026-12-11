@@ -296,11 +296,13 @@ TEST(Parser, line_join_at_eof_reports_current_indentation_level)
     }
 }
 
-TEST(Parser, interactive_comparison_and_keyword_joins)
+TEST(Parser, interactive_joins_preserve_indentation_during_lookahead)
 {
     for(const wchar_t *prefix:
         {L"print(1 not", L"print(1, 2, sep=':',", L"print(1, 2, sep=':', end",
-         L"print(**{}, end"})
+         L"print(**{}, end", L"def f(x, /", L"def f(**kw,", L"def f(x=1, y",
+         L"def f(x=1, y: int", L"(lambda x, /", L"(lambda **kw,",
+         L"(lambda x=1, y"})
     {
         SCOPED_TRACE(prefix);
         for(const wchar_t *ending: {L"\\\n", L"\n"})
@@ -898,6 +900,15 @@ TEST(Parser, multiple_varargs_parameters_are_not_implemented)
 
 TEST(Parser, parameters_reject_invalid_separators)
 {
+    expect_parse_error(L"def f(x, / y): pass\n",
+                       "SyntaxError: positional-only separator must be "
+                       "followed by ',' or ')'");
+    expect_parse_error(L"lambda x, / y: x\n",
+                       "SyntaxError: positional-only separator must be "
+                       "followed by ',' or ':'");
+    expect_parse_error(
+        L"def f(x=1, y): pass\n",
+        "SyntaxError: non-default argument follows default argument");
     expect_parse_error(
         L"def f(/):\n"
         L"    pass\n",

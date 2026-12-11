@@ -614,6 +614,17 @@ namespace cl
                 token, source_pos, error_indentation_level));
         }
 
+        [[nodiscard]] Expected<void> propagate_tokenizer_error()
+        {
+            Token token = peek();
+            if(is_tokenizer_error(token))
+            {
+                return raise_parse_error_for_tokenizer_error<void>(
+                    token, source_pos_for_token(), indentation_level);
+            }
+            return Expected<void>::ok();
+        }
+
         std::wstring invalid_character_message(uint32_t source_pos)
         {
             const std::wstring &source = ast.compilation_unit->source_code;
@@ -1294,12 +1305,7 @@ namespace cl
                         {
                             advance();
                         }
-                        if(is_tokenizer_error(peek()))
-                        {
-                            return raise_parse_error_for_tokenizer_error<
-                                int32_t>(peek(), source_pos_for_token(),
-                                         indentation_level);
-                        }
+                        CL_TRY(propagate_tokenizer_error());
                         return Expected<int32_t>::raise_exception(
                             L"SyntaxError",
                             L"positional argument follows keyword argument");
@@ -2165,6 +2171,7 @@ namespace cl
                     {
                         if(peek() != terminator)
                         {
+                            CL_TRY(propagate_tokenizer_error());
                             return Expected<int32_t>::raise_exception(
                                 L"SyntaxError",
                                 syntax == ParameterSyntax::Def
@@ -2234,6 +2241,7 @@ namespace cl
                         AstNodeKind::PARAMETER_KWARGS, syntax)));
                     if(match(Token::COMMA) && peek() != terminator)
                     {
+                        CL_TRY(propagate_tokenizer_error());
                         return Expected<int32_t>::raise_exception(
                             L"SyntaxError",
                             L"arguments cannot follow **kwargs");
@@ -2256,6 +2264,7 @@ namespace cl
                     }
                     else if(seen_default)
                     {
+                        CL_TRY(propagate_tokenizer_error());
                         return Expected<int32_t>::raise_exception(
                             L"SyntaxError",
                             L"non-default argument follows default argument");
