@@ -404,12 +404,13 @@ namespace cl
         CodeObject *code = new(storage) CodeObject(
             context.vm().code_class(), nullptr,
             TValue<ModuleObject>::from_oop(module), nullptr, child.value());
+        code->lexical_qualname = Optional<TValue<String>>::some(child.value());
         code->constant_table.emplace_back(child.value().raw_value());
         code->inline_caches.expanded_call_caches.emplace_back();
         auto &cache = code->inline_caches.expanded_call_caches.back();
         cache.binding_plan = std::make_unique<ExpandedCallCachedPlan>();
         cache.binding_plan->keyword_names.emplace_back(child.value());
-        ASSERT_EQ(4, child.extract()->refcount());
+        ASSERT_EQ(5, child.extract()->refcount());
         ASSERT_EQ(module_refs + 1, module->refcount());
 
         const ReleaseDescriptor &descriptor =

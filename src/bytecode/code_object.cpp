@@ -338,6 +338,7 @@ namespace cl
         code_object->defining_module.release_ref();
         code_object->local_scope.release_ref();
         code_object->name.release_ref();
+        code_object->lexical_qualname.release_ref();
         code_object->docstring.release_ref();
         code_object->function_keyword_remap.release_refs();
         code_object->jit_code.release_ref();

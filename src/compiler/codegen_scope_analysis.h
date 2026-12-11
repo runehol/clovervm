@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -60,6 +61,7 @@ namespace cl
         };
 
         CodegenMode mode = CodegenMode::Module;
+        std::wstring lexical_qualname;
         uint32_t n_slots = 0;
         std::vector<BindingInfo> bindings;
         std::vector<uint32_t> named_bindings_in_slot_order;

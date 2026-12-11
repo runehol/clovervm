@@ -15,6 +15,7 @@
 #include "test_helpers.h"
 #include <fmt/xchar.h>
 #include <gtest/gtest.h>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -708,6 +709,57 @@ TEST(Codegen, function_varargs_parameter_layout)
     EXPECT_EQ(1u, function_code->function_keyword_remap.parameter_index_at(1));
     EXPECT_TRUE(function_code->has_varargs());
     EXPECT_EQ(7, function_code->highest_parameter_offset());
+}
+
+static void collect_lexical_qualnames(const CodeObject &code,
+                                      std::multiset<std::wstring> &names)
+{
+    for(const auto &constant: code.constant_table)
+    {
+        if(auto *child = try_native_cast<CodeObject>(constant.value()))
+        {
+            auto qualname = child->lexical_qualname.value();
+            ASSERT_TRUE(qualname.has_value());
+            names.emplace(string_view(qualname.value()));
+            collect_lexical_qualnames(*child, names);
+        }
+    }
+}
+
+TEST(Codegen, lexical_qualnames_follow_definition_scopes)
+{
+    test::VmTestContext context;
+    CodeObject *module =
+        context.compile_file(L"def outer():\n"
+                             L"    global exported, Exported\n"
+                             L"    def exported():\n"
+                             L"        return lambda: 1\n"
+                             L"    class Exported:\n"
+                             L"        __qualname__ = 'alias'\n"
+                             L"        def method(self): pass\n"
+                             L"    class Local:\n"
+                             L"        class Nested:\n"
+                             L"            def method(self, x=lambda: 2):\n"
+                             L"                def inner(): return x\n"
+                             L"                return inner\n"
+                             L"    return lambda: lambda: 3\n");
+    EXPECT_FALSE(module->lexical_qualname.value().has_value());
+    std::multiset<std::wstring> actual;
+    collect_lexical_qualnames(*module, actual);
+    const std::multiset<std::wstring> expected = {
+        L"outer",
+        L"exported",
+        L"exported.<locals>.<lambda>",
+        L"Exported",
+        L"Exported.method",
+        L"outer.<locals>.Local",
+        L"outer.<locals>.Local.Nested",
+        L"outer.<locals>.Local.Nested.method",
+        L"outer.<locals>.Local.Nested.<lambda>",
+        L"outer.<locals>.Local.Nested.method.<locals>.inner",
+        L"outer.<locals>.<lambda>",
+        L"outer.<locals>.<lambda>.<locals>.<lambda>"};
+    EXPECT_EQ(expected, actual);
 }
 
 TEST(Codegen, lambda_has_source_offsets_and_returns_its_body)
