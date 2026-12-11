@@ -163,7 +163,7 @@ separate from byte copying.
 Copying invokes no constructors, assignment operators, or destructors. There
 is no native-layout switch selecting relocation constructors and no per-layout
 relocation-constructor API. The memory layer obtains `NativeLayoutInfo` before
-source metadata is overwritten, reserves `allocated_size` bytes from BumpHeap,
+source metadata is overwritten, reserves `allocated_size` bytes from the chosen heap,
 and uses `std::memcpy` to preserve exactly `copy_size` bytes. Allocator rounding
 is not the copy bound. Lazy spare slots remain uninitialized; zero-length
 trailing placeholders are not read.
@@ -263,7 +263,8 @@ to the existing destination heaps.
 | Full moving | Nursery and selected movable old spaces | Fresh old space, outside every selected mapping | Append to existing NonMoving space |
 
 The memory manager owns destinations beyond the collection. The destination
-component borrows two distinct `BumpHeap` references, `old` and `non_moving`.
+component borrows a `BumpHeap` for `old` and a
+[StableHeap](../src/memory/stable_heap.h) for `non_moving`.
 `gc::EvacuationDestinations::copy_to_old()` and `copy_to_non_moving()` call the
 existing byte-copy primitive and prepare the destination generation/mobility.
 They return unpublished copies, without marking, forwarding, or reference repair.
@@ -408,7 +409,7 @@ The adapter and its explicit placement policy are test-only plumbing, with
 separate Young/Full template instantiations. No production adapter copying
 methods or runtime placement/pinning policy are introduced.
 
-Fixtures construct actual OverflowSlots objects in raw BumpHeap storage,
+Fixtures construct actual OverflowSlots objects in BumpHeap and StableHeap storage,
 outside RC registration and the ZCT. Reference cells are initialized without
 retaining setters; source and copied storage are discarded without destruction
 or reference release. Full-copy tests snapshot source payloads before forwarding
@@ -424,6 +425,13 @@ closure. The fixtures verify canonical copies and their strong edges are outside
 selected input mappings, then verify retained graph relationships after input
 storage is released. A multi-slab case covers zero-capacity objects and edges
 at the capacity tail even when logical size is zero.
+
+`FullPreservesStableCopyThroughSweep` uses a single stable slab. Allocation
+reserves a slot in the installed bitmap while tracing clears the survivor's bit
+in a separate scratch free bitmap. The fixture waits for deferred weak repair
+to finish before retiring dead storage and publishing the scratch bitmap.
+It checks that the dead slot becomes reusable and the new copy survives.
+General stable slab lookup and runtime sweep coordination remain open.
 
 These are real-layout copying tests, not evidence of complete runtime roots,
 remembered-set discovery, weak units embedded in custom layouts, coordination,
@@ -509,8 +517,8 @@ containment helper, not a collector adapter predicate.
 5. **Byte-copy groundwork, then admission.** Raw BumpHeap reservation is
    implemented. Continue in these bounded slices, without relocation constructors:
    - **5a: Generic byte-copy primitive and exact-Float tests (implemented).**
-     `copy_object_bytes(BumpHeap *, const HeapObject *)` lives in
-     `src/memory/heap_object_copy.{h,cpp}`; both pointers are required.
+     `src/memory/heap_object_copy.{h,cpp}` provides `copy_object_bytes`
+     overloads for `BumpHeap *` and `StableHeap *`. Both arguments are required.
      The memory layer
      queries layout, reserves allocated extent, and memcpys the copy extent.
      Exercise an exact Float in test-owned destination storage, preserving

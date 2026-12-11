@@ -2,22 +2,11 @@
 
 #include "memory/heap_object_copy.h"
 #include "object_model/heap_object.h"
-#include "runtime/fatal.h"
 
 #include <cassert>
 
 namespace cl::gc
 {
-    EvacuationDestinations::EvacuationDestinations(
-        BumpHeap &old, BumpHeap &non_moving) noexcept
-        : old_(old), non_moving_(non_moving)
-    {
-        if(&old == &non_moving)
-        {
-            fatal("evacuation destinations must use distinct spaces");
-        }
-    }
-
     HeapObject *
     EvacuationDestinations::copy_to_old(const HeapObject *source) noexcept
     {
