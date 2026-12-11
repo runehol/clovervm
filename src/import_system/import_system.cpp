@@ -411,7 +411,10 @@ namespace cl
                 auto decode = builtin_intrinsic_method(
                     L"_decode_utf8_stream_chunk", decode_utf8_stream_chunk);
                 Owned<TValue<Function>> decode_function(
-                    CL_TRY(make_intrinsic_function(machine, decode)));
+                    CL_TRY(make_intrinsic_function(
+                        machine, decode,
+                        NativeFunctionMetadata::for_builtin_module(
+                            *io.extract()))));
                 CL_TRY(io.extract()->set_own_property(
                     interned_string(thread, decode.name),
                     decode_function.raw_value()));

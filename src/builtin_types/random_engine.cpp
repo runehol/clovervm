@@ -289,10 +289,12 @@ namespace cl
             builtin_intrinsic_method(L"getstate", getstate),
             builtin_intrinsic_method(L"restore_state", restore_state),
         };
+        const auto metadata =
+            NativeFunctionMetadata::for_builtin_module(*module);
         for(const auto &function: functions)
         {
             Owned<TValue<Function>> native(
-                CL_TRY(make_intrinsic_function(vm, function)));
+                CL_TRY(make_intrinsic_function(vm, function, metadata)));
             CL_TRY(module->set_own_property(
                 vm->get_or_create_interned_string_value(function.name),
                 native.raw_value()));

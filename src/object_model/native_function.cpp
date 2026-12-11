@@ -14,6 +14,15 @@
 
 namespace cl
 {
+    NativeFunctionMetadata
+    NativeFunctionMetadata::for_builtin_module(const ModuleObject &module)
+    {
+        // Registration runs before the module's interned name can be rebound.
+        return {
+            .module = Optional<TValue<String>>::some(
+                TValue<String>::from_value_assumed(module.get_name_binding()))};
+    }
+
     enum class NativeFunctionKind
     {
         Intrinsic,
@@ -36,7 +45,7 @@ namespace cl
         uint32_t n_keyword_parameter_names = 0,
         uint32_t first_keyword_parameter_index = 0,
         TrustedHandlerResolver trusted_handler_resolver = nullptr,
-        Optional<TValue<String>> qualname = Optional<TValue<String>>::none())
+        NativeFunctionMetadata metadata = {})
     {
         CodeObjectBuilder builder(vm, nullptr, vm->global_builtins_module(),
                                   nullptr, name);
@@ -90,7 +99,7 @@ namespace cl
         return Expected<TValue<Function>>::ok(
             vm->make_immortal_object_value<Function>(
                 code, docstring, default_parameters,
-                Optional<TValue<Tuple>>::none(), qualname));
+                Optional<TValue<Tuple>>::none(), metadata));
     }
 
     static Expected<TValue<Function>> make_intrinsic_function_with_target(
@@ -329,7 +338,7 @@ namespace cl
     Expected<TValue<Function>>
     make_intrinsic_function(VirtualMachine *vm,
                             const BuiltinIntrinsicMethod &method,
-                            Optional<TValue<String>> qualname)
+                            NativeFunctionMetadata metadata)
     {
         Optional<TValue<String>> docstring =
             method.doc == nullptr
@@ -343,7 +352,7 @@ namespace cl
             method.parameter_mode, method.default_parameters,
             method.keyword_parameter_names, method.n_keyword_parameter_names,
             method.first_keyword_parameter_index,
-            method.trusted_handler_resolver, qualname);
+            method.trusted_handler_resolver, metadata);
     }
 
     Expected<TValue<Function>>
@@ -467,7 +476,8 @@ namespace cl
             auto qualname =
                 vm->get_or_create_interned_string_value(qualified_name);
             TValue<Function> function = CL_TRY(make_intrinsic_function(
-                vm, method, Optional<TValue<String>>::some(qualname)));
+                vm, method,
+                {.qualname = Optional<TValue<String>>::some(qualname)}));
             bool stored = cls->define_own_property(
                 vm->get_or_create_interned_string_value(method.name),
                 function.raw_value(), method_flags);

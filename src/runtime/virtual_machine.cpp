@@ -1610,13 +1610,17 @@ namespace cl
         TValue<Tuple> range_defaults = make_object_value<Tuple>(2);
         range_defaults.extract()->initialize_item_unchecked(0, Value::None());
         range_defaults.extract()->initialize_item_unchecked(1, Value::None());
+        const auto builtin_metadata =
+            NativeFunctionMetadata::for_builtin_module(*builtins_module);
         const auto range_method = with_defaults(
             builtin_intrinsic_method(L"range", builtin_range), range_defaults);
         ThreadState *thread = get_default_thread();
-        range_builtin = unwrap_bootstrap_expected(
-                            this, make_intrinsic_function(this, range_method),
-                            "installing range")
-                            .raw_value();
+        range_builtin =
+            unwrap_bootstrap_expected(
+                this,
+                make_intrinsic_function(this, range_method, builtin_metadata),
+                "installing range")
+                .raw_value();
         install_builtin_binding(
             get_or_create_interned_string_value(range_method.name),
             range_builtin);
@@ -1642,7 +1646,8 @@ namespace cl
         install_builtin_binding(
             get_or_create_interned_string_value(import_method.name),
             unwrap_bootstrap_expected(
-                this, make_intrinsic_function(this, import_method),
+                this,
+                make_intrinsic_function(this, import_method, builtin_metadata),
                 "installing __import__")
                 .raw_value());
 

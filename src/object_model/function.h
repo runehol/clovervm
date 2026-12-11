@@ -16,6 +16,16 @@ namespace cl
 {
     class ClassObject;
     class VirtualMachine;
+    class ModuleObject;
+
+    struct NativeFunctionMetadata
+    {
+        Optional<TValue<String>> qualname = Optional<TValue<String>>::none();
+        Optional<TValue<String>> module = Optional<TValue<String>>::none();
+
+        static NativeFunctionMetadata
+        for_builtin_module(const ModuleObject &module);
+    };
 
     class Function : public InlineSlotObject
     {
@@ -39,15 +49,16 @@ namespace cl
             Optional<TValue<Tuple>> _default_parameters =
                 Optional<TValue<Tuple>>::none(),
             Optional<TValue<Tuple>> closure = Optional<TValue<Tuple>>::none(),
-            Optional<TValue<String>> qualname =
-                Optional<TValue<String>>::none())
+            NativeFunctionMetadata metadata = {})
             : InlineSlotObject(cls, native_layout), code_object(_code_object),
               default_parameters(_default_parameters), docstring(_docstring),
               closure_(closure), name_(_code_object.extract()->name.value()),
-              qualname_(qualname.has_value()
-                            ? qualname.value()
+              qualname_(metadata.qualname.has_value()
+                            ? metadata.qualname.value()
                             : initial_qualname(*_code_object.extract())),
-              module_(initial_module(*_code_object.extract()))
+              module_(metadata.module.has_value()
+                          ? metadata.module.value().raw_value()
+                          : initial_module(*_code_object.extract()))
         {
             uint32_t n_freevars = _code_object.extract()->n_freevars;
             if(n_freevars != 0 || closure.has_value())

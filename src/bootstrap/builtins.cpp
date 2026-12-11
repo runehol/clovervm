@@ -341,11 +341,14 @@ namespace cl
             builtin_intrinsic_method(L"ord", builtin_ord),
             builtin_intrinsic_method(L"chr", builtin_chr),
         };
+        const auto metadata = NativeFunctionMetadata::for_builtin_module(
+            *vm->global_builtins_module().extract());
         for(const auto &function: functions)
         {
             install_builtin_function_binding(
                 vm, vm->global_builtins_module().extract(), function.name,
-                CL_TRY(make_intrinsic_function(vm, function)).raw_value());
+                CL_TRY(make_intrinsic_function(vm, function, metadata))
+                    .raw_value());
         }
         install_builtin_function_binding(
             vm, implementation_module, L"_clover_builtin_getattr",

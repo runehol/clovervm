@@ -5548,6 +5548,7 @@ for name in ("isinstance", "issubclass", "setattr", "delattr", "callable",
              "bin", "oct", "hex", "ord", "chr", "range", "__import__"):
     fn = getattr(builtins, name)
     assert fn.__name__ == fn.__qualname__ == name
+    assert fn.__module__ == "builtins"
 
 assert __import__("builtins") is builtins
 assert list(range(3)) == [0, 1, 2]
@@ -5571,6 +5572,29 @@ for seq in ([], (), "", range(0), b"", bytearray()):
 for view in ({}.keys(), {}.values(), {}.items()):
     check_methods(view, ("__len__", "__iter__"))
     check_methods(iter(view), ("__iter__", "__next__", "__length_hint__"))
+True
+)"));
+}
+
+TEST(Interpreter, intrinsic_registration_snapshots_module_names)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+import builtins
+import _io
+import _random
+
+builtins.__name__ = "changed"
+_io.__name__ = "changed"
+_random.__name__ = "changed"
+assert ord.__module__ == "builtins"
+assert _io._decode_utf8_stream_chunk.__module__ == "_io"
+for name in ("seed_from_int", "seed_from_entropy", "random", "getrandbits",
+             "getstate", "restore_state"):
+    fn = getattr(_random, name)
+    assert fn.__module__ == "_random"
+    assert fn.__qualname__ == name
+assert list.append.__module__ is None
 True
 )"));
 }
