@@ -23,6 +23,16 @@ namespace cl
                 TValue<String>::from_value_assumed(module.get_name_binding()))};
     }
 
+    NativeFunctionMetadata NativeFunctionMetadata::for_builtin_method(
+        VirtualMachine *vm, const ClassObject &owner, TValue<String> name)
+    {
+        std::wstring qualified_name(string_view(owner.get_name()));
+        qualified_name += L'.';
+        qualified_name += string_view(name);
+        return {.qualname = Optional<TValue<String>>::some(
+                    vm->get_or_create_interned_string_value(qualified_name))};
+    }
+
     enum class NativeFunctionKind
     {
         Intrinsic,
@@ -470,17 +480,13 @@ namespace cl
         for(uint32_t method_idx = 0; method_idx < method_count; ++method_idx)
         {
             const BuiltinIntrinsicMethod &method = methods[method_idx];
-            std::wstring qualified_name(string_view(cls->get_name()));
-            qualified_name += L'.';
-            qualified_name += method.name;
-            auto qualname =
-                vm->get_or_create_interned_string_value(qualified_name);
+            TValue<String> name =
+                vm->get_or_create_interned_string_value(method.name);
             TValue<Function> function = CL_TRY(make_intrinsic_function(
                 vm, method,
-                {.qualname = Optional<TValue<String>>::some(qualname)}));
-            bool stored = cls->define_own_property(
-                vm->get_or_create_interned_string_value(method.name),
-                function.raw_value(), method_flags);
+                NativeFunctionMetadata::for_builtin_method(vm, *cls, name)));
+            bool stored = cls->define_own_property(name, function.raw_value(),
+                                                   method_flags);
             assert(stored);
             (void)stored;
         }

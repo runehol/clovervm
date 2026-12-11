@@ -27,12 +27,12 @@ namespace cl
         return cls;
     }
 
-    static Expected<TValue<Function>> make_bool_new_function(VirtualMachine *vm)
+    static Expected<TValue<Function>>
+    make_bool_new_function(VirtualMachine *vm, TValue<String> name)
     {
         Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
-        CodeObjectBuilder code(
-            vm, nullptr, vm->global_builtins_module(), scope,
-            vm->get_or_create_interned_string_value(L"bool.__new__"));
+        CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
+                               name);
         code.configure_positional_function(2);  // cls, object
         code.function_signature().n_posonly_parameters = 2;
         code.function_signature().n_pos_or_kw_parameters = 0;
@@ -61,9 +61,15 @@ namespace cl
         }
         TValue<Tuple> defaults = vm->make_immortal_object_value<Tuple>(1);
         defaults.extract()->initialize_item_unchecked(0, Value::False());
-        return code.finalize_immortal_function(
-            vm, Optional<TValue<String>>::none(),
-            Optional<TValue<Tuple>>::some(defaults));
+        TValue<CodeObject> object =
+            TValue<CodeObject>::from_oop(CL_TRY(code.finalize()));
+        return Expected<TValue<Function>>::ok(
+            vm->make_immortal_object_value<Function>(
+                object, Optional<TValue<String>>::none(),
+                Optional<TValue<Tuple>>::some(defaults),
+                Optional<TValue<Tuple>>::none(),
+                NativeFunctionMetadata::for_builtin_method(
+                    vm, *vm->bool_class(), name)));
     }
 
     static Value native_bool_str(ThreadState *thread, Value self)
@@ -103,11 +109,12 @@ namespace cl
                                               std::size(methods)),
             "installing intrinsic methods");
 
+        TValue<String> name =
+            vm->get_or_create_interned_string_value(L"__new__");
         TValue<Function> new_function = unwrap_bootstrap_expected(
-            vm, make_bool_new_function(vm), "creating bool.__new__");
+            vm, make_bool_new_function(vm, name), "creating bool.__new__");
         bool stored = vm->bool_class()->define_own_property(
-            vm->get_or_create_interned_string_value(L"__new__"),
-            new_function.raw_value(),
+            name, new_function.raw_value(),
             descriptor_flag(DescriptorFlag::ReadOnly) |
                 descriptor_flag(DescriptorFlag::StableSlot));
         assert(stored);

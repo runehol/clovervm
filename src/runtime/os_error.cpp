@@ -378,11 +378,12 @@ namespace cl
     // tuple/dict, including direct __new__ calls with subclass-specific
     // keywords.
     static TValue<Function> make_os_error_method(VirtualMachine *vm,
-                                                 const wchar_t *name,
+                                                 const ClassObject &owner,
+                                                 TValue<String> name,
                                                  IntrinsicFunction3 target)
     {
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
-                               nullptr, interned_string(name));
+                               nullptr, name);
         code.n_parameters() = 3;
         code.n_positional_parameters() = 1;
         code.function_signature().n_posonly_parameters = 1;
@@ -404,27 +405,27 @@ namespace cl
         return vm->make_immortal_object_value<Function>(
             TValue<CodeObject>::from_oop(unwrap_bootstrap_expected(
                 vm, code.finalize(), "building OSError method")),
-            Optional<TValue<String>>::none());
+            Optional<TValue<String>>::none(), Optional<TValue<Tuple>>::none(),
+            Optional<TValue<Tuple>>::none(),
+            NativeFunctionMetadata::for_builtin_method(vm, owner, name));
     }
 
     void install_os_error_methods(VirtualMachine *vm)
     {
         ClassObject *cls =
             active_thread()->class_for_native_layout(NativeLayoutId::OSError);
-        unwrap_bootstrap_expected(
-            vm,
-            cls->set_own_property(
-                interned_string(L"__new__"),
-                make_os_error_method(vm, L"__new__", native_os_error_new)
-                    .raw_value()),
-            "installing OSError new");
-        unwrap_bootstrap_expected(
-            vm,
-            cls->set_own_property(
-                interned_string(L"__init__"),
-                make_os_error_method(vm, L"__init__", native_os_error_init)
-                    .raw_value()),
-            "installing OSError init");
+        auto install = [&](const wchar_t *name_text,
+                           IntrinsicFunction3 target) {
+            TValue<String> name = interned_string(name_text);
+            unwrap_bootstrap_expected(
+                vm,
+                cls->set_own_property(
+                    name,
+                    make_os_error_method(vm, *cls, name, target).raw_value()),
+                "installing OSError method");
+        };
+        install(L"__new__", native_os_error_new);
+        install(L"__init__", native_os_error_init);
         for(const wchar_t *name:
             {L"errno", L"strerror", L"filename", L"filename2"})
         {

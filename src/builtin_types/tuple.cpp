@@ -475,12 +475,11 @@ namespace cl
     }
 
     static Expected<TValue<Function>>
-    make_tuple_new_function(VirtualMachine *vm)
+    make_tuple_new_function(VirtualMachine *vm, TValue<String> name)
     {
         Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
-        CodeObjectBuilder code(
-            vm, nullptr, vm->global_builtins_module(), scope,
-            vm->get_or_create_interned_string_value(L"tuple.__new__"));
+        CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
+                               name);
         code.configure_positional_function(2);  // cls, iterable
         code.function_signature().n_posonly_parameters = 2;
         code.function_signature().n_pos_or_kw_parameters = 0;
@@ -521,7 +520,10 @@ namespace cl
         return Expected<TValue<Function>>::ok(
             vm->make_immortal_object_value<Function>(
                 object, Optional<TValue<String>>::none(),
-                Optional<TValue<Tuple>>::some(defaults)));
+                Optional<TValue<Tuple>>::some(defaults),
+                Optional<TValue<Tuple>>::none(),
+                NativeFunctionMetadata::for_builtin_method(
+                    vm, *vm->tuple_class(), name)));
     }
 
     void install_tuple_python_methods(VirtualMachine *vm,
@@ -535,11 +537,12 @@ namespace cl
             L"_clover_tuple_index"};
         DescriptorFlags flags = descriptor_flag(DescriptorFlag::ReadOnly) |
                                 descriptor_flag(DescriptorFlag::StableSlot);
+        TValue<String> name =
+            vm->get_or_create_interned_string_value(L"__new__");
         TValue<Function> new_function = unwrap_bootstrap_expected(
-            vm, make_tuple_new_function(vm), "creating tuple.__new__");
-        bool new_stored = cls->define_own_property(
-            vm->get_or_create_interned_string_value(L"__new__"),
-            new_function.raw_value(), flags);
+            vm, make_tuple_new_function(vm, name), "creating tuple.__new__");
+        bool new_stored =
+            cls->define_own_property(name, new_function.raw_value(), flags);
         assert(new_stored);
         (void)new_stored;
         for(size_t idx = 0; idx < std::size(method_names); ++idx)

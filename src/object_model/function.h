@@ -25,6 +25,9 @@ namespace cl
 
         static NativeFunctionMetadata
         for_builtin_module(const ModuleObject &module);
+        static NativeFunctionMetadata
+        for_builtin_method(VirtualMachine *vm, const ClassObject &owner,
+                           TValue<String> name);
     };
 
     class Function : public InlineSlotObject

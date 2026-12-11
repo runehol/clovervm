@@ -5576,6 +5576,38 @@ True
 )"));
 }
 
+TEST(Interpreter, generated_builtin_methods_use_declaring_class_names)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def check(owner, names):
+    for name in names:
+        fn = getattr(owner, name)
+        assert fn.__name__ == name
+        assert fn.__qualname__ == owner.__name__ + "." + name
+        assert fn.__module__ is None
+
+check(dict, ("__eq__", "__ne__", "__getitem__", "__contains__", "__setitem__",
+             "__delitem__", "get", "setdefault", "pop"))
+check(object, ("__ne__",))
+check(bool, ("__new__",))
+check(tuple, ("__new__",))
+check(OSError, ("__new__", "__init__"))
+
+class Child(dict): pass
+assert Child.get is dict.get
+assert Child.get.__qualname__ == "dict.get"
+assert bool.__new__(bool) is False
+assert tuple.__new__(tuple) == ()
+d = {}
+assert d.get("missing") is None
+assert d.setdefault("k") is None
+assert d.pop("k") is None
+assert d.pop("missing", 42) == 42
+True
+)"));
+}
+
 TEST(Interpreter, intrinsic_registration_snapshots_module_names)
 {
     test::VmTestContext context;
