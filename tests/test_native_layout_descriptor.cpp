@@ -627,6 +627,50 @@ make_one_freevar_code(test::VmTestContext &context)
         TValue<CodeObject>::from_oop(builder.finalize().value()));
 }
 
+TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritableAndReleased)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    Owned<TValue<String>> original(
+        thread->make_object_value<String>(L"original"));
+    Owned<TValue<String>> replacement(
+        thread->make_object_value<String>(L"replacement"));
+    auto *module = context.make_test_module_object(
+        original.value(), context.vm().global_builtins_module().raw_value());
+    Owned<TValue<CodeObject>> code(thread->make_object_value<CodeObject>(
+        nullptr, TValue<ModuleObject>::from_oop(module), nullptr,
+        original.value()));
+    code.extract()->lexical_qualname =
+        Optional<TValue<String>>::some(original.value());
+    int32_t refs = original.extract()->refcount();
+    {
+        Owned<TValue<Function>> fn(thread->make_object_value<Function>(
+            code.value(), Optional<TValue<String>>::none()));
+        ASSERT_EQ(refs + 3, original.extract()->refcount());
+        auto rewrite = [&](String *from, String *to) {
+            visit_strong_reference_slots(fn.extract(),
+                                         [&](HeapReferenceSlot slot) {
+                                             if(slot.load_pointer() == from)
+                                             {
+                                                 slot.rewrite_pointer(to);
+                                             }
+                                         });
+        };
+        rewrite(original.extract(), replacement.extract());
+        for(auto field: {L"__name__", L"__qualname__", L"__module__"})
+        {
+            EXPECT_EQ(replacement.raw_value(),
+                      fn.extract()->get_own_property(interned_string(field)));
+        }
+        EXPECT_EQ(refs + 3, original.extract()->refcount());
+        EXPECT_EQ(1, replacement.extract()->refcount());
+        rewrite(replacement.extract(), original.extract());
+    }
+    context.vm().run_heap_reclamation();
+    EXPECT_EQ(refs, original.extract()->refcount());
+}
+
 TEST(NativeLayoutDescriptor, FunctionsTraceTheirOwnClosureTuples)
 {
     test::VmTestContext context;

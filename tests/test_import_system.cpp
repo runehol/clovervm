@@ -123,6 +123,26 @@ namespace
     }
 }  // namespace
 
+TEST(ImportSystem, FunctionsSnapshotTheDefiningModulesName)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    TemporaryImportRoot root;
+    root.write_file(L"sample.py", "def make(): return lambda: 1\n");
+    List *path = make_sys_path(context);
+    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    replace_sys_path(context, path);
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+import sample
+first = sample.make()
+sample.__name__ = "changed"
+assert sample.make.__module__ == "sample"
+assert first.__module__ == "sample"
+assert sample.make().__module__ == "changed"
+True
+)"));
+}
+
 TEST(ImportSystem, SourceFinderFindsModuleFileOnSysPath)
 {
     test::VmTestContext context;
