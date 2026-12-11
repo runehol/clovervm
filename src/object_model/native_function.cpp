@@ -2,6 +2,7 @@
 
 #include "api/extension_handle.h"
 #include "builtin_types/module_object.h"
+#include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
 #include "object_model/attribute_descriptor.h"
@@ -9,6 +10,7 @@
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include <cassert>
+#include <string>
 
 namespace cl
 {
@@ -33,7 +35,8 @@ namespace cl
         const wchar_t *const *keyword_parameter_names = nullptr,
         uint32_t n_keyword_parameter_names = 0,
         uint32_t first_keyword_parameter_index = 0,
-        TrustedHandlerResolver trusted_handler_resolver = nullptr)
+        TrustedHandlerResolver trusted_handler_resolver = nullptr,
+        Optional<TValue<String>> qualname = Optional<TValue<String>>::none())
     {
         CodeObjectBuilder builder(vm, nullptr, vm->global_builtins_module(),
                                   nullptr, name);
@@ -84,14 +87,10 @@ namespace cl
         TValue<CodeObject> code =
             TValue<CodeObject>::from_oop(CL_TRY(builder.finalize()));
         code.extract()->trusted_handler_resolver = trusted_handler_resolver;
-        if(default_parameters.has_value())
-        {
-            return Expected<TValue<Function>>::ok(
-                vm->make_immortal_object_value<Function>(code, docstring,
-                                                         default_parameters));
-        }
         return Expected<TValue<Function>>::ok(
-            vm->make_immortal_object_value<Function>(code, docstring));
+            vm->make_immortal_object_value<Function>(
+                code, docstring, default_parameters,
+                Optional<TValue<Tuple>>::none(), qualname));
     }
 
     static Expected<TValue<Function>> make_intrinsic_function_with_target(
@@ -329,7 +328,8 @@ namespace cl
 
     Expected<TValue<Function>>
     make_intrinsic_function(VirtualMachine *vm,
-                            const BuiltinIntrinsicMethod &method)
+                            const BuiltinIntrinsicMethod &method,
+                            Optional<TValue<String>> qualname)
     {
         Optional<TValue<String>> docstring =
             method.doc == nullptr
@@ -343,7 +343,7 @@ namespace cl
             method.parameter_mode, method.default_parameters,
             method.keyword_parameter_names, method.n_keyword_parameter_names,
             method.first_keyword_parameter_index,
-            method.trusted_handler_resolver);
+            method.trusted_handler_resolver, qualname);
     }
 
     Expected<TValue<Function>>
@@ -461,8 +461,13 @@ namespace cl
         for(uint32_t method_idx = 0; method_idx < method_count; ++method_idx)
         {
             const BuiltinIntrinsicMethod &method = methods[method_idx];
-            TValue<Function> function =
-                CL_TRY(make_intrinsic_function(vm, method));
+            std::wstring qualified_name(string_view(cls->get_name()));
+            qualified_name += L'.';
+            qualified_name += method.name;
+            auto qualname =
+                vm->get_or_create_interned_string_value(qualified_name);
+            TValue<Function> function = CL_TRY(make_intrinsic_function(
+                vm, method, Optional<TValue<String>>::some(qualname)));
             bool stored = cls->define_own_property(
                 vm->get_or_create_interned_string_value(method.name),
                 function.raw_value(), method_flags);

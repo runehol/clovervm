@@ -5553,10 +5553,18 @@ assert __import__("builtins") is builtins
 assert list(range(3)) == [0, 1, 2]
 assert list(range(2, 4)) == [2, 3]
 
+class Child(list): pass
+assert Child.append is list.append
+assert Child.append.__qualname__ == "list.append"
+assert str.__len__.__qualname__ == "str.__len__"
+assert list.pop.__qualname__ == "list.pop"
+assert list.pop([1, 2]) == 2
+
 def check_methods(obj, names):
     methods = vars(obj.__class__)
     for name in names:
         assert methods[name].__name__ == name
+        assert methods[name].__qualname__ == obj.__class__.__name__ + "." + name
 
 for seq in ([], (), "", range(0), b"", bytearray()):
     check_methods(iter(seq), ("__iter__", "__next__"))
@@ -5578,7 +5586,7 @@ def read(fn):
 def source(): pass
 native = list.append
 assert source.__class__.__name__ == "function"
-assert read(native) == ("append", "append", None)
+assert read(native) == ("append", "list.append", None)
 assert read(source) == ("source", "source", "__main__")
 assert repr(source) == "<function source>"
 assert repr(native) == "<function object>"
@@ -5600,7 +5608,7 @@ for fn in (source, native):
             raise AssertionError
         except TypeError:
             pass
-assert read(native) == ("append", "append", None)
+assert read(native) == ("append", "list.append", None)
 assert read(source) == ("source", "source", "__main__")
 )")};
     ASSERT_FALSE(context.thread()

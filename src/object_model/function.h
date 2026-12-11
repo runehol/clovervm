@@ -38,11 +38,15 @@ namespace cl
             Optional<TValue<String>> _docstring,
             Optional<TValue<Tuple>> _default_parameters =
                 Optional<TValue<Tuple>>::none(),
-            Optional<TValue<Tuple>> closure = Optional<TValue<Tuple>>::none())
+            Optional<TValue<Tuple>> closure = Optional<TValue<Tuple>>::none(),
+            Optional<TValue<String>> qualname =
+                Optional<TValue<String>>::none())
             : InlineSlotObject(cls, native_layout), code_object(_code_object),
               default_parameters(_default_parameters), docstring(_docstring),
               closure_(closure), name_(_code_object.extract()->name.value()),
-              qualname_(initial_qualname(*_code_object.extract())),
+              qualname_(qualname.has_value()
+                            ? qualname.value()
+                            : initial_qualname(*_code_object.extract())),
               module_(initial_module(*_code_object.extract()))
         {
             uint32_t n_freevars = _code_object.extract()->n_freevars;

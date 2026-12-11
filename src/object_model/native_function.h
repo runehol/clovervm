@@ -112,9 +112,9 @@ namespace cl
     make_intrinsic_function(VirtualMachine *vm, IntrinsicFunction7 function,
                             Optional<TValue<Tuple>> default_parameters =
                                 Optional<TValue<Tuple>>::none());
-    Expected<TValue<Function>>
-    make_intrinsic_function(VirtualMachine *vm,
-                            const BuiltinIntrinsicMethod &method);
+    Expected<TValue<Function>> make_intrinsic_function(
+        VirtualMachine *vm, const BuiltinIntrinsicMethod &method,
+        Optional<TValue<String>> qualname = Optional<TValue<String>>::none());
     Expected<TValue<Function>>
     make_extension_function(VirtualMachine *vm, TValue<String> name,
                             clover_extension_fn_0 function,
