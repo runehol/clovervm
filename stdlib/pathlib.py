@@ -24,6 +24,66 @@ def _common_prefix_length(tail, base_tail):
     return limit
 
 
+class _PathParents:
+    def __init__(self, path):
+        self._path_type = path.__class__
+        self._root = path._root
+        self._tail = path._tail
+
+    def __len__(self):
+        return len(self._tail)
+
+    def __getitem__(self, idx):
+        length = len(self._tail)
+        if isinstance(idx, slice):
+            ancestors = []
+            for index in range(*idx.indices(length)):
+                ancestors.append(self[index])
+            return tuple(ancestors)
+        if idx >= length or idx < -length:
+            raise IndexError(idx)
+        if idx < 0:
+            idx += length
+        return self._path_type(self._root + "/".join(self._tail[:-idx - 1]))
+
+    def __iter__(self):
+        return _PathParentsIterator(self)
+
+    def __repr__(self):
+        return "<" + self._path_type.__name__ + ".parents>"
+
+
+class _PathParentsIterator:
+    def __init__(self, parents):
+        self._parents = parents
+        self._index = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        index = self._index
+        if index < 0:
+            raise ValueError("generator already executing")
+        parents = self._parents
+        if parents is None:
+            raise StopIteration
+        # Subclass construction can reenter the iterator. An uncaught exception
+        # closes it, like the sequence iterator in CPython.
+        self._index = -1
+        self._parents = None
+        try:
+            ancestor = parents[index]
+        except IndexError:
+            raise StopIteration
+        except StopIteration:
+            raise RuntimeError("generator raised StopIteration")
+        finally:
+            self._index = index + 1
+        self._parents = parents
+        return ancestor
+
+
 class PurePosixPath:
     """A POSIX path supporting lexical operations without filesystem I/O."""
 
@@ -60,6 +120,15 @@ class PurePosixPath:
 
     def __str__(self):
         return self._path
+
+    def as_posix(self):
+        text = str(self)
+        if text.__class__ is str:
+            return text
+        return text.replace("/", "/")
+
+    def is_absolute(self):
+        return bool(self._root)
 
     def joinpath(self, *pathsegments):
         return self.__class__(self, *pathsegments)
@@ -112,6 +181,10 @@ class PurePosixPath:
         if end == 0 or (end == 1 and path.startswith("//")):
             end += 1
         return self.__class__(path[:end])
+
+    @property
+    def parents(self):
+        return _PathParents(self)
 
     @property
     def suffix(self):
