@@ -125,7 +125,7 @@ class shlex:
         self.escapedquotes = '"'
         if isinstance(instream, str):
             self._text = instream
-            self._length = str.__len__(instream)
+            self._length = len(instream)
             self.instream = None
         else:
             self._text = None
@@ -208,7 +208,7 @@ class shlex:
                         self._partial = token
                         raise
                 elif cursor < length:
-                    ch = str.__getitem__(text, cursor)
+                    ch = text[cursor]
                     cursor += 1
                 else:
                     break
@@ -251,7 +251,7 @@ class shlex:
                         raise
                 else:
                     # StringIO.readline() consumes through LF, including after a CR.
-                    newline = str.find(text, "\n", cursor)
+                    newline = text.find("\n", cursor)
                     cursor = length if newline == -1 else newline + 1
                 self.lineno += 1
                 if posix and state != " ":
