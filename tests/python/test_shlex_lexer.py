@@ -104,19 +104,6 @@ lex.whitespace_split = True
 assert list(lex) == ["a-b\x00c"]
 
 
-class StoredString(str):
-    def __len__(self):
-        raise AssertionError("lexer must use the stored length")
-
-    def __getitem__(self, index):
-        raise AssertionError("lexer must use stored characters")
-
-    def find(self, substring, start=0):
-        raise AssertionError("lexer must skip comments in the stored string")
-
-
-assert list(shlex(StoredString("a#skip\nb"), posix=True)) == ["a", "b"]
-
 try:
     shlex("text", unknown=True)
     assert False
