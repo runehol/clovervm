@@ -414,7 +414,7 @@ namespace
         for(auto id: {0u, 2u, 4u})
         {
             EXPECT_FALSE(heap.adapter().is_marked(&heap.object({id})));
-            EXPECT_EQ(heap.adapter().scan_count(&heap.object({id})), 1u);
+            EXPECT_EQ(heap.scans().at(&heap.object({id})), 1u);
             EXPECT_EQ(heap.object({id}).header.kind,
                       native::TestHeaderKind::Normal);
         }

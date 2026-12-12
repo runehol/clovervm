@@ -36,6 +36,7 @@ add_library(libclovervm_objects OBJECT
     gc/strong_closure.h
     gc/remembered_set.cpp
     gc/remembered_set.h
+    gc/collection_observer.h
     gc/evacuation.h
     gc/weak_repair.h
     gc/clover_heap_adapter.h

@@ -170,7 +170,6 @@ namespace
                 default:
                     fatal("invalid placement in real-layout test");
             }
-            copies_.push_back(copy);
             return copy;
         }
 
@@ -204,7 +203,6 @@ namespace
         void visit_strong_slots(Object *object, Visitor &&visitor)
         {
             ASSERT_FALSE(object->is_forwarded());
-            ++scans_[object];
             tracing_.visit_strong_slots(object, std::forward<Visitor>(visitor));
         }
 
@@ -218,33 +216,6 @@ namespace
         [[noreturn]] void allocation_failure() const
         {
             fatal("real-layout evacuation test allocation failed");
-        }
-
-        size_t scan_count(Object *object) const
-        {
-            auto found = scans_.find(object);
-            return found == scans_.end() ? 0 : found->second;
-        }
-
-        std::span<Object *const> copies() const { return copies_; }
-
-        void expect_canonical_copies() const
-        {
-            for(Object *copy: copies_)
-            {
-                EXPECT_FALSE(copy->is_forwarded());
-                EXPECT_EQ(HeapGenerationState::Old, copy->generation_state());
-                EXPECT_EQ(0, copy->refcount());
-                EXPECT_EQ(1u, scan_count(copy));
-                EXPECT_TRUE(is_marked(copy));
-                EXPECT_FALSE(inputs_.contains(copy));
-                visit_strong_reference_slots(copy, [&](Slot slot) {
-                    if(Object *target = slot.load_pointer())
-                    {
-                        EXPECT_FALSE(inputs_.contains(target));
-                    }
-                });
-            }
         }
 
     private:
@@ -268,6 +239,57 @@ namespace
         const EvacuationSpaces &inputs_;
         EvacuationDestinations &destinations_;
         Placement placement_;
+    };
+
+    struct CollectionRecord
+    {
+        using Object = HeapObject;
+        using Slot = HeapReferenceSlot;
+
+        struct Observer
+        {
+            CollectionRecord &record;
+            void on_scan(Object *object) const
+            {
+                EXPECT_FALSE(object->is_forwarded());
+                ++record.scans_[object];
+            }
+            void on_copy(Object *source, Object *copy) const
+            {
+                EXPECT_FALSE(source->is_forwarded());
+                record.copies_.push_back(copy);
+            }
+        };
+
+        size_t scan_count(Object *object) const
+        {
+            auto found = scans_.find(object);
+            return found == scans_.end() ? 0 : found->second;
+        }
+
+        std::span<Object *const> copies() const { return copies_; }
+
+        void expect_canonical_copies(const auto &adapter,
+                                     const EvacuationSpaces &inputs) const
+        {
+            for(Object *copy: copies_)
+            {
+                EXPECT_FALSE(copy->is_forwarded());
+                EXPECT_EQ(HeapGenerationState::Old, copy->generation_state());
+                EXPECT_EQ(0, copy->refcount());
+                EXPECT_EQ(1u, scan_count(copy));
+                EXPECT_TRUE(adapter.is_marked(copy));
+                EXPECT_FALSE(inputs.contains(copy));
+                visit_strong_reference_slots(copy, [&](Slot slot) {
+                    if(Object *target = slot.load_pointer())
+                    {
+                        EXPECT_FALSE(inputs.contains(target));
+                    }
+                });
+            }
+        }
+
+    private:
         absl::flat_hash_map<Object *, size_t> scans_;
         std::vector<Object *> copies_;
     };
@@ -313,22 +335,23 @@ namespace
             };
             RealLayoutTestAdapter<CollectionKind::Young, decltype(placement)>
                 adapter(inputs, destinations, placement);
-            Evacuation collection(adapter);
+            CollectionRecord record;
+            Evacuation collection(adapter, CollectionRecord::Observer{record});
             collection.add_weak_root(dead.unit());
             collection.add_weak_root(weak_stable.unit());
             collection.add_root(HeapReferenceSlot(&root));
             collection.add_root(HeapReferenceSlot(&fixed_root));
             collection.drain();
-            EXPECT_TRUE(adapter.copies().empty());
+            EXPECT_TRUE(record.copies().empty());
             remembered.for_each_owner([&](HeapObject *owner) {
                 collection.add_remembered_owner(owner);
             });
             collection.finish();
             remembered.clear_after_collection();
-            ASSERT_EQ(2u, adapter.copies().size());
-            adapter.expect_canonical_copies();
-            EXPECT_EQ(1u, adapter.scan_count(old_owner));
-            EXPECT_EQ(1u, adapter.scan_count(fixed_owner));
+            ASSERT_EQ(2u, record.copies().size());
+            record.expect_canonical_copies(adapter, inputs);
+            EXPECT_EQ(1u, record.scan_count(old_owner));
+            EXPECT_EQ(1u, record.scan_count(fixed_owner));
             ASSERT_TRUE(first->is_forwarded());
             ASSERT_TRUE(second->is_forwarded());
             EXPECT_EQ(first->forwarding_target(), edge(old_owner, 0));
@@ -341,7 +364,7 @@ namespace
             EXPECT_EQ(2u, dead.repairs);
             EXPECT_EQ(uncollected, weak_stable.target);
             EXPECT_EQ(1u, weak_stable.repairs);
-            EXPECT_EQ(0u, adapter.scan_count(uncollected));
+            EXPECT_EQ(0u, record.scan_count(uncollected));
         }
         EXPECT_EQ(old_owner, root);
         EXPECT_EQ(fixed_owner, fixed_root);
@@ -430,7 +453,9 @@ namespace
                 RealLayoutTestAdapter<CollectionKind::Young,
                                       decltype(placement)>
                     adapter(inputs, destinations, placement);
-                Evacuation collection(adapter);
+                CollectionRecord record;
+                Evacuation collection(adapter,
+                                      CollectionRecord::Observer{record});
                 WeakRoot weak_dead{dead};
                 collection.add_weak_root(weak_dead.unit());
                 remembered.for_each_owner([&](HeapObject *object) {
@@ -438,8 +463,8 @@ namespace
                 });
                 collection.finish();
                 remembered.clear_after_collection();
-                EXPECT_EQ(1u, adapter.copies().size());
-                adapter.expect_canonical_copies();
+                EXPECT_EQ(1u, record.copies().size());
+                record.expect_canonical_copies(adapter, inputs);
                 EXPECT_FALSE(dead->is_forwarded());
                 EXPECT_EQ(nullptr, weak_dead.target);
                 EXPECT_EQ(edge(owner, 1), edge(fixed, 0));
@@ -490,25 +515,26 @@ namespace
         const auto &free_slots = slab->stable_scratch_bitmap();
         RealLayoutTestAdapter<CollectionKind::Full, decltype(placement)>
             adapter(inputs, destinations, placement);
-        Evacuation collection(adapter);
+        CollectionRecord record;
+        Evacuation collection(adapter, CollectionRecord::Observer{record});
         collection.add_weak_root(weak.unit());
         collection.add_root(HeapReferenceSlot(&root));
         EXPECT_TRUE(adapter.is_marked(owner));
         EXPECT_TRUE(free_slots.test(2));
         collection.drain();
 
-        ASSERT_EQ(1u, adapter.copies().size());
+        ASSERT_EQ(1u, record.copies().size());
         ASSERT_TRUE(young->is_forwarded());
         auto *copy = static_cast<OverflowSlots *>(young->forwarding_target());
-        ASSERT_EQ(adapter.copies().front(), copy);
+        ASSERT_EQ(record.copies().front(), copy);
         ASSERT_TRUE(copy->is_non_moving());
         ASSERT_EQ(2u, slab->stable_slot_index(reinterpret_cast<char *>(copy)));
         EXPECT_EQ(owner, root);
         EXPECT_EQ(copy, edge(owner, 0));
         EXPECT_EQ(copy, edge(copy, 0));
-        EXPECT_EQ(1u, adapter.scan_count(owner));
-        adapter.expect_canonical_copies();
-        EXPECT_EQ(0u, adapter.scan_count(dead));
+        EXPECT_EQ(1u, record.scan_count(owner));
+        record.expect_canonical_copies(adapter, inputs);
+        EXPECT_EQ(0u, record.scan_count(dead));
         EXPECT_TRUE(free_slots.test(0));
         EXPECT_FALSE(free_slots.test(1));
         EXPECT_FALSE(free_slots.test(2));
@@ -580,14 +606,15 @@ namespace
             EvacuationSpaces inputs(sources);
             StableSpaces selected(heaps);
             Adapter adapter(inputs, destinations, placement);
-            Evacuation collection(adapter);
+            CollectionRecord record;
+            Evacuation collection(adapter, CollectionRecord::Observer{record});
             weak.target = large;
             collection.add_weak_root(weak.unit());
             collection.add_weak_root(victim.unit());
             collection.add_root(HeapReferenceSlot(&root));
             collection.finish();
-            ASSERT_EQ(3u, adapter.copies().size());
-            adapter.expect_canonical_copies();
+            ASSERT_EQ(3u, record.copies().size());
+            record.expect_canonical_copies(adapter, inputs);
             EXPECT_EQ(original,
                       SlabAllocator::from_object(a->forwarding_target()));
             EXPECT_TRUE(adapter.is_collected(a->forwarding_target()));
@@ -666,25 +693,26 @@ namespace
             auto placement = [](HeapObject *) { return Destination::Old; };
             RealLayoutTestAdapter<CollectionKind::Full, decltype(placement)>
                 adapter(inputs, destinations, placement);
-            Evacuation collection(adapter);
+            CollectionRecord record;
+            Evacuation collection(adapter, CollectionRecord::Observer{record});
             collection.add_weak_root(weak_immortal.unit());
             collection.add_weak_root(weak_dead.unit());
             // Only scanning the immortal owner's outgoing edge can reach
             // the nursery object and, through it, the stable survivor.
             ASSERT_FALSE(adapter.is_collected(immortal));
-            EXPECT_EQ(0u, adapter.scan_count(immortal));
-            EXPECT_TRUE(adapter.copies().empty());
+            EXPECT_EQ(0u, record.scan_count(immortal));
+            EXPECT_TRUE(record.copies().empty());
             collection.add_remembered_owner(immortal);
             collection.finish();
-            EXPECT_EQ(1u, adapter.scan_count(immortal));
+            EXPECT_EQ(1u, record.scan_count(immortal));
             EXPECT_FALSE(adapter.is_marked(immortal));
             EXPECT_FALSE(immortal->is_forwarded());
-            ASSERT_EQ(1u, adapter.copies().size());
-            adapter.expect_canonical_copies();
+            ASSERT_EQ(1u, record.copies().size());
+            record.expect_canonical_copies(adapter, inputs);
             ASSERT_TRUE(young->is_forwarded());
             ASSERT_EQ(young->forwarding_target(), edge(immortal, 0));
             EXPECT_TRUE(adapter.is_marked(live));
-            EXPECT_EQ(1u, adapter.scan_count(live));
+            EXPECT_EQ(1u, record.scan_count(live));
             EXPECT_EQ(1u, weak_immortal.repairs);
             EXPECT_EQ(2u, weak_dead.repairs);
             size_t retired = 0;
@@ -872,7 +900,8 @@ namespace
             };
             RealLayoutTestAdapter<CollectionKind::Full, decltype(placement)>
                 adapter(inputs, destinations, placement);
-            Evacuation collection(adapter);
+            CollectionRecord record;
+            Evacuation collection(adapter, CollectionRecord::Observer{record});
             for(WeakRoot *weak: {&live, &dead, &fixed})
             {
                 collection.add_weak_root(weak->unit());
@@ -888,10 +917,10 @@ namespace
             HeapObject *duplicate = first;
             collection.add_root(HeapReferenceSlot(&duplicate));
             collection.finish();
-            ASSERT_EQ(3u, adapter.copies().size());
-            adapter.expect_canonical_copies();
-            EXPECT_EQ(1u, adapter.scan_count(owner));
-            EXPECT_EQ(0u, adapter.scan_count(dead_fixed));
+            ASSERT_EQ(3u, record.copies().size());
+            record.expect_canonical_copies(adapter, inputs);
+            EXPECT_EQ(1u, record.scan_count(owner));
+            EXPECT_EQ(0u, record.scan_count(dead_fixed));
             EXPECT_FALSE(adapter.is_marked(dead_fixed));
             EXPECT_EQ(1u, fresh.repairs);
             EXPECT_EQ(fresh.target, live.target);
@@ -958,11 +987,12 @@ namespace
             };
             RealLayoutTestAdapter<CollectionKind::Young, decltype(placement)>
                 adapter(inputs, destinations, placement);
-            Evacuation collection(adapter);
+            CollectionRecord record;
+            Evacuation collection(adapter, CollectionRecord::Observer{record});
             collection.add_root(HeapReferenceSlot(&root));
             collection.finish();
-            ASSERT_EQ(5u, adapter.copies().size());
-            adapter.expect_canonical_copies();
+            ASSERT_EQ(5u, record.copies().size());
+            record.expect_canonical_copies(adapter, inputs);
             auto check_growth = [](auto &space) {
                 size_t mappings = 0;
                 space.visit_slabs([&](const SlabAllocator &) { ++mappings; });

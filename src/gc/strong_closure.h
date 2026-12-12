@@ -1,7 +1,10 @@
 #ifndef CL_GC_STRONG_CLOSURE_H
 #define CL_GC_STRONG_CLOSURE_H
 
+#include "gc/collection_observer.h"
+
 #include <deque>
+#include <utility>
 
 namespace cl::gc
 {
@@ -9,13 +12,16 @@ namespace cl::gc
     // Roots and objects are borrowed; the caller must exclude graph mutation,
     // reclamation and safepoints for the entire phase. Native scratch failure
     // requires discarding both this worklist and the adapter's partial marks.
-    template <typename Heap> class StrongClosure
+    template <typename Heap, typename Observer = NoObserver> class StrongClosure
     {
         using Object = typename Heap::Object;
         using Slot = typename Heap::Slot;
 
     public:
-        explicit StrongClosure(Heap &heap) : heap_(heap) {}
+        explicit StrongClosure(Heap &heap, Observer observer = {})
+            : heap_(heap), observer_(std::move(observer))
+        {
+        }
 
         void add_root(Slot slot) { discover(slot.load_pointer()); }
         void add_root_object(Object *object) { discover(object); }
@@ -26,6 +32,7 @@ namespace cl::gc
             {
                 Object *object = pending_.front();
                 pending_.pop_front();
+                observer_.on_scan(object);
                 heap_.visit_strong_slots(
                     object, [&](Slot slot) { discover(slot.load_pointer()); });
             }
@@ -41,6 +48,7 @@ namespace cl::gc
         }
 
         Heap &heap_;
+        [[no_unique_address]] Observer observer_;
         std::deque<Object *> pending_;
     };
 }  // namespace cl::gc

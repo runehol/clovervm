@@ -86,7 +86,8 @@ namespace
         }
 
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
-        cl::gc::StrongClosure<TestHeapAdapter> mark(adapter);
+        fixture::ScanCounts scans;
+        cl::gc::StrongClosure mark(adapter, fixture::ScanObserver{scans});
         for(TestCell &root: roots)
         {
             mark.add_root(TestSlot(root));
@@ -102,7 +103,7 @@ namespace
             SCOPED_TRACE(object->logical_identity);
             bool live = expected.contains(object.get());
             EXPECT_EQ(live, adapter.is_marked(object.get()));
-            EXPECT_EQ(live ? 1u : 0u, adapter.scan_count(object.get()));
+            EXPECT_EQ(live ? 1u : 0u, scans[object.get()]);
             EXPECT_EQ(original_cells[idx], object->strong_cells);
             EXPECT_EQ(original_weak[idx], object->weak_cells);
             ++idx;

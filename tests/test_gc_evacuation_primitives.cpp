@@ -51,7 +51,7 @@ namespace cl::gc::test
                       adapter.is_collected(fixed));
             EXPECT_FALSE(adapter.is_movable(fixed));
             // Full collections treat existing and newly copied NonMoving
-            // objects alike. Raw copying alone does not mark or scan either.
+            // objects alike. Raw copying alone does not mark either.
             EXPECT_EQ(TestGeneration::Old, ordinary_copy->generation);
             EXPECT_EQ(TestGeneration::Old, stable_copy->generation);
             for(TestObject *copy: {ordinary_copy, stable_copy})
@@ -60,12 +60,10 @@ namespace cl::gc::test
                               copy == stable_copy,
                           adapter.is_collected(copy));
                 EXPECT_FALSE(adapter.is_marked(copy));
-                EXPECT_EQ(0u, adapter.scan_count(copy));
             }
             EXPECT_TRUE(adapter.is_movable(ordinary_copy));
             EXPECT_FALSE(adapter.is_movable(stable_copy));
             EXPECT_FALSE(adapter.is_marked(fixed));
-            EXPECT_EQ(0u, adapter.scan_count(fixed));
         }
     }
 

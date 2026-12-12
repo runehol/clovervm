@@ -1,12 +1,14 @@
 #ifndef CL_GC_EVACUATION_H
 #define CL_GC_EVACUATION_H
 
+#include "gc/collection_observer.h"
 #include "gc/weak_repair.h"
 
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <utility>
 
 namespace cl::gc
 {
@@ -23,14 +25,17 @@ namespace cl::gc
     // null copies use the adapter's failure handler; escaping native exceptions
     // terminate at noexcept entry points. No C++ exception handling is
     // required.
-    template <typename Heap> class Evacuation
+    template <typename Heap, typename Observer = NoObserver> class Evacuation
     {
         using Object = typename Heap::Object;
         using Slot = typename Heap::Slot;
         using WeakUnit = typename Heap::WeakUnit;
 
     public:
-        explicit Evacuation(Heap &heap) noexcept : heap_(heap) {}
+        explicit Evacuation(Heap &heap, Observer observer = {}) noexcept
+            : heap_(heap), observer_(std::move(observer))
+        {
+        }
 
         Evacuation(const Evacuation &) = delete;
         Evacuation &operator=(const Evacuation &) = delete;
@@ -47,10 +52,7 @@ namespace cl::gc
         {
             assert(phase_ == Phase::Tracing);
             assert(owner != nullptr && !heap_.is_collected(owner));
-            heap_.visit_strong_slots(owner,
-                                     [&](Slot slot) { discover_slot(slot); });
-            heap_.visit_weak_units(owner,
-                                   [&](WeakUnit unit) { repair_early(unit); });
+            scan(owner);
         }
 
         void drain() noexcept
@@ -60,10 +62,7 @@ namespace cl::gc
             {
                 Object *object = pending_.front();
                 pending_.pop_front();
-                heap_.visit_strong_slots(
-                    object, [&](Slot slot) { discover_slot(slot); });
-                heap_.visit_weak_units(
-                    object, [&](WeakUnit unit) { repair_early(unit); });
+                scan(object);
             }
         }
 
@@ -138,6 +137,15 @@ namespace cl::gc
             }
         }
 
+        void scan(Object *owner)
+        {
+            observer_.on_scan(owner);
+            heap_.visit_strong_slots(owner,
+                                     [&](Slot slot) { discover_slot(slot); });
+            heap_.visit_weak_units(owner,
+                                   [&](WeakUnit unit) { repair_early(unit); });
+        }
+
         void enqueue_once(Object *object)
         {
             if(heap_.try_mark(object))
@@ -163,6 +171,7 @@ namespace cl::gc
                     {
                         heap_.allocation_failure();
                     }
+                    observer_.on_copy(object, destination);
                     heap_.install_forwarding(object, destination);
                 }
                 enqueue_once(destination);
@@ -173,6 +182,7 @@ namespace cl::gc
         }
 
         Heap &heap_;
+        [[no_unique_address]] Observer observer_;
         std::deque<Object *> pending_;
         std::deque<WeakUnit> weak_pending_;
         Phase phase_ = Phase::Tracing;

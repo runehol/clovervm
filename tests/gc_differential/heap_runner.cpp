@@ -76,17 +76,24 @@ namespace cl::gc::test::differential
                 inconsistent("unknown allocation ID");
             return *records_[id.value].address;
         }
-        TestObject *RecordingAdapter::copy_object(TestObject *source)
+
+        struct AllocationObserver
         {
-            TestObject *copy = TestHeapAdapter::copy_object(source);
-            allocations_.add_copy(source, copy);
-            return copy;
-        }
+            AllocationRegistry &allocations;
+            ScanCounts &scans;
+            void on_scan(TestObject *object) const { ++scans[object]; }
+            void on_copy(TestObject *source, TestObject *copy) const
+            {
+                allocations.add_copy(source, copy);
+            }
+        };
 
         NativeHeap::NativeHeap(const format::HeapSnapshot &input,
                                Collection collection)
             : input_(input), collection_(collection),
-              adapter_(heap_, allocations_, collection)
+              adapter_(heap_, collection == Collection::Full
+                                  ? TestCollectionKind::Full
+                                  : TestCollectionKind::YoungOnly)
         {
             format::validate_fresh_heap(input_);
             if(collection != Collection::Full &&
@@ -202,8 +209,8 @@ namespace cl::gc::test::differential
                 {
                     case Algorithm::Mark:
                         {
-                            StrongClosure<RecordingAdapter> collection(
-                                adapter_);
+                            StrongClosure collection(adapter_,
+                                                     ScanObserver{scans_});
                             for(auto &root: roots_)
                                 collection.add_root(TestSlot(root));
                             collection.drain();
@@ -211,7 +218,9 @@ namespace cl::gc::test::differential
                         }
                     case Algorithm::Evacuate:
                         {
-                            Evacuation<RecordingAdapter> collection(adapter_);
+                            Evacuation collection(
+                                adapter_,
+                                AllocationObserver{allocations_, scans_});
                             for(auto &unit: external_weak_)
                             {
                                 std::visit(
@@ -221,16 +230,14 @@ namespace cl::gc::test::differential
                                         if constexpr(std::is_same_v<T,
                                                                     TestCell>)
                                             collection.add_weak_root(
-                                                RecordingAdapter::WeakUnit::
-                                                    bind<
-                                                        repair_test_weak_field>(
-                                                        native));
+                                                TestHeapAdapter::WeakUnit::bind<
+                                                    repair_test_weak_field>(
+                                                    native));
                                         else
                                             collection.add_weak_root(
-                                                RecordingAdapter::WeakUnit::
-                                                    bind<
-                                                        repair_test_weak_entry>(
-                                                        native));
+                                                TestHeapAdapter::WeakUnit::bind<
+                                                    repair_test_weak_entry>(
+                                                    native));
                                     },
                                     unit);
                             }

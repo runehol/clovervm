@@ -96,7 +96,8 @@ namespace cl::gc::test
                 originals.push_back(*object);
             }
             TestHeapAdapter adapter(heap, kind);
-            Evacuation<TestHeapAdapter> collection(adapter);
+            ScanCounts scans;
+            Evacuation collection(adapter, ScanObserver{scans});
             for(TestCell &root: roots)
             {
                 collection.add_root(TestSlot(root));
@@ -119,7 +120,7 @@ namespace cl::gc::test
                     ASSERT_NE(nullptr, current);
                     EXPECT_TRUE(canonical_live.insert(current).second);
                     EXPECT_TRUE(adapter.is_marked(current));
-                    EXPECT_EQ(1u, adapter.scan_count(current));
+                    EXPECT_EQ(1u, scans[current]);
                     if(moving(object.get()))
                     {
                         EXPECT_TRUE(destinations.insert(copy).second);
@@ -145,8 +146,7 @@ namespace cl::gc::test
                 bool live_in_place =
                     !moving(object.get()) && live.contains(object.get());
                 EXPECT_EQ(live_in_place, adapter.is_marked(object.get()));
-                EXPECT_EQ(live_in_place ? 1u : 0u,
-                          adapter.scan_count(object.get()));
+                EXPECT_EQ(live_in_place ? 1u : 0u, scans[object.get()]);
             }
             auto copied_count = [&] {
                 return heap.destination_object_count(
@@ -230,7 +230,7 @@ namespace cl::gc::test
             collection.drain();
             for(TestObject *current: canonical_live)
             {
-                EXPECT_EQ(1u, adapter.scan_count(current));
+                EXPECT_EQ(1u, scans[current]);
             }
             EXPECT_EQ(destinations.size(), copied_count());
             collection.finish();
@@ -243,7 +243,7 @@ namespace cl::gc::test
                     continue;
                 }
                 TestObject *current = canonical(object.get());
-                EXPECT_EQ(1u, adapter.weak_scan_count(current));
+                EXPECT_EQ(1u, scans[current]);
                 ASSERT_EQ(original.weak_cells.size(),
                           current->weak_cells.size());
                 for(size_t weak = 0; weak < original.weak_cells.size(); ++weak)
@@ -328,7 +328,9 @@ namespace cl::gc::test
                                     kind == TestCollectionKind::Full ||
                                     backing_generation == TestGeneration::Young;
                                 TestHeapAdapter adapter(heap, kind);
-                                Evacuation<TestHeapAdapter> collection(adapter);
+                                ScanCounts scans;
+                                Evacuation collection(adapter,
+                                                      ScanObserver{scans});
                                 TestCell owner_root =
                                     TestCell::reference(owner);
                                 TestCell backing_root =
@@ -402,10 +404,7 @@ namespace cl::gc::test
                                                 : TestStorage::
                                                       OrdinaryDestination,
                                             result->storage);
-                                        EXPECT_EQ(1u,
-                                                  adapter.scan_count(result));
-                                        EXPECT_EQ(1u, adapter.weak_scan_count(
-                                                          result));
+                                        EXPECT_EQ(1u, scans[result]);
                                     }
                                     else
                                     {
@@ -414,8 +413,7 @@ namespace cl::gc::test
                                             adapter.is_collected(source));
                                         EXPECT_EQ(TestHeaderKind::Normal,
                                                   source->header.kind);
-                                        EXPECT_EQ(0u,
-                                                  adapter.scan_count(source));
+                                        EXPECT_EQ(0u, scans[source]);
                                     }
                                 }
                                 for(auto destination:
@@ -434,6 +432,48 @@ namespace cl::gc::test
                             }
     }
 
+    TEST(GCEvacuation, ReportsCopyBeforeForwardingAndScanOnceForAliasedRoots)
+    {
+        struct Observer
+        {
+            TestObject *source;
+            TestObject *&copy;
+            size_t &scans;
+
+            void on_copy(TestObject *from, TestObject *to) const
+            {
+                EXPECT_EQ(source, from);
+                EXPECT_EQ(TestHeaderKind::Normal, from->header.kind);
+                EXPECT_EQ(nullptr, copy);
+                copy = to;
+            }
+
+            void on_scan(TestObject *object) const
+            {
+                EXPECT_EQ(copy, object);
+                EXPECT_EQ(copy, source->header.target);
+                ++scans;
+            }
+        };
+
+        TestHeap heap;
+        TestHeapAdapter adapter(heap, TestCollectionKind::Full);
+        TestObject *source = heap.make_object();
+        TestCell first = TestCell::reference(source);
+        TestCell second = first;
+        TestObject *copy = nullptr;
+        size_t scans = 0;
+        Evacuation collection(adapter, Observer{source, copy, scans});
+        collection.add_root(TestSlot(first));
+        ASSERT_NE(nullptr, copy);
+        EXPECT_EQ(copy, pointer(first));
+        collection.add_root(TestSlot(second));
+        EXPECT_EQ(copy, pointer(second));
+        EXPECT_EQ(0u, scans);
+        collection.finish();
+        EXPECT_EQ(1u, scans);
+    }
+
     TEST(GCEvacuation, ChildIsDiscoveredOnlyWhenOwnerIsScanned)
     {
         TestHeap heap(1);
@@ -441,7 +481,8 @@ namespace cl::gc::test
         TestObject *backing = heap.make_object();
         owner->strong_cells = {TestCell::reference(backing)};
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        Evacuation collection(adapter, ScanObserver{scans});
         TestCell root = TestCell::reference(owner);
         collection.add_root(TestSlot(root));
         ASSERT_NE(nullptr, adapter.forwarded_to(owner));
@@ -452,7 +493,7 @@ namespace cl::gc::test
         ASSERT_NE(nullptr, adapter.forwarded_to(backing));
         EXPECT_EQ(adapter.forwarded_to(backing),
                   pointer(pointer(root)->strong_cells[0]));
-        EXPECT_EQ(1u, adapter.scan_count(adapter.forwarded_to(backing)));
+        EXPECT_EQ(1u, scans[adapter.forwarded_to(backing)]);
     }
 
     TEST(GCEvacuation, RootedBackingDoesNotRetainItsUnreachableOwner)
@@ -465,13 +506,14 @@ namespace cl::gc::test
             TestObject *backing = heap.make_object();
             owner->strong_cells = {TestCell::reference(backing)};
             TestHeapAdapter adapter(heap, kind);
-            Evacuation<TestHeapAdapter> collection(adapter);
+            ScanCounts scans;
+            Evacuation collection(adapter, ScanObserver{scans});
             TestCell root = TestCell::reference(backing);
             collection.add_root(TestSlot(root));
             collection.finish();
             EXPECT_EQ(nullptr, adapter.forwarded_to(owner));
             EXPECT_EQ(pointer(root), adapter.forwarded_to(backing));
-            EXPECT_EQ(1u, adapter.scan_count(pointer(root)));
+            EXPECT_EQ(1u, scans[pointer(root)]);
             EXPECT_EQ(1u, heap.destination_object_count(
                               EvacuationDestination::Ordinary));
         }
@@ -487,7 +529,8 @@ namespace cl::gc::test
             TestObject *backing = heap.make_object();
             owner->strong_cells = {TestCell::reference(backing)};
             TestHeapAdapter adapter(heap, kind);
-            Evacuation<TestHeapAdapter> collection(adapter);
+            ScanCounts scans;
+            Evacuation collection(adapter, ScanObserver{scans});
             TestCell root = TestCell::reference(owner);
             collection.add_root(TestSlot(root));
             // Full traces the owner itself. A minor collection still needs
@@ -499,8 +542,7 @@ namespace cl::gc::test
             collection.finish();
             EXPECT_EQ(owner, pointer(root));
             EXPECT_FALSE(adapter.is_movable(owner));
-            EXPECT_EQ(kind == TestCollectionKind::Full ? 1u : 0u,
-                      adapter.scan_count(owner));
+            EXPECT_EQ(kind == TestCollectionKind::Full ? 1u : 0u, scans[owner]);
             EXPECT_EQ(adapter.forwarded_to(backing),
                       pointer(owner->strong_cells[0]));
             EXPECT_EQ(1u, heap.destination_object_count(
@@ -626,7 +668,8 @@ namespace cl::gc::test
             existing->strong_cells = {TestCell::reference(source)};
             child->strong_cells = {TestCell::reference(source)};
             TestHeapAdapter adapter(heap, kind);
-            Evacuation<TestHeapAdapter> collection(adapter);
+            ScanCounts scans;
+            Evacuation collection(adapter, ScanObserver{scans});
             TestCell root = TestCell::reference(source);
             collection.add_root(TestSlot(root));
             TestObject *copy = pointer(root);
@@ -634,7 +677,7 @@ namespace cl::gc::test
             EXPECT_EQ(kind == TestCollectionKind::Full,
                       adapter.is_collected(copy));
             EXPECT_TRUE(adapter.is_marked(copy));
-            EXPECT_EQ(0u, adapter.scan_count(copy));
+            EXPECT_EQ(0u, scans[copy]);
 
             // A weak reference directly to the canonical copy resolves before
             // scanning, without marking or tracing another object.
@@ -642,7 +685,7 @@ namespace cl::gc::test
             collection.add_weak_root(
                 TestHeapAdapter::WeakUnit::bind<repair_test_weak_field>(weak));
             EXPECT_EQ(TestCell::reference(copy), weak);
-            EXPECT_EQ(0u, adapter.scan_count(copy));
+            EXPECT_EQ(0u, scans[copy]);
             collection.add_root(TestSlot(root));
             TestCell original_root = TestCell::reference(source);
             collection.add_root(TestSlot(original_root));
@@ -655,10 +698,9 @@ namespace cl::gc::test
                       pointer(copy->strong_cells[2]));
             EXPECT_EQ(copy,
                       pointer(adapter.forwarded_to(child)->strong_cells[0]));
-            EXPECT_EQ(1u, adapter.scan_count(copy));
-            EXPECT_EQ(1u, adapter.weak_scan_count(copy));
+            EXPECT_EQ(1u, scans[copy]);
             EXPECT_EQ(kind == TestCollectionKind::Full ? 1u : 0u,
-                      adapter.scan_count(existing));
+                      scans[existing]);
             EXPECT_EQ(1u, heap.destination_object_count(
                               EvacuationDestination::Stable));
             EXPECT_EQ(1u, heap.destination_object_count(
@@ -674,7 +716,8 @@ namespace cl::gc::test
         TestObject *late = heap.make_non_moving_object();
         TestObject *dead = heap.make_non_moving_object();
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        Evacuation collection(adapter, ScanObserver{scans});
         TestCell root = TestCell::reference(source);
         collection.add_root(TestSlot(root));
         TestObject *copy = pointer(root);
@@ -703,9 +746,9 @@ namespace cl::gc::test
                   invalidated.guards);
         EXPECT_EQ(TestCell::immediate(0), invalidated.payload);
         EXPECT_EQ(1u, invalidated.reset_count);
-        EXPECT_EQ(1u, adapter.scan_count(copy));
-        EXPECT_EQ(1u, adapter.scan_count(late));
-        EXPECT_EQ(0u, adapter.scan_count(dead));
+        EXPECT_EQ(1u, scans[copy]);
+        EXPECT_EQ(1u, scans[late]);
+        EXPECT_EQ(0u, scans[dead]);
     }
 
     TEST(GCEvacuation, WeakOnlyUnmarkedNonMovingAllocationIsNotKeptAlive)
@@ -720,7 +763,8 @@ namespace cl::gc::test
         // in destination storage alone must not grant weak liveness.
         TestObject *allocation = adapter.copy_object(source);
         TestCell weak = TestCell::reference(allocation);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        Evacuation collection(adapter, ScanObserver{scans});
         collection.add_weak_root(
             TestHeapAdapter::WeakUnit::bind<repair_test_weak_field>(weak));
         EXPECT_EQ(TestCell::reference(allocation), weak);
@@ -728,7 +772,7 @@ namespace cl::gc::test
         collection.finish();
         EXPECT_EQ(TestCell::reference(nullptr), weak);
         EXPECT_FALSE(adapter.is_marked(allocation));
-        EXPECT_EQ(0u, adapter.scan_count(allocation));
+        EXPECT_EQ(0u, scans[allocation]);
         EXPECT_EQ(nullptr, adapter.forwarded_to(child));
     }
 
@@ -774,7 +818,8 @@ namespace cl::gc::test
         child->strong_cells = {TestCell::reference(owner)};
         owner->weak_cells = {TestCell::reference(child)};
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        Evacuation collection(adapter, ScanObserver{scans});
         TestCell root = TestCell::reference(owner);
         collection.add_root(TestSlot(root));
         collection.finish();
@@ -786,7 +831,7 @@ namespace cl::gc::test
         EXPECT_EQ(copy, pointer(owner->strong_cells[0]));
         EXPECT_EQ(owner, pointer(copy->strong_cells[0]));
         EXPECT_EQ(TestCell::reference(copy), owner->weak_cells[0]);
-        EXPECT_EQ(1u, adapter.scan_count(owner));
+        EXPECT_EQ(1u, scans[owner]);
     }
 
     TEST(GCEvacuation, EmptyNullAndImmediateRoots)
@@ -851,17 +896,18 @@ namespace cl::gc::test
         TestObject *old = adapter.copy_object(source);
         old->strong_cells = {TestCell::reference(child)};
         TestCell root = TestCell::reference(old);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        Evacuation collection(adapter, ScanObserver{scans});
         collection.add_root(TestSlot(root));
         collection.drain();
         EXPECT_EQ(old, pointer(root));
-        EXPECT_EQ(0u, adapter.scan_count(old));
+        EXPECT_EQ(0u, scans[old]);
         EXPECT_EQ(nullptr, adapter.forwarded_to(child));
         collection.add_root(TestSlot(old->strong_cells[0]));
         collection.drain();
         EXPECT_EQ(adapter.forwarded_to(child), pointer(old->strong_cells[0]));
         ASSERT_NE(nullptr, adapter.forwarded_to(child));
-        EXPECT_EQ(1u, adapter.scan_count(adapter.forwarded_to(child)));
+        EXPECT_EQ(1u, scans[adapter.forwarded_to(child)]);
     }
 
     TEST(GCEvacuation, WideFrontierAndChunkGrowthDuringScanning)
