@@ -58,7 +58,6 @@ namespace cl
 
         shape->transitions.clear();
 
-        shape->class_value.release_ref();
         for(uint32_t idx = 0; idx < shape->property_count_; ++idx)
         {
             shape->descriptor_names[idx] = Value::not_present();

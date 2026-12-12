@@ -119,15 +119,6 @@ namespace cl
 
         bool empty() const { return size() == 0; }
 
-        // For custom heap-object dealloc paths. Static-span owners do not need
-        // this; their embedded handles are released by the layout descriptor.
-        void release_refs()
-        {
-            size_value.release_ref();
-            capacity_value.release_ref();
-            backing.release_ref();
-        }
-
         // Elements belong to the backing object, not to this wrapper.
         template <typename Visitor>
         void visit_strong_reference_slots(Visitor &&visitor)
@@ -410,15 +401,6 @@ namespace cl
         }
 
         bool empty() const { return size() == 0; }
-
-        // For custom heap-object dealloc paths. Static-span owners do not need
-        // this; their embedded handles are released by the layout descriptor.
-        void release_refs()
-        {
-            size_value.release_ref();
-            capacity_value.release_ref();
-            backing.release_ref();
-        }
 
         // Elements belong to the backing object, not to this wrapper.
         template <typename Visitor>

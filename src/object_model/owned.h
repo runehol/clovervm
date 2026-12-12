@@ -2,41 +2,14 @@
 #define CL_OWNED_H
 
 #include "object_model/heap_ptr.h"
-#include "object_model/refcount.h"
 #include "object_model/typed_value.h"
 #include <type_traits>
 
 namespace cl
 {
-    template <typename T> struct HandleRefcountTraits
-    {
-        using semantic_type = typename T::semantic_type;
-
-        static constexpr bool is_fully_inline =
-            std::is_same_v<semantic_type, SMI> ||
-            std::is_same_v<semantic_type, Bool> ||
-            std::is_same_v<semantic_type, None>;
-        static constexpr bool may_need_refcounting = !is_fully_inline;
-    };
-
-    template <typename T> static inline void incref_handle(T value)
-    {
-        if constexpr(HandleRefcountTraits<T>::may_need_refcounting)
-        {
-            incref(value.raw_value());
-        }
-    }
-
-    template <typename T> static inline void decref_handle(T value)
-    {
-        if constexpr(HandleRefcountTraits<T>::may_need_refcounting)
-        {
-            decref(value.raw_value());
-        }
-    }
-
     template <typename T> class Member;
 
+    // Storage only. Keeping an Owned value does not register a GC root.
     template <typename T> class Owned
     {
     public:
@@ -47,40 +20,19 @@ namespace cl
                  !std::is_same_v<T, Value>)
             : value_()
         {
-            incref_handle(value_);
         }
-        explicit Owned(T value) : value_(value) { incref_handle(value_); }
-        explicit Owned(const Member<T> &other) : value_(other.value())
-        {
-            incref_handle(value_);
-        }
-
-        Owned(const Owned &other) : value_(other.value_)
-        {
-            incref_handle(value_);
-        }
-
-        ~Owned() { decref_handle(value_); }
+        explicit Owned(T value) : value_(value) {}
+        explicit Owned(const Member<T> &other) : Owned(other.value()) {}
 
         Owned &operator=(T value)
         {
-            assign(value);
-            return *this;
-        }
-
-        Owned &operator=(const Owned &other)
-        {
-            if(this != &other)
-            {
-                assign(other.value_);
-            }
+            value_ = value;
             return *this;
         }
 
         Owned &operator=(const Member<T> &other)
         {
-            assign(other.value());
-            return *this;
+            return *this = other.value();
         }
 
         T value() const { return value_; }
@@ -95,13 +47,6 @@ namespace cl
         }
 
     private:
-        void assign(T value)
-        {
-            incref_handle(value);
-            decref_handle(value_);
-            value_ = value;
-        }
-
         T value_;
     };
 
@@ -110,43 +55,26 @@ namespace cl
     public:
         using semantic_type = typename T::semantic_type;
 
+        // TODO(write-barrier): Remember old owners receiving young values
+        // through initialization, copy assignment or a direct store.
         Member()
         requires(std::is_default_constructible_v<T> &&
                  !std::is_same_v<T, Value>)
             : value_()
         {
-            incref_handle(value_);
         }
-        explicit Member(T value) : value_(value) { incref_handle(value_); }
-        explicit Member(const Owned<T> &other) : value_(other.value())
-        {
-            incref_handle(value_);
-        }
-
-        Member(const Member &other) : value_(other.value_)
-        {
-            incref_handle(value_);
-        }
+        explicit Member(T value) : value_(value) {}
+        explicit Member(const Owned<T> &other) : Member(other.value()) {}
 
         Member &operator=(T value)
         {
-            assign(value);
-            return *this;
-        }
-
-        Member &operator=(const Member &other)
-        {
-            if(this != &other)
-            {
-                assign(other.value_);
-            }
+            value_ = value;
             return *this;
         }
 
         Member &operator=(const Owned<T> &other)
         {
-            assign(other.value());
-            return *this;
+            return *this = other.value();
         }
 
         T value() const { return value_; }
@@ -160,18 +88,7 @@ namespace cl
             return value_.extract();
         }
 
-        // For custom heap-object dealloc paths. Leaves the member value
-        // unchanged; the containing object must not use the member afterward.
-        void release_ref() { decref_handle(value_); }
-
     private:
-        void assign(T value)
-        {
-            incref_handle(value);
-            decref_handle(value_);
-            value_ = value;
-        }
-
         T value_;
     };
 

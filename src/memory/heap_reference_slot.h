@@ -17,7 +17,7 @@ namespace cl
 {
     // Borrowed view of one initialized reference-capable cell. Tagged Values
     // and raw heap pointers use the same pointer bits. Byte access also handles
-    // cells inside Member wrappers without invoking their ownership operations.
+    // cells inside Member wrappers.
     class HeapReferenceSlot
     {
     public:

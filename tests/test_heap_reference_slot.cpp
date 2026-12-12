@@ -32,7 +32,7 @@ TEST(HeapReferenceSlot, IgnoresImmediatesAndNullWithoutChangingBits)
     EXPECT_EQ(nullptr, pointer);
 }
 
-TEST(HeapReferenceSlot, RewritesTaggedRawAndWrappedReferencesWithoutOwnership)
+TEST(HeapReferenceSlot, RewritesTaggedRawAndWrappedReferences)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
@@ -46,8 +46,6 @@ TEST(HeapReferenceSlot, RewritesTaggedRawAndWrappedReferencesWithoutOwnership)
     Member<Value> member_value(original.raw_value());
     Member<TValue<Float>> member_typed_value(original.value());
     MemberHeapPtr<Float> member_pointer(original.extract());
-    int32_t original_refcount = original.extract()->refcount();
-    int32_t replacement_refcount = replacement.extract()->refcount();
 
     for(void *address:
         std::array<void *, 5>{&value, &pointer, &member_value,
@@ -57,10 +55,6 @@ TEST(HeapReferenceSlot, RewritesTaggedRawAndWrappedReferencesWithoutOwnership)
         EXPECT_EQ(original.extract(), slot.load_pointer());
         slot.rewrite_pointer(replacement.extract());
         EXPECT_EQ(replacement.extract(), slot.load_pointer());
-        EXPECT_EQ(original_refcount, original.extract()->refcount());
-        EXPECT_EQ(replacement_refcount, replacement.extract()->refcount());
-        // These are simulated relocations: restore the actual ownership graph
-        // before ordinary refcount teardown can observe the substitutions.
         slot.rewrite_pointer(original.extract());
     }
 
@@ -69,9 +63,6 @@ TEST(HeapReferenceSlot, RewritesTaggedRawAndWrappedReferencesWithoutOwnership)
     EXPECT_EQ(original.raw_value(), member_value.raw_value());
     EXPECT_EQ(original.extract(), member_typed_value.extract());
     EXPECT_EQ(original.extract(), member_pointer.get());
-    member_value.release_ref();
-    member_typed_value.release_ref();
-    member_pointer.release_ref();
 }
 
 TEST(HeapReferenceSlot, PreservesInternedPointerEncoding)
@@ -84,8 +75,6 @@ TEST(HeapReferenceSlot, PreservesInternedPointerEncoding)
     ASSERT_TRUE(replacement.raw_value().is_interned_ptr());
     Value value = original.raw_value();
     String *pointer = original.extract();
-    int32_t original_refcount = original.extract()->refcount();
-    int32_t replacement_refcount = replacement.extract()->refcount();
 
     for(void *address: std::array<void *, 2>{&value, &pointer})
     {
@@ -96,8 +85,6 @@ TEST(HeapReferenceSlot, PreservesInternedPointerEncoding)
     }
     EXPECT_EQ(replacement.raw_value(), value);
     EXPECT_EQ(replacement.extract(), pointer);
-    EXPECT_EQ(original_refcount, original.extract()->refcount());
-    EXPECT_EQ(replacement_refcount, replacement.extract()->refcount());
 }
 
 TEST(HeapReferenceSlot, WalksMixedInstanceFieldsAndOnlyInitializedInlineCells)
@@ -140,13 +127,6 @@ TEST(HeapReferenceSlot, WalksMixedInstanceFieldsAndOnlyInitializedInlineCells)
     std::array<HeapObject *, 3> targets{replacement_shape.get(),
                                         replacement_overflow.get(),
                                         replacement.extract()};
-    std::array<int32_t, 3> source_refcounts;
-    std::array<int32_t, 3> target_refcounts;
-    for(size_t idx = 0; idx < sources.size(); ++idx)
-    {
-        source_refcounts[idx] = sources[idx]->refcount();
-        target_refcounts[idx] = targets[idx]->refcount();
-    }
     size_t cells = 0;
     size_t rewrites = 0;
     visit_strong_reference_slots(instance, [&](HeapReferenceSlot slot) {
@@ -171,11 +151,6 @@ TEST(HeapReferenceSlot, WalksMixedInstanceFieldsAndOnlyInitializedInlineCells)
     EXPECT_EQ(Value::from_smi(42), instance->inline_slot_base()[1]);
     EXPECT_EQ(original.raw_value(), instance->inline_slot_base()[2]);
     EXPECT_EQ(original.raw_value(), instance->inline_slot_base()[3]);
-    for(size_t idx = 0; idx < sources.size(); ++idx)
-    {
-        EXPECT_EQ(source_refcounts[idx], sources[idx]->refcount());
-        EXPECT_EQ(target_refcounts[idx], targets[idx]->refcount());
-    }
 
     visit_strong_reference_slots(instance, [&](HeapReferenceSlot slot) {
         HeapObject *child = slot.load_pointer();

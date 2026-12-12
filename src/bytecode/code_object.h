@@ -122,12 +122,6 @@ namespace cl
             keyword_bindable_parameter_indexes.copy_from(
                 other.keyword_bindable_parameter_indexes);
         }
-
-        void release_refs()
-        {
-            keyword_bindable_names.release_refs();
-            keyword_bindable_parameter_indexes.release_refs();
-        }
     };
 
     using IntrinsicFunction0 = Value (*)(ThreadState *);

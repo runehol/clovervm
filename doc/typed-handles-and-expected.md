@@ -62,8 +62,8 @@ sentinels, and VM control-flow markers. Use it for interpreter registers,
 heterogeneous storage, low-level runtime boundaries, and places where a value is
 genuinely not known more precisely.
 
-`Value` has `raw_value()` returning itself. That lets generic code compare or
-refcount handle-like objects without first erasing typed handles through an
+`Value` has `raw_value()` returning itself. That lets generic code compare
+handle-like objects without first erasing typed handles through an
 implicit conversion.
 
 ### `TValue<T>`
@@ -109,8 +109,8 @@ TValue<None>::extract()    // void
 TValue<CLInt>::extract()   // Value
 ```
 
-`raw_value()` returns the backing `Value` for refcounting, low-level storage,
-and APIs that intentionally cross back to the untyped representation.
+`raw_value()` returns the backing `Value` for low-level storage and
+APIs that intentionally cross back to the untyped representation.
 
 ### `Optional<T>`
 
@@ -280,7 +280,7 @@ exact native layout. It accepts `ExceptionObject` and its exception subclasses.
 `Value` and `TValue<T>` are borrowed handles. Use them for parameters and locals
 whose lifetime is managed elsewhere.
 
-`Owned<T>` and `Member<T>` are ownership wrappers over handle-like `T`:
+`Owned<T>` and `Member<T>` are storage wrappers over handle-like `T`:
 
 ```cpp
 Owned<Value>
@@ -292,26 +292,18 @@ Member<TValue<String>>
 Member<Optional<TValue<String>>>
 ```
 
-Both store a `T` directly and retain/release `T::raw_value()` where necessary.
-`Owned<T>` releases on destruction and is suitable for local RAII ownership.
-`Member<T>` is for direct members of Clover heap objects; it retains on
-construction and assignment, releases overwritten values, and does not release
-on destruction so reclamation can observe the stored member.
+Both store a `T` directly. Construction, assignment and destruction perform
+no reference counting or root registration. Use `Member<T>` for direct
+fields of Clover heap objects. The object's slot visitor must expose those
+fields to the collector. Containers of `Owned<T>` also need explicit
+visitation, as in the [code object constant table](../src/bytecode/code_object_strong_slots.h).
 
-`HandleRefcountTraits<T>` is the separate refcount classification trait. It
-uses the wrapper's recursive `semantic_type` to elide refcount work for fully
-inline states such as `SMI`, `Bool`, and `None`. Extra wrapper states such as
-`None` and `exception_marker` are inline sentinels, so this remains correct for
-`Optional<T>` and value-backed `Expected<T>`.
+When a stack local must keep a value alive across a safepoint, use
+[`Root<T>`](../src/memory/root.h) with an explicit thread and reload the
+value from the root afterward. Destroy roots in reverse construction order.
 
-`Member<T>::release_ref()` exists only for custom heap-object deallocation
-paths. It decrefs the stored reference but leaves the member value unchanged;
-the containing object must not use that member afterward. `Owned<T>` does not
-have a release operation.
-
-`OwnedHeapPtr<T>` and `MemberHeapPtr<T>` remain separate for VM-internal heap
-pointer ownership where no `Value` handle exists or where pointer-nullability is
-the intended representation.
+`OwnedHeapPtr<T>` and `MemberHeapPtr<T>` store nullable VM-internal pointers
+directly. The same tracing requirements apply.
 
 ## Factories
 
@@ -377,7 +369,7 @@ introduced later without changing the propagation model.
   is Python `None`.
 - Use `Expected<int32_t>` or another ordinary C++ payload for non-VM values such
   as parser indexes.
-- Use `raw_value()` only at low-level representation, refcounting, storage, and
+- Use `raw_value()` only at low-level representation, storage, and
   boundary sites.
 - Keep exception markers transient. Heap object state should almost never store
   `Expected<T>`.

@@ -353,7 +353,6 @@ add_library(libclovervm_objects OBJECT
     object_model/overflow_slots.cpp
     object_model/overflow_slots.h
     object_model/owned.h
-    object_model/refcount.h
     runtime/operator_dispatch.h
     runtime/operator_walk.cpp
     runtime/operator_walk.h

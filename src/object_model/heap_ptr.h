@@ -3,9 +3,8 @@
 
 #include "object_model/heap_object.h"
 #include "object_model/value_tags.h"
-#include <cassert>
 #include <cstddef>
-#include <type_traits>
+#include <cstdint>
 
 namespace cl
 {
@@ -19,24 +18,6 @@ namespace cl
     {
         return (reinterpret_cast<uintptr_t>(obj) & value_ptr_mask) ==
                value_interned_ptr_tag;
-    }
-
-    static inline HeapObject *incref_heap_ptr(HeapObject *obj) { return obj; }
-
-    template <typename T> T *incref(T *t)
-    {
-        HeapObject *obj = const_cast<typename std::remove_const<T>::type *>(t);
-        incref_heap_ptr(obj);
-        return t;
-    }
-
-    static inline void decref_heap_ptr(HeapObject *) {}
-
-    template <typename T> T *decref(T *t)
-    {
-        HeapObject *obj = const_cast<typename std::remove_const<T>::type *>(t);
-        decref_heap_ptr(obj);
-        return t;
     }
 
     template <typename T> class HeapPtr
@@ -64,38 +45,20 @@ namespace cl
     public:
         OwnedHeapPtr() : ptr_(nullptr) {}
         OwnedHeapPtr(std::nullptr_t) : ptr_(nullptr) {}
-        explicit OwnedHeapPtr(T *ptr) : ptr_(retain_ref(ptr)) {}
+        explicit OwnedHeapPtr(T *ptr) : ptr_(ptr) {}
         explicit OwnedHeapPtr(HeapPtr<T> ptr) : OwnedHeapPtr(ptr.get()) {}
-
-        OwnedHeapPtr(const OwnedHeapPtr &other) : ptr_(retain_ref(other.ptr_))
-        {
-        }
-
-        ~OwnedHeapPtr() { release_ptr(ptr_); }
 
         OwnedHeapPtr &operator=(T *ptr)
         {
-            assign(ptr);
+            ptr_ = ptr;
             return *this;
         }
         OwnedHeapPtr &operator=(std::nullptr_t)
         {
-            assign(nullptr);
+            ptr_ = nullptr;
             return *this;
         }
-        OwnedHeapPtr &operator=(HeapPtr<T> ptr)
-        {
-            assign(ptr.get());
-            return *this;
-        }
-        OwnedHeapPtr &operator=(const OwnedHeapPtr &other)
-        {
-            if(this != &other)
-            {
-                assign(other.ptr_);
-            }
-            return *this;
-        }
+        OwnedHeapPtr &operator=(HeapPtr<T> ptr) { return *this = ptr.get(); }
 
         T *get() const { return ptr_; }
         T *extract() const { return ptr_; }
@@ -106,59 +69,30 @@ namespace cl
         bool operator!=(std::nullptr_t) const { return ptr_ != nullptr; }
 
     private:
-        void assign(T *ptr)
-        {
-            T *new_ptr = retain_ref(ptr);
-            release_ptr(ptr_);
-            ptr_ = new_ptr;
-        }
-
-        static T *retain_ref(T *ptr)
-        {
-            incref_heap_ptr(ptr);
-            return ptr;
-        }
-
-        static void release_ptr(T *ptr) { decref_heap_ptr(ptr); }
-
         T *ptr_;
     };
 
     template <typename T> class MemberHeapPtr
     {
     public:
+        // TODO(write-barrier): Remember old owners receiving young pointers
+        // through initialization, copy assignment or a direct store.
         MemberHeapPtr() : ptr_(nullptr) {}
         MemberHeapPtr(std::nullptr_t) : ptr_(nullptr) {}
-        explicit MemberHeapPtr(T *ptr) : ptr_(retain_ref(ptr)) {}
+        explicit MemberHeapPtr(T *ptr) : ptr_(ptr) {}
         explicit MemberHeapPtr(HeapPtr<T> ptr) : MemberHeapPtr(ptr.get()) {}
-
-        MemberHeapPtr(const MemberHeapPtr &other) : ptr_(retain_ref(other.ptr_))
-        {
-        }
 
         MemberHeapPtr &operator=(T *ptr)
         {
-            assign(ptr);
+            ptr_ = ptr;
             return *this;
         }
         MemberHeapPtr &operator=(std::nullptr_t)
         {
-            assign(nullptr);
+            ptr_ = nullptr;
             return *this;
         }
-        MemberHeapPtr &operator=(HeapPtr<T> ptr)
-        {
-            assign(ptr.get());
-            return *this;
-        }
-        MemberHeapPtr &operator=(const MemberHeapPtr &other)
-        {
-            if(this != &other)
-            {
-                assign(other.ptr_);
-            }
-            return *this;
-        }
+        MemberHeapPtr &operator=(HeapPtr<T> ptr) { return *this = ptr.get(); }
 
         T *get() const { return ptr_; }
         T *extract() const { return ptr_; }
@@ -168,26 +102,7 @@ namespace cl
         bool operator==(std::nullptr_t) const { return ptr_ == nullptr; }
         bool operator!=(std::nullptr_t) const { return ptr_ != nullptr; }
 
-        // For custom heap-object dealloc paths. Leaves the member pointer
-        // unchanged; the containing object must not use the member afterward.
-        void release_ref() { release_ptr(ptr_); }
-
     private:
-        void assign(T *ptr)
-        {
-            T *new_ptr = retain_ref(ptr);
-            release_ptr(ptr_);
-            ptr_ = new_ptr;
-        }
-
-        static T *retain_ref(T *ptr)
-        {
-            incref_heap_ptr(ptr);
-            return ptr;
-        }
-
-        static void release_ptr(T *ptr) { decref_heap_ptr(ptr); }
-
         T *ptr_;
     };
 

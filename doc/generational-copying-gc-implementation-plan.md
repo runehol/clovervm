@@ -204,7 +204,7 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   and store paths that returned candidates for the ZCT.
 - [x] **8j.3** Remove direct retain and release calls outside ownership
   wrappers. Mark managed stores and backing replacements for write barriers.
-- [ ] **8j.4** Simplify ownership wrappers.
+- [x] **8j.4** Simplify ownership wrappers.
 - [ ] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
 - [ ] **8j.6** Clean up header lifecycle fields and release descriptors.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
@@ -925,8 +925,7 @@ and reuse independently of the abstract model.
 ### 8. Transfer Lifetime Authority to Tracing
 
 **8j.1. Single collector.** The temporary build switch allowed side-by-side
-verification during bring-up. All targets now use stable tracing. The remaining
-retain and release helpers are inert pending their removal.
+verification during bring-up. All targets now use stable tracing.
 
 **Allocation.** Route ordinary collectible objects to stable size classes
 or dedicated oversized mappings. Keep immortals on the VM's bump heap.
@@ -983,8 +982,11 @@ use the same inline storage write. New properties still initialize the
 instance slot prefix. Tests that need reclamation request a collection and
 enter a committed safepoint. Thread exit leaves the stable heap with the VM.
 
-**Before movement.** Remove the remaining wrapper retain/release helpers.
-Before enabling production movement, verify that no queued address or RC
+**8j.4. Wrapper cleanup.** The four [storage wrappers](typed-handles-and-expected.md#ownership)
+store values and pointers directly. Only explicit root registration or
+traversal from a live owner makes these references visible to tracing.
+
+**Before movement.** Verify that no queued address or RC
 cleanup can act on evacuated storage. Forwarding overwrites RC and lifecycle
 fields. Later header repacking is independent of this gate.
 

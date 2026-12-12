@@ -198,7 +198,6 @@ TEST(NativeLayoutDescriptor, LayoutInfoRawBackingCopiesAllReservedBytes)
     ASSERT_TRUE(info.strong_span.has_value());
     EXPECT_EQ(0u, info.strong_span->value_count);
     EXPECT_EQ(42u, array[0]);
-    array.release_refs();
 }
 
 TEST(NativeLayoutDescriptor, LayoutInfoEmptyRawBackingPreservesItsFullExtent)
