@@ -7,13 +7,16 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace cl
 {
-    class SlabAddressRegistry;
+    struct HeapAllocation
+    {
+        char *memory;
+        SlabAllocator *slab;
+    };
 
     /* thread local heap, for fast lockless allocation in the common case */
     class ThreadLocalHeap
@@ -23,10 +26,8 @@ namespace cl
         static constexpr uint64_t ReclamationPolicyDedicatedLargeBytesLimit =
             DefaultSlabSize;
 
-        ThreadLocalHeap(SlabPool *_slab_pool,
-                        SlabAddressRegistry *_slab_registry,
-                        size_t _slab_offset,
-                        bool *_safepoint_requested_ptr = nullptr);
+        explicit ThreadLocalHeap(SlabPool *_slab_pool,
+                                 bool *_safepoint_requested_ptr = nullptr);
         ~ThreadLocalHeap();
 
         // allocation fast path
@@ -54,9 +55,7 @@ namespace cl
             }
         }
         [[nodiscard]] std::vector<SlabAllocator *> finish_reclamation_epoch();
-        static void release_slab_if_empty(SlabPool *pool,
-                                          SlabAddressRegistry *registry,
-                                          SlabAllocator *slab);
+        static void release_slab_if_empty(SlabPool *pool, SlabAllocator *slab);
         size_t epoch_slab_count() const
         {
             return epoch_slabs_since_reclamation.size();
@@ -77,27 +76,24 @@ namespace cl
                    current_active_slab_count();
         }
 
-        template <typename T, InitialMobilityPolicy policy, typename... Args>
-        T *make(Args &&...args)
+        template <typename T, typename... Args> T *make(Args &&...args)
         {
-            static_assert(std::is_base_of_v<HeapObject, T>);
-            static_assert(HasNativeObjectSize<T>::value);
-            assert(policy == initial_mobility_policy());
-            return construct_object<T, policy>(this,
-                                               std::forward<Args>(args)...);
+            size_t size = allocation_size_for<T>(std::forward<Args>(args)...);
+            HeapAllocation allocation = allocate(size);
+            T *obj = construct_object_at<T>(allocation.memory,
+                                            std::forward<Args>(args)...);
+            if constexpr(requires { T::native_destroy; })
+            {
+                obj->make_non_moving();
+            }
+            allocation.slab->tracked_bump_mark_valid_object(obj);
+            return obj;
         }
 
     private:
-        InitialMobilityPolicy initial_mobility_policy() const
-        {
-            return slab_offset == value_interned_ptr_tag
-                       ? InitialMobilityPolicy::NonMoving
-                       : InitialMobilityPolicy::Movable;
-        }
         NOINLINE HeapAllocation allocate_slow(size_t n_bytes);
         HeapAllocation allocate_large_object(size_t n_bytes);
         SlabAllocator *acquire_slab();
-        void initialize_slab(SlabAllocator &slab);
         void add_active_allocator_pin(SlabAllocator *allocator)
         {
             allocator->tracked_bump_add_active_allocator_pin();
@@ -119,8 +115,6 @@ namespace cl
         bool owns_epoch_slab(SlabAllocator *allocator) const;
 
         SlabPool *slab_pool;
-        SlabAddressRegistry *slab_registry;
-        size_t slab_offset;
         bool *safepoint_requested_ptr;
         SlabAllocator *local_allocator;
         std::vector<SlabAllocator *> epoch_slabs_since_reclamation;

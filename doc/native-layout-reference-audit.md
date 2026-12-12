@@ -7,7 +7,7 @@
 | Implementation | Partial (strong scanning and weak repair implemented, production collector integration pending) |
 | Scope | Managed-reference ownership, weak fields, and native storage for every registered native layout |
 | Owning layers | Runtime layouts supply cells. Memory management supplies liveness and forwarding decisions. |
-| Validated against | `fc815dc5` (2026-11-27) |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | N/A |
 
 This inventory follows `CL_NATIVE_LAYOUT_REGISTRY` in
@@ -68,7 +68,7 @@ owner scanner must not recursively enumerate them.
 | `ClassMethod` | Wrapped value | None |
 | `String` | No additional heap edges | Count is SMI; characters are not pointers |
 | `Instance` | Initialized inline prefix, aux-counted | Shape supplies capacity for sizing, not the initialized reference bound; uninitialized tail is not scanned |
-| `CodeObject` | Defining module, local scope, name, docstring, JIT code, keyword-remap backing handles, native constant-table entries and owned expanded-call plan names, in addition to shape and overflow | Cache identities and targets are weak (see below). The compilation-unit pointer, bytecode, source offsets, exception tables, native targets and trusted resolver are native metadata. |
+| `CodeObject` | Defining module, local scope, name, docstring, JIT code, keyword-remap backing handles, native constant-table entries and owned expanded-call plan names, in addition to shape and overflow | The isolated weak cache fields become strong under tracing (see below). The compilation-unit pointer, bytecode, source offsets, exception tables, native targets and trusted resolver are native metadata. |
 | `jit::JitCodeObject` | Tagged constant-pool prefix, even though externally stored | Untagged pool suffix, code slice, executable addresses and frame metadata are not managed edges |
 | `ValidityCell` | No references | Valid bit and dependency-mutability enum only; immutable dependency does not turn a borrowed cache pointer into strong ownership |
 | `Scope` | Parent scope, raw name-table/index backing handles, value-array name backing handle | Raw index-table elements are not references |
@@ -84,14 +84,22 @@ owner scanner must not recursively enumerate them.
 `Invalid` and `TestOnly` IDs are deliberately not production registry entries.
 No Python-visible weakref layout currently exists.
 
-## CodeObject Weak Fields
+## CodeObject Cache Fields
+
+The table inventories managed fields currently handled by isolated weak
+callbacks. Under the [tracing contract](generational-copying-gc.md#inline-cache-references)
+all become strong writable slots of the owning code object. Scan only active
+fields and keep the existing strong scan of expanded-call keyword names.
+RC cache pointers remain borrowed. The shape predecessor remains weak.
+
+### Current isolated implementation
 
 [`CodeObject::visit_weak_reference_units`](../src/bytecode/code_object.cpp)
 exposes one repair unit per inline-cache entry.
 [`Shape::visit_weak_reference_units`](../src/object_model/shape.cpp) exposes its
 `previous_shape` back-link as a separate unit.
 
-| Cache family | Active weak components |
+| Cache family | Managed components becoming strong under tracing |
 |---|---|
 | Attribute read | Receiver shape and lookup validity cell. `ConstantValue` adds the cached value, and `ReceiverSlot` adds the storage owner. `BindFunctionReceiver` and the descriptor reads (`DataDescriptorGet`, `NonDataDescriptorGet`, `StaticMethodGet`, `ExactPropertyGet`) add both the storage owner and the cached value or getter in `constant_or_getter`. |
 | Attribute mutation | Receiver shape and lookup validity cell. `StoreExisting` adds the storage owner. `AddOwnProperty` and `DeleteOwnProperty` add the next shape. `DescriptorSet`, `DescriptorDelete` and `ExactPropertySet` add the descriptor and its hook. `ChangeClass` uses only the common fields. |
@@ -143,8 +151,8 @@ is RC-neutral. Whole-cache clearing also includes keyword-call entries.
 - Movement must preserve logical identity and the validity of hashes cached in
   dict entries. Float NaN hashing is already address-independent.
 - `CodeObject`, `Shape` and `jit::JitCodeObject` all declare native destruction
-  hooks. [Heap construction](../src/memory/heap_construction.h) marks such
-  layouts NonMoving. Their native vectors, owned plans and external code storage
+  hooks. [ThreadLocalHeap::make](../src/memory/thread_local_heap.h) marks
+  these layouts NonMoving before publication. Their native vectors, owned plans and external code storage
   require stable placement until there is a relocation strategy for them.
 - File descriptors and any future finalization/native resource policy remain
   separate from tracing. Python finalizers, resurrection, Python weakrefs, and

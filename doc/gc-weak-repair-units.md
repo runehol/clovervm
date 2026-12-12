@@ -7,12 +7,18 @@
 | Implementation | Isolated collector and CloverVM layout/cache unit enumeration implemented; production copying and weak remembered-set integration remain deferred |
 | Scope | Enumerated weak repair units, early resolution, exact-unit deferral, and coordinated payload invalidation |
 | Owning layers | Layout/cache code enumerates units and owns reset semantics; the generic collector owns resolution phase and deferred scheduling |
-| Validated against | CloverVM unit-enumeration working tree based on `649dca5b` (2026-10-31); earlier isolated verification recorded below |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | Whole-owner deferral and the late-only owner-wide weak repair hooks |
 
 This is the weak-repair part of the
 [isolated collector/heap-adapter design](gc-collector-heap-adapter.md).
 It does not implement production weak-root or remembered-unit coverage.
+
+The [tracing cache decision](generational-copying-gc.md#inline-cache-references)
+supersedes the use of weak repair for production inline caches. Cache examples
+below describe the implemented isolated protocol and its tests. Keep the
+generic resolver, exact-unit deferral and coordinated reset semantics.
+`Shape::previous_shape` remains a concrete weak unit in the tracing build.
 
 The separate [Lean weak-unit model](../proofs/gc/weak-repair.md) proves the
 full-selection resolver/scheduling protocol and a representative multi-field
@@ -31,9 +37,11 @@ scan, resolve each unit as far as possible:
 
 | Target | Early resolver | Late resolver after strong closure |
 |---|---|---|
-| Outside collected source space | Resolved to the same address | Resolved to the same address |
-| Collected source with forwarding | Resolved to its destination | Resolved to its destination |
-| Collected source without forwarding | Pending; leave untouched | Dead |
+| Outside the collection | Resolved to the same address | Resolved to the same address |
+| Collected movable source with forwarding | Resolved to its destination | Resolved to its destination |
+| Collected movable source without forwarding | Pending, leave untouched | Dead |
+| Collected stationary target already marked | Resolved to the same address | Resolved to the same address |
+| Collected stationary target initially unmarked | Pending, leave untouched | Preserve if marked by closure, otherwise dead |
 
 An old target is preserved because a young collection does not reclaim its
 storage, not because every old object is a root. Neither resolver marks or
@@ -244,11 +252,16 @@ owner destruction. Resetting one unit must not invalidate another queued unit;
 if weak substructures share a destruction boundary, enumerate the enclosing
 repair unit instead of overlapping independently scheduled subunits.
 
-Explicit weak roots can be enumerated as units by their root provider and use
-the same early/late protocol. Uncollected old/stable owners still require
-weak-remembered coverage of relevant exact units during minor collection; they
-are not necessarily encountered by strong copying. Strong-edge remembered sets
-alone do not cover weak-only young references. Unit registration must be updated
-or removed before storage moves, resizes, or is reclaimed, and must not itself
-keep an otherwise dead owner alive. This runtime/barrier/lifetime integration
-is a separate readiness boundary, not supplied by the copying template.
+Explicit weak roots can be enumerated as units by their root provider.
+The first tracing build visits weak units on all reachable owners.
+After strong closure, complete deferred repair before native teardown. The
+[stable sweep](../src/gc/stable_spaces.h) retires dead slots across all
+participating heaps before publishing any completed free bitmap. A weak
+alias must never observe an unrelated object in a reused slot.
+
+Only the later nursery rollout can skip old owners.
+The [young collection protocol](../proofs/gc/young-weak.md) records an old
+owner for either a strong or a weak store to a young target. Visiting that
+owner enumerates its strong cells and exact weak units. A weak-only edge
+triggers inspection without retaining the target. Keep borrowed owner records
+valid until retirement. Runtime barriers and owner lifetime remain open.

@@ -1,6 +1,6 @@
 #include "memory/thread_local_heap.h"
 
-#include "memory/slab_address_registry.h"
+#include "object_model/value_tags.h"
 #include "runtime/fatal.h"
 
 #include <algorithm>
@@ -9,11 +9,8 @@
 namespace cl
 {
     ThreadLocalHeap::ThreadLocalHeap(SlabPool *_slab_pool,
-                                     SlabAddressRegistry *_slab_registry,
-                                     size_t _slab_offset,
                                      bool *_safepoint_requested_ptr)
-        : slab_pool(_slab_pool), slab_registry(_slab_registry),
-          slab_offset(_slab_offset),
+        : slab_pool(_slab_pool),
           safepoint_requested_ptr(_safepoint_requested_ptr),
           local_allocator(acquire_slab())
     {
@@ -30,19 +27,11 @@ namespace cl
     SlabAllocator *ThreadLocalHeap::acquire_slab()
     {
         SlabAllocator *slab = slab_pool->acquire_slab();
-        initialize_slab(*slab);
+        slab->initialize(SlabMode::TrackedBump, value_refcounted_ptr_tag);
         return slab;
     }
 
-    void ThreadLocalHeap::initialize_slab(SlabAllocator &slab)
-    {
-        assert(slab_registry != nullptr);
-        slab.initialize(SlabMode::TrackedBump, slab_offset);
-        slab_registry->register_slab(slab);
-    }
-
     void ThreadLocalHeap::release_slab_if_empty(SlabPool *pool,
-                                                SlabAddressRegistry *registry,
                                                 SlabAllocator *slab)
     {
         if(slab->tracked_bump_has_reclaim_blockers())
@@ -50,7 +39,6 @@ namespace cl
             return;
         }
 
-        registry->unregister_slab(*slab);
         slab->tracked_bump_deinitialize();
         pool->return_empty_slab(slab);
     }
@@ -60,14 +48,14 @@ namespace cl
         size_t padding = (size_t(0) - n_bytes) & (value_ptr_granularity - 1);
         size_t aligned_size = n_bytes + padding;
         if(unlikely(aligned_size < n_bytes ||
-                    aligned_size > SIZE_MAX - slab_offset))
+                    aligned_size > SIZE_MAX - value_refcounted_ptr_tag))
         {
             fatal("large allocation size overflow");
         }
 
         SlabAllocator *slab =
-            slab_pool->acquire_slab(slab_offset + aligned_size);
-        initialize_slab(*slab);
+            slab_pool->acquire_slab(value_refcounted_ptr_tag + aligned_size);
+        slab->initialize(SlabMode::TrackedBump, value_refcounted_ptr_tag);
         char *memory = slab->tracked_bump_allocate(n_bytes);
         assert(memory != nullptr);
         return {memory, slab};
@@ -104,8 +92,6 @@ namespace cl
     {
         assert(this != &child);
         assert(slab_pool == child.slab_pool);
-        assert(slab_registry == child.slab_registry);
-        assert(slab_offset == child.slab_offset);
 #ifndef NDEBUG
         for(SlabAllocator *allocator: child.epoch_slabs_since_reclamation)
         {
@@ -183,7 +169,7 @@ namespace cl
         }
         for(SlabAllocator *allocator: epoch_slabs_since_reclamation)
         {
-            release_slab_if_empty(slab_pool, slab_registry, allocator);
+            release_slab_if_empty(slab_pool, allocator);
         }
     }
 

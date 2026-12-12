@@ -2,6 +2,7 @@
 
 #include "builtin_types/float.h"
 #include "builtin_types/tuple.h"
+#include "gc_stable_destination.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
 #include "memory/slab_allocator.h"
@@ -23,7 +24,7 @@ using namespace cl::gc;
 
 namespace
 {
-    bool contains_address(BumpHeap &space, const HeapObject *object)
+    bool contains_address(auto &space, const HeapObject *object)
     {
         uintptr_t address = reinterpret_cast<uintptr_t>(object);
         bool found = false;
@@ -42,7 +43,8 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
     ThreadState::ActivationScope activation_scope(context.thread());
     SlabPool pool;
     BumpHeap old(pool, value_refcounted_ptr_tag);
-    BumpHeap non_moving(pool, value_refcounted_ptr_tag);
+    StableHeap non_moving(pool);
+    auto cleanup = test::retire_stable_on_exit(non_moving);
     EvacuationDestinations destinations(old, non_moving);
     for(uint64_t bits:
         {uint64_t{0}, uint64_t{0x8000000000000000},
@@ -116,7 +118,8 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRCOrZctTraffic)
         {
             SlabPool pool;
             BumpHeap old(pool, value_refcounted_ptr_tag);
-            BumpHeap non_moving(pool, value_refcounted_ptr_tag);
+            StableHeap non_moving(pool);
+            auto cleanup = test::retire_stable_on_exit(non_moving);
             EvacuationDestinations destinations(old, non_moving);
             auto *ordinary = static_cast<Tuple *>(
                 destinations.copy_to_old(source.extract()));
@@ -136,8 +139,9 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRCOrZctTraffic)
                              ~(value_ptr_granularity - 1);
             EXPECT_EQ(reinterpret_cast<uintptr_t>(ordinary) + rounded,
                       reinterpret_cast<uintptr_t>(old.allocate(1)));
-            EXPECT_EQ(reinterpret_cast<uintptr_t>(fixed) + rounded,
-                      reinterpret_cast<uintptr_t>(non_moving.allocate(1)));
+            EXPECT_EQ(
+                reinterpret_cast<uintptr_t>(fixed) + std::bit_ceil(rounded),
+                reinterpret_cast<uintptr_t>(non_moving.allocate(allocated)));
             EXPECT_EQ(child_refs, child.extract()->refcount());
             EXPECT_EQ(source_refs, source.extract()->refcount());
             EXPECT_EQ(shape_refs, source.extract()->get_shape()->refcount());
@@ -163,7 +167,8 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
     source.extract()->overflow_storage = overflow;
     SlabPool pool;
     BumpHeap old(pool, value_refcounted_ptr_tag);
-    BumpHeap non_moving(pool, value_refcounted_ptr_tag);
+    StableHeap non_moving(pool);
+    auto cleanup = test::retire_stable_on_exit(non_moving);
     Float *first_old;
     Float *first_fixed;
     {
@@ -198,11 +203,4 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
     EXPECT_EQ(overflow_refs, overflow->refcount());
     EXPECT_EQ(overflow, first_old->overflow_storage.get());
     EXPECT_EQ(overflow, first_fixed->overflow_storage.get());
-}
-
-TEST(GCEvacuationDestinationsDeathTest, RejectsAliasedDestinationSpaces)
-{
-    SlabPool pool;
-    BumpHeap space(pool, value_refcounted_ptr_tag);
-    EXPECT_DEATH((void)EvacuationDestinations(space, space), "distinct spaces");
 }

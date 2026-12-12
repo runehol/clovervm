@@ -1,10 +1,11 @@
 #include "memory/slab_allocator.h"
 
+#include "platform/virtual_memory.h"
 #include "runtime/fatal.h"
 
 #include <algorithm>
+#include <bit>
 #include <limits>
-#include <sys/mman.h>
 
 namespace cl
 {
@@ -16,23 +17,29 @@ namespace cl
         {
             fatal("slab mapping is too large");
         }
-        void *addr = mmap(nullptr, slab_size, PROT_READ | PROT_WRITE,
-                          MAP_PRIVATE | MAP_ANON, -1, 0);
-        if(addr == MAP_FAILED)
+        static_assert(std::has_single_bit(DefaultSlabSize));
+        start_ptr = static_cast<char *>(
+            platform::allocate_virtual_memory(slab_size, DefaultSlabSize));
+        if(start_ptr == nullptr)
         {
             fatal("failed to allocate slab");
         }
-        start_ptr = reinterpret_cast<char *>(addr);
-        assert(reinterpret_cast<uintptr_t>(start_ptr) % SlabLookupGranuleSize ==
-               0);
+        assert(reinterpret_cast<uintptr_t>(start_ptr) % DefaultSlabSize == 0);
+        assert(slab_size >= sizeof(SlabAllocator *));
+        // The mapping keeps the same owner across pool reuse and mode changes.
+        *reinterpret_cast<SlabAllocator **>(start_ptr) = this;
     }
 
-    SlabAllocator::~SlabAllocator() { munmap(start_ptr, slab_size); }
+    SlabAllocator::~SlabAllocator()
+    {
+        platform::deallocate_virtual_memory(start_ptr, slab_size);
+    }
 
     void SlabAllocator::initialize(SlabMode mode, size_t offset, size_t stride)
     {
         assert(mode_ == SlabMode::Uninitialized);
         assert(mode != SlabMode::Uninitialized);
+        assert(offset >= sizeof(SlabAllocator *));
         if(mode == SlabMode::Stable)
         {
             initialize_stable(offset, stride);
@@ -80,12 +87,12 @@ namespace cl
         fill_stable_free_bitmap(bitmap);
     }
 
-    SlabBitmap SlabAllocator::stable_all_free_bitmap() const
+    void SlabAllocator::stable_begin_collection()
     {
         assert(mode_ == SlabMode::Stable);
-        SlabBitmap free_slots;
-        fill_stable_free_bitmap(free_slots);
-        return free_slots;
+        assert(!participating_in_collection);
+        fill_stable_free_bitmap(scratch_bitmap);
+        participating_in_collection = true;
     }
 
     void SlabAllocator::fill_stable_free_bitmap(SlabBitmap &free_slots) const
@@ -110,19 +117,6 @@ namespace cl
         return nullptr;
     }
 
-    size_t SlabAllocator::stable_slot_index(const char *slot) const
-    {
-        assert(mode_ == SlabMode::Stable);
-        uintptr_t base = reinterpret_cast<uintptr_t>(first_slot);
-        uintptr_t address = reinterpret_cast<uintptr_t>(slot);
-        assert(address >= base);
-        size_t delta = address - base;
-        assert(delta % stable_stride == 0);
-        size_t slot_index = delta / stable_stride;
-        assert(slot_index < stable_slot_count);
-        return slot_index;
-    }
-
     void SlabAllocator::stable_release_slot(char *slot)
     {
         size_t slot_index = stable_slot_index(slot);
@@ -132,46 +126,63 @@ namespace cl
             std::min(stable_word_cursor, slot_index / SlabBitmap::WordBits);
     }
 
-    StableSlabOccupancy
-    SlabAllocator::stable_apply_sweep(const SlabBitmap &free_slots)
+    bool SlabAllocator::stable_sweep_is_valid() const
+    {
+        auto installed = bitmap.words();
+        auto completed = scratch_bitmap.words();
+        if((completed[stable_word_count - 1] & ~stable_last_word_mask()) != 0)
+        {
+            return false;
+        }
+        for(size_t i = 0; i < stable_word_count; ++i)
+        {
+            if((installed[i] & ~completed[i]) != 0)
+            {
+                return false;
+            }
+        }
+        for(size_t i = stable_word_count; i < completed.size(); ++i)
+        {
+            if(completed[i] != 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    StableSlabOccupancy SlabAllocator::stable_apply_sweep()
     {
         assert(mode_ == SlabMode::Stable);
-        auto words = free_slots.words();
-        auto old_words = bitmap.words();
-        size_t last_word = stable_word_count - 1;
-        uint64_t last_mask = stable_last_word_mask();
-        if((words[last_word] & ~last_mask) != 0 ||
-           std::any_of(words.begin() + stable_word_count, words.end(),
-                       [](uint64_t word) { return word != 0; }))
-        {
-            fatal("stable sweep bitmap has free padding bits");
-        }
+        assert(participating_in_collection);
+        assert(stable_sweep_is_valid());
 
-        bool has_free_slots = false;
-        bool all_slots_free = true;
-        for(size_t index = 0; index < stable_word_count; ++index)
+        auto installed = bitmap.words();
+        auto completed = scratch_bitmap.words();
+        size_t free_count = 0;
+        for(size_t i = 0; i < stable_word_count; ++i)
         {
-            uint64_t word = words[index];
-            if((old_words[index] & ~word) != 0)
-            {
-                fatal("stable sweep retains an unallocated slot");
-            }
-            has_free_slots |= word != 0;
-            all_slots_free &=
-                word == (index == last_word ? last_mask : UINT64_MAX);
+            uint64_t word = completed[i];
+            installed[i] = word;
+            free_count += std::popcount(word);
         }
-        bitmap = free_slots;
         stable_word_cursor = 0;
-        if(all_slots_free)
+        stable_end_collection();
+
+        if(free_count == 0)
+        {
+            return StableSlabOccupancy::Full;
+        }
+        if(free_count == stable_slot_count)
         {
             return StableSlabOccupancy::Empty;
         }
-        return has_free_slots ? StableSlabOccupancy::Partial
-                              : StableSlabOccupancy::Full;
+        return StableSlabOccupancy::Partial;
     }
 
     void SlabAllocator::stable_deinitialize()
     {
+        assert(!participating_in_collection);
         assert(mode_ == SlabMode::Stable);
         assert(std::all_of(bitmap.words().begin(),
                            bitmap.words().begin() + stable_word_count - 1,

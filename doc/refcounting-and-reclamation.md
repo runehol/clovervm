@@ -7,20 +7,17 @@
 | Implementation | Implemented |
 | Scope | Deferred reference counting, zero-count processing, roots, safepoints, and slab release |
 | Owning layers | Runtime ownership, thread state, managed frames, allocator, and reclamation |
-| Validated against | `3f5f608` (2026-05-30) |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | N/A |
 
-We want to have a GIL-less implementation. However, we still want Python C extension compatibility, so we need to do something here.
+Deferred RC is the running VM's lifetime authority. This document describes
+that build. The [transition plan](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
+introduces a separate full-tracing build and retires RC and the ZCT before
+production movement.
 
-We prefer to do deferred reference counting. This means that we don't refcount values on the stack, only on the heap. Loading values from the heap to a local variable, as well as moving values between local variables and temporaries is therefore a matter of a `MOV`, whereas we only need to adjust refcounts when storing to a heap, such as when assigning to a dictionary, object, list or similar. When we do this, we `INCREF` the object we're storing, and we `DECREF` the object we're overwriting, if any.
-
-This is safe, because there's no way for the heap to point at the stack.
-
-We'll also have non-reclaimable immortal/interned values. These are marked in
-the value so you don't have to dereference them, and the refcount itself will be
-`-1`. The current single-threaded implementation keeps refcounts as plain fields
-behind helper APIs. The no-GIL version should make `INCREF` and `DECREF` atomic
-for reclaimable heap references.
+Managed frame slots borrow values. Owning heap stores retain the incoming
+reference and release the overwritten one. Native `Owned` locals also hold
+references. The current single-threaded VM uses plain refcount operations.
 
 Reclaimability is determined by allocation heap and pointer tag, not by the
 semantic type of the object. Objects allocated from a `ThreadState`'s
@@ -39,17 +36,16 @@ allocation is never reclaimed. The implementation may keep them tied together
 for now, but the design should name the concepts separately so later storage
 classes do not inherit the wrong semantic assumption.
 
-Whenever we `DECREF` an object and it reaches zero, we do not delete it immediately, simply put it on a zero-count table to delete later. One array per thread to avoid threading issues. When we run out of slab memory or the zero count table overflows, it's time to free unused memory. At that point, we bring the threads to a safe point, where the managed Clover stacks are no longer being changed, and we look at the zero count tables. Objects still referenced from managed stacks stay in the zero count table for the next safepoint. Objects with no heap refcount and no stack reference are deleted, which may `DECREF` members of these objects. Note that children themselves can be pointed-to from the managed stacks.
-
-Maybe we build a bloom filter from the stacks to achieve this quickly. No, this doesn't work, we cannot forget to decref some objects due to lossiness, because these objects will never show up again on the ZCT and therefore leak. They can also hold on to large graphs of stuff transitively.
-
-This scheme would naturally place all newly allocated objects on the zero count tables, which is wasteful. Maybe we can have a scheme where bump-allocated objects from slabs don't go on the list, but we have a way to traverse objects on bump-allocated slabs and note what slabs we've allocated from.
+A decrement to zero queues the object for later validation. At a committed
+safepoint the VM checks the queue against published roots and also discovers
+recent allocations through tracked slab bitmaps. An object can have zero
+heap owners and still be live in a frame.
 
 ## Zero Count Table Semantics
 
-The zero-count table is not a list of objects known to be dead. It is a list of
-objects whose heap reference count is zero and whose final liveness has to be
-rechecked at a safepoint.
+The zero-count table holds candidates awaiting validation. An object can
+regain a positive count while queued. The next safepoint checks its current
+count and root membership.
 
 An object that is in the ZCT and is also found in a managed stack root is still a
 zero-refcount object. It is only temporarily protected by the current stack
@@ -66,17 +62,17 @@ size_t keep = 0;
 while(scan < zct.size()) {
     HeapObject *obj = zct[scan++];
 
-    if(obj->refcount > 0) {
-        obj->lifecycle_state = HeapLifecycleState::Normal;
+    if(obj->refcount() > 0) {
+        obj->set_lifecycle_state(HeapLifecycleState::Normal);
         continue;
     }
 
-    if(stack_roots.contains(obj)) {
+    if(roots.contains(obj)) {
         zct[keep++] = obj;
         continue;
     }
 
-    obj->lifecycle_state = HeapLifecycleState::Reclaiming;
+    obj->set_lifecycle_state(HeapLifecycleState::Reclaiming);
     reclaim(obj);  // May append newly-zero children to zct.
 }
 
@@ -113,12 +109,8 @@ current stack root disappears. If it is not rooted, it transitions directly to
 
 ## Heap Object Lifecycle State
 
-The runtime should prevent duplicate ZCT entries with an explicit heap object
-lifecycle state. This is a correctness invariant, not merely an optimization:
-duplicate ZCT entries can lead to double reclamation.
-
-The current implementation stores this state directly in `HeapObject`, next to
-the refcount and native layout metadata.
+The lifecycle bits in [HeapHeader](gc-object-header.md) prevent duplicate
+ZCT entries and double reclamation.
 
 ```c++
 enum class HeapLifecycleState : uint8_t {
@@ -153,13 +145,6 @@ young zero-refcount objects that never received a heap `DECREF`. Allocation
 entry points for the global immortal heap do not participate in this
 reclaimable-object lifecycle.
 
-For the current single-threaded implementation, refcount and lifecycle state may
-be plain fields. The GIL-less design should treat them as one logical atomic
-state, because a transition such as "refcount reached zero and lifecycle was
-`Normal`" must enqueue at most one ZCT entry. This suggests eventually packing
-the refcount and lifecycle state into the same 64-bit word, so future atomic
-compare/exchange operations can update and validate them together.
-
 The transitions are driven by two places:
 
 - `DECREF` only performs `Normal -> InZct`. If a `DECREF` reaches zero and the
@@ -175,22 +160,9 @@ reentrant checks, or accidental duplicate ZCT entries cannot treat it as an
 ordinary zero-count object. `Dead` states that the allocation no longer contains
 a valid heap object; it is available for slab accounting and eventual reuse.
 
-This explicit lifecycle state is also a useful foundation for later cycle
-collection. A trial-deletion or trial-`DECREF` collector will need to distinguish
-ordinary objects, zero-count candidates, objects being investigated as part of a
-candidate cycle, and objects being destroyed. The initial state machine does not
-reclaim cycles, but it keeps room for those future states without overloading
-the numeric refcount itself.
-
-Known cycle to resolve: `ClassObject` and `Shape` already form a strong
-metadata cycle. A class object owns its own shape and instance-root shape, while
-those shapes store `class_value` so normal class discovery can go through
-`Shape::get_class()`. That `class_value` cannot simply be weak without replacing
-the class-discovery invariant. Cycle collection, immortal bootstrap ownership,
-or a class/shape-specific ownership rule must eventually break this cycle. The
-current young-object bitmap discovery keeps newly allocated zero-refcount
-objects visible without allocation-time ZCT enqueue, but it does not solve
-cycles.
+RC cannot collect unreachable cycles such as a class and its shapes.
+The tracing build follows the strong class edge and can reclaim the entire
+cycle when no root reaches it. No trial-deletion phase is planned for RC.
 
 ## Stack Root Collection
 
@@ -312,16 +284,15 @@ publish new state. Native transition handling will likely be responsible for
 publishing the detached thread's stable scan record, but that boundary needs a
 separate design pass.
 
-Thread exit and unregistering also need an ownership boundary. A thread must not
-drop a non-empty ZCT when it exits. Its ZCT entries must be transferred to a
-parent thread's ZCT, such as the main thread or the thread performing the join.
-The exact parent-selection policy can be decided later, but ZCT handoff is
-required before the exiting `ThreadState` disappears.
+[ThreadState::adopt_reclamation_state_from](../src/runtime/thread_state.cpp)
+transfers a child's ZCT and tracked heap epoch to a parent. Any future thread
+exit protocol must preserve pending candidates. The tracing build will need
+to keep partially occupied stable slabs discoverable after thread exit.
 
 ## Safepoint And Reclamation Phases
 
-The first implementation can run these phases with a single `ThreadState`, but
-the protocol should map cleanly to multiple threads.
+The multi-thread coordination below describes a possible extension. The
+current VM processes reclamation serially.
 
 ### 1. Request
 
@@ -368,10 +339,9 @@ ZCTs during the safepoint.
 
 ### 4. Root Collection
 
-The coordinator builds one temporary root set by scanning every registered
-thread's managed stack range and collecting its published, native, and
-persistent roots. The scanner checks stack slots for refcounted-pointer shape
-and inserts matching pointer values into an `absl::flat_hash_set<HeapObject *>`.
+The coordinator walks each published frame chain and visits the published,
+native and persistent root cells. `ReclamationRootSet` retains refcounted
+object identities. It discards cell locations after reading them.
 
 Root collection can be parallelized independently of VM thread count. Once
 quiescence is reached, stack records are immutable scan tasks. There may be more
@@ -431,25 +401,17 @@ cascaded zero-count children, clears slab valid-object bits, and records slabs
 for release checks. These operations are too subtle to parallelize before the
 basic invariants are proven.
 
-A single heap object must appear in at most one ZCT across the whole VM. This is
-enforced by the object lifecycle state: only the transition `Normal -> InZct`
-enqueues, and future multi-threaded implementations must make that transition
-globally unique with atomic state. ZCT membership is queue placement, not object
-ownership; it is fine for a cascaded child to be retained in a different thread's
-ZCT than the one that allocated or last touched it, because reclamation appends
-cascades to the ZCT currently being walked.
-
-Debug builds should validate the global uniqueness invariant at safepoints by
-checking all ZCT entries with a temporary `absl::flat_hash_set<HeapObject *>`.
-This is not the mechanism that prevents duplicates; it is a guardrail for finding
-lifecycle bugs.
+A single heap object must appear in at most one ZCT across the VM.
+Only `Normal -> InZct` enqueues. A cascaded child can enter the current
+thread's queue regardless of where it was allocated. Debug builds check
+uniqueness across tables before processing.
 
 ### 6. Slab Accounting And Reuse
 
 When object teardown is complete, the object's valid bit is cleared in the
 owning slab's valid-object bitmap, and that slab is remembered for a later
-release check. Slab lookup uses the global slab lookup granule map described in
-[Heap Slab Allocation and Reuse](heap-slab-allocation-and-reuse.md). Slabs are
+release check. `SlabAllocator::from_object` reads the
+[backpointer at the mapping base](gc-heap.md#shared-slab-allocator). Slabs are
 released only at explicit batch points after candidate processing and epoch-list
 scanning are complete.
 
@@ -468,30 +430,16 @@ threads. Threads that were attached before the pause resume from their safepoint
 poll sites. Detached threads remain detached and must reattach before touching
 Python/Clover objects again.
 
-clovervm will only implement the limited API.
-
-The native machine stack is not part of the managed stack-scanning contract.
-The interpreter, generated code, and native C++ functions retain the native
-architectural stack. Generated code addresses the separate Clover frame through
-a fixed register and must publish every managed value that survives a
-safepoint-capable native call. Such a value has to be present in managed frame
-state, retained by a heap object, or owned by native code through ordinary
-refcounting. We do not find roots by treating arbitrary native stack words as
-managed `Value` slots.
-
-Native stack values follow the CPython C API ownership model: native code that
-keeps a heap object live across safepoint-capable work must own a reference.
-Those references are heap refcounts, not stack-scan roots.
+The native machine stack is never scanned as managed storage. RC can protect
+a native temporary through ownership or an explicit root cell. Tracing needs
+a reachable edge or a registered root. Movement additionally requires every
+surviving alias to be rewritten or reloaded.
 
 Reclamation must not execute arbitrary Python finalizers. Initial teardown is
 VM-native only: clear owned child references, `DECREF` children, and run only
 destroy hooks that do not invoke Python code or allow Python-level resurrection.
 Weakrefs, `__del__`, and C-extension `tp_dealloc` resurrection semantics require
 a separate design.
-
-Worker-thread participation in parallel root scanning, out-of-memory behavior
-while a safepoint is pending, and the eventual packed atomic refcount/lifecycle
-header layout are later design topics.
 
 The interpreter publishes its accumulator as `accumulator_or_not_present` at
 a committed safepoint. Normal return publishes the return value in this cell.

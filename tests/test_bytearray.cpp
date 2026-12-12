@@ -158,7 +158,8 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
     context.vm().run_heap_reclamation();
     context.vm().run_heap_reclamation();
     EXPECT_FALSE(
-        context.vm().slab_address_registry().contains_address(backing_address));
+        context.vm().get_slab_pool().contains_active_address_for_testing(
+            backing_address));
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());
     thread->clear_pending_exception();

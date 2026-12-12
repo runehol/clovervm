@@ -5,6 +5,7 @@ namespace cl
 {
     class HeapObject;
     class BumpHeap;
+    class StableHeap;
 }  // namespace cl
 
 namespace cl::gc
@@ -20,7 +21,10 @@ namespace cl::gc
     class EvacuationDestinations
     {
     public:
-        EvacuationDestinations(BumpHeap &old, BumpHeap &non_moving) noexcept;
+        EvacuationDestinations(BumpHeap &old, StableHeap &non_moving) noexcept
+            : old_(old), non_moving_(non_moving)
+        {
+        }
 
         [[nodiscard]] HeapObject *
         copy_to_old(const HeapObject *source) noexcept;
@@ -29,7 +33,7 @@ namespace cl::gc
 
     private:
         BumpHeap &old_;
-        BumpHeap &non_moving_;
+        StableHeap &non_moving_;
     };
 }  // namespace cl::gc
 

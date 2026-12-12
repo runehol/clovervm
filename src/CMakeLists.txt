@@ -1,5 +1,11 @@
 find_package(Threads)
 
+if(APPLE)
+    set(CL_VIRTUAL_MEMORY_SOURCE platform/virtual_memory_mach.cpp)
+elseif(UNIX)
+    set(CL_VIRTUAL_MEMORY_SOURCE platform/virtual_memory_posix.cpp)
+endif()
+
 if(UNIX)
     set(CL_FILE_IO_PLATFORM_SOURCE platform/file_io_posix.cpp)
 else()
@@ -37,11 +43,15 @@ add_library(libclovervm_objects OBJECT
     gc/evacuation_destinations.h
     gc/evacuation_spaces.cpp
     gc/evacuation_spaces.h
+    gc/stable_spaces.cpp
+    gc/stable_spaces.h
     codecs/codec.cpp
     codecs/codec.h
     codecs/incremental_codec.cpp
     codecs/incremental_codec.h
     ${CL_FILE_IO_PLATFORM_SOURCE}
+    ${CL_VIRTUAL_MEMORY_SOURCE}
+    platform/virtual_memory.h
     object_model/attr.cpp
     object_model/attr.h
     object_model/attribute_cache.h
@@ -352,8 +362,6 @@ add_library(libclovervm_objects OBJECT
     compiler/scope.cpp
     compiler/scope.h
     object_model/shape_descriptor.h
-    memory/slab_address_registry.cpp
-    memory/slab_address_registry.h
     memory/slab_allocator.cpp
     memory/slab_allocator.h
     memory/slab_bitmap.h

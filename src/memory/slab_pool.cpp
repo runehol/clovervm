@@ -61,6 +61,7 @@ namespace cl
     void SlabPool::return_empty_slab(SlabAllocator *slab)
     {
         assert(slab != nullptr);
+        assert(!slab->is_participating_in_collection());
         assert(!slab->is_initialized());
         const std::lock_guard<std::mutex> lock(pool_mutex);
         if(slab->size() == slab_size)
@@ -81,6 +82,23 @@ namespace cl
             total += slab->count_valid_objects_if_tracked_bump_slow();
         }
         return total;
+    }
+
+    bool
+    SlabPool::contains_active_address_for_testing(const void *address) const
+    {
+        const uintptr_t target = reinterpret_cast<uintptr_t>(address);
+        const std::lock_guard<std::mutex> lock(pool_mutex);
+        for(const auto &slab: slabs)
+        {
+            if(slab->is_initialized() &&
+               target >= reinterpret_cast<uintptr_t>(slab->start()) &&
+               target < reinterpret_cast<uintptr_t>(slab->end()))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     size_t SlabPool::empty_slab_cache_size_for_testing() const
