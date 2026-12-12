@@ -320,6 +320,50 @@ TEST(Parser, interactive_joins_preserve_indentation_during_lookahead)
     }
 }
 
+TEST(Parser, interactive_target_joins_preserve_indentation)
+{
+    for(const wchar_t *prefix: {L"del (x or [])", L"with io.StringIO() as [1]"})
+    {
+        SCOPED_TRACE(prefix);
+        std::wstring source = std::wstring(prefix) + L"\\\n";
+        CompileContinuationInfo continuation;
+        EXPECT_TRUE(parse_ast_with_start_rule(
+                        source.c_str(), StartRule::Interactive, &continuation)
+                        .has_exception());
+        EXPECT_TRUE(continuation.incomplete_input);
+        EXPECT_EQ(0u, continuation.next_indentation_level);
+
+        source = L"if True:\n    " + source;
+        EXPECT_TRUE(parse_ast_with_start_rule(
+                        source.c_str(), StartRule::Interactive, &continuation)
+                        .has_exception());
+        EXPECT_TRUE(continuation.incomplete_input);
+        EXPECT_EQ(1u, continuation.next_indentation_level);
+    }
+}
+
+TEST(Parser, interactive_target_joins_validate_completed_targets)
+{
+    for(const wchar_t *source: {L"del (x or [])\\\n[0]\n",
+                                L"with io.StringIO() as [1]\\\n[0]: pass\n"})
+    {
+        SCOPED_TRACE(source);
+        EXPECT_FALSE(parse_ast_with_start_rule(source, StartRule::Interactive)
+                         .has_exception());
+    }
+    for(const wchar_t *source:
+        {L"del (x or [])\\#bad\n", L"with io.StringIO() as [1]\\#bad\n",
+         L"del (x or [])\\\n\n", L"with io.StringIO() as [1]\\\n: pass\n"})
+    {
+        SCOPED_TRACE(source);
+        CompileContinuationInfo continuation;
+        EXPECT_TRUE(parse_ast_with_start_rule(source, StartRule::Interactive,
+                                              &continuation)
+                        .has_exception());
+        EXPECT_FALSE(continuation.incomplete_input);
+    }
+}
+
 TEST(Parser, interactive_comparison_and_keyword_errors_are_final)
 {
     for(const wchar_t *source:
