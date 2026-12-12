@@ -5,6 +5,7 @@
 # The derived portions are licensed under the PSF License Agreement.
 
 import calendar
+import sys
 
 assert calendar.firstweekday() == calendar.MONDAY
 
@@ -249,6 +250,75 @@ def test_exception_reinitialization():
     assert WeekdaySubclass().args == ()
 
 
+def test_module_formatters():
+    assert "month" in calendar.__all__
+    assert "prmonth" in calendar.__all__
+    assert "calendar" in calendar.__all__
+    assert "prcal" in calendar.__all__
+    assert "weekheader" in calendar.__all__
+
+    first = calendar.firstweekday()
+    header = calendar.weekheader
+    cal = calendar.Calendar()
+    text = calendar.TextCalendar()
+    html = calendar.HTMLCalendar()
+    try:
+        calendar.setfirstweekday(calendar.MONDAY)
+        assert header(width=2) == "Mo Tu We Th Fr Sa Su"
+        assert calendar.month(2024, 2) == text.formatmonth(2024, 2)
+        assert calendar.calendar(2024) == text.formatyear(2024)
+
+        calendar.setfirstweekday(calendar.SUNDAY)
+        assert calendar.firstweekday() == calendar.SUNDAY
+        assert header(width=2) == "Su Mo Tu We Th Fr Sa"
+        assert header(width=0) == "      "
+        assert calendar.monthcalendar(2024, 2)[0] == [0, 0, 0, 0, 1, 2, 3]
+        sunday = calendar.TextCalendar(calendar.SUNDAY)
+        assert calendar.month(theyear=2024, themonth=2, w=3, l=2) == (
+            sunday.formatmonth(2024, 2, 3, 2))
+        assert calendar.calendar(theyear=2024, w=3, l=2, c=2, m=2) == (
+            sunday.formatyear(2024, 3, 2, 2, 2))
+        assert cal.firstweekday == text.firstweekday == html.firstweekday == calendar.MONDAY
+        raises(calendar.IllegalMonthError, calendar.month, 2024, 13)
+        raises(TypeError, calendar.weekheader, w=2)
+        test_module_calendar_printing()
+    finally:
+        calendar.setfirstweekday(first)
+
+
+def test_module_calendar_printing():
+    class Sink:
+        def __init__(self):
+            self.parts = []
+
+        def write(self, part):
+            self.parts.append(part)
+
+    previous = sys.stdout
+    sink = Sink()
+    sys.stdout = sink
+    try:
+        assert calendar.prmonth(2024, 2) is None
+        assert "".join(sink.parts) == calendar.month(2024, 2)
+        sink.parts = []
+        assert calendar.prcal(2024) is None
+        assert "".join(sink.parts) == calendar.calendar(2024)
+
+        sink.parts = []
+        assert calendar.prmonth(theyear=2024, themonth=2, w=3, l=2) is None
+        assert "".join(sink.parts) == calendar.month(2024, 2, 3, 2)
+        sink.parts = []
+        assert calendar.prcal(theyear=2024, w=3, l=2, c=2, m=2) is None
+        assert "".join(sink.parts) == calendar.calendar(2024, 3, 2, 2, 2)
+
+        sink.parts = []
+        raises(calendar.IllegalMonthError, calendar.prmonth, 2024, 13)
+        raises(ValueError, calendar.prcal, 2024, m=0)
+        assert sink.parts == []
+    finally:
+        sys.stdout = previous
+
+
 test_arithmetic()
 test_errors()
 test_calls()
@@ -258,3 +328,4 @@ test_converted_year_validation()
 test_exception_constructor_calls()
 
 test_exception_reinitialization()
+test_module_formatters()
