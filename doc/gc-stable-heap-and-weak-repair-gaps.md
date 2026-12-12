@@ -69,8 +69,8 @@ storage. A false cache hit after reuse remains untested.
 
 **Deferred until tracing reclamation.** Leave RC cache handling unchanged.
 There is no interim retain/release protocol, cache registry or reclamation
-walk. The defect remains in the RC build. Do not follow potentially stale cache
-pointers in the read-only RC verifier.
+walk. The defect remains in the RC build. The RC build does not run the
+safepoint marking diagnostic.
 
 **Verify in the tracing build** from a fresh VM. Keep the code object reachable,
 invalidate the guard, collect and verify that the populated entry keeps the

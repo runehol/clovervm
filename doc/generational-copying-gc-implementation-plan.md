@@ -84,6 +84,10 @@ order for the remaining work.
 
 ### Stage 6. Read-only tracing on the live heap
 
+The original verifier ran before RC reclamation. Stage 8 moved the marking
+checks to the tracing build. They now use stable slab scratch bitmaps and
+leave allocation state unchanged.
+
 - [x] Trace a committed interpreter poll before RC. Verify suspended native
   initializer handles and interpreter frames, and exclude a detached
   positive-count cycle. The initial slice passed 9 focused tests and
@@ -293,8 +297,8 @@ is released. These fixtures never register objects with RC or activate runtime
 collection; see the
 [integration test boundary](gc-copying-adapter-readiness.md#real-layout-evacuation-integration-tests).
 Production movement depends on verified roots and remembered coverage,
-tracing lifetime authority, and runtime space ownership. The first read-only
-tracing diagnostic uses the landed frame walker.
+tracing lifetime authority, and runtime space ownership. The marking diagnostic
+uses the same frame walker as RC.
 
 ## Current Stopping Point and Forward Route
 
@@ -307,8 +311,9 @@ zero-count protection. The verifier visits the cells directly. Production
 tracing still requires complete root coverage. Movement additionally needs
 writable aliases and reloads after repair.
 
-The safepoint trace uses scratch marks and existing layout scanners. A test
-observer sees the marks before RC runs. The stage 6 checklist records the
+In the tracing build, the safepoint trace uses stable slab scratch bitmaps
+and existing layout scanners. A test observer sees the marks before slab
+participation ends without sweeping. The stage 6 checklist records the
 completed fixtures and remaining checks. The verifier can exercise existing
 native roots without changing any native API entry points.
 
@@ -318,8 +323,8 @@ native roots without changing any native API entry points.
    reachability fixtures for scoped native cells, pending exceptions, VM
    persistent cells and canonical immortal roots. Keep expected live
    targets independent of the visitor and include a known unreachable
-   graph. Exercise ordinary and forced committed polls while RC remains
-   authoritative. Record coverage gaps exposed by the fixtures.
+   graph. Exercise ordinary and forced committed polls in the tracing
+   build. Record coverage gaps exposed by the fixtures.
 2. **Complete root and layout audits (stages 4 and 6).** Check native
    liveness, slot coverage and required extents for admitted paths. Use
    stage 7 fixtures to check retirement ordering independently.
@@ -337,7 +342,7 @@ native roots without changing any native API entry points.
    layout and native API admission, and transitional cleanup separately.
 
 Liveness and address stability have different gates. A stage 6 fixture can
-expose a missing native root while RC keeps the object alive. The stage 8 tracing
+expose a missing native root before sweeping is enabled. The stage 8 tracing
 build must close that liveness gap for each admitted path before tracing reclaims
 the object. Rewriting roots and reloading native aliases become mandatory
 when that path is allowed to hold references to movable objects. The
@@ -770,16 +775,14 @@ production tracer scans all reachable owners on each collection.
 
 ### 6. Exercise Tracing Without Reclaiming Through It
 
-Run a tracing verifier over the real non-moving heap using the new roots and
-scanners. Verify before RC reclaims inspected storage. The current VM completes
-the poll synchronously for a single mutator. Concurrent mutators require a
-separate quiescence and publication review.
+Run the verifier at a committed safepoint in the tracing build. The VM
+completes the poll synchronously for a single mutator. Concurrent mutators
+require a separate quiescence and publication review.
 
-Start with independently identified live and unreachable objects at
-committed polls. Compare strong reachability for each root source while
-addresses and RC ownership stay stable. A positive refcount alone adds no
-root. An unreachable cycle can therefore remain allocated under RC while
-absent from the trace.
+Compare independently identified live and unreachable objects for each
+root source. Inspect marks before ending slab participation. An unreachable
+cycle should remain allocated and unmarked. Repeat the poll after removing
+a root to check that the new trace starts with fresh marks.
 
 Broaden the verifier through root and layout audits, reachable-slot and
 extent checks where required. Schedule native reload and handle-placement

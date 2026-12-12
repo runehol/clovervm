@@ -3,6 +3,7 @@
 #include "gc/clover_heap_adapter.h"
 #include "memory/heap_reclamation.h"
 #include "memory/scoped_root.h"
+#include "memory/slab_allocator.h"
 #include "memory/slab_pool.h"
 #include "object_model/owned.h"
 #include "object_model/validity_cell.h"
@@ -231,13 +232,17 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
         HeapObject *unrooted_child = nullptr;
         unsigned polls = 0;
     };
-    auto check_at_poll = [&](TraceExpectation &expected) {
+    auto check_at_poll = [&]([[maybe_unused]] TraceExpectation &expected) {
+#if CLOVER_USE_TRACING_GC
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &marks) {
                 auto &state = *static_cast<TraceExpectation *>(opaque);
-                // The first poll may reclaim the negative control.
-                if(++state.polls != 1)
-                    return;
+                ++state.polls;
+                auto *slab = SlabAllocator::from_object(state.list);
+                ASSERT_TRUE(slab->is_participating_in_collection());
+                EXPECT_EQ(state.registered,
+                          slab->stable_is_marked(
+                              reinterpret_cast<const char *>(state.list)));
                 EXPECT_EQ(state.registered, marks.is_marked(state.list));
                 EXPECT_EQ(state.registered, marks.is_marked(state.child));
                 if(state.unrooted_list != nullptr)
@@ -247,11 +252,16 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
                 }
             },
             &expected);
+#endif
         vm.request_safepoint();
         Value result = thread.run_clovervm_code_object(program.extract());
-        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_EQ(Value::from_smi(42), result);
+#if CLOVER_USE_TRACING_GC
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_GT(expected.polls, 0u);
+        EXPECT_FALSE(SlabAllocator::from_object(expected.list)
+                         ->is_participating_in_collection());
+#endif
     };
 
     {

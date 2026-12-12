@@ -42,7 +42,8 @@ namespace cl
     namespace gc
     {
         class CloverHeapAdapter;
-    }
+        class StableSpaces;
+    }  // namespace gc
 
     class ThreadState;
     class BumpHeap;
@@ -112,6 +113,9 @@ namespace cl
             safepoint_callback_context_for_testing_ = context;
         }
 
+#if CLOVER_USE_TRACING_GC
+        gc::StableSpaces stable_spaces_for_testing() const;
+
         // The observer borrows the marks until it returns. It must not mutate
         // the managed heap, allocate managed objects, or reenter the VM.
         void set_safepoint_trace_observer_for_testing(
@@ -121,6 +125,7 @@ namespace cl
             safepoint_trace_context_for_testing_ = context;
         }
 
+#endif
         SlabPool &get_slab_pool() { return slab_pool; }
         size_t immortal_bytes_reserved_for_testing();
 
@@ -451,6 +456,7 @@ namespace cl
         StableHeap *make_stable_heap();
         std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();
+        void trace_safepoint_for_testing();
 #endif
 
         void register_trusted_handler_metadata(TrustedHandlerTarget target,
@@ -472,7 +478,6 @@ namespace cl
             }
         }
         void complete_safepoint();
-        void trace_safepoint_for_testing();
 
         void install_native_layout_mappings(
             const BuiltinClassDefinition &definition);
@@ -568,9 +573,11 @@ namespace cl
         bool fire_every_safepoint_for_testing_ = false;
         SafepointCallbackForTesting safepoint_callback_for_testing_ = nullptr;
         void *safepoint_callback_context_for_testing_ = nullptr;
+#if CLOVER_USE_TRACING_GC
         SafepointTraceObserverForTesting safepoint_trace_observer_for_testing_ =
             nullptr;
         void *safepoint_trace_context_for_testing_ = nullptr;
+#endif
     };
 
     template <typename Visitor>

@@ -1,6 +1,7 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc/stable_spaces.h"
 #include "gc/strong_closure.h"
 #include "memory/native_layout_descriptor.h"
 #include "object_model/function.h"
@@ -114,8 +115,7 @@ namespace
         std::vector<WeakRepairUnit> units()
         {
             std::vector<WeakRepairUnit> result;
-            gc::CloverHeapAdapter adapter;
-            adapter.visit_weak_units(owner.get(), [&](WeakRepairUnit unit) {
+            visit_weak_reference_units(owner.get(), [&](WeakRepairUnit unit) {
                 result.push_back(unit);
             });
             return result;
@@ -258,24 +258,25 @@ TEST_F(WeakReferenceProcessing, InvalidGuardMissesUntilReplaced)
     ASSERT_TRUE(call.guard.matches(callable));
     old_cell.get()->invalidate();
 
-    auto trace = [&] {
-        gc::CloverHeapAdapter marks;
-        gc::StrongClosure<gc::CloverHeapAdapter> closure(marks);
+    EXPECT_FALSE(call.guard.matches(callable));
+#if CLOVER_USE_TRACING_GC
+    auto check_marks = [&](bool replaced) {
+        auto selected = context.vm().stable_spaces_for_testing();
+        gc::CloverHeapAdapter marks(&selected);
+        gc::StrongClosure closure(marks);
         closure.add_root_object(owner.get());
         closure.drain();
-        return marks;
+        EXPECT_EQ(!replaced, marks.is_marked(old_cell.get()));
+        EXPECT_EQ(!replaced, marks.is_marked(old_function.get()));
+        EXPECT_EQ(replaced, marks.is_marked(new_cell.get()));
+        EXPECT_EQ(replaced, marks.is_marked(new_function.get()));
     };
-    auto invalid = trace();
-    EXPECT_FALSE(call.guard.matches(callable));
-    EXPECT_EQ(UseTracingGC, invalid.is_marked(old_cell.get()));
-    EXPECT_EQ(UseTracingGC, invalid.is_marked(old_function.get()));
-
+    check_marks(false);
+#endif
     call.guard = CallTargetGuard::exact(new_function.get(), new_cell.get());
-    auto replaced = trace();
-    EXPECT_FALSE(replaced.is_marked(old_cell.get()));
-    EXPECT_FALSE(replaced.is_marked(old_function.get()));
-    EXPECT_EQ(UseTracingGC, replaced.is_marked(new_cell.get()));
-    EXPECT_EQ(UseTracingGC, replaced.is_marked(new_function.get()));
+#if CLOVER_USE_TRACING_GC
+    check_marks(true);
+#endif
     EXPECT_TRUE(call.guard.matches(Value::from_oop(new_function.get())));
 }
 

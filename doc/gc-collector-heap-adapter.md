@@ -117,8 +117,8 @@ is a single stop-the-world traversal, not an incremental collector interface.
 Marking before enqueueing prevents cycles and duplicate roots from repeatedly
 scheduling the same object. The deque holds only discovered, unscanned objects;
 processed entries are removed instead of retaining the whole live set in a
-vector. A wide graph can still require a large frontier. The temporary side
-mark set separately retains all discovered addresses until collection ends.
+vector. A wide graph can still require a large frontier. The adapter records
+which objects have already been discovered for this collection.
 The queue never retains slot handles. No object references are rewritten here.
 
 Root discovery remains outside this template. A caller can feed a span of test
@@ -210,14 +210,15 @@ external slot storage through the adapter without changing traversal.
 
 ## CloverVM Sketch
 
-[CloverHeapAdapter](../src/gc/clover_heap_adapter.h) has two construction paths.
-The temporary read-only test path keeps all marks in a local set, even when
-a stable slab is participating in a collection. The evacuation constructor borrows
-a moving source index, destinations and a placement callable through
-`finish()`. Full collections also supply `StableSpaces`, even if empty.
-Participating stable slabs use their scratch bitmaps. During evacuation
-the local set records only visited immortal owners. Young collections omit
-`StableSpaces` and rely on explicit remembered owners.
+[CloverHeapAdapter](../src/gc/clover_heap_adapter.h) borrows `StableSpaces`
+for full marking. Participating stable slabs hold marks in their scratch
+bitmaps. The adapter keeps a local set of visited immortal owners to avoid
+rescanning cycles. Immortals survive regardless of visitation.
+
+Evacuation adds `Copying`, which borrows a moving source index, destinations
+and a placement callable through `finish()`. Full evacuations supply
+`StableSpaces` even when empty. Young evacuations omit `StableSpaces` and
+rely on explicit remembered owners.
 
 `visit_strong_reference_slots()` already combines initialized ordinary spans
 and custom scanning, including supported externally stored references. Weak
@@ -226,12 +227,13 @@ reference encoding; its collector-only rewrite bypasses RC/barriers and
 preserves pointer storage class. The template must not reinterpret tagged bits
 or substitute ordinary ownership assignments for that operation.
 
-The [read-only VM trace](../src/runtime/virtual_machine.cpp) now runs
-at a committed safepoint when a test observer is installed. It uses linked
-managed frames, published cells, native and persistent roots, and canonical
-builtin classes. The observer sees the marks before RC reclamation. Neither
-the worklist nor the marks retain objects. Positive refcounts cannot substitute
-for proving that tracing reaches every live object.
+In the tracing build, the [VM](../src/runtime/virtual_machine.cpp) marks at
+a committed safepoint when a test observer is installed. It selects every
+VM-owned stable heap, including heaps retained after thread exit. It traces
+linked managed frames, published cells, native and persistent roots, and
+canonical builtin classes. The observer reads marks before `StableSpaces`
+ends participation. No sweep runs and allocation bitmaps remain unchanged.
+The RC build continues to use its reclamation walker.
 
 ## Evacuation adapter responsibilities
 

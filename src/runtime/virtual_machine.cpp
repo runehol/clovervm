@@ -676,9 +676,16 @@ namespace cl
 #endif
     }
 
+#if CLOVER_USE_TRACING_GC
+    gc::StableSpaces VirtualMachine::stable_spaces_for_testing() const
+    {
+        return gc::StableSpaces(stable_heap_inventory());
+    }
+
     void VirtualMachine::trace_safepoint_for_testing()
     {
-        gc::CloverHeapAdapter adapter;
+        auto selected = stable_spaces_for_testing();
+        gc::CloverHeapAdapter adapter(&selected);
         gc::StrongClosure trace(adapter);
         auto add_root = [&trace](HeapReferenceSlot slot) {
             trace.add_root(slot);
@@ -698,12 +705,16 @@ namespace cl
         safepoint_trace_observer_for_testing_(
             safepoint_trace_context_for_testing_, adapter);
     }
+#endif
 
     void VirtualMachine::complete_safepoint()
     {
+#if CLOVER_USE_TRACING_GC
         if(safepoint_trace_observer_for_testing_ != nullptr)
             trace_safepoint_for_testing();
+#else
         run_heap_reclamation();
+#endif
         clear_safepoint_request();
         if(fire_every_safepoint_for_testing())
         {

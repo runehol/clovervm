@@ -18,8 +18,8 @@ placement, RC lifetime authority, or the managed frame contract.
 
 ## Bottom Line
 
-[CloverHeapAdapter](../src/gc/clover_heap_adapter.h) supports read-only
-tracing and isolated evacuation with real headers, forwarding, stable marks
+[CloverHeapAdapter](../src/gc/clover_heap_adapter.h) supports stable
+marking and isolated evacuation with real headers, forwarding, stable marks
 and weak repair. The VM still needs runtime source selection, layout
 admission and ownership of moving destinations before enabling relocation.
 
@@ -88,8 +88,8 @@ with loss of the normal source metadata after forwarding. This does not approve
 production forwarding or settle the remaining relocation/lifetime gates.
 
 The transitional header has eight-byte size and alignment, with RC at
-offset four. The read-only verifier uses temporary side marks. Participating
-stable slabs keep scratch marks inline.
+offset four. Participating stable slabs keep scratch marks inline. The
+adapter tracks visited immortal owners separately.
 
 NonMoving is a one-way placement property. Today the VM sets it on immortal
 objects and the tracked allocation path sets it on native destructor layouts.
@@ -440,7 +440,8 @@ initialized tagged cells in linked frames and skips raw metadata. The
 [VM](../src/runtime/virtual_machine.cpp) combines them with published,
 native and persistent slots. `ReclamationRootSet` keeps object identities
 and discards their locations. The test-only safepoint trace also seeds
-canonical builtin classes. It leaves reclamation to RC.
+canonical builtin classes. It runs only in the tracing build and ends
+slab participation without sweeping.
 
 Full stable tracing requires coverage of every live native reference and
 strong inline-cache edges. Movement additionally requires writable locations

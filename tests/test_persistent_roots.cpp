@@ -289,7 +289,7 @@ run()
         Value original = Value::not_present();
         Value payload = Value::not_present();
         bool selector_poll = false;
-        unsigned traces = 0;
+        unsigned selector_polls = 0;
     } observation{thread,
                   vm.get_or_create_interned_string_value(L"choose_type"),
                   expected_kind};
@@ -321,15 +321,18 @@ run()
                         .is_exception_marker());
             }
             obs.selector_poll = true;
+            if constexpr(!UseTracingGC)
+                ++obs.selector_polls;
         },
         &observation);
+#if CLOVER_USE_TRACING_GC
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const gc::CloverHeapAdapter &marks) {
             auto &obs = *static_cast<Observation *>(opaque);
             if(!obs.selector_poll)
                 return;
 
-            ++obs.traces;
+            ++obs.selector_polls;
             ASSERT_EQ(obs.expected_kind, obs.thread.pending_exception_kind());
             EXPECT_TRUE(marks.is_marked(obs.payload.as.ptr));
             if(obs.expected_kind == PendingExceptionKind::Object)
@@ -346,14 +349,17 @@ run()
             }
         },
         &observation);
+#endif
 
     vm.set_fire_every_safepoint_for_testing(true);
     vm.request_safepoint();
     Value caught = thread.run_clovervm_code_object(program);
+#if CLOVER_USE_TRACING_GC
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+#endif
     vm.set_safepoint_callback_for_testing(nullptr, nullptr);
 
-    ASSERT_EQ(1u, observation.traces);
+    ASSERT_EQ(1u, observation.selector_polls);
     ASSERT_FALSE(caught.is_exception_marker());
     EXPECT_FALSE(thread.has_pending_exception());
     if(expected_kind == PendingExceptionKind::Object)

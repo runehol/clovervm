@@ -205,7 +205,9 @@ namespace
                 return object == second ? Destination::NonMoving
                                         : Destination::Old;
             };
-            CloverHeapAdapter adapter(inputs, destinations, placement);
+            CloverHeapAdapter adapter(
+                nullptr,
+                CloverHeapAdapter::Copying{inputs, destinations, placement});
             CollectionRecord record;
             Evacuation collection(adapter, CollectionRecord::Observer{record});
             collection.add_weak_root(dead.unit());
@@ -321,7 +323,9 @@ namespace
                 EvacuationSpaces inputs(spaces);
                 EvacuationDestinations destinations(old, non_moving);
                 auto placement = [](HeapObject *) { return Destination::Old; };
-                CloverHeapAdapter adapter(inputs, destinations, placement);
+                CloverHeapAdapter adapter(
+                    nullptr, CloverHeapAdapter::Copying{inputs, destinations,
+                                                        placement});
                 CollectionRecord record;
                 Evacuation collection(adapter,
                                       CollectionRecord::Observer{record});
@@ -381,14 +385,9 @@ namespace
         auto placement = [](HeapObject *) { return Destination::NonMoving; };
         StableSpaces selected({&stable});
         const auto &free_slots = slab->stable_scratch_bitmap();
-        // Read-only marks must never keep a weak-only target alive in sweep.
-        {
-            CloverHeapAdapter trace;
-            EXPECT_TRUE(trace.try_mark(dead));
-            EXPECT_TRUE(trace.is_marked(dead));
-            EXPECT_TRUE(free_slots.test(0));
-        }
-        CloverHeapAdapter adapter(inputs, destinations, placement, &selected);
+        CloverHeapAdapter adapter(
+            &selected,
+            CloverHeapAdapter::Copying{inputs, destinations, placement});
         EXPECT_FALSE(adapter.is_marked(dead));
         CollectionRecord record;
         Evacuation collection(adapter, CollectionRecord::Observer{record});
@@ -477,8 +476,9 @@ namespace
                 EvacuationSpace{&nursery, HeapGenerationState::Young}};
             EvacuationSpaces inputs(sources);
             StableSpaces selected({&stable});
-            CloverHeapAdapter adapter(inputs, destinations, placement,
-                                      &selected);
+            CloverHeapAdapter adapter(
+                &selected,
+                CloverHeapAdapter::Copying{inputs, destinations, placement});
             CollectionRecord record;
             Evacuation collection(adapter, CollectionRecord::Observer{record});
             weak.target = large;
@@ -527,7 +527,8 @@ namespace
         // With no roots the whole cycle dies, including both fresh slabs.
         EvacuationSpaces empty({});
         StableSpaces next({&stable});
-        CloverHeapAdapter adapter(empty, destinations, placement, &next);
+        CloverHeapAdapter adapter(
+            &next, CloverHeapAdapter::Copying{empty, destinations, placement});
         Evacuation collection(adapter);
         collection.add_weak_root(weak.unit());
         collection.finish();
@@ -577,8 +578,9 @@ namespace
             StableSpaces selected({&stable});
             EvacuationDestinations destinations(old, stable);
             auto placement = [](HeapObject *) { return Destination::Old; };
-            CloverHeapAdapter adapter(inputs, destinations, placement,
-                                      &selected);
+            CloverHeapAdapter adapter(
+                &selected,
+                CloverHeapAdapter::Copying{inputs, destinations, placement});
             CollectionRecord record;
             Evacuation collection(adapter, CollectionRecord::Observer{record});
             collection.add_weak_root(weak_immortal.unit());
@@ -688,8 +690,9 @@ namespace
         };
         {
             StableSpaces selected({&stable});
-            CloverHeapAdapter adapter(inputs, destinations, placement,
-                                      &selected);
+            CloverHeapAdapter adapter(
+                &selected,
+                CloverHeapAdapter::Copying{inputs, destinations, placement});
             Evacuation collection(adapter);
             WeakRoot weak{dead};
             collection.add_weak_root(weak.unit());
@@ -729,7 +732,9 @@ namespace
         auto *replacement_child =
             replacement->constant_table.front().value().as.ptr;
         StableSpaces selected({&stable});
-        CloverHeapAdapter adapter(inputs, destinations, placement, &selected);
+        CloverHeapAdapter adapter(
+            &selected,
+            CloverHeapAdapter::Copying{inputs, destinations, placement});
         Evacuation collection(adapter);
         collection.finish();
         std::unordered_set<HeapObject *> pending{live, replacement};
@@ -786,8 +791,9 @@ namespace
                 return object == second ? Destination::NonMoving
                                         : Destination::Old;
             };
-            CloverHeapAdapter adapter(inputs, destinations, placement,
-                                      &selected);
+            CloverHeapAdapter adapter(
+                &selected,
+                CloverHeapAdapter::Copying{inputs, destinations, placement});
             CollectionRecord record;
             Evacuation collection(adapter, CollectionRecord::Observer{record});
             for(WeakRoot *weak: {&live, &dead, &fixed})
@@ -873,7 +879,9 @@ namespace
                            ? Destination::NonMoving
                            : Destination::Old;
             };
-            CloverHeapAdapter adapter(inputs, destinations, placement);
+            CloverHeapAdapter adapter(
+                nullptr,
+                CloverHeapAdapter::Copying{inputs, destinations, placement});
             CollectionRecord record;
             Evacuation collection(adapter, CollectionRecord::Observer{record});
             collection.add_root(HeapReferenceSlot(&root));
@@ -918,7 +926,9 @@ namespace
         EvacuationSpaces inputs(sources);
         EvacuationDestinations destinations(old, stable);
         auto placement = [](HeapObject *) { return Destination::Old; };
-        CloverHeapAdapter adapter(inputs, destinations, placement);
+        CloverHeapAdapter adapter(
+            nullptr,
+            CloverHeapAdapter::Copying{inputs, destinations, placement});
         CollectionRecord record;
         Evacuation collection(adapter, CollectionRecord::Observer{record});
         collection.add_root(HeapReferenceSlot(&root));
@@ -948,7 +958,9 @@ namespace
         StableSpaces selected({});
         EvacuationDestinations destinations(old, stable);
         auto placement = [](HeapObject *) { return Destination::Old; };
-        CloverHeapAdapter adapter(inputs, destinations, placement, &selected);
+        CloverHeapAdapter adapter(
+            &selected,
+            CloverHeapAdapter::Copying{inputs, destinations, placement});
         CollectionRecord record;
         Evacuation collection(adapter, CollectionRecord::Observer{record});
         ASSERT_TRUE(adapter.is_collected(owner));

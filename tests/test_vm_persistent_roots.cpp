@@ -301,7 +301,8 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
         bool installed;
         unsigned polls = 0;
     };
-    auto check_at_poll = [&](bool installed) {
+    auto check_at_poll = [&]([[maybe_unused]] bool installed) {
+#if CLOVER_USE_TRACING_GC
         TraceExpectation expected{module, child.as.ptr, installed};
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &marks) {
@@ -312,11 +313,14 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
                 EXPECT_EQ(state.installed, marks.is_marked(state.child));
             },
             &expected);
+#endif
         vm.request_safepoint();
         Value result = thread.run_clovervm_code_object(program.extract());
-        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_EQ(Value::from_smi(42), result);
+#if CLOVER_USE_TRACING_GC
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_GT(expected.polls, 0u);
+#endif
     };
 
     vm.set_global_builtins_module(module);

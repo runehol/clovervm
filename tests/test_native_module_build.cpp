@@ -419,13 +419,17 @@ run_import()
             obs.importer_value = *importer_slot;
             obs.handle_value = *handle_slot;
             obs.handle_slot = handle_slot;
+            if constexpr(!UseTracingGC)
+                ++obs.observations;
         },
         &observed);
+#if CLOVER_USE_TRACING_GC
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const gc::CloverHeapAdapter &marks) {
             auto &obs = *static_cast<Observation *>(opaque);
             if(obs.handle_slot == nullptr)
                 return;
+            ++obs.observations;
             EXPECT_TRUE(marks.is_marked(obs.handle_value.as.ptr));
             EXPECT_TRUE(marks.is_marked(obs.importer_value.as.ptr));
             EXPECT_TRUE(marks.is_marked(obs.child.as.ptr));
@@ -435,15 +439,17 @@ run_import()
             EXPECT_EQ(obs.importer_value, *obs.importer_slot);
             EXPECT_EQ(obs.child,
                       obs.importer_value.get_ptr<List>()->item_unchecked(0));
-            ++obs.observations;
         },
         &observed);
+#endif
 
     vm.set_fire_every_safepoint_for_testing(true);
     vm.request_safepoint();
     EXPECT_FALSE(
         thread->run_clovervm_code_object(importer).is_exception_marker());
+#if CLOVER_USE_TRACING_GC
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+#endif
     vm.set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_EQ(2u, observed.observations);
 }
