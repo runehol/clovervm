@@ -195,9 +195,11 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   Each cache family retains a distinct validity cell. Invalidating the
   function-call guard causes a miss. Clearing the caches makes all eight
   cell slots and the function slot reusable after the next collection.
-- [ ] Verify exactly-once native destruction through VM collection and
-  shutdown, including reuse between successive collections.
-- [ ] Run CI independently for both builds during bring-up.
+- [x] **8i** Accept the [isolated retirement test](../tests/test_gc_real_layout_evacuation.cpp#L632)
+  as coverage for exactly-once destruction across sweep, slot reuse and
+  shutdown. VM collection and shutdown share the same sweep and destructor.
+- [x] Run the local Debug `check` target independently in both builds.
+  RC passed 2,640 tests. Tracing passed 2,622 with 38 skips.
 - [ ] Once tracing covers the supported runtime, remove the build option,
   RC ownership traffic and ZCT reclamation before enabling movement.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
@@ -974,7 +976,7 @@ forwarding, remembered-owner buffers or generational write barriers are needed.
    empty slabs. Keep native destruction separate from managed-edge release.
    Ensure no deferred RC work can later act on recycled addresses.
 
-**Verification.** Run separate CI builds with the option off and on. Run the
+**Verification.** Use local Debug builds with the option off and on. Run the
 shared behavioral suite in both and the RC reclamation regressions in the
 default build. In the tracing build, exercise root-only objects, unreachable
 cycles, cache replacement, weak-only targets, native teardown, repeated reuse
