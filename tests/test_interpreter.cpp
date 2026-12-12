@@ -22,6 +22,7 @@
 #include "memory/heap_constants.h"
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/attr.h"
 #include "object_model/bound_method.h"
@@ -534,9 +535,11 @@ TEST(Interpreter, truthiness_conversion_handles_float_truthiness)
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation(test_context.thread());
 
-    Owned<TValue<Float>> zero(
+    Root<TValue<Float>> zero(
+        test_context.thread(),
         test_context.thread()->make_object_value<Float>(0.0));
-    Owned<TValue<Float>> one(
+    Root<TValue<Float>> one(
+        test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.0));
     test_context.vm().safepoint_requests().request_poll_for_testing();
 
@@ -6100,7 +6103,8 @@ TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
     ClassObject *leaf = test_context.thread()->make_internal_raw<ClassObject>(
         leaf_name, 4, mid, NativeLayoutId::Instance);
     Instance *obj = test_context.thread()->make_internal_raw<Instance>(leaf);
-    Owned<TValue<Instance>> obj_owner(TValue<Instance>::from_oop(obj));
+    Root<TValue<Instance>> obj_owner(test_context.thread(),
+                                     TValue<Instance>::from_oop(obj));
 
     test_context.vm().safepoint_requests().request_poll_for_testing();
 
@@ -9821,7 +9825,8 @@ TEST(Interpreter, float_objects_have_builtin_class_and_string_methods)
     ThreadState::ActivationScope activation_scope(test_context.thread());
 
     test_context.vm().set_fire_every_safepoint_for_testing(true);
-    Owned<TValue<Float>> receiver(
+    Root<TValue<Float>> receiver(
+        test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.5));
     Value value = receiver.raw_value();
     ASSERT_TRUE(has_native_layout<Float>(value));
@@ -9897,7 +9902,8 @@ TEST(Interpreter, float_objects_have_builtin_class_and_string_methods)
         value, dunder_eq_name,
         test_context.thread()->make_object_value<Float>(1.5).raw_value());
     EXPECT_EQ(Value::True(), equal_float);
-    Owned<TValue<Float>> one_receiver(
+    Root<TValue<Float>> one_receiver(
+        test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.0));
     Value one_value = one_receiver.raw_value();
     EXPECT_EQ(Value::True(),
@@ -10291,7 +10297,8 @@ TEST(Interpreter, python_defined_hash_builtin_matches_runtime_string_hash)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation(test_context.thread());
-    Owned<TValue<String>> abc(
+    Root<TValue<String>> abc(
+        test_context.thread(),
         test_context.thread()->make_object_value<String>(L"abc"));
     test_context.vm().set_fire_every_safepoint_for_testing(true);
     // Compute the managed result first so the fixture must survive collection,
@@ -11791,11 +11798,12 @@ class C:
 
 C()
 )");
-    Owned<Value> rooted_base(base);
+    Root<Value> rooted_base(thread, base);
     MethodLoadTestCode test = make_method_load_test_code(context);
-    Owned<TValue<Function>> load(thread->make_object_value<Function>(
-        TValue<CodeObject>::from_oop(test.code),
-        Optional<TValue<String>>::none()));
+    Root<TValue<Function>> load(thread,
+                                thread->make_object_value<Function>(
+                                    TValue<CodeObject>::from_oop(test.code),
+                                    Optional<TValue<String>>::none()));
     MethodLoadReturnCheck check{test.code, test.load_pc + 4};
     context.vm().set_safepoint_callback_for_testing(
         check_method_load_return_safepoint, &check);

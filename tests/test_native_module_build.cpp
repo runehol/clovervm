@@ -14,6 +14,7 @@
 #include "import_system/module_finder.h"
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -83,7 +84,8 @@ run_import()
         context.vm().global_builtins_module().extract()->get_own_property(
             context.vm().get_or_create_interned_string_value(L"__import__"));
     ASSERT_TRUE(has_native_layout<Function>(import_hook));
-    Owned<TValue<Float>> replacement(thread->make_object_value<Float>(381.75));
+    Root<TValue<Float>> replacement(thread,
+                                    thread->make_object_value<Float>(381.75));
     struct Observation
     {
         TValue<String> importer_name;
@@ -242,9 +244,9 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
     ThreadState::ActivationScope activation(thread);
     auto name =
         context.vm().get_or_create_interned_string_value(L"_test_native");
-    Owned<TValue<ModuleObject>> replacement(
-        TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value())));
+    Root<TValue<ModuleObject>> replacement(
+        thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
+                    name, context.vm().global_builtins_module().raw_value())));
     auto *replacement_module = replacement.extract();
     const int32_t replacement_refs = replacement_module->refcount();
     struct Observation
@@ -423,14 +425,18 @@ run_import()
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const gc::CloverHeapAdapter &marks) {
             auto &obs = *static_cast<Observation *>(opaque);
+            if(obs.first != nullptr)
+            {
+                EXPECT_FALSE(marks.is_marked(obs.first));
+                EXPECT_FALSE(marks.is_marked(obs.second));
+                obs.first = obs.second = nullptr;
+            }
             if(obs.handle_slot == nullptr)
                 return;
             ++obs.observations;
             EXPECT_TRUE(marks.is_marked(obs.handle_value.as.ptr));
             EXPECT_TRUE(marks.is_marked(obs.importer_value.as.ptr));
             EXPECT_TRUE(marks.is_marked(obs.child.as.ptr));
-            EXPECT_FALSE(marks.is_marked(obs.first));
-            EXPECT_FALSE(marks.is_marked(obs.second));
             EXPECT_EQ(obs.handle_value, *obs.handle_slot);
             EXPECT_EQ(obs.importer_value, *obs.importer_slot);
             EXPECT_EQ(obs.child,
@@ -1013,8 +1019,8 @@ TEST(NativeModuleBuild, DictionaryCApiReloadsManagedOperandsAfterRewrite)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<CodeObject>> program(
-        TValue<CodeObject>::from_oop(context.compile_file(LR"(
+    Root<TValue<CodeObject>> program(
+        thread, TValue<CodeObject>::from_oop(context.compile_file(LR"(
 from _test_native import dict_set_item, dict_contains
 
 class Key:

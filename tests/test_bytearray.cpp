@@ -2,6 +2,7 @@
 #include "builtin_types/bytes.h"
 #include "memory/heap_constants.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "memory/slab_pool.h"
 #include "object_model/class_object.h"
@@ -123,37 +124,46 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<ByteArray>> source(thread->make_object_value<ByteArray>());
-    // Give a one-item source a dedicated large backing so its release can be
-    // observed independently of unrelated objects in ordinary allocation slabs.
-    source.extract()->items.resize(2 * LargeAllocationSize);
-    source.extract()->items.resize(1);
-    source.extract()->items[0] = 7;
-    const void *backing_address = source.extract()->view().data();
-    Owned<TValue<ByteArrayIterator>> iterator(
-        thread->make_object_value<ByteArrayIterator>(source.value()));
     auto next_name =
         context.vm().get_or_create_interned_string_value(L"__next__");
-    EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
-    context.vm().safepoint_requests().request_poll_for_testing();
-    EXPECT_EQ(Value::from_smi(7),
-              thread->call_clovervm_method(iterator.raw_value(), next_name));
-    // Returning the last item is not yet exhaustion.
-    EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
-    ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
-                    .is_exception_marker());
-    ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
-    EXPECT_EQ(
-        thread->class_for_native_layout(NativeLayoutId::StopIteration),
-        thread->class_of_value(thread->pending_exception_object().raw_value()));
-    thread->clear_pending_exception();
-    EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
-    source.extract()->items.push_back(9);
-    ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
-                    .is_exception_marker());
-    thread->clear_pending_exception();
-    EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
-    source = thread->make_object_value<ByteArray>();
+    const void *backing_address;
+    Root<Value> iterator(thread, Value::None());
+    {
+        Root<TValue<ByteArray>> source(thread,
+                                       thread->make_object_value<ByteArray>());
+        // Give a one-item source a dedicated large backing so its release can
+        // be observed independently of unrelated objects in ordinary allocation
+        // slabs.
+        source.extract()->items.resize(2 * LargeAllocationSize);
+        source.extract()->items.resize(1);
+        source.extract()->items[0] = 7;
+        backing_address = source.extract()->view().data();
+        iterator = thread->make_object_value<ByteArrayIterator>(source.value())
+                       .raw_value();
+        EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
+        context.vm().safepoint_requests().request_poll_for_testing();
+        EXPECT_EQ(Value::from_smi(7), thread->call_clovervm_method(
+                                          iterator.raw_value(), next_name));
+        // Returning the last item is not yet exhaustion.
+        EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
+        ASSERT_TRUE(
+            thread->call_clovervm_method(iterator.raw_value(), next_name)
+                .is_exception_marker());
+        ASSERT_EQ(PendingExceptionKind::Object,
+                  thread->pending_exception_kind());
+        EXPECT_EQ(
+            thread->class_for_native_layout(NativeLayoutId::StopIteration),
+            thread->class_of_value(
+                thread->pending_exception_object().raw_value()));
+        thread->clear_pending_exception();
+        EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
+        source.extract()->items.push_back(9);
+        ASSERT_TRUE(
+            thread->call_clovervm_method(iterator.raw_value(), next_name)
+                .is_exception_marker());
+        thread->clear_pending_exception();
+        EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
+    }
     ASSERT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
     context.vm().run_heap_reclamation();
     context.vm().run_heap_reclamation();

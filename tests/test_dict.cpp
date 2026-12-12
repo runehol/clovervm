@@ -196,7 +196,7 @@ TEST(Dict, SemanticApiPopItemIfPresentDistinguishesNoneFromMissing)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    Owned<TValue<Dict>> owner(thread->make_object_value<Dict>());
+    Root<TValue<Dict>> owner(thread, thread->make_object_value<Dict>());
     Dict *dict = owner.extract();
     context.vm().safepoint_requests().request_poll_for_testing();
 
@@ -220,7 +220,7 @@ TEST(Dict, SemanticApiSetdefaultWithPresenceReportsInsertionAndHit)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    Owned<TValue<Dict>> owner(thread->make_object_value<Dict>());
+    Root<TValue<Dict>> owner(thread, thread->make_object_value<Dict>());
     Dict *dict = owner.extract();
     context.vm().safepoint_requests().request_poll_for_testing();
 
@@ -245,7 +245,7 @@ TEST(Dict, SemanticApiGetItemIfPresentPropagatesHashFailure)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    Owned<TValue<Dict>> owner(thread->make_object_value<Dict>());
+    Root<TValue<Dict>> owner(thread, thread->make_object_value<Dict>());
     Dict *dict = owner.extract();
     context.vm().safepoint_requests().request_poll_for_testing();
     Value bad_hash_key = context.run_file(L"class BadHash:\n"

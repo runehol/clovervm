@@ -1,4 +1,5 @@
 #include "bytecode/code_object_builder.h"
+#include "memory/root.h"
 #include "test_helpers.h"
 
 #include "builtin_types/float.h"
@@ -563,8 +564,8 @@ namespace cl
                                             L"(Truthy(), Falsey())\n");
         ASSERT_FALSE(pair_value.is_exception_marker());
         ASSERT_TRUE(has_native_layout<Tuple>(pair_value));
-        Owned<TValue<Tuple>> pair_owner(
-            TValue<Tuple>::from_value_unchecked(pair_value));
+        Root<TValue<Tuple>> pair_owner(
+            thread, TValue<Tuple>::from_value_unchecked(pair_value));
         Tuple *pair = pair_owner.extract();
 
         Expected<bool> truthy =

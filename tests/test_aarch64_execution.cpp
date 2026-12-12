@@ -20,6 +20,7 @@
 #include "jit/register_allocator.h"
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/root.h"
 #include "object_model/cell.h"
 #include "object_model/function.h"
 #include "object_model/validity_cell.h"
@@ -1576,7 +1577,7 @@ def augmented_immediate(a):
                                Value::from_smi(3)));
         EXPECT_EQ(Value::from_smi(22),
                   fixture.call(L"augmented_immediate", Value::from_smi(19)));
-        Owned<Value> operand(fixture.call(L"make_operand"));
+        Root<Value> operand(fixture.thread(), fixture.call(L"make_operand"));
         ASSERT_FALSE(operand.value().is_exception_marker());
         fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
             true);
@@ -1886,19 +1887,19 @@ def run(): return reduce(subtract, [10, 2, 3])
             },
             &observation);
 
-        std::vector<Owned<TValue<Function>>> functions;
-        for(int64_t captured: {13, 73})
-        {
+        auto make_function = [&](int64_t captured) {
             auto cell =
                 thread->make_object_value<Cell>(Value::from_smi(captured));
             Owned<TValue<Tuple>> closure(thread->make_object_value<Tuple>(1));
             closure.extract()->initialize_item_unchecked(0, cell.raw_value());
-            functions.emplace_back(thread->make_object_value<Function>(
+            return thread->make_object_value<Function>(
                 TValue<CodeObject>::from_oop(code),
                 Optional<TValue<String>>::none(),
                 Optional<TValue<Tuple>>::none(),
-                Optional<TValue<Tuple>>::some(closure.value())));
-        }
+                Optional<TValue<Tuple>>::some(closure.value()));
+        };
+        std::array<Root<TValue<Function>>, 2> functions{
+            {{thread, make_function(13)}, {thread, make_function(73)}}};
         for(size_t index = 0; index < functions.size(); ++index)
         {
             observation.expected = functions[index].raw_value();

@@ -70,8 +70,11 @@ order for the remaining work.
 - [x] Land the three scoped callback fixes in #200 on main. Operator fallback
   and module registration reload their existing cells. C dictionary set and
   contains have tested managed paths.
+- [x] Migrate native stack-local owners to [Root<T>](../src/memory/root.h)
+  with an explicit thread. Keep scoped registrations for existing writable
+  cells across interpreter re-entry.
 - [ ] Audit root coverage for every execution path admitted to tracing
-  reclamation, including lifetimes currently protected by native RC owners.
+  reclamation, including borrowed references across callbacks.
 - [ ] Define and verify writable roots, reloads and address stability for
   native paths admitted to movement. Review compiled root publication and
   restoration before enabling compiled movement.
@@ -686,8 +689,8 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     frame return. Measure retention before requiring per-PC liveness.
 - **4e: Native roots and relocation.** During stage 6, check reachability
   through the published native frames, handle chains and scoped cells. An
-  `Owned<T>` local retains its target under RC. A tracing-authoritative mode
-  needs a declared root for that lifetime on every native path it admits.
+  explicit `Root<T>` retains its target under RC and publishes a writable
+  cell under tracing. Native callers reload through the root after re-entry.
   Record other native alias gaps for the movement review.
    PR #200 closed three scoped callback paths:
    - **Operator fallback.** After the walk, dispatch reloads operands from

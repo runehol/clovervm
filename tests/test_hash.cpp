@@ -2,6 +2,7 @@
 #include "builtin_types/dict.h"
 #include "builtin_types/hash.h"
 #include "builtin_types/str.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/function.h"
 #include "object_model/shape_key.h"
@@ -278,7 +279,7 @@ TEST(Hash, TupleKeysUseNativeDictionaryHashProtocolDuringReclamation)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    Owned<Value> keys(context.run_file(LR"PY(
+    Root<Value> keys(thread, context.run_file(LR"PY(
 class Element:
     def __init__(self, value):
         self.value = value
@@ -292,7 +293,7 @@ class Element:
 ((Element(5),), (Element(5),), ([],))
 )PY"));
     ASSERT_TRUE(has_native_layout<Tuple>(keys.value()));
-    Owned<TValue<Dict>> dict(thread->make_object_value<Dict>());
+    Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
     Value first = keys.value().get_ptr<Tuple>()->item_unchecked(0);
     Value equal = keys.value().get_ptr<Tuple>()->item_unchecked(1);
     Value invalid = keys.value().get_ptr<Tuple>()->item_unchecked(2);

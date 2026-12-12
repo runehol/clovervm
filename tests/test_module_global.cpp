@@ -2,6 +2,7 @@
 #include "builtin_types/str.h"
 #include "bytecode/code_object_builder.h"
 #include "import_system/module_global.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
@@ -669,8 +670,8 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
     ModuleObject *second_builtins = context.make_test_module_object(
         second_builtins_name,
         context.vm().global_builtins_module().raw_value());
-    Owned<TValue<ModuleObject>> second_builtins_owner(
-        TValue<ModuleObject>::from_oop(second_builtins));
+    Root<TValue<ModuleObject>> second_builtins_owner(
+        context.thread(), TValue<ModuleObject>::from_oop(second_builtins));
     context.vm().safepoint_requests().request_poll_for_testing();
     ASSERT_TRUE(
         first_builtins->set_own_property(global_name, Value::from_smi(1))

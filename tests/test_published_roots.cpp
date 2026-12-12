@@ -2,6 +2,7 @@
 #include "bytecode/code_object_builder.h"
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/owned.h"
 #include "test_helpers.h"
@@ -178,7 +179,8 @@ TEST(PublishedRoots, InterpreterResumesWithRewrittenAccumulator)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
-    Owned<TValue<Float>> replacement(thread.make_object_value<Float>(83.5));
+    Root<TValue<Float>> replacement(&thread,
+                                    thread.make_object_value<Float>(83.5));
     CodeObject *code =
         context.compile_file(L"def value():\n    return 37.25\nvalue()\n");
     AccumulatorRewrite state{replacement.extract()};

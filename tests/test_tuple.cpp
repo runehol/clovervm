@@ -1,6 +1,7 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
 #include "object_model/function.h"
 #include "object_model/typed_value.h"
 #include "runtime/exception_object.h"
@@ -96,7 +97,7 @@ TEST(Tuple, SubclassConstructionRetainsPayloadAndReleasesFailedBuilder)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<Value> functions(context.run_file(LR"PY(
+    Root<Value> functions(thread, context.run_file(LR"PY(
 class T(tuple):
     pass
 class Broken:
@@ -123,11 +124,11 @@ def fail(source):
     TValue<Function> fail =
         TValue<Function>::from_value_assumed(pair->item_unchecked(1));
 
-    Owned<TValue<String>> child(
-        thread->make_object_value<String>(L"owned payload"));
-    Owned<Value> result(Value::None());
+    Root<TValue<String>> child(
+        thread, thread->make_object_value<String>(L"owned payload"));
+    Root<Value> result(thread, Value::None());
     {
-        Owned<TValue<Tuple>> source(thread->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> source(thread, thread->make_object_value<Tuple>(1));
         source.extract()->initialize_item_unchecked(0, child.raw_value());
         context.vm().safepoint_requests().request_poll_for_testing();
         result = thread->call_clovervm_function(build, source.raw_value());
