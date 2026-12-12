@@ -49,18 +49,56 @@ with contextlib.suppress(ValueError, TypeError):
     raise TypeError
 
 original_cwd = os.getcwd()
-with contextlib.chdir("stdlib") as value:
-    assert value is None
-    assert os.getcwd().endswith("/stdlib")
-assert os.getcwd() == original_cwd
-
+fixture = original_cwd + "/clover-contextlib-chdir-" + str(os.getpid())
+outer = fixture + "/step"
+inner = outer + "/step"
+created = []
 try:
-    with contextlib.chdir("stdlib"):
-        assert os.getcwd().endswith("/stdlib")
-        raise ValueError
-except ValueError:
-    pass
-assert os.getcwd() == original_cwd
+    for directory in (fixture, outer, inner):
+        os.mkdir(directory)
+        created.append(directory)
+    os.chdir(fixture)
+    manager = contextlib.chdir("step")
+
+    with manager as value:
+        assert value is None
+        assert os.getcwd() == outer
+        with manager:
+            assert os.getcwd() == inner
+        assert os.getcwd() == outer
+    assert os.getcwd() == fixture
+
+    body_error = ValueError("chdir body failed")
+    try:
+        with manager:
+            with manager:
+                raise body_error
+    except ValueError as error:
+        assert error is body_error
+    else:
+        assert False
+    assert os.getcwd() == fixture
+
+    with manager:
+        with manager:
+            try:
+                with manager:
+                    assert False
+            except FileNotFoundError:
+                assert os.getcwd() == inner
+            else:
+                assert False
+        assert os.getcwd() == outer
+    assert os.getcwd() == fixture
+
+    for attempt in range(2):
+        with manager:
+            assert os.getcwd() == outer
+        assert os.getcwd() == fixture
+finally:
+    os.chdir(original_cwd)
+    while created:
+        os.rmdir(created.pop())
 
 assert contextlib.__all__[0] == "AbstractContextManager"
 assert contextlib.__all__[1] == "chdir"
