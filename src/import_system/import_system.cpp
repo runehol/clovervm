@@ -16,6 +16,7 @@
 #include "compiler/source_text.h"
 #include "import_system/module_finder.h"
 #include "import_system/native_extension_loader.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -811,16 +812,18 @@ namespace cl
                 L"from-import-* object has no __dict__ and no __all__");
         }
 
-        Owned<TValue<ModuleObject>> source(
-            TValue<ModuleObject>::from_value_assumed(module));
-        Owned<TValue<ModuleObject>> target(code_object->get_defining_module());
-        std::vector<Owned<TValue<String>>> names;
+        Root<TValue<ModuleObject>> source(
+            thread, TValue<ModuleObject>::from_value_assumed(module));
+        Root<TValue<ModuleObject>> target(thread,
+                                          code_object->get_defining_module());
+        Root<TValue<List>> names(thread, thread->make_object_value<List>());
         TValue<String> dunder_all = interned_string(thread, L"__all__");
         Value all = source.extract()->get_own_property(dunder_all);
         if(!all.is_not_present())
         {
-            Owned<Value> iterator(thread->call_clovervm_method(
-                all, interned_string(thread, L"__iter__")));
+            Root<Value> iterator(
+                thread, thread->call_clovervm_method(
+                            all, interned_string(thread, L"__iter__")));
             if(iterator.value().is_exception_marker())
             {
                 return iterator.value();
@@ -830,8 +833,10 @@ namespace cl
                 module_name_for_message(source.raw_value());
             while(true)
             {
-                Owned<Value> item(thread->call_clovervm_method(
-                    iterator.value(), interned_string(thread, L"__next__")));
+                Root<Value> item(thread,
+                                 thread->call_clovervm_method(
+                                     iterator.value(),
+                                     interned_string(thread, L"__next__")));
                 if(item.value().is_exception_marker())
                 {
                     if(pending_exception_is_stop_iteration(thread))
@@ -845,13 +850,16 @@ namespace cl
                 {
                     return set_bad_all_item(thread, module_name, item.value());
                 }
-                names.emplace_back(
-                    TValue<String>::from_value_assumed(item.value()));
+                names.extract()->append(item.value());
             }
 
-            for(const Owned<TValue<String>> &name: names)
+            for(size_t i = 0; i < names.extract()->size(); ++i)
             {
-                Owned<Value> imported(
+                Root<TValue<String>> name(
+                    thread, TValue<String>::from_value_assumed(
+                                names.extract()->item_unchecked(i)));
+                Root<Value> imported(
+                    thread,
                     load_package_child(thread, source.extract(), name.value()));
                 if(imported.value().is_not_present())
                 {
@@ -873,26 +881,28 @@ namespace cl
             return Value::None();
         }
 
-        Owned<TValue<SlotDict>> source_dict(
-            thread->make_object_value<SlotDict>(source.extract()));
+        Root<TValue<SlotDict>> source_dict(
+            thread, thread->make_object_value<SlotDict>(source.extract()));
         for(SlotDict::EntryView entry: *source_dict.extract())
         {
             assert(has_native_layout<String>(entry.key));
             TValue<String> name = TValue<String>::from_value_assumed(entry.key);
             if(!string_starts_with_underscore(name))
             {
-                names.emplace_back(name);
+                names.extract()->append(name.raw_value());
             }
         }
 
-        for(const Owned<TValue<String>> &name: names)
+        for(size_t i = 0; i < names.extract()->size(); ++i)
         {
-            Value value = source.extract()->get_own_property(name.value());
+            TValue<String> name = TValue<String>::from_value_assumed(
+                names.extract()->item_unchecked(i));
+            Value value = source.extract()->get_own_property(name);
             if(value.is_not_present())
             {
                 continue;
             }
-            if(!CL_TRY(target.extract()->set_own_property(name.value(), value)))
+            if(!CL_TRY(target.extract()->set_own_property(name, value)))
             {
                 return thread->set_pending_builtin_exception_string(
                     L"TypeError",
