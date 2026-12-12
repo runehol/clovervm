@@ -9,13 +9,12 @@
 
 namespace cl
 {
-    // Stack locals only. Destroy in reverse construction order while the
-    // thread is alive. Reload through the root after a safepoint.
+    // Stack locals only. The thread must be non-null and outlive the root.
+    // Destroy in reverse construction order. Reload through the root after a
+    // safepoint.
     template <typename T> class Root
     {
     public:
-        explicit Root(T value) : Root(*active_thread(), value) {}
-
         Root(const Root &) = delete;
         Root(Root &&) = delete;
         Root &operator=(const Root &) = delete;
@@ -24,9 +23,9 @@ namespace cl
         void *operator new[](size_t) = delete;
 
 #if CLOVER_USE_TRACING_GC
-        Root(ThreadState &thread, T value)
+        Root(ThreadState *thread, T value)
             : slot_(value.raw_value()),
-              registration_(thread, HeapReferenceSlot(&slot_))
+              registration_(*thread, HeapReferenceSlot(&slot_))
         {
         }
 
@@ -38,7 +37,7 @@ namespace cl
 
         Value raw_value() const { return slot_; }
 #else
-        Root(ThreadState &, T value) : owner_(value) {}
+        Root(ThreadState *, T value) : owner_(value) {}
 
         Root &operator=(T value)
         {

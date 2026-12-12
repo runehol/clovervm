@@ -23,6 +23,7 @@ static_assert(!std::is_copy_constructible_v<ScopedRoot>);
 static_assert(!std::is_copy_assignable_v<ScopedRoot>);
 static_assert(!std::is_move_constructible_v<ScopedRoot>);
 static_assert(!std::is_move_assignable_v<ScopedRoot>);
+static_assert(!std::is_constructible_v<Root<Value>, Value>);
 static_assert(!std::is_copy_constructible_v<Root<Value>>);
 static_assert(!std::is_copy_assignable_v<Root<Value>>);
 static_assert(!std::is_move_constructible_v<Root<Value>>);
@@ -48,7 +49,7 @@ TEST(Root, TypedAssignmentAndDestruction)
     auto first = thread.make_object_value<Float>(1);
     auto second = thread.make_object_value<Float>(2);
     {
-        Root<TValue<Float>> root(first);
+        Root<TValue<Float>> root(&thread, first);
         EXPECT_EQ(first.extract(), root.extract());
         EXPECT_EQ(test::expected_refcount(1), first.extract()->refcount());
         root = second;
@@ -73,10 +74,10 @@ TEST(Root, OptionalAssignmentPreservesRegistrationOrderAcrossEarlyReturn)
     auto first = thread.make_object_value<Float>(1);
     auto second = thread.make_object_value<Float>(2);
     using MaybeFloat = Optional<TValue<Float>>;
-    Root<MaybeFloat> outer(thread, MaybeFloat::none());
+    Root<MaybeFloat> outer(&thread, MaybeFloat::none());
     EXPECT_TRUE(outer.value().is_none());
     auto enter = [&] {
-        Root<Value> inner(thread, second.raw_value());
+        Root<Value> inner(&thread, second.raw_value());
         outer = MaybeFloat::some(first);
         EXPECT_EQ(second.raw_value(), inner.value());
         if constexpr(UseTracingGC)
@@ -106,7 +107,7 @@ TEST(Root, ReadsRewrittenSlotWithoutAnActiveThread)
     auto first = thread.make_object_value<Float>(1);
     auto second = thread.make_object_value<Float>(2);
     ThreadState::NoActiveThreadScope inactive;
-    Root<TValue<Float>> root(thread, first);
+    Root<TValue<Float>> root(&thread, first);
     thread.visit_native_root_slots([&](HeapReferenceSlot slot) {
         ASSERT_EQ(first.extract(), slot.load_pointer());
         slot.rewrite_pointer(second.extract());

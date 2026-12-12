@@ -3,8 +3,8 @@
 #include "builtin_types/dict.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/function.h"
-#include "object_model/owned.h"
 #include "runtime/thread_state.h"
 #include <absl/container/inlined_vector.h>
 #include <algorithm>
@@ -158,7 +158,8 @@ namespace cl
             function.extract()->call_signature.function;
         const size_t positional_fills = std::min(
             positional.size(), size_t(signature.n_positional_parameters));
-        Owned<Optional<TValue<Tuple>>> varargs;
+        Root<Optional<TValue<Tuple>>> varargs(thread,
+                                              Optional<TValue<Tuple>>::none());
         if(signature.has_varargs())
         {
             if(positional_fills == (positional.has_prefix() ? 1u : 0u))
@@ -183,7 +184,8 @@ namespace cl
             }
         }
 
-        Owned<Optional<TValue<Dict>>> collector;
+        Root<Optional<TValue<Dict>>> collector(thread,
+                                               Optional<TValue<Dict>>::none());
         if(plan.kwargs_action == KwargsAction::ReuseTransport)
         {
             collector = Optional<TValue<Dict>>::some(keywords);

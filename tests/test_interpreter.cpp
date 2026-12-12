@@ -6873,6 +6873,62 @@ assert invoke(inner, {"key": 6}) == 12
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
 
+#if CLOVER_USE_TRACING_GC
+TEST(Interpreter, expanded_call_reentry_keeps_entry_function_rooted)
+{
+    test::VmTestContext context;
+    ThreadState &thread = *context.thread();
+    ThreadState::ActivationScope activation(&thread);
+    CodeObject *program = context.compile_file(LR"(
+class Target:
+    def run(self, first, *rest, **kwargs):
+        scratch = bytearray(128 * 1024)
+        return first + rest[0] + kwargs["extra"]
+
+def invoke(target, mapping):
+    return target.run(*(10, 20), **mapping)
+
+class Mapping:
+    def keys(self): return ["extra"]
+    def __getitem__(self, key):
+        return invoke(Target(), {"extra": 2})
+
+invoke(Target(), Mapping())
+)");
+    ASSERT_NE(nullptr, program);
+    struct Observation
+    {
+        CodeObject *program;
+        size_t collections = 0;
+    } observation{program};
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+           uint32_t, const PublishedFrameState &) {
+            auto &state = *static_cast<Observation *>(opaque);
+            if(!thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            ++state.collections;
+            bool saw_entry = false;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                HeapObject *object = slot.load_pointer();
+                if(object &&
+                   object->native_layout_id() == NativeLayoutId::Function &&
+                   static_cast<Function *>(object)->code_object.extract() ==
+                       state.program)
+                    saw_entry = true;
+            });
+            EXPECT_TRUE(saw_entry);
+        },
+        &observation);
+    Value result = thread.run_clovervm_code_object(program);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_GE(observation.collections, 2u);
+    EXPECT_EQ(Value::from_smi(62), result);
+}
+#endif
+
 TEST(Interpreter, call_non_callable)
 {
     expect_python_error(L"1()\n", L"TypeError", L"object is not callable");

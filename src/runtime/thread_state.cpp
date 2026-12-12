@@ -9,6 +9,7 @@
 #include "compiler/tokenizer.h"
 #include "memory/gc_config.h"
 #include "memory/heap_reclamation.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -177,9 +178,10 @@ namespace cl
     Value ThreadState::run_clovervm_code_object(CodeObject *obj)
     {
         ActivationScope activation_scope(this);
-        Owned<TValue<Function>> function(this->make_object_value<Function>(
-            TValue<CodeObject>::from_oop(obj),
-            Optional<TValue<String>>::none()));
+        Root<TValue<Function>> function(this,
+                                        this->make_object_value<Function>(
+                                            TValue<CodeObject>::from_oop(obj),
+                                            Optional<TValue<String>>::none()));
         return call_clovervm_function_with_args(function.value(), nullptr, 0);
     }
 
