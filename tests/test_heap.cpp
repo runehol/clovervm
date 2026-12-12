@@ -7,6 +7,7 @@
 #include "memory/thread_local_heap.h"
 #include "object_model/refcount.h"
 #include "object_model/validity_cell.h"
+#include "platform/virtual_memory.h"
 #include "test_helpers.h"
 
 #include <absl/cleanup/cleanup.h>
@@ -157,6 +158,41 @@ TEST(SlabBitmap, AssignmentCopiesIndependentBitsAcrossWords)
     source.clear(first_second_word);
     EXPECT_TRUE(source.test(last_first_word));
     EXPECT_TRUE(copy.test(first_second_word));
+}
+
+TEST(VirtualMemory, ReturnsNullOnAllocationFailure)
+{
+    EXPECT_EQ(nullptr, platform::allocate_virtual_memory(0, DefaultSlabSize));
+    EXPECT_EQ(nullptr,
+              platform::allocate_virtual_memory(SIZE_MAX, DefaultSlabSize));
+    constexpr size_t impossible = SIZE_MAX / 2;
+    EXPECT_EQ(nullptr,
+              platform::allocate_virtual_memory(impossible, DefaultSlabSize));
+}
+
+TEST(SlabAllocator, AlignsMappingBasesAndPreservesLogicalSizes)
+{
+    SlabAllocator small(96);
+    SlabAllocator ordinary(DefaultSlabSize);
+    SlabAllocator oversized(DefaultSlabSize + 17);
+    SlabAllocator large(3 * DefaultSlabSize + SlabLookupGranuleSize);
+    auto check = [](SlabAllocator &slab, size_t size) {
+        EXPECT_EQ(0u,
+                  reinterpret_cast<uintptr_t>(slab.start()) % DefaultSlabSize);
+        EXPECT_EQ(size, slab.size());
+        EXPECT_EQ(slab.start() + size, slab.end());
+        slab.start()[0] = 1;
+        slab.start()[size - 1] = 2;
+    };
+    check(small, 96);
+    check(ordinary, DefaultSlabSize);
+    check(oversized, DefaultSlabSize + 17);
+    check(large, 3 * DefaultSlabSize + SlabLookupGranuleSize);
+    for(auto *slab: {&small, &ordinary, &oversized, &large})
+    {
+        EXPECT_EQ(1, slab->start()[0]);
+        EXPECT_EQ(2, slab->end()[-1]);
+    }
 }
 
 TEST(SlabAllocator, UsesOnlyCompleteAlignedSlots)
@@ -522,6 +558,7 @@ TEST(SlabPool, BumpHeapReusesReturnedThreadLocalSlab)
     BumpHeap immortal_heap(pool, value_interned_ptr_tag);
     char *memory = immortal_heap.allocate(sizeof(HeapObject));
     ASSERT_EQ(slab, find_bump_slab(immortal_heap, memory));
+    EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(slab->start()) % DefaultSlabSize);
     EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
     EXPECT_EQ(slab->start() + value_interned_ptr_tag, memory);
     EXPECT_TRUE(slab->is_initialized());
@@ -616,7 +653,12 @@ TEST(SlabAllocatorDeathTest, RejectsInvalidStableLayouts)
                  "stable slab slot count out of range");
 }
 
-TEST(SlabAllocatorDeathTest, RejectsUnrepresentableMappingBeforeMmap)
+TEST(SlabAllocatorDeathTest, ReportsMappingFailure)
+{
+    EXPECT_DEATH((void)SlabAllocator(0), "failed to allocate slab");
+}
+
+TEST(SlabAllocatorDeathTest, RejectsUnrepresentableMappingBeforeAllocation)
 {
     constexpr size_t huge =
         static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max()) + 1;
