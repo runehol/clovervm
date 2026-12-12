@@ -463,10 +463,11 @@ real cells, but exact managed-frame state and native-borrow coverage remain
 separate gates. Supplying root addresses is necessary, not proof of completeness.
 Do not reopen the paused exception/frame-map design implicitly in this slice.
 
-Activation additionally needs strong remembered coverage, exact weak-remembered
-units in uncollected owners, mutation/barrier lifetime rules, and the existing
-native/JIT no-safepoint contracts. Stable promotion joins the same copying scan
-queue as ordinary promotion; it is not a terminal leaf allocation.
+Activation additionally needs one remembered-owner set covering strong and weak
+stores, mutation and barrier lifetime rules, and native/JIT no-safepoint
+contracts. Scan active inline-cache references as strong edges and enumerate
+weak units such as shape predecessors on the same remembered owners.
+Stable promotion joins the same copying scan queue as ordinary promotion.
 
 The isolated phase now separates collection membership (`is_collected()`) from
 allocation capability (`is_movable()`). Movability does not depend on the

@@ -14,6 +14,12 @@ This is the weak-repair part of the
 [isolated collector/heap-adapter design](gc-collector-heap-adapter.md).
 It does not implement production weak-root or remembered-unit coverage.
 
+The [tracing cache decision](generational-copying-gc.md#inline-cache-references)
+supersedes the use of weak repair for production inline caches. Cache examples
+below describe the implemented isolated protocol and its tests. Keep the
+generic resolver, exact-unit deferral and coordinated reset semantics.
+`Shape::previous_shape` remains a concrete weak unit in tracing mode.
+
 The separate [Lean weak-unit model](../proofs/gc/weak-repair.md) proves the
 full-selection resolver/scheduling protocol and a representative multi-field
 callback with coordinated payload clearing. It does not verify every concrete
@@ -31,9 +37,11 @@ scan, resolve each unit as far as possible:
 
 | Target | Early resolver | Late resolver after strong closure |
 |---|---|---|
-| Outside collected source space | Resolved to the same address | Resolved to the same address |
-| Collected source with forwarding | Resolved to its destination | Resolved to its destination |
-| Collected source without forwarding | Pending; leave untouched | Dead |
+| Outside the collection | Resolved to the same address | Resolved to the same address |
+| Collected movable source with forwarding | Resolved to its destination | Resolved to its destination |
+| Collected movable source without forwarding | Pending, leave untouched | Dead |
+| Collected stationary target already marked | Resolved to the same address | Resolved to the same address |
+| Collected stationary target initially unmarked | Pending, leave untouched | Preserve if marked by closure, otherwise dead |
 
 An old target is preserved because a young collection does not reclaim its
 storage, not because every old object is a root. Neither resolver marks or
@@ -244,11 +252,9 @@ owner destruction. Resetting one unit must not invalidate another queued unit;
 if weak substructures share a destruction boundary, enumerate the enclosing
 repair unit instead of overlapping independently scheduled subunits.
 
-Explicit weak roots can be enumerated as units by their root provider and use
-the same early/late protocol. Uncollected old/stable owners still require
-weak-remembered coverage of relevant exact units during minor collection; they
-are not necessarily encountered by strong copying. Strong-edge remembered sets
-alone do not cover weak-only young references. Unit registration must be updated
-or removed before storage moves, resizes, or is reclaimed, and must not itself
-keep an otherwise dead owner alive. This runtime/barrier/lifetime integration
-is a separate readiness boundary, not supplied by the copying template.
+Explicit weak roots can be enumerated as units by their root provider.
+The [young collection protocol](../proofs/gc/young-weak.md) records an old
+owner for either a strong or a weak store to a young target. Visiting that
+owner enumerates its strong cells and exact weak units. A weak-only edge
+triggers inspection without retaining the target. Keep borrowed owner records
+valid until retirement. Runtime barriers and owner lifetime remain open.
