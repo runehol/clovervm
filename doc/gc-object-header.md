@@ -273,17 +273,14 @@ stop-the-world collection contract.
    field offsets and the eight-byte total size. Existing constructor defaults
    may leave NonMoving clear during this preparatory slice; no collector may
    use it for production admission before construction initialization lands.
-2. **Construction initialization (implemented).** `construct_object<T, policy>()`
-   takes an explicit `InitialMobilityPolicy` enum as a non-type template argument,
-   with no default. ThreadState supplies Movable; VM immortal helpers and string
-   interning factories supply NonMoving. Both heap construction APIs forward
-   this template argument without templating the heap classes or adding fields.
-   Debug assertions check agreement with the backing heap's storage policy;
-   Release construction performs no runtime policy lookup or branch.
-   Construction does not infer policy from the allocated object's address.
-   A compile-time `native_destroy` declaration overrides Movable: CodeObject,
-   Shape, and JitCodeObject are always marked NonMoving. Initialization happens
-   after successful construction and before valid-object bitmap publication.
+2. **Construction initialization (implemented).** The allocation path owns
+   mobility. Shared `construct_object<T>()` and `construct_object_at<T>()`
+   initialize the requested layout and leave placement to the caller.
+   `ThreadLocalHeap::make<T>()` sets NonMoving for layouts declaring
+   `native_destroy` and for heaps configured with the interned offset. It
+   publishes the valid-object bit only after construction and header setup.
+   The VM reserves immortal storage under its mutex, constructs outside the
+   lock, then sets NonMoving and the immortal refcount before returning.
    Ordinary objects retain the ability to become non-moving on a later stable
    promotion. No per-layout relocation constructors are added. Raw allocation,
    stack construction, and collector byte copies do not use this publication

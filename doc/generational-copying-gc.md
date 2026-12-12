@@ -252,10 +252,9 @@ layout ID, and a 32-bit aux count. The final header is destructively replaced by
 an encoded forwarding pointer that preserves source generation in bits 0--1.
 In the implemented transitional encoding, bit 2 is NonMoving; pointer-tag bits
 `0x18` identify forwarding and must be zero in normal headers. Bit 5 is spare and
-normal-state RC lifecycle occupies bits 6--7. Shared heap construction takes an
-explicit compile-time `InitialMobilityPolicy`: interned storage and layouts
-declaring `native_destroy` become NonMoving before publication; ordinary managed
-layouts remain movable. Bare header construction leaves NonMoving clear.
+normal-state RC lifecycle occupies bits 6--7. Allocation paths set NonMoving
+for immortal objects and managed layouts declaring `native_destroy` before
+publication. Shared construction leaves the initial mobility bit clear.
 Current production allocations still initialize as Old/Normal.
 Generation reads use a byte load and low-two-bit mask in either header form.
 Forwarding-target reads clear only bits 0--1, preserving every address bit above

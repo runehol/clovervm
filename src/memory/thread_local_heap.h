@@ -7,12 +7,17 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace cl
 {
+    struct HeapAllocation
+    {
+        char *memory;
+        SlabAllocator *slab;
+    };
+
     /* thread local heap, for fast lockless allocation in the common case */
     class ThreadLocalHeap
     {
@@ -71,23 +76,22 @@ namespace cl
                    current_active_slab_count();
         }
 
-        template <typename T, InitialMobilityPolicy policy, typename... Args>
-        T *make(Args &&...args)
+        template <typename T, typename... Args> T *make(Args &&...args)
         {
-            static_assert(std::is_base_of_v<HeapObject, T>);
-            static_assert(HasNativeObjectSize<T>::value);
-            assert(policy == initial_mobility_policy());
-            return construct_object<T, policy>(this,
-                                               std::forward<Args>(args)...);
+            size_t size = allocation_size_for<T>(std::forward<Args>(args)...);
+            HeapAllocation allocation = allocate(size);
+            T *obj = construct_object_at<T>(allocation.memory,
+                                            std::forward<Args>(args)...);
+            if(requires { T::native_destroy; } ||
+               slab_offset == value_interned_ptr_tag)
+            {
+                obj->make_non_moving();
+            }
+            allocation.slab->tracked_bump_mark_valid_object(obj);
+            return obj;
         }
 
     private:
-        InitialMobilityPolicy initial_mobility_policy() const
-        {
-            return slab_offset == value_interned_ptr_tag
-                       ? InitialMobilityPolicy::NonMoving
-                       : InitialMobilityPolicy::Movable;
-        }
         NOINLINE HeapAllocation allocate_slow(size_t n_bytes);
         HeapAllocation allocate_large_object(size_t n_bytes);
         SlabAllocator *acquire_slab();

@@ -411,8 +411,8 @@ namespace cl
             size_t size = allocation_size_for<T>(std::forward<Args>(args)...);
             char *memory = allocate_immortal(size);
             T *object =
-                construct_object_at<T, InitialMobilityPolicy::NonMoving>(
-                    memory, std::forward<Args>(args)...);
+                construct_object_at<T>(memory, std::forward<Args>(args)...);
+            object->make_non_moving();
             object->refcount() = -1;
             return object;
         }

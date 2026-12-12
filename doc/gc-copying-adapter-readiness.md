@@ -62,12 +62,9 @@ one byte of GC state, one byte of native-layout ID, two bytes of aux count, and
 four bytes of RC. The implemented encoding keeps generation in bits 0--1,
 uses bit 2 for per-object NonMoving, reserves normal bits 3--4 as zero so pointer
 tags `0x08`/`0x10` identify forwarding, leaves bit 5 spare, and retains normal RC
-lifecycle in bits 6--7. The NonMoving/pointer-tag header protocol is implemented;
-central initial construction policy is implemented. Callers pass an explicit
-`InitialMobilityPolicy` non-type template argument through the heap APIs to
-construction, with Debug backing-heap checks and no runtime Release policy
-lookup: interned storage and layouts declaring
-`native_destroy` are NonMoving; ordinary managed layouts remain movable.
+lifecycle in bits 6--7. The allocation path sets NonMoving for
+immortal objects and layouts declaring `native_destroy` before publication.
+Shared construction leaves mobility to the caller.
 Initialization remains Old/Normal. Nursery/copying remain disabled; the bit
 alone does not establish production movement admission.
 
