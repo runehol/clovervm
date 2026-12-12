@@ -3319,7 +3319,8 @@ TEST(Interpreter, subscript_load_passes_none_for_omitted_slice_bounds)
               slice->get_shape());
 }
 
-TEST(Interpreter, slice_ordering_retains_fields_across_callback_reclamation)
+TEST(HeavyInterpreter,
+     slice_ordering_retains_fields_across_callback_reclamation)
 {
     // CPython 3.14.5 slice_richcompare: identity shortcuts and tuple field
     // order.
@@ -13181,7 +13182,7 @@ TEST(Interpreter, sequence_ordering_resolvers_preserve_operand_order)
     }
 }
 
-TEST(Interpreter,
+TEST(HeavyInterpreter,
      sequence_ordering_retains_elements_across_callback_reclamation)
 {
     test::VmTestContext context;
@@ -13229,7 +13230,7 @@ assert (left < right).marker == 7
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
 
-TEST(Interpreter,
+TEST(HeavyInterpreter,
      bool_construction_roots_temporaries_across_reclamation_and_reentry)
 {
     test::VmTestContext context;

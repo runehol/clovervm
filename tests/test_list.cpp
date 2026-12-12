@@ -670,7 +670,7 @@ assert source == [3, 1, 2]
 }
 #endif
 
-TEST(List, SortRetainsDetachedStorageAndKeysAcrossReclamation)
+TEST(HeavyList, SortRetainsDetachedStorageAndKeysAcrossReclamation)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());

@@ -131,7 +131,7 @@ TEST(PythonSourceFiles, BoundMethodSurvivesEverySafepointReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
-TEST(PythonSourceFiles, PrintSurvivesEverySafepointReclamation)
+TEST(HeavyPythonSourceFiles, PrintSurvivesEverySafepointReclamation)
 {
     std::wstring source =
         read_source_file("tests/python/test_print_builtin.py");
@@ -146,11 +146,10 @@ TEST(PythonSourceFiles, PathParentsSurviveEverySafepointReclamation)
         read_source_file("tests/python/test_pathlib_parents.py");
     cl::test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
-TEST(PythonSourceFiles, ArgumentParsingSurvivesEverySafepointReclamation)
+TEST(HeavyPythonSourceFiles, ArgumentParsingSurvivesEverySafepointReclamation)
 {
     for(const char *path: {"tests/python/test_argparse.py",
                            "tests/python/test_argparse_callbacks.py"})

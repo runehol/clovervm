@@ -7,7 +7,7 @@
 
 using namespace cl;
 
-TEST(BytesIterator, SemanticsSurviveEverySafepointReclamation)
+TEST(HeavyBytesIterator, SemanticsSurviveEverySafepointReclamation)
 {
     std::ifstream input("tests/python/bytes_iteration.py");
     ASSERT_TRUE(input);

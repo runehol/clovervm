@@ -9,7 +9,7 @@
 
 using namespace cl;
 
-TEST(EnumerateZip, ManagedCallbacksSurviveEverySafepointReclamation)
+TEST(HeavyEnumerateZip, ManagedCallbacksSurviveEverySafepointReclamation)
 {
     // Run the semantic cases with forced reclamation, including reentry,
     // partial zip rows, bigint counter replacement, and exception recovery.
