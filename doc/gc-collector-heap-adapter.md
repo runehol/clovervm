@@ -229,9 +229,9 @@ preserves pointer storage class. The template must not reinterpret tagged bits
 or substitute ordinary ownership assignments for that operation.
 
 In the tracing build, the [VM](../src/runtime/virtual_machine.cpp) marks at
-a committed safepoint for an explicit `Collection` request or a test
-observer. It selects every
-VM-owned stable heap, including heaps retained after thread exit. It traces
+a committed safepoint for a `Collection` request or a test observer.
+Allocation pressure and explicit requests use the same action. The VM
+selects every stable heap it owns, including heaps retained after thread exit. It traces
 linked managed frames, published cells, native and persistent roots, and
 canonical builtin classes. With no copying inputs, `TracingCollector::finish()`
 drains the strong worklist and resolves deferred weak units. An optional

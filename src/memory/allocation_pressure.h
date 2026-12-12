@@ -12,8 +12,10 @@ namespace cl
     class AllocationPressure
     {
     public:
+        static constexpr size_t DefaultBudget = 4 * 1024 * 1024;
+
         explicit AllocationPressure(SafepointRequests &requests,
-                                    size_t budget = 4 * 1024 * 1024)
+                                    size_t budget = DefaultBudget)
             : requests(requests), budget(budget), remaining(budget)
         {
         }

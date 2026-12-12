@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Investigation |
 | Status | Proposed |
-| Implementation | Partial. RC is the default. The tracing build sweeps on explicit collection requests and at shutdown. |
+| Implementation | Partial. RC is the default. The tracing build sweeps on allocation pressure, explicit collection requests and shutdown. |
 | Scope | Weak target lifetime, stable allocation during tracing, and safe storage reuse |
 | Owning layers | The collector decides liveness and ordering. Layouts own invalidation and teardown. The allocator owns slot geometry and reuse. |
 | Validated against | Stable heap and real-layout collector tests (2026-12-12) |
@@ -191,7 +191,7 @@ retirement. The surviving `CodeObject` keeps its resources while its dead
 neighbor's slot becomes reusable after publication. In the RC build, native
 containers release children outside the swept heaps into the zero-count table.
 
-At a committed safepoint, an explicit collection uses the same sweep after
+At a committed safepoint, a requested collection uses the same sweep after
 weak repair. The [VM tests](../tests/test_gc_mark_phase.cpp) check that a
 rooted cycle spanning two heaps survives and that dropping its root makes
 both slots reusable on the next collection. Bare polls never sweep.

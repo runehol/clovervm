@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial groundwork and isolated collector implemented; production tracing and movement disabled |
+| Implementation | RC remains the default. The opt-in tracing build collects at stable addresses. Movement remains isolated. |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
@@ -147,8 +147,9 @@ protocol. The first tracing build uses this sweep without copying.
 
 ### Stable heap allocation pressure
 
-Start with one fixed budget per VM for capacity acquired by its stable
-heaps between full collections. Charge regular slabs on acquisition from
+The tracing build gives each VM a [4 MiB budget](../src/memory/allocation_pressure.h)
+for capacity acquired by its stable heaps between full collections.
+Charge regular slabs on acquisition from
 the pool, including cached slabs, and oversized mappings at their mapping
 size. Reusing a slot in an existing slab costs no budget. Exhaustion requests
 `Collection` at the next committed safepoint. Reset the budget after sweep.

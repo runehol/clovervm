@@ -102,7 +102,7 @@ namespace cl
         {
             fire_every_safepoint_for_testing_ = enabled;
             if(enabled)
-                safepoint_requests_.request_poll_for_testing();
+                safepoint_requests_.request(SafepointAction::Collection);
         }
         bool fire_every_safepoint_for_testing() const
         {
@@ -506,8 +506,7 @@ namespace cl
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
 #if CLOVER_USE_TRACING_GC
-        // Zero disables automatic collection until native roots are ready.
-        AllocationPressure allocation_pressure_{safepoint_requests_, 0};
+        AllocationPressure allocation_pressure_{safepoint_requests_};
         // Thread exit leaves its allocations available to future sweeps.
         std::vector<std::unique_ptr<StableHeap>> stable_heaps;
 #endif

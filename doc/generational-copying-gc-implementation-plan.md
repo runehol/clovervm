@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Accepted |
-| Implementation | Partial. Frame-aware RC reclamation is wired. Copying and generational tracing run in isolated collectors and test harnesses. |
+| Implementation | RC is the default. The opt-in tracing build runs full collections at stable addresses. Moving collections remain isolated. |
 | Scope | Incremental transition from deferred refcounting to tracing and moving collection, including scanning, rewriting, barriers, and a collector model for Lean proofs |
 | Owning layers | Memory manager owns collection; runtime layouts and root publication supply precise mutable references; mutator store paths own barriers |
-| Validated against | Allocator and isolated collector through `1ee26bd2` (2026-12-12). Production tracing remains disabled. |
+| Validated against | Stable heap, native roots and VM safepoint collection (2026-12-12). |
 | Supersedes | N/A |
 
 The target architecture is described in
@@ -89,7 +89,7 @@ order for the remaining work.
 ### Stage 6. Read-only tracing on the live heap
 
 The original verifier ran before RC reclamation. Stage 8 moved the marking
-checks to the tracing build. These polls now mark stable slab scratch
+checks to the tracing build. Observer-only polls mark stable slab scratch
 bitmaps and repair weak links while leaving allocation state unchanged.
 
 - [x] Trace a committed interpreter poll before RC. Verify suspended native
@@ -166,10 +166,10 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 
 ### Stage 8. Full non-generational tracing at stable addresses
 
-- [ ] Select one lifetime authority per binary with the temporary CMake
+- [x] Select one lifetime authority per binary with the temporary CMake
   option `CLOVER_USE_TRACING_GC` (default `OFF`, RC). Select allocation,
   ownership operations, pressure handling, polls and shutdown at compile time.
-- [ ] In the tracing build allocate collectible objects in `StableHeap` and
+- [x] In the tracing build allocate collectible objects in `StableHeap` and
   immortals in `BumpHeap`.
 - [ ] Trace from all supported roots through reachable immortal and stable
   owners. Scan all eight inline-cache families strongly from the first
@@ -332,8 +332,9 @@ writable aliases and reloads after repair.
 
 In the tracing build, the safepoint trace uses stable slab scratch bitmaps
 and existing layout scanners. A test observer sees the marks and repaired
-weak links before retirement. Only an explicit `Collection` request
-triggers a sweep at a committed safepoint. The stage 6
+weak links before retirement. Allocation pressure and explicit requests
+both schedule the `Collection` action. A bare poll leaves the budget and
+allocation bitmaps intact. The stage 6
 checklist records the completed fixtures and remaining checks. The verifier
 can exercise existing native roots without changing any native API entry points.
 
@@ -348,7 +349,7 @@ can exercise existing native roots without changing any native API entry points.
 2. **Complete root and layout audits (stages 4 and 6).** Check native
    liveness, slot coverage and required extents for admitted paths. Use
    stage 7 fixtures to check retirement ordering independently.
-3. **Enable full stable tracing (stage 8).** Trace from committed roots,
+3. **Validate full stable tracing (stage 8).** Trace from committed roots,
    finish weak repair and sweep all collectible heaps. Establish tracing
    as the sole lifetime authority in the tracing build. Retire RC, the ZCT
    and the build option once tracing replaces their guarantees.
@@ -853,7 +854,7 @@ enumerate dead slots before publishing the completed free bitmap. The
 [multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L445)
 exercises the following steps. The first three change the shared
 allocator and live RC path. Stage 8 also uses stable marking and sweep
-for explicit VM collections.
+for explicit and allocation-triggered VM collections.
 
 1. **Align slab mappings.** Use `DefaultSlabSize` (64 KiB) as the power-of-two
    base alignment, independent of mapping length. Use the alignment mask
@@ -902,7 +903,7 @@ for explicit VM collections.
 Completion: the isolated algorithm preserves the test heap's reachable graph,
 and the Lean model and executable comparisons described below cover its state
 transitions. Completion also requires stable fixtures to verify retirement
-and reuse independently of the abstract model. Production lifetime authority remains refcounting.
+and reuse independently of the abstract model.
 
 ### 8. Transfer Lifetime Authority to Tracing
 
@@ -927,10 +928,11 @@ inherits potentially dangling RC cache fields. Define how allocation pressure
 requests a committed safepoint and how the collector finds every participating
 heap, including storage left by exiting threads.
 
-**8g. Allocation pressure.** Start with the [fixed VM budget](generational-copying-gc.md#stable-heap-allocation-pressure)
-and exercise it with a small test budget before enabling automatic requests
-by default in the tracing build. Verify that a bare poll preserves the
-remaining budget and a completed full sweep resets it.
+**8g. Allocation pressure.** The tracing build uses a [fixed VM budget](generational-copying-gc.md#stable-heap-allocation-pressure)
+of 4 MiB. Charge capacity on slab acquisition. At the next committed poll
+after exhaustion, collect and reset the budget. A bare poll preserves the
+remaining budget. Tests can force the first collection and re-arm the
+collection action after each poll independently of allocation pressure.
 
 **Later tuning.** Compare the fixed budget with the MemBalancer square-root
 rule from [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455).

@@ -441,8 +441,9 @@ initialized tagged cells in linked frames and skips raw metadata. The
 [VM](../src/runtime/virtual_machine.cpp) combines them with published,
 native and persistent slots. `ReclamationRootSet` keeps object identities
 and discards their locations. The tracing build also seeds canonical
-builtin classes at a collection safepoint. Explicit collections sweep
-after weak repair. Observer-only polls leave the allocation bitmaps intact.
+builtin classes at a collection safepoint. Explicit and pressure-triggered
+collections sweep after weak repair. Observer-only polls leave the allocation
+bitmaps intact.
 
 Full stable tracing requires coverage of every live native reference and
 strong inline-cache edges. Movement additionally requires writable locations

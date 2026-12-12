@@ -93,7 +93,7 @@ TEST(ByteArray, SynchronousWritableBorrowPreservesLengthAndUnwrittenSuffix)
     FileResult read{};
     // Pending collection is deliberately left pending throughout the native
     // borrow; neither the borrow nor platform read enters a safepoint.
-    context.vm().safepoint_requests().request_poll_for_testing();
+    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
     with_bytearray_writable_bytes(context.thread(), owner.value(),
                                   [&](std::span<uint8_t> bytes) noexcept {
                                       read = platform_file_read(descriptors[0],
@@ -141,7 +141,8 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
         iterator = thread->make_object_value<ByteArrayIterator>(source.value())
                        .raw_value();
         EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
-        context.vm().safepoint_requests().request_poll_for_testing();
+        context.vm().safepoint_requests().request(
+            cl::SafepointAction::Collection);
         EXPECT_EQ(Value::from_smi(7), thread->call_clovervm_method(
                                           iterator.raw_value(), next_name));
         // Returning the last item is not yet exhaustion.
@@ -165,14 +166,14 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
         EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
     }
     ASSERT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
-    context.vm().run_heap_reclamation();
-    context.vm().run_heap_reclamation();
-    EXPECT_EQ(cl::UseTracingGC,
-              context.vm().get_slab_pool().contains_active_address_for_testing(
-                  backing_address));
+    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());
     thread->clear_pending_exception();
+    context.vm().run_heap_reclamation();
+    EXPECT_FALSE(
+        context.vm().get_slab_pool().contains_active_address_for_testing(
+            backing_address));
 }
 
 TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)

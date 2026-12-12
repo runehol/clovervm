@@ -130,7 +130,8 @@ def fail(source):
     {
         Root<TValue<Tuple>> source(thread, thread->make_object_value<Tuple>(1));
         source.extract()->initialize_item_unchecked(0, child.raw_value());
-        context.vm().safepoint_requests().request_poll_for_testing();
+        context.vm().safepoint_requests().request(
+            cl::SafepointAction::Collection);
         result = thread->call_clovervm_function(build, source.raw_value());
         ASSERT_TRUE(has_native_layout<Tuple>(result.value()));
         Tuple *tuple = native_cast<Tuple>(result.value());

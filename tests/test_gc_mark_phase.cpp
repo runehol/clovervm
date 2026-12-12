@@ -6,6 +6,7 @@
 #include "builtin_types/str.h"
 #include "gc/clover_heap_adapter.h"
 #include "gc/stable_spaces.h"
+#include "memory/allocation_pressure.h"
 #include "memory/scoped_root.h"
 #include "memory/thread_local_heap.h"
 #include "object_model/class_object.h"
@@ -366,18 +367,23 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
     auto &cache = program->inline_caches.function_call_caches.emplace_back();
     cache.guard = cl::CallTargetGuard::exact(cache_target.extract());
 
-    vm.run_heap_reclamation();
-    vm.clear_safepoint_request();
+    if constexpr(!cl::UseTracingGC)
+    {
+        vm.run_heap_reclamation();
+        vm.clear_safepoint_request();
+    }
     ASSERT_FALSE(vm.fire_every_safepoint_for_testing());
     ASSERT_FALSE(thread.safepoint_requested());
-    // The backing extent includes its header and exceeds the epoch limit.
-    cl::RawArrayBacking *pressure =
-        thread.make_internal_raw<cl::RawArrayBacking>(
-            cl::ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit);
+    // The backing header pushes the extent beyond the pressure threshold.
+    constexpr size_t bytes =
+        cl::UseTracingGC
+            ? cl::AllocationPressure::DefaultBudget
+            : cl::ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit;
+    auto *pressure = thread.make_internal_raw<cl::RawArrayBacking>(bytes);
     ASSERT_NE(nullptr, pressure);
-    ASSERT_EQ(!cl::UseTracingGC, thread.safepoint_requested());
-    if constexpr(cl::UseTracingGC)
-        vm.safepoint_requests().request_poll_for_testing();
+    ASSERT_TRUE(thread.safepoint_requested());
+    ASSERT_TRUE(
+        vm.safepoint_requests().requested(cl::SafepointAction::Collection));
 
 #if CLOVER_USE_TRACING_GC
     struct Observation
@@ -408,12 +414,40 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
 #if CLOVER_USE_TRACING_GC
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
     EXPECT_EQ(1u, observation.polls);
+    EXPECT_FALSE(
+        vm.get_slab_pool().contains_active_address_for_testing(pressure));
 #endif
     EXPECT_EQ(cl::Value::from_smi(42), result);
     EXPECT_FALSE(thread.safepoint_requested());
 }
 
 #if CLOVER_USE_TRACING_GC
+TEST(GCCloverHeapAdapter, ForcedCollectionSweepsAndRearmsEveryPoll)
+{
+    cl::test::VmTestContext context;
+    auto &vm = context.vm();
+    auto &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+    auto *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::ScopedRoot code(thread, cl::HeapReferenceSlot(&program));
+    vm.set_allocation_budget_for_testing(0);
+    vm.set_fire_every_safepoint_for_testing(true);
+    for(int round = 0; round < 2; ++round)
+    {
+        ASSERT_TRUE(
+            vm.safepoint_requests().requested(cl::SafepointAction::Collection));
+        auto *dead =
+            thread.make_internal_raw<cl::RawArrayBacking>(cl::DefaultSlabSize);
+        ASSERT_TRUE(
+            vm.get_slab_pool().contains_active_address_for_testing(dead));
+        EXPECT_EQ(cl::Value::from_smi(42),
+                  thread.run_clovervm_code_object(program));
+        EXPECT_FALSE(
+            vm.get_slab_pool().contains_active_address_for_testing(dead));
+    }
+}
+
 TEST(GCCloverHeapAdapter, AllocationPressureCollectsAtNextCommittedPoll)
 {
     cl::test::VmTestContext context;

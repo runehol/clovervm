@@ -722,7 +722,7 @@ namespace cl
         clear_safepoint_request();
         if(fire_every_safepoint_for_testing())
         {
-            safepoint_requests_.request_poll_for_testing();
+            safepoint_requests_.request(SafepointAction::Collection);
         }
     }
 

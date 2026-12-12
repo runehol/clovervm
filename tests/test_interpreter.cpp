@@ -541,7 +541,8 @@ TEST(Interpreter, truthiness_conversion_handles_float_truthiness)
     Root<TValue<Float>> one(
         test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.0));
-    test_context.vm().safepoint_requests().request_poll_for_testing();
+    test_context.vm().safepoint_requests().request(
+        cl::SafepointAction::Collection);
 
     EXPECT_EQ(Value::False(),
               run_truthiness_conversion(test_context, Bytecode::ToBool,
@@ -6106,7 +6107,8 @@ TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
     Root<TValue<Instance>> obj_owner(test_context.thread(),
                                      TValue<Instance>::from_oop(obj));
 
-    test_context.vm().safepoint_requests().request_poll_for_testing();
+    test_context.vm().safepoint_requests().request(
+        cl::SafepointAction::Collection);
 
     Value base_method_1 = make_test_function(test_context, L"base_method_1",
                                              L"def base_method_1(self):\n"
@@ -7004,9 +7006,8 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
     if constexpr(!cl::UseTracingGC)
         EXPECT_LT(heap.count_valid_objects_in_tracked_bump_slabs_slow(),
                   g_every_safepoint_reclamation_valid_objects);
-    EXPECT_EQ(cl::UseTracingGC,
-              heap.contains_active_address_for_testing(
-                  g_every_safepoint_reclamation_target_address));
+    EXPECT_FALSE(heap.contains_active_address_for_testing(
+        g_every_safepoint_reclamation_target_address));
     EXPECT_FALSE(
         thread->zero_count_table_contains_for_testing(static_cast<HeapObject *>(
             g_every_safepoint_reclamation_target_address)));
