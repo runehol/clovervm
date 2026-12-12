@@ -1,11 +1,11 @@
 #include "memory/slab_allocator.h"
 
+#include "platform/virtual_memory.h"
 #include "runtime/fatal.h"
 
 #include <algorithm>
 #include <bit>
 #include <limits>
-#include <sys/mman.h>
 
 namespace cl
 {
@@ -17,18 +17,20 @@ namespace cl
         {
             fatal("slab mapping is too large");
         }
-        void *addr = mmap(nullptr, slab_size, PROT_READ | PROT_WRITE,
-                          MAP_PRIVATE | MAP_ANON, -1, 0);
-        if(addr == MAP_FAILED)
+        static_assert(std::has_single_bit(DefaultSlabSize));
+        start_ptr = static_cast<char *>(
+            platform::allocate_virtual_memory(slab_size, DefaultSlabSize));
+        if(start_ptr == nullptr)
         {
             fatal("failed to allocate slab");
         }
-        start_ptr = reinterpret_cast<char *>(addr);
-        assert(reinterpret_cast<uintptr_t>(start_ptr) % SlabLookupGranuleSize ==
-               0);
+        assert(reinterpret_cast<uintptr_t>(start_ptr) % DefaultSlabSize == 0);
     }
 
-    SlabAllocator::~SlabAllocator() { munmap(start_ptr, slab_size); }
+    SlabAllocator::~SlabAllocator()
+    {
+        platform::deallocate_virtual_memory(start_ptr, slab_size);
+    }
 
     void SlabAllocator::initialize(SlabMode mode, size_t offset, size_t stride)
     {

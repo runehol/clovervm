@@ -1,5 +1,11 @@
 find_package(Threads)
 
+if(APPLE)
+    set(CL_VIRTUAL_MEMORY_SOURCE platform/virtual_memory_mach.cpp)
+elseif(UNIX)
+    set(CL_VIRTUAL_MEMORY_SOURCE platform/virtual_memory_posix.cpp)
+endif()
+
 if(UNIX)
     set(CL_FILE_IO_PLATFORM_SOURCE platform/file_io_posix.cpp)
 else()
@@ -42,6 +48,8 @@ add_library(libclovervm_objects OBJECT
     codecs/incremental_codec.cpp
     codecs/incremental_codec.h
     ${CL_FILE_IO_PLATFORM_SOURCE}
+    ${CL_VIRTUAL_MEMORY_SOURCE}
+    platform/virtual_memory.h
     object_model/attr.cpp
     object_model/attr.h
     object_model/attribute_cache.h
