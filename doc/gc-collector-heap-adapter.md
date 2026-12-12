@@ -7,7 +7,7 @@
 | Implementation | Partial; isolated collector and CloverVM weak-unit enumeration implemented; production copying and weak remembered-set integration not implemented |
 | Scope | One collector algorithm instantiated against a test heap and CloverVM |
 | Owning layers | `src/gc/` owns traversal and the CloverVM adapter; memory layouts own slot enumeration; tests own the synthetic heap |
-| Validated against | Groundwork through `19cc5f8e` (2026-11-01); historical verification recorded below |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | N/A |
 
 This expands the collector boundary in the
@@ -242,22 +242,18 @@ reference encoding; its collector-only rewrite bypasses RC/barriers and
 preserves pointer storage class. The template must not reinterpret tagged bits
 or substitute ordinary ownership assignments for that operation.
 
-The first CloverVM instantiation should be an adapter test over explicitly
-rooted real objects, not a production full-heap collection. The caller keeps
-the entire traversal free of safepoints, reclamation, and graph mutation;
-existing ownership must keep the graph alive. Neither the side marks nor the
-native worklist provide that lifetime protection. Native scratch allocation
-must not reenter the VM. If it fails, abandon the traversal and its temporary
-state; no managed graph or lifetime-authority change has occurred.
+The [read-only VM trace](../src/runtime/virtual_machine.cpp) now runs
+at a committed safepoint when a test observer is installed. It uses linked
+managed frames, published cells, native and persistent roots, and canonical
+builtin classes. The observer sees the marks before RC reclamation. Neither
+the worklist nor the marks retain objects. Positive refcounts cannot substitute
+for proving that tracing reaches every live object.
 
-Existing root visitors can be wired in only after their completeness and
-publication contracts are established. Do not scan every allocated object as a
-root or use positive refcounts as roots to make an incomplete integration pass.
+## Evacuation adapter responsibilities
 
-## Later Evacuation Extension, Not First-Slice Requirements
-
-Keep eventual copying in view without implementing a speculative full adapter
-now. The likely additional primitives are:
+The isolated collector exercises these operations with synthetic objects
+and a [real-layout test adapter](../tests/test_gc_real_layout_evacuation.cpp).
+`CloverHeapAdapter` itself still supplies tracing and repair primitives.
 
 | Primitive | Adapter responsibility | Algorithm responsibility |
 |---|---|---|
@@ -268,16 +264,14 @@ now. The likely additional primitives are:
 | Visit strong slots | Enumerate initialized cells, including header references and custom storage | Discover children and repair references |
 | Enumerate/repair weak units | Expose embedded units and their coordinated repair/reset actions | Resolve settled targets early; defer only unresolved units until strong closure |
 
-These are capability sketches, not existing allocator/header methods. Generation
-and NonMoving are independent header facts, not address-only inference or merely
-layout traits. Full pinning is deferred until reference mapping is in place.
-Production relocation
-also needs layout admission, external-storage ownership, identity, header-state,
-and allocation-failure contracts; the test heap cannot settle those implicitly.
+Generation and NonMoving are independent header facts. Full pinning is
+deferred until reference mapping is in place. Production relocation also
+needs layout admission, external-storage ownership, identity, header-state
+and allocation-failure contracts.
 
-The test adapter could copy one `TestObject` into separately owned destination
+The synthetic adapter copies one `TestObject` into separately owned destination
 storage, preserving its logical identity and allocating distinct cell storage.
-The CloverVM adapter uses reviewed destination allocation and one generic
+The real-layout test adapter uses borrowed destinations and one generic
 memcpy path driven by allocated/copy extents, not per-layout relocation
 constructors. Layout admission and trace/repair coverage remain explicit. The
 accepted temporary C++ lifetime exception for RC-backed member wrappers and
@@ -374,21 +368,17 @@ The adapter answers two independent questions: `is_collected()` selects this
 collection's inputs, while `is_movable()` describes allocation capability and
 does not inspect collection mode or forwarding state. Both remain true for a
 selected forwarded source, so references still follow forwarding. A fresh
-ordinary destination is movable but uncollected. Full collections include all
-NonMoving objects, including fresh stable copies; young collections exclude
-these old allocations. No per-collection allocation boundary or epoch field is
-needed to distinguish existing and fresh NonMoving records. Test membership
-before choosing copy versus trace in place. Source-space indexing is a
-lower-level allocator concern, not the meaning of the movability query.
+ordinary destination is movable but uncollected. The synthetic adapter
+includes every NonMoving object in Full. The real-layout fixture selects
+NonMoving objects only on participating stable slabs. YoungOnly skips
+stable sweep. See [stable sweep](generational-copying-gc.md#stable-sweep).
 
-After copying, the collector publishes source forwarding, marks/enqueues the
-canonical copy, and only then rewrites the referencing strong slot. Copying and
-forwarding publication cannot invoke callbacks that reenter tracing. Thus a
-fresh NonMoving copy is already marked when encountered through a repaired
-reference: repeated strong discovery does not rescan it, and weak references
-directly to the copy resolve through its mark. A raw destination reservation or
-copy alone grants no weak liveness. Unmarked NonMoving targets remain pending
-early and become dead after strong closure, regardless of allocation age.
+After copying, publish forwarding, mark and enqueue the canonical copy,
+then rewrite the strong slot. No callback may re-enter tracing during this
+sequence. A copy into an existing stable hole is marked in that slab's
+scratch bitmap. Copies on fresh slabs use adapter marks for scan scheduling.
+Weak resolution tests marks only for selected stable targets. Unselected
+targets survive this collection without a liveness test.
 
 Layout queries must remain valid when source metadata has been forwarded; do
 not dereference an overwritten source shape as though it were ordinary metadata.
@@ -397,31 +387,20 @@ irrespective of heap or whether it was copied.
 
 ### Growable Slab-Based To-Space
 
-Destination storage grows by acquiring additional slabs, not by moving or
-reallocating existing destination storage. The adapter owns allocation and slab
-lifetime; the explicit object queue owns scan scheduling. It does not matter
-whether consecutive queued objects occupy consecutive slabs or different heaps.
+The caller owns destination storage and keeps it alive as it grows.
+The work queue schedules scans independently of allocation order.
 
-Each object allocation fits in one slab. If the current slab lacks room, leave
-its unused tail and acquire a sufficiently large slab. No scan cursor needs to
-interpret that tail. Oversized reservations do not by themselves authorize
-large-object movement; layout admission and destination bookkeeping still need
-their own review.
-
-`SlabAllocator` already supplies stable-addressed mappings, bump allocation,
-and valid-object-start metadata. `SlabPool` owns normal and oversized slab
-mappings. `SlabAllocator::from_object` recovers the slab from an object
-start. The collector separately selects the moving source slabs.
-These are useful building blocks, not an instruction to reuse mutator allocation or
-reclamation-epoch policy inside collection unchanged.
+Each object fits in one slab. The caller supplies the
+[destinations](../src/gc/evacuation_destinations.h). `BumpHeap` uses a
+dedicated slab for requests of at least 32 KiB and preserves the ordinary
+cursor. `StableHeap` uses size classes through 16 KiB and dedicated slots
+above that. Supporting oversized allocations does not grant movement
+admission to their layouts.
 
 Allocation may append storage while scanning, but existing destination objects
-and their slot storage must keep stable addresses. Existing bitmaps may remain
-where today's allocation/reclamation machinery requires them. They are not a
-collector traversal requirement, and removing bitmap work from the young
-allocation path is a future allocator goal, not part of this isolated slice.
-Stable storage may retain different bookkeeping; no global bitmap removal is
-implied.
+and their slot storage must keep stable addresses. Moving slabs use no
+occupancy bitmap. Stable slabs retain their installed free bits throughout
+marking except where destination allocation consumes holes.
 
 Exhausting a slab is normal growth, not collection failure. Failure to obtain
 another mapping or required native bookkeeping is genuine exhaustion. Current
@@ -441,11 +420,9 @@ There is no owner backlink, paired placement, or adjacency guarantee in the
 collector contract. Owner/backing co-placement is a deferred locality
 optimization, not a reason to add a multi-object evacuation primitive.
 
-The adapter's source selection is independent of destination placement: a full
-collection can select old movable sources as well as young ones. Fresh
-destinations remain outside that selection even though promotion makes their
-generation Old. Non-moving full-collection marking/sweeping and weak liveness
-remain separate integration work.
+Moving source selection excludes all destination mappings. A stable
+destination can also be the heap under sweep. Its installed bitmap prevents
+allocation over an existing object while liveness is unresolved.
 
 **Enumeration/allocation boundary:** collector-only destination reservation and
 copying are permitted during slot enumeration. They must not trigger another
@@ -496,8 +473,9 @@ contracts. The isolated collector implements this protocol; CloverVM layout
 hooks enumerate individual IC entries and Shape backlinks through the same
 compact unit representation. The [tracing cache contract](generational-copying-gc.md#inline-cache-references)
 replaces the isolated IC callbacks with strong writable slots at the lifetime
-cutover. Shape backlinks continue to use weak resolution. One remembered-owner
-set covers both kinds of edges. Runtime barriers remain unwired.
+cutover. Shape backlinks continue to use weak resolution. The later generational
+rollout requires one remembered-owner set for both kinds of edges. Runtime
+barriers remain unwired.
 
 ## Evacuation Implementation Stages
 
@@ -623,9 +601,9 @@ never mark or copy targets. Both strong and weak behavior change together.
 The [real-layout fixture](../tests/test_gc_real_layout_evacuation.cpp#L544)
 also exercises stable sweep. Full selects stable slabs present at collection
 start. Copies on fresh slabs are scanned once and join sweep next collection.
-Immortal-object policy, VM adapter integration and RC lifetime cutover remain
-open. Young/full specialization belongs
-to a future production adapter; no extent search is imposed by this protocol.
+The [immortal owner test](../tests/test_gc_real_layout_evacuation.cpp#L638)
+supplies an uncollected owner explicitly and checks repair of its outgoing
+edge. The VM still needs complete root coverage and tracing authority.
 
 Owner/backing graphs use ordinary strong cells. Selection and forwarding apply
 independently to each object, regardless of root order or preferred destination.

@@ -7,7 +7,7 @@
 | Implementation | Partial; unified descriptor registry and live copy-extent query implemented; compact formulas remain future work |
 | Scope | Descriptor-driven heap record sizing, strong scanning, weak processing, reference release, and teardown |
 | Owning layers | Heap metadata, runtime object layouts, allocator, and reclamation |
-| Validated against | Copy-extent working tree based on `66ddedc0` (2026-10-31); descriptor sections checked, unrelated layout prose unchanged |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | N/A |
 
 ## Current Model
@@ -16,7 +16,7 @@ Every VM heap record derives from `HeapObject`. It contains one eight-byte
 `HeapHeader`, whose normal representation carries:
 
 - `refcount`
-- one state byte combining generation and `HeapLifecycleState`
+- one state byte combining generation, NonMoving and `HeapLifecycleState`
 - an eight-bit `NativeLayoutId`
 - a sixteen-bit auxiliary count
 
@@ -35,43 +35,14 @@ The current implementation has no packed `HeapLayout` word and no legacy
 expanded-header path. Native layout descriptors are the source of truth for
 heap-object teardown.
 
-## Object And SlotObject
+## Object and InlineSlotObject
 
-`Object` is the Python-visible heap base. It owns Python class identity through
-`Shape *shape`, but it does not physically carry attribute slot storage.
-
-`SlotObject` derives from `Object` and owns the physical attribute storage
-mechanics:
-
-- `OverflowSlots *overflow_storage`
-- inline slots located immediately after the `SlotObject` header
-
-`Object` keeps the public storage APIs:
-
-- `read_storage_location`
-- `write_existing_storage_location`
-- `write_storage_location`
-- `inline_slot_base`
-
-Those APIs downcast to `SlotObject` and assert that the object's native layout
-is slot-bearing. The invariant is:
-
-```text
-Inline/Overflow StorageLocation implies the storage owner is physically a
-SlotObject.
-```
-
-Current slot-bearing native layouts are:
-
-- `Instance`
-- `ClassObject`
-- `Function`
-- `Exception`
-- `StopIteration`
-
-Other Python-visible native objects, such as strings, tuples, lists, dicts, and
-iterators, still have a `Shape`, but their fixed builtin shapes do not produce
-valid inline or overflow storage plans for ordinary attribute storage.
+[Object](../src/object_model/object.h) owns two adjacent strong references,
+`shape` and `overflow_storage`. Even a layout without inline slots inherits
+both fields. `InlineSlotObject` supplies inline storage access for layouts
+such as `Instance`, `Function` and `ClassObject`. Each descriptor must cover
+the initialized cells of its concrete layout. See the
+[layout reference audit](native-layout-reference-audit.md) for the inventory.
 
 ## Unified Descriptor Registry
 
@@ -205,7 +176,7 @@ The three custom scanners expose:
 Enumeration is not recursive. Distinct cells containing the same pointer are
 visited separately. The current strong scanner skips raw cache fields and
 `Shape::previous_shape`. The [tracing cache contract](generational-copying-gc.md#inline-cache-references)
-moves all active managed cache fields into the strong visitor in tracing mode.
+moves all active managed cache fields into the strong visitor in the tracing build.
 The shape predecessor remains weak. Native pointers such as
 CodeObject's `compilation_unit` are not heap-reference cells; roots owned by native runtime
 structures require a separate audit. These scans do not enter production
@@ -724,9 +695,8 @@ The `EXTENDS` release declarations inherit the base type's release span start
 and add the derived type's owned-cell count. The base release kind must be
 `StaticSpan`, which keeps inherited dynamic spans from becoming ambiguous.
 
-`Object` currently declares a static span for `shape`. `SlotObject` extends it
-with `overflow_storage`. Slot-bearing derived classes extend `SlotObject`;
-non-slot Python-visible classes extend `Object`.
+`Object` declares the two-cell span starting at `shape`. Derived layouts
+extend this span or supply a custom scanner and release callback.
 
 ## Registration And Lookup
 
@@ -762,15 +732,15 @@ mechanics; the registry remains the exhaustive source of registered IDs.
 | `RangeIterator` | `StaticSpan` | static |
 | `TupleIterator` | `StaticSpan` | static |
 | `ListIterator` | `StaticSpan` | static |
-| `ExceptionObject` | `StaticSpan` via `SlotObject` | static |
+| `ExceptionObject` | `StaticSpan` via `InlineSlotObject` | static |
 | `StopIterationObject` | `StaticSpan` via `ExceptionObject` | static |
-| `Function` | `StaticSpan` via `SlotObject` | static |
+| `Function` | `StaticSpan` via `InlineSlotObject` | static |
 | `Dict` | `StaticSpan` | static |
 | `String` | `StaticSpan` | custom from character count |
-| `Instance` | `DynamicAuxSpan` via `SlotObject` | custom from shape inline capacity |
+| `Instance` | `DynamicAuxSpan` via `InlineSlotObject` | custom from shape inline capacity |
 | `CodeObject` | `CustomRelease` | static |
 | `JitCodeObject` | `CustomRelease` | static |
-| `ClassObject` | `StaticSpan` via `SlotObject` | static |
+| `ClassObject` | `StaticSpan` via `InlineSlotObject` | static |
 | `ValidityCell` | empty `StaticSpan` | static |
 | `Scope` | `StaticSpan` | static |
 | `Shape` | `CustomRelease` | custom from property count |

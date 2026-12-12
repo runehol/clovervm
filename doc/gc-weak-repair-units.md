@@ -7,7 +7,7 @@
 | Implementation | Isolated collector and CloverVM layout/cache unit enumeration implemented; production copying and weak remembered-set integration remain deferred |
 | Scope | Enumerated weak repair units, early resolution, exact-unit deferral, and coordinated payload invalidation |
 | Owning layers | Layout/cache code enumerates units and owns reset semantics; the generic collector owns resolution phase and deferred scheduling |
-| Validated against | CloverVM unit-enumeration working tree based on `649dca5b` (2026-10-31); earlier isolated verification recorded below |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | Whole-owner deferral and the late-only owner-wide weak repair hooks |
 
 This is the weak-repair part of the
@@ -18,7 +18,7 @@ The [tracing cache decision](generational-copying-gc.md#inline-cache-references)
 supersedes the use of weak repair for production inline caches. Cache examples
 below describe the implemented isolated protocol and its tests. Keep the
 generic resolver, exact-unit deferral and coordinated reset semantics.
-`Shape::previous_shape` remains a concrete weak unit in tracing mode.
+`Shape::previous_shape` remains a concrete weak unit in the tracing build.
 
 The separate [Lean weak-unit model](../proofs/gc/weak-repair.md) proves the
 full-selection resolver/scheduling protocol and a representative multi-field
@@ -253,6 +253,13 @@ if weak substructures share a destruction boundary, enumerate the enclosing
 repair unit instead of overlapping independently scheduled subunits.
 
 Explicit weak roots can be enumerated as units by their root provider.
+The first tracing build visits weak units on all reachable owners.
+After strong closure, complete deferred repair before native teardown. The
+[stable sweep](../src/gc/stable_spaces.h) retires dead slots across all
+participating heaps before publishing any completed free bitmap. A weak
+alias must never observe an unrelated object in a reused slot.
+
+Only the later nursery rollout can skip old owners.
 The [young collection protocol](../proofs/gc/young-weak.md) records an old
 owner for either a strong or a weak store to a young target. Visiting that
 owner enumerates its strong cells and exact weak units. A weak-only edge

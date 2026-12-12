@@ -7,7 +7,7 @@
 | Implementation | Eight-byte NonMoving/pointer-tag header protocol and initial construction policy implemented; production forwarding and final RC-free layout remain pending |
 | Scope | Eight-byte transitional and final headers, byte-sized GC state, and destructive forwarding |
 | Owning layers | Object model owns header access; memory owns construction/placement; GC owns forwarding publication |
-| Validated against | Construction-policy working tree based on `8bdeffcc` (2026-11-01); earlier encoding validation recorded below |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | Earlier sixteen-byte transition, unmodified-pointer forwarding, and explicit bit-2 forwarding discriminator |
 
 ## Final Eight-Byte Layout
@@ -118,12 +118,12 @@ immutability, and the pointer value's address tag. An ordinary managed pointer
 does not change to the interned tag merely because its allocation becomes stable.
 Non-moving objects still participate in tracing, weak liveness, and barriers.
 
-Layout/storage policy supplies the initial value. Initial non-moving categories
-include stable PyObject proxies, extension-owned C objects, CodeObjects, Shapes
-whose addresses are used by JIT comparisons, and existing custom-destruction or
-immortal/stable categories such as JitCodeObject. C API representation details
-remain owned by the wrapper design; this does not prepend HeapHeader to
-extension-controlled bodies or alter PyObject_HEAD.
+Today `ThreadLocalHeap::make` sets NonMoving for layouts declaring
+`native_destroy`, including `CodeObject` and `Shape`. The VM sets it on
+immortal objects. The planned tracing build places every collectible
+object in stable storage initially. Later, the moving allocator will admit
+only audited layouts. The C API wrapper design owns the representation of
+extension-controlled bodies.
 
 The state is per allocation, not just per layout: a movable string or backing
 may later need stable placement for a raw buffer export. Promotion is one-way.
@@ -229,20 +229,10 @@ bits stay zero. Constructors initialize Old/Normal, native metadata, and zero RC
 construction policy sets NonMoving before publication where required. Lifecycle
 users migrate to accessors; no RC transition or reclamation state is discarded.
 
-A forwarding pointer would overwrite all eight bytes, including RC and native
-metadata. **This slice does not permit production forwarding of RC objects.**
-RC lifecycle is not preserved after forwarding: reclamation and forwarding
-must not operate on the same source concurrently or without an explicit
-transition protocol. Encoding tests may use disposable synthetic headers, but
-no RC reclamation path may observe a header whose refcount has become pointer
-bits. This is not a claim that RC and copying cannot coexist: such a transition
-would need to preserve RC
-in the destination and retarget, skip, or follow forwarded sources in ZCT,
-epoch, and reclamation bookkeeping before RC reads. Precise mutator-root repair
-alone does not establish that protocol. It remains a separate activation gate;
-this header slice does not change the accepted tracing-cutover staging.
-The first slice changes header representation, not allocator policy, barriers,
-nursery allocation, marking storage, or collector activation.
+Forwarding overwrites all eight bytes. No RC operation can read a forwarded
+header. The [transition plan](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
+retires RC traffic and ZCT processing before production movement. Isolated
+tests use disposable sources outside live RC reclamation.
 
 When RC and lifecycle bookkeeping can be removed, repack to the final layout
 above: the freed four bytes fund the wider native-layout ID, wider aux count,

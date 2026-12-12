@@ -302,9 +302,9 @@ callee-owned interpreter frames. [#199](https://github.com/runehol/clovervm/pull
 linked those initialized frames across native calls and re-entry, unified
 publication, and switched RC reclamation to the frame walker. At a committed
 poll, the production visitor reads each root cell into an address set for
-zero-count protection. The first integration gap is at that visitor. A tracing
-driver needs the cells and the complete set of roots before it can trace or
-repair an edge.
+zero-count protection. The verifier visits the cells directly. Production
+tracing still requires complete root coverage. Movement additionally needs
+writable aliases and reloads after repair.
 
 The safepoint trace uses scratch marks and existing layout scanners. A test
 observer sees the marks before RC runs. The stage 6 checklist records the
@@ -807,7 +807,8 @@ walk or Cheney/slab scan cursor is required. Collector-only allocation during
 enumeration must preserve visited storage and must not reenter the mutator/GC.
 Destination and work-queue allocation failure are fatal; there is no rollback,
 recoverable allocation result, or resumption of a partially rewritten heap.
-Removing current allocation bitmaps remains separate allocator integration work.
+Moving storage uses plain bump allocation. Tracked and stable slabs retain
+their role-specific bitmaps.
 
 Implement in bounded slices: test-heap single-object copy/forwarding primitives,
 shared copying traversal, isolated weak units/source disposal, then CloverVM
