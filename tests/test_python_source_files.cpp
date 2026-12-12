@@ -140,7 +140,7 @@ TEST(HeavyPythonSourceFiles, PrintSurvivesEverySafepointReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
-TEST(PythonSourceFiles, PathParentsSurviveEverySafepointReclamation)
+TEST(HeavyPythonSourceFiles, PathParentsSurviveEverySafepointReclamation)
 {
     std::wstring source =
         read_source_file("tests/python/test_pathlib_parents.py");
