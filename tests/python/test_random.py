@@ -1,7 +1,7 @@
 # Stream fixtures generated with CPython 3.14.10. The first ten raw words
 # are also the mt19937ar authors' init_by_array example.
 
-import random
+import random as random_module
 from random import Random
 
 
@@ -175,9 +175,9 @@ class EntropyReader:
 
 
 closed = []
-original = random._FileIO
+original = random_module._FileIO
 try:
-    random._FileIO = EntropyReader
+    random_module._FileIO = EntropyReader
     fail = False
     automatic = Random()
     # The entropy key is [1, 0, ...], with all trailing zero words included.
@@ -188,8 +188,28 @@ try:
     raises(OSError, automatic.seed, None)
     assert automatic.getstate() == before
     assert closed == [True, True]
+
+    # Cached imports, explicit seeds, restores, and draws need no entropy.
+    import random as cached_module
+    assert cached_module is random_module
+    assert random_module.getstate()[1][-1] == 624
+    cached_module.seed(17)
+    before = cached_module.getstate()
+    cached_module.setstate(before)
+    assert cached_module.getrandbits(32) == Random(17).getrandbits(32)
+    assert closed == [True, True]
+    before = cached_module.getstate()
+    raises(OSError, cached_module.seed, None)
+    assert cached_module.getstate() == before
+    assert closed == [True, True, True]
+
+    fail = False
+    cached_module.seed()
+    automatic.seed()
+    assert cached_module.getstate() == automatic.getstate()
+    assert closed == [True, True, True, True, True]
 finally:
-    random._FileIO = original
+    random_module._FileIO = original
 
 
 # Sequence and inclusive integer draws, with fixtures from CPython 3.14.10.
@@ -540,3 +560,67 @@ check_sampling_validation()
 check_sampling_access()
 check_choices_streams_and_validation()
 check_choices_access()
+
+
+from random import *
+
+
+def mixed_module_draws(generator):
+    seq = list("abcdef")
+    draws = (
+        generator.random(),
+        generator.getrandbits(33),
+        generator.randrange(start=30, stop=-10, step=-3),
+        generator.randint(a=3, b=20),
+        generator.choice(seq=seq),
+        generator.choices(seq, weights=[1, 2, 3, 4, 5, 6], k=4),
+        generator.sample(seq, k=4, counts=[1, 2, 3, 4, 5, 6]),
+    )
+    assert generator.shuffle(x=seq) is None
+    return draws, seq
+
+
+def check_module_generator():
+    exports = ("Random", "choice", "choices", "getrandbits", "getstate", "randint",
+               "random", "randrange", "sample", "seed", "setstate", "shuffle")
+    assert random_module.__all__ == exports
+    raises(NameError, lambda: _inst)
+    raises(NameError, lambda: _random)
+    assert Random is random_module.Random
+    receiver = seed.__self__
+    for name in exports[1:]:
+        alias = globals()[name]
+        assert alias is getattr(random_module, name)
+        assert alias.__self__ is receiver
+        assert alias.__func__ is getattr(Random, name)
+
+    seed(a=20261212, version=2)
+    reference = Random(20261212)
+    start = getstate()
+    assert start == random_module.getstate() == reference.getstate()
+    raises(TypeError, random, 1)
+    raises(TypeError, getrandbits, k=1)
+    raises(TypeError, sample, "abc", 1, None)
+    raises(TypeError, choices, "abc", None, None)
+    assert getstate() == start
+
+    actual = mixed_module_draws(random_module)
+    assert reference.getstate() == start
+    assert actual == mixed_module_draws(reference)
+    # CPython 3.14.10 outputs and MT position after the mixed sequence.
+    assert actual == (
+        (0.27011252922052764, 1306512112, 27, 8, "f", ["e", "e", "e", "e"],
+         ["a", "b", "c", "e"]),
+        ["a", "e", "c", "b", "d", "f"],
+    )
+    end = getstate()
+    assert end == reference.getstate()
+    assert end[1][-1] == 27
+
+    setstate(state=start)
+    assert getstate() == start
+    assert mixed_module_draws(random_module) == actual
+    assert getstate() == end
+
+
+check_module_generator()
