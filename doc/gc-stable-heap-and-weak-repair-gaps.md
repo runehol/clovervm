@@ -10,14 +10,14 @@
 | Validated against | `96b08b60` (2026-12-12) |
 | Supersedes | N/A |
 
-**Next work is item 2, dead-slot enumeration.** Item 1 remains a known RC
+**Next work is item 3, collection membership.** Item 1 remains a known RC
 defect. The [tracing cache contract](generational-copying-gc.md#inline-cache-references)
 defers its resolution to the lifetime cutover and supersedes item 7.
 The remaining checklist supports the [implementation plan](generational-copying-gc-implementation-plan.md).
 No production stage advances by completing an isolated test.
 
 - [1. Deferred RC validity-cell defect](#1-deferred-rc-validity-cell-defect)
-- [ ] [2. Identify dead allocated slots](#2-identify-dead-allocated-slots)
+- [x] [2. Identify dead allocated slots](#2-identify-dead-allocated-slots)
 - [ ] [3. Distinguish stable, immortal and moving storage](#3-distinguish-stable-immortal-and-moving-storage)
 - [ ] [4. Handle stable slabs acquired during evacuation](#4-handle-stable-slabs-acquired-during-evacuation)
 - [ ] [5. Cover weak stores during minor collection](#5-cover-weak-stores-during-minor-collection)
@@ -72,27 +72,25 @@ unreachable guard can be reclaimed and reused.
 
 ## 2. Identify dead allocated slots
 
-The [slab API](../src/memory/slab_allocator.h#L181) can produce an all-free
-bitmap and install a completed one. The collector cannot yet enumerate the
-occupied slots that will become free. It needs their addresses for teardown.
-
-Both bitmaps use one for free. For each valid bitmap word after strong closure,
+[SlabAllocator::stable_for_each_dead_slot](../src/memory/slab_allocator.h#L201)
+visits allocated slots that the completed sweep will free. Both bitmaps
+use one for free. The caller must keep padding and inactive words zero and
+must never retain an unallocated slot. Debug builds assert these invariants
+before the first callback and before publication. Each active word yields
 
 ```cpp
-dead = valid_slots & ~installed_free & scratch_free;
+dead = ~installed_free & scratch_free;
 ```
 
-The installed bitmap includes reservations made during evacuation. Marking
-clears survivor bits in scratch. Previously free slots and padding must never
-be interpreted as object headers.
+The visitor receives raw slot addresses. The collector must distinguish
+constructed objects from unused reservations before running teardown.
+Publication remains a separate call to `stable_apply_sweep`, which counts
+free slots with `std::popcount` while installing the active words.
 
-**Decision.** Consider a read-only dead-slot visitor on the slab. Keep stride,
-offset and masking there. The caller must account for any uninitialized
-reservations before treating returned addresses as constructed objects.
-
-**Close when** a mixed slab yields each dead object once, skipping holes,
-padding, old survivors and new copies. Include a partial last word and a
-dedicated oversized slab. Enumeration must leave allocation state untouched.
+[Allocator tests](../tests/test_heap.cpp#L235) cover existing holes, new
+copies, word boundaries, partial final words, oversized slabs and invalid
+bitmaps. Repeated enumeration preserves the scratch bits and allocation
+behavior. Collector integration remains open.
 
 ## 3. Distinguish stable, immortal and moving storage
 

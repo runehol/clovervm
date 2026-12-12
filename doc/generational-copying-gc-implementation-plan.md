@@ -19,7 +19,7 @@ before enabling nursery evacuation and bulk discard.
 
 See [Stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
 for the deferred RC cache defect and open sweep decisions. The next isolated
-slice is dead-slot enumeration. The production priority is non-moving tracing
+slice is stable slab lookup. The production priority is non-moving tracing
 reclamation under the [strong cache contract](generational-copying-gc.md#inline-cache-references).
 
 The first groundwork is already present: `Instance` reports its full extent
@@ -145,7 +145,9 @@ order for the remaining work.
 - [x] Use `StableHeap` for non-moving copies. Verify weak repair before slot
   reuse in [one slab](../tests/test_gc_real_layout_evacuation.cpp#L427) at
   `96b08b60`.
-- [ ] Enumerate dead allocated slots without publishing the sweep result.
+- [x] Enumerate dead allocated slots without publishing the sweep result.
+  [Allocator tests](../tests/test_heap.cpp#L235) passed alongside the full
+  Debug check (2,590 tests).
 - [ ] Build a collection-local stable slab index and settle new-slab handling.
 - [ ] Exercise multi-slab marking, oversized survivors and repeated sweep.
 - [ ] Verify native teardown before slot reuse in isolated fixtures.

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <gtest/gtest.h>
 #include <limits>
@@ -231,6 +232,51 @@ TEST(SlabAllocator, StableSlotsReuseHolesAcrossBitmapWords)
     }
 }
 
+TEST(SlabAllocator, EnumeratesDeadSlotsWithoutPublishingSweep)
+{
+    constexpr size_t count = SlabBitmap::WordBits + 2;
+    constexpr size_t stride = 96;
+    SlabAllocator slab(value_refcounted_ptr_tag + count * stride);
+    slab.initialize(SlabMode::Stable, value_refcounted_ptr_tag, stride);
+    SlabBitmap all_free = slab.stable_all_free_bitmap();
+    auto dead_slots = [&](const SlabBitmap &completed) {
+        std::vector<char *> result;
+        slab.stable_for_each_dead_slot(
+            completed, [&](char *slot) { result.push_back(slot); });
+        return result;
+    };
+    EXPECT_TRUE(dead_slots(all_free).empty());
+
+    std::vector<char *> slots;
+    for(size_t i = 0; i < count; ++i)
+    {
+        slots.push_back(slab.stable_allocate());
+    }
+    EXPECT_EQ(slots, dead_slots(all_free));
+    EXPECT_TRUE(dead_slots(SlabBitmap{}).empty());
+
+    // Leave a hole and a slot that a copy will occupy during tracing.
+    slab.stable_release_slot(slots[1]);
+    slab.stable_release_slot(slots[2]);
+    SlabBitmap completed{};
+    for(size_t i: {0u, 1u, 2u, 63u, 64u})
+    {
+        completed.set(i);
+    }
+    ASSERT_EQ(slots[1], slab.stable_allocate());
+    completed.clear(1);
+    const SlabBitmap before = completed;
+    const std::vector<char *> expected{slots[0], slots[63], slots[64]};
+    EXPECT_EQ(expected, dead_slots(completed));
+    EXPECT_EQ(expected, dead_slots(completed));
+    EXPECT_TRUE(std::ranges::equal(before.words(), completed.words()));
+    EXPECT_EQ(slots[2], slab.stable_allocate());
+    EXPECT_EQ(nullptr, slab.stable_allocate());
+
+    slab.stable_apply_sweep(all_free);
+    slab.stable_deinitialize();
+}
+
 TEST(StableSizeClass, SweepReusesOlderSlabAndReturnsEmptySlabs)
 {
     using BitmapByValue = decltype([](const SlabAllocator &slab) {
@@ -349,6 +395,12 @@ TEST_F(StableHeapTest, SweepsRegularSlotsAndDedicatedOversizedSlabsTogether)
     }
     EXPECT_EQ(retired_slab->start() + value_refcounted_ptr_tag, retired);
     EXPECT_EQ(survivor_slab->start() + value_refcounted_ptr_tag, survivor);
+    std::vector<char *> dead;
+    auto collect = [&](char *slot) { dead.push_back(slot); };
+    retired_slab->stable_for_each_dead_slot(
+        retired_slab->stable_all_free_bitmap(), collect);
+    survivor_slab->stable_for_each_dead_slot(SlabBitmap{}, collect);
+    EXPECT_EQ(std::vector<char *>{retired}, dead);
     ASSERT_GE(static_cast<size_t>(survivor_slab->end() - survivor),
               larger_extent);
     survivor[0] = 'a';
@@ -393,17 +445,33 @@ TEST(StableHeapDeathTest, RejectsOversizedAllocationRoundingOverflow)
 
 TEST(SlabAllocatorDeathTest, RejectsInvalidStableSweepBitmap)
 {
+#ifdef NDEBUG
+    GTEST_SKIP() << "Sweep bitmap checks are assertions";
+#endif
     constexpr size_t stride = 64;
     SlabAllocator slab(value_refcounted_ptr_tag +
                        (SlabBitmap::WordBits + 1) * stride);
     slab.initialize(SlabMode::Stable, value_refcounted_ptr_tag, stride);
     SlabBitmap free_slots = slab.stable_all_free_bitmap();
+    // Slot zero would be visited before a malformed second word if the
+    // visitor started before the entire bitmap had been validated.
+    char *first = slab.stable_allocate();
+    auto unexpected = [](char *) { std::abort(); };
+    auto expect_invalid = [&] {
+        EXPECT_DEATH(slab.stable_for_each_dead_slot(free_slots, unexpected),
+                     "stable_sweep_is_valid");
+        EXPECT_DEATH((void)slab.stable_apply_sweep(free_slots),
+                     "stable_sweep_is_valid");
+    };
     free_slots.set(SlabBitmap::WordBits + 1);
-    EXPECT_DEATH((void)slab.stable_apply_sweep(free_slots),
-                 "free padding bits");
+    expect_invalid();
     free_slots.clear(SlabBitmap::WordBits + 1);
-    free_slots.clear(0);
-    EXPECT_DEATH((void)slab.stable_apply_sweep(free_slots), "unallocated slot");
+    free_slots.set(2 * SlabBitmap::WordBits);
+    expect_invalid();
+    free_slots.clear(2 * SlabBitmap::WordBits);
+    free_slots.clear(SlabBitmap::WordBits);
+    expect_invalid();
+    slab.stable_release_slot(first);
     slab.stable_deinitialize();
 }
 
