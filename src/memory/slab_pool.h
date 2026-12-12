@@ -29,7 +29,7 @@ namespace cl
         // Call with allocation and reclamation quiescent. pool_mutex protects
         // the mapping list, while slab modes and bitmaps change outside that
         // lock.
-        uint64_t count_valid_objects_in_tracked_bump_slabs_slow() const;
+        size_t stable_allocated_slots_for_testing() const;
         // Compare address ranges without dereferencing possibly retired
         // storage.
         bool contains_active_address_for_testing(const void *address) const;

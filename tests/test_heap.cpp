@@ -6,7 +6,6 @@
 #include "memory/slab_bitmap.h"
 #include "memory/stable_heap.h"
 #include "memory/stable_size_class.h"
-#include "memory/thread_local_heap.h"
 #include "object_model/validity_cell.h"
 #include "platform/virtual_memory.h"
 #include "test_helpers.h"
@@ -19,8 +18,6 @@
 #include <cstdlib>
 #include <gtest/gtest.h>
 #include <limits>
-#include <new>
-#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -28,20 +25,6 @@ using namespace cl;
 
 namespace
 {
-
-    class ThrowingHeapObject : public HeapObject
-    {
-    public:
-        static constexpr NativeLayoutId native_layout =
-            NativeLayoutId::TestOnly;
-
-        CL_DECLARE_STATIC_OBJECT_SIZE(ThrowingHeapObject);
-
-        ThrowingHeapObject() : HeapObject(native_layout)
-        {
-            throw std::runtime_error("construction failed");
-        }
-    };
 
     class ReentrantImmortalObject : public HeapObject
     {
@@ -60,14 +43,6 @@ namespace
         ValidityCell *nested;
     };
 
-    std::vector<HeapObject *> valid_objects_in(SlabAllocator *slab)
-    {
-        std::vector<HeapObject *> objects;
-        slab->tracked_bump_for_each_valid_object(
-            [&objects](HeapObject *obj) { objects.push_back(obj); });
-        return objects;
-    }
-
     SlabAllocator *find_bump_slab(BumpHeap &heap, const char *memory)
     {
         uintptr_t address = reinterpret_cast<uintptr_t>(memory);
@@ -80,18 +55,6 @@ namespace
             }
         });
         return result;
-    }
-
-    void finish_epoch_and_release_empty_slabs(ThreadLocalHeap &local_heap,
-                                              SlabPool &heap)
-    {
-        std::vector<SlabAllocator *> slabs =
-            local_heap.finish_reclamation_epoch();
-        for(SlabAllocator *slab: slabs)
-        {
-            slab->tracked_bump_drop_epoch_discovery_pin();
-            ThreadLocalHeap::release_slab_if_empty(&heap, slab);
-        }
     }
 
     class StableHeapTest : public ::testing::Test
@@ -197,32 +160,22 @@ TEST(SlabAllocator, AlignsMappingBasesAndPreservesLogicalSizes)
 TEST(SlabAllocator, BackpointerFindsOwnerThroughLastOrdinarySlot)
 {
     SlabPool pool;
-    ThreadLocalHeap heap(&pool);
-    HeapAllocation first = heap.allocate(value_ptr_granularity);
-    EXPECT_EQ(first.slab, SlabAllocator::from_object(first.memory));
+    BumpHeap heap(pool, value_refcounted_ptr_tag);
+    char *first = heap.allocate(value_ptr_granularity);
+    auto *slab = find_bump_slab(heap, first);
+    ASSERT_NE(nullptr, slab);
+    EXPECT_EQ(slab, SlabAllocator::from_object(first));
     constexpr size_t slots =
         (DefaultSlabSize - value_refcounted_ptr_tag) / value_ptr_granularity;
     for(size_t i = 1; i < slots; ++i)
     {
-        HeapAllocation slot = heap.allocate(value_ptr_granularity);
-        ASSERT_EQ(first.slab, slot.slab);
-        EXPECT_EQ(slot.slab, SlabAllocator::from_object(slot.memory));
+        char *slot = heap.allocate(value_ptr_granularity);
+        ASSERT_EQ(first + i * value_ptr_granularity, slot);
+        EXPECT_EQ(slab, SlabAllocator::from_object(slot));
     }
-    EXPECT_NE(first.slab, heap.allocate(value_ptr_granularity).slab);
-    EXPECT_EQ(first.slab, SlabAllocator::from_object(first.memory));
-}
-
-TEST(SlabAllocator, UsesOnlyCompleteAlignedSlots)
-{
-    SlabAllocator slab(64);
-    slab.initialize(SlabMode::TrackedBump, value_refcounted_ptr_tag);
-
-    EXPECT_NE(nullptr, slab.tracked_bump_allocate(value_ptr_granularity));
-    EXPECT_EQ(nullptr, slab.tracked_bump_allocate(1));
-
-    SlabAllocator overflow_slab(64);
-    overflow_slab.initialize(SlabMode::TrackedBump, value_refcounted_ptr_tag);
-    EXPECT_EQ(nullptr, overflow_slab.tracked_bump_allocate(SIZE_MAX));
+    EXPECT_NE(slab,
+              SlabAllocator::from_object(heap.allocate(value_ptr_granularity)));
+    EXPECT_EQ(slab, SlabAllocator::from_object(first));
 }
 
 TEST(SlabAllocator, BumpPreservesTagAndCursorOnFailedAllocation)
@@ -527,7 +480,9 @@ TEST_F(StableHeapTest, SweepsRegularSlotsAndDedicatedOversizedSlabsTogether)
     {
         EXPECT_TRUE(SlabAllocator::from_object(slot)->stable_try_mark(slot));
     }
+    EXPECT_EQ(6u, pool.stable_allocated_slots_for_testing());
     heap.apply_sweep();
+    EXPECT_EQ(3u, pool.stable_allocated_slots_for_testing());
     EXPECT_EQ(3u, slab_count());
     ASSERT_EQ(survivor_slab, find_slab(survivor));
     EXPECT_EQ('a', survivor[0]);
@@ -581,18 +536,19 @@ TEST(SlabAllocatorDeathTest, RejectsInvalidStableSweepBitmap)
     slab.stable_deinitialize();
 }
 
-TEST(SlabPool, BumpHeapReusesReturnedThreadLocalSlab)
+TEST(SlabPool, BumpHeapReusesReturnedSlabWithDifferentOffset)
 {
     SlabPool pool;
     SlabAllocator *slab;
 
     {
-        ThreadLocalHeap local_heap(&pool);
-        HeapAllocation allocation = local_heap.allocate(sizeof(HeapObject));
-        slab = allocation.slab;
-        EXPECT_EQ(slab->start() + value_refcounted_ptr_tag, allocation.memory);
+        BumpHeap heap(pool, value_refcounted_ptr_tag);
+        char *first = heap.allocate(sizeof(HeapObject));
+        slab = find_bump_slab(heap, first);
+        ASSERT_NE(nullptr, slab);
+        EXPECT_EQ(slab->start() + value_refcounted_ptr_tag, first);
         EXPECT_TRUE(slab->is_initialized());
-        EXPECT_EQ(slab, SlabAllocator::from_object(allocation.memory));
+        EXPECT_EQ(slab, SlabAllocator::from_object(first));
     }
 
     ASSERT_EQ(1u, pool.empty_slab_cache_size_for_testing());
@@ -611,7 +567,7 @@ TEST(SlabPool, BumpHeapReusesReturnedThreadLocalSlab)
     EXPECT_TRUE(pool.contains_active_address_for_testing(memory));
 }
 
-TEST(SlabPool, ReinitializesReturnedBumpSlabAsTrackedBump)
+TEST(SlabPool, ReinitializesReturnedBumpSlabAsStable)
 {
     SlabPool pool;
     SlabAllocator *slab = pool.acquire_slab();
@@ -624,11 +580,12 @@ TEST(SlabPool, ReinitializesReturnedBumpSlabAsTrackedBump)
 
     SlabAllocator *reused = pool.acquire_slab();
     ASSERT_EQ(slab, reused);
-    reused->initialize(SlabMode::TrackedBump, value_refcounted_ptr_tag);
-    EXPECT_EQ(0u, reused->tracked_bump_count_valid_objects_slow());
-    EXPECT_EQ(reused->start() + value_refcounted_ptr_tag,
-              reused->tracked_bump_allocate(value_ptr_granularity));
-    reused->tracked_bump_deinitialize();
+    reused->initialize(SlabMode::Stable, value_refcounted_ptr_tag, 64);
+    EXPECT_EQ(0u, pool.stable_allocated_slots_for_testing());
+    char *slot = reused->stable_allocate();
+    ASSERT_EQ(reused->start() + value_refcounted_ptr_tag, slot);
+    reused->stable_release_slot(slot);
+    reused->stable_deinitialize();
     pool.return_empty_slab(reused);
 }
 
@@ -640,7 +597,7 @@ TEST(SlabPool, ReinitializesReturnedStableSlabAsBump)
     char *slot = slab->stable_allocate();
     ASSERT_NE(nullptr, slot);
     EXPECT_EQ(slab, SlabAllocator::from_object(slot));
-    EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
+    EXPECT_EQ(1u, pool.stable_allocated_slots_for_testing());
     slab->stable_release_slot(slot);
     slab->stable_deinitialize();
     pool.return_empty_slab(slab);
@@ -654,26 +611,30 @@ TEST(SlabPool, ReinitializesReturnedStableSlabAsBump)
     pool.return_empty_slab(reused);
 }
 
-TEST(SlabPool, CountsValidObjectsOnlyInTrackedBumpSlabs)
+TEST(SlabPool, CountsStableSlotsAcrossWordsAndIgnoresOtherSlabs)
 {
     SlabPool pool;
-    SlabAllocator *uninitialized = pool.acquire_slab();
-    EXPECT_FALSE(uninitialized->is_initialized());
-
-    SlabAllocator *bump = pool.acquire_slab();
-    bump->initialize(SlabMode::Bump, value_interned_ptr_tag);
-    ASSERT_NE(nullptr, bump->bump_allocate(sizeof(ValidityCell)));
-    EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
-
-    ThreadLocalHeap local_heap(&pool);
-    auto *object = local_heap.make<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable);
-    EXPECT_EQ(1u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
-
-    SlabAllocator *tracked = SlabAllocator::from_object(object);
-    ASSERT_NE(nullptr, tracked);
-    tracked->tracked_bump_clear_valid_object(object);
-    EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
+    BumpHeap bump(pool, value_interned_ptr_tag);
+    bump.allocate(32);
+    auto *slab = pool.acquire_slab();
+    slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag, 64);
+    EXPECT_EQ(0u, pool.stable_allocated_slots_for_testing());
+    std::array<char *, SlabBitmap::WordBits + 1> slots;
+    for(auto &slot: slots)
+    {
+        slot = slab->stable_allocate();
+        ASSERT_NE(nullptr, slot);
+    }
+    EXPECT_EQ(slots.size(), pool.stable_allocated_slots_for_testing());
+    slab->stable_release_slot(slots.front());
+    EXPECT_EQ(slots.size() - 1, pool.stable_allocated_slots_for_testing());
+    EXPECT_EQ(slots.front(), slab->stable_allocate());
+    EXPECT_EQ(slots.size(), pool.stable_allocated_slots_for_testing());
+    for(char *slot: slots)
+        slab->stable_release_slot(slot);
+    slab->stable_deinitialize();
+    pool.return_empty_slab(slab);
+    EXPECT_EQ(0u, pool.stable_allocated_slots_for_testing());
 }
 
 TEST(SlabAllocatorDeathTest, RejectsInvalidStableLayouts)
@@ -736,17 +697,17 @@ TEST(SlabAllocatorDeathTest, RejectsInvalidStableSlotRelease)
 TEST(SlabAllocatorDeathTest, RejectsAllocationBeforeInitialization)
 {
     SlabAllocator slab(64);
-    EXPECT_DEATH(slab.tracked_bump_allocate(32), "TrackedBump");
+    EXPECT_DEATH(slab.bump_allocate(32), "SlabMode::Bump");
 }
 
-TEST(SlabAllocatorDeathTest, RejectsAllocationInWrongBumpMode)
+TEST(SlabAllocatorDeathTest, RejectsAllocationInWrongMode)
 {
     SlabAllocator slab(64);
     slab.initialize(SlabMode::Bump, value_interned_ptr_tag);
-    EXPECT_DEATH(slab.tracked_bump_allocate(32), "SlabMode::TrackedBump");
+    EXPECT_DEATH(slab.stable_allocate(), "SlabMode::Stable");
 
     slab.bump_deinitialize();
-    slab.initialize(SlabMode::TrackedBump, value_refcounted_ptr_tag);
+    slab.initialize(SlabMode::Stable, value_refcounted_ptr_tag, 32);
     EXPECT_DEATH(slab.bump_allocate(32), "SlabMode::Bump");
 }
 
@@ -754,32 +715,29 @@ TEST(SlabPoolDeathTest, RejectsReturningInitializedSlab)
 {
     SlabPool heap;
     SlabAllocator *slab = heap.acquire_slab();
-    slab->initialize(SlabMode::TrackedBump, value_refcounted_ptr_tag);
+    slab->initialize(SlabMode::Bump, value_refcounted_ptr_tag);
     EXPECT_DEATH(heap.return_empty_slab(slab), "is_initialized");
-    slab->tracked_bump_deinitialize();
+    slab->bump_deinitialize();
     heap.return_empty_slab(slab);
 }
 #endif
 
-TEST(SlabPool, VmCountsOnlyTrackedBumpObjectsInSharedPool)
+TEST(SlabPool, VmCountsOnlyStableSlotsInSharedPool)
 {
     test::VmTestContext context;
     auto &vm = context.vm();
     ThreadState::ActivationScope activation(context.thread());
     SlabPool &pool = vm.get_slab_pool();
-    uint64_t tracked_before =
-        pool.count_valid_objects_in_tracked_bump_slabs_slow();
+    size_t slots_before = pool.stable_allocated_slots_for_testing();
     auto *ordinary = context.thread()->make_internal_raw<ValidityCell>(
         ValidityCellDependencyMutability::Mutable);
-    EXPECT_EQ(tracked_before,
-              pool.count_valid_objects_in_tracked_bump_slabs_slow());
+    EXPECT_EQ(slots_before + 1, pool.stable_allocated_slots_for_testing());
 
     size_t immortal_before = vm.immortal_bytes_reserved_for_testing();
     auto *interned =
         vm.get_or_create_interned_string_raw(L"shared-slab-pool-test");
     auto *immortal = vm.make_immortal_object_raw<Tuple>(0);
-    EXPECT_EQ(tracked_before,
-              pool.count_valid_objects_in_tracked_bump_slabs_slow());
+    EXPECT_EQ(slots_before + 1, pool.stable_allocated_slots_for_testing());
     EXPECT_GT(vm.immortal_bytes_reserved_for_testing(), immortal_before);
 
     SlabAllocator *ordinary_slab = SlabAllocator::from_object(ordinary);
@@ -814,161 +772,6 @@ TEST(SlabPool, ImmortalConstructionCanAllocateAnImmortalObject)
     EXPECT_TRUE(object->nested->is_non_moving());
 }
 
-TEST(SlabPool, ThreadLocalHeapPinsActiveAllocatorSlab)
-{
-    SlabPool heap;
-    char *memory;
-
-    {
-        ThreadLocalHeap local_heap(&heap);
-        memory = local_heap.allocate(sizeof(HeapObject)).memory;
-        SlabAllocator *slab = SlabAllocator::from_object(memory);
-
-        EXPECT_EQ(2u, slab->slab_pin_count());
-        EXPECT_EQ(1u, local_heap.epoch_slab_count());
-        EXPECT_EQ(0u,
-                  local_heap.ordinary_inactive_slabs_since_reclamation_count());
-    }
-
-    EXPECT_FALSE(heap.contains_active_address_for_testing(memory));
-}
-
-TEST(SlabPool, OrdinaryRawAllocationDoesNotPinObject)
-{
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-
-    char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *slab = SlabAllocator::from_object(memory);
-
-    EXPECT_EQ(2u, slab->slab_pin_count());
-    EXPECT_EQ(0u, slab->tracked_bump_count_valid_objects_slow());
-}
-
-TEST(SlabPool, OpeningNewOrdinarySlabDropsPreviousActivePin)
-{
-    SlabPool heap(SlabLookupGranuleSize);
-    ThreadLocalHeap local_heap(&heap);
-
-    char *first = local_heap.allocate(SlabLookupGranuleSize / 2).memory;
-    SlabAllocator *first_slab = SlabAllocator::from_object(first);
-    ASSERT_EQ(2u, first_slab->slab_pin_count());
-
-    char *second = local_heap.allocate(SlabLookupGranuleSize / 2).memory;
-    SlabAllocator *second_slab = SlabAllocator::from_object(second);
-
-    EXPECT_NE(first_slab, second_slab);
-    EXPECT_TRUE(heap.contains_active_address_for_testing(first));
-    EXPECT_EQ(1u, first_slab->slab_pin_count());
-    EXPECT_EQ(2u, second_slab->slab_pin_count());
-    EXPECT_EQ(2u, local_heap.epoch_slab_count());
-    EXPECT_EQ(1u, local_heap.ordinary_inactive_slabs_since_reclamation_count());
-}
-
-TEST(SlabPool, SwitchingThreadLocalHeapToNewSlabsDropsPreviousActivePin)
-{
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-    char *first = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *first_slab = SlabAllocator::from_object(first);
-    ASSERT_EQ(2u, first_slab->slab_pin_count());
-
-    local_heap.switch_to_new_slabs();
-    char *second = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *second_slab = SlabAllocator::from_object(second);
-
-    EXPECT_NE(first_slab, second_slab);
-    EXPECT_TRUE(heap.contains_active_address_for_testing(first));
-    EXPECT_EQ(1u, first_slab->slab_pin_count());
-    EXPECT_EQ(2u, second_slab->slab_pin_count());
-    EXPECT_EQ(2u, local_heap.epoch_slab_count());
-    EXPECT_EQ(1u, local_heap.ordinary_inactive_slabs_since_reclamation_count());
-}
-
-TEST(SlabPool, VmBootstrapLeavesPinsOnlyOnTrackedSlabs)
-{
-    test::VmTestContext context;
-    ThreadState *thread = context.thread();
-    ThreadState::ActivationScope active_thread(thread);
-    ValidityCell *object = thread->make_internal_raw<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable);
-    EXPECT_EQ(ValidityCellDependencyMutability::Mutable,
-              object->dependency_mutability());
-    SlabAllocator *slab = SlabAllocator::from_object(object);
-
-    EXPECT_EQ(0u, slab->slab_pin_count());
-}
-
-TEST(SlabPool, DedicatedLargeRawAllocationHasEpochPin)
-{
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-
-    char *memory = local_heap.allocate(LargeAllocationSize).memory;
-    SlabAllocator *slab = SlabAllocator::from_object(memory);
-
-    EXPECT_EQ(1u, slab->slab_pin_count());
-    EXPECT_EQ(0u, slab->tracked_bump_count_valid_objects_slow());
-    EXPECT_EQ(2u, local_heap.epoch_slab_count());
-    EXPECT_EQ(LargeAllocationSize,
-              local_heap.dedicated_large_bytes_since_reclamation_count());
-}
-
-TEST(SlabPool, NonAlignedDedicatedAllocationReservesRoundedExtent)
-{
-    constexpr size_t allocation_size = LargeAllocationSize + 8;
-    constexpr size_t rounded_size =
-        (allocation_size + value_ptr_granularity - 1) &
-        ~(value_ptr_granularity - 1);
-
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-    HeapAllocation allocation = local_heap.allocate(allocation_size);
-    EXPECT_EQ(allocation.slab, SlabAllocator::from_object(allocation.memory));
-    EXPECT_EQ(allocation.slab->start() + value_refcounted_ptr_tag,
-              allocation.memory);
-    EXPECT_GE(static_cast<size_t>(allocation.slab->end() - allocation.memory),
-              rounded_size);
-}
-
-TEST(SlabPool, DedicatedLargeAbandonedAllocationReleasesAfterEpochFinish)
-{
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-
-    char *memory = local_heap.allocate(LargeAllocationSize).memory;
-    ASSERT_TRUE(heap.contains_active_address_for_testing(memory));
-
-    finish_epoch_and_release_empty_slabs(local_heap, heap);
-
-    EXPECT_FALSE(heap.contains_active_address_for_testing(memory));
-    EXPECT_EQ(1u, local_heap.epoch_slab_count());
-    EXPECT_EQ(0u, local_heap.dedicated_large_bytes_since_reclamation_count());
-}
-
-TEST(SlabPool, EmptyOrdinarySlabIsCachedAndReused)
-{
-    SlabPool heap;
-    char *first = nullptr;
-    char *second = nullptr;
-
-    {
-        ThreadLocalHeap local_heap(&heap);
-        first = local_heap.allocate(sizeof(HeapObject)).memory;
-    }
-
-    EXPECT_FALSE(heap.contains_active_address_for_testing(first));
-    EXPECT_EQ(1u, heap.empty_slab_cache_size_for_testing());
-
-    {
-        ThreadLocalHeap local_heap(&heap);
-        second = local_heap.allocate(sizeof(HeapObject)).memory;
-        EXPECT_TRUE(heap.contains_active_address_for_testing(second));
-    }
-
-    EXPECT_EQ(first, second);
-}
-
 TEST(SlabPool, CachesOneAllocationBudgetAndEvictsOldestSlab)
 {
     constexpr size_t capacity = DefaultAllocationBudget / DefaultSlabSize;
@@ -996,232 +799,20 @@ TEST(SlabPool, EmptyCustomSizedOrdinarySlabIsCachedAndReused)
     char *second = nullptr;
 
     {
-        ThreadLocalHeap local_heap(&heap);
-        first = local_heap.allocate(sizeof(HeapObject)).memory;
+        BumpHeap local_heap(heap, value_refcounted_ptr_tag);
+        first = local_heap.allocate(sizeof(HeapObject));
     }
 
     EXPECT_FALSE(heap.contains_active_address_for_testing(first));
     EXPECT_EQ(1u, heap.empty_slab_cache_size_for_testing());
 
     {
-        ThreadLocalHeap local_heap(&heap);
-        second = local_heap.allocate(sizeof(HeapObject)).memory;
+        BumpHeap local_heap(heap, value_refcounted_ptr_tag);
+        second = local_heap.allocate(sizeof(HeapObject));
         EXPECT_TRUE(heap.contains_active_address_for_testing(second));
     }
 
     EXPECT_EQ(first, second);
-}
-
-TEST(SlabPool, DedicatedLargeAbandonedAllocationIsNotCached)
-{
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-
-    char *memory = local_heap.allocate(LargeAllocationSize).memory;
-    finish_epoch_and_release_empty_slabs(local_heap, heap);
-
-    EXPECT_FALSE(heap.contains_active_address_for_testing(memory));
-    EXPECT_EQ(0u, heap.empty_slab_cache_size_for_testing());
-}
-
-TEST(SlabPool, ThreadLocalHeapAdoptsEpochStateByMove)
-{
-    SlabPool heap;
-    ThreadLocalHeap parent(&heap);
-    char *first;
-    char *second;
-    char *large;
-    SlabAllocator *first_slab;
-    SlabAllocator *second_slab;
-    SlabAllocator *large_slab;
-
-    {
-        ThreadLocalHeap child(&heap);
-        first = child.allocate(sizeof(HeapObject)).memory;
-        first_slab = SlabAllocator::from_object(first);
-        child.switch_to_new_slabs();
-        second = child.allocate(sizeof(HeapObject)).memory;
-        second_slab = SlabAllocator::from_object(second);
-        large = child.allocate(LargeAllocationSize).memory;
-        large_slab = SlabAllocator::from_object(large);
-
-        ASSERT_EQ(3u, child.epoch_slab_count());
-        ASSERT_EQ(1u, child.ordinary_inactive_slabs_since_reclamation_count());
-        ASSERT_EQ(LargeAllocationSize,
-                  child.dedicated_large_bytes_since_reclamation_count());
-
-        parent.adopt_epoch_state_from(child);
-
-        EXPECT_EQ(4u, parent.epoch_slab_count());
-        EXPECT_EQ(1u, parent.ordinary_inactive_slabs_since_reclamation_count());
-        EXPECT_EQ(LargeAllocationSize,
-                  parent.dedicated_large_bytes_since_reclamation_count());
-        EXPECT_EQ(0u, child.epoch_slab_count());
-        EXPECT_EQ(0u, child.ordinary_inactive_slabs_since_reclamation_count());
-        EXPECT_EQ(0u, child.dedicated_large_bytes_since_reclamation_count());
-    }
-
-    EXPECT_TRUE(heap.contains_active_address_for_testing(first));
-    EXPECT_TRUE(heap.contains_active_address_for_testing(second));
-    EXPECT_TRUE(heap.contains_active_address_for_testing(large));
-    EXPECT_EQ(1u, first_slab->slab_pin_count());
-    EXPECT_EQ(1u, second_slab->slab_pin_count());
-    EXPECT_EQ(1u, large_slab->slab_pin_count());
-}
-
-TEST(SlabPool, OrdinarySlowPathRequestsSafepointAtEpochSlabLimit)
-{
-    SlabPool heap(SlabLookupGranuleSize);
-    SafepointRequests requests;
-    ThreadLocalHeap local_heap(&heap, &requests);
-    char *memory = nullptr;
-
-    while(local_heap.inactive_epoch_slab_count() <=
-          ThreadLocalHeap::ReclamationPolicyInactiveEpochSlabLimit)
-    {
-        memory = local_heap.allocate(SlabLookupGranuleSize / 2).memory;
-        ASSERT_NE(nullptr, memory);
-        if(local_heap.inactive_epoch_slab_count() <=
-           ThreadLocalHeap::ReclamationPolicyInactiveEpochSlabLimit)
-        {
-            EXPECT_FALSE(requests.pending());
-            EXPECT_FALSE(requests.requested(SafepointAction::Collection));
-        }
-    }
-
-    EXPECT_TRUE(requests.pending());
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
-}
-
-TEST(SlabPool, DedicatedLargeSlowPathRequestsSafepointAtByteLimit)
-{
-    SlabPool heap;
-    SafepointRequests requests;
-    ThreadLocalHeap local_heap(&heap, &requests);
-
-    while(local_heap.dedicated_large_bytes_since_reclamation_count() <=
-          ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit)
-    {
-        char *memory = local_heap.allocate(LargeAllocationSize).memory;
-        ASSERT_NE(nullptr, memory);
-        if(local_heap.dedicated_large_bytes_since_reclamation_count() <=
-           ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit)
-        {
-            EXPECT_FALSE(requests.pending());
-            EXPECT_FALSE(requests.requested(SafepointAction::Collection));
-        }
-    }
-
-    EXPECT_TRUE(requests.pending());
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
-}
-
-TEST(SlabPool, FailedOrdinaryConstructionLeavesActiveSlabUnmarked)
-{
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-
-    EXPECT_THROW(local_heap.make<ThrowingHeapObject>(), std::runtime_error);
-
-    char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *slab = SlabAllocator::from_object(memory);
-    EXPECT_EQ(2u, slab->slab_pin_count());
-    EXPECT_EQ(0u, slab->tracked_bump_count_valid_objects_slow());
-}
-
-TEST(SlabPool, SuccessfulConstructionMarksValidObject)
-{
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-
-    ValidityCell *object = local_heap.make<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable);
-    SlabAllocator *slab = SlabAllocator::from_object(object);
-
-    std::vector<HeapObject *> objects = valid_objects_in(slab);
-    ASSERT_EQ(1u, objects.size());
-    EXPECT_EQ(object, objects[0]);
-    EXPECT_EQ(1u, slab->tracked_bump_count_valid_objects_slow());
-}
-
-TEST(SlabPool, FailedConstructionDoesNotMarkValidObject)
-{
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-
-    EXPECT_THROW(local_heap.make<ThrowingHeapObject>(), std::runtime_error);
-
-    char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
-    SlabAllocator *slab = SlabAllocator::from_object(memory);
-    EXPECT_EQ(0u, slab->tracked_bump_count_valid_objects_slow());
-}
-
-TEST(SlabPool, PublishesMovableObjectsAcrossSlabRolloverAndLargeAllocations)
-{
-    SlabPool heap(SlabLookupGranuleSize);
-    ThreadLocalHeap local_heap(&heap);
-    auto check = [&](HeapObject *object) {
-        EXPECT_FALSE(object->is_non_moving());
-        EXPECT_EQ(value_refcounted_ptr_tag,
-                  reinterpret_cast<uintptr_t>(object) % value_ptr_granularity);
-        EXPECT_EQ(HeapGenerationState::Old, object->generation_state());
-        EXPECT_EQ(HeapLifecycleState::Normal, object->lifecycle_state());
-        EXPECT_EQ(0, object->refcount());
-        EXPECT_FALSE(object->is_forwarded());
-        auto objects = valid_objects_in(SlabAllocator::from_object(object));
-        EXPECT_NE(objects.end(),
-                  std::find(objects.begin(), objects.end(), object));
-    };
-    SlabAllocator *first_slab = nullptr;
-    SlabAllocator *last_slab = nullptr;
-    // Enough small objects to cross a slab boundary.
-    for(size_t idx = 0; idx < SlabLookupGranuleSize / value_ptr_granularity + 1;
-        ++idx)
-    {
-        auto *object = local_heap.make<ValidityCell>(
-            ValidityCellDependencyMutability::Mutable);
-        check(object);
-        last_slab = SlabAllocator::from_object(object);
-        if(first_slab == nullptr)
-        {
-            first_slab = last_slab;
-        }
-    }
-    EXPECT_NE(first_slab, last_slab);
-    check(local_heap.make<Tuple>(BootstrapObjectTag{},
-                                 LargeAllocationSize / sizeof(Value)));
-}
-
-TEST(SlabPool, ValidObjectIterationSkipsAbandonedBumpGaps)
-{
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-
-    EXPECT_THROW(local_heap.make<ThrowingHeapObject>(), std::runtime_error);
-    ValidityCell *object = local_heap.make<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable);
-    SlabAllocator *slab = SlabAllocator::from_object(object);
-
-    std::vector<HeapObject *> objects = valid_objects_in(slab);
-    ASSERT_EQ(1u, objects.size());
-    EXPECT_EQ(object, objects[0]);
-}
-
-TEST(SlabPool, DedicatedLargeObjectMarksOnlyBitZero)
-{
-    SlabPool heap;
-    ThreadLocalHeap local_heap(&heap);
-
-    Tuple *object = local_heap.make<Tuple>(BootstrapObjectTag{},
-                                           LargeAllocationSize / sizeof(Value));
-    SlabAllocator *slab = SlabAllocator::from_object(object);
-
-    std::vector<HeapObject *> objects = valid_objects_in(slab);
-    ASSERT_EQ(1u, objects.size());
-    EXPECT_EQ(object, objects[0]);
-    EXPECT_EQ(slab->tracked_bump_first_object_slot(),
-              reinterpret_cast<char *>(object));
-    EXPECT_EQ(1u, slab->slab_pin_count());
 }
 
 TEST(BumpHeapDeathTest, RejectsAllocationRoundingOverflow)
@@ -1273,7 +864,6 @@ TEST(BumpHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
         {
             SlabAllocator *slab = find_bump_slab(heap, memory);
             ASSERT_NE(nullptr, slab);
-            EXPECT_EQ(0u, slab->slab_pin_count());
             EXPECT_EQ(slab->start() + value_interned_ptr_tag, memory);
         }
 

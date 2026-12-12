@@ -6,22 +6,20 @@
 | Status | Accepted |
 | Implementation | Implemented |
 | Scope | Heap slab allocation, accounting, reclamation, release, and reuse |
-| Owning layers | Allocator, heap metadata, deferred reclamation, and safepoints |
-| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
+| Owning layers | Allocator, heap metadata, tracing, and safepoints |
+| Validated against | Stage 8j.5 allocator and sweep tests (2026-12-13) |
 | Supersedes | N/A |
 
 The VM shares one [SlabPool](../src/memory/slab_pool.cpp) across allocators.
 Each allocator borrows mappings, prepares them for one role and decides when
 their contents can be discarded. The pool owns the mappings for their entire
 lifetime. The [GC heap design](gc-heap.md) describes stable slot reuse and
-evacuation. This contract covers their common storage and the legacy tracked
-allocator retained for tests.
+evacuation. This contract covers their common storage.
 
 ## Allocation architecture
 
 | Allocator | Slab role | Discovery and release |
 |---|---|---|
-| `ThreadLocalHeap` | `TrackedBump` | Epoch lists and valid object starts. Return the whole slab when empty and unpinned. |
 | `BumpHeap` | `Bump` | The heap records all slabs. Its owner retires their contents before bulk release. |
 | `StableHeap` | `Stable` | Size classes and dedicated slabs. Sweep can reclaim individual slots or return empty slabs. |
 
@@ -62,72 +60,15 @@ or a stale reference. The [evacuation index](../src/gc/evacuation_sources.cpp)
 answers a different question. It indexes 4 KiB granules of selected moving
 sources for one collection.
 
-## Tracked bump allocation
+## Stable slot accounting
 
-[ThreadLocalHeap](../src/memory/thread_local_heap.h) initializes its current
-slab with `value_refcounted_ptr_tag` (16 bytes). Reservations round up to
-32 bytes. Small requests advance the cursor inline. On exhaustion the
-[slow path](../src/memory/thread_local_heap.cpp) switches to a fresh ordinary
-slab. Requests of at least 32 KiB get a dedicated slab sized for the offset
-and rounded extent. The ordinary cursor stays in place.
+`SlabPool::stable_allocated_slots_for_testing()` reports current occupancy
+across stable slabs. Each slab subtracts the number of free bits in the
+active words of its installed bitmap from its slot count. Scratch marks
+affect the result only when sweep publishes the new bitmap. Bump and
+uninitialized slabs contribute zero.
 
-### Valid-object bitmap
-
-`allocate` returns the reservation and its slab. `make<T>` constructs the
-object, sets NonMoving for a layout declaring `native_destroy`, then publishes
-the object start. A reservation alone sets no valid bit. Bit positions count
-32-byte steps from the first possible header. Larger objects set only their
-start bit. A dedicated allocation uses bit zero regardless of its size.
-
-This bitmap answers which constructed objects remain present. It cannot
-tell whether a particular object is reachable. Stable slabs use the opposite
-bit convention and index by slot stride.
-
-### Slab pins
-
-The active allocator holds one pin on its current slab. Each entry in an
-allocation epoch holds a separate discovery pin, including entries for
-dedicated slabs. Both use the same counter. Dropping a pin never unmaps
-storage.
-
-Switching slabs pins and records the new slab and drops the old active pin.
-The old discovery pin survives until the epoch ends. When a parent adopts a
-child heap's epoch, it takes the entries and pressure counters with their
-existing discovery pins. At thread-local heap destruction the allocator
-drops its active pin, drops outstanding discovery pins and checks those slabs
-for release.
-
-### Reclamation request policy
-
-The slow path requests a safepoint when the inactive epoch slab count exceeds
-eight or dedicated requested bytes exceed 64 KiB, provided a request flag is
-installed. The allocator never runs collection inside the reservation.
-See [safepoint requests](refcounting-and-reclamation.md#safepoint-requests).
-
-### Young-object discovery
-
-Here “young” means recently allocated under RC. These objects start with
-generation `Old` in the header. The epoch list lets reclamation discover
-objects that have never received a decrement, without enqueuing every
-allocation. It cannot substitute for the complete stable slab inventory
-required by full tracing.
-
-### Slab release checks
-
-The retired RC driver took one root snapshot. Its per-thread release
-sequence is recorded here for the remaining tracked allocator tests.
-
-1. Process the zero-count table and scan epoch bitmaps. Either can trigger
-   teardown. After child release and native destruction, recover the slab,
-   set the lifecycle to `Dead`, clear the valid bit and remember the slab.
-   Cascading releases can reach objects on slabs from much older epochs.
-2. Finish the epoch, reset pressure counters and record the current slab for
-   the next epoch. Drop each finished discovery pin and add that slab to
-   the same deduplicated set of release candidates.
-3. Call `ThreadLocalHeap::release_slab_if_empty` for each candidate.
-   A valid object or any pin prevents release. Otherwise deinitialize the
-   slab and return it to the pool.
-
-A single survivor keeps an entire tracked slab resident. Tracked allocation
-never reuses a hole. The [stable heap](gc-heap.md#stable-heap) can reuse
-holes after weak repair and retirement.
+Call this helper while the heaps are quiescent. The pool lock protects the
+slab inventory, but allocation can change a bitmap without taking that lock.
+The count measures occupied slots at the instant of inspection. A slot freed
+and reused between observations leaves the count unchanged.

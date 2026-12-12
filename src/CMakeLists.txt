@@ -378,8 +378,6 @@ add_library(libclovervm_objects OBJECT
     api/clover_entry.h
     builtin_types/str.cpp
     builtin_types/str.h
-    memory/thread_local_heap.cpp
-    memory/thread_local_heap.h
     runtime/thread_state.cpp
     runtime/thread_state.h
     object_model/typed_value.cpp

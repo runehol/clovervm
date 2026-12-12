@@ -55,10 +55,6 @@ namespace cl
         usable_bytes -= usable_bytes % value_ptr_granularity;
         allocation_end_ptr = curr_ptr + usable_bytes;
         first_slot = curr_ptr;
-        if(mode == SlabMode::TrackedBump)
-        {
-            bitmap = {};
-        }
         mode_ = mode;
     }
 
@@ -197,20 +193,23 @@ namespace cl
         mode_ = SlabMode::Uninitialized;
     }
 
-    void SlabAllocator::tracked_bump_deinitialize()
+    size_t SlabAllocator::stable_allocated_slots_for_testing() const
     {
-        assert(!tracked_bump_has_reclaim_blockers());
-        clear_bump_state();
+        if(mode_ != SlabMode::Stable)
+        {
+            return 0;
+        }
+        size_t allocated = stable_slot_count;
+        for(uint64_t word: bitmap.words().first(stable_word_count))
+        {
+            allocated -= std::popcount(word);
+        }
+        return allocated;
     }
 
     void SlabAllocator::bump_deinitialize()
     {
         assert(mode_ == SlabMode::Bump);
-        clear_bump_state();
-    }
-
-    void SlabAllocator::clear_bump_state()
-    {
         curr_ptr = nullptr;
         allocation_end_ptr = nullptr;
         first_slot = nullptr;

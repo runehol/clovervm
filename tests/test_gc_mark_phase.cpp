@@ -9,7 +9,6 @@
 #include "memory/heap_constants.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
-#include "memory/thread_local_heap.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/instance.h"

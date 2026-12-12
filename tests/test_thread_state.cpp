@@ -125,7 +125,6 @@ namespace cl
         EXPECT_STREQ(L"stable", text->data);
         EXPECT_EQ(42, large->bytes[DefaultSlabSize - 1]);
         EXPECT_EQ(1u, shape->transition_count());
-        EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
     }
 
     TEST(ThreadState, StableAllocationStartsInNormalState)

@@ -73,13 +73,13 @@ namespace cl
         erase_slab_locked(slab);
     }
 
-    uint64_t SlabPool::count_valid_objects_in_tracked_bump_slabs_slow() const
+    size_t SlabPool::stable_allocated_slots_for_testing() const
     {
         const std::lock_guard<std::mutex> lock(pool_mutex);
-        uint64_t total = 0;
+        size_t total = 0;
         for(const std::unique_ptr<SlabAllocator> &slab: slabs)
         {
-            total += slab->count_valid_objects_if_tracked_bump_slow();
+            total += slab->stable_allocated_slots_for_testing();
         }
         return total;
     }

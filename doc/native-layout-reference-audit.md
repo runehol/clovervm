@@ -149,7 +149,7 @@ is RC-neutral. Whole-cache clearing also includes keyword-call entries.
 - Movement must preserve logical identity and the validity of hashes cached in
   dict entries. Float NaN hashing is already address-independent.
 - `CodeObject`, `Shape` and `jit::JitCodeObject` all declare native destruction
-  hooks. [ThreadLocalHeap::make](../src/memory/thread_local_heap.h) marks
+  hooks. [ThreadState::make_internal_raw](../src/runtime/thread_state.h) marks
   these layouts NonMoving before publication. Their native vectors, owned plans and external code storage
   require stable placement until there is a relocation strategy for them.
 - File descriptors and any future finalization/native resource policy remain

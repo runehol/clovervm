@@ -225,7 +225,6 @@ static Value native_base_exception_with_message(ThreadState *thread)
 }
 
 static void *g_every_safepoint_reclamation_target_address = nullptr;
-static uint64_t g_every_safepoint_reclamation_valid_objects = 0;
 
 static Value
 native_large_tuple_for_every_safepoint_reclamation(ThreadState *thread)
@@ -241,11 +240,10 @@ native_capture_every_safepoint_reclamation_target(ThreadState *thread,
     assert(value.is_ptr());
     assert(value.get_ptr<Object>()->native_layout_id() ==
            NativeLayoutId::Tuple);
-    SlabPool &heap = thread->get_machine()->get_slab_pool();
     g_every_safepoint_reclamation_target_address = value.as.ptr;
-    g_every_safepoint_reclamation_valid_objects =
-        heap.count_valid_objects_in_tracked_bump_slabs_slow();
-    assert(heap.contains_active_address_for_testing(value.as.ptr));
+    assert(thread->get_machine()
+               ->get_slab_pool()
+               .contains_active_address_for_testing(value.as.ptr));
     return Value::from_smi(0);
 }
 
@@ -6973,7 +6971,6 @@ TEST(Interpreter, call_intrinsic_seven_arg_function)
 TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
 {
     g_every_safepoint_reclamation_target_address = nullptr;
-    g_every_safepoint_reclamation_valid_objects = 0;
 
     test::VmTestContext test_context;
     ThreadState *thread = test_context.thread();

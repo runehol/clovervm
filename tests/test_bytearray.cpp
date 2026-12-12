@@ -220,8 +220,7 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->view().data();
         auto &heap = context.vm().get_slab_pool();
-        uint64_t objects_before =
-            heap.count_valid_objects_in_tracked_bump_slabs_slow();
+        size_t slots_before = heap.stable_allocated_slots_for_testing();
         size_t immortal_bytes_before =
             context.vm().immortal_bytes_reserved_for_testing();
         size_t safepoints = 0;
@@ -236,8 +235,7 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
         ASSERT_EQ(Value::None(), result);
         EXPECT_EQ(0u, safepoints);
-        EXPECT_EQ(objects_before,
-                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
+        EXPECT_EQ(slots_before, heap.stable_allocated_slots_for_testing());
         EXPECT_EQ(immortal_bytes_before,
                   context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->view().data());
@@ -333,15 +331,13 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->items.data();
         auto &heap = context.vm().get_slab_pool();
-        auto objects_before =
-            heap.count_valid_objects_in_tracked_bump_slabs_slow();
+        auto slots_before = heap.stable_allocated_slots_for_testing();
         size_t immortal_bytes_before =
             context.vm().immortal_bytes_reserved_for_testing();
         ASSERT_EQ(Value::None(), thread->call_clovervm_function(
                                      function.value(), target.raw_value(),
                                      key.value(), source.value()));
-        EXPECT_EQ(objects_before,
-                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
+        EXPECT_EQ(slots_before, heap.stable_allocated_slots_for_testing());
         EXPECT_EQ(immortal_bytes_before,
                   context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->items.data());
@@ -551,8 +547,7 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         reset();
         context.vm().clear_safepoint_request();
         auto &heap = context.vm().get_slab_pool();
-        uint64_t objects_before =
-            heap.count_valid_objects_in_tracked_bump_slabs_slow();
+        size_t slots_before = heap.stable_allocated_slots_for_testing();
         size_t immortal_bytes_before =
             context.vm().immortal_bytes_reserved_for_testing();
         const void *backing = target.extract()->view().data();
@@ -569,8 +564,7 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         EXPECT_EQ(operation == 0 ? Value::from_smi('C') : Value::None(),
                   result);
         EXPECT_EQ(0u, safepoints);
-        EXPECT_EQ(objects_before,
-                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
+        EXPECT_EQ(slots_before, heap.stable_allocated_slots_for_testing());
         EXPECT_EQ(immortal_bytes_before,
                   context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->view().data());

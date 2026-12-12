@@ -207,7 +207,7 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 - [x] **8j.4** Simplify ownership wrappers.
 - [x] **8j.4b** Remove `Owned` and `OwnedHeapPtr`. Use members in scanned
   heap storage and explicit roots for locals that must survive collection.
-- [ ] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
+- [x] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
 - [ ] **8j.6** Clean up header lifecycle fields and release descriptors.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
 
@@ -774,12 +774,10 @@ measure performance even though total header size is unchanged.
 
 The representation is implemented with standalone `HeapHeader` storage contained
 by `HeapObject`. Pointer-tag detection, target decoding (`~0x03`), one-way
-NonMoving accessors/delegates, and encoding tests are implemented. The allocation
-path sets NonMoving before publication for immortal objects and layouts
-declaring `native_destroy`. Ordinary managed layouts remain movable.
-Shared construction accepts no placement policy. The tracked heap publishes
-the valid-object bit after header initialization. Stack construction and
-raw collector copies are outside that path.
+NonMoving accessors/delegates, and encoding tests are implemented. The VM sets
+NonMoving before publication for both immortal and stable objects. Shared
+construction accepts no placement policy. Stack construction and raw
+collector copies are outside that path.
 Keep every accessor fully inline and header forwarding
 reads/writes within HeapHeader. Do not add per-layout relocation constructors.
 

@@ -27,7 +27,7 @@ slabs for reuse. The allocator that takes a slab from the pool
 calls `initialize` before installing it as its current slab or allocating from
 it.
 
-`ThreadLocalHeap` uses `value_refcounted_ptr_tag` for ordinary and dedicated slabs.
+`StableHeap` uses `value_refcounted_ptr_tag` for ordinary and dedicated slabs.
 The VM owns a shared, lazily created `BumpHeap` for immortal allocations.
 The constructor takes the allocation offset used to prepare each slab.
 The VM serializes immortal slab acquisition and byte reservation.
@@ -41,10 +41,9 @@ masks off the low address bits and reads that pointer. A dedicated oversized
 mapping has only one object at the initial offset. Interior pointers and
 addresses of released mappings cannot use this lookup.
 
-Ordinary thread-local allocators initialize slabs in `TrackedBump` mode.
-Reclamation uses the backpointer to clear each retired object's valid bit.
-At batch release, the thread-local heap deinitializes empty, unpinned slabs
-before returning them to the pool. `BumpHeap` records all slabs it acquires
+Stable heaps initialize slabs in `Stable` mode. Sweep retires dead objects
+before publishing reusable slots and returns empty slabs to the pool.
+`BumpHeap` records all slabs it acquires
 and returns them on explicit release or destruction. The caller must retire
 the contents first. Move operations transfer the slab list, allocation state and pool
 association together. The VM's immortal allocator holds its slabs until
@@ -61,25 +60,18 @@ void initialize(SlabMode mode, size_t offset, size_t stride = 0);
 
 Initialization derives the first slot from the mapping base and tag offset,
 computes the usable bounds, and prepares the metadata for the selected role.
-Stable slabs require a positive stride that preserves the pointer tag. Both
-bump roles require a zero stride. Initialization requires an uninitialized slab
-and selects the allocation role. The current implementation supports
-`Uninitialized`, `TrackedBump`, `Bump`, and raw `Stable` slots.
+Stable slabs require a positive stride that preserves the pointer tag. Bump
+slabs require a zero stride.
 
 | Role | Allocation and reclamation |
 |---|---|
-| `TrackedBump` | Preserve today's bump allocator and valid-object-start bitmap for deferred reference counting. |
 | `Bump` | Advance the cursor without touching the bitmap. Immortal storage holds whole slabs until shutdown. Moving storage can reuse them after evacuation. |
 | `Stable` | Allocate fixed-stride slots and recycle individual slots through an inline free-slot bitmap. |
 
-Allocation and reclamation entry points use role prefixes such as
-`tracked_bump_`, `bump_`, and `stable_`. A private enum records
-`Uninitialized` or the selected role in every build. The slow pool counter
-sums valid objects in tracked bump slabs. Each allocation entry point asserts
-its mode in Debug. The caller selects the entry point, and the Release
-allocation path has no mode dispatch.
-Each role uses its own release condition because the bitmaps have different
-meanings and an evacuated moving slab can be retired as a whole.
+The caller selects the `bump_` or `stable_` entry point directly. Each
+checks its role in Debug. The private mode field also lets tests count
+occupied stable slots across the shared pool without adding a dispatch
+to the allocation path.
 
 ## Moving heap
 

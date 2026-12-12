@@ -45,7 +45,6 @@ These preparatory changes do not require a nursery or physical relocation.
 | [SlabAllocator](../src/memory/slab_allocator.h) | Aligned mappings, backpointers and role-specific bitmaps | Collector-only ownership/publication protocol |
 | [BumpHeap](../src/memory/bump_heap.h) | Reserves raw bytes, visits slabs, and returns them to its pool | Runtime ownership transfer, source-role lifecycle, and publication |
 | [StableHeap](../src/memory/stable_heap.h) | Fixed-stride and oversized slots, isolated marking and sweep via `StableSpaces` | Runtime heap inventory, full root coverage and teardown |
-| [ThreadLocalHeap](../src/memory/thread_local_heap.cpp) | Legacy allocator tests and epoch bookkeeping | Remove the unused allocator |
 | [Thread root snapshots](../tests/thread_roots.h) | Test-only identity checks | Mutable locations come from the root visitors |
 | [VM collection](../src/runtime/virtual_machine.cpp) | Tracing, weak repair and stable retirement | Safe moving source abandonment |
 
@@ -206,8 +205,6 @@ special ownership backlink, or generic multi-object copying operation.
 
 The shared [construction helpers](../src/memory/heap_construction.h)
 construct an object and leave placement bits and publication to the caller.
-`ThreadLocalHeap::make` publishes tracked objects and its allocation slow
-path can request RC reclamation. Evacuation bypasses both.
 
 [EvacuationDestinations](../src/gc/evacuation_destinations.h) borrows one
 `BumpHeap` and one `StableHeap`. The caller owns their lifetime. Initialize

@@ -118,11 +118,9 @@ immutability, and the pointer value's address tag. An ordinary managed pointer
 does not change to the interned tag merely because its allocation becomes stable.
 Non-moving objects still participate in tracing, weak liveness, and barriers.
 
-Today `ThreadLocalHeap::make` sets NonMoving for layouts declaring
-`native_destroy`, including `CodeObject` and `Shape`. The VM sets it on
-immortal objects. The planned tracing build places every collectible
-object in stable storage initially. Later, the moving allocator will admit
-only audited layouts. The C API wrapper design owns the representation of
+The VM sets NonMoving on every collectible object in stable storage and
+on immortal objects. Later, the moving allocator will admit only audited
+layouts. The C API wrapper design owns the representation of
 extension-controlled bodies.
 
 The state is per allocation, not just per layout: a movable string or backing
@@ -266,15 +264,12 @@ stop-the-world collection contract.
 2. **Construction initialization (implemented).** The allocation path owns
    mobility. Shared `construct_object<T>()` and `construct_object_at<T>()`
    initialize the requested layout and leave placement to the caller.
-   `ThreadLocalHeap::make<T>()` sets NonMoving for layouts declaring
-   `native_destroy`. This decision is made at compile time. It
-   publishes the valid-object bit only after construction and header setup.
+   `ThreadState::make_internal_raw<T>()` sets NonMoving after successful
+   construction in the stable heap.
    The VM reserves immortal storage under its mutex, constructs outside the
    lock, then sets NonMoving and the immortal refcount before returning.
-   Ordinary objects retain the ability to become non-moving on a later stable
-   promotion. No per-layout relocation constructors are added. Raw allocation,
-   stack construction, and collector byte copies do not use this publication
-   path. Native proxy/extension allocation remains subject to its separate
+   Raw allocation, stack construction, and collector byte copies do not use
+   this publication path. Native proxy/extension allocation remains subject to its separate
    C API representation review.
 
 Neither slice implements promotion, pinning, nursery routing, or production
