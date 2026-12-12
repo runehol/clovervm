@@ -181,7 +181,7 @@ TEST(SlabAllocator, AlignsMappingBasesAndPreservesLogicalSizes)
                   reinterpret_cast<uintptr_t>(slab.start()) % DefaultSlabSize);
         EXPECT_EQ(size, slab.size());
         EXPECT_EQ(slab.start() + size, slab.end());
-        slab.start()[0] = 1;
+        slab.start()[sizeof(SlabAllocator *)] = 1;
         slab.start()[size - 1] = 2;
     };
     check(small, 96);
@@ -190,9 +190,29 @@ TEST(SlabAllocator, AlignsMappingBasesAndPreservesLogicalSizes)
     check(large, 3 * DefaultSlabSize + SlabLookupGranuleSize);
     for(auto *slab: {&small, &ordinary, &oversized, &large})
     {
-        EXPECT_EQ(1, slab->start()[0]);
+        EXPECT_EQ(1, slab->start()[sizeof(SlabAllocator *)]);
         EXPECT_EQ(2, slab->end()[-1]);
     }
+}
+
+TEST(SlabAllocator, BackpointerMatchesRegistryThroughLastOrdinarySlot)
+{
+    SlabAddressRegistry registry;
+    SlabPool pool;
+    ThreadLocalHeap heap(&pool, &registry, value_refcounted_ptr_tag);
+    HeapAllocation first = heap.allocate(value_ptr_granularity);
+    EXPECT_EQ(first.slab, SlabAllocator::from_object(first.memory));
+    constexpr size_t slots =
+        (DefaultSlabSize - value_refcounted_ptr_tag) / value_ptr_granularity;
+    for(size_t i = 1; i < slots; ++i)
+    {
+        HeapAllocation slot = heap.allocate(value_ptr_granularity);
+        ASSERT_EQ(first.slab, slot.slab);
+        EXPECT_EQ(registry.find_slab_unlocked(slot.memory),
+                  SlabAllocator::from_object(slot.memory));
+    }
+    EXPECT_NE(first.slab, heap.allocate(value_ptr_granularity).slab);
+    EXPECT_EQ(first.slab, SlabAllocator::from_object(first.memory));
 }
 
 TEST(SlabAllocator, UsesOnlyCompleteAlignedSlots)
@@ -418,6 +438,7 @@ TEST_F(StableHeapTest, SweepsRegularSlotsAndDedicatedOversizedSlabsTogether)
     ASSERT_NE(nullptr, retired_slab);
     ASSERT_NE(nullptr, survivor_slab);
     ASSERT_NE(retired_slab, survivor_slab);
+    EXPECT_EQ(survivor_slab, SlabAllocator::from_object(survivor));
     EXPECT_EQ(4u, slab_count());
     for(const SlabAllocator *slab: {retired_slab, survivor_slab})
     {
@@ -549,6 +570,7 @@ TEST(SlabPool, BumpHeapReusesReturnedThreadLocalSlab)
         EXPECT_EQ(slab->start() + value_refcounted_ptr_tag, allocation.memory);
         EXPECT_TRUE(slab->is_initialized());
         EXPECT_EQ(slab, registry.find_slab_unlocked(allocation.memory));
+        EXPECT_EQ(slab, SlabAllocator::from_object(allocation.memory));
     }
 
     ASSERT_EQ(1u, pool.empty_slab_cache_size_for_testing());
@@ -558,6 +580,8 @@ TEST(SlabPool, BumpHeapReusesReturnedThreadLocalSlab)
     BumpHeap immortal_heap(pool, value_interned_ptr_tag);
     char *memory = immortal_heap.allocate(sizeof(HeapObject));
     ASSERT_EQ(slab, find_bump_slab(immortal_heap, memory));
+    memory[0] = 1;
+    EXPECT_EQ(slab, SlabAllocator::from_object(memory));
     EXPECT_EQ(0u, reinterpret_cast<uintptr_t>(slab->start()) % DefaultSlabSize);
     EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
     EXPECT_EQ(slab->start() + value_interned_ptr_tag, memory);
@@ -593,6 +617,7 @@ TEST(SlabPool, ReinitializesReturnedStableSlabAsBump)
     slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag, 64);
     char *slot = slab->stable_allocate();
     ASSERT_NE(nullptr, slot);
+    EXPECT_EQ(slab, SlabAllocator::from_object(slot));
     EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
     slab->stable_release_slot(slot);
     slab->stable_deinitialize();
@@ -666,6 +691,13 @@ TEST(SlabAllocatorDeathTest, RejectsUnrepresentableMappingBeforeAllocation)
 }
 
 #ifndef NDEBUG
+TEST(SlabAllocatorDeathTest, RejectsOffsetOverlappingBackpointer)
+{
+    SlabAllocator slab(64);
+    EXPECT_DEATH(slab.initialize(SlabMode::Bump, sizeof(SlabAllocator *) - 1),
+                 "offset >= sizeof");
+}
+
 TEST(SlabAllocatorDeathTest, RejectsInvalidStableSlotRelease)
 {
     constexpr size_t stride = 64;

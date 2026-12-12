@@ -41,6 +41,15 @@ namespace cl
         SlabAllocator(const SlabAllocator &) = delete;
         SlabAllocator &operator=(const SlabAllocator &) = delete;
 
+        // Requires an object start in a live slab. A mapping larger than
+        // DefaultSlabSize holds just one object at the initial offset.
+        static SlabAllocator *from_object(const void *object)
+        {
+            uintptr_t address = reinterpret_cast<uintptr_t>(object);
+            uintptr_t base = address & ~(DefaultSlabSize - 1);
+            return *reinterpret_cast<SlabAllocator *const *>(base);
+        }
+
         void initialize(SlabMode mode, size_t offset, size_t stride = 0);
         void tracked_bump_deinitialize();
         // The caller has retired the entire slab.

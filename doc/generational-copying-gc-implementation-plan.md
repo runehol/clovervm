@@ -19,7 +19,7 @@ before enabling nursery evacuation and bulk discard.
 
 See [Stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
 for the deferred RC cache defect and open sweep decisions. The next allocator
-slice is the slab backpointer. The production priority is non-moving tracing
+slice removes the live RC slab registry. The production priority is non-moving tracing
 reclamation under the [strong cache contract](generational-copying-gc.md#inline-cache-references).
 
 The first groundwork is already present: `Instance` reports its full extent
@@ -149,7 +149,7 @@ order for the remaining work.
   [Allocator tests](../tests/test_heap.cpp#L235) passed alongside the full
   Debug check (2,590 tests).
 - [x] Align ordinary and oversized slab mappings to 64 KiB.
-- [ ] Recover the owning slab from a managed object start via a backpointer.
+- [x] Recover the owning slab from a managed object start via a backpointer.
 - [ ] Replace RC slab lookup with the backpointer and remove `SlabAddressRegistry`.
 - [ ] Attach scratch bitmaps to selected stable slabs via
   `SlabAllocator::collection_data`.

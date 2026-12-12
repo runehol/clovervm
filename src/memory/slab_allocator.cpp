@@ -25,6 +25,9 @@ namespace cl
             fatal("failed to allocate slab");
         }
         assert(reinterpret_cast<uintptr_t>(start_ptr) % DefaultSlabSize == 0);
+        assert(slab_size >= sizeof(SlabAllocator *));
+        // The mapping keeps the same owner across pool reuse and mode changes.
+        *reinterpret_cast<SlabAllocator **>(start_ptr) = this;
     }
 
     SlabAllocator::~SlabAllocator()
@@ -36,6 +39,7 @@ namespace cl
     {
         assert(mode_ == SlabMode::Uninitialized);
         assert(mode != SlabMode::Uninitialized);
+        assert(offset >= sizeof(SlabAllocator *));
         if(mode == SlabMode::Stable)
         {
             initialize_stable(offset, stride);
