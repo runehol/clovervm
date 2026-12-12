@@ -5,18 +5,23 @@
 #include <locale>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "build_config.h"
 
 namespace
 {
+    struct MissingCommand
+    {
+    };
+
     struct CommandLine
     {
         bool print_bytecode = false;
         bool trace_instructions = false;
         bool show_help = false;
         bool show_version = false;
-        bool has_command = false;
+        int command_args_index = 0;
         std::string command;
         std::string source_file;
         int script_index = 0;
@@ -33,11 +38,13 @@ namespace
             "COMMAND")("source_file", "Python source file",
                        cxxopts::value<std::vector<std::string>>(), "FILE");
         options.parse_positional({"source_file"});
-        options.positional_help("[FILE [ARG ...]]");
+        options.positional_help("[-c COMMAND | FILE] [ARG ...]");
 
-        // Find the first possible positional operand. Include it in the
-        // prefix so cxxopts can consume a separate -c argument.
-        int operand_index = argc;
+        // Only the launcher prefix belongs to cxxopts. The command source
+        // can itself look like an option, including "--".
+        int prefix_argc = argc;
+        int script_index = argc;
+        int command_index = 0;
         for(int index = 1; index < argc; ++index)
         {
             const std::string_view token(argv[index]);
@@ -46,26 +53,31 @@ namespace
                 // Preserve the legacy named spelling of the file operand.
                 break;
             }
+            if(token.starts_with('-') && !token.starts_with("--") &&
+               token.find('c') != std::string_view::npos)
+            {
+                // Leave grouped flags such as -hc to cxxopts, including
+                // any following token consumed as their argument.
+                if(token.starts_with("-c"))
+                {
+                    command_index = index;
+                    prefix_argc = index;
+                }
+                break;
+            }
             if(token == "--" || token == "-" || !token.starts_with('-'))
             {
-                operand_index = index;
+                prefix_argc = index + 1;
+                script_index = token == "--" ? index + 1 : index;
                 break;
             }
         }
-        const int prefix_argc = operand_index < argc ? operand_index + 1 : argc;
         cxxopts::ParseResult result = options.parse(prefix_argc, argv);
-        int script_index = argc;
-        if(operand_index < argc && result.count("c") == 0)
-        {
-            script_index = operand_index;
-            if(std::string_view(argv[operand_index]) == "--")
-                ++script_index;
-        }
         const bool has_script =
             script_index < argc && argv[script_index][0] != '\0';
-        if(!has_script && prefix_argc < argc)
+        if(script_index < argc && !has_script && prefix_argc < argc)
         {
-            // Command mode and empty file operands keep their legacy parsing.
+            // Keep legacy parsing for empty file operands.
             result = options.parse(argc, argv);
         }
 
@@ -76,9 +88,23 @@ namespace
         command_line.show_help = result.count("help") != 0;
         command_line.show_version = result.count("version") != 0;
 
-        if(result.count("c") != 0)
+        if(command_index != 0)
         {
-            command_line.has_command = true;
+            const char *source = argv[command_index] + 2;
+            int tail = command_index + 1;
+            if(*source == '\0')
+            {
+                if(tail == argc)
+                    throw MissingCommand{};
+                source = argv[tail++];
+            }
+            command_line.command = source;
+            command_line.command_args_index = tail;
+        }
+        else if(result.count("c") != 0)
+        {
+            // Legacy named file or grouped short options parsed by cxxopts.
+            command_line.command_args_index = argc;
             command_line.command = result["c"].as<std::string>();
         }
 
@@ -99,7 +125,8 @@ namespace
             command_line.source_file = source_files.front();
         }
 
-        if(command_line.has_command && !command_line.source_file.empty())
+        if(command_line.command_args_index != 0 &&
+           !command_line.source_file.empty())
         {
             throw cxxopts::exceptions::exception(
                 "cannot specify both -c and a source file");
@@ -107,6 +134,7 @@ namespace
 
         return command_line;
     }
+
 }  // namespace
 
 int main(int argc, const char *argv[])
@@ -121,6 +149,11 @@ int main(int argc, const char *argv[])
     try
     {
         command_line = parse_command_line(argc, argv, options);
+    }
+    catch(const MissingCommand &)
+    {
+        std::cerr << "Argument expected for the -c option\n";
+        return 2;
     }
     catch(const cxxopts::exceptions::exception &err)
     {
@@ -145,13 +178,24 @@ int main(int argc, const char *argv[])
     clover_vm_config_init(&config);
     config.signal_policy = CLOVER_SIGNALS_INSTALL;
     config.system_exit_output = CLOVER_SYSTEM_EXIT_REPORT;
-    if(command_line.script_index != 0)
+    std::vector<const char *> command_argv;
+    if(command_line.command_args_index != 0)
+    {
+        command_argv.reserve(argc - command_line.command_args_index + 1);
+        command_argv.push_back("-c");
+        command_argv.insert(command_argv.end(),
+                            argv + command_line.command_args_index,
+                            argv + argc);
+        config.argc = command_argv.size();
+        config.argv = command_argv.data();
+    }
+    else if(command_line.script_index != 0)
     {
         config.argc = static_cast<size_t>(argc - command_line.script_index);
         config.argv = argv + command_line.script_index;
     }
 
-    if(!command_line.has_command && command_line.source_file.empty())
+    if(command_line.command_args_index == 0 && command_line.source_file.empty())
     {
         clover_vm *vm = clover_vm_new(&config);
         if(vm == nullptr)
@@ -174,7 +218,7 @@ int main(int argc, const char *argv[])
     }
     clover_vm_set_trace_instructions(vm, command_line.trace_instructions);
     int exit_code;
-    if(command_line.has_command)
+    if(command_line.command_args_index != 0)
         clover_vm_run_string(vm, command_line.command.c_str(),
                              command_line.print_bytecode, &exit_code);
     else
