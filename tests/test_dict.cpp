@@ -3677,9 +3677,11 @@ namespace
             context.vm().run_heap_reclamation();
             // Sticky size errors keep the original source (and its payload)
             // alive. Exhaustion and key errors release it while i stays alive.
-            EXPECT_EQ(terminal_kind == 2,
-                      context.vm().slab_address_registry().contains_address(
-                          payload_address));
+            EXPECT_EQ(
+                terminal_kind == 2,
+                context.vm()
+                    .get_slab_pool()
+                    .contains_active_address_for_testing(payload_address));
             ASSERT_TRUE(
                 thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());

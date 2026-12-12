@@ -360,8 +360,6 @@ add_library(libclovervm_objects OBJECT
     compiler/scope.cpp
     compiler/scope.h
     object_model/shape_descriptor.h
-    memory/slab_address_registry.cpp
-    memory/slab_address_registry.h
     memory/slab_allocator.cpp
     memory/slab_allocator.h
     memory/slab_bitmap.h

@@ -21,7 +21,6 @@
 #include "builtin_types/str.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
-#include "memory/slab_address_registry.h"
 #include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/heap_ptr.h"
@@ -122,7 +121,6 @@ namespace cl
         }
 
         SlabPool &get_slab_pool() { return slab_pool; }
-        SlabAddressRegistry &slab_address_registry() { return slab_registry; }
         size_t immortal_bytes_reserved_for_testing();
 
         template <typename Source>
@@ -484,8 +482,7 @@ namespace cl
         // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.
         std::vector<std::unique_ptr<jit::CodeCache>> jit_code_caches;
-        // The registry and slab pool outlive the allocators that use them.
-        SlabAddressRegistry slab_registry;
+        // The slab pool outlives the allocators that use it.
         SlabPool slab_pool;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;

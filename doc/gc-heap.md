@@ -31,23 +31,25 @@ Its mutex covers slab acquisition and byte reservation. Object construction
 runs after releasing the mutex. The ordinary and immortal allocators share
 one VM slab pool.
 
-The VM owns the address registry. Ordinary thread-local allocators initialize
-slabs in `TrackedBump` mode before registering them. On release, they verify
-that the slab is empty and unpinned, unregister it while it is initialized,
-then deinitialize it before returning it to the pool. The registry uses its
-own lock for updates. Reclamation looks up slabs without locking at a committed
-safepoint. `BumpHeap` uses `Bump` mode and skips registration. It records all
-slabs it acquires and returns them to the pool on explicit release or
-destruction, after its objects have been retired. Move operations transfer
-the slab list, allocation state, and pool association together. The VM's
-immortal allocator holds its slabs until shutdown. The stable heap can use
-the registry when it needs address-to-slab lookup.
+Each mapping starts on a 64 KiB boundary. Its first word holds a pointer
+to the owning `SlabAllocator` for the lifetime of the mapping, including
+cache reuse. Given an object start in a live slab, `SlabAllocator::from_object`
+masks off the low address bits and reads that pointer. A dedicated oversized
+mapping has only one object at the initial offset. Interior pointers and
+addresses of released mappings cannot use this lookup.
+
+Ordinary thread-local allocators initialize slabs in `TrackedBump` mode.
+Reclamation uses the backpointer to clear each retired object's valid bit.
+At batch release, the thread-local heap deinitializes empty, unpinned slabs
+before returning them to the pool. `BumpHeap` records all slabs it acquires
+and returns them on explicit release or destruction after retiring its
+objects. Move operations transfer the slab list, allocation state and pool
+association together. The VM's immortal allocator holds its slabs until
+shutdown.
 
 A newly mapped slab starts `Uninitialized`. The pool hands out and takes back
 slabs in that state. Allocation and reclamation methods require an initialized
-role. Heap destruction unmaps the remaining slabs after registry readers have
-stopped. Their entries live until registry destruction. The VM destroys its
-registry after the heaps.
+role. Pool destruction unmaps all remaining slabs.
 
 ```cpp
 explicit SlabAllocator(size_t mapping_size);

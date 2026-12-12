@@ -3,10 +3,8 @@
 #include "memory/managed_frame_roots.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/scoped_root.h"
-#include "memory/slab_address_registry.h"
 #include "memory/slab_allocator.h"
 #include "memory/slab_pool.h"
-#include "runtime/fatal.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 
@@ -20,9 +18,8 @@ namespace cl
         class ReclamationContext
         {
         public:
-            ReclamationContext(SlabPool &pool, SlabAddressRegistry &registry,
-                               std::vector<HeapObject *> &zct)
-                : slab_pool(pool), slab_registry(registry), current_zct(zct)
+            ReclamationContext(SlabPool &pool, std::vector<HeapObject *> &zct)
+                : slab_pool(pool), current_zct(zct)
             {
             }
 
@@ -68,8 +65,7 @@ namespace cl
             {
                 for(SlabAllocator *slab: release_candidates)
                 {
-                    ThreadLocalHeap::release_slab_if_empty(
-                        &slab_pool, &slab_registry, slab);
+                    ThreadLocalHeap::release_slab_if_empty(&slab_pool, slab);
                 }
             }
 
@@ -123,18 +119,13 @@ namespace cl
 
             void finish_reclaim_object(HeapObject *obj)
             {
-                SlabAllocator *slab = slab_registry.find_slab_unlocked(obj);
-                if(unlikely(slab == nullptr))
-                {
-                    fatal("missing slab for heap address");
-                }
+                SlabAllocator *slab = SlabAllocator::from_object(obj);
                 obj->set_lifecycle_state(HeapLifecycleState::Dead);
                 slab->tracked_bump_clear_valid_object(obj);
                 remember_release_candidate(slab);
             }
 
             SlabPool &slab_pool;
-            SlabAddressRegistry &slab_registry;
             std::vector<HeapObject *> &current_zct;
             absl::flat_hash_set<SlabAllocator *> release_candidate_set;
             std::vector<SlabAllocator *> release_candidates;
@@ -255,8 +246,7 @@ namespace cl
     {
         std::vector<HeapObject *> &zero_count_table = thread.zero_count_table;
         ReclamationContext reclamation_context(
-            thread.get_machine()->get_slab_pool(),
-            thread.get_machine()->slab_address_registry(), zero_count_table);
+            thread.get_machine()->get_slab_pool(), zero_count_table);
         ThreadState::ActivationScope active_thread(&thread);
         process_zero_count_table_entries(zero_count_table, roots,
                                          reclamation_context);
