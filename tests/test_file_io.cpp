@@ -57,12 +57,11 @@ TEST(FileIO, SharedLayoutHasFivePythonSlotsAndNoCleanupHook)
     EXPECT_EQ(sizeof(RawIOBaseObject), CL_OFFSETOF(FileIOObject, name));
     EXPECT_EQ(sizeof(InlineSlotObject) + 5 * sizeof(Value),
               CL_OFFSETOF(FileIOObject, fd));
-    const auto &release =
-        native_layout_descriptor_for(NativeLayoutId::FileIO).release;
-    EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
-    EXPECT_EQ(InlineSlotObject::native_static_release_count() + 5,
-              release.static_release_count);
-    EXPECT_EQ(nullptr, release.custom_release);
+    const auto &references =
+        native_layout_descriptor_for(NativeLayoutId::FileIO).references;
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+    EXPECT_EQ(InlineSlotObject::native_static_reference_count() + 5,
+              references.static_reference_count);
     EXPECT_EQ(sizeof(FileIOObject),
               native_layout_descriptor_for(NativeLayoutId::FileIO)
                   .object_size.static_size_in_bytes);
@@ -80,12 +79,12 @@ TEST(IOBase, NativePrefixMetadataAndMostDerivedStorage)
     for(auto layout: {NativeLayoutId::IOBase, NativeLayoutId::RawIOBase,
                       NativeLayoutId::BufferedIOBase})
     {
-        const auto &release = native_layout_descriptor_for(layout).release;
+        const auto &references =
+            native_layout_descriptor_for(layout).references;
         EXPECT_TRUE(native_layout_has_inline_slots(layout));
-        EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
-        EXPECT_EQ(InlineSlotObject::native_static_release_count() + 1,
-                  release.static_release_count);
-        EXPECT_EQ(nullptr, release.custom_release);
+        EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+        EXPECT_EQ(InlineSlotObject::native_static_reference_count() + 1,
+                  references.static_reference_count);
         EXPECT_TRUE(native_inline_slot_capacity_is_valid(layout, 1));
         EXPECT_FALSE(native_inline_slot_capacity_is_valid(layout, 2));
     }

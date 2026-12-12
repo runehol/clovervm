@@ -83,8 +83,8 @@ namespace cl
     void visit_weak_reference_units(HeapObject *object, WeakUnitVisitor visitor)
     {
         assert(object != nullptr);
-        const ReleaseDescriptor &descriptor =
-            native_layout_descriptor_for(object->native_layout_id()).release;
+        const ReferenceDescriptor &descriptor =
+            native_layout_descriptor_for(object->native_layout_id()).references;
         if(descriptor.visit_weak_units != nullptr)
         {
             descriptor.visit_weak_units(object, visitor);
@@ -113,7 +113,7 @@ namespace cl
         assert(copy_size <= allocated_size);
         return NativeLayoutInfo{
             allocated_size, copy_size,
-            resolve_ordinary_reference_span(obj, descriptor.release)};
+            resolve_ordinary_reference_span(obj, descriptor.references)};
     }
 
 }  // namespace cl

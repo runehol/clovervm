@@ -18,81 +18,55 @@
 
 namespace cl
 {
-    struct ReleaseDescriptor
+    struct ReferenceDescriptor
     {
-        ReleaseKind kind;
+        ReferenceKind kind;
         bool has_custom_strong_slots;
         uint16_t count_offset_words;
-        uint32_t static_release_count;
+        uint32_t static_reference_count;
         uint64_t value_offset_words;
-        uint32_t additional_release_count;
-        void (*custom_release)(HeapObject *);
-        // Runs after all managed ownership has been released. Independent of
-        // whether the references use an ordinary span or custom release.
-        void (*destroy)(HeapObject *);
+        uint32_t additional_reference_count;
         void (*visit_weak_units)(HeapObject *, WeakUnitVisitor);
 
-        static constexpr ReleaseDescriptor
-        static_span(uint64_t value_offset_words, uint32_t release_count)
+        static constexpr ReferenceDescriptor
+        static_span(uint64_t value_offset_words, uint32_t reference_count)
         {
-            return ReleaseDescriptor{ReleaseKind::StaticSpan,
-                                     false,
-                                     0,
-                                     release_count,
-                                     value_offset_words,
-                                     0,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr};
+            return ReferenceDescriptor{
+                ReferenceKind::StaticSpan, false, 0,      reference_count,
+                value_offset_words,        0,     nullptr};
         }
 
-        static constexpr ReleaseDescriptor
+        static constexpr ReferenceDescriptor
         dynamic_smi_span(uint16_t count_offset_words,
                          uint64_t value_offset_words,
-                         uint32_t additional_release_count)
+                         uint32_t additional_reference_count)
         {
-            return ReleaseDescriptor{ReleaseKind::DynamicSmiSpan,
-                                     false,
-                                     count_offset_words,
-                                     0,
-                                     value_offset_words,
-                                     additional_release_count,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr};
+            return ReferenceDescriptor{ReferenceKind::DynamicSmiSpan,
+                                       false,
+                                       count_offset_words,
+                                       0,
+                                       value_offset_words,
+                                       additional_reference_count,
+                                       nullptr};
         }
 
-        static constexpr ReleaseDescriptor
+        static constexpr ReferenceDescriptor
         dynamic_aux_span(uint64_t value_offset_words,
-                         uint32_t additional_release_count)
+                         uint32_t additional_reference_count)
         {
-            return ReleaseDescriptor{ReleaseKind::DynamicAuxSpan,
-                                     false,
-                                     0,
-                                     0,
-                                     value_offset_words,
-                                     additional_release_count,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr};
+            return ReferenceDescriptor{
+                ReferenceKind::DynamicAuxSpan, false,  0, 0, value_offset_words,
+                additional_reference_count,    nullptr};
         }
 
-        static constexpr ReleaseDescriptor
-        custom(void (*custom_release)(HeapObject *))
+        static constexpr ReferenceDescriptor custom()
         {
-            return ReleaseDescriptor{ReleaseKind::CustomRelease,
-                                     false,
-                                     0,
-                                     0,
-                                     0,
-                                     0,
-                                     custom_release,
-                                     nullptr,
-                                     nullptr};
+            return ReferenceDescriptor{
+                ReferenceKind::Custom, false, 0, 0, 0, 0, nullptr};
         }
     };
 
-    static_assert(sizeof(ReleaseDescriptor) == 48);
+    static_assert(sizeof(ReferenceDescriptor) == 32);
 
     struct OrdinaryReferenceSpan
     {
@@ -122,15 +96,15 @@ namespace cl
     // span.
     inline std::optional<OrdinaryReferenceSpan>
     resolve_ordinary_reference_span(const HeapObject *object,
-                                    const ReleaseDescriptor &descriptor)
+                                    const ReferenceDescriptor &descriptor)
     {
         assert(object != nullptr);
         switch(descriptor.kind)
         {
-            case ReleaseKind::StaticSpan:
+            case ReferenceKind::StaticSpan:
                 return OrdinaryReferenceSpan{descriptor.value_offset_words,
-                                             descriptor.static_release_count};
-            case ReleaseKind::DynamicSmiSpan:
+                                             descriptor.static_reference_count};
+            case ReferenceKind::DynamicSmiSpan:
                 {
                     Value count_value =
                         *(reinterpret_cast<const Value *>(object) +
@@ -141,18 +115,18 @@ namespace cl
                     return OrdinaryReferenceSpan{
                         descriptor.value_offset_words,
                         static_cast<uint64_t>(dynamic_count) +
-                            descriptor.additional_release_count};
+                            descriptor.additional_reference_count};
                 }
-            case ReleaseKind::DynamicAuxSpan:
+            case ReferenceKind::DynamicAuxSpan:
                 return OrdinaryReferenceSpan{
                     descriptor.value_offset_words,
                     static_cast<uint64_t>(
                         object->native_layout_aux_count_value()) +
-                        descriptor.additional_release_count};
-            case ReleaseKind::CustomRelease:
+                        descriptor.additional_reference_count};
+            case ReferenceKind::Custom:
                 return std::nullopt;
         }
-        assert(false && "invalid release descriptor kind");
+        assert(false && "invalid reference descriptor kind");
         __builtin_unreachable();
     }
 
@@ -178,15 +152,17 @@ namespace cl
 
     struct NativeLayoutDescriptor
     {
-        ReleaseDescriptor release;
+        ReferenceDescriptor references;
         ObjectSizeDescriptor object_size;
         // Null means preserve the complete object extent as opaque bytes.
         size_t (*custom_copy_size_in_bytes)(const HeapObject *);
+        void (*destroy)(HeapObject *);
     };
 
     static_assert(sizeof(NativeLayoutDescriptor) ==
-                  sizeof(ReleaseDescriptor) + sizeof(ObjectSizeDescriptor) +
-                      sizeof(size_t (*)(const HeapObject *)));
+                  sizeof(ReferenceDescriptor) + sizeof(ObjectSizeDescriptor) +
+                      sizeof(size_t (*)(const HeapObject *)) +
+                      sizeof(void (*)(HeapObject *)));
 
     struct NativeLayoutInfo
     {
@@ -221,15 +197,11 @@ namespace cl
             }
         }
 
-        template <typename T> struct NativeLayoutReleaseDescriptorBuilder
+        template <typename T> struct NativeLayoutReferenceDescriptorBuilder
         {
-            static constexpr ReleaseDescriptor build()
+            static constexpr ReferenceDescriptor build()
             {
-                ReleaseDescriptor descriptor = build_release();
-                if constexpr(requires { T::native_destroy; })
-                {
-                    descriptor.destroy = T::native_destroy;
-                }
+                ReferenceDescriptor descriptor = build_references();
                 descriptor.has_custom_strong_slots = has_custom_strong_slots<T>;
                 if constexpr(requires { T::native_visit_weak_units; })
                 {
@@ -239,32 +211,33 @@ namespace cl
             }
 
         private:
-            static constexpr ReleaseDescriptor build_release()
+            static constexpr ReferenceDescriptor build_references()
             {
-                if constexpr(T::native_release_kind == ReleaseKind::StaticSpan)
+                if constexpr(T::native_reference_kind ==
+                             ReferenceKind::StaticSpan)
                 {
-                    return ReleaseDescriptor::static_span(
+                    return ReferenceDescriptor::static_span(
                         T::native_value_offset_in_words(),
-                        T::native_static_release_count());
+                        T::native_static_reference_count());
                 }
-                else if constexpr(T::native_release_kind ==
-                                  ReleaseKind::DynamicSmiSpan)
+                else if constexpr(T::native_reference_kind ==
+                                  ReferenceKind::DynamicSmiSpan)
                 {
-                    return ReleaseDescriptor::dynamic_smi_span(
+                    return ReferenceDescriptor::dynamic_smi_span(
                         T::native_value_count_offset_in_words(),
                         T::native_value_offset_in_words(),
-                        T::native_additional_release_count());
+                        T::native_additional_reference_count());
                 }
-                else if constexpr(T::native_release_kind ==
-                                  ReleaseKind::DynamicAuxSpan)
+                else if constexpr(T::native_reference_kind ==
+                                  ReferenceKind::DynamicAuxSpan)
                 {
-                    return ReleaseDescriptor::dynamic_aux_span(
+                    return ReferenceDescriptor::dynamic_aux_span(
                         T::native_value_offset_in_words(),
-                        T::native_additional_release_count());
+                        T::native_additional_reference_count());
                 }
                 else
                 {
-                    return ReleaseDescriptor::custom(T::native_custom_release);
+                    return ReferenceDescriptor::custom();
                 }
             }
         };
@@ -301,6 +274,16 @@ namespace cl
             }
         }
 
+        template <typename T>
+        constexpr auto native_destroy_function() -> void (*)(HeapObject *)
+        {
+            if constexpr(requires { T::native_destroy; })
+            {
+                return T::native_destroy;
+            }
+            return nullptr;
+        }
+
 #define CL_DECLARE_NATIVE_LAYOUT(type)                                         \
     template <> struct NativeLayoutTraits<type::native_layout>                 \
     {                                                                          \
@@ -308,9 +291,10 @@ namespace cl
         static constexpr NativeLayoutId native_layout = type::native_layout;   \
         static constexpr const char *cpp_name = #type;                         \
         static constexpr NativeLayoutDescriptor descriptor = {                 \
-            NativeLayoutReleaseDescriptorBuilder<type>::build(),               \
+            NativeLayoutReferenceDescriptorBuilder<type>::build(),             \
             NativeLayoutObjectSizeDescriptorBuilder<type>::build(),            \
-            native_copy_size_function<type>()};                                \
+            native_copy_size_function<type>(),                                 \
+            native_destroy_function<type>()};                                  \
     }
 
         CL_NATIVE_LAYOUT_REGISTRY(CL_DECLARE_NATIVE_LAYOUT);
@@ -321,15 +305,15 @@ namespace cl
         }
 
         constexpr bool
-        release_descriptor_is_valid(const ReleaseDescriptor &descriptor)
+        reference_descriptor_is_valid(const ReferenceDescriptor &descriptor)
         {
             switch(descriptor.kind)
             {
-                case ReleaseKind::CustomRelease:
-                    return descriptor.custom_release != nullptr;
-                case ReleaseKind::StaticSpan:
-                case ReleaseKind::DynamicSmiSpan:
-                case ReleaseKind::DynamicAuxSpan:
+                case ReferenceKind::Custom:
+                    return descriptor.has_custom_strong_slots;
+                case ReferenceKind::StaticSpan:
+                case ReferenceKind::DynamicSmiSpan:
+                case ReferenceKind::DynamicAuxSpan:
                     return true;
             }
             return false;
@@ -351,10 +335,8 @@ namespace cl
         constexpr bool native_layout_descriptor_is_valid(
             const NativeLayoutDescriptor &descriptor)
         {
-            return release_descriptor_is_valid(descriptor.release) &&
-                   object_size_descriptor_is_valid(descriptor.object_size) &&
-                   (descriptor.release.kind != ReleaseKind::CustomRelease ||
-                    descriptor.release.has_custom_strong_slots);
+            return reference_descriptor_is_valid(descriptor.references) &&
+                   object_size_descriptor_is_valid(descriptor.object_size);
         }
 
         constexpr bool native_layout_descriptor_table_is_complete(
@@ -397,7 +379,7 @@ namespace cl
         static_assert(
             native_layout_descriptor_table_is_complete(
                 native_layout_descriptors),
-            "Every native layout ID must support release, strong slot "
+            "Every native layout ID must support references, strong slot "
             "enumeration and object-size queries");
     }  // namespace native_layout_descriptor_detail
 
@@ -432,8 +414,8 @@ namespace cl
     {
         assert(object != nullptr);
         NativeLayoutId layout = object->native_layout_id();
-        const ReleaseDescriptor &descriptor =
-            native_layout_descriptor_for(layout).release;
+        const ReferenceDescriptor &descriptor =
+            native_layout_descriptor_for(layout).references;
         auto span = resolve_ordinary_reference_span(object, descriptor);
         assert(span.has_value() || descriptor.has_custom_strong_slots);
         if(span)

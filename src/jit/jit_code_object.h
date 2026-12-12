@@ -52,7 +52,6 @@ namespace cl::jit
                     tagged_value_count_};
         }
 
-        static void release_managed_references(HeapObject *obj);
         static void destroy(HeapObject *obj);
         template <typename Visitor>
         void visit_custom_strong_slots(Visitor &&visitor)
@@ -63,7 +62,7 @@ namespace cl::jit
             }
         }
 
-        CL_DECLARE_CUSTOM_RELEASE(JitCodeObject, release_managed_references);
+        CL_DECLARE_CUSTOM_STRONG_SLOTS(JitCodeObject);
         CL_DECLARE_NATIVE_DESTROY(JitCodeObject, destroy);
         CL_DECLARE_STATIC_OBJECT_SIZE(JitCodeObject);
 

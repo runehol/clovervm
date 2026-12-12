@@ -80,17 +80,6 @@ namespace cl
         }
     }
 
-    void CodeObject::release_managed_references(HeapObject *obj)
-    {
-        assert(obj->native_layout_id() == native_layout);
-        CodeObject *code_object = static_cast<CodeObject *>(obj);
-
-        code_object->shape = nullptr;
-
-        code_object->inline_caches.clear();
-        code_object->constant_table.clear();
-    }
-
     void CodeObject::destroy(HeapObject *obj)
     {
         assert(obj->native_layout_id() == native_layout);

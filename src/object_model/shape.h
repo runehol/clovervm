@@ -275,7 +275,6 @@ namespace cl
         Value descriptor_names[1];
 
     public:
-        static void release_managed_references(HeapObject *obj);
         static void destroy(HeapObject *obj);
         template <typename Visitor>
         void visit_custom_strong_slots(Visitor &&visitor)
@@ -297,7 +296,7 @@ namespace cl
         static void visit_weak_reference_units(HeapObject *obj,
                                                WeakUnitVisitor visitor);
 
-        CL_DECLARE_CUSTOM_RELEASE(Shape, release_managed_references);
+        CL_DECLARE_CUSTOM_STRONG_SLOTS(Shape);
         CL_DECLARE_NATIVE_DESTROY(Shape, destroy);
         CL_DECLARE_VISIT_WEAK_UNITS(Shape, visit_weak_reference_units);
         CL_DECLARE_CUSTOM_OBJECT_SIZE(Shape, Shape::object_size_in_bytes);

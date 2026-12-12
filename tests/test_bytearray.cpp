@@ -19,22 +19,21 @@ using namespace cl;
 
 TEST(ByteArray, LayoutTracesOwnerBackingAndIterator)
 {
-    const auto &release =
-        native_layout_descriptor_for(NativeLayoutId::ByteArray).release;
-    EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
-    EXPECT_EQ(Object::native_static_release_count() +
+    const auto &references =
+        native_layout_descriptor_for(NativeLayoutId::ByteArray).references;
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+    EXPECT_EQ(Object::native_static_reference_count() +
                   RawArray<uint8_t>::embedded_value_count,
-              release.static_release_count);
-    EXPECT_EQ(nullptr, release.custom_release);
+              references.static_reference_count);
     EXPECT_EQ(sizeof(ByteArray),
               native_layout_descriptor_for(NativeLayoutId::ByteArray)
                   .object_size.static_size_in_bytes);
-    EXPECT_EQ(Object::native_static_release_count() + 2,
+    EXPECT_EQ(Object::native_static_reference_count() + 2,
               native_layout_descriptor_for(NativeLayoutId::ByteArrayIterator)
-                  .release.static_release_count);
-    EXPECT_EQ(ReleaseKind::StaticSpan,
+                  .references.static_reference_count);
+    EXPECT_EQ(ReferenceKind::StaticSpan,
               native_layout_descriptor_for(NativeLayoutId::RawArrayBacking)
-                  .release.kind);
+                  .references.kind);
 }
 
 TEST(HeavyByteArray, SemanticsAndCallbacksSurviveEverySafepointReclamation)

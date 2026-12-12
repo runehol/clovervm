@@ -730,7 +730,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
             size_t visited = 0;
             cl::visit_strong_reference_slots(
                 state.instance, [&](cl::HeapReferenceSlot) { ++visited; });
-            EXPECT_EQ(cl::InlineSlotObject::native_static_release_count() + 2,
+            EXPECT_EQ(cl::InlineSlotObject::native_static_reference_count() + 2,
                       visited);
         },
         &observation);

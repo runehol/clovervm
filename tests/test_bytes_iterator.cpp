@@ -30,13 +30,13 @@ TEST(BytesIterator, DescriptorAndSourceSlotAreCompleteAndRewritable)
         thread->make_object_value<Bytes>(std::span(payload)));
     TValue<BytesIterator> iterator(
         thread->make_object_value<BytesIterator>(source));
-    const auto &release =
-        native_layout_descriptor_for(NativeLayoutId::BytesIterator).release;
-    EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
-    EXPECT_EQ(Object::native_static_release_count() + 2,
-              release.static_release_count);
+    const auto &references =
+        native_layout_descriptor_for(NativeLayoutId::BytesIterator).references;
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+    EXPECT_EQ(Object::native_static_reference_count() + 2,
+              references.static_reference_count);
     EXPECT_EQ(sizeof(BytesIterator), object_size_in_bytes(iterator.extract()));
-    EXPECT_FALSE(release.has_custom_strong_slots);
+    EXPECT_FALSE(references.has_custom_strong_slots);
     size_t source_slots = 0;
     visit_strong_reference_slots(
         iterator.extract(), [&](HeapReferenceSlot slot) {

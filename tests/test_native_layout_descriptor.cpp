@@ -37,16 +37,16 @@ using namespace cl;
 
 namespace
 {
-    class CustomReleaseTestObject : public HeapObject
+    class CustomScannerTestObject : public HeapObject
     {
     public:
-        static void release_managed_references(HeapObject *) {}
-
-        CL_DECLARE_CUSTOM_RELEASE(CustomReleaseTestObject,
-                                  release_managed_references);
+        template <typename Visitor> void visit_custom_strong_slots(Visitor &&)
+        {
+        }
+        CL_DECLARE_CUSTOM_STRONG_SLOTS(CustomScannerTestObject);
     };
 
-    class StaticReleaseWithDestroyTestObject : public HeapObject
+    class StaticSpanWithDestroyTestObject : public HeapObject
     {
     public:
         static void destroy(HeapObject *) {}
@@ -55,9 +55,9 @@ namespace
         }
         static void visit_weak_reference_units(HeapObject *, WeakUnitVisitor) {}
 
-        CL_DECLARE_EMPTY_VALUE_SPAN(StaticReleaseWithDestroyTestObject);
-        CL_DECLARE_NATIVE_DESTROY(StaticReleaseWithDestroyTestObject, destroy);
-        CL_DECLARE_VISIT_WEAK_UNITS(StaticReleaseWithDestroyTestObject,
+        CL_DECLARE_EMPTY_VALUE_SPAN(StaticSpanWithDestroyTestObject);
+        CL_DECLARE_NATIVE_DESTROY(StaticSpanWithDestroyTestObject, destroy);
+        CL_DECLARE_VISIT_WEAK_UNITS(StaticSpanWithDestroyTestObject,
                                     visit_weak_reference_units);
     };
 
@@ -80,23 +80,22 @@ namespace
 
         // Compare every field with the unchanged type-directed builders, not
         // just the combined table's own traits or completeness predicate.
-        constexpr ReleaseDescriptor release =
-            detail::NativeLayoutReleaseDescriptorBuilder<T>::build();
-        EXPECT_EQ(release.kind, descriptor.release.kind);
-        EXPECT_EQ(release.count_offset_words,
-                  descriptor.release.count_offset_words);
-        EXPECT_EQ(release.static_release_count,
-                  descriptor.release.static_release_count);
-        EXPECT_EQ(release.value_offset_words,
-                  descriptor.release.value_offset_words);
-        EXPECT_EQ(release.additional_release_count,
-                  descriptor.release.additional_release_count);
-        EXPECT_EQ(release.custom_release, descriptor.release.custom_release);
-        EXPECT_EQ(release.destroy, descriptor.release.destroy);
-        EXPECT_EQ(release.has_custom_strong_slots,
-                  descriptor.release.has_custom_strong_slots);
-        EXPECT_EQ(release.visit_weak_units,
-                  descriptor.release.visit_weak_units);
+        constexpr ReferenceDescriptor references =
+            detail::NativeLayoutReferenceDescriptorBuilder<T>::build();
+        EXPECT_EQ(references.kind, descriptor.references.kind);
+        EXPECT_EQ(references.count_offset_words,
+                  descriptor.references.count_offset_words);
+        EXPECT_EQ(references.static_reference_count,
+                  descriptor.references.static_reference_count);
+        EXPECT_EQ(references.value_offset_words,
+                  descriptor.references.value_offset_words);
+        EXPECT_EQ(references.additional_reference_count,
+                  descriptor.references.additional_reference_count);
+        EXPECT_EQ(detail::native_destroy_function<T>(), descriptor.destroy);
+        EXPECT_EQ(references.has_custom_strong_slots,
+                  descriptor.references.has_custom_strong_slots);
+        EXPECT_EQ(references.visit_weak_units,
+                  descriptor.references.visit_weak_units);
 
         constexpr ObjectSizeDescriptor object_size =
             detail::NativeLayoutObjectSizeDescriptorBuilder<T>::build();
@@ -111,18 +110,18 @@ namespace
 
     template <typename T> void expect_static_native_layout_descriptor()
     {
-        const ReleaseDescriptor &release =
-            native_layout_descriptor_for(T::native_layout).release;
+        const ReferenceDescriptor &references =
+            native_layout_descriptor_for(T::native_layout).references;
 
-        EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
+        EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
         EXPECT_EQ(T::native_value_offset_in_words(),
-                  release.value_offset_words);
-        EXPECT_EQ(T::native_static_release_count(),
-                  release.static_release_count);
-        EXPECT_EQ(nullptr, release.custom_release);
-        EXPECT_EQ(nullptr, release.destroy);
-        EXPECT_FALSE(release.has_custom_strong_slots);
-        EXPECT_EQ(nullptr, release.visit_weak_units);
+                  references.value_offset_words);
+        EXPECT_EQ(T::native_static_reference_count(),
+                  references.static_reference_count);
+        EXPECT_EQ(nullptr,
+                  native_layout_descriptor_for(T::native_layout).destroy);
+        EXPECT_FALSE(references.has_custom_strong_slots);
+        EXPECT_EQ(nullptr, references.visit_weak_units);
 
         const ObjectSizeDescriptor &object_size =
             native_layout_descriptor_for(T::native_layout).object_size;
@@ -132,7 +131,7 @@ namespace
     }
 }  // namespace
 
-TEST(NativeLayoutDescriptor, ListUsesNativeStaticReleaseDescriptor)
+TEST(NativeLayoutDescriptor, ListUsesNativeStaticReferenceDescriptor)
 {
     expect_static_native_layout_descriptor<List>();
 }
@@ -156,7 +155,7 @@ TEST(NativeLayoutDescriptor, LayoutInfoCopiesCompleteFixedObject)
     ASSERT_TRUE(info.strong_span.has_value());
     EXPECT_EQ(Float::native_value_offset_in_words(),
               info.strong_span->value_offset_words);
-    EXPECT_EQ(Float::native_static_release_count(),
+    EXPECT_EQ(Float::native_static_reference_count(),
               info.strong_span->value_count);
     EXPECT_EQ(nullptr, native_layout_descriptor_for(Float::native_layout)
                            .custom_copy_size_in_bytes);
@@ -173,7 +172,7 @@ TEST(NativeLayoutDescriptor, LayoutInfoKeepsCustomScanningDistinctFromEmpty)
     EXPECT_EQ(sizeof(CodeObject), info.copy_size);
     EXPECT_FALSE(info.strong_span.has_value());
     EXPECT_TRUE(native_layout_descriptor_for(CodeObject::native_layout)
-                    .release.has_custom_strong_slots);
+                    .references.has_custom_strong_slots);
 }
 
 TEST(NativeLayoutDescriptor, LayoutInfoRawBackingCopiesAllReservedBytes)
@@ -220,7 +219,7 @@ TEST(NativeLayoutDescriptor, LayoutInfoTupleExcludesOnlyUnusedPlaceholder)
         EXPECT_EQ(info.allocated_size - (count == 0 ? sizeof(Value) : 0),
                   info.copy_size);
         ASSERT_TRUE(info.strong_span.has_value());
-        EXPECT_EQ(Tuple::native_additional_release_count() + count,
+        EXPECT_EQ(Tuple::native_additional_reference_count() + count,
                   info.strong_span->value_count);
     }
 }
@@ -282,14 +281,10 @@ TEST(NativeLayoutDescriptor, UnifiedCompletenessChecksBothPartsAndCustomScanner)
     EXPECT_FALSE(
         detail::native_layout_descriptor_table_is_complete(descriptors));
     descriptors[index] = original;
-    descriptors[index].release = ReleaseDescriptor::custom(nullptr);
+    descriptors[index].references = ReferenceDescriptor::custom();
     EXPECT_FALSE(
         detail::native_layout_descriptor_table_is_complete(descriptors));
-    descriptors[index].release = ReleaseDescriptor::custom(
-        CustomReleaseTestObject::release_managed_references);
-    EXPECT_FALSE(
-        detail::native_layout_descriptor_table_is_complete(descriptors));
-    descriptors[index].release.has_custom_strong_slots = true;
+    descriptors[index].references.has_custom_strong_slots = true;
     EXPECT_TRUE(
         detail::native_layout_descriptor_table_is_complete(descriptors));
 }
@@ -306,32 +301,32 @@ TEST(NativeLayoutDescriptor, UnifiedLookupRejectsInvalidTestOnlyAndOutOfRange)
 }
 #endif
 
-TEST(NativeLayoutDescriptor, CustomReleaseDeclarationBuildsDescriptor)
+TEST(NativeLayoutDescriptor, CustomScannerDeclarationBuildsDescriptor)
 {
-    const ReleaseDescriptor release =
-        native_layout_descriptor_detail::NativeLayoutReleaseDescriptorBuilder<
-            CustomReleaseTestObject>::build();
+    const ReferenceDescriptor references =
+        native_layout_descriptor_detail::NativeLayoutReferenceDescriptorBuilder<
+            CustomScannerTestObject>::build();
 
-    EXPECT_EQ(ReleaseKind::CustomRelease, release.kind);
-    EXPECT_EQ(CustomReleaseTestObject::release_managed_references,
-              release.custom_release);
-    EXPECT_EQ(nullptr, release.destroy);
-    EXPECT_FALSE(release.has_custom_strong_slots);
+    EXPECT_EQ(ReferenceKind::Custom, references.kind);
+    EXPECT_TRUE(references.has_custom_strong_slots);
+    EXPECT_EQ(nullptr, native_layout_descriptor_detail::native_destroy_function<
+                           CustomScannerTestObject>());
 }
 
 TEST(NativeLayoutDescriptor,
-     OrdinaryReleaseCanHaveIndependentScanningAndDestruction)
+     OrdinarySpanCanHaveIndependentScanningAndDestruction)
 {
-    const ReleaseDescriptor release =
-        native_layout_descriptor_detail::NativeLayoutReleaseDescriptorBuilder<
-            StaticReleaseWithDestroyTestObject>::build();
+    const ReferenceDescriptor references =
+        native_layout_descriptor_detail::NativeLayoutReferenceDescriptorBuilder<
+            StaticSpanWithDestroyTestObject>::build();
 
-    EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
-    EXPECT_EQ(nullptr, release.custom_release);
-    EXPECT_EQ(StaticReleaseWithDestroyTestObject::destroy, release.destroy);
-    EXPECT_TRUE(release.has_custom_strong_slots);
-    EXPECT_EQ(StaticReleaseWithDestroyTestObject::visit_weak_reference_units,
-              release.visit_weak_units);
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+    EXPECT_EQ(StaticSpanWithDestroyTestObject::destroy,
+              native_layout_descriptor_detail::native_destroy_function<
+                  StaticSpanWithDestroyTestObject>());
+    EXPECT_TRUE(references.has_custom_strong_slots);
+    EXPECT_EQ(StaticSpanWithDestroyTestObject::visit_weak_reference_units,
+              references.visit_weak_units);
 }
 
 TEST(NativeLayoutDescriptor, ResolvesOrdinaryStaticReferenceSpan)
@@ -340,19 +335,19 @@ TEST(NativeLayoutDescriptor, ResolvesOrdinaryStaticReferenceSpan)
     ThreadState::ActivationScope activation_scope(context.thread());
     Float *object = context.thread()->make_object_raw<Float>(1.5);
     auto span = resolve_ordinary_reference_span(
-        object, native_layout_descriptor_for(Float::native_layout).release);
+        object, native_layout_descriptor_for(Float::native_layout).references);
 
     ASSERT_TRUE(span.has_value());
     EXPECT_EQ(Object::native_value_offset_in_words(), span->value_offset_words);
-    EXPECT_EQ(Object::native_static_release_count(), span->value_count);
+    EXPECT_EQ(Object::native_static_reference_count(), span->value_count);
 }
 
 TEST(NativeLayoutDescriptor, EmptyOrdinarySpanIsSupported)
 {
     RawArrayBacking backing(0);
     auto span = resolve_ordinary_reference_span(
-        &backing,
-        native_layout_descriptor_for(RawArrayBacking::native_layout).release);
+        &backing, native_layout_descriptor_for(RawArrayBacking::native_layout)
+                      .references);
 
     ASSERT_TRUE(span.has_value());
     EXPECT_EQ(0u, span->value_offset_words);
@@ -364,7 +359,8 @@ TEST(NativeLayoutDescriptor, OrdinarySpanPreservesLargeStartingOffset)
     // Resolve metadata only; no storage at this offset needs to be accessed.
     HeapObject header(NativeLayoutId::TestOnly);
     uint64_t offset = uint64_t{UINT32_MAX} + 1;
-    ReleaseDescriptor descriptor = ReleaseDescriptor::static_span(offset, 0);
+    ReferenceDescriptor descriptor =
+        ReferenceDescriptor::static_span(offset, 0);
     auto span = resolve_ordinary_reference_span(&header, descriptor);
 
     ASSERT_TRUE(span.has_value());
@@ -379,8 +375,8 @@ TEST(NativeLayoutDescriptor, ResolvesSmiReferenceCountWithoutNarrowing)
     uint64_t count = uint64_t{UINT32_MAX} + 1;
     ValueArrayBacking backing(count);
     auto span = resolve_ordinary_reference_span(
-        &backing,
-        native_layout_descriptor_for(ValueArrayBacking::native_layout).release);
+        &backing, native_layout_descriptor_for(ValueArrayBacking::native_layout)
+                      .references);
 
     ASSERT_TRUE(span.has_value());
     EXPECT_EQ(ValueArrayBacking::native_value_offset_in_words(),
@@ -388,7 +384,7 @@ TEST(NativeLayoutDescriptor, ResolvesSmiReferenceCountWithoutNarrowing)
     EXPECT_EQ(count, span->value_count);
 }
 
-TEST(NativeLayoutDescriptor, CustomReleaseDoesNotResolveAsAnEmptySpan)
+TEST(NativeLayoutDescriptor, CustomScannerDoesNotResolveAsAnEmptySpan)
 {
     for(NativeLayoutId layout:
         {NativeLayoutId::CodeObject, NativeLayoutId::Shape,
@@ -397,17 +393,19 @@ TEST(NativeLayoutDescriptor, CustomReleaseDoesNotResolveAsAnEmptySpan)
         SCOPED_TRACE(static_cast<uint32_t>(layout));
         // Custom handling must not inspect payload fields or run a deallocator.
         HeapObject header(layout);
-        EXPECT_FALSE(resolve_ordinary_reference_span(
-                         &header, native_layout_descriptor_for(layout).release)
-                         .has_value());
+        EXPECT_FALSE(
+            resolve_ordinary_reference_span(
+                &header, native_layout_descriptor_for(layout).references)
+                .has_value());
     }
 }
 
-TEST(NativeLayoutDescriptor, ListNativeReleaseCountIncludesInheritedObjectCells)
+TEST(NativeLayoutDescriptor,
+     ListNativeReferenceCountIncludesInheritedObjectCells)
 {
-    EXPECT_EQ(Object::native_static_release_count() +
+    EXPECT_EQ(Object::native_static_reference_count() +
                   ValueArray<Value>::embedded_value_count,
-              List::native_static_release_count());
+              List::native_static_reference_count());
 }
 
 TEST(NativeLayoutDescriptor, ObjectCarriesSharedOverflowStorage)
@@ -418,8 +416,8 @@ TEST(NativeLayoutDescriptor, ObjectCarriesSharedOverflowStorage)
     EXPECT_TRUE(native_layout_has_inline_slots(NativeLayoutId::Exception));
     EXPECT_TRUE(native_layout_has_inline_slots(NativeLayoutId::StopIteration));
     EXPECT_FALSE(native_layout_has_inline_slots(NativeLayoutId::List));
-    EXPECT_EQ(Object::native_static_release_count(),
-              InlineSlotObject::native_static_release_count());
+    EXPECT_EQ(Object::native_static_reference_count(),
+              InlineSlotObject::native_static_reference_count());
 }
 
 TEST(NativeLayoutDescriptor, NonSlotBuiltinClassesHaveZeroInlineCapacity)
@@ -509,12 +507,12 @@ TEST(NativeLayoutDescriptor, DynamicInstanceCapacityIsCheckedBeforeAllocation)
 }
 #endif
 
-TEST(NativeLayoutDescriptor, ModuleObjectReleaseCountCoversManagedFields)
+TEST(NativeLayoutDescriptor, ModuleObjectReferenceCountCoversManagedFields)
 {
-    EXPECT_EQ(InlineSlotObject::native_static_release_count() +
+    EXPECT_EQ(InlineSlotObject::native_static_reference_count() +
                   ModuleObject::module_inline_storage_slot_count + 2 +
                   HeapPtrArray<ValidityCell>::embedded_value_count,
-              ModuleObject::native_static_release_count());
+              ModuleObject::native_static_reference_count());
     expect_static_native_layout_descriptor<ModuleObject>();
 }
 
@@ -539,15 +537,16 @@ TEST(NativeLayout, ObjectAndValueConversionHelpersUseExactLayout)
     EXPECT_EQ(nullptr, try_native_cast<String>(Value::None()));
 }
 
-TEST(NativeLayoutDescriptor, ListNativeReleaseSpanStartsAtInheritedObjectCells)
+TEST(NativeLayoutDescriptor,
+     ListNativeReferenceSpanStartsAtInheritedObjectCells)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(List::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(List::native_layout).references;
 
     EXPECT_EQ(Object::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(List::native_static_release_count(),
-              release.static_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(List::native_static_reference_count(),
+              references.static_reference_count);
 }
 
 TEST(NativeLayoutDescriptor, FixedObjectSubclassesUseNativeStaticDescriptors)
@@ -613,7 +612,7 @@ static TValue<CodeObject> make_one_freevar_code(test::VmTestContext &context)
         TValue<CodeObject>::from_oop(builder.finalize().value()));
 }
 
-TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritableAndReleased)
+TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritable)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -728,16 +727,16 @@ TEST(NativeLayoutDescriptor, FunctionConstructionRejectsInvalidClosures)
                  "contains a non-cell value");
 }
 
-TEST(NativeLayoutDescriptor, BigIntUsesInheritedObjectReleaseDescriptor)
+TEST(NativeLayoutDescriptor, BigIntUsesInheritedObjectReferenceDescriptor)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(BigInt::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(BigInt::native_layout).references;
 
-    EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
     EXPECT_EQ(Object::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(Object::native_static_release_count(),
-              release.static_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(Object::native_static_reference_count(),
+              references.static_reference_count);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(BigInt::native_layout).object_size;
@@ -784,14 +783,14 @@ TEST(NativeLayoutDescriptor, BigIntZeroAllocationStillHasOneDigitSlot)
 TEST(NativeLayoutDescriptor, ValidityCellUsesEmptyStaticDescriptor)
 {
     expect_static_native_layout_descriptor<ValidityCell>();
-    EXPECT_EQ(0u, ValidityCell::native_static_release_count());
+    EXPECT_EQ(0u, ValidityCell::native_static_reference_count());
 }
 
 TEST(NativeLayoutDescriptor, HandleChunkUsesStaticManagedCellSpan)
 {
     expect_static_native_layout_descriptor<HandleChunk>();
     EXPECT_EQ(HandleChunk::CellCount,
-              HandleChunk::native_static_release_count());
+              HandleChunk::native_static_reference_count());
 }
 
 TEST(NativeHandle, ArgumentHandleAliasesOriginalRootedSlot)
@@ -890,32 +889,32 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
     }
 }
 
-TEST(NativeLayoutDescriptor, ScopeUsesNativeStaticReleaseDescriptor)
+TEST(NativeLayoutDescriptor, ScopeUsesNativeStaticReferenceDescriptor)
 {
     expect_static_native_layout_descriptor<Scope>();
 }
 
-TEST(NativeLayoutDescriptor, ScopeNativeReleaseSpanStartsAtParentScope)
+TEST(NativeLayoutDescriptor, ScopeNativeReferenceSpanStartsAtParentScope)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(Scope::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(Scope::native_layout).references;
 
     EXPECT_EQ(Scope::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(Scope::native_static_release_count(),
-              release.static_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(Scope::native_static_reference_count(),
+              references.static_reference_count);
 }
 
-TEST(NativeLayoutDescriptor, StringUsesStaticReleaseAndCustomObjectSize)
+TEST(NativeLayoutDescriptor, StringUsesStaticReferencesAndCustomObjectSize)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(String::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(String::native_layout).references;
 
-    EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
     EXPECT_EQ(String::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(String::native_static_release_count(),
-              release.static_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(String::native_static_reference_count(),
+              references.static_reference_count);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(String::native_layout).object_size;
@@ -984,31 +983,31 @@ TEST(NativeLayoutDescriptor, StringCustomObjectSizeUsesStoredCount)
 }
 
 TEST(NativeLayoutDescriptor,
-     StringNativeReleaseSpanStartsAtInheritedObjectCells)
+     StringNativeReferenceSpanStartsAtInheritedObjectCells)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(String::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(String::native_layout).references;
 
     EXPECT_EQ(Object::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(String::native_static_release_count(),
-              release.static_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(String::native_static_reference_count(),
+              references.static_reference_count);
 }
 
-TEST(NativeLayoutDescriptor, TupleUsesDynamicSmiReleaseAndCustomObjectSize)
+TEST(NativeLayoutDescriptor, TupleUsesDynamicSmiReferencesAndCustomObjectSize)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(Tuple::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(Tuple::native_layout).references;
 
-    EXPECT_EQ(ReleaseKind::DynamicSmiSpan, release.kind);
+    EXPECT_EQ(ReferenceKind::DynamicSmiSpan, references.kind);
     EXPECT_EQ(Tuple::native_value_count_offset_in_words(),
-              release.count_offset_words);
+              references.count_offset_words);
     EXPECT_EQ(Tuple::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(Tuple::native_additional_release_count(),
-              release.additional_release_count);
-    EXPECT_EQ(Object::native_static_release_count() + 1,
-              release.additional_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(Tuple::native_additional_reference_count(),
+              references.additional_reference_count);
+    EXPECT_EQ(Object::native_static_reference_count() + 1,
+              references.additional_reference_count);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(Tuple::native_layout).object_size;
@@ -1017,27 +1016,27 @@ TEST(NativeLayoutDescriptor, TupleUsesDynamicSmiReleaseAndCustomObjectSize)
     ASSERT_NE(nullptr, object_size.custom_size_in_bytes);
 }
 
-TEST(NativeLayoutDescriptor, CompactTupleDynamicSmiReleaseSpanUsesStoredCount)
+TEST(NativeLayoutDescriptor, CompactTupleDynamicSmiReferenceSpanUsesStoredCount)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     Tuple *tuple = context.thread()->make_object_raw<Tuple>(3);
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(Tuple::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(Tuple::native_layout).references;
 
     Value count_value =
-        *(reinterpret_cast<Value *>(tuple) + release.count_offset_words);
+        *(reinterpret_cast<Value *>(tuple) + references.count_offset_words);
     ASSERT_TRUE(count_value.is_smi());
     EXPECT_EQ(3, count_value.get_smi());
     EXPECT_EQ(Object::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(Tuple::native_additional_release_count(),
-              release.additional_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(Tuple::native_additional_reference_count(),
+              references.additional_reference_count);
 
-    auto span = resolve_ordinary_reference_span(tuple, release);
+    auto span = resolve_ordinary_reference_span(tuple, references);
     ASSERT_TRUE(span.has_value());
     EXPECT_EQ(Object::native_value_offset_in_words(), span->value_offset_words);
-    EXPECT_EQ(3u + Object::native_static_release_count() + 1,
+    EXPECT_EQ(3u + Object::native_static_reference_count() + 1,
               span->value_count);
 }
 
@@ -1057,18 +1056,19 @@ TEST(NativeLayoutDescriptor, TupleCustomObjectSizeUsesStoredCount)
     EXPECT_EQ(Tuple::allocation_size_for(5), object_size_in_bytes(tuple));
 }
 
-TEST(NativeLayoutDescriptor, InstanceUsesDynamicAuxReleaseAndCustomObjectSize)
+TEST(NativeLayoutDescriptor,
+     InstanceUsesDynamicAuxReferencesAndCustomObjectSize)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(Instance::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(Instance::native_layout).references;
 
-    EXPECT_EQ(ReleaseKind::DynamicAuxSpan, release.kind);
+    EXPECT_EQ(ReferenceKind::DynamicAuxSpan, references.kind);
     EXPECT_EQ(Instance::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(Instance::native_additional_release_count(),
-              release.additional_release_count);
-    EXPECT_EQ(InlineSlotObject::native_static_release_count(),
-              release.additional_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(Instance::native_additional_reference_count(),
+              references.additional_reference_count);
+    EXPECT_EQ(InlineSlotObject::native_static_reference_count(),
+              references.additional_reference_count);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(Instance::native_layout).object_size;
@@ -1096,21 +1096,21 @@ TEST(NativeLayoutDescriptor, InstanceAuxCountTracksInitializedInlineSlots)
     EXPECT_EQ(0u, small->native_layout_aux_count_value());
     EXPECT_EQ(0u, large->native_layout_aux_count_value());
 
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(Instance::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(Instance::native_layout).references;
 
     EXPECT_EQ(Object::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(Instance::native_additional_release_count(),
-              release.additional_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(Instance::native_additional_reference_count(),
+              references.additional_reference_count);
 
     for(Instance *instance: {small, large})
     {
-        auto span = resolve_ordinary_reference_span(instance, release);
+        auto span = resolve_ordinary_reference_span(instance, references);
         ASSERT_TRUE(span.has_value());
         EXPECT_EQ(Object::native_value_offset_in_words(),
                   span->value_offset_words);
-        EXPECT_EQ(InlineSlotObject::native_static_release_count(),
+        EXPECT_EQ(InlineSlotObject::native_static_reference_count(),
                   span->value_count);
         NativeLayoutInfo info = native_layout_info(instance);
         EXPECT_EQ(object_size_in_bytes(instance), info.allocated_size);
@@ -1123,10 +1123,10 @@ TEST(NativeLayoutDescriptor, InstanceAuxCountTracksInitializedInlineSlots)
 
     ASSERT_TRUE(
         large->set_own_property(small_name, Value::from_smi(1)).value());
-    auto span = resolve_ordinary_reference_span(large, release);
+    auto span = resolve_ordinary_reference_span(large, references);
     ASSERT_TRUE(span.has_value());
     // Seven cells are reserved, but only the initialized cell joins the span.
-    EXPECT_EQ(InlineSlotObject::native_static_release_count() + 1,
+    EXPECT_EQ(InlineSlotObject::native_static_reference_count() + 1,
               span->value_count);
     NativeLayoutInfo info = native_layout_info(large);
     EXPECT_EQ(Instance::allocation_size_for(uint32_t{7}), info.allocated_size);
@@ -1205,7 +1205,7 @@ TEST(NativeLayoutDescriptor, InstanceSizeStaysFixedAsInitializedSlotsChange)
     // extend the inline copy prefix.
     EXPECT_EQ(sizeof(Instance) + sizeof(Value), info.copy_size);
     ASSERT_TRUE(info.strong_span.has_value());
-    EXPECT_EQ(InlineSlotObject::native_static_release_count() + 1,
+    EXPECT_EQ(InlineSlotObject::native_static_reference_count() + 1,
               info.strong_span->value_count);
 }
 
@@ -1231,20 +1231,20 @@ TEST(NativeLayoutDescriptor,
     EXPECT_EQ(sizeof(Instance), info.allocated_size);
     EXPECT_EQ(sizeof(Instance), info.copy_size);
     ASSERT_TRUE(info.strong_span.has_value());
-    EXPECT_EQ(InlineSlotObject::native_static_release_count(),
+    EXPECT_EQ(InlineSlotObject::native_static_reference_count(),
               info.strong_span->value_count);
 }
 
-TEST(NativeLayoutDescriptor, CodeObjectUsesCustomReleaseDescriptor)
+TEST(NativeLayoutDescriptor, CodeObjectUsesCustomReferenceDescriptor)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(CodeObject::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(CodeObject::native_layout).references;
 
-    EXPECT_EQ(ReleaseKind::CustomRelease, release.kind);
-    EXPECT_EQ(CodeObject::release_managed_references, release.custom_release);
-    EXPECT_EQ(CodeObject::destroy, release.destroy);
-    EXPECT_TRUE(release.has_custom_strong_slots);
-    EXPECT_EQ(nullptr, release.visit_weak_units);
+    EXPECT_EQ(ReferenceKind::Custom, references.kind);
+    EXPECT_EQ(CodeObject::destroy,
+              native_layout_descriptor_for(CodeObject::native_layout).destroy);
+    EXPECT_TRUE(references.has_custom_strong_slots);
+    EXPECT_EQ(nullptr, references.visit_weak_units);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(CodeObject::native_layout).object_size;
@@ -1253,16 +1253,16 @@ TEST(NativeLayoutDescriptor, CodeObjectUsesCustomReleaseDescriptor)
     EXPECT_EQ(sizeof(CodeObject), object_size.static_size_in_bytes);
 }
 
-TEST(NativeLayoutDescriptor, ShapeUsesCustomReleaseAndCustomObjectSize)
+TEST(NativeLayoutDescriptor, ShapeUsesCustomScanningAndCustomObjectSize)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(Shape::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(Shape::native_layout).references;
 
-    EXPECT_EQ(ReleaseKind::CustomRelease, release.kind);
-    EXPECT_EQ(Shape::release_managed_references, release.custom_release);
-    EXPECT_EQ(Shape::destroy, release.destroy);
-    EXPECT_TRUE(release.has_custom_strong_slots);
-    EXPECT_EQ(Shape::visit_weak_reference_units, release.visit_weak_units);
+    EXPECT_EQ(ReferenceKind::Custom, references.kind);
+    EXPECT_EQ(Shape::destroy,
+              native_layout_descriptor_for(Shape::native_layout).destroy);
+    EXPECT_TRUE(references.has_custom_strong_slots);
+    EXPECT_EQ(Shape::visit_weak_reference_units, references.visit_weak_units);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(Shape::native_layout).object_size;
@@ -1283,15 +1283,15 @@ TEST(NativeLayoutDescriptor, ShapeNativeObjectSizeUsesPropertyCount)
     EXPECT_EQ(Shape::allocation_size_for(3), object_size_in_bytes(shape));
 }
 
-TEST(NativeLayoutDescriptor, OverflowSlotsUsesDynamicAuxReleaseDescriptor)
+TEST(NativeLayoutDescriptor, OverflowSlotsUsesDynamicAuxReferenceDescriptor)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(OverflowSlots::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(OverflowSlots::native_layout).references;
 
-    EXPECT_EQ(ReleaseKind::DynamicAuxSpan, release.kind);
+    EXPECT_EQ(ReferenceKind::DynamicAuxSpan, references.kind);
     EXPECT_EQ(OverflowSlots::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(0u, release.additional_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(0u, references.additional_reference_count);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(OverflowSlots::native_layout).object_size;
@@ -1300,21 +1300,21 @@ TEST(NativeLayoutDescriptor, OverflowSlotsUsesDynamicAuxReleaseDescriptor)
     ASSERT_NE(nullptr, object_size.custom_size_in_bytes);
 }
 
-TEST(NativeLayoutDescriptor, OverflowSlotsNativeReleaseSpanUsesCapacity)
+TEST(NativeLayoutDescriptor, OverflowSlotsNativeReferenceSpanUsesCapacity)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     OverflowSlots *overflow_slots =
         context.thread()->make_internal_raw<OverflowSlots>(2, 5);
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(OverflowSlots::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(OverflowSlots::native_layout).references;
 
     EXPECT_EQ(OverflowSlots::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(0u, release.additional_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(0u, references.additional_reference_count);
     EXPECT_EQ(5u, overflow_slots->native_layout_aux_count_value());
 
-    auto span = resolve_ordinary_reference_span(overflow_slots, release);
+    auto span = resolve_ordinary_reference_span(overflow_slots, references);
     ASSERT_TRUE(span.has_value());
     EXPECT_EQ(OverflowSlots::native_value_offset_in_words(),
               span->value_offset_words);
@@ -1332,13 +1332,13 @@ TEST(NativeLayoutDescriptor, OverflowSlotsNativeObjectSizeUsesCapacity)
               object_size_in_bytes(overflow_slots));
 }
 
-TEST(NativeLayoutDescriptor, RawArrayBackingUsesEmptyReleaseDescriptor)
+TEST(NativeLayoutDescriptor, RawArrayBackingUsesEmptyReferenceDescriptor)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(RawArrayBacking::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(RawArrayBacking::native_layout).references;
 
-    EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
-    EXPECT_EQ(0u, release.static_release_count);
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+    EXPECT_EQ(0u, references.static_reference_count);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(RawArrayBacking::native_layout)
@@ -1359,17 +1359,18 @@ TEST(NativeLayoutDescriptor, RawArrayBackingNativeObjectSizeUsesStorageBytes)
               object_size_in_bytes(backing));
 }
 
-TEST(NativeLayoutDescriptor, ValueArrayBackingUsesDynamicSmiReleaseDescriptor)
+TEST(NativeLayoutDescriptor, ValueArrayBackingUsesDynamicSmiReferenceDescriptor)
 {
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(ValueArrayBacking::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(ValueArrayBacking::native_layout)
+            .references;
 
-    EXPECT_EQ(ReleaseKind::DynamicSmiSpan, release.kind);
+    EXPECT_EQ(ReferenceKind::DynamicSmiSpan, references.kind);
     EXPECT_EQ(ValueArrayBacking::native_value_count_offset_in_words(),
-              release.count_offset_words);
+              references.count_offset_words);
     EXPECT_EQ(ValueArrayBacking::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(0u, release.additional_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(0u, references.additional_reference_count);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(ValueArrayBacking::native_layout)
@@ -1379,18 +1380,19 @@ TEST(NativeLayoutDescriptor, ValueArrayBackingUsesDynamicSmiReleaseDescriptor)
     ASSERT_NE(nullptr, object_size.custom_size_in_bytes);
 }
 
-TEST(NativeLayoutDescriptor, ValueArrayBackingNativeReleaseSpanUsesCellCount)
+TEST(NativeLayoutDescriptor, ValueArrayBackingNativeReferenceSpanUsesCellCount)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     ValueArrayBacking *backing =
         context.thread()->make_internal_raw<ValueArrayBacking>(7);
-    const ReleaseDescriptor &release =
-        native_layout_descriptor_for(ValueArrayBacking::native_layout).release;
+    const ReferenceDescriptor &references =
+        native_layout_descriptor_for(ValueArrayBacking::native_layout)
+            .references;
 
     EXPECT_EQ(7u, backing->value_cell_count());
     EXPECT_EQ(ValueArrayBacking::native_value_offset_in_words(),
-              release.value_offset_words);
+              references.value_offset_words);
     EXPECT_EQ(ValueArrayBacking::allocation_size_for(7),
               object_size_in_bytes(backing));
 }
@@ -1429,18 +1431,19 @@ TEST(NativeLayoutDescriptor, ValueArrayBackingRejectsCellCountOutsideSmiRange)
         "VM array backing count exceeds SMI range");
 }
 
-TEST(NativeLayoutDescriptor, HeapPtrArrayBackingUsesDynamicSmiReleaseDescriptor)
+TEST(NativeLayoutDescriptor,
+     HeapPtrArrayBackingUsesDynamicSmiReferenceDescriptor)
 {
-    const ReleaseDescriptor &release =
+    const ReferenceDescriptor &references =
         native_layout_descriptor_for(HeapPtrArrayBacking::native_layout)
-            .release;
+            .references;
 
-    EXPECT_EQ(ReleaseKind::DynamicSmiSpan, release.kind);
+    EXPECT_EQ(ReferenceKind::DynamicSmiSpan, references.kind);
     EXPECT_EQ(HeapPtrArrayBacking::native_value_count_offset_in_words(),
-              release.count_offset_words);
+              references.count_offset_words);
     EXPECT_EQ(HeapPtrArrayBacking::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(0u, release.additional_release_count);
+              references.value_offset_words);
+    EXPECT_EQ(0u, references.additional_reference_count);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(HeapPtrArrayBacking::native_layout)
@@ -1450,20 +1453,22 @@ TEST(NativeLayoutDescriptor, HeapPtrArrayBackingUsesDynamicSmiReleaseDescriptor)
     ASSERT_NE(nullptr, object_size.custom_size_in_bytes);
 }
 
-TEST(NativeLayoutDescriptor, HeapPtrArrayBackingNativeReleaseSpanUsesCellCount)
+TEST(NativeLayoutDescriptor,
+     HeapPtrArrayBackingNativeReferenceSpanUsesCellCount)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     HeapPtrArrayBacking *backing =
         context.thread()->make_internal_raw<HeapPtrArrayBacking>(3);
-    const ReleaseDescriptor &release =
+    const ReferenceDescriptor &references =
         native_layout_descriptor_for(HeapPtrArrayBacking::native_layout)
-            .release;
+            .references;
 
     EXPECT_EQ(3u, backing->value_cell_count());
     EXPECT_EQ(HeapPtrArrayBacking::native_value_offset_in_words(),
-              release.value_offset_words);
-    EXPECT_EQ(reinterpret_cast<Value *>(backing) + release.value_offset_words,
+              references.value_offset_words);
+    EXPECT_EQ(reinterpret_cast<Value *>(backing) +
+                  references.value_offset_words,
               reinterpret_cast<Value *>(backing->elements));
     EXPECT_EQ(HeapPtrArrayBacking::allocation_size_for(3),
               object_size_in_bytes(backing));
@@ -1511,11 +1516,11 @@ TEST(NativeLayoutDescriptor, TestOnlyDescriptorsAreInvalid)
     const auto &descriptors =
         native_layout_descriptor_detail::native_layout_descriptors;
     const NativeLayoutDescriptor &descriptor = descriptors[test_only_index];
-    const ReleaseDescriptor &release = descriptor.release;
+    const ReferenceDescriptor &references = descriptor.references;
     const ObjectSizeDescriptor &object_size = descriptor.object_size;
 
-    EXPECT_FALSE(
-        native_layout_descriptor_detail::release_descriptor_is_valid(release));
+    EXPECT_FALSE(native_layout_descriptor_detail::reference_descriptor_is_valid(
+        references));
     EXPECT_FALSE(
         native_layout_descriptor_detail::object_size_descriptor_is_valid(
             object_size));

@@ -58,7 +58,7 @@ namespace cl::jit
         }
     }  // namespace
 
-    TEST(JitCodeObject, ReleasesPoolOwnershipBeforeNativeDestruction)
+    TEST(JitCodeObject, NativeDestructionLeavesCodeCacheStorageIntact)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -72,16 +72,11 @@ namespace cl::jit
             published.constant_pool(), published.tagged_value_count(),
             published.encoded_code_size(), 0);
 
-        const ReleaseDescriptor &descriptor =
-            native_layout_descriptor_for(JitCodeObject::native_layout).release;
-        EXPECT_EQ(JitCodeObject::release_managed_references,
-                  descriptor.custom_release);
-        EXPECT_EQ(JitCodeObject::destroy, descriptor.destroy);
-        descriptor.custom_release(jit_code);
-        EXPECT_TRUE(published.tagged_values()[0].is_not_present());
-
+        const auto &descriptor =
+            native_layout_descriptor_for(JitCodeObject::native_layout);
+        ASSERT_EQ(JitCodeObject::destroy, descriptor.destroy);
         descriptor.destroy(jit_code);
-        EXPECT_TRUE(published.tagged_values()[0].is_not_present());
+        EXPECT_EQ(child.raw_value(), published.tagged_values()[0]);
     }
 
     TEST(JitCodeObject, IsPublishedIntoCodeObjectSeparately)
@@ -148,7 +143,7 @@ namespace cl::jit
         EXPECT_EQ(child.raw_value(), published.tagged_values()[0]);
     }
 
-    TEST(JitCodeObject, RetainsAndReleasesOnlyTheTaggedPoolPrefix)
+    TEST(JitCodeObject, TracesOnlyTheTaggedPoolPrefix)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();

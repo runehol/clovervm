@@ -35,16 +35,6 @@ namespace cl::jit
         // published tagged pool prefix contains young references.
     }
 
-    void JitCodeObject::release_managed_references(HeapObject *obj)
-    {
-        assert(obj->native_layout_id() == native_layout);
-        JitCodeObject *jit_code = static_cast<JitCodeObject *>(obj);
-        for(Value &value: jit_code->tagged_values())
-        {
-            value = Value::not_present();
-        }
-    }
-
     void JitCodeObject::destroy(HeapObject *obj)
     {
         assert(obj->native_layout_id() == native_layout);

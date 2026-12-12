@@ -209,7 +209,7 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   heap storage and explicit roots for locals that must survive collection.
 - [x] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
 - [x] **8j.6a** Remove the header refcount and lifecycle fields and obsolete count assertions.
-- [ ] **8j.6b** Replace release descriptors with tracing metadata and native destruction.
+- [x] **8j.6b** Replace release descriptors with tracing metadata and native destruction.
 - [ ] **8j.6c** Scan `OverflowSlots` using its 32-bit capacity and remove
   the duplicate 16-bit header count. Keep the initialized prefix count for
   `Instance`. In Debug and Release, grow from 32,768 to 65,536 slots and
@@ -402,26 +402,11 @@ An open item closes after its implementation and required verification.
 
 ### 1. Resolve Ordinary Reference Spans
 
-Extract the static, SMI-counted, and auxiliary-counted span interpretation from
-`ReclamationContext::reclaim_object()`. The query resolves the span's starting
-offset and count. Reclamation consumes that result and retains its current
-clear-and-release behavior.
-
-Keep custom deallocation separate: it cannot be used to enumerate references.
-An unsupported custom layout must not be represented as an empty ordinary
-span. This first slice does not require introducing the entire unified
-descriptor table or all future callbacks.
-
-This extracts ordinary span resolution from the current release machinery;
-`ReleaseKind` does not become the future scanning classification. A custom
-deallocator says how current reclamation handles the layout, not whether it
-has references or can support scanning and rewriting.
-
-Implemented by `OrdinaryReferenceSpan` and
 `resolve_ordinary_reference_span(object, descriptor)` in
-`src/memory/native_layout_descriptor.h`, consumed by reclamation. A supported
-empty span has a zero count; `std::nullopt` explicitly means custom handling is
-required. The result describes one contiguous in-object span and does not
+[`native_layout_descriptor.h`](../src/memory/native_layout_descriptor.h)
+resolves static, SMI-counted and auxiliary-counted spans. A supported
+empty span has a zero count. `std::nullopt` means custom scanning is required.
+The result describes one contiguous in-object span and does not
 enumerate external storage or disjoint spans.
 
 Completion: existing reclamation behavior passes unchanged, with focused
@@ -466,16 +451,9 @@ visit unused inline storage. No VM objects move yet.
 
 Implement this stage in bounded slices:
 
-- **3a: separate managed-reference release from native destruction.** Replace
-  the combined custom deallocator with independent `custom_release` and
-  `destroy` callbacks. Reclamation releases ordinary or custom references,
-  invokes optional native destruction, then retires the allocation. Empty
-  owning C++ containers during release so destruction cannot release managed
-  references a second time. Direct `Member` fields retain their existing
-  explicit-release behavior. No scanners, weak processing, movement, or
-  ownership-wrapper conversion are part of this slice. This slice is
-  implemented for `CodeObject`, `Shape`, and `JitCodeObject`; direct phase tests
-  check that native destruction does not release managed ownership again.
+- **3a: separate managed-reference release from native destruction.** Stage 3
+  split these callbacks. Stage 8j.6b removes the release callback and keeps
+  native destruction directly on the layout descriptor.
 - **3b: enumerate and rewrite strong references**, including external owned
   storage in the three custom layouts. The header-defined
   `visit_strong_reference_slots(object, visitor)` takes a concrete callable
@@ -483,7 +461,7 @@ Implement this stage in bounded slices:
   custom slots. For custom slots, dispatch once on the native layout ID using
   the existing registry and pass the same callable into the typed scanner.
   The descriptor derives custom-scan availability from the registered type.
-  Release, destruction, and weak repair retain their existing dispatch.
+  Destruction and weak repair retain their own dispatch.
   The `CodeObject` scanner visits the native constant table and owned
   expanded-call keyword names directly. Its VM array wrappers
   expose their backing handles, whose elements are scanned separately through
@@ -523,13 +501,8 @@ Implement this stage in bounded slices:
 
 Audit every native layout, including references in C++ containers, backing
 records, compiled code, and caches. Separate strong-slot enumeration, weak
-processing, managed-reference release, and native destruction. Existing custom
-deallocators are evidence to inspect, not a complete inventory of tracing needs.
-
-The current custom layouts are `CodeObject`, `Shape`, and `JitCodeObject`.
-All three must support complete strong-reference scanning and rewriting,
-separate weak processing where applicable, managed-reference release while
-refcounting remains, and independent native destruction. `JitCodeObject`'s
+processing and native destruction. `CodeObject`, `Shape` and `JitCodeObject`
+each provide custom strong scanning and native destruction. `JitCodeObject`'s
 tagged constant-pool slots are included even though they live outside its own
 allocation.
 
@@ -546,7 +519,7 @@ extent, and strong slots separately; retain the shape-derived `Instance`
 capacity and auxiliary initialized prefix.
 
 The first unification step is implemented: `native_layout_descriptor_for(id)`
-returns one static record containing the existing release and object-size parts.
+returns one static record containing reference, size and destruction metadata.
 Reclamation, scanning, and size-query consumers use it; the separate tables and
 lookup APIs are removed. `NativeLayoutInfo` adds non-optional
 `allocated_size` and `copy_size`, plus an optional ordinary strong span with a
@@ -563,8 +536,7 @@ placement contract before they can enter a moving space.
 
 Completion: a per-layout audit identifies every reference category, and tests
 exercise custom enumeration and weak repair/clearing without performing a real
-collection. No layout is considered fully traceable merely because it has a
-release descriptor.
+collection. A native destructor alone says nothing about tracing coverage.
 
 ### 4. Publish Mutable Roots
 
@@ -986,6 +958,11 @@ traversal from a live owner makes these references visible to tracing.
 **8j.6a. Header cleanup.** The former count word is zero-initialized and
 reserved. The layout ID and auxiliary count retain their original offsets.
 Immortal storage uses its existing pointer tag.
+
+**8j.6b. Descriptor cleanup.** `ReferenceDescriptor` supplies strong span
+metadata, custom scanner availability and weak-unit enumeration. Stable
+retirement invokes `NativeLayoutDescriptor::destroy` when present, without
+clearing managed edges.
 
 **Before movement.** Verify that no queued address or obsolete cleanup can
 act on evacuated storage. Header repacking is independent of this gate.

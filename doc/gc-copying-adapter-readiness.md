@@ -418,20 +418,13 @@ object movement admission. No production RC-owned object is forwarded.
 
 ## Lifetime and Roots Still Block Production Activation
 
-The current collector reclaims through RC: it decrements children, enqueues ZCT
-entries, marks lifecycle state Dead, clears valid bits, and releases slabs.
-Copying is not a second ordinary owner. Running release/destruction on a copied
-source would release references that the destination still owns; bulk-discarding
-unreachable sources under live RC would skip releases of their old children.
-Raw ZCT entries would also retain stale source addresses.
-
-The [first production tracing build](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
-uses full non-generational collections at stable addresses. Complete weak
-repair and native teardown before reuse. Retire RC ownership and ZCT
-processing before production movement. Stage 9 evacuates all moving inputs
-while preserving full traversal and stable sweep. Stage 10 adds
-remembered coverage and full-collection retirement of recorded owners.
-Do not retain all positive-refcount objects as fake tracing roots.
+The [production collector](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
+runs full non-generational collections at stable addresses. It completes weak
+repair and native teardown before reuse. Stage 9 adds evacuation of moving
+inputs while preserving full traversal and stable sweep. A forwarded source
+must be abandoned without destroying the resources transferred to its copy.
+Stage 10 adds remembered coverage and full-collection retirement of recorded
+owners.
 
 The [managed frame walker](../src/memory/managed_frame_roots.h) visits
 initialized tagged cells in linked frames and skips raw metadata. The
@@ -477,18 +470,14 @@ containment helper, not a collector adapter predicate.
    already marked before repaired references expose them. Old weak-only targets
    survive YoungOnly but are cleared under Full selection. No runtime stable-heap
    sweeping or movement is enabled.
-2. **Unified descriptor lookup (implemented).** The separate release/object-size
-   LUTs are replaced with one NativeLayoutId-indexed table
-   whose entries contain the existing ReleaseDescriptor and ObjectSizeDescriptor,
-   exposed by `native_layout_descriptor_for(id)`. All in-repo users are migrated;
-   there are no duplicate compatibility lookup APIs. The current formulas,
-   callbacks, validation, ownership and object layouts are preserved. This is
-   the first bounded step toward the unified-query design, not its final formula encoding.
-   It deliberately does not add an initialized-size field or fabricate a default.
+2. **Unified descriptor lookup (implemented).** The registry provides
+   `native_layout_descriptor_for(id)`. Each entry contains reference and
+   object-size descriptors, an optional copy-size callback and an independent
+   native destructor. The compact formula encoding remains future work.
 3. **Live copy-extent query (implemented).** Add the existing NativeLayoutInfo design
    with allocated bytes, copy bytes and the optional ordinary strong span, using
    the unified lookup. Cover lazy Instance, live reference backings, and empty
-   trailing allocations. Keep custom scanning/release distinct from an ordinary
+   trailing allocations. Keep custom scanning distinct from an ordinary
    empty span. Raw backings report their full extent for both sizes and no
    ordinary pointers. Neither size is optional. No retired-backing audit or new
    historical-reservation field is part of this work.

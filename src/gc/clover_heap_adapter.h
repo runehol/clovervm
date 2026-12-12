@@ -23,14 +23,14 @@ namespace cl::gc
     class StableSpaces;
 
     // Stable slots retire in slab order. Destructors cannot rely on other
-    // managed objects still being alive. Skip the RC edge-release pass.
+    // managed objects still being alive.
     inline void destroy_stable_object(char *slot)
     {
         auto *object = reinterpret_cast<HeapObject *>(slot);
-        const auto &release =
-            native_layout_descriptor_for(object->native_layout_id()).release;
-        if(release.destroy)
-            release.destroy(object);
+        const auto &descriptor =
+            native_layout_descriptor_for(object->native_layout_id());
+        if(descriptor.destroy)
+            descriptor.destroy(object);
     }
 
     enum class CopyDestination

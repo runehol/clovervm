@@ -51,19 +51,6 @@ namespace cl
             WeakRepairUnit::bind<repair_shape_backlink>(shape->previous_shape));
     }
 
-    void Shape::release_managed_references(HeapObject *obj)
-    {
-        assert(obj->native_layout_id() == native_layout);
-        Shape *shape = static_cast<Shape *>(obj);
-
-        shape->transitions.clear();
-
-        for(uint32_t idx = 0; idx < shape->property_count_; ++idx)
-        {
-            shape->descriptor_names[idx] = Value::not_present();
-        }
-    }
-
     void Shape::destroy(HeapObject *obj)
     {
         assert(obj->native_layout_id() == native_layout);
