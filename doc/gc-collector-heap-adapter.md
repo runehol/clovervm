@@ -215,8 +215,8 @@ for full marking. Participating stable slabs hold marks in their scratch
 bitmaps. The adapter keeps a local set of visited immortal owners to avoid
 rescanning cycles. Immortals survive regardless of visitation.
 
-Evacuation adds `Copying`, which borrows a moving source index, destinations
-and a placement callable through `finish()`. Full evacuations supply
+Moving collections add `Copying`, which borrows a moving source index,
+destinations and a placement callable through `finish()`. Full evacuations supply
 `StableSpaces` even when empty. Young evacuations omit `StableSpaces` and
 rely on explicit remembered owners.
 
@@ -231,8 +231,10 @@ In the tracing build, the [VM](../src/runtime/virtual_machine.cpp) marks at
 a committed safepoint when a test observer is installed. It selects every
 VM-owned stable heap, including heaps retained after thread exit. It traces
 linked managed frames, published cells, native and persistent roots, and
-canonical builtin classes. The observer reads marks before `StableSpaces`
-ends participation. No sweep runs and allocation bitmaps remain unchanged.
+canonical builtin classes. With no copying inputs, `Evacuation::finish()`
+drains the strong worklist and resolves deferred weak units. The observer
+sees the marks and repaired shape backlinks before `StableSpaces` ends
+participation. No sweep runs and allocation bitmaps remain unchanged.
 The RC build continues to use its reclamation walker.
 
 ## Evacuation adapter responsibilities

@@ -506,19 +506,17 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
         class_name, 2, vm.object_class(), cl::NativeLayoutId::Instance);
     auto latent_name = thread.make_object_value<cl::String>(L"trace-latent");
     auto added_name = thread.make_object_value<cl::String>(L"trace-added");
-    // Keep the weak predecessor allocated without registering a trace root.
-    cl::OwnedHeapPtr<cl::Shape> predecessor(
-        cl::Shape::make_root_with_single_descriptor(
-            cl::TValue<cl::ClassObject>::from_oop(cls), latent_name,
-            cl::DescriptorInfo::make(
-                {0, cl::StorageKind::Inline},
-                cl::descriptor_flag(cl::DescriptorFlag::StableSlot)),
-            1, 2, cl::shape_flag(cl::ShapeFlag::None)));
-    cl::Shape *middle = predecessor.get()->derive_transition(
+    auto *ancestor = thread.make_internal_raw<cl::Shape>(
+        cl::TValue<cl::ClassObject>::from_oop(cls), nullptr, 0, 0, 2,
+        cl::shape_flag(cl::ShapeFlag::None), 0);
+    auto *predecessor = ancestor->derive_transition(
+        latent_name, cl::ShapeTransitionVerb::Add,
+        cl::descriptor_flag(cl::DescriptorFlag::StableSlot));
+    cl::Shape *middle = predecessor->derive_transition(
         latent_name, cl::ShapeTransitionVerb::Delete);
     cl::Shape *successor =
         middle->derive_transition(added_name, cl::ShapeTransitionVerb::Add);
-    ASSERT_EQ(predecessor.get(), middle->get_previous_shape());
+    ASSERT_EQ(predecessor, middle->get_previous_shape());
     ASSERT_TRUE(
         middle->lookup_descriptor_including_latent(latent_name).is_latent());
     ASSERT_TRUE(
@@ -526,6 +524,9 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     ASSERT_EQ(successor, middle->lookup_transition(
                              added_name, cl::ShapeTransitionVerb::Add));
 
+    // Native roots are visited newest first. The FIFO scan encounters
+    // middle's weak backlink before the ancestor's strong transition.
+    cl::ScopedRoot ancestor_root(thread, cl::HeapReferenceSlot(&ancestor));
     cl::HeapObject *cell = middle;
     cl::ScopedRoot root(thread, cl::HeapReferenceSlot(&cell));
     struct Observation
@@ -536,9 +537,9 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
         cl::TValue<cl::String> added_name;
         cl::Shape *successor;
         cl::Shape *predecessor;
+        bool retained = true;
         unsigned polls = 0;
-    } observation{middle,     cls,       latent_name,
-                  added_name, successor, predecessor.get()};
+    } observation{middle, cls, latent_name, added_name, successor, predecessor};
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
             auto &state = *static_cast<Observation *>(opaque);
@@ -547,8 +548,10 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
             EXPECT_TRUE(marks.is_marked(state.cls));
             EXPECT_TRUE(marks.is_marked(state.latent_name.extract()));
             EXPECT_TRUE(marks.is_marked(state.successor));
-            EXPECT_FALSE(marks.is_marked(state.predecessor));
-            EXPECT_EQ(state.predecessor, state.middle->get_previous_shape());
+            EXPECT_EQ(state.retained, marks.is_marked(state.predecessor));
+            EXPECT_EQ(state.retained ? state.predecessor : nullptr,
+                      state.middle->get_previous_shape());
+            EXPECT_EQ(state.middle, state.successor->get_previous_shape());
             EXPECT_TRUE(
                 state.middle
                     ->lookup_descriptor_including_latent(state.latent_name)
@@ -559,13 +562,20 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
                           state.added_name, cl::ShapeTransitionVerb::Add));
         },
         &observation);
-    vm.request_safepoint();
-    cl::Value result = thread.run_clovervm_code_object(program);
+    auto check_at_poll = [&] {
+        observation.polls = 0;
+        vm.request_safepoint();
+        EXPECT_EQ(cl::Value::from_smi(42),
+                  thread.run_clovervm_code_object(program));
+        EXPECT_GT(observation.polls, 0u);
+        EXPECT_EQ(middle, cell);
+    };
+    check_at_poll();
+    ancestor = nullptr;
+    observation.retained = false;
+    check_at_poll();
+    check_at_poll();
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
-
-    EXPECT_EQ(cl::Value::from_smi(42), result);
-    EXPECT_GT(observation.polls, 0u);
-    EXPECT_EQ(middle, cell);
 }
 
 TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)

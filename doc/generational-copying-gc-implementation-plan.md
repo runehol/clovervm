@@ -85,8 +85,8 @@ order for the remaining work.
 ### Stage 6. Read-only tracing on the live heap
 
 The original verifier ran before RC reclamation. Stage 8 moved the marking
-checks to the tracing build. They now use stable slab scratch bitmaps and
-leave allocation state unchanged.
+checks to the tracing build. These polls now mark stable slab scratch
+bitmaps and repair weak links while leaving allocation state unchanged.
 
 - [x] Trace a committed interpreter poll before RC. Verify suspended native
   initializer handles and interpreter frames, and exclude a detached
@@ -115,9 +115,8 @@ leave allocation state unchanged.
   both extents. Verify that shortening the scan loses the live value's mark.
   [Instance trace test](../tests/test_gc_mark_phase.cpp)
 - [x] Trace a shape's class, latent descriptor name and strong successor at a
-  committed poll. Check that the weak predecessor stays unmarked and that
-  the backlink and forward transition retain their targets. Verify both mark
-  failure probes.
+  committed poll. A weak backlink alone leaves the predecessor unmarked.
+  The forward transition retains its target.
   [Shape transition trace test](../tests/test_gc_mark_phase.cpp)
 - [x] Trace a list after backing replacement. Verify the replacement's cell
   count and extents, mark both elements, and leave the retired backing
@@ -172,8 +171,10 @@ leave allocation state unchanged.
   owners. Scan all eight inline-cache families strongly from the first
   cache fill in the tracing build. Remove cache-specific weak callbacks from that path.
   Verify invalidation, retention and eventual collection.
-- [ ] Keep shape predecessors weak. Finish deferred repair after strong
-  closure, retire dead objects across all heaps, then publish free slots.
+- [x] At committed safepoints with a test observer, finish deferred weak
+  repair after strong closure. Preserve a predecessor discovered later
+  through a strong transition, then clear the backlink when that path disappears.
+- [ ] Retire dead objects across all heaps before publishing free slots.
 - [ ] Verify cycles, native liveness, exactly-once destruction and repeated
   reuse under normal and forced full collections.
 - [ ] Run CI independently for both builds during bring-up.
@@ -312,10 +313,10 @@ tracing still requires complete root coverage. Movement additionally needs
 writable aliases and reloads after repair.
 
 In the tracing build, the safepoint trace uses stable slab scratch bitmaps
-and existing layout scanners. A test observer sees the marks before slab
-participation ends without sweeping. The stage 6 checklist records the
-completed fixtures and remaining checks. The verifier can exercise existing
-native roots without changing any native API entry points.
+and existing layout scanners. A test observer sees the marks and repaired
+weak links before slab participation ends without sweeping. The stage 6
+checklist records the completed fixtures and remaining checks. The verifier
+can exercise existing native roots without changing any native API entry points.
 
 ### Subsequent review slices
 
