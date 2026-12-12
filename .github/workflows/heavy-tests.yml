@@ -1,0 +1,33 @@
+name: Heavy reclamation tests
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  heavy:
+    runs-on: ubuntu-latest
+    name: Clang Release on Ubuntu
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+
+      - name: Configure CMake
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_C_COMPILER=clang
+          -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --target test_clovervm --parallel 2
+
+      - name: Test heavy suite
+        run: >
+          ctest --test-dir build -L '^full$' -LE '^regular$'
+          --no-tests=error --output-on-failure
