@@ -6,6 +6,7 @@
 #include "builtin_types/string_builder.h"
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/native_function.h"
 #include "runtime/exception_propagation.h"
@@ -55,7 +56,7 @@ namespace cl
     {
         assert(cls.extract()->instance_native_layout_id() ==
                NativeLayoutId::OSError);
-        Owned<TValue<Tuple>> args(thread->make_object_value<Tuple>(0));
+        Root<TValue<Tuple>> args(thread, thread->make_object_value<Tuple>(0));
         return thread->make_internal_value<OSErrorObject>(cls.extract(),
                                                           args.value());
     }
@@ -117,7 +118,7 @@ namespace cl
             {ESRCH, L"ProcessLookupError"},
             {ETIMEDOUT, L"TimeoutError"},
         };
-        Owned<TValue<Dict>> mapping(thread->make_object_value<Dict>());
+        Root<TValue<Dict>> mapping(thread, thread->make_object_value<Dict>());
         // Lazy construction runs after the ordinary hash/equality helpers are
         // bootstrapped. Only frozen builtin integers are inserted, so this
         // cannot invoke the caller's errno-subclass hooks before publication.
@@ -171,8 +172,8 @@ namespace cl
                                      TValue<OSErrorObject> self,
                                      TValue<Tuple> args)
     {
-        Owned<TValue<OSErrorObject>> retained_self(self);
-        Owned<TValue<Tuple>> retained_args(args);
+        Root<TValue<OSErrorObject>> retained_self(thread, self);
+        Root<TValue<Tuple>> retained_args(thread, args);
         size_t n = args.extract()->size();
         if(n >= 2 && n <= 5)
         {
@@ -246,10 +247,11 @@ namespace cl
                          TValue<String> message, Value filename,
                          Value filename2)
     {
-        Owned<TValue<String>> retained_message(message);
-        Owned<Value> retained_filename(filename);
-        Owned<Value> retained_filename2(filename2);
-        Owned<Value> number(CL_TRY(int_value_from_int64(thread, error_number)));
+        Root<TValue<String>> retained_message(thread, message);
+        Root<Value> retained_filename(thread, filename);
+        Root<Value> retained_filename2(thread, filename2);
+        Root<Value> number(thread,
+                           CL_TRY(int_value_from_int64(thread, error_number)));
         TValue<Dict> mapping =
             CL_TRY(thread->get_machine()->os_error_errno_map());
         Dict::ItemResult selected = CL_TRY(
@@ -260,7 +262,8 @@ namespace cl
                 : TValue<ClassObject>::from_oop(
                       thread->class_for_native_layout(NativeLayoutId::OSError));
         size_t count = !filename2.is_none() ? 5 : !filename.is_none() ? 3 : 2;
-        Owned<TValue<Tuple>> args(thread->make_object_value<Tuple>(count));
+        Root<TValue<Tuple>> args(thread,
+                                 thread->make_object_value<Tuple>(count));
         args.extract()->initialize_item_unchecked(0, number.value());
         args.extract()->initialize_item_unchecked(1,
                                                   retained_message.raw_value());
@@ -273,8 +276,8 @@ namespace cl
             args.extract()->initialize_item_unchecked(
                 4, retained_filename2.value());
         }
-        Owned<TValue<OSErrorObject>> object(
-            allocate_default_os_error(thread, cls));
+        Root<TValue<OSErrorObject>> object(
+            thread, allocate_default_os_error(thread, cls));
         CL_PROPAGATE_EXCEPTION(
             initialize_os_error(thread, object.value(), args.value()));
         return thread->set_pending_exception_object(
@@ -295,10 +298,13 @@ namespace cl
     static Value native_os_error_new(ThreadState *thread, Value cls, Value args,
                                      Value kwargs)
     {
-        Owned<Value> selected(prepare_os_error_new(thread, cls, args, kwargs));
+        Root<Value> selected(thread,
+                             prepare_os_error_new(thread, cls, args, kwargs));
         CL_PROPAGATE_EXCEPTION(selected.value());
-        Owned<TValue<OSErrorObject>> object(allocate_default_os_error(
-            thread, TValue<ClassObject>::from_value_assumed(selected.value())));
+        Root<TValue<OSErrorObject>> object(
+            thread, allocate_default_os_error(
+                        thread, TValue<ClassObject>::from_value_assumed(
+                                    selected.value())));
         CL_PROPAGATE_EXCEPTION(
             finish_os_error_new(thread, object.raw_value(), args));
         return object.raw_value();
@@ -324,12 +330,11 @@ namespace cl
     Value os_error_args_to_string(ThreadState *thread,
                                   TValue<OSErrorObject> self)
     {
-        (void)thread;
-        Owned<TValue<OSErrorObject>> retained(self);
-        Owned<Value> number(self.extract()->errno_value.value());
-        Owned<Value> message(self.extract()->strerror.value());
-        Owned<Value> path(self.extract()->filename.value());
-        Owned<Value> path2(self.extract()->filename2.value());
+        Root<TValue<OSErrorObject>> retained(thread, self);
+        Root<Value> number(thread, self.extract()->errno_value.value());
+        Root<Value> message(thread, self.extract()->strerror.value());
+        Root<Value> path(thread, self.extract()->filename.value());
+        Root<Value> path2(thread, self.extract()->filename2.value());
         // Presence belongs to the instance shape. Class-level None defaults
         // affect Python lookup, but must not make native error fields present.
         bool has_number = !number.value().is_not_present();

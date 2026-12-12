@@ -4,6 +4,7 @@
 #include "builtin_types/int.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/text_codec.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/value_string.h"
@@ -58,15 +59,16 @@ namespace cl
 
         void report_system_exit(ThreadState &thread, Value payload)
         {
-            Owned<Value> retained_payload(payload);
+            Root<Value> retained_payload(&thread, payload);
             auto *vm = thread.get_machine();
             auto name = interned_string(L"stderr");
-            Owned<Value> stream(
-                vm->sys_module().extract()->get_own_property(name));
+            Root<Value> stream(
+                &thread, vm->sys_module().extract()->get_own_property(name));
             bool use_process_stderr = stream.raw_value().is_none() ||
                                       stream.raw_value().is_not_present();
-            Owned<Value> writer(
-                use_process_stderr ? Value::not_present()
+            Root<Value> writer(&thread,
+                               use_process_stderr
+                                   ? Value::not_present()
                                    : stderr_writer(thread, stream.raw_value()));
             if(use_process_stderr ||
                (!writer.raw_value().is_not_present() &&
@@ -122,7 +124,7 @@ namespace cl
                            system_exit))
             return false;
 
-        Owned<TValue<Exception>> exception(pending);
+        Root<TValue<Exception>> exception(&thread, pending);
         thread.clear_pending_exception();
         const bool report = output == CLOVER_SYSTEM_EXIT_REPORT;
         if(exit_code == nullptr && !report)

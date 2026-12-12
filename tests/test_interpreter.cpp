@@ -7997,6 +7997,55 @@ TEST(Interpreter,
     EXPECT_EQ(exception.value(), thread->pending_exception_object());
 }
 
+#if CLOVER_USE_TRACING_GC
+TEST(Interpreter, exception_formatting_roots_original_during_collection)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    CodeObject *code = context.compile_file(LR"(
+class Argument:
+    def __str__(self):
+        scratch = bytearray(128 * 1024)
+        raise ValueError
+
+raise TypeError(Argument())
+)");
+    ASSERT_NE(nullptr, code);
+    ASSERT_TRUE(thread->run_clovervm_code_object(code).is_exception_marker());
+    ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
+    struct Observation
+    {
+        TValue<Exception> original;
+        bool collected = false;
+    } observation{thread->pending_exception_object()};
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+           uint32_t, const PublishedFrameState &) {
+            if(!thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            auto &state = *static_cast<Observation *>(opaque);
+            state.collected = true;
+            EXPECT_FALSE(thread->has_pending_exception());
+            bool rooted = false;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                if(slot.load_pointer() == state.original.extract())
+                    rooted = true;
+            });
+            EXPECT_TRUE(rooted);
+        },
+        &observation);
+    EXPECT_EQ(L"TypeError: <exception str() failed>",
+              format_pending_python_exception(thread));
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_TRUE(observation.collected);
+    ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
+    EXPECT_EQ(observation.original, thread->pending_exception_object());
+}
+#endif
+
 TEST(Interpreter, unhandled_pending_exception_reports_class_and_message)
 {
     test::VmTestContext test_context;
