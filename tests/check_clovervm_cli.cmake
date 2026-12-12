@@ -42,10 +42,46 @@ expect_cli(launcher-help 0 "Usage:" "^$" --help plain.py)
 expect_cli(launcher-version 0 "^clovervm " "^$" --version plain.py)
 expect_cli(unknown-launcher-option 1 "^$" "launcher-unknown" --launcher-unknown plain.py)
 expect_cli(command 0 "^command\n$" "^$" -c
-    "import sys\nassert sys.argv == ['']\nprint('command')")
-expect_cli(attached-command 0 "^attached\n$" "^$" "-cprint('attached')")
-expect_cli(command-with-operand 1 "^$" "cannot specify both" -c "print('unused')" extra)
-expect_cli(command-with-help 0 "Usage:" "^$" -c "print('unused')" --help)
+    "import sys\nassert sys.argv == ['-c']\nassert sys.orig_argv == ['']\nprint('command')")
+expect_cli(attached-command 0 "^attached\n$" "^$"
+    "-cimport sys\nassert sys.argv == ['-c', '--help', 'extra']\nprint('attached')" --help extra)
+expect_cli(command-with-operand 0 "^extra\n$" "^$" -c "import sys\nprint(sys.argv[1])" extra)
+expect_cli(command-with-option 0 "^Code object:" "^$" --print-bytecode -c "pass")
+expect_cli(command-help 0 "Usage:" "^$" --help -c "print('unused')")
+expect_cli(grouped-command-help 0 "Usage:" "^$" -hc -c)
+expect_cli(command-missing 2 "^$" "Argument expected for the -c option" -c)
+expect_cli(command-dash-source 1 "^$" "SyntaxError:" -c --)
+expect_cli(missing-named-file 1 "^$" "missing an argument" --source_file)
+file(WRITE "${TEST_DIR}/-c" "import sys\nassert sys.argv == ['-c', 'arg']\nprint('file')\n")
+expect_cli(command-after-delimiter 0 "^file\n$" "^$" -- -c arg)
+
+# Pass arguments directly so CMake preserves empty strings and semicolons.
+execute_process(
+    COMMAND "${RUNNER}" -c "" --help
+    WORKING_DIRECTORY "${TEST_DIR}"
+    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr
+    TIMEOUT 15)
+if(NOT status STREQUAL "0" OR NOT stdout STREQUAL "" OR NOT stderr STREQUAL "")
+    message(FATAL_ERROR "empty command failed (${status})\nstdout: ${stdout}\nstderr: ${stderr}")
+endif()
+
+set(argv_command [=[
+import sys
+assert sys.argv == ['-c', '--flag', 'value', '', '--', '--help', '--version',
+                    '-c', '--trace-instructions', '--source_file', 'two words',
+                    'a,b', 'a;b', 'café', '😀', '']
+print('command ran')
+]=])
+execute_process(
+    COMMAND "${RUNNER}" -c "${argv_command}" --flag value "" -- --help --version
+        -c --trace-instructions --source_file "two words" "a,b" "a;b" "café" "😀" ""
+    WORKING_DIRECTORY "${TEST_DIR}"
+    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr
+    TIMEOUT 15)
+if(NOT status STREQUAL "0" OR NOT stdout STREQUAL "command ran\n" OR
+   NOT stderr STREQUAL "")
+    message(FATAL_ERROR "command arguments failed (${status})\nstdout: ${stdout}\nstderr: ${stderr}")
+endif()
 
 set(continued_source [=[x = 1 + \
   2
