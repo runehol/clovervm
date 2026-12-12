@@ -213,6 +213,9 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 
 - [ ] Admit the first movable layouts and execution paths. Verify writable
   roots, alias reloads, identity, hashing and raw-address contracts.
+- [ ] Audit in-progress JIT compilation for safepoints and replace the
+  general pinning assumption in `CompilationSession::retain_and_pin_value()`.
+  See the compiler root audit in [stage 9](#9-enable-full-moving-collection).
 - [ ] Route admitted allocations to a moving heap. At every collection,
   evacuate all moving sources, mark all reachable stable objects and scan
   reachable immortals. Keep the full graph walk free of generational barriers.
@@ -1007,6 +1010,20 @@ the relocation and reload gates in stage 4e. Keep handle cells and retained
 raw exports address-stable. Verify that native continuations consume rewritten
 roots across re-entry. Guard unsupported engines. Compiled movement has its
 own publication and recovery gate.
+
+**JIT compiler roots.** Determine whether collection can run during compilation.
+This question applies even to non-moving tracing. If compilation excludes
+safepoints, document and verify that invariant through publication. Revisit
+it before introducing a compiler safepoint.
+
+The [compilation session](../src/jit/compilation_session.h) assumed general
+pinning. Keeping a copy in `retained_values_` neither registers a root nor
+updates copies held elsewhere. If compilation can safepoint, inventory all
+live managed references in compiler state, including IR constants, temporary
+values and pending constant pools. Expose writable roots and reload aliases
+after collection. Replace the pinning helper accordingly. Force collection
+mid-compilation and verify that the resulting code uses the surviving,
+rewritten references. Audit compiled execution separately.
 
 **Collection and retirement.**
 
