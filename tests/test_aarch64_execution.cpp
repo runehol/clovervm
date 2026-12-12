@@ -29,6 +29,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cassert>
 #include <cstddef>
@@ -153,9 +154,13 @@ namespace cl::jit
         {
             ASSERT_EQ(compiled.managed_frame_spill_extent(), 0u);
             AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
+            // This single-threaded stub raises a bare poll with one byte store.
+            static_assert(sizeof(std::atomic<bool>) == 1);
+            static_assert(std::atomic<bool>::is_always_lock_free);
+            auto &requests = thread.get_machine()->safepoint_requests();
             assembler.mov(XRegister(16),
                           reinterpret_cast<uintptr_t>(
-                              thread.get_machine()->safepoint_requested_ptr()));
+                              requests.pending_address_for_testing()));
             assembler.mov(WRegister(17), uint32_t{1});
             constexpr uint32_t StoreSafepointByte =
                 0x39000211;  // strb w17, [x16]

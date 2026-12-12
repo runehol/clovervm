@@ -296,13 +296,15 @@ current VM processes reclamation serially.
 
 ### 1. Request
 
-Some thread or allocator slow path sets a global pending-safepoint flag. The
-request may be caused by ZCT growth, allocation pressure, tests, or a future
-policy such as bytes allocated since the last safepoint.
+The VM owns [SafepointRequests](../src/memory/safepoint_requests.h). The RC
+allocator records `Collection` in an array of atomic action flags, then sets
+the shared notification flag with a release store. A bare request sets only
+the notification. Repeated requests for the same action coalesce.
 
-In a multi-threaded runtime, setting the flag is global. It does not stop threads
-immediately and it does not require the requesting thread to be at a scan-safe
-point.
+The interpreter polls only the notification with a relaxed load. The single
+mutator services its own requests synchronously. A multi-threaded coordinator
+must synchronize with every requester before reading the actions and keep
+them quiescent until clearing is complete.
 
 ### 2. Arrival
 
@@ -425,10 +427,10 @@ duplicate ZCT enqueue.
 ### 7. Release
 
 After all ZCTs have been processed and slab accounting is complete, the
-coordinator clears the global pending-safepoint flag and releases arrived
-threads. Threads that were attached before the pause resume from their safepoint
-poll sites. Detached threads remain detached and must reattach before touching
-Python/Clover objects again.
+coordinator clears the actions, clears the notification, then releases
+arrived threads. Previously attached threads resume from their safepoint
+poll sites. Detached threads must reattach before touching Python/Clover
+objects again.
 
 The native machine stack is never scanned as managed storage. RC can protect
 a native temporary through ownership or an explicit root cell. Tracing needs

@@ -9,6 +9,7 @@
 #include "memory/gc_config.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
+#include "memory/safepoint_requests.h"
 #include "memory/stable_heap.h"
 #include "memory/thread_local_heap.h"
 #include "object_model/owned.h"
@@ -258,7 +259,7 @@ namespace cl
 #endif
         ALWAYSINLINE bool safepoint_requested() const
         {
-            return *safepoint_requested_ptr;
+            return safepoint_requests_->pending();
         }
         void publish_safepoint(const PublishedFrameState &record);
         Value handle_safepoint(Value accumulator, Value *fp, const uint8_t *pc,
@@ -504,7 +505,7 @@ namespace cl
         jit::TransitionExecutionContext transition_execution_context_;
         VirtualMachine *machine;
         jit::CodeCache *code_cache_;
-        bool *safepoint_requested_ptr;
+        SafepointRequests *safepoint_requests_;
 
 #if CLOVER_USE_TRACING_GC
         StableHeap *stable_heap_;

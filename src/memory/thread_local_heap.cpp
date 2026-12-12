@@ -9,9 +9,8 @@
 namespace cl
 {
     ThreadLocalHeap::ThreadLocalHeap(SlabPool *_slab_pool,
-                                     bool *_safepoint_requested_ptr)
-        : slab_pool(_slab_pool),
-          safepoint_requested_ptr(_safepoint_requested_ptr),
+                                     SafepointRequests *_safepoint_requests)
+        : slab_pool(_slab_pool), safepoint_requests_(_safepoint_requests),
           local_allocator(acquire_slab())
     {
         add_active_allocator_pin(local_allocator);
@@ -148,7 +147,7 @@ namespace cl
 
     void ThreadLocalHeap::request_reclamation_if_policy_triggers()
     {
-        if(safepoint_requested_ptr == nullptr)
+        if(safepoint_requests_ == nullptr)
         {
             return;
         }
@@ -157,7 +156,7 @@ namespace cl
            dedicated_large_bytes_since_reclamation >
                ReclamationPolicyDedicatedLargeBytesLimit)
         {
-            *safepoint_requested_ptr = true;
+            safepoint_requests_->request(SafepointAction::Collection);
         }
     }
 

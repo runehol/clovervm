@@ -22,6 +22,7 @@
 #include "memory/gc_config.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
+#include "memory/safepoint_requests.h"
 #include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/heap_ptr.h"
@@ -94,9 +95,9 @@ namespace cl
         std::optional<TrustedHandlerMetadata>
         trusted_handler_metadata(TrustedHandlerTarget target) const;
 
-        bool *safepoint_requested_ptr() { return &safepoint_requested_; }
-        void request_safepoint() { safepoint_requested_ = true; }
-        void clear_safepoint_request() { safepoint_requested_ = false; }
+        SafepointRequests &safepoint_requests() { return safepoint_requests_; }
+        void request_safepoint() { safepoint_requests_.request(); }
+        void clear_safepoint_request() { safepoint_requests_.clear(); }
         void set_fire_every_safepoint_for_testing(bool enabled)
         {
             fire_every_safepoint_for_testing_ = enabled;
@@ -495,6 +496,7 @@ namespace cl
         std::vector<std::unique_ptr<jit::CodeCache>> jit_code_caches;
         // The slab pool outlives the allocators that use it.
         SlabPool slab_pool;
+        SafepointRequests safepoint_requests_;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
 #if CLOVER_USE_TRACING_GC
@@ -569,7 +571,6 @@ namespace cl
         ModuleObject *sys_module_ = nullptr;
         Dict *imported_modules_ = nullptr;
         std::unique_ptr<NativeLibraryHandleCache> native_library_handles_;
-        bool safepoint_requested_ = false;
         bool fire_every_safepoint_for_testing_ = false;
         SafepointCallbackForTesting safepoint_callback_for_testing_ = nullptr;
         void *safepoint_callback_context_for_testing_ = nullptr;

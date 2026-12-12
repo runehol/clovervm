@@ -2,6 +2,7 @@
 #define CL_THREAD_LOCAL_HEAP_H
 
 #include "memory/heap_construction.h"
+#include "memory/safepoint_requests.h"
 #include "memory/slab_pool.h"
 #include "object_model/value.h"
 #include <cassert>
@@ -26,8 +27,9 @@ namespace cl
         static constexpr uint64_t ReclamationPolicyDedicatedLargeBytesLimit =
             DefaultSlabSize;
 
-        explicit ThreadLocalHeap(SlabPool *_slab_pool,
-                                 bool *_safepoint_requested_ptr = nullptr);
+        explicit ThreadLocalHeap(
+            SlabPool *_slab_pool,
+            SafepointRequests *_safepoint_requests = nullptr);
         ~ThreadLocalHeap();
 
         // allocation fast path
@@ -115,7 +117,7 @@ namespace cl
         bool owns_epoch_slab(SlabAllocator *allocator) const;
 
         SlabPool *slab_pool;
-        bool *safepoint_requested_ptr;
+        SafepointRequests *safepoint_requests_;
         SlabAllocator *local_allocator;
         std::vector<SlabAllocator *> epoch_slabs_since_reclamation;
         uint64_t ordinary_inactive_slabs_since_reclamation = 0;

@@ -1,6 +1,7 @@
 #include "builtin_types/tuple.h"
 #include "memory/bump_heap.h"
 #include "memory/gc_config.h"
+#include "memory/safepoint_requests.h"
 #include "memory/slab_bitmap.h"
 #include "memory/stable_heap.h"
 #include "memory/stable_size_class.h"
@@ -1025,8 +1026,8 @@ TEST(SlabPool, ThreadLocalHeapAdoptsEpochStateByMove)
 TEST(SlabPool, OrdinarySlowPathRequestsSafepointAtEpochSlabLimit)
 {
     SlabPool heap(SlabLookupGranuleSize);
-    bool safepoint_requested = false;
-    ThreadLocalHeap local_heap(&heap, &safepoint_requested);
+    SafepointRequests requests;
+    ThreadLocalHeap local_heap(&heap, &requests);
     char *memory = nullptr;
 
     while(local_heap.inactive_epoch_slab_count() <=
@@ -1037,18 +1038,20 @@ TEST(SlabPool, OrdinarySlowPathRequestsSafepointAtEpochSlabLimit)
         if(local_heap.inactive_epoch_slab_count() <=
            ThreadLocalHeap::ReclamationPolicyInactiveEpochSlabLimit)
         {
-            EXPECT_FALSE(safepoint_requested);
+            EXPECT_FALSE(requests.pending());
+            EXPECT_FALSE(requests.requested(SafepointAction::Collection));
         }
     }
 
-    EXPECT_TRUE(safepoint_requested);
+    EXPECT_TRUE(requests.pending());
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
 }
 
 TEST(SlabPool, DedicatedLargeSlowPathRequestsSafepointAtByteLimit)
 {
     SlabPool heap;
-    bool safepoint_requested = false;
-    ThreadLocalHeap local_heap(&heap, &safepoint_requested);
+    SafepointRequests requests;
+    ThreadLocalHeap local_heap(&heap, &requests);
 
     while(local_heap.dedicated_large_bytes_since_reclamation_count() <=
           ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit)
@@ -1058,11 +1061,13 @@ TEST(SlabPool, DedicatedLargeSlowPathRequestsSafepointAtByteLimit)
         if(local_heap.dedicated_large_bytes_since_reclamation_count() <=
            ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit)
         {
-            EXPECT_FALSE(safepoint_requested);
+            EXPECT_FALSE(requests.pending());
+            EXPECT_FALSE(requests.requested(SafepointAction::Collection));
         }
     }
 
-    EXPECT_TRUE(safepoint_requested);
+    EXPECT_TRUE(requests.pending());
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
 }
 
 TEST(SlabPool, FailedOrdinaryConstructionLeavesActiveSlabUnmarked)

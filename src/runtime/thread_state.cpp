@@ -90,12 +90,11 @@ namespace cl
     ThreadState::ThreadState(VirtualMachine *_machine,
                              jit::CodeCache *_code_cache)
         : machine(_machine), code_cache_(_code_cache),
-          safepoint_requested_ptr(machine->safepoint_requested_ptr()),
+          safepoint_requests_(&machine->safepoint_requests()),
 #if CLOVER_USE_TRACING_GC
           stable_heap_(machine->make_stable_heap()),
 #else
-          refcounted_heap(&machine->get_slab_pool(),
-                          machine->safepoint_requested_ptr()),
+          refcounted_heap(&machine->get_slab_pool(), safepoint_requests_),
 #endif
           stack(1024 * 1024)
     {

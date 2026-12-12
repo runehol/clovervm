@@ -7,6 +7,7 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "import_system/module_global.h"
+#include "memory/safepoint_requests.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/owned.h"
@@ -19,6 +20,8 @@
 #include "runtime/exception_object.h"
 
 #include <gtest/gtest.h>
+
+#include <thread>
 
 namespace cl
 {
@@ -325,6 +328,44 @@ namespace cl
                   child->get_exact_string_shape());
     }
 
+    TEST(SafepointRequests, BarePollAndCollectionCoalesceUntilCleared)
+    {
+        SafepointRequests requests;
+        EXPECT_FALSE(requests.pending());
+        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+
+        requests.request();
+        EXPECT_TRUE(requests.pending());
+        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+
+        requests.request(SafepointAction::Collection);
+        requests.request(SafepointAction::Collection);
+        requests.request();
+        EXPECT_TRUE(requests.pending());
+        EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+
+        requests.clear();
+        EXPECT_FALSE(requests.pending());
+        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+    }
+
+    TEST(SafepointRequests, InspectAfterRequestersHaveJoined)
+    {
+        SafepointRequests requests;
+        std::thread poll([&] { requests.request(); });
+        std::thread collect(
+            [&] { requests.request(SafepointAction::Collection); });
+        poll.join();
+        collect.join();
+
+        EXPECT_TRUE(requests.pending());
+        EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+        requests.clear();
+        requests.request();
+        EXPECT_TRUE(requests.pending());
+        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+    }
+
     TEST(ThreadState, SafepointRequestReadsVmFlag)
     {
         test::VmTestContext context;
@@ -340,6 +381,12 @@ namespace cl
 
         context.vm().clear_safepoint_request();
         EXPECT_FALSE(thread->safepoint_requested());
+
+        auto &requests = context.vm().safepoint_requests();
+        requests.request(SafepointAction::Collection);
+        EXPECT_TRUE(thread->safepoint_requested());
+        context.vm().clear_safepoint_request();
+        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
     }
 
     static CodeObject *make_return_42_test_code(test::VmTestContext &context)
