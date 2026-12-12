@@ -44,6 +44,15 @@ namespace cl
         }
     }
 
+    void StableSizeClass::visit_mutable_slabs(
+        absl::FunctionRef<void(SlabAllocator &)> visitor)
+    {
+        for(SlabAllocator *slab: slabs)
+        {
+            visitor(*slab);
+        }
+    }
+
     void StableSizeClass::apply_sweep(FreeBitmapForSlab free_bitmap_for)
     {
         available_slabs.reserve(slabs.size());

@@ -44,6 +44,8 @@ namespace cl
         // while visiting and while building its sweep bitmaps.
         void visit_slabs(
             absl::FunctionRef<void(const SlabAllocator &)> visitor) const;
+        void
+        visit_mutable_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
 
         // The callback supplies the completed bitmap for each slab. Slots
         // being freed have already been retired. The bitmap stays alive

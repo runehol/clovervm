@@ -40,6 +40,8 @@ namespace cl
 
         void visit_slabs(
             absl::FunctionRef<void(const SlabAllocator &)> visitor) const;
+        void
+        visit_mutable_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
         // Completed bitmaps remain valid through the copy. The provider must
         // not throw or re-enter the heap.
         void apply_sweep(FreeBitmapForSlab free_bitmap_for);

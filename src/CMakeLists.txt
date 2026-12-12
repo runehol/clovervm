@@ -43,6 +43,8 @@ add_library(libclovervm_objects OBJECT
     gc/evacuation_destinations.h
     gc/evacuation_spaces.cpp
     gc/evacuation_spaces.h
+    gc/stable_spaces.cpp
+    gc/stable_spaces.h
     codecs/codec.cpp
     codecs/codec.h
     codecs/incremental_codec.cpp

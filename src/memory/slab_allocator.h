@@ -50,6 +50,22 @@ namespace cl
             return *reinterpret_cast<SlabAllocator *const *>(base);
         }
 
+        // Borrowed only for the duration of a collection.
+        void attach_collection_data(void *data)
+        {
+            assert(data != nullptr);
+            assert(collection_data == nullptr);
+            collection_data = data;
+        }
+
+        void detach_collection_data()
+        {
+            assert(collection_data != nullptr);
+            collection_data = nullptr;
+        }
+
+        void *get_collection_data() const { return collection_data; }
+
         void initialize(SlabMode mode, size_t offset, size_t stride = 0);
         void tracked_bump_deinitialize();
         // The caller has retired the entire slab.
@@ -299,6 +315,7 @@ namespace cl
         size_t stable_slot_count = 0;
         size_t stable_word_count = 0;
         size_t stable_word_cursor = 0;
+        void *collection_data = nullptr;
     };
 
     inline void SlabAllocator::tracked_bump_mark_valid_object(HeapObject *obj)
