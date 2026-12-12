@@ -6,6 +6,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_print.h"
 #include "compiler/codegen.h"
+#include "memory/root.h"
 #include "memory/slab_pool.h"
 #include "object_model/function.h"
 #include "object_model/owned.h"
@@ -958,6 +959,105 @@ TEST(Dict, PublicAssignmentKeepsPromotionWhenHashFails)
     EXPECT_EQ(0u, dict->size());
 }
 
+#if CLOVER_USE_TRACING_GC
+namespace
+{
+    struct InsertionRootObservation
+    {
+        Value expected;
+        bool collected = false;
+
+        static void observe(void *opaque, ThreadState *thread, Value, Value *,
+                            CodeObject *, uint32_t, const PublishedFrameState &)
+        {
+            if(!thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            auto &state = *static_cast<InsertionRootObservation *>(opaque);
+            state.collected = true;
+            bool rooted = false;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                if(slot.load_pointer() == state.expected.get_ptr<Object>())
+                    rooted = true;
+            });
+            EXPECT_TRUE(rooted);
+        }
+    };
+}  // namespace
+
+TEST(Dict, NativeInsertionRootsPendingValueDuringHashCollection)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    Value key = context.run_file(LR"(
+class Key:
+    def __hash__(self):
+        scratch = bytearray(128 * 1024)
+        return 7
+Key()
+)");
+    ASSERT_FALSE(key.is_exception_marker());
+    Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+    Value value = thread->make_object_value<List>().raw_value();
+    InsertionRootObservation observation{value};
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(
+        InsertionRootObservation::observe, &observation);
+    auto result = dict.extract()->set_item(thread, key, value);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    ASSERT_FALSE(result.has_exception());
+    ASSERT_TRUE(observation.collected);
+    Dict::EntryView entry{};
+    ASSERT_TRUE(dict.extract()->entry_at(0, entry));
+    EXPECT_EQ(key, entry.key);
+    EXPECT_EQ(value, entry.value);
+}
+
+TEST(Dict, NativeInsertionRootsCandidateAndRestartsAfterEqualityCollection)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    Value result = context.run_file(LR"(
+class Replacement:
+    def __hash__(self):
+        return 7
+    def __eq__(self, other):
+        return False
+class Stored:
+    def __hash__(self):
+        return 7
+    def __eq__(self, other):
+        d.clear()
+        d[Replacement()] = 99
+        scratch = bytearray(128 * 1024)
+        return True
+d = {Stored(): 1}
+d
+)");
+    ASSERT_TRUE(has_native_layout<Dict>(result));
+    Root<TValue<Dict>> dict(thread, TValue<Dict>::from_value_assumed(result));
+    Dict::EntryView entry{};
+    ASSERT_TRUE(dict.extract()->entry_at(0, entry));
+    InsertionRootObservation observation{entry.key};
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(
+        InsertionRootObservation::observe, &observation);
+    auto inserted = dict.extract()->set_item(thread, Value::from_smi(7),
+                                             Value::from_smi(2));
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    ASSERT_FALSE(inserted.has_exception());
+    ASSERT_TRUE(observation.collected);
+    ASSERT_EQ(2u, dict.extract()->size());
+    ASSERT_TRUE(dict.extract()->entry_at(0, entry));
+    EXPECT_EQ(Value::from_smi(99), entry.value);
+    ASSERT_TRUE(dict.extract()->entry_at(1, entry));
+    EXPECT_EQ(Value::from_smi(7), entry.key);
+    EXPECT_EQ(Value::from_smi(2), entry.value);
+}
+#endif
+
 TEST(Dict, SemanticApiSetItemPropagatesEqualityExceptionAfterPromotion)
 {
     test::VmTestContext context;
@@ -1829,7 +1929,8 @@ TEST(Dict, FromTupleKeysPromotesForNonStringKeys)
     keys.extract()->initialize_item_unchecked(0, Value::from_smi(1));
     keys.extract()->initialize_item_unchecked(1, string_key.raw_value());
 
-    Value result = Dict::from_tuple_keys(keys.extract(), Value::from_smi(7));
+    Value result =
+        Dict::from_tuple_keys(thread, keys.extract(), Value::from_smi(7));
 
     ASSERT_FALSE(result.is_exception_marker());
     ASSERT_TRUE(has_native_layout<Dict>(result));
@@ -1859,7 +1960,8 @@ TEST(Dict, FromListKeysPromotesForNonStringKeys)
     keys.extract()->append(Value::from_smi(1));
     keys.extract()->append(Value::True());
 
-    Value result = Dict::from_list_keys(keys.extract(), Value::from_smi(7));
+    Value result =
+        Dict::from_list_keys(thread, keys.extract(), Value::from_smi(7));
 
     ASSERT_FALSE(result.is_exception_marker());
     ASSERT_TRUE(has_native_layout<Dict>(result));
@@ -1885,7 +1987,8 @@ TEST(Dict, FromTupleKeysKeepsStringShapeForStringKeys)
     Owned<TValue<String>> string_key(thread->make_object_value<String>(L"a"));
     keys.extract()->initialize_item_unchecked(0, string_key.raw_value());
 
-    Value result = Dict::from_tuple_keys(keys.extract(), Value::from_smi(7));
+    Value result =
+        Dict::from_tuple_keys(thread, keys.extract(), Value::from_smi(7));
 
     ASSERT_FALSE(result.is_exception_marker());
     ASSERT_TRUE(has_native_layout<Dict>(result));

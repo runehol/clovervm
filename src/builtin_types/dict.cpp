@@ -7,6 +7,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
@@ -116,7 +117,7 @@ namespace cl
 
         assert(static_cast<size_t>(entry_idx) < dict->entries.size());
         assert(dict->entries[entry_idx].valid());
-        Owned<Value> result(dict->entries[entry_idx].value);
+        Root<Value> result(thread, dict->entries[entry_idx].value);
         dict->entries.set(entry_idx,
                           Dict::Entry(Value::not_present(), Value::None(),
                                       TValue<SMI>::from_smi(0)));
@@ -367,7 +368,7 @@ namespace cl
     static Value native_dict_popitem(ThreadState *thread, Value self)
     {
         CL_PROPAGATE_EXCEPTION(require_dict_receiver(self, L"popitem"));
-        return self.get_ptr<Dict>()->popitem();
+        return self.get_ptr<Dict>()->popitem(thread);
     }
 
     static Value native_dict_update(ThreadState *thread, Value self,
@@ -395,12 +396,12 @@ namespace cl
         if(has_native_layout<Tuple>(keys))
         {
             Tuple *tuple = keys.get_ptr<Tuple>();
-            return Dict::from_tuple_keys(tuple, value);
+            return Dict::from_tuple_keys(thread, tuple, value);
         }
         if(has_native_layout<List>(keys))
         {
             List *list = keys.get_ptr<List>();
-            return Dict::from_list_keys(list, value);
+            return Dict::from_list_keys(thread, list, value);
         }
 
         return active_thread()->set_pending_builtin_exception_string(
@@ -479,7 +480,7 @@ namespace cl
     [[nodiscard]] static Value dict_missing_key_error(ThreadState *thread,
                                                       Value key)
     {
-        Owned<Value> live_key(key);
+        Root<Value> live_key(thread, key);
         return thread->set_pending_exception_object(
             make_exception_object_with_arg(
                 thread,
@@ -1839,12 +1840,11 @@ namespace cl
             .raw_value();
     }
 
-    Value Dict::popitem()
+    Value Dict::popitem(ThreadState *thread)
     {
         if(empty())
         {
-            return active_thread()->set_pending_builtin_exception_none(
-                L"KeyError");
+            return thread->set_pending_builtin_exception_none(L"KeyError");
         }
 
         int32_t last_entry_idx = -1;
@@ -1867,10 +1867,10 @@ namespace cl
             }
         }
         assert(last_hash_idx >= 0);
-        Owned<Value> last_key(last.key);
-        Owned<Value> last_value(last.value);
+        Root<Value> last_key(thread, last.key);
+        Root<Value> last_value(thread, last.value);
         delete_entry_at_slot(static_cast<size_t>(last_hash_idx));
-        Owned<TValue<Tuple>> result(make_object_value<Tuple>(2));
+        Root<TValue<Tuple>> result(thread, thread->make_object_value<Tuple>(2));
         result.extract()->initialize_item_unchecked(0, last_key.value());
         result.extract()->initialize_item_unchecked(1, last_value.value());
         return result.raw_value();
@@ -1892,11 +1892,11 @@ namespace cl
         return Expected<void>::ok();
     }
 
-    Value Dict::from_tuple_keys(const Tuple *keys, Value value)
+    Value Dict::from_tuple_keys(ThreadState *thread, const Tuple *keys,
+                                Value value)
     {
-        ThreadState *thread = active_thread();
-        Owned<TValue<Dict>> result(make_object_value<Dict>());
-        Owned<Value> live_value(value);
+        Root<TValue<Dict>> result(thread, thread->make_object_value<Dict>());
+        Root<Value> live_value(thread, value);
         for(size_t idx = 0; idx < keys->size(); ++idx)
         {
             CL_TRY(result.extract()->set_item(thread, keys->item_unchecked(idx),
@@ -1905,11 +1905,11 @@ namespace cl
         return result.raw_value();
     }
 
-    Value Dict::from_list_keys(const List *keys, Value value)
+    Value Dict::from_list_keys(ThreadState *thread, const List *keys,
+                               Value value)
     {
-        ThreadState *thread = active_thread();
-        Owned<TValue<Dict>> result(make_object_value<Dict>());
-        Owned<Value> live_value(value);
+        Root<TValue<Dict>> result(thread, thread->make_object_value<Dict>());
+        Root<Value> live_value(thread, value);
         for(size_t idx = 0; idx < keys->size(); ++idx)
         {
             CL_TRY(result.extract()->set_item(thread, keys->item_unchecked(idx),
@@ -1982,7 +1982,7 @@ namespace cl
 
     Expected<Value> Dict::get_item(ThreadState *thread, Value key)
     {
-        Owned<Value> live_key(key);
+        Root<Value> live_key(thread, key);
         ItemResult result =
             CL_TRY(get_item_if_present(thread, live_key.value()));
         if(!result.found)
@@ -2016,7 +2016,7 @@ namespace cl
                                               Value default_value)
     {
         default_value.assert_not_vm_sentinel();
-        Owned<Value> live_default(default_value);
+        Root<Value> live_default(thread, default_value);
         ItemResult result = CL_TRY(get_item_if_present(thread, key));
         return Expected<Value>::ok(result.found ? result.value
                                                 : live_default.value());
@@ -2060,7 +2060,7 @@ namespace cl
 
     Expected<Value> Dict::pop(ThreadState *thread, Value key)
     {
-        Owned<Value> live_key(key);
+        Root<Value> live_key(thread, key);
         ItemResult result =
             CL_TRY(pop_item_if_present(thread, live_key.value()));
         if(!result.found)
@@ -2086,7 +2086,7 @@ namespace cl
                     ItemResult{Value::None(), false});
             }
 
-            Owned<Value> result(entries[idx].value);
+            Root<Value> result(thread, entries[idx].value);
             entries.set(idx, Entry(Value::not_present(), Value::None(),
                                    TValue<SMI>::from_smi(0)));
             *entry = tombstone;
@@ -2131,7 +2131,7 @@ namespace cl
     Expected<Value> Dict::get_item_for_str(ThreadState *thread,
                                            TValue<String> key)
     {
-        Owned<TValue<String>> live_key(key);
+        Root<TValue<String>> live_key(thread, key);
         ItemResult result =
             CL_TRY(get_item_if_present(thread, live_key.raw_value()));
         if(!result.found)
@@ -2186,7 +2186,7 @@ namespace cl
 
     Expected<Value> Dict::pop_for_str(ThreadState *thread, TValue<String> key)
     {
-        Owned<TValue<String>> live_key(key);
+        Root<TValue<String>> live_key(thread, key);
         ItemResult result =
             CL_TRY(pop_item_if_present(thread, live_key.raw_value()));
         if(!result.found)
@@ -2263,7 +2263,7 @@ namespace cl
                         return Expected<size_t>::ok(probe.hash_idx);
                     }
 
-                    Owned<Value> candidate_key(entry.key);
+                    Root<Value> candidate_key(thread, entry.key);
                     bool equal =
                         CL_TRY(thread->test_equal(candidate_key.value(), key));
                     if(!entry_still_matches(probe.table_generation,
@@ -2316,7 +2316,7 @@ namespace cl
                         return Expected<int32_t>::ok(entry_status);
                     }
 
-                    Owned<Value> candidate_key(entry.key);
+                    Root<Value> candidate_key(thread, entry.key);
                     bool equal =
                         CL_TRY(thread->test_equal(candidate_key.value(), key));
                     if(!entry_still_matches(probe.table_generation,
@@ -2366,7 +2366,7 @@ namespace cl
                             static_cast<int64_t>(probe.hash_idx));
                     }
 
-                    Owned<Value> candidate_key(entry.key);
+                    Root<Value> candidate_key(thread, entry.key);
                     bool equal =
                         CL_TRY(thread->test_equal(candidate_key.value(), key));
                     if(!entry_still_matches(probe.table_generation,
@@ -2392,7 +2392,7 @@ namespace cl
     {
         key.assert_not_vm_sentinel();
 
-        Owned<Value> live_key(key);
+        Root<Value> live_key(thread, key);
         TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
         int32_t idx = CL_TRY(find_entry_index_for_general_lookup(
             thread, live_key.value(), hash));
@@ -2421,8 +2421,8 @@ namespace cl
             promote_to_general_shape(thread);
         }
 
-        Owned<Value> live_key(key);
-        Owned<Value> live_value(value);
+        Root<Value> live_key(thread, key);
+        Root<Value> live_value(thread, value);
         size_t entry_slot = CL_TRY(
             find_entry_slot_for_general_insert(thread, live_key.value(), hash));
         int32_t idx = hash_table[entry_slot];
@@ -2445,8 +2445,8 @@ namespace cl
         key.assert_not_vm_sentinel();
         value.assert_not_vm_sentinel();
 
-        Owned<Value> live_key(key);
-        Owned<Value> live_value(value);
+        Root<Value> live_key(thread, key);
+        Root<Value> live_value(thread, value);
         TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
 
         size_t entry_slot = CL_TRY(
@@ -2469,7 +2469,7 @@ namespace cl
     {
         key.assert_not_vm_sentinel();
 
-        Owned<Value> live_key(key);
+        Root<Value> live_key(thread, key);
         TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
         int64_t entry_slot = CL_TRY(
             find_entry_slot_for_general_lookup(thread, live_key.value(), hash));
@@ -2490,7 +2490,7 @@ namespace cl
     {
         key.assert_not_vm_sentinel();
 
-        Owned<Value> live_key(key);
+        Root<Value> live_key(thread, key);
         TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
         int32_t idx = CL_TRY(find_entry_index_for_general_lookup(
             thread, live_key.value(), hash));
@@ -2502,7 +2502,7 @@ namespace cl
     {
         key.assert_not_vm_sentinel();
 
-        Owned<Value> live_key(key);
+        Root<Value> live_key(thread, key);
         TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
         int64_t entry_slot = CL_TRY(
             find_entry_slot_for_general_lookup(thread, live_key.value(), hash));
@@ -2513,7 +2513,7 @@ namespace cl
 
         int32_t idx = hash_table[static_cast<size_t>(entry_slot)];
         assert(idx >= 0);
-        Owned<Value> result(entries[idx].value);
+        Root<Value> result(thread, entries[idx].value);
         delete_entry_at_slot(static_cast<size_t>(entry_slot));
         return Expected<ItemResult>::ok(ItemResult{result.value(), true});
     }
@@ -2525,8 +2525,8 @@ namespace cl
         key.assert_not_vm_sentinel();
         default_value.assert_not_vm_sentinel();
 
-        Owned<Value> live_key(key);
-        Owned<Value> live_default(default_value);
+        Root<Value> live_key(thread, key);
+        Root<Value> live_default(thread, default_value);
         TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
 
         size_t entry_slot = CL_TRY(
