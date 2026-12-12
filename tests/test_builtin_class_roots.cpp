@@ -161,7 +161,6 @@ TEST(BuiltinClassRoots, RewritesChildCellsWithoutMovingClassOrChangingMap)
     auto roots = builtin_roots(vm);
     int32_t original_refs = original.extract()->refcount();
     int32_t replacement_refs = replacement.extract()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
     size_t rewrites = 0;
     auto visited = trace_builtin_roots(vm, [&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original.extract())
@@ -178,7 +177,6 @@ TEST(BuiltinClassRoots, RewritesChildCellsWithoutMovingClassOrChangingMap)
     EXPECT_EQ(roots, builtin_roots(vm));
     EXPECT_EQ(original_refs, original.extract()->refcount());
     EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
 
     // Simulated relocation between live tuples: restore ownership before RC
     // cleanup or any managed execution can observe the substituted address.

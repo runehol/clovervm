@@ -678,7 +678,6 @@ namespace
         auto expect_released = [&](HeapObject *child) {
             EXPECT_EQ(0, child->refcount());
             EXPECT_EQ(HeapLifecycleState::Normal, child->lifecycle_state());
-            EXPECT_FALSE(thread->zero_count_table_contains_for_testing(child));
         };
         // The dead cycle crosses heaps and includes a dedicated mapping.
         auto *small = make_slots(stable, 1, HeapGenerationState::Old);
@@ -723,7 +722,6 @@ namespace
         EXPECT_FALSE(pool.contains_active_address_for_testing(small));
         EXPECT_FALSE(pool.contains_active_address_for_testing(large));
         EXPECT_EQ(cl::test::expected_refcount(2), live_child->refcount());
-        EXPECT_FALSE(thread->zero_count_table_contains_for_testing(live_child));
         EXPECT_EQ(live_child, live->constant_table.front().value().as.ptr);
         EXPECT_EQ(live_child, live->inline_caches.expanded_call_caches.front()
                                   .binding_plan->keyword_names.front()

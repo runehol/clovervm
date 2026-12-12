@@ -130,21 +130,19 @@ namespace cl
         EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
     }
 
-    TEST(ThreadState, AllocationLeavesZeroRefcountObjectOutOfZct)
+    TEST(ThreadState, StableAllocationStartsInNormalState)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
 
-        size_t zct_size_before = thread->zero_count_table_size();
-        String *string = thread->make_object_raw<String>(L"zct");
+        String *string = thread->make_object_raw<String>(L"stable");
 
         EXPECT_EQ(0, string->refcount());
         EXPECT_EQ(HeapLifecycleState::Normal, string->lifecycle_state());
-        EXPECT_EQ(zct_size_before, thread->zero_count_table_size());
     }
 
-    TEST(ThreadState, ReplacingSlotsReportsOnlyCountedLastOwners)
+    TEST(ThreadState, ReplacingPropertyAndArraySlotsStoresNewValue)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -165,19 +163,11 @@ namespace cl
         ASSERT_EQ(test::expected_refcount(1), property->refcount());
         ASSERT_EQ(test::expected_refcount(1), element->refcount());
 
-        auto *old_property =
-            list->write_existing_storage_location_returning_zero_ref(location,
-                                                                     value);
-        auto *old_element = cells.write_slot_returning_zero_ref(0, value);
-        EXPECT_EQ(nullptr, old_property);
-        EXPECT_EQ(nullptr, old_element);
+        list->write_storage_location(location, value);
+        cells.set(0, value);
         EXPECT_EQ(value, list->read_storage_location(location));
         EXPECT_EQ(value, cells[0]);
         EXPECT_EQ(test::expected_refcount(2), replacement->refcount());
-        thread->add_to_zero_count_table_if_needed(property);
-        thread->add_to_zero_count_table_if_needed(element);
-        EXPECT_FALSE(thread->zero_count_table_contains_for_testing(property));
-        EXPECT_FALSE(thread->zero_count_table_contains_for_testing(element));
     }
 
     TEST(ThreadState, ExactContainerShapesAreCachedForBootstrapAndNewThreads)

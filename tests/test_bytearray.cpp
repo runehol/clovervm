@@ -84,9 +84,8 @@ TEST(ByteArray, SynchronousWritableBorrowPreservesLengthAndUnwrittenSuffix)
     ThreadState::ActivationScope activation(context.thread());
     Value result = context.run_file(L"bytearray(5)\n");
     ASSERT_FALSE(result.is_exception_marker());
-    Owned<TValue<ByteArray>> owner(
-        TValue<ByteArray>::from_value_assumed(result));
-    context.vm().run_heap_reclamation();
+    Root<TValue<ByteArray>> owner(
+        context.thread(), TValue<ByteArray>::from_value_assumed(result));
     int descriptors[2];
     ASSERT_EQ(0, pipe(descriptors));
     ASSERT_EQ(2, write(descriptors[1], "AB", 2));
@@ -107,7 +106,9 @@ TEST(ByteArray, SynchronousWritableBorrowPreservesLengthAndUnwrittenSuffix)
     EXPECT_TRUE(std::equal(owner.extract()->view().begin(),
                            owner.extract()->view().end(), std::begin(expected),
                            std::end(expected)));
-    context.vm().run_heap_reclamation();
+    ASSERT_TRUE(context.thread()->safepoint_requested());
+    ASSERT_FALSE(context.run_file(L"pass\n").is_exception_marker());
+    EXPECT_FALSE(context.thread()->safepoint_requested());
     EXPECT_EQ('A', owner.extract()->view()[0]);
     EXPECT_EQ(0, close(descriptors[0]));
     EXPECT_EQ(0, close(descriptors[1]));
@@ -170,7 +171,6 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());
     thread->clear_pending_exception();
-    context.vm().run_heap_reclamation();
     EXPECT_FALSE(
         context.vm().get_slab_pool().contains_active_address_for_testing(
             backing_address));

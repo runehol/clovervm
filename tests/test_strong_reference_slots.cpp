@@ -94,7 +94,6 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsAndTracingCacheSlots)
         code.get()->function_keyword_remap.keyword_bindable_parameter_indexes);
     int32_t name_refs = name.extract()->refcount();
     int32_t replacement_refs = replacement.extract()->refcount();
-    size_t zct_size = thread->zero_count_table_size();
     std::vector<HeapObject *> expected{code.get()->get_shape(),
                                        overflow.get(),
                                        module.get(),
@@ -143,7 +142,6 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsAndTracingCacheSlots)
     EXPECT_EQ(name.raw_value(), code.get()->function_keyword_remap.name_at(0));
     EXPECT_EQ(name_refs, name.extract()->refcount());
     EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
-    EXPECT_EQ(zct_size, thread->zero_count_table_size());
 
     // Simulate relocation, then restore the ownership graph before RC teardown.
     visit_strong_reference_slots(code.get(), [&](HeapReferenceSlot slot) {
@@ -180,7 +178,6 @@ TEST(StrongReferenceSlots, RewritesArrayBackingHandlesWithoutVisitingElements)
     int32_t old_index_refs = old_indexes->refcount();
     int32_t new_name_refs = new_names->refcount();
     int32_t new_index_refs = new_indexes->refcount();
-    size_t zct_size = thread->zero_count_table_size();
 
     size_t rewrites = 0;
     visit_strong_reference_slots(code.get(), [&](HeapReferenceSlot slot) {
@@ -202,7 +199,6 @@ TEST(StrongReferenceSlots, RewritesArrayBackingHandlesWithoutVisitingElements)
     EXPECT_EQ(old_index_refs, old_indexes->refcount());
     EXPECT_EQ(new_name_refs, new_names->refcount());
     EXPECT_EQ(new_index_refs, new_indexes->refcount());
-    EXPECT_EQ(zct_size, thread->zero_count_table_size());
 
     visit_strong_reference_slots(code.get(), [&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == new_names)
@@ -248,7 +244,6 @@ TEST(StrongReferenceSlots,
     int32_t replacement_refs = replacement.extract()->refcount();
     int32_t successor_refs = successor->refcount();
     int32_t new_successor_refs = new_successor.get()->refcount();
-    size_t zct_size = thread->zero_count_table_size();
 
     size_t rewrites = 0;
     visit_strong_reference_slots(latent, [&](HeapReferenceSlot slot) {
@@ -276,7 +271,6 @@ TEST(StrongReferenceSlots,
     EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
     EXPECT_EQ(successor_refs, successor->refcount());
     EXPECT_EQ(new_successor_refs, new_successor.get()->refcount());
-    EXPECT_EQ(zct_size, thread->zero_count_table_size());
 
     visit_strong_reference_slots(latent, [&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == replacement.extract())

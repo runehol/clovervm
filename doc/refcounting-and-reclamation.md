@@ -3,17 +3,16 @@
 | Field | Value |
 |---|---|
 | Document type | Architecture contract |
-| Status | Accepted |
-| Implementation | Implemented |
+| Status | Historical |
+| Implementation | Retired in stage 8j |
 | Scope | Deferred reference counting, zero-count processing, roots, safepoints, and slab release |
 | Owning layers | Runtime ownership, thread state, managed frames, allocator, and reclamation |
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | N/A |
 
-Deferred RC is the running VM's lifetime authority. This document describes
-that build. The [transition plan](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
-introduces a separate full-tracing build and retires RC and the ZCT before
-production movement.
+This document records the former deferred RC collector. The VM now uses
+[stable tracing](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing).
+The ZCT and its reclamation driver have been removed.
 
 Managed frame slots borrow values. Owning heap stores retain the incoming
 reference and release the overwritten one. Native `Owned` locals also hold
@@ -284,10 +283,8 @@ publish new state. Native transition handling will likely be responsible for
 publishing the detached thread's stable scan record, but that boundary needs a
 separate design pass.
 
-[ThreadState::adopt_reclamation_state_from](../src/runtime/thread_state.cpp)
-transfers a child's ZCT and tracked heap epoch to a parent. Any future thread
-exit protocol must preserve pending candidates. The tracing build will need
-to keep partially occupied stable slabs discoverable after thread exit.
+RC transferred a child's ZCT and tracked heap epoch to a parent.
+The VM now owns stable heaps across thread exit.
 
 ## Safepoint And Reclamation Phases
 

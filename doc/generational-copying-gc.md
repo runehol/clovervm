@@ -23,7 +23,7 @@ minor collections start relying on store barriers.
 | 11. Expansion | Admit more layouts and execution paths | Verify each new source of references and remove transitional machinery |
 
 Tracing governs object lifetime in every build. Remove the remaining RC
-interfaces and ZCT storage before production movement.
+interfaces before production movement.
 
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
@@ -300,7 +300,7 @@ The current eight-byte header is occupied by deferred-refcount and native-layout
 state. Collector migration must not remove that state before its replacement is
 working. The transition keeps eight bytes by retaining narrow native-layout/aux
 fields and packing generation, NonMoving, and RC lifecycle into one byte, alongside the
-four-byte refcount. Once tracing is lifetime authority and the ZCT is retired,
+four-byte refcount. With the ZCT retired,
 RC and lifecycle can be removed and the final header repacked with wider fields.
 
 The accepted layout and encoding are specified in

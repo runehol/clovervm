@@ -145,18 +145,12 @@ def fail(source):
         thread->clear_pending_exception();
         ASSERT_EQ(thread->clover_frame_sentinel(),
                   thread->clover_frame_frontier());
-        // The epoch scan can enqueue a builder's backing storage after the
-        // zero-count-table phase; the following pass releases that storage.
-        context.vm().run_heap_reclamation();
-        context.vm().run_heap_reclamation();
-        EXPECT_EQ(cl::test::expected_refcount(3), child.extract()->refcount());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_EQ(child.raw_value(), source.extract()->item_unchecked(0));
     }
-    // Dropping an Owned handle enqueues its tuple; reclamation releases items.
-    context.vm().run_heap_reclamation();
-    EXPECT_EQ(cl::test::expected_refcount(2), child.extract()->refcount());
-    result = Value::None();
-    context.vm().run_heap_reclamation();
-    EXPECT_EQ(cl::test::expected_refcount(1), child.extract()->refcount());
+    ASSERT_TRUE(context.collect_at_safepoint());
+    EXPECT_EQ(child.raw_value(),
+              native_cast<Tuple>(result.value())->item_unchecked(0));
 }
 
 TEST(Tuple, EmptyTupleHasNoItems)

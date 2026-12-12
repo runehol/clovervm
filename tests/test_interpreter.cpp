@@ -20,7 +20,6 @@
 #include "compiler/tokenizer.h"
 #include "import_system/module_global.h"
 #include "memory/heap_constants.h"
-#include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
@@ -44,6 +43,7 @@
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include "test_helpers.h"
+#include "thread_roots.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -7004,9 +7004,6 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
     ASSERT_NE(nullptr, g_every_safepoint_reclamation_target_address);
     EXPECT_FALSE(heap.contains_active_address_for_testing(
         g_every_safepoint_reclamation_target_address));
-    EXPECT_FALSE(
-        thread->zero_count_table_contains_for_testing(static_cast<HeapObject *>(
-            g_every_safepoint_reclamation_target_address)));
 }
 
 TEST(Interpreter, dict_literal_survives_allocation_pressure_in_hash)
@@ -11771,8 +11768,7 @@ static void check_method_load_return_safepoint(
     {
         EXPECT_NE(accumulator, *slot);
     }
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, *thread);
+    auto roots = cl::test::collect_thread_roots(*thread);
     EXPECT_TRUE(roots.contains(accumulator.as.ptr));
 }
 
@@ -12197,8 +12193,7 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
     Value saved_operand = prefix[-1];
     ASSERT_TRUE(saved_operand.is_refcounted_ptr());
     HeapObject *object = saved_operand.as.ptr;
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, *thread);
+    auto roots = cl::test::collect_thread_roots(*thread);
     EXPECT_TRUE(roots.contains(object));
     bool saw_saved_operand = false;
     visit_managed_frame_root_slots(
@@ -12609,8 +12604,7 @@ True
             ASSERT_TRUE(argument.is_refcounted_ptr());
             EXPECT_EQ(0u, held.as.ptr->refcount());
 
-            ReclamationRootSet roots;
-            collect_reclamation_roots_from_thread(roots, *thread);
+            auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(held.as.ptr));
             EXPECT_TRUE(roots.contains(argument.as.ptr));
             EXPECT_TRUE(roots.contains(target.as.ptr));
@@ -12719,8 +12713,7 @@ True
             Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
             ASSERT_TRUE(held.is_refcounted_ptr());
             EXPECT_EQ(0u, held.as.ptr->refcount());
-            ReclamationRootSet roots;
-            collect_reclamation_roots_from_thread(roots, *thread);
+            auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(held.as.ptr));
         },
         &observation);
@@ -12763,8 +12756,7 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
     EXPECT_EQ(check.saves_receiver ? check.receiver : Value::not_present(),
               prefix[-1]);
     EXPECT_EQ(check.receiver, prefix[-2]);
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, *thread);
+    auto roots = cl::test::collect_thread_roots(*thread);
     EXPECT_TRUE(roots.contains(check.receiver.as.ptr));
     ++check.observations;
 }

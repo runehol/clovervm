@@ -1,11 +1,11 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object_builder.h"
-#include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/owned.h"
 #include "test_helpers.h"
+#include "thread_roots.h"
 
 #include <gtest/gtest.h>
 
@@ -51,7 +51,6 @@ namespace
         Float *original = accumulator.get_ptr<Float>();
         int32_t original_refs = original->refcount();
         int32_t replacement_refs = state.replacement->refcount();
-        size_t zct_size = thread->zero_count_table_size();
         auto rewrite = [&](HeapReferenceSlot slot) {
             if(slot.load_pointer() == original)
             {
@@ -64,7 +63,6 @@ namespace
                   record.accumulator_or_not_present);
         EXPECT_EQ(original_refs, original->refcount());
         EXPECT_EQ(replacement_refs, state.replacement->refcount());
-        EXPECT_EQ(zct_size, thread->zero_count_table_size());
         state.rewrote = true;
     }
 }  // namespace
@@ -153,8 +151,7 @@ TEST(PublishedRoots, RewritesAccumulatorWithoutChangingFrontierOrCode)
               thread.published_frame().accumulator_or_not_present);
     EXPECT_EQ(code.value(),
               thread.published_frame().active_code_object_or_not_present);
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, thread);
+    auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
     EXPECT_TRUE(roots.contains(code.value().get_ptr<CodeObject>()));
     EXPECT_FALSE(roots.contains(original.extract()));

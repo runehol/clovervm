@@ -3,9 +3,9 @@
 
 #include "builtin_types/dict.h"
 #include "builtin_types/module_object.h"
-#include "memory/heap_reclamation.h"
 #include "memory/slab_pool.h"
 #include "object_model/shape.h"
+#include "thread_roots.h"
 
 #include <gtest/gtest.h>
 
@@ -62,8 +62,7 @@ namespace cl
         Value *slot = region.make_context().handle_chunk_next;
         *slot = Value::from_oop(string);
 
-        ReclamationRootSet roots;
-        collect_reclamation_roots_from_thread(roots, *thread);
+        auto roots = cl::test::collect_thread_roots(*thread);
 
         EXPECT_TRUE(roots.contains(string));
     }
@@ -79,8 +78,7 @@ namespace cl
         record.accumulator_or_not_present = Value::from_oop(string);
         thread->publish_safepoint(record);
 
-        ReclamationRootSet roots;
-        collect_reclamation_roots_from_thread(roots, *thread);
+        auto roots = cl::test::collect_thread_roots(*thread);
 
         EXPECT_TRUE(roots.contains(string));
     }
@@ -101,8 +99,7 @@ namespace cl
         record.active_code_object_or_not_present = Value::from_oop(code);
         thread->publish_safepoint(record);
 
-        ReclamationRootSet roots;
-        collect_reclamation_roots_from_thread(roots, *thread);
+        auto roots = cl::test::collect_thread_roots(*thread);
 
         EXPECT_TRUE(roots.contains(code));
     }
@@ -118,8 +115,7 @@ namespace cl
         Value *slot = region.make_context().handle_chunk_next;
         *slot = junk;
 
-        ReclamationRootSet roots;
-        collect_reclamation_roots_from_thread(roots, *thread);
+        auto roots = cl::test::collect_thread_roots(*thread);
 
         EXPECT_TRUE(roots.contains(reinterpret_cast<HeapObject *>(0x1010)));
     }

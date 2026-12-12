@@ -18,8 +18,7 @@ collectible stable slabs. Every reachable owner is scanned, so this mode needs
 no generational write barriers or remembered sets. It still needs complete
 root coverage, weak repair and native teardown before storage reuse.
 
-Tracing controls object lifetime. Remove the remaining RC interfaces and the zero-count table
-(ZCT) before [full moving collection](#9-enable-full-moving-collection).
+Tracing controls object lifetime. Remove the remaining RC interfaces before [full moving collection](#9-enable-full-moving-collection).
 Stage 9 keeps the full graph walk and evacuates all movable spaces. The
 [generational rollout](#10-introduce-generational-collection) adds barriers
 and remembered owners when minor collections begin skipping old owners.
@@ -201,7 +200,12 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 - [x] **8j.1** Make stable tracing unconditional and remove the build switch
   and collector-specific test selection. The default Debug check passed
   all 2,625 tests after retiring the 38 previously skipped cases.
-- [ ] Remove the remaining RC ownership calls and ZCT machinery before enabling movement.
+- [x] **8j.2** Delete the zero-count table (ZCT), deferred reclamation driver
+  and store paths that returned candidates for the ZCT.
+- [ ] **8j.3** Remove remaining retain and release calls.
+- [ ] **8j.4** Simplify ownership wrappers.
+- [ ] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
+- [ ] **8j.6** Clean up header lifecycle fields and release descriptors.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
 
 ### Stage 9. Full moving collection
@@ -328,7 +332,7 @@ collection; see the
 [integration test boundary](gc-copying-adapter-readiness.md#real-layout-evacuation-integration-tests).
 Production movement depends on verified roots and remembered coverage,
 tracing lifetime authority, and runtime space ownership. The marking diagnostic
-uses the same frame walker as RC.
+uses the same frame walker as the VM collector.
 
 ## Current Stopping Point and Forward Route
 
@@ -336,8 +340,8 @@ uses the same frame walker as RC.
 callee-owned interpreter frames. [#199](https://github.com/runehol/clovervm/pull/199)
 linked those initialized frames across native calls and re-entry, unified
 publication, and switched RC reclamation to the frame walker. At a committed
-poll, the production visitor reads each root cell into an address set for
-zero-count protection. The verifier visits the cells directly. Production
+poll, the collector visits the published cells directly. Only tests build
+[identity snapshots](../tests/thread_roots.h) for inspection. Production
 tracing still requires complete root coverage. Movement additionally needs
 writable aliases and reloads after repair.
 
@@ -362,7 +366,7 @@ can exercise existing native roots without changing any native API entry points.
    stage 7 fixtures to check retirement ordering independently.
 3. **Validate full stable tracing (stage 8).** Trace from committed roots,
    finish weak repair and sweep all collectible heaps. Establish tracing
-   as the sole lifetime authority. Remove the remaining RC and ZCT machinery.
+   as the sole lifetime authority. Remove the remaining RC interfaces.
 4. **Enable full movement (stages 4 and 9).** Audit handles, borrowed
    addresses and alias reloads for admitted paths. Verify one callback path
    before extending the contract. Exercise repeated evacuation and retirement
@@ -554,8 +558,8 @@ release descriptor.
 ### 4. Publish Mutable Roots
 
 Replace address-only root discovery with enumeration of the storage that owns
-each live reference. The current `ReclamationRootSet` loses those locations,
-even though the production walker now reads from actual writable cells.
+each live reference. The VM walker visits writable cells directly. Tests that
+only inspect identities can use `collect_thread_roots`.
 
 Split the audit and implementation by source:
 
@@ -608,9 +612,8 @@ controlled rewrites and liveness across collection.
   `VirtualMachine::visit_persistent_root_slots(visitor)`. Include the
   actual `OperatorStep::dunder_name` cells, not native table-storage pointers.
   Visit initialized null/inline cells and every alias without RC operations.
-  Assemble thread and VM roots once in `VirtualMachine::run_heap_reclamation`;
-  the memory-layer `run_heap_reclamation(threads, roots)` consumes that explicit
-  root set. Keep intern tables, pointer-keyed maps, and JIT execution internals
+  Feed thread and VM root cells directly to the collector in
+  `VirtualMachine::run_tracing_collection()`. Keep intern tables, pointer-keyed maps, and JIT execution internals
   out of this slice. Audit managed VM fields against the visitor for
   completeness. Tests check cache presence/reuse, restored getter-visible
   rewrites, untouched dispatch metadata, and production reclamation liveness.
@@ -971,7 +974,12 @@ and shutdown. Require native liveness for each supported path even though
 addresses stay stable. Test normal allocation pressure and forced polls with
 no remembered records or ZCT processing.
 
-**Before movement.** Remove the remaining retain/release calls and ZCT machinery.
+**8j.2. Deferred reclamation removal.** Ordinary overwrites and deletions
+use the same inline storage write. New properties still initialize the
+instance slot prefix. Tests that need reclamation request a collection and
+enter a committed safepoint. Thread exit leaves the stable heap with the VM.
+
+**Before movement.** Remove the remaining retain/release calls.
 Before enabling production movement, verify that no queued address or RC
 cleanup can act on evacuated storage. Forwarding overwrites RC and lifecycle
 fields. Later header repacking is independent of this gate.

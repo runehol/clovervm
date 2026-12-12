@@ -1,12 +1,12 @@
 #include "builtin_types/list.h"
 #include "bytecode/bytecode.h"
 #include "gc/clover_heap_adapter.h"
-#include "memory/heap_reclamation.h"
 #include "memory/scoped_root.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
 #include "test_helpers.h"
+#include "thread_roots.h"
 
 #include <gtest/gtest.h>
 
@@ -61,11 +61,7 @@ TEST(PersistentRoots, CoversClassArrayShapesAndInitializedExceptionCellsOnly)
     EXPECT_EQ(nullptr, expected[static_cast<size_t>(NativeLayoutId::Invalid)]);
     EXPECT_EQ(nullptr, expected[static_cast<size_t>(NativeLayoutId::TestOnly)]);
 
-    // None of these belong to the persistent-member visitor: the ZCT is not
-    // a strong root, and scoped roots / interpreter publication are separate.
-    ValidityCell *garbage = thread.make_internal_raw<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable);
-    thread.add_to_zero_count_table_if_needed(garbage);
+    // Scoped roots and interpreter publication are visited separately.
     Owned<TValue<String>> native(thread.make_object_value<String>(L"native"));
     ScopedRoot root(thread, HeapReferenceSlot(&native));
     PublishedFrameState record =
@@ -106,7 +102,6 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
         refcounts.push_back(original == nullptr ? 0 : original->refcount());
     }
     int32_t replacement_refs = replacement_shape.get()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(HeapObject *original = slot.load_pointer())
         {
@@ -135,7 +130,6 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
         }
     }
     EXPECT_EQ(replacement_refs, replacement_shape.get()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
 
     // No dispatch or collection while caches describe unrelated replacement
     // objects. Restore each physical cell, preserving its original aliasing.
@@ -165,7 +159,6 @@ TEST(PersistentRoots, PendingExceptionObjectRewriteIsGetterVisibleAndRCNeutral)
                     .is_exception_marker());
     int32_t original_refs = original.extract()->refcount();
     int32_t replacement_refs = replacement.extract()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
     size_t rewrites = 0;
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original.extract())
@@ -180,9 +173,7 @@ TEST(PersistentRoots, PendingExceptionObjectRewriteIsGetterVisibleAndRCNeutral)
               thread.pending_exception_object().extract());
     EXPECT_EQ(original_refs, original.extract()->refcount());
     EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, thread);
+    auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
     EXPECT_FALSE(roots.contains(original.extract()));
 
@@ -211,7 +202,6 @@ TEST(PersistentRoots, PendingStopIterationVisitsPointerAndInlinePayloads)
                     .is_exception_marker());
     int32_t original_refs = original.extract()->refcount();
     int32_t replacement_refs = replacement.extract()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
     size_t rewrites = 0;
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original.extract())
@@ -226,9 +216,7 @@ TEST(PersistentRoots, PendingStopIterationVisitsPointerAndInlinePayloads)
     EXPECT_EQ(replacement.raw_value(), thread.pending_stop_iteration_value());
     EXPECT_EQ(original_refs, original.extract()->refcount());
     EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, thread);
+    auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
     EXPECT_FALSE(roots.contains(original.extract()));
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {

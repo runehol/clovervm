@@ -25,7 +25,6 @@
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/instance.h"
-#include "object_model/refcount.h"
 #include "object_model/slot_dict.h"
 #include "object_model/static_method.h"
 #include "object_model/validity_cell.h"
@@ -2874,12 +2873,11 @@ namespace cl
         {
             return false;
         }
-        storage_owner->write_existing_storage_location(plan.storage_location(),
-                                                       value);
+        storage_owner->write_storage_location(plan.storage_location(), value);
         return true;
     }
 
-    static ALWAYSINLINE bool store_attr_add_own_property_inline_fast(
+    static ALWAYSINLINE void store_attr_add_own_property_inline_fast(
         Value receiver, const AttributeMutationPlan &plan, Value value)
     {
         assert(plan.is_add_own_property());
@@ -2889,10 +2887,9 @@ namespace cl
         Object *object = receiver.get_ptr<Object>();
         object->set_shape(plan.next_shape);
         object->write_empty_storage_location(plan.storage_location(), value);
-        return true;
     }
 
-    static ALWAYSINLINE bool delete_attr_delete_own_property_inline_fast(
+    static ALWAYSINLINE void delete_attr_delete_own_property_inline_fast(
         Value receiver, const AttributeMutationPlan &plan)
     {
         assert(plan.is_delete_own_property());
@@ -2902,7 +2899,6 @@ namespace cl
         object->set_shape(plan.next_shape);
         object->write_storage_location(plan.storage_location(),
                                        Value::not_present());
-        return true;
     }
 
     enum class AttributeReadMode : uint8_t
@@ -3509,16 +3505,6 @@ namespace cl
         return plan.storage_owner->read_storage_location(plan.storage_location);
     }
 
-    static ALWAYSINLINE HeapObject *
-    store_module_global_from_store_existing_plan_inline_fast(
-        const ModuleGlobalStoreExistingPlan &plan, Value value)
-    {
-        assert(plan.storage_owner != nullptr);
-        return plan.storage_owner
-            ->write_existing_storage_location_returning_zero_ref(
-                plan.storage_location(), value);
-    }
-
     NOINLINE static INTERP_CC Value op_lda_global_cache_miss(PARAMS)
     {
         START(3);
@@ -3596,13 +3582,8 @@ namespace cl
         {
             MUSTTAIL return op_sta_global_cache_miss(ARGS);
         }
-        HeapObject *zct_object =
-            store_module_global_from_store_existing_plan_inline_fast(
-                cache.store_existing, accumulator);
-        if(unlikely(zct_object != nullptr))
-        {
-            thread->add_to_zero_count_table_if_needed(zct_object);
-        }
+        store_module_global_from_store_existing_plan(cache.store_existing,
+                                                     accumulator);
         COMPLETE();
     }
 

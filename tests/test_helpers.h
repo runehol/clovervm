@@ -67,6 +67,14 @@ namespace cl::test
             return thread()->compile(source, StartRule::File).value();
         }
 
+        bool collect_at_safepoint()
+        {
+            vm_.safepoint_requests().request(SafepointAction::Collection);
+            return !run_file(L"pass\n").is_exception_marker() &&
+                   !vm_.safepoint_requests().requested(
+                       SafepointAction::Collection);
+        }
+
         Value run_file(const wchar_t *source)
         {
             Expected<CodeObject *> code =

@@ -490,31 +490,6 @@ namespace cl
         return delete_attr_from_plan(Value::from_oop(this), descriptor.plan);
     }
 
-    void Object::write_storage_location(StorageLocation location, Value value)
-    {
-        switch(location.kind)
-        {
-            case StorageKind::Inline:
-                {
-                    Value *slots = inline_slot_base();
-                    Value old_value = slots[location.physical_idx];
-                    slots[location.physical_idx] = incref(value);
-                    decref(old_value);
-                    return;
-                }
-            case StorageKind::Overflow:
-                {
-                    OverflowSlots *overflow_slots = get_overflow_slots();
-                    assert(overflow_slots != nullptr);
-                    assert(uint32_t(location.physical_idx) <
-                           overflow_slots->get_size());
-                    overflow_slots->set(location.physical_idx, value);
-                    return;
-                }
-        }
-        __builtin_unreachable();
-    }
-
     void Object::write_empty_storage_location(StorageLocation location,
                                               Value value)
     {
@@ -549,7 +524,9 @@ namespace cl
                     {
                         assert(slots[physical_idx].is_not_present());
                     }
-                    slots[physical_idx] = incref(value);
+                    // TODO(write-barrier): Remember this object if it is old
+                    // and the new inline property points into the nursery.
+                    slots[physical_idx] = value;
                     return;
                 }
             case StorageKind::Overflow:

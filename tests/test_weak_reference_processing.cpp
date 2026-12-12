@@ -276,7 +276,6 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
         source_refs[idx] = sources()[idx]->refcount();
         destination_refs[idx] = destinations()[idx]->refcount();
     }
-    size_t zct_size = thread->zero_count_table_size();
     rewrite_cache_targets();
     for(size_t idx = 0; idx < caches.attribute_read_caches.size(); ++idx)
     {
@@ -355,7 +354,6 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
         EXPECT_EQ(source_refs[idx], sources()[idx]->refcount());
         EXPECT_EQ(destination_refs[idx], destinations()[idx]->refcount());
     }
-    EXPECT_EQ(zct_size, thread->zero_count_table_size());
     // These are simulated relocations, not actual copies. Restore references
     // before allowing ordinary refcount teardown to observe the graph.
     rewrite_cache_targets(true);
@@ -439,7 +437,6 @@ TEST_F(WeakReferenceProcessing,
         old_shape.get()->derive_transition(name, ShapeTransitionVerb::Add);
     int32_t old_refs = old_shape.get()->refcount();
     int32_t new_refs = new_shape.get()->refcount();
-    size_t zct_size = thread->zero_count_table_size();
     repair_late_units(child,
                       [&](HeapObject *object) { return resolve(object); });
     EXPECT_EQ(new_shape.get(), child->get_previous_shape());
@@ -447,7 +444,6 @@ TEST_F(WeakReferenceProcessing,
               child->lookup_transition(name, ShapeTransitionVerb::Delete));
     EXPECT_EQ(old_refs, old_shape.get()->refcount());
     EXPECT_EQ(new_refs, new_shape.get()->refcount());
-    EXPECT_EQ(zct_size, thread->zero_count_table_size());
     repair_late_units(
         child, [&](HeapObject *object) { return resolve(object, true); });
     EXPECT_EQ(old_shape.get(), child->get_previous_shape());
@@ -458,7 +454,6 @@ TEST_F(WeakReferenceProcessing,
     EXPECT_EQ(nullptr, child->get_previous_shape());
     EXPECT_EQ(old_refs, old_shape.get()->refcount());
     EXPECT_EQ(new_refs, new_shape.get()->refcount());
-    EXPECT_EQ(zct_size, thread->zero_count_table_size());
     repair_late_units(child, [&](HeapObject *) -> HeapObject * {
         ADD_FAILURE() << "cleared back-link reached resolver";
         return nullptr;

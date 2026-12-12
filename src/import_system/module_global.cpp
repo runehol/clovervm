@@ -181,15 +181,6 @@ namespace cl
         __builtin_unreachable();
     }
 
-    bool store_module_global_from_store_existing_plan(
-        const ModuleGlobalStoreExistingPlan &plan, Value value)
-    {
-        ModuleObject *storage_owner = plan.storage_owner;
-        assert(storage_owner != nullptr);
-        storage_owner->write_storage_location(plan.storage_location(), value);
-        return true;
-    }
-
     bool store_module_global_from_plan(ModuleObject *module,
                                        const ModuleGlobalMutationPlan &plan,
                                        Value value)
@@ -198,8 +189,9 @@ namespace cl
         switch(plan.kind)
         {
             case ModuleGlobalMutationPlanKind::StoreExisting:
-                return store_module_global_from_store_existing_plan(
+                store_module_global_from_store_existing_plan(
                     plan.store_existing_plan, value);
+                return true;
             case ModuleGlobalMutationPlanKind::AddOwnProperty:
                 {
                     assert(module != nullptr);

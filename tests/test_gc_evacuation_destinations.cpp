@@ -93,7 +93,7 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
     }
 }
 
-TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRCOrZctTraffic)
+TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRefcountChanges)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
@@ -111,7 +111,6 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRCOrZctTraffic)
         int32_t child_refs = child.extract()->refcount();
         int32_t source_refs = source->refcount();
         int32_t shape_refs = source->get_shape()->refcount();
-        size_t zct_size = context.thread()->zero_count_table_size();
         {
             BumpHeap old(pool, value_refcounted_ptr_tag);
             StableHeap non_moving(pool);
@@ -141,13 +140,11 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRCOrZctTraffic)
             EXPECT_EQ(child_refs, child.extract()->refcount());
             EXPECT_EQ(source_refs, source->refcount());
             EXPECT_EQ(shape_refs, source->get_shape()->refcount());
-            EXPECT_EQ(zct_size, context.thread()->zero_count_table_size());
         }
         // Destroying destination storage must not release copied members.
         EXPECT_EQ(child_refs, child.extract()->refcount());
         EXPECT_EQ(source_refs, source->refcount());
         EXPECT_EQ(shape_refs, source->get_shape()->refcount());
-        EXPECT_EQ(zct_size, context.thread()->zero_count_table_size());
         EXPECT_FALSE(source->is_forwarded());
     }
 }

@@ -7,7 +7,6 @@
 #include "compiler/compilation_unit.h"
 #include "compiler/parser.h"
 #include "compiler/tokenizer.h"
-#include "memory/heap_reclamation.h"
 #include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
@@ -542,40 +541,6 @@ namespace cl
                                            ? ModuleResultMode::Interactive
                                            : ModuleResultMode::File;
         return codegen_module_in_module(av, module, language_mode, result_mode);
-    }
-
-    void ThreadState::add_to_active_zero_count_table_if_needed(HeapObject *obj)
-    {
-        ThreadState *ts = ThreadState::get_active();
-        ts->add_to_zero_count_table_if_needed(obj);
-    }
-
-    void ThreadState::add_to_zero_count_table_if_needed(HeapObject *) {}
-
-    void ThreadState::adopt_reclamation_state_from(ThreadState &child)
-    {
-        assert(this != &child);
-        assert(machine == child.machine);
-#ifndef NDEBUG
-        for(HeapObject *obj: child.zero_count_table)
-        {
-            assert(std::find(zero_count_table.begin(), zero_count_table.end(),
-                             obj) == zero_count_table.end());
-        }
-#endif
-
-        zero_count_table.insert(
-            zero_count_table.end(),
-            std::make_move_iterator(child.zero_count_table.begin()),
-            std::make_move_iterator(child.zero_count_table.end()));
-        child.zero_count_table.clear();
-    }
-
-    bool
-    ThreadState::zero_count_table_contains_for_testing(HeapObject *obj) const
-    {
-        return std::find(zero_count_table.begin(), zero_count_table.end(),
-                         obj) != zero_count_table.end();
     }
 
 }  // namespace cl

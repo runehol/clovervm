@@ -2,6 +2,7 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "compiler/codegen.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/owned.h"
 #include "object_model/typed_value.h"
@@ -763,7 +764,7 @@ TEST(List, SortReleasesTemporaryKeyOwnership)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Owned<Value> keys(context.run_file(LR"(
+    Root<Value> keys(context.thread(), context.run_file(LR"(
 keys = []
 class Key:
     def __init__(self, value):
@@ -792,10 +793,7 @@ assert values == [3, 1, 2]
 keys
 )"));
     ASSERT_TRUE(has_native_layout<List>(keys.value()));
-    // Stack-only temporaries are discovered by the bitmap scan. Drain their
-    // newly enqueued child backings in the following reclamation epoch.
-    context.vm().run_heap_reclamation();
-    context.vm().run_heap_reclamation();
+    ASSERT_TRUE(context.collect_at_safepoint());
     List *observed = keys.value().get_ptr<List>();
     ASSERT_EQ(5u, observed->size());
     for(size_t index = 0; index < observed->size(); ++index)

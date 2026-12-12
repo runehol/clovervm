@@ -14,7 +14,7 @@ The [main GC design](generational-copying-gc.md),
 [implementation plan](generational-copying-gc-implementation-plan.md), and
 [layout contract](native-layout-descriptors.md) remain authoritative. This
 investigation does not change generation policy, lazy initialization, stable
-placement, RC lifetime authority, or the managed frame contract.
+placement, tracing lifetime authority, or the managed frame contract.
 
 ## Bottom Line
 
@@ -45,9 +45,9 @@ These preparatory changes do not require a nursery or physical relocation.
 | [SlabAllocator](../src/memory/slab_allocator.h) | Aligned mappings, backpointers and role-specific bitmaps | Collector-only ownership/publication protocol |
 | [BumpHeap](../src/memory/bump_heap.h) | Reserves raw bytes, visits slabs, and returns them to its pool | Runtime ownership transfer, source-role lifecycle, and publication |
 | [StableHeap](../src/memory/stable_heap.h) | Fixed-stride and oversized slots, isolated marking and sweep via `StableSpaces` | Runtime heap inventory, full root coverage and teardown |
-| [ThreadLocalHeap](../src/memory/thread_local_heap.cpp) | Tracked RC allocation and epoch bookkeeping | Keep RC scheduling out of the tracing build |
-| [ReclamationRootSet](../src/memory/heap_reclamation.h) | Object identities from published root cells used for RC reclamation | Complete precise mutable root locations |
-| [Reclamation](../src/memory/heap_reclamation.cpp) | Reference release, native destruction, ZCT and bitmap retirement | Tracing lifetime authority and safe source abandonment |
+| [ThreadLocalHeap](../src/memory/thread_local_heap.cpp) | Legacy allocator tests and epoch bookkeeping | Remove the unused allocator |
+| [Thread root snapshots](../tests/thread_roots.h) | Test-only identity checks | Mutable locations come from the root visitors |
+| [VM collection](../src/runtime/virtual_machine.cpp) | Tracing, weak repair and stable retirement | Safe moving source abandonment |
 
 The refcounted/interned address tags are representation classes, not generation
 or movability. Stable refcounted objects must retain the refcounted address
@@ -439,8 +439,7 @@ Do not retain all positive-refcount objects as fake tracing roots.
 The [managed frame walker](../src/memory/managed_frame_roots.h) visits
 initialized tagged cells in linked frames and skips raw metadata. The
 [VM](../src/runtime/virtual_machine.cpp) combines them with published,
-native and persistent slots. `ReclamationRootSet` keeps object identities
-and discards their locations. The tracing build also seeds canonical
+native and persistent slots. The collector also seeds canonical
 builtin classes at a collection safepoint. Explicit and pressure-triggered
 collections sweep after weak repair. Observer-only polls leave the allocation
 bitmaps intact.

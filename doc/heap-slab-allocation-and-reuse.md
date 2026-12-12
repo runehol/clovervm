@@ -14,8 +14,8 @@ The VM shares one [SlabPool](../src/memory/slab_pool.cpp) across allocators.
 Each allocator borrows mappings, prepares them for one role and decides when
 their contents can be discarded. The pool owns the mappings for their entire
 lifetime. The [GC heap design](gc-heap.md) describes stable slot reuse and
-evacuation. This contract covers their common storage and the running VM's
-deferred reference counting.
+evacuation. This contract covers their common storage and the legacy tracked
+allocator retained for tests.
 
 ## Allocation architecture
 
@@ -25,7 +25,7 @@ deferred reference counting.
 | `BumpHeap` | `Bump` | The heap records all slabs. Its owner retires their contents before bulk release. |
 | `StableHeap` | `Stable` | Size classes and dedicated slabs. Sweep can reclaim individual slots or return empty slabs. |
 
-Production uses the first row for collectible objects and the second for
+The VM uses `StableHeap` for collectible objects and `BumpHeap` for
 immortals. The isolated collector also uses `BumpHeap` for moving storage
 and `StableHeap` for non-moving destinations.
 
@@ -60,7 +60,7 @@ one object at the initial offset. The pointer survives pool reuse.
 Never use this operation to validate an arbitrary address, an interior pointer
 or a stale reference. The [evacuation index](../src/gc/evacuation_sources.cpp)
 answers a different question. It indexes 4 KiB granules of selected moving
-sources for one collection. RC reclamation maintains no address registry.
+sources for one collection.
 
 ## Tracked bump allocation
 
@@ -114,8 +114,8 @@ required by full tracing.
 
 ### Slab release checks
 
-[Reclamation](../src/memory/heap_reclamation.cpp) takes one root snapshot.
-For each thread it then performs the following steps.
+The retired RC driver took one root snapshot. Its per-thread release
+sequence is recorded here for the remaining tracked allocator tests.
 
 1. Process the zero-count table and scan epoch bitmaps. Either can trigger
    teardown. After child release and native destruction, recover the slab,

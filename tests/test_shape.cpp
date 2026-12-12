@@ -5,6 +5,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/bytecode_decoder.h"
 #include "bytecode/code_object.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -1296,7 +1297,8 @@ TEST(Shape, ZeroInlineNativeLayoutUsesCommonOverflowStorage)
         context.vm().get_or_create_interned_string_value(L"NativeList");
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
         cls_name, 0, context.vm().list_class(), NativeLayoutId::List);
-    Owned<TValue<List>> list(
+    Root<TValue<List>> list(
+        context.thread(),
         TValue<List>::from_oop(context.thread()->make_internal_raw<List>(cls)));
     list.extract()->append(Value::from_smi(99));
     std::vector<TValue<String>> names;
@@ -1325,9 +1327,7 @@ TEST(Shape, ZeroInlineNativeLayoutUsesCommonOverflowStorage)
     }
     EXPECT_EQ(Value::from_oop(child),
               load_attr_from_plan(list.raw_value(), read.plan));
-    // Replaced arrays retain their cells until their zero-count entries are
-    // reclaimed.
-    context.vm().run_heap_reclamation();
+    ASSERT_TRUE(context.collect_at_safepoint());
     EXPECT_EQ(cl::test::expected_refcount(1), child->refcount());
     ASSERT_TRUE(
         store_attr_from_plan(list.raw_value(), write.plan, Value::from_smi(42))
@@ -2360,7 +2360,6 @@ TEST(ConstructorAllocatorSelection, OSErrorRebuildsDoNotAllocateImmortalHelpers)
             }
         }
         EXPECT_EQ(2u, helpers);
-        context.vm().run_heap_reclamation();
     }
     EXPECT_EQ(immortal_bytes_before,
               context.vm().immortal_bytes_reserved_for_testing());
@@ -2404,7 +2403,6 @@ TEST(ConstructorAllocatorSelection, IOBaseRebuildsUseReclaimableAllocator)
             }
         }
         EXPECT_EQ(1u, helpers);
-        context.vm().run_heap_reclamation();
     }
     EXPECT_EQ(immortal_bytes_before,
               context.vm().immortal_bytes_reserved_for_testing());

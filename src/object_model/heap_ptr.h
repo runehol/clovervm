@@ -30,8 +30,6 @@ namespace cl
         return t;
     }
 
-    void add_to_active_zero_count_table_if_needed(HeapObject *obj);
-
     static inline void decref_heap_ptr(HeapObject *) {}
 
     template <typename T> T *decref(T *t)

@@ -458,10 +458,8 @@ namespace cl
     }
 
     // Enumerates exact repair units, not entire owners for late rescanning.
-    // Callbacks may repair early or after strong closure. A callback resetting
-    // an entry can release its owned native plan's references, but must not run
-    // reclamation, Python code, or a safepoint. With RC enabled, install an
-    // active thread for any resulting ZCT enqueue.
+    // Repair may run during scanning or after strong closure. Callbacks must
+    // not trigger reclamation, Python execution or a safepoint.
     void visit_weak_reference_units(HeapObject *object,
                                     WeakUnitVisitor visitor);
 

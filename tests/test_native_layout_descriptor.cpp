@@ -672,7 +672,6 @@ TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritableAndReleased)
                   replacement.extract()->refcount());
         rewrite(replacement.extract(), original.extract());
     }
-    context.vm().run_heap_reclamation();
     EXPECT_EQ(refs, original.extract()->refcount());
 }
 
@@ -883,11 +882,8 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    context.vm().run_heap_reclamation();
-
     Float *frame_float = nullptr;
     Float *overflow_float = nullptr;
-    HandleChunk *first_chunk = nullptr;
     {
         test::NativeHandleRootRegion root_region(thread);
         clover_context handle_context = root_region.make_context();
@@ -895,7 +891,6 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
         frame_float = thread->make_object_value<Float>(1.5).extract();
         clover_handle frame_handle =
             allocate_handle(&handle_context, Value::from_oop(frame_float));
-        thread->add_to_zero_count_table_if_needed(frame_float);
 
         for(size_t idx = 1;
             idx < native_handle_detail::frame_handle_cell_count - 1; ++idx)
@@ -907,31 +902,19 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
             *(thread->clover_frame_frontier() +
               native_handle_detail::frame_handle_cell_count - 1);
         ASSERT_TRUE(chunk_value.is_refcounted_ptr());
-        first_chunk = static_cast<HandleChunk *>(chunk_value.as.ptr);
-        thread->add_to_zero_count_table_if_needed(first_chunk);
 
         overflow_float = thread->make_object_value<Float>(2.5).extract();
         clover_handle overflow_handle =
             allocate_handle(&handle_context, Value::from_oop(overflow_float));
 
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
 
         EXPECT_EQ(Value::from_oop(frame_float), resolve_handle(frame_handle));
         EXPECT_EQ(Value::from_oop(overflow_float),
                   resolve_handle(overflow_handle));
-        EXPECT_FALSE(
-            thread->zero_count_table_contains_for_testing(frame_float));
-        EXPECT_FALSE(
-            thread->zero_count_table_contains_for_testing(first_chunk));
         EXPECT_DOUBLE_EQ(1.5, frame_float->value());
         EXPECT_DOUBLE_EQ(2.5, overflow_float->value());
     }
-
-    context.vm().run_heap_reclamation();
-
-    EXPECT_FALSE(thread->zero_count_table_contains_for_testing(frame_float));
-    EXPECT_FALSE(thread->zero_count_table_contains_for_testing(first_chunk));
-    EXPECT_FALSE(thread->zero_count_table_contains_for_testing(overflow_float));
 }
 
 TEST(NativeLayoutDescriptor, ScopeUsesNativeStaticReleaseDescriptor)

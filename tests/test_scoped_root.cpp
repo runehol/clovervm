@@ -1,7 +1,6 @@
 #include "builtin_types/float.h"
 #include "builtin_types/list.h"
 #include "gc/clover_heap_adapter.h"
-#include "memory/heap_reclamation.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "memory/slab_allocator.h"
@@ -9,6 +8,7 @@
 #include "object_model/owned.h"
 #include "object_model/validity_cell.h"
 #include "test_helpers.h"
+#include "thread_roots.h"
 
 #include <gtest/gtest.h>
 
@@ -206,7 +206,6 @@ TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
     ScopedRoot owner_root(thread, HeapReferenceSlot(&owner));
     int32_t original_refcount = original.extract()->refcount();
     int32_t replacement_refcount = replacement.extract()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
 
     size_t visits = 0;
     thread.visit_native_root_slots([&](HeapReferenceSlot slot) {
@@ -220,10 +219,8 @@ TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
     EXPECT_EQ(replacement.extract(), owner.extract());
     EXPECT_EQ(original_refcount, original.extract()->refcount());
     EXPECT_EQ(replacement_refcount, replacement.extract()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
 
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, thread);
+    auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
     EXPECT_FALSE(roots.contains(original.extract()));
 
@@ -300,7 +297,6 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
         TraceExpectation registered{list, child.as.ptr, true, unrooted_list,
                                     unrooted_child.as.ptr};
         check_at_poll(registered);
-        ASSERT_FALSE(thread.zero_count_table_contains_for_testing(list));
         EXPECT_EQ(Value::from_oop(list), cell);
         ASSERT_EQ(1u, list->size());
         EXPECT_EQ(child, list->item_unchecked(0));

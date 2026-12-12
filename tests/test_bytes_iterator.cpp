@@ -1,5 +1,6 @@
 #include "builtin_types/bytes.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
 #include "object_model/function.h"
 #include "test_helpers.h"
 #include <fstream>
@@ -68,10 +69,10 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
     ThreadState::ActivationScope activation(thread);
     const uint8_t payload[] = {255};
     auto source = thread->make_object_value<Bytes>(std::span(payload));
-    Owned<TValue<BytesIterator>> iterator(
-        thread->make_object_value<BytesIterator>(source));
+    Root<TValue<BytesIterator>> iterator(
+        thread, thread->make_object_value<BytesIterator>(source));
     EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
-    context.vm().run_heap_reclamation();
+    ASSERT_TRUE(context.collect_at_safepoint());
     EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
     auto next_name =
         context.vm().get_or_create_interned_string_value(L"__next__");
@@ -81,7 +82,7 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
     {
         // Keep a separate owner while inspecting the reference count after
         // the iterator releases its edge; exception transport may safepoint.
-        Owned<TValue<Bytes>> observer(source);
+        Root<TValue<Bytes>> observer(thread, source);
         EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
         ASSERT_TRUE(
             thread->call_clovervm_method(iterator.raw_value(), next_name)
@@ -94,7 +95,7 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
         EXPECT_FALSE(iterator.extract()->source.value());
         EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
     }
-    context.vm().run_heap_reclamation();
+    ASSERT_TRUE(context.collect_at_safepoint());
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());
     thread->clear_pending_exception();

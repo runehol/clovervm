@@ -44,7 +44,6 @@
 #include "import_system/native_extension_loader_internal.h"
 #include "jit/code_cache.h"
 #include "memory/bump_heap.h"
-#include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/scoped_root.h"
 #include "object_model/bound_method.h"
@@ -531,7 +530,6 @@ namespace cl
         ThreadState *default_thread = make_new_thread();
         ThreadState::ActivationScope activation_scope(default_thread);
         initialize_builtins(argv);
-        default_thread->switch_to_new_heap_slabs();
         bootstrap_cleanup.armed = false;
     }
 
@@ -653,8 +651,6 @@ namespace cl
     {
         return threads.emplace_back(std::make_unique<ThreadState>(this)).get();
     }
-
-    void VirtualMachine::run_heap_reclamation() {}
 
     gc::StableSpaces VirtualMachine::stable_spaces_for_testing() const
     {

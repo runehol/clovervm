@@ -358,13 +358,6 @@ namespace cl
             return capacity * values_per_element;
         }
 
-        static HeapObject *write_value_slot_returning_zero_ref(Value *slot,
-                                                               Value value)
-        {
-            *slot = value;
-            return nullptr;
-        }
-
     public:
         static constexpr uint64_t embedded_value_count = 3;
 
@@ -548,24 +541,13 @@ namespace cl
             }
         }
 
-        HeapObject *write_slot_returning_zero_ref(size_t idx, Value value)
-        {
-            static_assert(std::is_same_v<T, Value>);
-            assert(idx < size());
-            Value *slot = mutable_non_empty_data() + idx;
-            return write_value_slot_returning_zero_ref(slot, value);
-        }
-
         void write_value_member(size_t idx, Value T::*member, Value value)
         {
             assert(idx < size());
             T *element = mutable_non_empty_data() + idx;
-            HeapObject *zct_object =
-                write_value_slot_returning_zero_ref(&(element->*member), value);
-            if(unlikely(zct_object != nullptr))
-            {
-                add_to_active_zero_count_table_if_needed(zct_object);
-            }
+            // TODO(write-barrier): Remember the ValueArrayBacking on an
+            // old-to-young member store.
+            element->*member = value;
         }
 
         template <typename... Args> const T emplace_back(Args &&...args)

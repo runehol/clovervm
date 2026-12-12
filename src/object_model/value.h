@@ -11,8 +11,6 @@
 
 namespace cl
 {
-    void add_to_active_zero_count_table_if_needed(HeapObject *obj);
-
     enum class ValueStorageClass
     {
         Inline,
@@ -262,9 +260,8 @@ namespace cl
         __builtin_unreachable();
     }
 
-    ALWAYSINLINE HeapObject *
-    Object::write_existing_storage_location_returning_zero_ref(
-        StorageLocation location, Value value)
+    ALWAYSINLINE void Object::write_storage_location(StorageLocation location,
+                                                     Value value)
     {
         Value *slots = nullptr;
         switch(location.kind)
@@ -283,20 +280,9 @@ namespace cl
                 }
         }
 
+        // TODO(write-barrier): For an old-to-young store, remember this
+        // object for inline slots or the OverflowSlots object for overflow.
         slots[location.physical_idx] = value;
-        return nullptr;
-    }
-
-    ALWAYSINLINE void
-    Object::write_existing_storage_location(StorageLocation location,
-                                            Value value)
-    {
-        HeapObject *zct_object =
-            write_existing_storage_location_returning_zero_ref(location, value);
-        if(unlikely(zct_object != nullptr))
-        {
-            add_to_active_zero_count_table_if_needed(zct_object);
-        }
     }
 }  // namespace cl
 #endif  // CL_OVERFLOW_SLOTS_H

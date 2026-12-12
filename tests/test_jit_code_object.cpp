@@ -4,6 +4,7 @@
 #include "jit/jit_config.h"
 #include "jit/machine_address_internal.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
 #include "object_model/owned.h"
 #include "runtime/fatal.h"
 #include "runtime/thread_state.h"
@@ -81,12 +82,10 @@ namespace cl::jit
         descriptor.custom_release(jit_code);
         EXPECT_EQ(cl::test::expected_refcount(1), child.extract()->refcount());
         EXPECT_TRUE(published.tagged_values()[0].is_not_present());
-        size_t zct_size = thread->zero_count_table_size();
 
         descriptor.destroy(jit_code);
         EXPECT_EQ(cl::test::expected_refcount(1), child.extract()->refcount());
         EXPECT_TRUE(published.tagged_values()[0].is_not_present());
-        EXPECT_EQ(zct_size, thread->zero_count_table_size());
     }
 
     TEST(JitCodeObject, IsPublishedIntoCodeObjectSeparately)
@@ -140,7 +139,8 @@ namespace cl::jit
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Owned<TValue<String>> child(thread->make_object_value<String>(L"raw"));
+        Root<TValue<String>> child(thread,
+                                   thread->make_object_value<String>(L"raw"));
         PublishedCode published =
             publish_test_code(thread->code_cache(), child.raw_value());
         JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
@@ -151,9 +151,7 @@ namespace cl::jit
                                      [&](HeapReferenceSlot) { ++cells; });
         EXPECT_EQ(0u, cells);
         EXPECT_EQ(cl::test::expected_refcount(1), child.extract()->refcount());
-        incref_heap_ptr(jit_code);
-        decref_heap_ptr(jit_code);
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_EQ(cl::test::expected_refcount(1), child.extract()->refcount());
         EXPECT_EQ(child.raw_value(), published.tagged_values()[0]);
     }
@@ -165,7 +163,7 @@ namespace cl::jit
         ThreadState::ActivationScope activation_scope(thread);
 
         String *string = thread->make_internal_raw<String>(L"tagged");
-        Owned<Value> retained(Value::from_oop(string));
+        Root<Value> retained(thread, Value::from_oop(string));
         ASSERT_EQ(cl::test::expected_refcount(1), string->refcount());
 
         Result<CodeAllocationProposal, JitCodeError> proposal_result =
@@ -190,7 +188,6 @@ namespace cl::jit
         EXPECT_EQ(cl::test::expected_refcount(2), string->refcount());
         Owned<TValue<String>> replacement(
             thread->make_object_value<String>(L"replacement"));
-        size_t zct_size = thread->zero_count_table_size();
         size_t cells = 0;
         visit_strong_reference_slots(jit_code, [&](HeapReferenceSlot slot) {
             ++cells;
@@ -204,13 +201,10 @@ namespace cl::jit
         EXPECT_EQ(cl::test::expected_refcount(2), string->refcount());
         EXPECT_EQ(cl::test::expected_refcount(1),
                   replacement.extract()->refcount());
-        EXPECT_EQ(zct_size, thread->zero_count_table_size());
         visit_strong_reference_slots(jit_code, [&](HeapReferenceSlot slot) {
             slot.rewrite_pointer(string);
         });
-        incref_heap_ptr(jit_code);
-        decref_heap_ptr(jit_code);
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
 
         EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
         EXPECT_EQ(retained.value(), pool[0]);

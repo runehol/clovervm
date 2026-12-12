@@ -65,7 +65,6 @@ namespace
             std::memcpy(originals.back().data(), source,
                         originals.back().size());
         }
-        size_t zct_size = thread->zero_count_table_size();
         for(auto [source, copy]: copies)
         {
             (void)source;
@@ -89,7 +88,6 @@ namespace
                                      originals[idx].size()));
             ++idx;
         }
-        EXPECT_EQ(zct_size, thread->zero_count_table_size());
     }
 }  // namespace
 

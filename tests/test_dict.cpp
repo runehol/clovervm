@@ -2551,7 +2551,6 @@ TEST(Dict, SetItemOverwriteWithSameObjectDoesNotChangeOwnership)
     set_dict_item(thread, dict, key, value.value());
 
     EXPECT_EQ(refcount_before, value_object->refcount());
-    EXPECT_FALSE(thread->zero_count_table_contains_for_testing(value_object));
 }
 
 TEST(Dict, DelItemRemovesKeyFromLookupAndLogicalSize)

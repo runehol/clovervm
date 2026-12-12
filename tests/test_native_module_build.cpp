@@ -12,7 +12,6 @@
 #include "gc/clover_heap_adapter.h"
 #include "import_system/import_system.h"
 #include "import_system/module_finder.h"
-#include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
@@ -23,6 +22,7 @@
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
+#include "thread_roots.h"
 #include <array>
 #include <filesystem>
 #include <gtest/gtest.h>
@@ -198,8 +198,7 @@ run_import()
             {
                 EXPECT_TRUE(slot->is_not_present());
             }
-            ReclamationRootSet roots;
-            collect_reclamation_roots_from_thread(roots, *active_thread);
+            auto roots = cl::test::collect_thread_roots(*active_thread);
             EXPECT_TRUE(roots.contains(held.get_ptr<Float>()));
             EXPECT_TRUE(roots.contains(module.get_ptr<ModuleObject>()));
             EXPECT_TRUE(roots.contains(importer_held.get_ptr<List>()));

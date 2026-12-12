@@ -78,7 +78,6 @@ namespace cl
         // slots synchronously.
         template <typename Visitor>
         void visit_persistent_root_slots(Visitor &&visitor);
-        void run_heap_reclamation();
 
         template <TrustedHandlerFunction Target>
         void register_trusted_handler(Target target,

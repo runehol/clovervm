@@ -39,11 +39,6 @@ namespace cl
     class ThreadState;
     class ScopedRoot;
 
-#ifndef NDEBUG
-    void validate_zero_count_tables_for_reclamation(
-        const std::vector<std::unique_ptr<ThreadState>> &threads);
-#endif
-
     enum class PendingExceptionKind
     {
         None,
@@ -154,12 +149,6 @@ namespace cl
             exact_dict_string_key_shape_ = string_key_shape;
             exact_dict_general_shape_ = general_shape;
         }
-        static void add_to_active_zero_count_table_if_needed(HeapObject *obj);
-        void add_to_zero_count_table_if_needed(HeapObject *obj);
-        void adopt_reclamation_state_from(ThreadState &child);
-        size_t zero_count_table_size() const { return zero_count_table.size(); }
-        bool zero_count_table_contains_for_testing(HeapObject *obj) const;
-        void switch_to_new_heap_slabs() {}
 
         [[nodiscard]] Value run_clovervm_code_object(CodeObject *obj);
         bool trace_interpreter_instructions() const
@@ -476,11 +465,6 @@ namespace cl
                                                            uint32_t n_args);
         NOINLINE Shape *shape_of_inline_value(Value value) const;
 
-#ifndef NDEBUG
-        friend void validate_zero_count_tables_for_reclamation(
-            const std::vector<std::unique_ptr<ThreadState>> &threads);
-#endif
-
         jit::TransitionExecutionContext transition_execution_context_;
         VirtualMachine *machine;
         jit::CodeCache *code_cache_;
@@ -496,7 +480,6 @@ namespace cl
         Shape *exact_dict_general_shape_ = nullptr;
 
         std::vector<Value> stack;
-        std::vector<HeapObject *> zero_count_table;
         PendingException pending_exception;
         // Current at a native boundary or a committed safepoint.
         PublishedFrameState published_frame_;

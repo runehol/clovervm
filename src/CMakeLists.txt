@@ -292,8 +292,6 @@ add_library(libclovervm_objects OBJECT
     cli/repl.h
     runtime/method_call.h
     runtime/runtime_helpers.h
-    memory/heap_reclamation.cpp
-    memory/heap_reclamation.h
     memory/managed_frame_roots.h
     memory/root.h
     memory/scoped_root.h
@@ -355,7 +353,6 @@ add_library(libclovervm_objects OBJECT
     object_model/overflow_slots.cpp
     object_model/overflow_slots.h
     object_model/owned.h
-    object_model/refcount.cpp
     object_model/refcount.h
     runtime/operator_dispatch.h
     runtime/operator_walk.cpp

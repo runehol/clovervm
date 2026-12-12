@@ -18,7 +18,6 @@
 #include "jit/location_assignments.h"
 #include "jit/machine_address_internal.h"
 #include "jit/register_allocator.h"
-#include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
 #include "object_model/cell.h"
@@ -26,6 +25,7 @@
 #include "object_model/validity_cell.h"
 #include "runtime/runtime_helpers.h"
 #include "test_helpers.h"
+#include "thread_roots.h"
 
 #include <gtest/gtest.h>
 
@@ -106,8 +106,7 @@ namespace cl::jit
             EXPECT_EQ(fp, scan_record.frame_pointer);
             EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset),
                       scan_record.resume_pc);
-            ReclamationRootSet roots;
-            collect_reclamation_roots_from_thread(roots, *thread);
+            auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(observation->target.as.ptr));
         }
 
@@ -1999,8 +1998,7 @@ def run(fail):
                 Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
                 ASSERT_TRUE(held.is_refcounted_ptr());
                 EXPECT_EQ(0u, held.as.ptr->refcount());
-                ReclamationRootSet roots;
-                collect_reclamation_roots_from_thread(roots, *current_thread);
+                auto roots = cl::test::collect_thread_roots(*current_thread);
                 EXPECT_TRUE(roots.contains(held.as.ptr));
 
                 bool saw_caller = false;

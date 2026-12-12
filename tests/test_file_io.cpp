@@ -133,7 +133,7 @@ TEST(FileIO, SubclassDescriptorOwnershipAndAbandonment)
                   run(context, L"io.f = io.Derived(" +
                                    std::to_wstring(abandoned.fd) +
                                    L")\nio.f = None\n"));
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_GE(fcntl(abandoned.fd, F_GETFD), 0);
     }
     EXPECT_GE(fcntl(abandoned.fd, F_GETFD), 0);
@@ -340,7 +340,7 @@ TEST(FileIO, AbandonmentDoesNotCloseAtReclamationOrVMTeardown)
         EXPECT_EQ(Value::None(), run(context, L"import io\nio.f = io.FileIO(" +
                                                   std::to_wstring(fd.fd) +
                                                   L")\nio.f = None\n"));
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_GE(fcntl(fd.fd, F_GETFD), 0);
         // Also leave a reachable owning stream for the VM teardown case.
         EXPECT_EQ(Value::None(),
@@ -436,7 +436,6 @@ TEST(FileIO, ReadIntoPreservesShortResultsAndBorrowedStorage)
                   L"assert len(io.buffer) == 5 and io.buffer == b'ABXXX'\n"
                   L"assert io.reader.readinto(io.buffer) is None\n"
                   L"assert io.buffer == b'ABXXX'\nNone\n"));
-    context.vm().run_heap_reclamation();
     EXPECT_EQ(Value::None(), run(context, L"io.buffer.extend(b'YZ')\nassert "
                                           L"io.buffer == b'ABXXXYZ'\nNone\n"));
     ASSERT_EQ(0, close(writer.release()));
@@ -552,7 +551,7 @@ TEST(BufferedReader, AbandonmentDoesNotCloseOwnedDescriptor)
                                    std::to_wstring(descriptor.fd) +
                                    L"))\n"
                                    L"del io.reader\nNone\n"));
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_GE(fcntl(descriptor.fd, F_GETFD), 0);
     }
     EXPECT_GE(fcntl(descriptor.fd, F_GETFD), 0);
@@ -620,7 +619,7 @@ TEST(BufferedWriter, AbandonmentDoesNotFlushOrCloseOwnedDescriptor)
                                    L", 'wb'), 4)\n"
                                    L"assert io.writer.write(b'ab') == 2\n"
                                    L"del io.writer\nNone\n"));
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_GE(fcntl(descriptor.fd, F_GETFD), 0);
         EXPECT_EQ(0, lseek(descriptor.fd, 0, SEEK_CUR));
     }

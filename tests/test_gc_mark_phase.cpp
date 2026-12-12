@@ -247,7 +247,6 @@ TEST(GCCloverHeapAdapter, OrdinaryCellsAreMarkedWithoutOwnershipChanges)
     int32_t child_refs = child->refcount();
     auto parent_lifecycle = parent.get()->lifecycle_state();
     auto child_lifecycle = child->lifecycle_state();
-    size_t zct_size = thread->zero_count_table_size();
 
     auto selected = context.vm().stable_spaces_for_testing();
     cl::gc::CloverHeapAdapter adapter(&selected);
@@ -272,7 +271,6 @@ TEST(GCCloverHeapAdapter, OrdinaryCellsAreMarkedWithoutOwnershipChanges)
     EXPECT_EQ(child_refs, child->refcount());
     EXPECT_EQ(parent_lifecycle, parent.get()->lifecycle_state());
     EXPECT_EQ(child_lifecycle, child->lifecycle_state());
-    EXPECT_EQ(zct_size, thread->zero_count_table_size());
 }
 
 TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
@@ -302,7 +300,6 @@ TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
     int32_t keyword_refs = keyword.extract()->refcount();
     int32_t cache_refs = cache_only.extract()->refcount();
     auto code_lifecycle = code.get()->lifecycle_state();
-    size_t zct_size = thread->zero_count_table_size();
 
     {
         auto selected = context.vm().stable_spaces_for_testing();
@@ -326,7 +323,6 @@ TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
     EXPECT_EQ(keyword_refs, keyword.extract()->refcount());
     EXPECT_EQ(cache_refs, cache_only.extract()->refcount());
     EXPECT_EQ(code_lifecycle, code.get()->lifecycle_state());
-    EXPECT_EQ(zct_size, thread->zero_count_table_size());
 
     caches.clear();
     auto selected = context.vm().stable_spaces_for_testing();

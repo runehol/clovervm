@@ -1,5 +1,4 @@
 #include "object_model/overflow_slots.h"
-#include "object_model/refcount.h"
 
 namespace cl
 {
@@ -17,9 +16,9 @@ namespace cl
     void OverflowSlots::set(uint32_t slot_idx, Value value)
     {
         assert(slot_idx < capacity);
-        Value old_value = slots[slot_idx];
-        slots[slot_idx] = incref(value);
-        decref(old_value);
+        // TODO(write-barrier): Remember this OverflowSlots object on
+        // an old-to-young store.
+        slots[slot_idx] = value;
     }
 
 }  // namespace cl
