@@ -1,7 +1,7 @@
 # Portions adapted from CPython's Lib/urllib/parse.py, Python 3.14.10.
 # Copyright (c) Python Software Foundation.
 # Derived portions are licensed under the PSF License Agreement.
-"""URL splitting, reconstruction, percent conversion and query encoding.
+"""URL splitting, reconstruction, fragment removal, and quoting.
 
 URL splitting accepts text and supports ASCII authorities without brackets.
 Percent conversion uses stored str/bytes/subclass payloads or builtin
@@ -16,7 +16,8 @@ from builtins import (bytes as _bytes, bytearray as _bytearray, str as _str,
 from collections import _pair
 
 __all__ = ['quote_from_bytes', 'unquote_to_bytes', 'quote', 'quote_plus',
-           'urlencode', 'urlsplit', 'urlunsplit', 'SplitResult']
+           'urlencode', 'urlsplit', 'urlunsplit', 'SplitResult', 'urldefrag',
+           'DefragResult']
 _c0_or_space = ('\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f' +
                 '\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f ')
 _scheme_letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
@@ -152,6 +153,33 @@ class SplitResult(tuple):
         return urlunsplit(self)
 
 
+class DefragResult(tuple):
+    """A URL without its fragment, and the removed fragment."""
+
+    def __new__(cls, url, fragment):
+        return _tuple.__new__(cls, (_str.__str__(url), _str.__str__(fragment)))
+
+    @property
+    def url(self):
+        return _tuple.__getitem__(self, 0)
+
+    @property
+    def fragment(self):
+        return _tuple.__getitem__(self, 1)
+
+    def __repr__(self):
+        return (self.__class__.__name__ + '(url=' + repr(self.url) +
+                ', fragment=' + repr(self.fragment) + ')')
+
+    def __str__(self):
+        return repr(self)
+
+    def geturl(self):
+        if self.fragment:
+            return self.url + '#' + self.fragment
+        return self.url
+
+
 def _remove_url_whitespace(text):
     for ch in '\t\r\n':
         if ch in text:
@@ -161,8 +189,16 @@ def _remove_url_whitespace(text):
 
 def urlsplit(url, scheme='', allow_fragments=True):
     """Split a text URL into scheme, netloc, path, query and fragment."""
-    url = _remove_url_whitespace(_str.__str__(url).lstrip(_c0_or_space))
-    scheme = _remove_url_whitespace(_str.__str__(scheme).strip(_c0_or_space))
+    url = _str.__str__(url)
+    scheme = _str.__str__(scheme)
+    parts = _urlsplit(url, scheme, allow_fragments)
+    return SplitResult(parts[0], parts[1] or '', parts[2],
+                       parts[3] or '', parts[4] or '')
+
+
+def _urlsplit(url, scheme, allow_fragments):
+    url = _remove_url_whitespace(url.lstrip(_c0_or_space))
+    scheme = _remove_url_whitespace(scheme.strip(_c0_or_space))
     allow_fragments = bool(allow_fragments)
     colon = url.find(':')
     if colon > 0 and url[0] in _scheme_letters:
@@ -173,9 +209,10 @@ def urlsplit(url, scheme='', allow_fragments=True):
             scheme = _lower_ascii(url[:colon])
             url = url[colon + 1:]
 
-    netloc = ''
-    query = ''
-    fragment = ''
+    # Keep explicit empty components distinguishable from absent components.
+    netloc = None
+    query = None
+    fragment = None
     if url.startswith('//'):
         end = len(url)
         for ch in '/?#':
@@ -193,7 +230,7 @@ def urlsplit(url, scheme='', allow_fragments=True):
     if mark >= 0:
         query = url[mark + 1:]
         url = url[:mark]
-    return SplitResult(scheme, netloc, url, query, fragment)
+    return scheme, netloc, url, query, fragment
 
 
 def urlunsplit(components):
@@ -209,7 +246,13 @@ def urlunsplit(components):
     path = _str.__str__(parts[2])
     query = _str.__str__(parts[3])
     fragment = _str.__str__(parts[4])
-    if netloc or (scheme in _uses_netloc and (not path or path.startswith('/'))):
+    if not netloc and not (scheme in _uses_netloc and (not path or path.startswith('/'))):
+        netloc = None
+    return _urlunsplit(scheme, netloc, path, query or None, fragment or None)
+
+
+def _urlunsplit(scheme, netloc, path, query, fragment):
+    if netloc is not None:
         if path and not path.startswith('/'):
             path = '/' + path
         path = '//' + netloc + path
@@ -217,11 +260,24 @@ def urlunsplit(components):
         path = '//' + path
     if scheme:
         path = scheme + ':' + path
-    if query:
+    if query is not None:
         path += '?' + query
-    if fragment:
+    if fragment is not None:
         path += '#' + fragment
     return path
+
+
+def urldefrag(url):
+    """Return the text URL without its fragment and the removed fragment."""
+    url = _str.__str__(url)
+    if '#' not in url:
+        return DefragResult(url, '')
+    parts = _urlsplit(url, '', True)
+    netloc = parts[1]
+    if netloc is not None:
+        _check_netloc(netloc)
+    return DefragResult(_urlunsplit(parts[0], netloc, parts[2], parts[3], None),
+                        parts[4])
 
 
 def _binary(data):
