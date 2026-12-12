@@ -185,7 +185,6 @@ run_import()
             if(observed.initializer_polls == 0)
             {
                 EXPECT_EQ(137.25, held.get_ptr<Float>()->value());
-                EXPECT_EQ(0, held.get_ptr<Float>()->refcount());
             }
             else
             {
@@ -245,7 +244,6 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
         thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
                     name, context.vm().global_builtins_module().raw_value())));
     auto *replacement_module = replacement.extract();
-    const int32_t replacement_refs = replacement_module->refcount();
     struct Observation
     {
         test::VmTestContext &context;
@@ -284,8 +282,7 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
                     ++owning_cells;
                 }
             });
-            // The importer's Root owns an RC reference in the RC build.
-            // Only tracing publishes a writable native cell.
+            // The importer's Root publishes a writable native cell.
             EXPECT_EQ(1u, owning_cells);
             observed.rewrote = true;
         },
@@ -298,7 +295,6 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
     ASSERT_TRUE(has_native_layout<ModuleObject>(result));
     EXPECT_EQ(sys_modules_get(context, name), result);
     EXPECT_NE(replacement.raw_value(), result);
-    EXPECT_EQ(replacement_refs, replacement_module->refcount());
     auto answer = context.vm().get_or_create_interned_string_value(L"answer");
     EXPECT_TRUE(result.get_ptr<ModuleObject>()
                     ->get_own_property(answer)
@@ -399,7 +395,6 @@ run_import()
             ASSERT_NE(nullptr, importer_slot);
             ASSERT_TRUE(has_native_layout<Float>(*handle_slot));
             ASSERT_TRUE(has_native_layout<List>(*importer_slot));
-            EXPECT_EQ(0, handle_slot->as.ptr->refcount());
 
             auto *list = importer_slot->get_ptr<List>();
             ASSERT_EQ(1u, list->size());

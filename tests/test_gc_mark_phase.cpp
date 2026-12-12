@@ -242,10 +242,6 @@ TEST(GCCloverHeapAdapter, OrdinaryCellsAreMarkedWithoutOwnershipChanges)
     std::array roots = {cl::Value::None(), cl::Value::not_present(),
                         cl::Value::from_smi(3)};
     auto original_roots = roots;
-    int32_t parent_refs = parent->refcount();
-    int32_t child_refs = child->refcount();
-    auto parent_lifecycle = parent->lifecycle_state();
-    auto child_lifecycle = child->lifecycle_state();
 
     auto selected = context.vm().stable_spaces_for_testing();
     cl::gc::CloverHeapAdapter adapter(&selected);
@@ -266,10 +262,6 @@ TEST(GCCloverHeapAdapter, OrdinaryCellsAreMarkedWithoutOwnershipChanges)
     EXPECT_EQ(cl::Value::from_oop(child), parent->get(0));
     EXPECT_EQ(cl::Value::from_oop(child), parent->get(1));
     EXPECT_EQ(cl::Value::from_smi(42), parent->get(2));
-    EXPECT_EQ(parent_refs, parent->refcount());
-    EXPECT_EQ(child_refs, child->refcount());
-    EXPECT_EQ(parent_lifecycle, parent->lifecycle_state());
-    EXPECT_EQ(child_lifecycle, child->lifecycle_state());
 }
 
 TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
@@ -292,11 +284,6 @@ TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
     expanded.binding_plan = std::make_unique<cl::ExpandedCallCachedPlan>();
     expanded.binding_plan->keyword_names.emplace_back(keyword);
     cl::Value root = cl::Value::from_oop(code);
-    int32_t code_refs = code->refcount();
-    int32_t constant_refs = constant.extract()->refcount();
-    int32_t keyword_refs = keyword.extract()->refcount();
-    int32_t cache_refs = cache_only.extract()->refcount();
-    auto code_lifecycle = code->lifecycle_state();
 
     {
         auto selected = context.vm().stable_spaces_for_testing();
@@ -315,11 +302,6 @@ TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
     EXPECT_EQ(keyword, expanded.binding_plan->keyword_names[0].value());
     EXPECT_EQ(cache_only.extract(),
               caches.function_call_caches.back().guard.identity);
-    EXPECT_EQ(code_refs, code->refcount());
-    EXPECT_EQ(constant_refs, constant.extract()->refcount());
-    EXPECT_EQ(keyword_refs, keyword.extract()->refcount());
-    EXPECT_EQ(cache_refs, cache_only.extract()->refcount());
-    EXPECT_EQ(code_lifecycle, code->lifecycle_state());
 
     caches.clear();
     auto selected = context.vm().stable_spaces_for_testing();
@@ -352,7 +334,7 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
     cl::Value constant = thread.make_object_value<cl::Float>(5.0).raw_value();
     program->constant_table.emplace_back(constant);
 
-    // Retain the cache target under RC without registering a tracing root.
+    // The cache is the only tracing edge to this target.
     cl::TValue<cl::Function> cache_target(
         thread.make_object_value<cl::Function>(
             code, cl::Optional<cl::TValue<cl::String>>::none()));

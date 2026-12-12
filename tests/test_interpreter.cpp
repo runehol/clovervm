@@ -9704,7 +9704,7 @@ TEST(Interpreter, builtin_type_classes_are_vm_roots_and_builtins)
             expected.native_layout_id);
         ASSERT_NE(nullptr, cls);
         EXPECT_EQ(type_class, cls->get_shape()->get_class());
-        EXPECT_EQ(-1, cls->refcount());
+        EXPECT_TRUE(heap_ptr_is_interned(cls));
         EXPECT_TRUE(cls->get_shape()->has_flag(ShapeFlag::IsClassObject));
         EXPECT_TRUE(cls->get_shape()->has_flag(ShapeFlag::IsImmutable));
         EXPECT_EQ(Value::not_present(),
@@ -9797,8 +9797,8 @@ TEST(Interpreter, builtin_type_classes_are_vm_roots_and_builtins)
     Value add_method = str_class->get_own_property(dunder_add_name);
     ASSERT_TRUE(has_native_layout<Function>(str_method));
     ASSERT_TRUE(has_native_layout<Function>(add_method));
-    EXPECT_EQ(-1, str_method.get_ptr<Object>()->refcount());
-    EXPECT_EQ(-1, add_method.get_ptr<Object>()->refcount());
+    EXPECT_TRUE(heap_ptr_is_interned(str_method.get_ptr<Object>()));
+    EXPECT_TRUE(heap_ptr_is_interned(add_method.get_ptr<Object>()));
     Optional<TValue<String>> str_docstring =
         native_cast<Function>(str_method)->docstring.value();
     Optional<TValue<String>> add_docstring =
@@ -11782,7 +11782,6 @@ static void check_method_load_return_safepoint(
     EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset), record.resume_pc);
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     ASSERT_TRUE(accumulator.is_refcounted_ptr());
-    EXPECT_EQ(0u, accumulator.as.ptr->refcount());
     for(Value *slot = record.frame_low();
         slot < thread->clover_frame_sentinel(); ++slot)
     {
@@ -12188,7 +12187,6 @@ struct ReturnContinuationSafepointCheck
 {
     BytecodeCompoundRole role;
     size_t observations = 0;
-    bool saw_zero_refcount_operand = false;
 };
 
 static void check_return_continuation_roots(void *opaque, ThreadState *thread,
@@ -12227,7 +12225,6 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
             saw_saved_operand |= slot.load_pointer() == object;
         });
     EXPECT_TRUE(saw_saved_operand);
-    check.saw_zero_refcount_operand |= object->refcount() == 0;
     ++check.observations;
 }
 
@@ -12525,7 +12522,6 @@ True
         // No roots or Python globals retain the temporary operands.
         EXPECT_EQ(Value::True(), context.run_file(test_case.source));
         EXPECT_GE(check.observations, 3u);
-        EXPECT_TRUE(check.saw_zero_refcount_operand);
         context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     }
 }
@@ -12628,7 +12624,6 @@ True
             Value argument = fp[code->encode_reg(0)];
             ASSERT_TRUE(held.is_refcounted_ptr());
             ASSERT_TRUE(argument.is_refcounted_ptr());
-            EXPECT_EQ(0u, held.as.ptr->refcount());
 
             auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(held.as.ptr));
@@ -12738,7 +12733,6 @@ True
             ASSERT_GE(held_reg, 0);
             Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
             ASSERT_TRUE(held.is_refcounted_ptr());
-            EXPECT_EQ(0u, held.as.ptr->refcount());
             auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(held.as.ptr));
         },

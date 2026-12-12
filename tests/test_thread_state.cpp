@@ -127,16 +127,16 @@ namespace cl
         EXPECT_EQ(1u, shape->transition_count());
     }
 
-    TEST(ThreadState, StableAllocationStartsInNormalState)
+    TEST(ThreadState, StableAllocationStartsOldAndNonMoving)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
 
         String *string = thread->make_object_raw<String>(L"stable");
-
-        EXPECT_EQ(0, string->refcount());
-        EXPECT_EQ(HeapLifecycleState::Normal, string->lifecycle_state());
+        EXPECT_FALSE(string->is_forwarded());
+        EXPECT_TRUE(string->is_non_moving());
+        EXPECT_EQ(HeapGenerationState::Old, string->generation_state());
     }
 
     TEST(ThreadState, ReplacingPropertyAndArraySlotsStoresNewValue)
@@ -157,14 +157,11 @@ namespace cl
         auto location = list->get_shape()->resolve_present_property(name);
         ValueArray<Value> cells;
         cells.push_back(Value::from_oop(element));
-        ASSERT_EQ(test::expected_refcount(1), property->refcount());
-        ASSERT_EQ(test::expected_refcount(1), element->refcount());
 
         list->write_storage_location(location, value);
         cells.set(0, value);
         EXPECT_EQ(value, list->read_storage_location(location));
         EXPECT_EQ(value, cells[0]);
-        EXPECT_EQ(test::expected_refcount(2), replacement->refcount());
     }
 
     TEST(ThreadState, ExactContainerShapesAreCachedForBootstrapAndNewThreads)

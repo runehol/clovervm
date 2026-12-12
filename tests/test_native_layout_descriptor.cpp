@@ -150,7 +150,6 @@ TEST(NativeLayoutDescriptor, LayoutInfoCopiesCompleteFixedObject)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     Float *object = context.thread()->make_object_raw<Float>(1.5);
-    int32_t refcount = object->refcount();
     NativeLayoutInfo info = native_layout_info(object);
     EXPECT_EQ(sizeof(Float), info.allocated_size);
     EXPECT_EQ(sizeof(Float), info.copy_size);
@@ -159,7 +158,6 @@ TEST(NativeLayoutDescriptor, LayoutInfoCopiesCompleteFixedObject)
               info.strong_span->value_offset_words);
     EXPECT_EQ(Float::native_static_release_count(),
               info.strong_span->value_count);
-    EXPECT_EQ(refcount, object->refcount());
     EXPECT_EQ(nullptr, native_layout_descriptor_for(Float::native_layout)
                            .custom_copy_size_in_bytes);
 }
@@ -341,14 +339,12 @@ TEST(NativeLayoutDescriptor, ResolvesOrdinaryStaticReferenceSpan)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     Float *object = context.thread()->make_object_raw<Float>(1.5);
-    int32_t refcount = object->refcount();
     auto span = resolve_ordinary_reference_span(
         object, native_layout_descriptor_for(Float::native_layout).release);
 
     ASSERT_TRUE(span.has_value());
     EXPECT_EQ(Object::native_value_offset_in_words(), span->value_offset_words);
     EXPECT_EQ(Object::native_static_release_count(), span->value_count);
-    EXPECT_EQ(refcount, object->refcount());
 }
 
 TEST(NativeLayoutDescriptor, EmptyOrdinarySpanIsSupported)
@@ -575,22 +571,15 @@ TEST(NativeLayoutDescriptor, CellOwnsAndTracesItsCurrentValue)
     ThreadState::ActivationScope activation_scope(thread);
     TValue<List> first(thread->make_object_value<List>());
     TValue<List> second(thread->make_object_value<List>());
-    const auto first_refcount = first.extract()->refcount();
-    const auto second_refcount = second.extract()->refcount();
 
     TValue<Cell> cell(thread->make_object_value<Cell>(Value::not_present()));
     EXPECT_EQ(Value::not_present(), cell.extract()->value());
 
     cell.extract()->set_value(first.raw_value());
     EXPECT_EQ(first.raw_value(), cell.extract()->value());
-    EXPECT_EQ(first_refcount + cl::test::expected_refcount(1),
-              first.extract()->refcount());
 
     cell.extract()->set_value(second.raw_value());
     EXPECT_EQ(second.raw_value(), cell.extract()->value());
-    EXPECT_EQ(first_refcount, first.extract()->refcount());
-    EXPECT_EQ(second_refcount + cl::test::expected_refcount(1),
-              second.extract()->refcount());
 
     size_t value_slots = 0;
     visit_strong_reference_slots(cell.extract(), [&](HeapReferenceSlot slot) {
@@ -604,7 +593,6 @@ TEST(NativeLayoutDescriptor, CellOwnsAndTracesItsCurrentValue)
 
     cell.extract()->set_value(Value::not_present());
     EXPECT_EQ(Value::not_present(), cell.extract()->value());
-    EXPECT_EQ(second_refcount, second.extract()->refcount());
 }
 
 static TValue<CodeObject> make_one_freevar_code(test::VmTestContext &context)
@@ -638,12 +626,9 @@ TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritableAndReleased)
     TValue<CodeObject> code(thread->make_object_value<CodeObject>(
         nullptr, TValue<ModuleObject>::from_oop(module), nullptr, original));
     code.extract()->lexical_qualname = Optional<TValue<String>>::some(original);
-    int32_t refs = original.extract()->refcount();
     {
         TValue<Function> fn(thread->make_object_value<Function>(
             code, Optional<TValue<String>>::none()));
-        ASSERT_EQ(refs + cl::test::expected_refcount(3),
-                  original.extract()->refcount());
         auto rewrite = [&](String *from, String *to) {
             visit_strong_reference_slots(fn.extract(),
                                          [&](HeapReferenceSlot slot) {
@@ -659,13 +644,8 @@ TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritableAndReleased)
             EXPECT_EQ(replacement.raw_value(),
                       fn.extract()->get_own_property(interned_string(field)));
         }
-        EXPECT_EQ(refs + cl::test::expected_refcount(3),
-                  original.extract()->refcount());
-        EXPECT_EQ(cl::test::expected_refcount(1),
-                  replacement.extract()->refcount());
         rewrite(replacement.extract(), original.extract());
     }
-    EXPECT_EQ(refs, original.extract()->refcount());
 }
 
 TEST(NativeLayoutDescriptor, FunctionsTraceTheirOwnClosureTuples)

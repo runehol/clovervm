@@ -128,15 +128,11 @@ namespace
         using Bytes = std::array<std::byte, sizeof(HeapObject)>;
         for(HeapObject *owner: {movable, fixed})
         {
-            owner->refcount() = 17;
-            owner->set_lifecycle_state(HeapLifecycleState::InZct);
             Bytes before = std::bit_cast<Bytes>(*owner);
             RememberedSet set;
             set.record_store(owner, young);
-            EXPECT_EQ(17, owner->refcount());
             EXPECT_EQ(uint16_t{0xbeef}, owner->native_layout_aux_count_value());
             EXPECT_EQ(NativeLayoutId::TestOnly, owner->native_layout_id());
-            EXPECT_EQ(HeapLifecycleState::InZct, owner->lifecycle_state());
             EXPECT_EQ(owner == fixed, owner->is_non_moving());
             set.clear_after_collection();
             EXPECT_EQ(before, std::bit_cast<Bytes>(*owner));
@@ -251,7 +247,6 @@ namespace
                     {
                         auto *owner =
                             make_header(objects, HeapGenerationState::Old);
-                        owner->refcount() = 17;
                         if(index % 2 == 0)
                         {
                             owner->make_non_moving();

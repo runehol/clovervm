@@ -2003,7 +2003,6 @@ def run(fail):
                 ASSERT_GE(held_reg, 0);
                 Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
                 ASSERT_TRUE(held.is_refcounted_ptr());
-                EXPECT_EQ(0u, held.as.ptr->refcount());
                 auto roots = cl::test::collect_thread_roots(*current_thread);
                 EXPECT_TRUE(roots.contains(held.as.ptr));
 

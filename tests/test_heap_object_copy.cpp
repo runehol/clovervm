@@ -110,7 +110,6 @@ TEST(HeapObjectCopy, PreservesExactFloatBitsAndHeaderWithoutChangingSource)
         std::array<std::byte, sizeof(Float)> before;
         std::memcpy(before.data(), source.extract(), before.size());
 
-        // This is a borrowed byte copy, never an additional RC owner.
         Float *copy = static_cast<Float *>(
             copy_object_bytes(&destination, source.extract()));
         EXPECT_NE(source.extract(), copy);
@@ -136,10 +135,7 @@ TEST(HeapObjectCopy, CopiesMemberPointersWithoutRetainingOrReleasingThem)
     // Exercise the inherited member's retaining-copy hazard without requiring
     // an attribute mutation on an immutable Float. Slot lookup is not involved.
     source.extract()->overflow_storage = overflow;
-    int32_t source_refs = source.extract()->refcount();
-    int32_t overflow_refs = overflow->refcount();
     Shape *shape = source.extract()->get_shape();
-    int32_t shape_refs = shape->refcount();
     {
         SlabPool pool;
         BumpHeap destination(pool, value_refcounted_ptr_tag);
@@ -151,14 +147,8 @@ TEST(HeapObjectCopy, CopiesMemberPointersWithoutRetainingOrReleasingThem)
         EXPECT_EQ(overflow, first->overflow_storage.get());
         EXPECT_EQ(overflow, second->overflow_storage.get());
         EXPECT_EQ(shape, first->get_shape());
-        EXPECT_EQ(source_refs, source.extract()->refcount());
-        EXPECT_EQ(overflow_refs, overflow->refcount());
-        EXPECT_EQ(shape_refs, shape->refcount());
     }
     // Discarding raw destination storage must not destroy copied members.
-    EXPECT_EQ(source_refs, source.extract()->refcount());
-    EXPECT_EQ(overflow_refs, overflow->refcount());
-    EXPECT_EQ(shape_refs, shape->refcount());
     EXPECT_EQ(2.5, source.extract()->value());
 }
 
@@ -172,7 +162,7 @@ TEST(HeapObjectCopy, CopiesSurviveDestinationSlabGrowth)
     Float *first =
         static_cast<Float *>(copy_object_bytes(&destination, source.extract()));
     // More than two slabs of Float copies, without constructing VM sources in
-    // the loop or registering any destination with RC reclamation.
+    // the loop.
     for(size_t idx = 0; idx < 2 * DefaultSlabSize / sizeof(Float); ++idx)
     {
         Float *copy = static_cast<Float *>(
@@ -198,7 +188,6 @@ TEST(HeapObjectCopy, CopiesEmptyAndNonemptyTuples)
         {
             source.extract()->initialize_item_unchecked(idx, child.raw_value());
         }
-        int32_t child_refs = child.extract()->refcount();
         SlabPool pool;
         BumpHeap destination(pool, value_refcounted_ptr_tag);
         size_t allocated = Tuple::allocation_size_for(count);
@@ -210,7 +199,6 @@ TEST(HeapObjectCopy, CopiesEmptyAndNonemptyTuples)
         {
             EXPECT_EQ(child.raw_value(), copy->item_unchecked(idx));
         }
-        EXPECT_EQ(child_refs, child.extract()->refcount());
     }
 }
 
@@ -295,7 +283,6 @@ TEST(HeapObjectCopy, CopiesLiveValueArrayBackings)
         {
             source->elements[idx] = child.raw_value();
         }
-        int32_t child_refs = child.extract()->refcount();
         SlabPool pool;
         BumpHeap destination(pool, value_refcounted_ptr_tag);
         size_t allocated = ValueArrayBacking::allocation_size_for(count);
@@ -307,7 +294,6 @@ TEST(HeapObjectCopy, CopiesLiveValueArrayBackings)
         {
             EXPECT_EQ(child.raw_value(), copy->elements[idx]);
         }
-        EXPECT_EQ(child_refs, child.extract()->refcount());
     }
 }
 
@@ -325,7 +311,6 @@ TEST(HeapObjectCopy, CopiesLiveHeapPointerArrayBackings)
         {
             source->elements[idx] = child.extract();
         }
-        int32_t child_refs = child.extract()->refcount();
         SlabPool pool;
         BumpHeap destination(pool, value_refcounted_ptr_tag);
         size_t allocated = HeapPtrArrayBacking::allocation_size_for(count);
@@ -338,7 +323,6 @@ TEST(HeapObjectCopy, CopiesLiveHeapPointerArrayBackings)
         {
             EXPECT_EQ(child.extract(), copy->elements[idx]);
         }
-        EXPECT_EQ(child_refs, child.extract()->refcount());
     }
 }
 
@@ -389,7 +373,6 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
     pointers->elements[0] = child.extract();
     pointers->elements[1] = child.extract();
     pointers->elements[2] = nullptr;
-    int32_t child_refs = child.extract()->refcount();
 
     SlabPool pool;
     BumpHeap destination(pool, value_refcounted_ptr_tag);
@@ -415,7 +398,6 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
     EXPECT_EQ(tuple.extract()->get_shape(), new_tuple->get_shape());
     EXPECT_EQ(child.extract()->get_shape(), new_child->get_shape());
     EXPECT_EQ(4.5, new_child->value());
-    EXPECT_EQ(child_refs, child.extract()->refcount());
 }
 
 TEST(HeapObjectCopy, RepairsInlineSelfReferenceWithoutScanningLazyTail)
@@ -443,8 +425,7 @@ TEST(HeapObjectCopy, RepairsInlineSelfReferenceWithoutScanningLazyTail)
     EXPECT_EQ(source->get_shape(), copy->get_shape());
     EXPECT_EQ(1u, copy->native_layout_aux_count_value());
 
-    // The copied graph is raw storage. Break the original RC cycle using a
-    // normal store; never release members of the byte copy.
+    // Break the original cycle through a normal property store.
     ASSERT_TRUE(source->set_own_property(attr, Value::None()).value());
 }
 
@@ -500,7 +481,6 @@ TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
     ASSERT_TRUE(owner->set_own_property(self, Value::from_oop(owner)).value());
     OverflowSlots *backing = owner->overflow_storage.get();
     ASSERT_NE(nullptr, backing);
-    int32_t child_refs = child.extract()->refcount();
 
     SlabPool pool;
     BumpHeap destination(pool, value_refcounted_ptr_tag);
@@ -521,7 +501,6 @@ TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
     EXPECT_EQ(Value::from_oop(new_owner), new_owner->get_own_property(self));
     EXPECT_EQ(owner->get_shape(), new_owner->get_shape());
     EXPECT_EQ(6.5, new_child->value());
-    EXPECT_EQ(child_refs, child.extract()->refcount());
 
     ASSERT_TRUE(owner->set_own_property(self, Value::None()).value());
 }

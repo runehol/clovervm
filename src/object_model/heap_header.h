@@ -15,14 +15,6 @@ namespace cl
 {
     class HeapObject;
 
-    enum class HeapLifecycleState : uint8_t
-    {
-        Normal = 0,
-        InZct = 1,
-        Reclaiming = 2,
-        Dead = 3,
-    };
-
     enum class HeapGenerationState : uint8_t
     {
         Young = 0x01,
@@ -31,18 +23,17 @@ namespace cl
     };
 
     // Normal metadata and a generation-preserving forwarding word share
-    // storage. This representation does not authorize forwarding live RC
-    // objects.
+    // storage.
     struct alignas(uintptr_t) HeapHeader
     {
         explicit HeapHeader(NativeLayoutId layout, uint16_t aux = 0)
             : state_(static_cast<uint8_t>(HeapGenerationState::Old)),
-              layout_(layout), aux_(aux), rc_(0)
+              layout_(layout), aux_(aux), reserved_(0)
         {
             static_assert(offsetof(HeapHeader, state_) == 0);
             static_assert(offsetof(HeapHeader, layout_) == 1);
             static_assert(offsetof(HeapHeader, aux_) == 2);
-            static_assert(offsetof(HeapHeader, rc_) == 4);
+            static_assert(offsetof(HeapHeader, reserved_) == 4);
         }
 
         bool is_forwarded() const { return (state_ & value_ptr_mask) != 0; }
@@ -76,21 +67,6 @@ namespace cl
             state_ = (state_ & ~generation_mask) | bits;
         }
 
-        HeapLifecycleState lifecycle() const
-        {
-            assert(!is_forwarded());
-            return static_cast<HeapLifecycleState>((state_ & lifecycle_mask) >>
-                                                   lifecycle_shift);
-        }
-
-        void set_lifecycle(HeapLifecycleState state)
-        {
-            assert(!is_forwarded());
-            uint8_t bits = static_cast<uint8_t>(state);
-            assert(bits <= static_cast<uint8_t>(HeapLifecycleState::Dead));
-            state_ = (state_ & ~lifecycle_mask) | (bits << lifecycle_shift);
-        }
-
         NativeLayoutId native_layout() const
         {
             assert(!is_forwarded());
@@ -109,18 +85,6 @@ namespace cl
             aux_ = count;
         }
 
-        int32_t &refcount()
-        {
-            assert(!is_forwarded());
-            return rc_;
-        }
-
-        int32_t refcount() const
-        {
-            assert(!is_forwarded());
-            return rc_;
-        }
-
         HeapObject *forwarding_target() const
         {
             assert(is_forwarded());
@@ -136,7 +100,7 @@ namespace cl
         }
 
         // Collector-only: only source generation survives this store. It must
-        // not copy normal lifecycle/spare bits into the target address.
+        // not copy spare bits into the target address.
         void install_forwarding_target(HeapObject *target)
         {
             assert(!is_forwarded());
@@ -153,13 +117,10 @@ namespace cl
     private:
         static constexpr uint8_t generation_mask = 0x03;
         static constexpr uint8_t non_moving_bit = 0x04;
-        static constexpr uint8_t lifecycle_mask = 0xc0;
-        static constexpr unsigned lifecycle_shift = 6;
-
         uint8_t state_;
         NativeLayoutId layout_;
         uint16_t aux_;
-        int32_t rc_;
+        [[maybe_unused]] uint32_t reserved_;
     };
 
     static_assert(std::endian::native == std::endian::little);

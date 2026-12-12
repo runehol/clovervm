@@ -96,12 +96,6 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
         }
         return original == shapes[0] ? shapes[1] : shapes[0];
     };
-    std::vector<int32_t> refcounts;
-    for(HeapObject *original: originals)
-    {
-        refcounts.push_back(original == nullptr ? 0 : original->refcount());
-    }
-    int32_t replacement_refs = replacement_shape->refcount();
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(HeapObject *original = slot.load_pointer())
         {
@@ -122,15 +116,6 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
     {
         EXPECT_EQ(replacement_for(shapes[idx]), rewritten_shapes[idx]);
     }
-    for(size_t idx = 0; idx < originals.size(); ++idx)
-    {
-        if(originals[idx] != nullptr)
-        {
-            EXPECT_EQ(refcounts[idx], originals[idx]->refcount());
-        }
-    }
-    EXPECT_EQ(replacement_refs, replacement_shape->refcount());
-
     // No dispatch or collection while caches describe unrelated replacement
     // objects. Restore each physical cell, preserving its original aliasing.
     size_t index = 0;
@@ -157,8 +142,6 @@ TEST(PersistentRoots, PendingExceptionObjectRewriteIsGetterVisibleAndRCNeutral)
     TValue<Exception> replacement(thread.pending_exception_object());
     ASSERT_TRUE(
         thread.set_pending_exception_object(original).is_exception_marker());
-    int32_t original_refs = original.extract()->refcount();
-    int32_t replacement_refs = replacement.extract()->refcount();
     size_t rewrites = 0;
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original.extract())
@@ -171,8 +154,6 @@ TEST(PersistentRoots, PendingExceptionObjectRewriteIsGetterVisibleAndRCNeutral)
     EXPECT_EQ(PendingExceptionKind::Object, thread.pending_exception_kind());
     EXPECT_EQ(replacement.extract(),
               thread.pending_exception_object().extract());
-    EXPECT_EQ(original_refs, original.extract()->refcount());
-    EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
     auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
     EXPECT_FALSE(roots.contains(original.extract()));
@@ -200,8 +181,6 @@ TEST(PersistentRoots, PendingStopIterationVisitsPointerAndInlinePayloads)
     TValue<String> replacement(thread.make_object_value<String>(L"new"));
     ASSERT_TRUE(thread.set_pending_stop_iteration_value(original.raw_value())
                     .is_exception_marker());
-    int32_t original_refs = original.extract()->refcount();
-    int32_t replacement_refs = replacement.extract()->refcount();
     size_t rewrites = 0;
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original.extract())
@@ -214,8 +193,6 @@ TEST(PersistentRoots, PendingStopIterationVisitsPointerAndInlinePayloads)
     EXPECT_EQ(PendingExceptionKind::StopIteration,
               thread.pending_exception_kind());
     EXPECT_EQ(replacement.raw_value(), thread.pending_stop_iteration_value());
-    EXPECT_EQ(original_refs, original.extract()->refcount());
-    EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
     auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
     EXPECT_FALSE(roots.contains(original.extract()));

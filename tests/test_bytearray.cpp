@@ -141,13 +141,11 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
         backing_address = source.extract()->view().data();
         iterator = thread->make_object_value<ByteArrayIterator>(source.value())
                        .raw_value();
-        EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
         context.vm().safepoint_requests().request(
             cl::SafepointAction::Collection);
         EXPECT_EQ(Value::from_smi(7), thread->call_clovervm_method(
                                           iterator.raw_value(), next_name));
         // Returning the last item is not yet exhaustion.
-        EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
         ASSERT_TRUE(
             thread->call_clovervm_method(iterator.raw_value(), next_name)
                 .is_exception_marker());
@@ -158,13 +156,11 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
             thread->class_of_value(
                 thread->pending_exception_object().raw_value()));
         thread->clear_pending_exception();
-        EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
         source.extract()->items.push_back(9);
         ASSERT_TRUE(
             thread->call_clovervm_method(iterator.raw_value(), next_name)
                 .is_exception_marker());
         thread->clear_pending_exception();
-        EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
     }
     ASSERT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
     context.vm().safepoint_requests().request(cl::SafepointAction::Collection);

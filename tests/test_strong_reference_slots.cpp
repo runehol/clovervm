@@ -89,8 +89,6 @@ TEST(StrongReferenceSlots, CodeObjectVisitsMemberCellsAndTracingCacheSlots)
         array_backing(code->function_keyword_remap.keyword_bindable_names);
     HeapObject *indexes_backing = array_backing(
         code->function_keyword_remap.keyword_bindable_parameter_indexes);
-    int32_t name_refs = name.extract()->refcount();
-    int32_t replacement_refs = replacement.extract()->refcount();
     std::vector<HeapObject *> expected{
         code->get_shape(), overflow,        module,         scope,
         name.extract(),    name.extract(),  name.extract(), nullptr,
@@ -123,10 +121,8 @@ TEST(StrongReferenceSlots, CodeObjectVisitsMemberCellsAndTracingCacheSlots)
     EXPECT_EQ(guard_cell, expanded.guard.validity_cell);
     // Neither the module nor the VM-array backing is recursively scanned.
     EXPECT_EQ(name.raw_value(), code->function_keyword_remap.name_at(0));
-    EXPECT_EQ(name_refs, name.extract()->refcount());
-    EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
 
-    // Simulate relocation, then restore the ownership graph before RC teardown.
+    // Restore the original graph after simulated relocation.
     visit_strong_reference_slots(code, [&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == replacement.extract())
         {
@@ -157,10 +153,6 @@ TEST(StrongReferenceSlots, RewritesArrayBackingHandlesWithoutVisitingElements)
     HeapObject *new_names = array_backing(new_remap.keyword_bindable_names);
     HeapObject *new_indexes =
         array_backing(new_remap.keyword_bindable_parameter_indexes);
-    int32_t old_name_refs = old_names->refcount();
-    int32_t old_index_refs = old_indexes->refcount();
-    int32_t new_name_refs = new_names->refcount();
-    int32_t new_index_refs = new_indexes->refcount();
 
     size_t rewrites = 0;
     visit_strong_reference_slots(code, [&](HeapReferenceSlot slot) {
@@ -178,10 +170,6 @@ TEST(StrongReferenceSlots, RewritesArrayBackingHandlesWithoutVisitingElements)
     EXPECT_EQ(2u, rewrites);
     EXPECT_EQ(other.raw_value(), original_remap.name_at(0));
     EXPECT_EQ(9, original_remap.parameter_index_at(0));
-    EXPECT_EQ(old_name_refs, old_names->refcount());
-    EXPECT_EQ(old_index_refs, old_indexes->refcount());
-    EXPECT_EQ(new_name_refs, new_names->refcount());
-    EXPECT_EQ(new_index_refs, new_indexes->refcount());
 
     visit_strong_reference_slots(code, [&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == new_names)
@@ -220,10 +208,6 @@ TEST(StrongReferenceSlots,
     ASSERT_EQ(1u, latent->latent_count());
     ASSERT_EQ(root, latent->get_previous_shape());
     expect_references(latent, {cls, name.extract(), name.extract(), successor});
-    int32_t name_refs = name.extract()->refcount();
-    int32_t replacement_refs = replacement.extract()->refcount();
-    int32_t successor_refs = successor->refcount();
-    int32_t new_successor_refs = new_successor->refcount();
 
     size_t rewrites = 0;
     visit_strong_reference_slots(latent, [&](HeapReferenceSlot slot) {
@@ -246,10 +230,6 @@ TEST(StrongReferenceSlots,
     EXPECT_EQ(root, latent->get_previous_shape());
     EXPECT_EQ(name, root->get_property_name(0));
     EXPECT_EQ(name, successor->get_property_name(0));
-    EXPECT_EQ(name_refs, name.extract()->refcount());
-    EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
-    EXPECT_EQ(successor_refs, successor->refcount());
-    EXPECT_EQ(new_successor_refs, new_successor->refcount());
 
     visit_strong_reference_slots(latent, [&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == replacement.extract())

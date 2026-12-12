@@ -39,7 +39,7 @@ namespace
     {
         // These VM field/backing-array cells stay address-stable throughout
         // each test. Save only changed cells and restore them directly, without
-        // depending on enumeration order. Restore before managed execution/RC.
+        // depending on enumeration order. Restore before managed execution.
         for(const auto &[slot, original]: originals)
             slot.rewrite_pointer(original);
     }
@@ -105,8 +105,6 @@ TEST(VMPersistentRoots, CachedHelperRewritesAreGetterVisibleAndRCNeutral)
             });
         ASSERT_NE(helpers.end(), candidate);
         Function *replacement = *candidate;
-        int32_t source_refs = source->refcount();
-        int32_t replacement_refs = replacement->refcount();
         SavedRoots originals;
         // A single source/replacement pair makes the rewrite idempotent even
         // if a cell is visited again through a different view.
@@ -121,8 +119,6 @@ TEST(VMPersistentRoots, CachedHelperRewritesAreGetterVisibleAndRCNeutral)
         for(size_t index = 0; index < helpers.size(); ++index)
             EXPECT_EQ(helpers[index] == source ? replacement : helpers[index],
                       observed[index]);
-        EXPECT_EQ(source_refs, source->refcount());
-        EXPECT_EQ(replacement_refs, replacement->refcount());
         restore_vm_roots(originals);
         EXPECT_EQ(helpers, helper_functions(vm));
     }
@@ -141,10 +137,6 @@ TEST(VMPersistentRoots, RewritesVMAliasesWithoutTouchingThreadCachesOrMaps)
     Shape *replacement_shape(
         original_shape->clone_with_flags(original_shape->flags()));
     SavedRoots originals;
-    int32_t class_refs = original_class->refcount();
-    int32_t replacement_class_refs = replacement_class->refcount();
-    int32_t shape_refs = original_shape->refcount();
-    int32_t replacement_shape_refs = replacement_shape->refcount();
     vm.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original_class)
         {
@@ -165,10 +157,6 @@ TEST(VMPersistentRoots, RewritesVMAliasesWithoutTouchingThreadCachesOrMaps)
               thread.class_for_native_layout(NativeLayoutId::BigInt));
     EXPECT_EQ(original_shape, thread.get_exact_dict_general_shape());
     EXPECT_EQ(original_class, vm.builtin_class_by_name(name));
-    EXPECT_EQ(class_refs, original_class->refcount());
-    EXPECT_EQ(replacement_class_refs, replacement_class->refcount());
-    EXPECT_EQ(shape_refs, original_shape->refcount());
-    EXPECT_EQ(replacement_shape_refs, replacement_shape->refcount());
     restore_vm_roots(originals);
     EXPECT_EQ(original_class, vm.int_class());
     EXPECT_EQ(original_class,
@@ -255,7 +243,6 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     auto stored = module->set_own_property(attribute, child);
     ASSERT_FALSE(stored.has_exception());
     ASSERT_TRUE(stored.value());
-    ASSERT_EQ(0, module->refcount());
 
     struct TraceExpectation
     {

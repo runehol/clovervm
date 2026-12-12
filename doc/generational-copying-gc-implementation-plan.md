@@ -208,7 +208,12 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 - [x] **8j.4b** Remove `Owned` and `OwnedHeapPtr`. Use members in scanned
   heap storage and explicit roots for locals that must survive collection.
 - [x] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
-- [ ] **8j.6** Clean up header lifecycle fields and release descriptors.
+- [x] **8j.6a** Remove the header refcount and lifecycle fields and obsolete count assertions.
+- [ ] **8j.6b** Replace release descriptors with tracing metadata and native destruction.
+- [ ] **8j.6c** Scan `OverflowSlots` using its 32-bit capacity and remove
+  the duplicate 16-bit header count. Keep the initialized prefix count for
+  `Instance`. In Debug and Release, grow from 32,768 to 65,536 slots and
+  verify that a referent held only in the last slot survives collection.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
 
 ### Stage 9. Full moving collection
@@ -758,19 +763,12 @@ explicit publication and standalone entry.
 
 ### 5. Header and Remembered-Set Groundwork
 
-Add generation and remembered state without removing refcount, lifecycle, or
-native-layout state. Keep the total header eight bytes: state byte, 8-bit native
-ID, 16-bit aux count, and 32-bit RC. The implemented state encoding uses bits
-0--1 for generation, bit 2 for per-object NonMoving, bits 3--4 as the pointer-tag
-forwarding discriminator (zero normally), bit 5 spare, and bits 6--7 for normal
-RC lifecycle. Preserve normal fields through accessor-based updates. The accepted
-eight-byte transition and final eight-byte
-target are specified in [GC Object Header](gc-object-header.md). Implement the
-transition's byte-state/encoded-pointer representation without enabling production
-forwarding, since a forwarding store destroys RC too. Migrate to the wider
-final native-ID/aux fields only in an explicit later layout cutover. Generation
-is retained in the source forwarding word. Audit moved RC/native-ID/aux offsets and
-measure performance even though total header size is unchanged.
+The eight-byte header holds a state byte, 8-bit native ID, 16-bit aux count
+and a reserved 32-bit word. Bits 0–1 encode generation, bit 2 NonMoving and
+bits 3–4 distinguish forwarding pointers. Bits 5–7 are spare in normal
+headers. Forwarding preserves the source generation. Widening the native ID
+and aux count remains a separate layout change in the
+[GC Object Header](gc-object-header.md) design.
 
 The representation is implemented with standalone `HeapHeader` storage contained
 by `HeapObject`. Pointer-tag detection, target decoding (`~0x03`), one-way
@@ -985,9 +983,12 @@ enter a committed safepoint. Thread exit leaves the stable heap with the VM.
 store values and pointers directly. Only explicit root registration or
 traversal from a live owner makes these references visible to tracing.
 
-**Before movement.** Verify that no queued address or RC
-cleanup can act on evacuated storage. Forwarding overwrites RC and lifecycle
-fields. Later header repacking is independent of this gate.
+**8j.6a. Header cleanup.** The former count word is zero-initialized and
+reserved. The layout ID and auxiliary count retain their original offsets.
+Immortal storage uses its existing pointer tag.
+
+**Before movement.** Verify that no queued address or obsolete cleanup can
+act on evacuated storage. Header repacking is independent of this gate.
 
 ### 9. Enable Full Moving Collection
 

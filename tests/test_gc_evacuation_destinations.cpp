@@ -74,11 +74,9 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
                 EXPECT_EQ(HeapGenerationState::Old, copy->generation_state());
                 EXPECT_EQ(copy == fixed, copy->is_non_moving());
                 EXPECT_FALSE(copy->is_forwarded());
-                EXPECT_EQ(source->lifecycle_state(), copy->lifecycle_state());
                 EXPECT_EQ(source->native_layout_id(), copy->native_layout_id());
                 EXPECT_EQ(source->native_layout_aux_count_value(),
                           copy->native_layout_aux_count_value());
-                EXPECT_EQ(source->refcount(), copy->refcount());
                 EXPECT_EQ(0, std::memcmp(before.data() + sizeof(HeapObject),
                                          reinterpret_cast<std::byte *>(copy) +
                                              sizeof(HeapObject),
@@ -93,7 +91,7 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
     }
 }
 
-TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRefcountChanges)
+TEST(GCEvacuationDestinations, CopiesDynamicExtents)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
@@ -108,9 +106,6 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRefcountChanges)
         {
             source->initialize_item_unchecked(index, child.raw_value());
         }
-        int32_t child_refs = child.extract()->refcount();
-        int32_t source_refs = source->refcount();
-        int32_t shape_refs = source->get_shape()->refcount();
         {
             BumpHeap old(pool, value_refcounted_ptr_tag);
             StableHeap non_moving(pool);
@@ -137,14 +132,8 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRefcountChanges)
             EXPECT_EQ(
                 reinterpret_cast<uintptr_t>(fixed) + std::bit_ceil(rounded),
                 reinterpret_cast<uintptr_t>(non_moving.allocate(allocated)));
-            EXPECT_EQ(child_refs, child.extract()->refcount());
-            EXPECT_EQ(source_refs, source->refcount());
-            EXPECT_EQ(shape_refs, source->get_shape()->refcount());
         }
         // Destroying destination storage must not release copied members.
-        EXPECT_EQ(child_refs, child.extract()->refcount());
-        EXPECT_EQ(source_refs, source->refcount());
-        EXPECT_EQ(shape_refs, source->get_shape()->refcount());
         EXPECT_FALSE(source->is_forwarded());
     }
 }
@@ -174,7 +163,6 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
     std::array<std::byte, sizeof(Float)> before_fixed;
     std::memcpy(before_old.data(), first_old, before_old.size());
     std::memcpy(before_fixed.data(), first_fixed, before_fixed.size());
-    int32_t overflow_refs = overflow->refcount();
     {
         EvacuationDestinations next(old, non_moving);
         for(size_t index = 0; index < 3; ++index)
@@ -193,7 +181,6 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
     EXPECT_EQ(0, std::memcmp(before_old.data(), first_old, before_old.size()));
     EXPECT_EQ(
         0, std::memcmp(before_fixed.data(), first_fixed, before_fixed.size()));
-    EXPECT_EQ(overflow_refs, overflow->refcount());
     EXPECT_EQ(overflow, first_old->overflow_storage.get());
     EXPECT_EQ(overflow, first_fixed->overflow_storage.get());
 }

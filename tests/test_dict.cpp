@@ -2548,7 +2548,7 @@ TEST(Dict, SetItemOverwritesExistingValue)
     EXPECT_EQ(Value::from_smi(99), get_dict_item(context.thread(), dict, key));
 }
 
-TEST(Dict, SetItemOverwriteWithSameObjectDoesNotChangeOwnership)
+TEST(Dict, SetItemOverwriteWithSameObjectPreservesIdentity)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -2556,13 +2556,11 @@ TEST(Dict, SetItemOverwriteWithSameObjectDoesNotChangeOwnership)
     Dict *dict = thread->make_object_raw<Dict>();
     Value key = make_string(context, L"shared");
     Root<Value> value(thread, make_string(context, L"same-value"));
-    HeapObject *value_object = value.value().as.ptr;
 
     set_dict_item(thread, dict, key, value.value());
-    int64_t refcount_before = value_object->refcount();
     set_dict_item(thread, dict, key, value.value());
-
-    EXPECT_EQ(refcount_before, value_object->refcount());
+    EXPECT_EQ(1u, dict->size());
+    EXPECT_EQ(value.value(), get_dict_item(thread, dict, key));
 }
 
 TEST(Dict, DelItemRemovesKeyFromLookupAndLogicalSize)
@@ -3718,15 +3716,12 @@ namespace
                 L"__length_hint__");
             {
                 Root<TValue<Dict>> source(thread, dict);
-                const int64_t owned_source_count = source.extract()->refcount();
-                ASSERT_EQ(cl::test::expected_refcount(2), owned_source_count);
                 ASSERT_FALSE(
                     thread
                         ->call_clovervm_method(iterator.raw_value(), next_name)
                         .is_exception_marker());
                 // Successful yields do not detach, including the last yield
                 // below.
-                ASSERT_EQ(owned_source_count, source.extract()->refcount());
                 if(terminal_kind == 1)
                 {
                     ASSERT_FALSE(source.extract()
@@ -3751,7 +3746,6 @@ namespace
                                          iterator.raw_value(), next_name)
                                      .is_exception_marker());
                 }
-                ASSERT_EQ(owned_source_count, source.extract()->refcount());
                 ASSERT_TRUE(
                     thread
                         ->call_clovervm_method(iterator.raw_value(), next_name)
@@ -3765,9 +3759,6 @@ namespace
                             : L"dictionary changed size during iteration");
                 }
                 thread->clear_pending_exception();
-                EXPECT_EQ(
-                    cl::test::expected_refcount(terminal_kind == 2 ? 2 : 1),
-                    source.extract()->refcount());
                 EXPECT_EQ(Value::from_smi(0),
                           thread->call_clovervm_method(iterator.raw_value(),
                                                        hint_name));

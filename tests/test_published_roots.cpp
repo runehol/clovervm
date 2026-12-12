@@ -48,8 +48,6 @@ namespace
             return;
         }
         Float *original = accumulator.get_ptr<Float>();
-        int32_t original_refs = original->refcount();
-        int32_t replacement_refs = state.replacement->refcount();
         auto rewrite = [&](HeapReferenceSlot slot) {
             if(slot.load_pointer() == original)
             {
@@ -60,8 +58,6 @@ namespace
         thread->visit_published_root_slots(rewrite);
         EXPECT_EQ(Value::from_oop(state.replacement),
                   record.accumulator_or_not_present);
-        EXPECT_EQ(original_refs, original->refcount());
-        EXPECT_EQ(replacement_refs, state.replacement->refcount());
         state.rewrote = true;
     }
 }  // namespace

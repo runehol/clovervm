@@ -50,15 +50,11 @@ TEST(Root, TypedAssignmentAndDestruction)
     {
         Root<TValue<Float>> root(&thread, first);
         EXPECT_EQ(first.extract(), root.extract());
-        EXPECT_EQ(test::expected_refcount(1), first.extract()->refcount());
         root = second;
         EXPECT_EQ(second.raw_value(), root.raw_value());
-        EXPECT_EQ(0, first.extract()->refcount());
-        EXPECT_EQ(test::expected_refcount(1), second.extract()->refcount());
         EXPECT_EQ((std::vector<HeapObject *>{second.extract()}),
                   native_roots(thread));
     }
-    EXPECT_EQ(0, second.extract()->refcount());
     EXPECT_TRUE(native_roots(thread).empty());
 }
 
@@ -85,12 +81,10 @@ TEST(Root, OptionalAssignmentPreservesRegistrationOrderAcrossEarlyReturn)
     };
     enter();
     EXPECT_EQ(first.extract(), outer.value().value().extract());
-    EXPECT_EQ(0, second.extract()->refcount());
     EXPECT_EQ((std::vector<HeapObject *>{first.extract()}),
               native_roots(thread));
     outer = MaybeFloat::none();
     EXPECT_TRUE(outer.value().is_none());
-    EXPECT_EQ(0, first.extract()->refcount());
 }
 
 TEST(Root, ReadsRewrittenSlotWithoutAnActiveThread)
@@ -203,8 +197,6 @@ TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
     ScopedRoot value_root(thread, HeapReferenceSlot(&value));
     ScopedRoot pointer_root(thread, HeapReferenceSlot(&pointer));
     ScopedRoot owner_root(thread, HeapReferenceSlot(&owner));
-    int32_t original_refcount = original.extract()->refcount();
-    int32_t replacement_refcount = replacement.extract()->refcount();
 
     size_t visits = 0;
     thread.visit_native_root_slots([&](HeapReferenceSlot slot) {
@@ -216,8 +208,6 @@ TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
     EXPECT_EQ(replacement.raw_value(), value);
     EXPECT_EQ(replacement.extract(), pointer);
     EXPECT_EQ(replacement.extract(), owner.extract());
-    EXPECT_EQ(original_refcount, original.extract()->refcount());
-    EXPECT_EQ(replacement_refcount, replacement.extract()->refcount());
 
     auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
@@ -250,8 +240,6 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
     List *unrooted_list = thread.make_object_raw<List>();
     Value unrooted_child = thread.make_object_value<Float>(31.5).raw_value();
     unrooted_list->append(unrooted_child);
-    ASSERT_EQ(0, list->refcount());
-    ASSERT_EQ(0, unrooted_list->refcount());
 
     struct TraceExpectation
     {

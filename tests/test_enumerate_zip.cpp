@@ -77,11 +77,6 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
         EXPECT_EQ(sizeof(EnumerateIterator),
                   object_size_in_bytes(enumerate.extract()));
         EXPECT_EQ(sizeof(ZipIterator), object_size_in_bytes(zip.extract()));
-        EXPECT_EQ(cl::test::expected_refcount(3),
-                  iterator.extract()->refcount());
-        EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
-        EXPECT_EQ(cl::test::expected_refcount(2),
-                  sources.extract()->refcount());
         context.vm().safepoint_requests().request(SafepointAction::Collection);
         ASSERT_FALSE(context.run_file(L"pass\n").is_exception_marker());
         EXPECT_EQ(iterator.raw_value(),

@@ -19,7 +19,6 @@
 
 namespace cl::test
 {
-    constexpr int32_t expected_refcount(int32_t) { return 0; }
 
     inline ThreadState &compiler_thread()
     {

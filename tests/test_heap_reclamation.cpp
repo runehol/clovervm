@@ -36,7 +36,6 @@ namespace cl
             context.vm().get_slab_pool().contains_active_address_for_testing(
                 general_shape));
         EXPECT_TRUE(general_shape->is_non_moving());
-        EXPECT_NE(HeapLifecycleState::Dead, general_shape->lifecycle_state());
         EXPECT_EQ(general_shape, thread->get_exact_dict_general_shape());
         EXPECT_EQ(context.vm().dict_class(), general_shape->get_class());
         EXPECT_GE(
@@ -50,7 +49,6 @@ namespace cl
                          ->set_item(thread, Value::from_smi(2), Value::None())
                          .has_exception());
         EXPECT_EQ(general_shape, dict.value().extract()->get_shape());
-        EXPECT_NE(HeapLifecycleState::Dead, general_shape->lifecycle_state());
     }
 
     TEST(HeapReclamation, RootCollectionIncludesFrameSlotRoot)

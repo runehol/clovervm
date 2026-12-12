@@ -34,9 +34,8 @@ namespace
     using namespace cl;
     using namespace cl::gc;
 
-    // These objects never enter the RC heap or ZCT. Initialize fixture edges
-    // without retaining stores, and discard raw slabs without releasing cells
-    // or invoking destructors (including after destructive forwarding).
+    // These fixture objects need no native destruction, so the test can
+    // discard their raw storage after destructive forwarding.
     OverflowSlots *make_slots(auto &space, uint32_t capacity,
                               HeapGenerationState generation)
     {
@@ -72,7 +71,7 @@ namespace
     void expect_unchanged_payload(HeapObject *source,
                                   std::span<const std::byte> before)
     {
-        // Never ask a forwarded source for layout/aux/RC metadata.
+        // Never ask a forwarded source for layout or auxiliary metadata.
         EXPECT_EQ(0, std::memcmp(before.data(),
                                  reinterpret_cast<std::byte *>(source) +
                                      sizeof(HeapObject),
@@ -148,7 +147,6 @@ namespace
             {
                 EXPECT_FALSE(copy->is_forwarded());
                 EXPECT_EQ(HeapGenerationState::Old, copy->generation_state());
-                EXPECT_EQ(0, copy->refcount());
                 EXPECT_EQ(1u, scan_count(copy));
                 EXPECT_EQ(adapter.is_selected(copy), adapter.is_marked(copy));
                 EXPECT_FALSE(sources.contains(copy));
@@ -349,7 +347,6 @@ namespace
             for(OverflowSlots *object: owners)
             {
                 EXPECT_EQ(HeapGenerationState::Old, object->generation_state());
-                EXPECT_EQ(0, object->refcount());
             }
             EXPECT_TRUE(fixed->is_non_moving());
             auto *survivor = static_cast<OverflowSlots *>(edge(owner, 1));
@@ -429,7 +426,7 @@ namespace
         collection.finish();
         ASSERT_EQ(nullptr, weak.target);
         EXPECT_EQ(2u, weak.repairs);
-        // Retire the raw victim and unused probe together. No RC teardown.
+        // Retire the raw victim and unused probe together.
         std::vector<char *> retired;
         selected.sweep([&](char *slot) {
             EXPECT_EQ(nullptr, weak.target);
@@ -623,7 +620,7 @@ namespace
             EXPECT_EQ(1u, retired);
         }
         EXPECT_EQ(immortal, weak_immortal.target);
-        EXPECT_EQ(-1, immortal->refcount());
+        EXPECT_TRUE(heap_ptr_is_interned(immortal));
         auto *copy = static_cast<OverflowSlots *>(edge(immortal, 0));
         ASSERT_EQ(live, edge(copy, 0));
         EXPECT_EQ(Value::from_smi(42), live->get(0));
@@ -641,8 +638,7 @@ namespace
         StableHeap other(pool);
         auto cleanup_other = test::retire_stable_on_exit(other);
 
-        // Only the native containers own these RC children. Dropping the
-        // last owner must queue the child without reclaiming it during sweep.
+        // The children live in the VM heap, outside this sweep selection.
         auto name = vm.get_or_create_interned_string_value(L"fixture");
         auto make_code = [&] {
             auto *code = construct_object<CodeObject>(
@@ -663,7 +659,6 @@ namespace
         auto *live = make_code();
         auto *code_slab = SlabAllocator::from_object(dead);
         ASSERT_EQ(code_slab, SlabAllocator::from_object(live));
-        auto *dead_child = dead->constant_table.front().value().as.ptr;
         auto *live_child = live->constant_table.front().value().as.ptr;
         auto *shape = construct_object<Shape>(
             other, TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0,
@@ -671,14 +666,7 @@ namespace
         shape->make_non_moving();
         auto *next = shape->derive_transition(name, ShapeTransitionVerb::Add);
         ASSERT_EQ(shape, next->get_previous_shape());
-        ASSERT_EQ(cl::test::expected_refcount(1), next->refcount());
-        ASSERT_EQ(cl::test::expected_refcount(2), dead_child->refcount());
-        ASSERT_EQ(cl::test::expected_refcount(2), live_child->refcount());
 
-        auto expect_released = [&](HeapObject *child) {
-            EXPECT_EQ(0, child->refcount());
-            EXPECT_EQ(HeapLifecycleState::Normal, child->lifecycle_state());
-        };
         // The dead cycle crosses heaps and includes a dedicated mapping.
         auto *small = make_slots(stable, 1, HeapGenerationState::Old);
         auto *large = make_slots(other, DefaultSlabSize / sizeof(Value) + 1,
@@ -716,12 +704,9 @@ namespace
             });
             EXPECT_TRUE(pending.empty());
         }
-        expect_released(next);
-        expect_released(dead_child);
         EXPECT_FALSE(pool.contains_active_address_for_testing(shape));
         EXPECT_FALSE(pool.contains_active_address_for_testing(small));
         EXPECT_FALSE(pool.contains_active_address_for_testing(large));
-        EXPECT_EQ(cl::test::expected_refcount(2), live_child->refcount());
         EXPECT_EQ(live_child, live->constant_table.front().value().as.ptr);
         EXPECT_EQ(live_child, live->inline_caches.expanded_call_caches.front()
                                   .binding_plan->keyword_names.front()
@@ -729,8 +714,6 @@ namespace
 
         auto *replacement = make_code();
         EXPECT_EQ(dead, replacement);
-        auto *replacement_child =
-            replacement->constant_table.front().value().as.ptr;
         // Shutdown sweeps a fresh selection without marking any survivors.
         StableSpaces selected({&stable, &other});
         std::unordered_set<HeapObject *> pending{live, replacement};
@@ -739,8 +722,6 @@ namespace
             destroy_stable_object(slot);
         });
         EXPECT_TRUE(pending.empty());
-        expect_released(live_child);
-        expect_released(replacement_child);
         EXPECT_FALSE(pool.contains_active_address_for_testing(live));
     }
 

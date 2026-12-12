@@ -259,13 +259,6 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     auto *keyword_storage =
         caches.keyword_call_caches[0].keyword_dest_regs.get();
     auto *plan = caches.expanded_call_caches[0].binding_plan.get();
-    std::array<int32_t, 7> source_refs;
-    std::array<int32_t, 7> destination_refs;
-    for(size_t idx = 0; idx < sources().size(); ++idx)
-    {
-        source_refs[idx] = sources()[idx]->refcount();
-        destination_refs[idx] = destinations()[idx]->refcount();
-    }
     rewrite_cache_targets();
     for(size_t idx = 0; idx < caches.attribute_read_caches.size(); ++idx)
     {
@@ -339,13 +332,7 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     EXPECT_EQ(new_code, op.code_object);
     EXPECT_EQ(native_handler, op.trusted_handler.binary);
     EXPECT_EQ(9u, op.resume_index);
-    for(size_t idx = 0; idx < sources().size(); ++idx)
-    {
-        EXPECT_EQ(source_refs[idx], sources()[idx]->refcount());
-        EXPECT_EQ(destination_refs[idx], destinations()[idx]->refcount());
-    }
-    // These are simulated relocations, not actual copies. Restore references
-    // before allowing ordinary refcount teardown to observe the graph.
+    // Restore the original graph after simulated relocation.
     rewrite_cache_targets(true);
 }
 
@@ -421,15 +408,11 @@ TEST_F(WeakReferenceProcessing,
 {
     auto name = context.vm().get_or_create_interned_string_value(L"x");
     Shape *child = old_shape->derive_transition(name, ShapeTransitionVerb::Add);
-    int32_t old_refs = old_shape->refcount();
-    int32_t new_refs = new_shape->refcount();
     repair_late_units(child,
                       [&](HeapObject *object) { return resolve(object); });
     EXPECT_EQ(new_shape, child->get_previous_shape());
     EXPECT_EQ(new_shape,
               child->lookup_transition(name, ShapeTransitionVerb::Delete));
-    EXPECT_EQ(old_refs, old_shape->refcount());
-    EXPECT_EQ(new_refs, new_shape->refcount());
     repair_late_units(
         child, [&](HeapObject *object) { return resolve(object, true); });
     EXPECT_EQ(old_shape, child->get_previous_shape());
@@ -438,8 +421,6 @@ TEST_F(WeakReferenceProcessing,
         return nullptr;
     });
     EXPECT_EQ(nullptr, child->get_previous_shape());
-    EXPECT_EQ(old_refs, old_shape->refcount());
-    EXPECT_EQ(new_refs, new_shape->refcount());
     repair_late_units(child, [&](HeapObject *) -> HeapObject * {
         ADD_FAILURE() << "cleared back-link reached resolver";
         return nullptr;
@@ -497,7 +478,6 @@ TEST_F(WeakReferenceProcessing, FullCacheClearIncludesKeywordAndExpandedEntries)
     auto &caches = owner->inline_caches;
     caches.expanded_call_caches[0].binding_plan->keyword_names.emplace_back(
         old_value);
-    ASSERT_EQ(cl::test::expected_refcount(2), old_value.extract()->refcount());
     caches.clear();
     const auto &keyword = caches.keyword_call_caches[0];
     EXPECT_EQ(nullptr, keyword.guard.identity);
@@ -509,5 +489,4 @@ TEST_F(WeakReferenceProcessing, FullCacheClearIncludesKeywordAndExpandedEntries)
     EXPECT_EQ(ReceiverBinding::None, keyword.receiver_binding);
     EXPECT_EQ(CallTargetGuardKind::Empty, keyword.guard.kind);
     EXPECT_EQ(nullptr, caches.expanded_call_caches[0].binding_plan);
-    EXPECT_EQ(cl::test::expected_refcount(1), old_value.extract()->refcount());
 }

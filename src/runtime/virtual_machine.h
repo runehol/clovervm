@@ -421,7 +421,6 @@ namespace cl
             T *object =
                 construct_object_at<T>(memory, std::forward<Args>(args)...);
             object->make_non_moving();
-            object->refcount() = -1;
             return object;
         }
 

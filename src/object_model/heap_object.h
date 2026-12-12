@@ -47,19 +47,6 @@ namespace cl
             header_.set_generation(state);
         }
 
-        HeapLifecycleState lifecycle_state() const
-        {
-            return header_.lifecycle();
-        }
-
-        void set_lifecycle_state(HeapLifecycleState state)
-        {
-            header_.set_lifecycle(state);
-        }
-
-        int32_t &refcount() { return header_.refcount(); }
-        int32_t refcount() const { return header_.refcount(); }
-
         bool is_forwarded() const { return header_.is_forwarded(); }
 
         bool is_non_moving() const { return header_.is_non_moving(); }

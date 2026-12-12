@@ -755,7 +755,7 @@ TEST(SlabPool, VmCountsOnlyStableSlotsInSharedPool)
         EXPECT_EQ(value_interned_ptr_tag,
                   reinterpret_cast<uintptr_t>(object) % value_ptr_granularity);
         EXPECT_TRUE(object->is_non_moving());
-        EXPECT_EQ(-1, object->refcount());
+        EXPECT_TRUE(heap_ptr_is_interned(object));
     }
 }
 
@@ -766,8 +766,8 @@ TEST(SlabPool, ImmortalConstructionCanAllocateAnImmortalObject)
     ThreadState::ActivationScope activation(context.thread());
     auto *object = vm.make_immortal_internal_raw<ReentrantImmortalObject>(vm);
     ASSERT_NE(nullptr, object->nested);
-    EXPECT_EQ(-1, object->refcount());
-    EXPECT_EQ(-1, object->nested->refcount());
+    EXPECT_TRUE(heap_ptr_is_interned(object));
+    EXPECT_TRUE(heap_ptr_is_interned(object->nested));
     EXPECT_TRUE(object->is_non_moving());
     EXPECT_TRUE(object->nested->is_non_moving());
 }

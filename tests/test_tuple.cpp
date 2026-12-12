@@ -138,7 +138,6 @@ def fail(source):
         EXPECT_NE(context.vm().tuple_class(), tuple->get_shape()->get_class());
         EXPECT_EQ(Tuple::allocation_size_for(1), object_size_in_bytes(tuple));
         EXPECT_EQ(child.raw_value(), tuple->item_unchecked(0));
-        EXPECT_EQ(cl::test::expected_refcount(3), child.extract()->refcount());
 
         EXPECT_TRUE(thread->call_clovervm_function(fail, source.raw_value())
                         .is_exception_marker());

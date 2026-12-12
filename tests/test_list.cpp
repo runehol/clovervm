@@ -4,6 +4,7 @@
 #include "compiler/codegen.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
+#include "object_model/instance.h"
 #include "object_model/typed_value.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
@@ -111,7 +112,6 @@ TEST(List, ReserveTransfersBackingElementOwnership)
     list->reserve(8);
 
     EXPECT_EQ(Value::from_oop(item), list->item_unchecked(0));
-    EXPECT_EQ(cl::test::expected_refcount(1), item->refcount());
 }
 
 TEST(List, CheckedIndexingSupportsNegativeIndices)
@@ -203,17 +203,13 @@ TEST(List, ToTupleRetainsElementsAndPreservesSource)
     Root<TValue<List>> element(thread, thread->make_object_value<List>());
     source.extract()->append(element.raw_value());
     source.extract()->append(Value::from_smi(42));
-    int32_t refs_before = element.extract()->refcount();
     Root<TValue<Tuple>> tuple(thread, source.extract()->to_tuple(thread));
-    EXPECT_EQ(refs_before + cl::test::expected_refcount(1),
-              element.extract()->refcount());
     ASSERT_EQ(2u, tuple.extract()->size());
     EXPECT_EQ(element.raw_value(), tuple.extract()->item_unchecked(0));
     EXPECT_EQ(Value::from_smi(42), tuple.extract()->item_unchecked(1));
     EXPECT_EQ(2u, source.extract()->size());
     source.extract()->clear();
     EXPECT_EQ(element.raw_value(), tuple.extract()->item_unchecked(0));
-    EXPECT_EQ(refs_before, element.extract()->refcount());
     Root<TValue<Tuple>> empty(thread, source.extract()->to_tuple(thread));
     EXPECT_TRUE(empty.extract()->empty());
     EXPECT_EQ(context.vm().tuple_class(),
@@ -761,7 +757,7 @@ for reverse in (False, True):
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
 
-TEST(List, SortReleasesTemporaryKeyOwnership)
+TEST(List, SortKeysSurviveCollectionAfterSuccessAndFailure)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
@@ -798,8 +794,8 @@ keys
     List *observed = keys.value().get_ptr<List>();
     ASSERT_EQ(5u, observed->size());
     for(size_t index = 0; index < observed->size(); ++index)
-        EXPECT_EQ(cl::test::expected_refcount(1),
-                  observed->item_unchecked(index).get_ptr()->refcount());
+        EXPECT_TRUE(
+            has_native_layout<Instance>(observed->item_unchecked(index)));
 }
 
 TEST(List, SortAcceptsCallableInstanceKeys)
