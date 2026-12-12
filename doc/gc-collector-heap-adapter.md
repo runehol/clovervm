@@ -595,7 +595,7 @@ do not claim an independent oracle for the entire VM metadata graph.
 
 ## Collection Selection
 
-The isolated test adapter distinguishes collection participation
+The synthetic test adapter distinguishes collection participation
 (`is_collected`) from allocation movability (`is_movable`). YoungOnly
 selects young movable sources. Full participation includes young/old movable
 sources and existing NonMoving objects. Movability is independent of selection:
@@ -620,8 +620,11 @@ Weak resolution leaves uncollected targets alone, follows forwarding for moving
 sources, and tests marks for collected NonMoving targets. Unresolved collected
 targets are deferred early and cleared after strong closure. Weak references
 never mark or copy targets. Both strong and weak behavior change together.
-This is isolated tracing/copying, not stable sweep, immortal-object policy, VM
-adapter integration, or RC lifetime cutover. Young/full specialization belongs
+The [real-layout fixture](../tests/test_gc_real_layout_evacuation.cpp#L535)
+also exercises stable sweep. Full selects stable slabs present at collection
+start. Copies on fresh slabs are scanned once and join sweep next collection.
+Immortal-object policy, VM adapter integration and RC lifetime cutover remain
+open. Young/full specialization belongs
 to a future production adapter; no extent search is imposed by this protocol.
 
 Owner/backing graphs use ordinary strong cells. Selection and forwarding apply

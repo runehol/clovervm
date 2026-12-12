@@ -95,14 +95,6 @@ namespace cl
         participating_in_collection = true;
     }
 
-    SlabBitmap SlabAllocator::stable_all_free_bitmap() const
-    {
-        assert(mode_ == SlabMode::Stable);
-        SlabBitmap free_slots;
-        fill_stable_free_bitmap(free_slots);
-        return free_slots;
-    }
-
     void SlabAllocator::fill_stable_free_bitmap(SlabBitmap &free_slots) const
     {
         auto words = free_slots.words();
@@ -125,19 +117,6 @@ namespace cl
         return nullptr;
     }
 
-    size_t SlabAllocator::stable_slot_index(const char *slot) const
-    {
-        assert(mode_ == SlabMode::Stable);
-        uintptr_t base = reinterpret_cast<uintptr_t>(first_slot);
-        uintptr_t address = reinterpret_cast<uintptr_t>(slot);
-        assert(address >= base);
-        size_t delta = address - base;
-        assert(delta % stable_stride == 0);
-        size_t slot_index = delta / stable_stride;
-        assert(slot_index < stable_slot_count);
-        return slot_index;
-    }
-
     void SlabAllocator::stable_release_slot(char *slot)
     {
         size_t slot_index = stable_slot_index(slot);
@@ -147,11 +126,10 @@ namespace cl
             std::min(stable_word_cursor, slot_index / SlabBitmap::WordBits);
     }
 
-    bool
-    SlabAllocator::stable_sweep_is_valid(const SlabBitmap &free_slots) const
+    bool SlabAllocator::stable_sweep_is_valid() const
     {
         auto installed = bitmap.words();
-        auto completed = free_slots.words();
+        auto completed = scratch_bitmap.words();
         if((completed[stable_word_count - 1] & ~stable_last_word_mask()) != 0)
         {
             return false;
@@ -173,14 +151,14 @@ namespace cl
         return true;
     }
 
-    StableSlabOccupancy
-    SlabAllocator::stable_apply_sweep(const SlabBitmap &free_slots)
+    StableSlabOccupancy SlabAllocator::stable_apply_sweep()
     {
         assert(mode_ == SlabMode::Stable);
-        assert(stable_sweep_is_valid(free_slots));
+        assert(participating_in_collection);
+        assert(stable_sweep_is_valid());
 
         auto installed = bitmap.words();
-        auto completed = free_slots.words();
+        auto completed = scratch_bitmap.words();
         size_t free_count = 0;
         for(size_t i = 0; i < stable_word_count; ++i)
         {
@@ -189,6 +167,7 @@ namespace cl
             free_count += std::popcount(word);
         }
         stable_word_cursor = 0;
+        stable_end_collection();
 
         if(free_count == 0)
         {

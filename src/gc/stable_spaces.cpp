@@ -1,7 +1,5 @@
 #include "gc/stable_spaces.h"
 
-#include "memory/stable_heap.h"
-
 #include <cassert>
 
 namespace cl::gc

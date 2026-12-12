@@ -431,7 +431,10 @@ reserves a slot in the installed bitmap while tracing clears the survivor's bit
 in a separate scratch free bitmap. The fixture waits for deferred weak repair
 to finish before retiring dead storage and publishing the scratch bitmap.
 It checks that the dead slot becomes reusable and the new copy survives.
-General stable slab lookup and runtime sweep coordination remain open.
+`FullSweepsExistingAndFreshSlabsAcrossCollections` follows the slab
+backpointer to mark participating slots. Fresh regular and oversized slabs
+retain their installed bits and join the next collection. Production sweep
+coordination remains open.
 
 These are real-layout copying tests, not evidence of complete runtime roots,
 remembered-set discovery, weak units embedded in custom layouts, coordination,
@@ -472,9 +475,10 @@ Stable promotion joins the same copying scan queue as ordinary promotion.
 The isolated phase now separates collection membership (`is_collected()`) from
 allocation capability (`is_movable()`). Movability does not depend on the
 collection mode or whether an object was forwarded: ordinary destinations are
-movable but uncollected. Stable destinations are non-moving and participate in
-Full alongside existing NonMoving objects; YoungOnly excludes both. Strong
-discovery marks and queues canonical copies or existing NonMoving objects once.
+movable but uncollected. The synthetic adapter selects all NonMoving objects
+in Full. The real-layout fixture selects only participating stable slabs in
+Full. YoungOnly excludes both existing and fresh stable slots. Strong discovery
+marks and queues canonical copies or collected NonMoving objects once.
 Moving input payloads stay unchanged; live NonMoving owners have slots repaired
 in place.
 Weak repair follows moving-source forwarding or NonMoving marks, deferring

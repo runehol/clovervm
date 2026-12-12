@@ -4,7 +4,6 @@
 #include "memory/stable_heap.h"
 
 #include <absl/cleanup/cleanup.h>
-#include <functional>
 
 namespace cl::test
 {
@@ -13,11 +12,9 @@ namespace cl::test
     [[nodiscard]] inline auto retire_stable_on_exit(StableHeap &heap)
     {
         return absl::MakeCleanup([&heap] {
-            SlabBitmap free_slots;
-            heap.apply_sweep([&](const SlabAllocator &slab) {
-                free_slots = slab.stable_all_free_bitmap();
-                return std::cref(free_slots);
-            });
+            heap.visit_mutable_slabs(
+                [](SlabAllocator &slab) { slab.stable_begin_collection(); });
+            heap.apply_sweep();
         });
     }
 }  // namespace cl::test
