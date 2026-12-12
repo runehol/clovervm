@@ -1875,6 +1875,7 @@ namespace cl
             CL_TRY(consume(Token::DEL));
             AstChildren ch;
             ch.push_back(CL_TRY(star_expressions()));
+            CL_TRY(propagate_tokenizer_error());
             CL_TRY(validate_del_target(ch.back()));
             while(match(Token::COMMA))
             {
@@ -1883,6 +1884,7 @@ namespace cl
                     break;
                 }
                 ch.push_back(CL_TRY(star_expressions()));
+                CL_TRY(propagate_tokenizer_error());
                 CL_TRY(validate_del_target(ch.back()));
             }
             return Expected<int32_t>::ok(
@@ -2359,6 +2361,7 @@ namespace cl
             if(match(Token::AS))
             {
                 int32_t target = CL_TRY(star_expression());
+                CL_TRY(propagate_tokenizer_error());
                 CL_TRY(validate_assignment_target(target));
                 children.push_back(target);
             }
