@@ -636,15 +636,19 @@ namespace cl
             .get();
     }
 
-    void VirtualMachine::retire_stable_objects()
+    std::vector<StableHeap *> VirtualMachine::stable_heap_inventory() const
     {
         std::vector<StableHeap *> heaps;
         heaps.reserve(stable_heaps.size());
-        for(auto &heap: stable_heaps)
+        for(const auto &heap: stable_heaps)
             heaps.push_back(heap.get());
+        return heaps;
+    }
 
+    void VirtualMachine::retire_stable_objects()
+    {
         // No survivors at shutdown. Only invoke native destruction.
-        gc::StableSpaces spaces(heaps);
+        gc::StableSpaces spaces(stable_heap_inventory());
         spaces.sweep([](char *slot) {
             auto *obj = reinterpret_cast<HeapObject *>(slot);
             const auto &release =

@@ -449,6 +449,7 @@ namespace cl
         jit::CodeCache *make_code_cache();
 #if CLOVER_USE_TRACING_GC
         StableHeap *make_stable_heap();
+        std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();
 #endif
 

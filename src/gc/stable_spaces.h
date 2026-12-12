@@ -3,7 +3,6 @@
 
 #include "memory/stable_heap.h"
 
-#include <span>
 #include <vector>
 
 namespace cl::gc
@@ -14,7 +13,7 @@ namespace cl::gc
     class StableSpaces
     {
     public:
-        explicit StableSpaces(std::span<StableHeap *const> heaps);
+        explicit StableSpaces(std::vector<StableHeap *> heaps);
         ~StableSpaces();
 
         StableSpaces(const StableSpaces &) = delete;

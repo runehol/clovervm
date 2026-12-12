@@ -7,7 +7,6 @@
 
 #include <gtest/gtest.h>
 
-#include <array>
 #include <cstdint>
 
 using namespace cl;
@@ -50,9 +49,8 @@ TEST(GCStableSpaces, SelectsExistingSlabsAcrossHeaps)
         EXPECT_FALSE(participates(small));
     }
 
-    std::array heaps{&first, &second};
     {
-        StableSpaces spaces(heaps);
+        StableSpaces spaces({&first, &second});
         ASSERT_TRUE(participates(small));
         auto &bits = scratch_for(small);
         ASSERT_TRUE(participates(medium));
@@ -91,8 +89,7 @@ TEST(GCStableSpaces, RetiresAcrossHeapsBeforePublishingAnySlab)
     char *dead = first.allocate(32);
     char *live = first.allocate(32);
     char *oversized = second.allocate(DefaultSlabSize + 1);
-    std::array heaps{&first, &second};
-    StableSpaces spaces(heaps);
+    StableSpaces spaces({&first, &second});
     EXPECT_TRUE(SlabAllocator::from_object(live)->stable_try_mark(live));
     size_t retired = 0;
     spaces.sweep([&](char *slot) {
@@ -114,7 +111,6 @@ TEST(GCStableSpaces, GrowthParticipatesOnlyInNextCollection)
     SlabPool pool;
     StableHeap heap(pool);
     auto retire = test::retire_stable_on_exit(heap);
-    std::array heaps{&heap};
     constexpr size_t stride = 16 * 1024;
     constexpr size_t count =
         (DefaultSlabSize - value_refcounted_ptr_tag) / stride;
@@ -126,7 +122,7 @@ TEST(GCStableSpaces, GrowthParticipatesOnlyInNextCollection)
     char *fresh;
     char *oversized;
     {
-        StableSpaces spaces(heaps);
+        StableSpaces spaces({&heap});
         ASSERT_TRUE(participates(first));
         auto &bits = scratch_for(first);
         EXPECT_EQ((uint64_t{1} << count) - 1, bits.words()[0]);
@@ -141,7 +137,7 @@ TEST(GCStableSpaces, GrowthParticipatesOnlyInNextCollection)
         EXPECT_FALSE(bits.test(0));
     }
     {
-        StableSpaces next(heaps);
+        StableSpaces next({&heap});
         for(char *slot: {first, fresh, oversized})
         {
             ASSERT_TRUE(participates(slot));
@@ -158,7 +154,6 @@ TEST(GCStableSpaces, RecycledSlabStartsOutsideCollection)
     SlabPool pool;
     StableHeap heap(pool);
     auto retire = test::retire_stable_on_exit(heap);
-    std::array heaps{&heap};
     SlabAllocator *slab = pool.acquire_slab();
     EXPECT_FALSE(slab->is_participating_in_collection());
     slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag, 32);
@@ -169,12 +164,12 @@ TEST(GCStableSpaces, RecycledSlabStartsOutsideCollection)
     pool.return_empty_slab(slab);
 
     {
-        StableSpaces spaces(heaps);
+        StableSpaces spaces({&heap});
         char *slot = heap.allocate(64);
         ASSERT_EQ(slab, SlabAllocator::from_object(slot));
         EXPECT_FALSE(participates(slot));
     }
-    StableSpaces next(heaps);
+    StableSpaces next({&heap});
     ASSERT_TRUE(slab->is_participating_in_collection());
     EXPECT_TRUE(slab->stable_scratch_bitmap().test(0));
 }

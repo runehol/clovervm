@@ -1,11 +1,12 @@
 #include "gc/stable_spaces.h"
 
 #include <cassert>
+#include <utility>
 
 namespace cl::gc
 {
-    StableSpaces::StableSpaces(std::span<StableHeap *const> heaps)
-        : heaps_(heaps.begin(), heaps.end())
+    StableSpaces::StableSpaces(std::vector<StableHeap *> heaps)
+        : heaps_(std::move(heaps))
     {
         for(StableHeap *heap: heaps_)
         {

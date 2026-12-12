@@ -379,8 +379,7 @@ namespace
         EvacuationSpaces inputs(spaces);
         EvacuationDestinations destinations(next_old, stable);
         auto placement = [](HeapObject *) { return Destination::NonMoving; };
-        std::array heaps{&stable};
-        StableSpaces selected(heaps);
+        StableSpaces selected({&stable});
         const auto &free_slots = slab->stable_scratch_bitmap();
         // Read-only marks must never keep a weak-only target alive in sweep.
         {
@@ -448,7 +447,6 @@ namespace
         SlabPool pool;
         StableHeap stable(pool);
         auto cleanup = test::retire_stable_on_exit(stable);
-        std::array heaps{&stable};
         BumpHeap old(pool, value_refcounted_ptr_tag);
         EvacuationDestinations destinations(old, stable);
         auto placement = [](HeapObject *) { return Destination::NonMoving; };
@@ -478,7 +476,7 @@ namespace
             std::array sources{
                 EvacuationSpace{&nursery, HeapGenerationState::Young}};
             EvacuationSpaces inputs(sources);
-            StableSpaces selected(heaps);
+            StableSpaces selected({&stable});
             CloverHeapAdapter adapter(inputs, destinations, placement,
                                       &selected);
             CollectionRecord record;
@@ -528,7 +526,7 @@ namespace
 
         // With no roots the whole cycle dies, including both fresh slabs.
         EvacuationSpaces empty({});
-        StableSpaces next(heaps);
+        StableSpaces next({&stable});
         CloverHeapAdapter adapter(empty, destinations, placement, &next);
         Evacuation collection(adapter);
         collection.add_weak_root(weak.unit());
@@ -576,8 +574,7 @@ namespace
             std::array sources{
                 EvacuationSpace{&nursery, HeapGenerationState::Young}};
             EvacuationSpaces inputs(sources);
-            std::array heaps{&stable};
-            StableSpaces selected(heaps);
+            StableSpaces selected({&stable});
             EvacuationDestinations destinations(old, stable);
             auto placement = [](HeapObject *) { return Destination::Old; };
             CloverHeapAdapter adapter(inputs, destinations, placement,
@@ -636,7 +633,6 @@ namespace
         BumpHeap old(pool, value_refcounted_ptr_tag);
         EvacuationDestinations destinations(old, stable);
         EvacuationSpaces inputs({});
-        std::array heaps{&stable};
         auto placement = [](HeapObject *) { return Destination::Old; };
 
         // Only the native containers own these RC children. Dropping the
@@ -691,7 +687,7 @@ namespace
             release.destroy(obj);
         };
         {
-            StableSpaces selected(heaps);
+            StableSpaces selected({&stable});
             CloverHeapAdapter adapter(inputs, destinations, placement,
                                       &selected);
             Evacuation collection(adapter);
@@ -732,7 +728,7 @@ namespace
         EXPECT_EQ(dead, replacement);
         auto *replacement_child =
             replacement->constant_table.front().value().as.ptr;
-        StableSpaces selected(heaps);
+        StableSpaces selected({&stable});
         CloverHeapAdapter adapter(inputs, destinations, placement, &selected);
         Evacuation collection(adapter);
         collection.finish();
@@ -784,8 +780,7 @@ namespace
                 EvacuationSpace{&nursery, HeapGenerationState::Young},
                 EvacuationSpace{&previous_old, HeapGenerationState::Old}};
             EvacuationSpaces inputs(spaces);
-            std::array heaps{&non_moving};
-            StableSpaces selected(heaps);
+            StableSpaces selected({&non_moving});
             EvacuationDestinations destinations(next_old, non_moving);
             auto placement = [second](HeapObject *object) {
                 return object == second ? Destination::NonMoving
