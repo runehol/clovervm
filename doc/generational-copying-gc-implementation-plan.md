@@ -17,6 +17,9 @@ authoritative while we introduce layout queries, scanners, mutable roots, and
 write barriers. Lifetime authority transfers to tracing at an explicit cutover
 before enabling nursery evacuation and bulk discard.
 
+See [Stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
+for the current RC cache defect and the open sweep integration decisions.
+
 The first groundwork is already present: `Instance` reports its full extent
 from its current shape's inline capacity while retaining lazy initialization
 and an auxiliary initialized-slot count. Concrete construction helpers use
