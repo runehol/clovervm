@@ -24,7 +24,7 @@ slabs for reuse. The allocator that takes a slab from the pool
 calls `initialize` before installing it as its current slab or allocating from
 it.
 
-Each `ThreadLocalHeap` supplies its tag offset when it initializes a slab.
+`ThreadLocalHeap` uses `value_refcounted_ptr_tag` for ordinary and dedicated slabs.
 The VM owns a shared, lazily created `BumpHeap` for immortal allocations.
 The constructor takes the allocation offset used to prepare each slab.
 Its mutex covers slab acquisition and byte reservation. Object construction

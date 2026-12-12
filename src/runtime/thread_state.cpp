@@ -90,7 +90,7 @@ namespace cl
                              jit::CodeCache *_code_cache)
         : machine(_machine), code_cache_(_code_cache),
           safepoint_requested_ptr(machine->safepoint_requested_ptr()),
-          refcounted_heap(&machine->get_slab_pool(), value_refcounted_ptr_tag,
+          refcounted_heap(&machine->get_slab_pool(),
                           machine->safepoint_requested_ptr()),
           stack(1024 * 1024)
     {

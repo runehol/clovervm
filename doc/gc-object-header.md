@@ -277,7 +277,7 @@ stop-the-world collection contract.
    mobility. Shared `construct_object<T>()` and `construct_object_at<T>()`
    initialize the requested layout and leave placement to the caller.
    `ThreadLocalHeap::make<T>()` sets NonMoving for layouts declaring
-   `native_destroy` and for heaps configured with the interned offset. It
+   `native_destroy`. This decision is made at compile time. It
    publishes the valid-object bit only after construction and header setup.
    The VM reserves immortal storage under its mutex, constructs outside the
    lock, then sets NonMoving and the immortal refcount before returning.
