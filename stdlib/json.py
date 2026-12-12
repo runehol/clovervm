@@ -1,7 +1,7 @@
-"""String-based JSON encoding and decoding for CloverVM.
+"""JSON encoding and decoding for CloverVM strings and readable text streams.
 
 This subset follows CPython 3.14.5 for builtin values and ordinary function
-callbacks. File APIs, bytes input, encoder/decoder classes, cls, indentation,
+callbacks. dump, bytes input, encoder/decoder classes, cls, indentation,
 skipkeys, parse_constant, object_pairs_hook, and strict=False are not provided.
 Nesting (including default conversions) is limited to 512; exceeding it raises
 RuntimeError under this module's explicit cap until VM recursion guards are
@@ -34,7 +34,7 @@ place; other items() iterables are materialized before encoding.
 
 from _json import is_exact_dict as _is_exact_dict, dict_next as _dict_next
 
-__all__ = ["loads", "dumps", "JSONDecodeError"]
+__all__ = ["load", "loads", "dumps", "JSONDecodeError"]
 
 _MAX_DEPTH = 512
 _DIGITS = "0123456789"
@@ -266,6 +266,12 @@ class _Parser:
         if ch != "" and ch in "-0123456789":
             return self._number()
         self._error("Expecting value", self.pos)
+
+
+def load(fp, *, object_hook=None, parse_float=None, parse_int=None):
+    """Read a complete JSON document from a text stream and decode it."""
+    return loads(fp.read(), object_hook=object_hook, parse_float=parse_float,
+                 parse_int=parse_int)
 
 
 def loads(s, *, object_hook=None, parse_float=None, parse_int=None):
