@@ -57,7 +57,8 @@ class IllegalWeekdayError(ValueError):
 __all__ = [
     "IllegalMonthError", "IllegalWeekdayError", "setfirstweekday",
     "firstweekday", "isleap", "leapdays", "weekday", "monthrange",
-    "monthcalendar", "Calendar", "TextCalendar", "HTMLCalendar",
+    "monthcalendar", "month", "prmonth", "calendar", "prcal", "weekheader",
+    "Calendar", "TextCalendar", "HTMLCalendar",
     "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY",
     "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER",
     "DECEMBER", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY",
@@ -554,7 +555,12 @@ class HTMLCalendar(Calendar):
         return "".join(table)
 
 
-_default_calendar = Calendar()
+_default_calendar = TextCalendar()
+month = _default_calendar.formatmonth
+prmonth = _default_calendar.prmonth
+calendar = _default_calendar.formatyear
+prcal = _default_calendar.pryear
+weekheader = _default_calendar.formatweekheader
 
 
 def firstweekday():
