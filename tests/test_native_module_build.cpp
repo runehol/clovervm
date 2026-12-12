@@ -228,7 +228,6 @@ run_import()
         },
         &observation);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = thread->run_clovervm_code_object(importer);
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_FALSE(result.is_exception_marker());
@@ -293,7 +292,6 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
         },
         &observation);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = import_module_absolute(thread, name);
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
 
@@ -442,7 +440,6 @@ run_import()
 #endif
 
     vm.set_fire_every_safepoint_for_testing(true);
-    vm.request_safepoint();
     EXPECT_FALSE(
         thread->run_clovervm_code_object(importer).is_exception_marker());
 #if CLOVER_USE_TRACING_GC
@@ -1091,7 +1088,6 @@ def contains_entry():
         },
         &observation);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     auto run = [&](const wchar_t *name) {
         return thread->call_clovervm_function(
             TValue<Function>::from_value_assumed(global(name)));

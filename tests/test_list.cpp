@@ -783,7 +783,6 @@ for reverse in (False, True):
         assert source[i].text == 'payload-' + str(expected)
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }

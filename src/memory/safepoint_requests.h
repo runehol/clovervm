@@ -25,13 +25,11 @@ namespace cl
             return pending_.load(std::memory_order_relaxed);
         }
 
-        void request() { pending_.store(true, std::memory_order_release); }
-
         void request(SafepointAction action)
         {
             assert(action < SafepointAction::Count);
             actions_[size_t(action)].store(true, std::memory_order_relaxed);
-            request();
+            pending_.store(true, std::memory_order_release);
         }
 
         // Inspect and clear only after synchronizing with all requesters.
@@ -48,6 +46,12 @@ namespace cl
             for(auto &action: actions_)
                 action.store(false, std::memory_order_relaxed);
             pending_.store(false, std::memory_order_relaxed);
+        }
+
+        // Exercise a poll without scheduling any work.
+        void request_poll_for_testing()
+        {
+            pending_.store(true, std::memory_order_release);
         }
 
         std::atomic<bool> *pending_address_for_testing() { return &pending_; }

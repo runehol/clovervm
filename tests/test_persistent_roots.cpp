@@ -352,7 +352,6 @@ run()
 #endif
 
     vm.set_fire_every_safepoint_for_testing(true);
-    vm.request_safepoint();
     Value caught = thread.run_clovervm_code_object(program);
 #if CLOVER_USE_TRACING_GC
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);

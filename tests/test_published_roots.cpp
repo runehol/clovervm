@@ -185,7 +185,6 @@ TEST(PublishedRoots, InterpreterResumesWithRewrittenAccumulator)
     context.vm().set_safepoint_callback_for_testing(rewrite_at_safepoint,
                                                     &state);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = thread.run_clovervm_code_object(code);
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
 

@@ -173,7 +173,6 @@ exercise
         Owned<TValue<Function>> exercise(
             TValue<Function>::from_value_assumed(context.run_file(source)));
         context.vm().set_fire_every_safepoint_for_testing(true);
-        context.vm().request_safepoint();
         Value result =
             thread->call_clovervm_function(exercise.value(), receiver.value());
         if(result.is_exception_marker())

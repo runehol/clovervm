@@ -299,8 +299,6 @@ namespace cl::jit
 
             ThreadState *thread() { return context_.thread(); }
 
-            void request_safepoint() { context_.vm().request_safepoint(); }
-
         private:
             TValue<Function> function(const wchar_t *name) const
             {
@@ -1582,7 +1580,6 @@ def augmented_immediate(a):
         ASSERT_FALSE(operand.value().is_exception_marker());
         fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
             true);
-        fixture.request_safepoint();
         EXPECT_EQ(
             Value::from_smi(103),
             fixture.call(L"augmented", operand.value(), Value::from_smi(3)));
@@ -1617,7 +1614,6 @@ def augmented_immediate(a):
 
         fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
             true);
-        fixture.request_safepoint();
         fixture.thread()->set_trace_interpreter_instructions(true);
         testing::internal::CaptureStderr();
         Value result = fixture.call(L"caller");
@@ -1746,7 +1742,6 @@ second_read = second[0]
             observation.reader =
                 module->get_own_property(interned_string(name));
             observation.observed = false;
-            fixture.request_safepoint();
             EXPECT_EQ(expected, fixture.call(name));
             EXPECT_TRUE(observation.observed);
             EXPECT_FALSE(fixture.thread()->has_pending_exception());
@@ -1780,7 +1775,6 @@ def run(): return reduce(subtract, [10, 2, 3])
         ASSERT_TRUE(fixture.jit_compile(L"run"));
         fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
             true);
-        fixture.request_safepoint();
         EXPECT_EQ(Value::from_smi(5), fixture.call(L"run"));
     }
 
@@ -1909,7 +1903,6 @@ def run(): return reduce(subtract, [10, 2, 3])
         {
             observation.expected = functions[index].raw_value();
             observation.observed = false;
-            context.vm().request_safepoint();
             EXPECT_EQ(Value::from_smi(index == 0 ? 13 : 73),
                       thread->call_clovervm_function(functions[index].value()));
             EXPECT_TRUE(observation.observed);
@@ -2076,7 +2069,6 @@ def probe():
         for(int attempt = 0; attempt < 2; ++attempt)
         {
             observation.observed = false;
-            fixture.request_safepoint();
             EXPECT_EQ(Value::True(), fixture.call(L"probe"));
             EXPECT_TRUE(observation.observed);
         }
@@ -2209,7 +2201,6 @@ contains_impl(container, 7)
                 observation.target =
                     needle == 7 ? Value::True() : Value::False();
                 observation.observed = false;
-                fixture.request_safepoint();
                 EXPECT_EQ(observation.target,
                           fixture.call(L"probe", Value::from_smi(needle)));
                 EXPECT_FALSE(fixture.thread()->has_pending_exception());

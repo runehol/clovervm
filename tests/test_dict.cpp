@@ -198,7 +198,7 @@ TEST(Dict, SemanticApiPopItemIfPresentDistinguishesNoneFromMissing)
     ThreadState::ActivationScope activation_scope(thread);
     Owned<TValue<Dict>> owner(thread->make_object_value<Dict>());
     Dict *dict = owner.extract();
-    context.vm().request_safepoint();
+    context.vm().safepoint_requests().request_poll_for_testing();
 
     ASSERT_FALSE(dict->set_item(thread, Value::from_smi(1), Value::None())
                      .has_exception());
@@ -222,7 +222,7 @@ TEST(Dict, SemanticApiSetdefaultWithPresenceReportsInsertionAndHit)
     ThreadState::ActivationScope activation_scope(thread);
     Owned<TValue<Dict>> owner(thread->make_object_value<Dict>());
     Dict *dict = owner.extract();
-    context.vm().request_safepoint();
+    context.vm().safepoint_requests().request_poll_for_testing();
 
     Dict::SetDefaultResult inserted =
         dict->setdefault_with_presence(thread, Value::from_smi(1),
@@ -247,7 +247,7 @@ TEST(Dict, SemanticApiGetItemIfPresentPropagatesHashFailure)
     ThreadState::ActivationScope activation_scope(thread);
     Owned<TValue<Dict>> owner(thread->make_object_value<Dict>());
     Dict *dict = owner.extract();
-    context.vm().request_safepoint();
+    context.vm().safepoint_requests().request_poll_for_testing();
     Value bad_hash_key = context.run_file(L"class BadHash:\n"
                                           L"    def __hash__(self):\n"
                                           L"        return 'bad'\n"
@@ -3809,7 +3809,6 @@ TEST(Dict, IteratorLifecycleUnderEverySafepointReclamation)
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_EQ(Value::True(), context.run_file(LR"(
 import operator
 for kind in ('keys', 'values', 'items'):

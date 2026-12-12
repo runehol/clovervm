@@ -334,13 +334,13 @@ namespace cl
         EXPECT_FALSE(requests.pending());
         EXPECT_FALSE(requests.requested(SafepointAction::Collection));
 
-        requests.request();
+        requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
         EXPECT_FALSE(requests.requested(SafepointAction::Collection));
 
         requests.request(SafepointAction::Collection);
         requests.request(SafepointAction::Collection);
-        requests.request();
+        requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
         EXPECT_TRUE(requests.requested(SafepointAction::Collection));
 
@@ -352,7 +352,7 @@ namespace cl
     TEST(SafepointRequests, InspectAfterRequestersHaveJoined)
     {
         SafepointRequests requests;
-        std::thread poll([&] { requests.request(); });
+        std::thread poll([&] { requests.request_poll_for_testing(); });
         std::thread collect(
             [&] { requests.request(SafepointAction::Collection); });
         poll.join();
@@ -361,7 +361,7 @@ namespace cl
         EXPECT_TRUE(requests.pending());
         EXPECT_TRUE(requests.requested(SafepointAction::Collection));
         requests.clear();
-        requests.request();
+        requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
         EXPECT_FALSE(requests.requested(SafepointAction::Collection));
     }
@@ -376,7 +376,7 @@ namespace cl
         context.vm().clear_safepoint_request();
         EXPECT_FALSE(thread->safepoint_requested());
 
-        context.vm().request_safepoint();
+        context.vm().safepoint_requests().request_poll_for_testing();
         EXPECT_TRUE(thread->safepoint_requested());
 
         context.vm().clear_safepoint_request();
@@ -415,7 +415,6 @@ namespace cl
             Optional<TValue<String>>::none()));
         TargetSafepointRecorder recorder;
         begin_recording_target_safepoints(context, &recorder, code);
-        context.vm().request_safepoint();
 
         Value result = thread->call_clovervm_function(function.value());
 
@@ -436,7 +435,6 @@ namespace cl
             context.vm().clover_function_entry_adapter(0).value();
         TargetSafepointRecorder recorder;
         begin_recording_target_safepoints(context, &recorder, adapter);
-        context.vm().request_safepoint();
 
         Value result = thread->run_clovervm_code_object(code);
 
@@ -467,7 +465,6 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         context.vm().set_fire_every_safepoint_for_testing(true);
-        context.vm().request_safepoint();
         Value pair_value = context.run_file(L"class C:\n"
                                             L"    def __hash__(self):\n"
                                             L"        return 10 ** 100\n"
@@ -557,7 +554,6 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         context.vm().set_fire_every_safepoint_for_testing(true);
-        context.vm().request_safepoint();
         Value pair_value = context.run_file(L"class Truthy:\n"
                                             L"    def __eq__(self, other):\n"
                                             L"        return 1\n"

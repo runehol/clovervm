@@ -61,7 +61,6 @@ TEST(HeavyByteArray, SemanticsAndCallbacksSurviveEverySafepointReclamation)
         std::wstring wide(source.begin(), source.end());
         test::VmTestContext context;
         context.vm().set_fire_every_safepoint_for_testing(true);
-        context.vm().request_safepoint();
         EXPECT_FALSE(context.run_file(wide.c_str()).is_exception_marker());
     }
 }
@@ -75,7 +74,6 @@ TEST(HeavyBinaryStrip, SemanticsSurviveEverySafepointReclamation)
     std::wstring wide(source.begin(), source.end());
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_FALSE(context.run_file(wide.c_str()).is_exception_marker());
 }
 
@@ -94,7 +92,7 @@ TEST(ByteArray, SynchronousWritableBorrowPreservesLengthAndUnwrittenSuffix)
     FileResult read{};
     // Pending collection is deliberately left pending throughout the native
     // borrow; neither the borrow nor platform read enters a safepoint.
-    context.vm().request_safepoint();
+    context.vm().safepoint_requests().request_poll_for_testing();
     with_bytearray_writable_bytes(context.thread(), owner.value(),
                                   [&](std::span<uint8_t> bytes) noexcept {
                                       read = platform_file_read(descriptors[0],
@@ -137,7 +135,7 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
     auto next_name =
         context.vm().get_or_create_interned_string_value(L"__next__");
     EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
-    context.vm().request_safepoint();
+    context.vm().safepoint_requests().request_poll_for_testing();
     EXPECT_EQ(Value::from_smi(7),
               thread->call_clovervm_method(iterator.raw_value(), next_name));
     // Returning the last item is not yet exhaustion.
@@ -390,7 +388,6 @@ TEST(ByteArray, ConstructionAndBasicMutationSurviveCollection)
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = context.run_file(L"assert len(bytearray()) == 0\n"
                                     L"assert len(bytearray(3)) == 3\n"
                                     L"a = bytearray([65, 66, 67])\n"
@@ -411,7 +408,6 @@ TEST(ByteArray, IterationRepresentationAndImmutableCopiesSurviveCollection)
 {
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_FALSE(context
                      .run_file(L"a = bytearray(b'AB')\n"
                                L"assert repr(a) == \"bytearray(b'AB')\"\n"

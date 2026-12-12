@@ -377,7 +377,7 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
     ASSERT_NE(nullptr, pressure);
     ASSERT_EQ(!cl::UseTracingGC, thread.safepoint_requested());
     if constexpr(cl::UseTracingGC)
-        vm.request_safepoint();
+        vm.safepoint_requests().request_poll_for_testing();
 
 #if CLOVER_USE_TRACING_GC
     struct Observation
@@ -455,7 +455,7 @@ TEST(GCCloverHeapAdapter, AllocationPressureCollectsAtNextCommittedPoll)
         // Both explicit and pressure-triggered sweeps restore the budget.
         auto *a = allocate(thread);
         ASSERT_FALSE(thread.safepoint_requested());
-        vm.request_safepoint();
+        vm.safepoint_requests().request_poll_for_testing();
         run();
         EXPECT_TRUE(active(a));
 
@@ -516,7 +516,7 @@ TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
     EXPECT_EQ(cl::Value::from_oop(a), b->item_unchecked(0));
 
     rooted = nullptr;
-    vm.request_safepoint();
+    vm.safepoint_requests().request_poll_for_testing();
     ASSERT_EQ(cl::Value::from_smi(42),
               thread.run_clovervm_code_object(program));
     EXPECT_NE(a, left->make_object_raw<cl::List>());
@@ -598,7 +598,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
                       visited);
         },
         &observation);
-    vm.request_safepoint();
+    vm.safepoint_requests().request_poll_for_testing();
     cl::Value result = thread.run_clovervm_code_object(program);
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
@@ -682,7 +682,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
         &observation);
     auto check_at_poll = [&] {
         observation.polls = 0;
-        vm.request_safepoint();
+        vm.safepoint_requests().request_poll_for_testing();
         EXPECT_EQ(cl::Value::from_smi(42),
                   thread.run_clovervm_code_object(program));
         EXPECT_GT(observation.polls, 0u);
@@ -778,7 +778,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
             EXPECT_EQ(expected_extent, info.copy_size);
         },
         &observation);
-    vm.request_safepoint();
+    vm.safepoint_requests().request_poll_for_testing();
     cl::Value result = thread.run_clovervm_code_object(program);
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
@@ -851,7 +851,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
                         << "property " << index;
             },
             &observation);
-        vm.request_safepoint();
+        vm.safepoint_requests().request_poll_for_testing();
         cl::Value result = thread.run_clovervm_code_object(program);
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_EQ(cl::Value::from_smi(42), result);

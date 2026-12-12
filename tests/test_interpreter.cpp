@@ -538,7 +538,7 @@ TEST(Interpreter, truthiness_conversion_handles_float_truthiness)
         test_context.thread()->make_object_value<Float>(0.0));
     Owned<TValue<Float>> one(
         test_context.thread()->make_object_value<Float>(1.0));
-    test_context.vm().request_safepoint();
+    test_context.vm().safepoint_requests().request_poll_for_testing();
 
     EXPECT_EQ(Value::False(),
               run_truthiness_conversion(test_context, Bytecode::ToBool,
@@ -3367,7 +3367,6 @@ for compare in (lt, le, gt, ge):
             assert owners == []
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
@@ -4922,7 +4921,6 @@ store(obj, 30)
 assert obj.x == 60
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
     Value writer =
@@ -4998,7 +4996,6 @@ else:
 assert obj.stored[0] == 42
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
@@ -5228,7 +5225,6 @@ else:
 assert not hasattr(obj, "stored")
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
@@ -5337,7 +5333,6 @@ else:
 assert not hasattr(obj, "stored")
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
@@ -5446,7 +5441,6 @@ else:
     assert False
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
@@ -5702,7 +5696,6 @@ TEST(Interpreter, function_metadata_survives_every_safepoint_reclamation)
 {
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_EQ(Value::True(), context.run_file(LR"(
 def rename_module():
     global __name__
@@ -5826,7 +5819,6 @@ def read(obj):
 
     EXPECT_FALSE(cache.matches(receiver));
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value first = read();
     ASSERT_TRUE(has_native_layout<List>(first));
     ASSERT_TRUE(cache.matches(receiver));
@@ -5891,7 +5883,6 @@ def read(obj):
 
     EXPECT_FALSE(cache.matches(receiver));
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     check_read(global(L"original"));
     ASSERT_TRUE(cache.matches(receiver));
     EXPECT_EQ(AttributeReadPlanKind::NonDataDescriptorGet, cache.plan.kind);
@@ -6018,7 +6009,6 @@ assert read(obj) == ([7], 23)
 assert read(obj) == ([7], 42)
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
@@ -6112,7 +6102,7 @@ TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
     Instance *obj = test_context.thread()->make_internal_raw<Instance>(leaf);
     Owned<TValue<Instance>> obj_owner(TValue<Instance>::from_oop(obj));
 
-    test_context.vm().request_safepoint();
+    test_context.vm().safepoint_requests().request_poll_for_testing();
 
     Value base_method_1 = make_test_function(test_context, L"base_method_1",
                                              L"def base_method_1(self):\n"
@@ -6868,7 +6858,6 @@ assert invoke(outer, {"key": 3}) == -3
 assert invoke(inner, {"key": 6}) == 12
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
@@ -7003,7 +6992,6 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
                                 native_every_safepoint_reclamation_ping));
     SlabPool &heap = test_context.vm().get_slab_pool();
     test_context.vm().set_fire_every_safepoint_for_testing(true);
-    test_context.vm().request_safepoint();
 
     Value result = thread->run_clovervm_code_object(code_obj);
 
@@ -7094,7 +7082,6 @@ assert len(result) == 2
 assert result[first] == [5] and result[second] == [6]
 )PY");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
@@ -7189,7 +7176,6 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
         },
         &observed);
     test_context.vm().set_fire_every_safepoint_for_testing(true);
-    test_context.vm().request_safepoint();
 
     Value actual = test_context.thread()->run_clovervm_code_object(code_obj);
 
@@ -7592,7 +7578,6 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
     test_context.vm().set_fire_every_safepoint_for_testing(true);
-    test_context.vm().request_safepoint();
     TValue<String> dunder_str_name(
         test_context.vm().get_or_create_interned_string_value(L"__str__"));
     TValue<String> dunder_repr_name(
@@ -8333,7 +8318,6 @@ True
         StartRule::File, module, LanguageMode::TrustedCloverExtensions);
     ASSERT_TRUE(code.has_value());
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_EQ(Value::True(),
               context.thread()->run_clovervm_code_object(code.value()));
 }
@@ -9837,7 +9821,6 @@ TEST(Interpreter, float_objects_have_builtin_class_and_string_methods)
     ThreadState::ActivationScope activation_scope(test_context.thread());
 
     test_context.vm().set_fire_every_safepoint_for_testing(true);
-    test_context.vm().request_safepoint();
     Owned<TValue<Float>> receiver(
         test_context.thread()->make_object_value<Float>(1.5));
     Value value = receiver.raw_value();
@@ -10311,7 +10294,6 @@ TEST(Interpreter, python_defined_hash_builtin_matches_runtime_string_hash)
     Owned<TValue<String>> abc(
         test_context.thread()->make_object_value<String>(L"abc"));
     test_context.vm().set_fire_every_safepoint_for_testing(true);
-    test_context.vm().request_safepoint();
     // Compute the managed result first so the fixture must survive collection,
     // regardless of the compiler's function-argument evaluation order.
     Value actual = test_context.run_file(L"hash('abc')\n");
@@ -11426,7 +11408,6 @@ TEST(Interpreter, to_bool_continuation_preserves_kind_across_same_site_reentry)
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = context.run_file(LR"(
 class Container:
     def __init__(self, value): self.value = value
@@ -11819,7 +11800,6 @@ C()
     context.vm().set_safepoint_callback_for_testing(
         check_method_load_return_safepoint, &check);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = thread->call_clovervm_function(
         load.value(), rooted_base.value(), Value::False());
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
@@ -11879,7 +11859,6 @@ failing = Failing()
     store_global_to_module_for_test(context, module.get(), L"load",
                                     load.value().raw_value());
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_EQ(Value::from_smi(42),
               thread->call_clovervm_function(load.value(), global(L"outer"),
                                              Value::False()));
@@ -12436,7 +12415,6 @@ def retry(x, y):
         },
         &observed);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result =
         thread->call_clovervm_function(retry, observed.x, observed.y);
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
@@ -12522,7 +12500,6 @@ True
         context.vm().set_safepoint_callback_for_testing(
             check_return_continuation_roots, &check);
         context.vm().set_fire_every_safepoint_for_testing(true);
-        context.vm().request_safepoint();
         // No Owned handles or Python globals retain the temporary operands.
         EXPECT_EQ(Value::True(), context.run_file(test_case.source));
         EXPECT_GE(check.observations, 3u);
@@ -12650,7 +12627,6 @@ True
         },
         &observation);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_EQ(Value::True(),
               context.thread()->run_clovervm_code_object(module_code));
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
@@ -12748,7 +12724,6 @@ True
         },
         &observation);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_EQ(Value::True(),
               context.thread()->run_clovervm_code_object(module_code));
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
@@ -12813,7 +12788,6 @@ TEST(Interpreter,
     context.vm().set_safepoint_callback_for_testing(
         check_truthiness_callback_roots, &check);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_EQ(Value::False(),
               context.thread()->run_clovervm_code_object(caller));
     EXPECT_GT(check.observations, 0u);
@@ -12826,7 +12800,6 @@ TEST(Interpreter,
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = context.run_file(LR"(
 class Container:
     def __init__(self, value): self.value = value
@@ -12958,7 +12931,6 @@ TEST(Interpreter, conditional_truthiness_reentry_and_mutation_use_saved_state)
 {
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = context.run_file(LR"(
 other = object()
 def choose_or(value): return value or other
@@ -13093,7 +13065,6 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
             context.vm().set_safepoint_callback_for_testing(
                 check_truthiness_callback_roots, &check);
             context.vm().set_fire_every_safepoint_for_testing(true);
-            context.vm().request_safepoint();
             EXPECT_EQ(receiver.value(),
                       context.thread()->run_clovervm_code_object(caller));
             EXPECT_EQ(receiver.value(),
@@ -13245,7 +13216,6 @@ right = [OrderedElement(8)]
 assert (left < right).marker == 7
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
@@ -13306,7 +13276,6 @@ assert bool(Truth(8)) is True
 )");
     ASSERT_NE(nullptr, code);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
@@ -13364,7 +13333,6 @@ TEST(Interpreter, loop_entry_clears_preserve_bindings_and_control_flow)
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = context.run_file(LR"(
 def last(items):
     for value in items:
@@ -13497,7 +13465,6 @@ TEST(Interpreter, selective_gc_entry_clears_preserve_bindings_and_walrus_values)
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = context.run_file(LR"(
 def optional(flag):
     if flag:
@@ -13573,7 +13540,6 @@ except StopIteration as caught:
     assert caught is error
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }

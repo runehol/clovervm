@@ -336,7 +336,7 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
             },
             &expected);
 #endif
-        vm.request_safepoint();
+        vm.safepoint_requests().request_poll_for_testing();
         Value result = thread.run_clovervm_code_object(program.extract());
         EXPECT_EQ(Value::from_smi(42), result);
 #if CLOVER_USE_TRACING_GC
