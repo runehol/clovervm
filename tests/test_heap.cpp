@@ -1,4 +1,5 @@
 #include "builtin_types/tuple.h"
+#include "memory/allocation_pressure.h"
 #include "memory/bump_heap.h"
 #include "memory/gc_config.h"
 #include "memory/safepoint_requests.h"
@@ -132,7 +133,9 @@ namespace
         }
 
         SlabPool pool;
-        StableHeap heap{pool};
+        SafepointRequests requests;
+        AllocationPressure pressure{requests};
+        StableHeap heap{pool, &pressure};
     };
 
 }  // namespace
@@ -416,6 +419,51 @@ TEST(StableSizeClass, SweepReusesOlderSlabAndReturnsEmptySlabs)
     (void)size_class.allocate();
     ASSERT_EQ(1u, collect_slabs().size());
     EXPECT_EQ(1u, pool.empty_slab_cache_size_for_testing());
+}
+
+TEST_F(StableHeapTest, ChargesAcquiredSlabsButNotReusedSlots)
+{
+    pressure.set_budget(2 * DefaultSlabSize);
+    char *hole = heap.allocate(32);
+    char *survivor = heap.allocate(32);
+    EXPECT_FALSE(requests.pending());
+    heap.visit_mutable_slabs(
+        [](SlabAllocator &slab) { slab.stable_begin_collection(); });
+    ASSERT_TRUE(
+        SlabAllocator::from_object(survivor)->stable_try_mark(survivor));
+    heap.apply_sweep();
+    pressure.reset();
+
+    EXPECT_EQ(hole, heap.allocate(32));
+    heap.allocate(64);
+    EXPECT_FALSE(requests.pending());
+    heap.allocate(128);
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+}
+
+TEST_F(StableHeapTest, ChargesCachedSlabsAndRoundedOversizedMappings)
+{
+    heap.allocate(32);
+    heap.visit_mutable_slabs(
+        [](SlabAllocator &slab) { slab.stable_begin_collection(); });
+    heap.apply_sweep();
+    ASSERT_EQ(1u, pool.empty_slab_cache_size_for_testing());
+
+    // The tag offset pushes a slab-sized request into the next granule.
+    pressure.set_budget(2 * DefaultSlabSize + SlabLookupGranuleSize);
+    heap.allocate(32);
+    EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
+    EXPECT_FALSE(requests.pending());
+    heap.allocate(DefaultSlabSize);
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+}
+
+TEST_F(StableHeapTest, SingleOversizedMappingCanExceedBudget)
+{
+    pressure.set_budget(DefaultSlabSize);
+    heap.allocate(2 * DefaultSlabSize);
+    EXPECT_TRUE(requests.pending());
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
 }
 
 TEST_F(StableHeapTest, SelectsSmallestFittingRegularSizeClass)

@@ -178,6 +178,10 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   slot reuse [across two isolated heaps](gc-stable-heap-and-weak-repair-gaps.md#8-finish-native-teardown-before-slot-reuse).
 - [x] At an explicit VM collection, retire dead objects across all heaps
   before publishing free slots.
+- [x] **8g.1** Share a fixed allocation budget across stable heaps and verify
+  pressure-triggered collections with a test budget at committed polls.
+- [ ] **8g.2** Enable automatic requests by default in the tracing build
+  and close native lifetime gaps exposed by collection during re-entry.
 - [ ] Verify cycles, native liveness, exactly-once destruction and repeated
   reuse under normal and forced full collections.
 - [ ] Run CI independently for both builds during bring-up.

@@ -414,6 +414,66 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
 }
 
 #if CLOVER_USE_TRACING_GC
+TEST(GCCloverHeapAdapter, AllocationPressureCollectsAtNextCommittedPoll)
+{
+    cl::test::VmTestContext context;
+    auto &vm = context.vm();
+    auto &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+    auto *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::ScopedRoot code(thread, cl::HeapReferenceSlot(&program));
+    auto run = [&] {
+        EXPECT_EQ(cl::Value::from_smi(42),
+                  thread.run_clovervm_code_object(program));
+        EXPECT_FALSE(thread.safepoint_requested());
+    };
+    run();
+
+    auto *other = vm.make_new_thread();
+    auto *survivor = other->make_object_raw<cl::Float>(17.25);
+    cl::ScopedRoot root(*other, cl::HeapReferenceSlot(&survivor));
+    auto allocate = [](cl::ThreadState &owner) {
+        return owner.make_internal_raw<cl::RawArrayBacking>(
+            cl::DefaultSlabSize);
+    };
+    auto active = [&](const void *address) {
+        return vm.get_slab_pool().contains_active_address_for_testing(address);
+    };
+
+    // Each backing needs one extra mapping granule for its header and tag.
+    vm.set_allocation_budget_for_testing(
+        2 * (cl::DefaultSlabSize + cl::SlabLookupGranuleSize));
+    auto *first = allocate(thread);
+    EXPECT_FALSE(thread.safepoint_requested());
+    vm.safepoint_requests().request(cl::SafepointAction::Collection);
+    run();
+    EXPECT_FALSE(active(first));
+
+    for(int round = 0; round < 2; ++round)
+    {
+        // Both explicit and pressure-triggered sweeps restore the budget.
+        auto *a = allocate(thread);
+        ASSERT_FALSE(thread.safepoint_requested());
+        vm.request_safepoint();
+        run();
+        EXPECT_TRUE(active(a));
+
+        // A bare poll preserves the first charge across heaps. Exhausting
+        // the budget schedules collection but leaves both mappings intact.
+        auto *b = allocate(*other);
+        EXPECT_TRUE(thread.safepoint_requested());
+        EXPECT_TRUE(
+            vm.safepoint_requests().requested(cl::SafepointAction::Collection));
+        EXPECT_TRUE(active(a));
+        EXPECT_TRUE(active(b));
+        run();
+        EXPECT_FALSE(active(a));
+        EXPECT_FALSE(active(b));
+        EXPECT_EQ(17.25, survivor->value());
+    }
+}
+
 TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
 {
     cl::test::VmTestContext context;

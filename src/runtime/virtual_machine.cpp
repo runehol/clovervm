@@ -631,7 +631,8 @@ namespace cl
     StableHeap *VirtualMachine::make_stable_heap()
     {
         return stable_heaps
-            .emplace_back(std::make_unique<StableHeap>(slab_pool))
+            .emplace_back(
+                std::make_unique<StableHeap>(slab_pool, &allocation_pressure_))
             .get();
     }
 
@@ -700,7 +701,10 @@ namespace cl
             safepoint_trace_observer_for_testing_(
                 safepoint_trace_context_for_testing_, adapter);
         if(safepoint_requests_.requested(SafepointAction::Collection))
+        {
             selected.sweep(gc::destroy_stable_object);
+            allocation_pressure_.reset();
+        }
     }
 #endif
 

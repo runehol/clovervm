@@ -19,7 +19,8 @@ namespace cl
     class StableHeap
     {
     public:
-        explicit StableHeap(SlabPool &pool);
+        explicit StableHeap(SlabPool &pool,
+                            AllocationPressure *pressure = nullptr);
         ~StableHeap();
 
         StableHeap(const StableHeap &) = delete;
@@ -58,6 +59,7 @@ namespace cl
         NOINLINE char *allocate_oversized(size_t allocated_bytes);
 
         SlabPool &pool;
+        AllocationPressure *pressure;
         std::array<StableSizeClass, ClassCount> classes;
         std::vector<SlabAllocator *> oversized_slabs;
     };

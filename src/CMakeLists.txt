@@ -369,6 +369,7 @@ add_library(libclovervm_objects OBJECT
     memory/slab_allocator.cpp
     memory/slab_allocator.h
     memory/slab_bitmap.h
+    memory/allocation_pressure.h
     memory/stable_heap.cpp
     memory/stable_heap.h
     memory/stable_size_class.cpp

@@ -10,6 +10,7 @@
 
 namespace cl
 {
+    class AllocationPressure;
     class SlabPool;
 
     // The pool outlives the size class. The caller serializes access and
@@ -17,7 +18,8 @@ namespace cl
     class StableSizeClass
     {
     public:
-        StableSizeClass(SlabPool &pool, size_t stride);
+        StableSizeClass(SlabPool &pool, size_t stride,
+                        AllocationPressure *pressure = nullptr);
         ~StableSizeClass();
 
         StableSizeClass(const StableSizeClass &) = delete;
@@ -49,6 +51,7 @@ namespace cl
         NOINLINE char *allocate_slow();
 
         SlabPool &pool;
+        AllocationPressure *pressure;
         size_t stride;
         std::vector<SlabAllocator *> slabs;
         std::vector<SlabAllocator *> available_slabs;

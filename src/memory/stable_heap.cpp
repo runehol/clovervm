@@ -1,5 +1,6 @@
 #include "memory/stable_heap.h"
 
+#include "memory/allocation_pressure.h"
 #include "memory/slab_pool.h"
 #include "runtime/fatal.h"
 
@@ -26,11 +27,12 @@ namespace cl
         }
     }  // namespace
 
-    StableHeap::StableHeap(SlabPool &pool)
-        : pool(pool),
-          classes([&pool]<size_t... Index>(std::index_sequence<Index...>) {
+    StableHeap::StableHeap(SlabPool &pool, AllocationPressure *pressure)
+        : pool(pool), pressure(pressure),
+          classes([&pool,
+                   pressure]<size_t... Index>(std::index_sequence<Index...>) {
               return std::array<StableSizeClass, ClassCount>{
-                  StableSizeClass(pool, MinStride << Index)...};
+                  StableSizeClass(pool, MinStride << Index, pressure)...};
           }(std::make_index_sequence<ClassCount>{}))
     {
     }
@@ -47,6 +49,8 @@ namespace cl
         SlabAllocator *slab = pool.acquire_slab(mapping_size);
         slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag, stride);
         oversized_slabs.push_back(slab);
+        if(pressure)
+            pressure->account(slab->size());
         return slab->stable_allocate();
     }
 

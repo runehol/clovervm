@@ -1,5 +1,6 @@
 #include "memory/stable_size_class.h"
 
+#include "memory/allocation_pressure.h"
 #include "memory/slab_pool.h"
 #include "object_model/value_tags.h"
 
@@ -7,8 +8,9 @@
 
 namespace cl
 {
-    StableSizeClass::StableSizeClass(SlabPool &pool, size_t stride)
-        : pool(pool), stride(stride)
+    StableSizeClass::StableSizeClass(SlabPool &pool, size_t stride,
+                                     AllocationPressure *pressure)
+        : pool(pool), pressure(pressure), stride(stride)
     {
         assert(stride != 0 && stride % value_ptr_granularity == 0);
     }
@@ -24,6 +26,8 @@ namespace cl
                              stride);
             slabs.push_back(slab);
             current_slab = slab;
+            if(pressure)
+                pressure->account(slab->size());
         }
         else
         {

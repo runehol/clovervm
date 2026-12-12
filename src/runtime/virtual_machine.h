@@ -19,6 +19,7 @@
 #include "builtin_types/intern_store.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
+#include "memory/allocation_pressure.h"
 #include "memory/gc_config.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
@@ -116,6 +117,10 @@ namespace cl
 
 #if CLOVER_USE_TRACING_GC
         gc::StableSpaces stable_spaces_for_testing() const;
+        void set_allocation_budget_for_testing(size_t bytes)
+        {
+            allocation_pressure_.set_budget(bytes);
+        }
 
         // The observer borrows the marks until it returns. It must not mutate
         // the managed heap, allocate managed objects, or reenter the VM.
@@ -500,6 +505,8 @@ namespace cl
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
 #if CLOVER_USE_TRACING_GC
+        // Zero disables automatic collection until native roots are ready.
+        AllocationPressure allocation_pressure_{safepoint_requests_, 0};
         // Thread exit leaves its allocations available to future sweeps.
         std::vector<std::unique_ptr<StableHeap>> stable_heaps;
 #endif
