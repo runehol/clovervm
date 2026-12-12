@@ -152,8 +152,10 @@ On a participating slab, `stable_try_mark` clears the scratch free bit and
 returns true on the first visit. The installed bitmap continues to govern
 allocation. After weak repair, `StableSpaces::sweep` visits dead slots across
 all selected heaps before any heap publishes its completed bitmaps. The
-caller supplies retirement logic. The isolated fixtures use raw storage
-and still need coverage for native teardown.
+caller supplies retirement logic. The [native teardown fixture](../tests/test_gc_real_layout_evacuation.cpp#L705)
+exercises real destructors before reuse. In the first production tracing
+mode every collectible stable heap participates in each full collection.
+Generational owner tracking is deferred to the nursery rollout.
 
 Stable initialization derives the active bitmap word count from the number of
 slots. Padding bits in the last active word stay zero. Each slab keeps a word

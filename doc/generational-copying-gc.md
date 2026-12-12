@@ -7,7 +7,7 @@
 | Implementation | Partial groundwork and isolated collector implemented; production tracing and movement disabled |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Groundwork through `19cc5f8e` (2026-11-01); remaining policy choices are proposals |
+| Validated against | Staging and isolated collector through `1ee26bd2` (2026-12-12). Production movement remains proposed. |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
 This document sketches an alternative garbage-collection direction for CloverVM:
@@ -15,8 +15,14 @@ a generational collector that copies ordinary VM objects and handles native
 boundaries through updateable roots and a separate permanently non-moving heap.
 
 The [implementation plan](generational-copying-gc-implementation-plan.md)
-stages scanning, mutable roots, and write barriers alongside deferred
-refcounting, followed by the tracing lifetime cutover and production movement.
+starts with full, non-generational mark-sweep at stable addresses. The first
+tracing build scans the entire reachable graph at each collection, including
+outgoing edges from reachable immortal owners. It finishes weak repair and
+native teardown before publishing reusable slots. No nursery, generational
+barrier or remembered set is needed for this build.
+
+The plan retires RC ownership and ZCT reclamation before production movement.
+It introduces remembered sets when minor collections can skip old owners.
 It also defines the boundary for an isolated collector algorithm and Lean model.
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
@@ -24,7 +30,7 @@ The concrete template/heap-adapter design is kept separately in
 This design supersedes the earlier non-moving generational mark-sweep direction.
 The implemented groundwork includes layout/slot queries, partial mutable roots,
 the transitional header, raw copying storage, an isolated strong/weak collector,
-and a standalone strong remembered set with consuming handoff. Deferred
+and a standalone remembered-owner set with consuming handoff. Deferred
 refcounting still controls runtime lifetime; no production nursery or evacuation
 is enabled. See the implementation plan for the current stopping point and
 remaining integration gates.
@@ -332,11 +338,14 @@ Unreachable cycles are collectible. A retained invalid validity cell must still
 cause a cache miss. Semantic invalidation remains independent of reclamation.
 `Shape::previous_shape` stays weak and uses the generic repair protocol.
 
-Start tracing with this contract from VM startup. The current RC path keeps
+The tracing build applies this contract from the first cache fill. The RC build keeps
 its borrowed cache pointers and [known lifetime defect](gc-stable-heap-and-weak-repair-gaps.md#1-deferred-rc-validity-cell-defect).
 Do not enable cache traversal on a heap that may already contain stale entries.
 
 ## Generational Barriers and Minor Collection
+
+These requirements start with the [stage 9 generational rollout](generational-copying-gc-implementation-plan.md#9-enable-restricted-production-movement).
+They also govern full collections once the runtime holds remembered records.
 
 Young collections evacuate live young objects and update references from roots
 and remembered old objects. They must not scan the entire old generation.
@@ -448,16 +457,15 @@ counts: they are ignored until overwritten when a block is sealed again.
 
 Tests preserve entry-cell addresses through handoff and verify spare-chain exchange,
 append after a partial splice, reset/refill/resealing, and collection after source
-destruction. ThreadState wiring, concurrent access, RC owner invalidation, and
-full-collection retirement remain separate work.
+destruction. The component has only been exercised with test-owned objects,
+including real-layout evacuation tests. Runtime stores and thread buffers
+remain unwired.
 
-This component is currently exercised only with test-owned objects, including
-real-layout evacuation tests. It does not wire runtime stores or ThreadState
-buffers. Entries are borrowed: RC reclamation/address reuse needs an explicit
-invalidation/removal protocol before runtime activation. Shared-object header
-publication still requires synchronization at integration. A full collection
-that moves or sweeps old owners needs a separate remembered-entry retirement
-protocol; it must not call the minor reset on invalid or forwarded owners.
+Before enabling minor collection, define thread publication and handoff for
+these borrowed pointers. During a full collection, discard obsolete records
+and reset surviving membership before reusing owner storage. The minor reset
+requires valid, unforwarded owners. Verify dead stable, surviving stable and
+forwarded owners together.
 
 This object-level remembered policy is intentionally coarse. Large backing
 stores, module globals, or other high-churn structures can later receive more

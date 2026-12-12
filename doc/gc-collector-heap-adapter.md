@@ -620,7 +620,7 @@ Weak resolution leaves uncollected targets alone, follows forwarding for moving
 sources, and tests marks for collected NonMoving targets. Unresolved collected
 targets are deferred early and cleared after strong closure. Weak references
 never mark or copy targets. Both strong and weak behavior change together.
-The [real-layout fixture](../tests/test_gc_real_layout_evacuation.cpp#L535)
+The [real-layout fixture](../tests/test_gc_real_layout_evacuation.cpp#L544)
 also exercises stable sweep. Full selects stable slabs present at collection
 start. Copies on fresh slabs are scanned once and join sweep next collection.
 Immortal-object policy, VM adapter integration and RC lifetime cutover remain

@@ -448,11 +448,11 @@ source would release references that the destination still owns; bulk-discarding
 unreachable sources under live RC would skip releases of their old children.
 Raw ZCT entries would also retain stale source addresses.
 
-Follow the accepted staging: establish tracing lifetime authority with stable
-addresses first, then add nursery evacuation. Keeping the RC fields while
-building prerequisites is not permission to interleave RC reclamation and
-source-space discard. The tracing-mode review must define ownership-wrapper
-operations, ZCT retirement, native reset/destruction, and non-moving sweep.
+The [first production tracing build](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
+uses full non-generational collections at stable addresses. Complete weak
+repair and native teardown before reuse. Retire RC ownership and ZCT
+processing before production movement. The generational rollout adds
+remembered coverage and full-collection retirement of recorded owners.
 Do not retain all positive-refcount objects as fake tracing roots.
 
 `ReclamationRootSet` stores conservative object identities, not mutable root
