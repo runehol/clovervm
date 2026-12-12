@@ -1,7 +1,8 @@
 # Python test set -- pprint module
 
 import sys
-from pprint import PrettyPrinter, pformat, pprint
+import pprint as pprint_module
+from pprint import PrettyPrinter, pformat, pp, pprint
 
 
 value = {"bb": [1, 2, 3], "a": (4,)}
@@ -139,6 +140,49 @@ class Traced:
         return "long_leaf"
 
 
+assert "pp" in pprint_module.__all__
+
+mapping_order = {"z": {"y": 2, "a": 1}, "a": 0}
+insertion_order = "{'z': {'y': 2, 'a': 1}, 'a': 0}\n"
+sorted_order = "{'a': 0, 'z': {'a': 1, 'y': 2}}\n"
+pp_events = []
+pp_stream = Sink(pp_events)
+assert pp(object=mapping_order, stream=pp_stream) is None
+pp(mapping_order, pp_stream, sort_dicts=False)
+pp(mapping_order, pp_stream, sort_dicts=True)
+pprint(mapping_order, pp_stream)
+assert "".join(pp_events) == (
+    insertion_order + insertion_order + sorted_order + sorted_order
+)
+
+pp_events = []
+pp_stream = Sink(pp_events)
+pp([1, 2, 3, 4, 5], pp_stream, 2, 10, None, compact=True)
+pp(mapping_order, pp_stream, 1, 80, 1)
+assert "".join(pp_events) == "[ 1, 2, 3,\n  4, 5]\n{'z': {...}, 'a': 0}\n"
+
+pp_events = []
+pp_stream = Sink(pp_events)
+for options in ({"indent": -1}, {"depth": 0}, {"width": 0}):
+    try:
+        pp(mapping_order, pp_stream, **options)
+        assert False
+    except ValueError:
+        pass
+for options in ({"unknown": True}, {"stream": None}, {"width": None}):
+    try:
+        pp(mapping_order, pp_stream, **options)
+        assert False
+    except TypeError:
+        pass
+try:
+    pp(mapping_order, pp_stream, 1, 80, None, True)
+    assert False
+except TypeError:
+    pass
+assert pp_events == []
+
+
 events = []
 assert pprint([Traced(), Traced()], Sink(events), width=12) is None
 assert events == [
@@ -198,8 +242,10 @@ try:
     sys.stdout = Sink(after)
     captured.pprint([1])
     pprint([2], stream=None)
+    pp(mapping_order, stream=None)
     sys.stdout = None
     pprint(BadRepr())
+    assert pp(BadRepr()) is None
     assert pformat([3]) == "[3]"
 finally:
     if previous is missing:
@@ -207,4 +253,4 @@ finally:
     else:
         sys.stdout = previous
 assert before == ["[1]", "\n"]
-assert after == ["[2]", "\n"]
+assert after == ["[2]", "\n", insertion_order[:-1], "\n"]
