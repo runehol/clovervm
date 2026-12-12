@@ -99,9 +99,9 @@ selects every NonMoving object. [Immortal construction](../src/runtime/virtual_m
 also sets NonMoving. Mobility alone cannot select a sweep bitmap.
 
 **Decision.** Follow the [stage 7 alignment and backpointer plan](generational-copying-gc-implementation-plan.md#7-implement-evacuation-against-a-test-heap).
-A selected stable slab borrows a collector-owned scratch bitmap through
-`SlabAllocator::collection_data`. Clear it before pool return or scratch
-destruction. Keep [EvacuationSpaces](../src/gc/evacuation_spaces.h) responsible for selected
+Each selected stable slab sets its participation flag and initializes its
+inline scratch bitmap. End participation before pool return. Keep
+[EvacuationSpaces](../src/gc/evacuation_spaces.h) responsible for selected
 moving sources. Immortal owners need outgoing reference repair even though
 their storage survives.
 
@@ -117,9 +117,9 @@ bitmap for **every current slab**, including oversized allocations. A missing
 entry cannot safely mean all-free.
 
 **Decision.** Revisit the participating heaps at sweep. Preserve installed
-occupancy for new slabs with null `collection_data` and skip bitmap
+occupancy for new slabs whose participation flag is clear and skip bitmap
 publication for them. No acquisition callback is needed. Enqueue and scan
-every fresh copy exactly once. Growth must preserve outstanding scratch references.
+every fresh copy exactly once.
 Copies placed into selected slabs need both allocation and survivor bits
 updated.
 

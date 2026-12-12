@@ -139,10 +139,19 @@ even if an object's logical size changes.
 
 A set bit means the slot is available for allocation. The collector can
 enumerate allocated slots by inverting the free bits within the valid slot
-range. For a sweep, start a separate bitmap with every valid slot free and
-clear the bits for survivors. Keep the original bitmap until the collector has
-cleared weak references and completed any native teardown. The allocator then
-assigns the completed free bitmap and resets the cursor.
+range.
+
+Each slab reserves a second inline bitmap for stable collection.
+[StableSpaces](../src/gc/stable_spaces.h) sets the participation flag on
+existing slabs in the selected heaps and initializes their scratch bits
+to free for every valid slot. Slabs acquired during collection start with
+participation disabled, including slabs recycled from the pool. Ending
+participation leaves the scratch storage untouched until the next collection.
+
+For a sweep, clear the scratch bits for survivors. Keep the original bitmap
+until the collector has repaired weak references and completed any native
+teardown. The allocator then assigns the completed free bitmap and resets
+the cursor.
 
 Stable initialization derives the active bitmap word count from the number of
 slots. Padding bits in the last active word stay zero. Each slab keeps a word

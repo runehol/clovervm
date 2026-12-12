@@ -87,6 +87,14 @@ namespace cl
         fill_stable_free_bitmap(bitmap);
     }
 
+    void SlabAllocator::stable_begin_collection()
+    {
+        assert(mode_ == SlabMode::Stable);
+        assert(!participating_in_collection);
+        fill_stable_free_bitmap(scratch_bitmap);
+        participating_in_collection = true;
+    }
+
     SlabBitmap SlabAllocator::stable_all_free_bitmap() const
     {
         assert(mode_ == SlabMode::Stable);
@@ -195,6 +203,7 @@ namespace cl
 
     void SlabAllocator::stable_deinitialize()
     {
+        assert(!participating_in_collection);
         assert(mode_ == SlabMode::Stable);
         assert(std::all_of(bitmap.words().begin(),
                            bitmap.words().begin() + stable_word_count - 1,
