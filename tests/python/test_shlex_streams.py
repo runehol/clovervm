@@ -1,7 +1,7 @@
 # Shared stream-lexer regressions checked against CPython 3.14.10.
 import io
 import os
-from shlex import shlex
+from shlex import shlex, split
 
 
 class Reader:
@@ -9,11 +9,12 @@ class Reader:
         self.data = io.StringIO(text)
         self.calls = []
         self.fail = 0
+        self.error = OSError("interrupted")
 
     def record(self, call):
         self.calls.append(call)
         if len(self.calls) == self.fail:
-            raise OSError("interrupted")
+            raise self.error
 
     def read(self, size):
         self.record(size)
@@ -148,5 +149,80 @@ try:
             check_comments(stream, mode)
         with io.StringIO(source) as stream:
             check_comments(stream, mode)
+finally:
+    os.unlink(path)
+
+
+def split_outcome(value, comments, posix):
+    try:
+        return split(value, comments=comments, posix=posix)
+    except ValueError as error:
+        return str(error)
+
+
+# The stream and string paths produce the same tokens and syntax errors
+# when the stream delivers the same text.
+for mode in (False, True):
+    for comments in (False, True):
+        for source in ("", " \t\r\n", "caf\u00e9 \U0001f600 ;|&",
+                       "a#ignored\nb '#' #end", "a#ignored\rb",
+                       "'a'b", "a'b c'd", "''\"\"", r"foo\ bar",
+                       r'"a\$b\"c\\d"', "\\#x", "a\\\nb", "'", 'a"unfinished', "a\\"):
+            with io.StringIO("!" + source) as stream:
+                stream.seek(1)
+                assert split_outcome(stream, comments, mode) == split_outcome(source, comments, mode)
+                assert stream.tell() == 1 + len(source)
+                assert not stream.closed
+                assert split(s=stream, comments=comments, posix=mode) == []
+
+    for fail in (2, 3):
+        reader = Reader("a#tail\nb")
+        reader.fail = fail
+        try:
+            split(reader, comments=True, posix=mode)
+            assert False
+        except OSError as error:
+            assert error is reader.error
+        assert reader.calls == ([1, 1] if fail == 2 else [1, 1, "line"])
+        assert not reader.data.closed
+        assert reader.data.read() == ("#tail\nb" if fail == 2 else "tail\nb")
+
+    reader = Reader("a#tail\nb")
+    assert split(reader, posix=mode) == ["a#tail", "b"]
+    assert "line" not in reader.calls
+    assert not reader.data.closed
+
+try:
+    split(MissingReadline(), comments=True)
+    assert False
+except AttributeError:
+    pass
+
+
+with io.FileIO(path, "x") as raw:
+    raw.write(b"!a#ignored\rb 'c d'")
+try:
+    for mode in (False, True):
+        with io.TextIOWrapper(io.BufferedReader(io.FileIO(path), 2)) as stream:
+            assert stream.read(1) == "!"
+            expected = ["a", "b", "c d"] if mode else ["ab", "'c d'"]
+            assert split(stream, comments=True, posix=mode) == expected
+            assert split(stream, posix=mode) == []
+            assert not stream.closed
+    try:
+        split(stream)
+        assert False
+    except ValueError:
+        pass
+
+    with io.FileIO(path, "w") as raw:
+        raw.write(b"first \xff")
+    with io.TextIOWrapper(io.BufferedReader(io.FileIO(path), 2)) as stream:
+        try:
+            split(stream)
+            assert False
+        except UnicodeDecodeError:
+            pass
+        assert not stream.closed
 finally:
     os.unlink(path)

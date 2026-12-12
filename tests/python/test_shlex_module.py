@@ -97,25 +97,13 @@ try:
 except ValueError as error:
     assert str(error) == "s argument must not be None"
 
-# Deliberate bounded-API difference from CPython's stream-capable split.
+# Non-string inputs are read through the text stream protocol.
 for value in (0, False, 1, [], {}, b"", b"a"):
     try:
         shlex.split(value)
         assert False
-    except TypeError as error:
-        assert str(error) == "s argument must be a string"
-
-
-class StreamLike:
-    def read(self, size):
-        assert False
-
-
-try:
-    shlex.split(StreamLike())
-    assert False
-except TypeError as error:
-    assert str(error) == "s argument must be a string"
+    except AttributeError:
+        pass
 
 # Quoting and joining examples adapted from CPython's testQuote/testJoin.
 safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%_-+=:,./"

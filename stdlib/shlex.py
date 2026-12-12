@@ -3,7 +3,7 @@
 Both POSIX and non-POSIX modes are supported. The configurable shlex class
 reads strings and explicit text streams lazily. Default stdin and source
 inclusion are outside this subset.
-For split, non-string input (other than None) raises TypeError.
+split accepts strings and explicit readable text streams.
 join accepts iterables supported by the VM; string iteration is not yet available.
 """
 # Scanner semantics and quoting adapted from CPython Lib/shlex.py, v3.14.5.
@@ -27,11 +27,15 @@ _safe_chars = (
 
 
 def split(s, comments=False, posix=True):
-    """Split a string using shell-like syntax, optionally recognizing comments."""
+    """Split a string or text stream using shell-like syntax."""
     if s is None:
         raise ValueError("s argument must not be None")
     if not isinstance(s, str):
-        raise TypeError("s argument must be a string")
+        lexer = shlex(s, posix=posix)
+        lexer.whitespace_split = True
+        if not comments:
+            lexer.commenters = ""
+        return list(lexer)
 
     result = []
     token = []
