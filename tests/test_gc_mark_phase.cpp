@@ -7,6 +7,7 @@
 #include "gc/clover_heap_adapter.h"
 #include "gc/stable_spaces.h"
 #include "memory/allocation_pressure.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "memory/thread_local_heap.h"
 #include "object_model/class_object.h"
@@ -14,6 +15,7 @@
 #include "object_model/instance.h"
 #include "object_model/overflow_slots.h"
 #include "object_model/shape.h"
+#include "object_model/validity_cell.h"
 #include "object_model/vm_array_backing.h"
 #include "runtime/expanded_call.h"
 #include "test_helpers.h"
@@ -564,6 +566,87 @@ TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
         EXPECT_EQ(cl::Value::from_smi(17), left_neighbor->item_unchecked(0));
         EXPECT_EQ(cl::Value::from_smi(23), right_neighbor->item_unchecked(0));
     }
+}
+
+TEST(GCCloverHeapAdapter, CollectionRetainsCacheTargetsUntilCleared)
+{
+    cl::test::VmTestContext context;
+    auto &vm = context.vm();
+    auto *thread = context.thread();
+    cl::ThreadState::ActivationScope activation(thread);
+    auto *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::Root<cl::TValue<cl::CodeObject>> code(
+        thread, cl::TValue<cl::CodeObject>::from_oop(program));
+    auto collect = [&] {
+        vm.safepoint_requests().request(cl::SafepointAction::Collection);
+        EXPECT_EQ(cl::Value::from_smi(42),
+                  thread->run_clovervm_code_object(code.extract()));
+        EXPECT_FALSE(thread->safepoint_requested());
+    };
+
+    // Keep both size classes partially occupied on a fresh heap. Only the
+    // test allocates here, so the next reservations expose the swept holes.
+    auto *heap_thread = vm.make_new_thread();
+    auto make_cell = [&] {
+        return heap_thread->make_internal_raw<cl::ValidityCell>(
+            cl::ValidityCellDependencyMutability::Mutable);
+    };
+    auto make_function = [&] {
+        return heap_thread->make_object_value<cl::Function>(
+            code.value(), cl::Optional<cl::TValue<cl::String>>::none());
+    };
+    auto *neighbor = make_cell();
+    cl::ScopedRoot cell_root(*thread, cl::HeapReferenceSlot(&neighbor));
+    cl::Root<cl::TValue<cl::Function>> function_root(thread, make_function());
+
+    // Each family is the sole strong path to its cell. The function is
+    // reachable only through the ordinary call entry.
+    std::array<cl::ValidityCell *, 8> cells;
+    for(auto &cell: cells)
+        cell = make_cell();
+    auto *function = make_function().extract();
+    auto &caches = code.extract()->inline_caches;
+    auto &call = caches.function_call_caches.emplace_back();
+    call.guard = cl::CallTargetGuard::exact(function, cells[0]);
+    call.function = function;
+    call.code_object = code.extract();
+    call.n_args = 0;
+    caches.attribute_read_caches.emplace_back().lookup_validity_cell = cells[1];
+    caches.attribute_mutation_caches.emplace_back().lookup_validity_cell =
+        cells[2];
+    caches.module_global_read_caches.emplace_back().lookup_validity_cell =
+        cells[3];
+    caches.module_global_mutation_caches.emplace_back().lookup_validity_cell =
+        cells[4];
+    caches.keyword_call_caches.emplace_back().guard =
+        cl::CallTargetGuard::exact(function_root.extract(), cells[5]);
+    caches.expanded_call_caches.emplace_back().guard =
+        cl::CallTargetGuard::exact(function_root.extract(), cells[6]);
+    caches.operator_caches.emplace_back().operand_lookup_validity_cells[0] =
+        cells[7];
+
+    auto callable = cl::Value::from_oop(function);
+    for(bool valid: {true, false})
+    {
+        if(!valid)
+            call.guard.validity_cell->invalidate();
+        collect();
+        // A stale guard must miss, but its cell must still be safe to read.
+        // Probe for premature reuse before dereferencing it.
+        auto *probe = make_cell();
+        for(auto *cell: cells)
+            ASSERT_NE(cell, probe);
+        ASSERT_NE(function, make_function().extract());
+        ASSERT_EQ(cells[0], call.guard.validity_cell);
+        EXPECT_EQ(valid, call.guard.matches_exact(callable, 0, call.n_args));
+    }
+
+    caches.clear();
+    collect();
+    for(auto *cell: cells)
+        EXPECT_EQ(cell, make_cell());
+    EXPECT_EQ(function, make_function().extract());
 }
 
 TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)

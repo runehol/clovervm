@@ -171,10 +171,11 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   ownership operations, pressure handling, polls and shutdown at compile time.
 - [x] In the tracing build allocate collectible objects in `StableHeap` and
   immortals in `BumpHeap`.
-- [ ] Trace from all supported roots through reachable immortal and stable
-  owners. Scan all eight inline-cache families strongly from the first
-  cache fill in the tracing build. Remove cache-specific weak callbacks from that path.
-  Verify invalidation, retention and eventual collection.
+- [x] Trace published VM and thread roots through reachable immortal and
+  stable owners. The [root coverage audit](#stage-6-read-only-tracing-on-the-live-heap)
+  remains open.
+- [x] Scan all eight inline-cache families [strongly](../src/bytecode/code_object_strong_slots.h)
+  from the first fill in the tracing build. Skip cache-specific weak callbacks.
 - [x] At committed safepoints with a test observer, finish deferred weak
   repair after strong closure. Preserve a predecessor discovered later
   through a strong transition, then clear the backlink when that path disappears.
@@ -184,10 +185,18 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   before publishing free slots.
 - [x] **8g.1** Share a fixed allocation budget across stable heaps and verify
   pressure-triggered collections with a test budget at committed polls.
-- [ ] **8g.2** Enable automatic requests by default in the tracing build
-  and close native lifetime gaps exposed by collection during re-entry.
-- [ ] Verify cycles, native liveness, exactly-once destruction and repeated
-  reuse under normal and forced full collections.
+- [x] **8g.2** Enable automatic collection at the default 4 MiB budget in
+  tracing builds. Require an explicit safepoint action. Forced mode requests
+  collection on the first poll and re-arms it after each poll.
+- [x] Root test fixtures across managed re-entry and drop roots before
+  testing reclamation. Verify [cross-heap cycle reclamation, repeated slot
+  reuse and forced sweeps](../tests/test_gc_mark_phase.cpp).
+- [x] **8h** Verify [cache-only targets survive VM sweeps](../tests/test_gc_mark_phase.cpp#L571).
+  Each cache family retains a distinct validity cell. Invalidating the
+  function-call guard causes a miss. Clearing the caches makes all eight
+  cell slots and the function slot reusable after the next collection.
+- [ ] Verify exactly-once native destruction through VM collection and
+  shutdown, including reuse between successive collections.
 - [ ] Run CI independently for both builds during bring-up.
 - [ ] Once tracing covers the supported runtime, remove the build option,
   RC ownership traffic and ZCT reclamation before enabling movement.
@@ -933,6 +942,13 @@ of 4 MiB. Charge capacity on slab acquisition. At the next committed poll
 after exhaustion, collect and reset the budget. A bare poll preserves the
 remaining budget. Tests can force the first collection and re-arm the
 collection action after each poll independently of allocation pressure.
+Observer tests can explicitly request a poll without collection through
+`request_poll_for_testing()`.
+
+**8g.2 verification.** The tracing Debug check passed with 2,621 tests
+and 38 skips. All 136 focused RC tests passed. Eight expensive forced
+replays run under `check-all`. Seven completed in tracing during bring-up.
+The slice-ordering replay was stopped after 41 minutes without a verdict.
 
 **Later tuning.** Compare the fixed budget with the MemBalancer square-root
 rule from [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455).
