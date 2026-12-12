@@ -6,7 +6,7 @@ import stat
 
 
 __all__ = ["copyfileobj", "copyfile", "copy", "Error", "SameFileError",
-           "SpecialFileError"]
+           "SpecialFileError", "which"]
 
 COPY_BUFSIZE = 256 * 1024
 
@@ -95,3 +95,49 @@ def copy(src, dst, *, follow_symlinks=True):
     copyfile(src, dst, follow_symlinks=follow_symlinks)
     os.chmod(dst, stat.S_IMODE(os.stat(src)[stat.ST_MODE]))
     return dst
+
+
+def which(cmd, mode=os.F_OK | os.X_OK, path=None):
+    """Return the first accessible non-directory path for a POSIX command.
+
+    With no path override, search PATH, or os.defpath if PATH is unset.
+    A command with a directory component is checked directly.
+    """
+    if not isinstance(cmd, str):
+        raise TypeError("shutil.which requires a string command")
+
+    parts = os.path.split(cmd)
+    directory = parts[0]
+    name = parts[1]
+    if directory:
+        directories = (directory,)
+    else:
+        if path is None:
+            path = os.getenv("PATH")
+            if path is None:
+                path = os.defpath
+        if not isinstance(path, str):
+            raise TypeError("shutil.which requires a string search path")
+        if not path:
+            return None
+        directories = path.split(os.pathsep)
+
+    seen = {}
+    for directory in directories:
+        if directory in seen:
+            continue
+        seen[directory] = None
+        candidate = os.path.join(directory, name)
+        # Native POSIX calls would inspect the prefix before an embedded NUL.
+        if str.find(candidate, "\x00") != -1:
+            continue
+        # access() uses real IDs and can succeed even if stat() fails.
+        try:
+            os.stat(candidate)
+        except OSError:
+            continue
+        except ValueError:
+            continue
+        if os.access(candidate, mode) and not os.path.isdir(candidate):
+            return candidate
+    return None
