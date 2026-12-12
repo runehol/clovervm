@@ -3,6 +3,7 @@
 #include "runtime/fatal.h"
 
 #include <algorithm>
+#include <bit>
 #include <limits>
 #include <sys/mman.h>
 
@@ -132,42 +133,58 @@ namespace cl
             std::min(stable_word_cursor, slot_index / SlabBitmap::WordBits);
     }
 
+    bool
+    SlabAllocator::stable_sweep_is_valid(const SlabBitmap &free_slots) const
+    {
+        auto installed = bitmap.words();
+        auto completed = free_slots.words();
+        if((completed[stable_word_count - 1] & ~stable_last_word_mask()) != 0)
+        {
+            return false;
+        }
+        for(size_t i = 0; i < stable_word_count; ++i)
+        {
+            if((installed[i] & ~completed[i]) != 0)
+            {
+                return false;
+            }
+        }
+        for(size_t i = stable_word_count; i < completed.size(); ++i)
+        {
+            if(completed[i] != 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     StableSlabOccupancy
     SlabAllocator::stable_apply_sweep(const SlabBitmap &free_slots)
     {
         assert(mode_ == SlabMode::Stable);
-        auto words = free_slots.words();
-        auto old_words = bitmap.words();
-        size_t last_word = stable_word_count - 1;
-        uint64_t last_mask = stable_last_word_mask();
-        if((words[last_word] & ~last_mask) != 0 ||
-           std::any_of(words.begin() + stable_word_count, words.end(),
-                       [](uint64_t word) { return word != 0; }))
-        {
-            fatal("stable sweep bitmap has free padding bits");
-        }
+        assert(stable_sweep_is_valid(free_slots));
 
-        bool has_free_slots = false;
-        bool all_slots_free = true;
-        for(size_t index = 0; index < stable_word_count; ++index)
+        auto installed = bitmap.words();
+        auto completed = free_slots.words();
+        size_t free_count = 0;
+        for(size_t i = 0; i < stable_word_count; ++i)
         {
-            uint64_t word = words[index];
-            if((old_words[index] & ~word) != 0)
-            {
-                fatal("stable sweep retains an unallocated slot");
-            }
-            has_free_slots |= word != 0;
-            all_slots_free &=
-                word == (index == last_word ? last_mask : UINT64_MAX);
+            uint64_t word = completed[i];
+            installed[i] = word;
+            free_count += std::popcount(word);
         }
-        bitmap = free_slots;
         stable_word_cursor = 0;
-        if(all_slots_free)
+
+        if(free_count == 0)
+        {
+            return StableSlabOccupancy::Full;
+        }
+        if(free_count == stable_slot_count)
         {
             return StableSlabOccupancy::Empty;
         }
-        return has_free_slots ? StableSlabOccupancy::Partial
-                              : StableSlabOccupancy::Full;
+        return StableSlabOccupancy::Partial;
     }
 
     void SlabAllocator::stable_deinitialize()

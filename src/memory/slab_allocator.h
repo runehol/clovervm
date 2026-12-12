@@ -195,6 +195,30 @@ namespace cl
         SlabBitmap stable_all_free_bitmap() const;
         size_t stable_slot_index(const char *slot) const;
 
+        // Visit allocated slots that the completed sweep would free. The
+        // visitor may retire their contents but must leave both bitmaps and
+        // the slab's allocation state unchanged until the walk completes.
+        template <typename Fn>
+        void stable_for_each_dead_slot(const SlabBitmap &free_slots,
+                                       Fn &&visitor) const
+        {
+            assert(mode_ == SlabMode::Stable);
+            assert(stable_sweep_is_valid(free_slots));
+            auto installed = bitmap.words();
+            auto completed = free_slots.words();
+            for(size_t i = 0; i < stable_word_count; ++i)
+            {
+                uint64_t dead = ~installed[i] & completed[i];
+                while(dead != 0)
+                {
+                    size_t index =
+                        i * SlabBitmap::WordBits + std::countr_zero(dead);
+                    visitor(first_slot + index * stable_stride);
+                    dead &= dead - 1;
+                }
+            }
+        }
+
         // The caller has retired every allocated slot marked free by
         // free_slots.
         StableSlabOccupancy stable_apply_sweep(const SlabBitmap &free_slots);
@@ -203,6 +227,7 @@ namespace cl
         void clear_bump_state();
         void initialize_stable(size_t offset, size_t stride);
         void fill_stable_free_bitmap(SlabBitmap &free_slots) const;
+        bool stable_sweep_is_valid(const SlabBitmap &free_slots) const;
         NOINLINE char *stable_allocate_slow();
 
         uint64_t stable_last_word_mask() const
