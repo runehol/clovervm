@@ -26,8 +26,8 @@ namespace cl
         static constexpr uint64_t ReclamationPolicyDedicatedLargeBytesLimit =
             DefaultSlabSize;
 
-        ThreadLocalHeap(SlabPool *_slab_pool, size_t _slab_offset,
-                        bool *_safepoint_requested_ptr = nullptr);
+        explicit ThreadLocalHeap(SlabPool *_slab_pool,
+                                 bool *_safepoint_requested_ptr = nullptr);
         ~ThreadLocalHeap();
 
         // allocation fast path
@@ -82,8 +82,7 @@ namespace cl
             HeapAllocation allocation = allocate(size);
             T *obj = construct_object_at<T>(allocation.memory,
                                             std::forward<Args>(args)...);
-            if(requires { T::native_destroy; } ||
-               slab_offset == value_interned_ptr_tag)
+            if constexpr(requires { T::native_destroy; })
             {
                 obj->make_non_moving();
             }
@@ -116,7 +115,6 @@ namespace cl
         bool owns_epoch_slab(SlabAllocator *allocator) const;
 
         SlabPool *slab_pool;
-        size_t slab_offset;
         bool *safepoint_requested_ptr;
         SlabAllocator *local_allocator;
         std::vector<SlabAllocator *> epoch_slabs_since_reclamation;
