@@ -5,6 +5,7 @@ This is a small CloverVM-supported subset. Generator-based helpers such as
 """
 
 import os
+import sys
 
 
 class AbstractContextManager:
@@ -61,10 +62,44 @@ class chdir(AbstractContextManager):
         return None
 
 
+class _RedirectStream(AbstractContextManager):
+    def __init__(self, new_target):
+        self._new_target = new_target
+        self._old_targets = []
+
+
+class redirect_stdout(_RedirectStream):
+    """Temporarily bind sys.stdout to a replacement stream."""
+
+    def __enter__(self):
+        self._old_targets.append(sys.stdout)
+        sys.stdout = self._new_target
+        return self._new_target
+
+    def __exit__(self, exctype, excinst, exctb):
+        sys.stdout = self._old_targets.pop()
+        return None
+
+
+class redirect_stderr(_RedirectStream):
+    """Temporarily bind sys.stderr to a replacement stream."""
+
+    def __enter__(self):
+        self._old_targets.append(sys.stderr)
+        sys.stderr = self._new_target
+        return self._new_target
+
+    def __exit__(self, exctype, excinst, exctb):
+        sys.stderr = self._old_targets.pop()
+        return None
+
+
 __all__ = (
     "AbstractContextManager",
     "chdir",
     "closing",
     "nullcontext",
     "suppress",
+    "redirect_stdout",
+    "redirect_stderr",
 )
