@@ -1,14 +1,14 @@
 """Pretty-print lists, tuples and dictionaries."""
 
-# The two-pass layout and compact sequence packing are adapted from CPython's
-# Lib/pprint.py at v3.14.10, originally written by Fred L. Drake, Jr.
+# The two-pass layout, compact sequence packing, and pp wrapper are adapted
+# from CPython's Lib/pprint.py at v3.14.10, originally written by Fred L. Drake, Jr.
 # Copyright (c) Python Software Foundation.
 # Derived portions are licensed under the PSF License Agreement.
 
 import sys as _sys
 from builtins import __clover_runtime_type__ as _runtime_type
 
-__all__ = ["PrettyPrinter", "pformat", "pprint"]
+__all__ = ["PrettyPrinter", "pformat", "pp", "pprint"]
 
 
 class _Chunks:
@@ -254,3 +254,8 @@ def pprint(object, stream=None, indent=1, width=80, depth=None, *,
     printer = PrettyPrinter(indent=indent, width=width, depth=depth,
                             stream=stream, compact=compact, sort_dicts=sort_dicts)
     printer.pprint(object)
+
+
+def pp(object, *args, sort_dicts=False, **kwargs):
+    """Pretty-print an object with dicts in insertion order by default."""
+    pprint(object, *args, sort_dicts=sort_dicts, **kwargs)
