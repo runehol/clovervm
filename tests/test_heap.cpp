@@ -2,6 +2,7 @@
 #include "memory/allocation_pressure.h"
 #include "memory/bump_heap.h"
 #include "memory/gc_config.h"
+#include "memory/heap_constants.h"
 #include "memory/safepoint_requests.h"
 #include "memory/slab_bitmap.h"
 #include "memory/stable_heap.h"
@@ -988,6 +989,25 @@ TEST(SlabPool, EmptyOrdinarySlabIsCachedAndReused)
     }
 
     EXPECT_EQ(first, second);
+}
+
+TEST(SlabPool, CachesOneAllocationBudgetAndEvictsOldestSlab)
+{
+    constexpr size_t capacity = DefaultAllocationBudget / DefaultSlabSize;
+    SlabPool pool;
+    std::array<SlabAllocator *, capacity + 1> slabs;
+    for(auto &slab: slabs)
+        slab = pool.acquire_slab();
+
+    for(size_t i = 0; i < capacity; ++i)
+        pool.return_empty_slab(slabs[i]);
+    ASSERT_EQ(capacity, pool.empty_slab_cache_size_for_testing());
+    pool.return_empty_slab(slabs.back());
+    ASSERT_EQ(capacity, pool.empty_slab_cache_size_for_testing());
+
+    for(size_t i = capacity; i > 0; --i)
+        EXPECT_EQ(slabs[i], pool.acquire_slab());
+    EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
 }
 
 TEST(SlabPool, EmptyCustomSizedOrdinarySlabIsCachedAndReused)

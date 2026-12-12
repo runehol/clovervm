@@ -36,7 +36,9 @@ namespace cl
         size_t empty_slab_cache_size_for_testing() const;
 
     private:
-        static constexpr size_t EmptySlabCacheCapacity = 10;
+        static_assert(DefaultAllocationBudget % DefaultSlabSize == 0);
+        static constexpr size_t EmptySlabCacheCapacity =
+            DefaultAllocationBudget / DefaultSlabSize;
 
         void erase_slab_locked(SlabAllocator *slab);
         void cache_empty_slab_locked(SlabAllocator *slab);

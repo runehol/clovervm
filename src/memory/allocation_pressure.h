@@ -1,6 +1,7 @@
 #ifndef CL_ALLOCATION_PRESSURE_H
 #define CL_ALLOCATION_PRESSURE_H
 
+#include "memory/heap_constants.h"
 #include "memory/safepoint_requests.h"
 
 #include <cstddef>
@@ -12,10 +13,8 @@ namespace cl
     class AllocationPressure
     {
     public:
-        static constexpr size_t DefaultBudget = 4 * 1024 * 1024;
-
         explicit AllocationPressure(SafepointRequests &requests,
-                                    size_t budget = DefaultBudget)
+                                    size_t budget = DefaultAllocationBudget)
             : requests(requests), budget(budget), remaining(budget)
         {
         }

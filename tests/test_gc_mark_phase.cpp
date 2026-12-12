@@ -6,7 +6,7 @@
 #include "builtin_types/str.h"
 #include "gc/clover_heap_adapter.h"
 #include "gc/stable_spaces.h"
-#include "memory/allocation_pressure.h"
+#include "memory/heap_constants.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "memory/thread_local_heap.h"
@@ -379,7 +379,7 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
     // The backing header pushes the extent beyond the pressure threshold.
     constexpr size_t bytes =
         cl::UseTracingGC
-            ? cl::AllocationPressure::DefaultBudget
+            ? cl::DefaultAllocationBudget
             : cl::ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit;
     auto *pressure = thread.make_internal_raw<cl::RawArrayBacking>(bytes);
     ASSERT_NE(nullptr, pressure);

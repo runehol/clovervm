@@ -42,8 +42,10 @@ until deinitialization. The pool serializes acquisition and return. Ordinary
 allocation within a current slab takes no pool lock.
 
 Before `return_empty_slab`, end collection participation and deinitialize
-the slab. The pool caches up to ten mappings of its configured slab size,
-reuses the newest first and evicts the oldest on overflow. It releases other
+the slab. The pool caches up to `DefaultAllocationBudget / DefaultSlabSize`
+mappings of its configured slab size. With the defaults, 64 empty slabs
+cover one 4 MiB allocation budget. The pool reuses the newest first and
+evicts the oldest on overflow. It releases other
 sizes immediately. A cached mapping can change roles on its next acquisition.
 At shutdown the pool unmaps remaining slabs. It does not run object teardown.
 
