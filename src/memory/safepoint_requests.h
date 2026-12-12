@@ -1,6 +1,8 @@
 #ifndef CL_SAFEPOINT_REQUESTS_H
 #define CL_SAFEPOINT_REQUESTS_H
 
+#include "util/compiler.h"
+
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -20,7 +22,7 @@ namespace cl
     public:
         // The hot poll only checks for work. It does not synchronize
         // requesters.
-        bool pending() const
+        ALWAYSINLINE bool pending() const
         {
             return pending_.load(std::memory_order_relaxed);
         }

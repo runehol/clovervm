@@ -3388,12 +3388,8 @@ namespace cl
         COMPLETE();
     }
 
-// Keep the pair stores scalar and prevent replacement with a fill helper.
+// Prevent replacement of the slot stores with a fill helper.
 #pragma clang attribute push(__attribute__((no_builtin)), apply_to = function)
-#if defined(__aarch64__)
-#pragma clang attribute push(__attribute__((target("nosimd"))),                \
-                             apply_to = function)
-#endif
     static INTERP_CC Value op_enter(PARAMS)
     {
         START(3);
@@ -3416,9 +3412,6 @@ namespace cl
         }
         COMPLETE();
     }
-#if defined(__aarch64__)
-#pragma clang attribute pop
-#endif
 #pragma clang attribute pop
 
     static INTERP_CC Value op_copy_free_vars(PARAMS)
