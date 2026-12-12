@@ -7,6 +7,7 @@
 #include "builtin_types/tuple_iterator.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
@@ -34,12 +35,12 @@ namespace cl
         constexpr uint64_t prime1 = 11400714785074694791ULL;
         constexpr uint64_t prime2 = 14029467366897019727ULL;
         constexpr uint64_t prime5 = 2870177450012600261ULL;
-        Owned<TValue<Tuple>> owner(tuple);
+        Root<TValue<Tuple>> owner(thread, tuple);
         const size_t size = owner.extract()->size();
         uint64_t accumulator = prime5;
         for(size_t index = 0; index < size; ++index)
         {
-            Owned<Value> item(owner.extract()->item_unchecked(index));
+            Root<Value> item(thread, owner.extract()->item_unchecked(index));
             TValue<SMI> hash = CL_TRY(thread->hash_value(item.value()));
             accumulator += static_cast<uint64_t>(hash.extract()) * prime2;
             accumulator = std::rotl(accumulator, 31);
@@ -165,18 +166,20 @@ namespace cl
     }
 
     template <OrderingOp Operation>
-    static Value tuple_order(ThreadState *thread, TValue<Tuple> left,
-                             TValue<Tuple> right)
+    static Value tuple_order(ThreadState *thread, TValue<Tuple> left_value,
+                             TValue<Tuple> right_value)
     {
         // Keep containers and elements alive across arbitrary Python callbacks.
-        Owned<TValue<Tuple>> left_owner(left);
-        Owned<TValue<Tuple>> right_owner(right);
+        Root<TValue<Tuple>> left(thread, left_value);
+        Root<TValue<Tuple>> right(thread, right_value);
         size_t index = 0;
         for(; index < left.extract()->size() && index < right.extract()->size();
             ++index)
         {
-            Owned<Value> left_item(left.extract()->item_unchecked(index));
-            Owned<Value> right_item(right.extract()->item_unchecked(index));
+            Root<Value> left_item(thread,
+                                  left.extract()->item_unchecked(index));
+            Root<Value> right_item(thread,
+                                   right.extract()->item_unchecked(index));
             if(left_item.value() == right_item.value())
                 continue;
             if(!CL_TRY(
@@ -192,8 +195,8 @@ namespace cl
         }
         // Tuple payloads are immutable; retain the unequal elements while the
         // requested ordering operation runs arbitrary Python code.
-        Owned<Value> left_item(left.extract()->item_unchecked(index));
-        Owned<Value> right_item(right.extract()->item_unchecked(index));
+        Root<Value> left_item(thread, left.extract()->item_unchecked(index));
+        Root<Value> right_item(thread, right.extract()->item_unchecked(index));
         return thread->call_clovervm_function(
             thread->get_machine()->ordering_helper_function(Operation),
             left_item.value(), right_item.value());
@@ -466,8 +469,8 @@ namespace cl
         if(cls == thread->get_machine()->tuple_class())
             return items_value;
 
-        Owned<TValue<Tuple>> result(
-            thread->make_internal_value<Tuple>(cls, items->size()));
+        Root<TValue<Tuple>> result(
+            thread, thread->make_internal_value<Tuple>(cls, items->size()));
         for(size_t idx = 0; idx < items->size(); ++idx)
             result.extract()->initialize_item_unchecked(
                 idx, items->item_unchecked(idx));

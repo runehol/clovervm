@@ -2,6 +2,7 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "compiler/codegen.h"
+#include "memory/scoped_root.h"
 #include "object_model/owned.h"
 #include "object_model/typed_value.h"
 #include "runtime/exception_object.h"
@@ -617,6 +618,57 @@ assert len(builder) == 3 and builder[2] == 7
         << string_as_wchar_t(test::native_exception_message(
                context.thread()->pending_exception_object()));
 }
+
+#if CLOVER_USE_TRACING_GC
+TEST(List, SortRootsDetachedStorageWhenKeyCollectsAndRaises)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    CodeObject *code = context.compile_file(LR"(
+source = [3, 1, 2]
+failure = RuntimeError('key failed')
+def key(item):
+    assert source == []
+    scratch = bytearray(128 * 1024)
+    raise failure
+try:
+    source.sort(key=key)
+except RuntimeError as caught:
+    assert caught is failure
+else:
+    raise AssertionError
+assert source == [3, 1, 2]
+)");
+    ASSERT_NE(nullptr, code);
+    bool saw_detached_root = false;
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+           uint32_t, const PublishedFrameState &) {
+            if(!thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                HeapObject *object = slot.load_pointer();
+                if(!object ||
+                   object->native_layout_id() != NativeLayoutId::List)
+                    return;
+                auto *list = static_cast<List *>(object);
+                if(list->size() == 3 &&
+                   list->item_unchecked(0) == Value::from_smi(3) &&
+                   list->item_unchecked(1) == Value::from_smi(1) &&
+                   list->item_unchecked(2) == Value::from_smi(2))
+                    *static_cast<bool *>(opaque) = true;
+            });
+        },
+        &saw_detached_root);
+    Value result = thread->run_clovervm_code_object(code);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_FALSE(result.is_exception_marker());
+    EXPECT_TRUE(saw_detached_root);
+}
+#endif
 
 TEST(List, SortRetainsDetachedStorageAndKeysAcrossReclamation)
 {
