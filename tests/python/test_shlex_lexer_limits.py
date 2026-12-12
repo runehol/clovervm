@@ -1,10 +1,5 @@
-# CloverVM deliberately accepts only explicit string input.
+# CloverVM requires explicit input. CPython defaults to sys.stdin.
 from shlex import shlex
-
-
-class Stream:
-    def read(self, size):
-        raise AssertionError("stream input is outside this subset")
 
 
 try:
@@ -13,9 +8,8 @@ try:
 except TypeError:
     pass
 
-for value in (None, 1, [], b"text", Stream()):
-    try:
-        shlex(value)
-        assert False
-    except TypeError:
-        pass
+try:
+    shlex(None)
+    assert False
+except TypeError:
+    pass

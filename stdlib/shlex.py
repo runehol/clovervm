@@ -1,7 +1,8 @@
-"""String-based shell-style splitting and quoting.
+"""Shell-style lexing, string splitting and quoting.
 
 Both POSIX and non-POSIX modes are supported. The configurable shlex class
-reads strings lazily. Streams and source inclusion are outside this subset.
+reads strings and explicit text streams lazily. Default stdin and source
+inclusion are outside this subset.
 For split, non-string input (other than None) raises TypeError.
 join accepts iterables supported by the VM; string iteration is not yet available.
 """
@@ -107,11 +108,11 @@ def split(s, comments=False, posix=True):
 
 
 class shlex:
-    """Read shell-like tokens lazily from a string."""
+    """Read shell-like tokens lazily from a string or readable text stream."""
 
     def __init__(self, instream=None, infile=None, posix=False, punctuation_chars=False):
-        if not isinstance(instream, str):
-            raise TypeError("instream must be a string")
+        if instream is None:
+            raise TypeError("instream must be a string or text stream")
         self.infile = infile
         self.posix = posix
         self.eof = None if posix else ""
@@ -122,12 +123,20 @@ class shlex:
         self.quotes = "'\""
         self.escape = "\\"
         self.escapedquotes = '"'
-        self._text = instream
-        self._length = str.__len__(instream)
+        if isinstance(instream, str):
+            self._text = instream
+            self._length = str.__len__(instream)
+            self.instream = None
+        else:
+            self._text = None
+            self._length = 0
+            self.instream = instream
+        self._state = " "
+        self._partial = None
+        self._error = None
         self._cursor = 0
         self._pushback = []
         self._lookahead = ""
-        self._error = None
 
         if not punctuation_chars:
             punctuation_chars = ""
@@ -167,6 +176,7 @@ class shlex:
             raise ValueError(self._error)
 
         text = self._text
+        stream = self.instream
         length = self._length
         cursor = self._cursor
         ch = self._lookahead
@@ -181,18 +191,33 @@ class shlex:
         escapedquotes = self.escapedquotes
         whitespace_split = self.whitespace_split
 
-        token = []
-        # Match the reference's precedence when syntax settings overlap.
-        state = " "
+        # A failing stream callback leaves the word and scanner state available
+        # for the next pull. Quoted and escaped_state are local to each pull.
+        token = self._partial if self._partial is not None else []
+        state = self._state
         escaped_state = " "
         quoted = False
 
-        while ch or cursor < length:
+        while True:
             if not ch:
-                ch = str.__getitem__(text, cursor)
-                cursor += 1
+                if stream is not None:
+                    try:
+                        ch = stream.read(1)
+                    except BaseException:
+                        self._state = state
+                        self._partial = token
+                        raise
+                elif cursor < length:
+                    ch = str.__getitem__(text, cursor)
+                    cursor += 1
+                else:
+                    break
             if ch == "\n":
                 self.lineno += 1
+
+            # Even after terminal EOF, CPython reads before checking state.
+            if state is None or not ch:
+                break
 
             if state != " " and state in quotes:
                 quoted = True
@@ -217,9 +242,17 @@ class shlex:
                 if token or (posix and quoted):
                     break
             elif ch in commenters:
-                # StringIO.readline() consumes through LF, including after a CR.
-                newline = str.find(text, "\n", cursor)
-                cursor = length if newline == -1 else newline + 1
+                if stream is not None:
+                    try:
+                        stream.readline()
+                    except BaseException:
+                        self._state = state
+                        self._partial = token
+                        raise
+                else:
+                    # StringIO.readline() consumes through LF, including after a CR.
+                    newline = str.find(text, "\n", cursor)
+                    cursor = length if newline == -1 else newline + 1
                 self.lineno += 1
                 if posix and state != " ":
                     state = " "
@@ -272,13 +305,22 @@ class shlex:
 
         self._cursor = cursor
         # A boundary leaves ch set. Diagnose unfinished syntax only at EOF.
-        if not ch and state != " ":
+        if not ch and state is not None and state != " ":
+            error = None
             if state in quotes:
-                self._error = "No closing quotation"
+                error = "No closing quotation"
             elif state in escape_chars:
-                self._error = "No escaped character"
-        if self._error is not None:
-            raise ValueError(self._error)
+                error = "No escaped character"
+            if error is not None:
+                if stream is None:
+                    self._error = error
+                else:
+                    self._state = state
+                    self._partial = token
+                raise ValueError(error)
+        if stream is not None:
+            self._partial = None
+            self._state = None if not ch or state is None else " "
         if token or (posix and quoted):
             return "".join(token)
         return self.eof
