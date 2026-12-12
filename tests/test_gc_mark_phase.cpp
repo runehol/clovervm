@@ -414,6 +414,64 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
 }
 
 #if CLOVER_USE_TRACING_GC
+TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
+{
+    cl::test::VmTestContext context;
+    auto &vm = context.vm();
+    auto &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+    auto *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::ScopedRoot code(thread, cl::HeapReferenceSlot(&program));
+    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+
+    // Fresh heaps give each list a predictable slot. Keep both slabs live
+    // so reuse must come from sweeping holes, not recycling entire slabs.
+    auto *left = vm.make_new_thread();
+    auto *right = vm.make_new_thread();
+    auto *a = left->make_object_raw<cl::List>();
+    auto *b = right->make_object_raw<cl::List>();
+    auto *left_neighbor = left->make_object_raw<cl::List>();
+    auto *right_neighbor = right->make_object_raw<cl::List>();
+    cl::ScopedRoot left_root(*left, cl::HeapReferenceSlot(&left_neighbor));
+    cl::ScopedRoot right_root(*right, cl::HeapReferenceSlot(&right_neighbor));
+    left_neighbor->append(cl::Value::from_smi(17));
+    right_neighbor->append(cl::Value::from_smi(23));
+    a->append(cl::Value::from_oop(b));
+    b->append(cl::Value::from_oop(a));
+    auto *rooted = a;
+    cl::ScopedRoot cycle_root(thread, cl::HeapReferenceSlot(&rooted));
+
+    auto collect = [&] {
+        vm.safepoint_requests().request(cl::SafepointAction::Collection);
+        EXPECT_EQ(cl::Value::from_smi(42),
+                  thread.run_clovervm_code_object(program));
+        EXPECT_FALSE(thread.safepoint_requested());
+        EXPECT_FALSE(
+            vm.safepoint_requests().requested(cl::SafepointAction::Collection));
+    };
+    collect();
+    ASSERT_EQ(a, rooted);
+    EXPECT_EQ(cl::Value::from_oop(b), rooted->item_unchecked(0));
+    EXPECT_EQ(cl::Value::from_oop(a), b->item_unchecked(0));
+
+    rooted = nullptr;
+    vm.request_safepoint();
+    ASSERT_EQ(cl::Value::from_smi(42),
+              thread.run_clovervm_code_object(program));
+    EXPECT_NE(a, left->make_object_raw<cl::List>());
+    EXPECT_NE(b, right->make_object_raw<cl::List>());
+
+    for(int round = 0; round < 2; ++round)
+    {
+        collect();
+        EXPECT_EQ(a, left->make_object_raw<cl::List>());
+        EXPECT_EQ(b, right->make_object_raw<cl::List>());
+        EXPECT_EQ(cl::Value::from_smi(17), left_neighbor->item_unchecked(0));
+        EXPECT_EQ(cl::Value::from_smi(23), right_neighbor->item_unchecked(0));
+    }
+}
+
 TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
 {
     cl::test::VmTestContext context;
@@ -573,9 +631,11 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     check_at_poll();
     ancestor = nullptr;
     observation.retained = false;
-    check_at_poll();
+    // Observe the cleared backlink while the dead predecessor still exists.
+    vm.safepoint_requests().request(cl::SafepointAction::Collection);
     check_at_poll();
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+    EXPECT_EQ(nullptr, middle->get_previous_shape());
 }
 
 TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)

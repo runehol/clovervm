@@ -457,7 +457,7 @@ namespace cl
         StableHeap *make_stable_heap();
         std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();
-        void trace_safepoint_for_testing();
+        void run_tracing_collection();
 #endif
 
         void register_trusted_handler_metadata(TrustedHandlerTarget target,

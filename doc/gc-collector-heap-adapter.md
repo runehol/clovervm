@@ -229,13 +229,15 @@ preserves pointer storage class. The template must not reinterpret tagged bits
 or substitute ordinary ownership assignments for that operation.
 
 In the tracing build, the [VM](../src/runtime/virtual_machine.cpp) marks at
-a committed safepoint when a test observer is installed. It selects every
+a committed safepoint for an explicit `Collection` request or a test
+observer. It selects every
 VM-owned stable heap, including heaps retained after thread exit. It traces
 linked managed frames, published cells, native and persistent roots, and
 canonical builtin classes. With no copying inputs, `TracingCollector::finish()`
-drains the strong worklist and resolves deferred weak units. The observer
-sees the marks and repaired shape backlinks before `StableSpaces` ends
-participation. No sweep runs and allocation bitmaps remain unchanged.
+drains the strong worklist and resolves deferred weak units. An optional
+observer sees the marks and repaired shape backlinks before retirement.
+Only a `Collection` request triggers `StableSpaces::sweep`. It destroys dead
+objects across all selected heaps before publishing any free slots.
 The RC build continues to use its reclamation walker.
 
 ## Evacuation adapter responsibilities

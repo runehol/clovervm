@@ -176,7 +176,7 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   through a strong transition, then clear the backlink when that path disappears.
 - [x] Share native destruction with VM shutdown and verify retirement before
   slot reuse [across two isolated heaps](gc-stable-heap-and-weak-repair-gaps.md#8-finish-native-teardown-before-slot-reuse).
-- [ ] At an explicit VM collection, retire dead objects across all heaps
+- [x] At an explicit VM collection, retire dead objects across all heaps
   before publishing free slots.
 - [ ] Verify cycles, native liveness, exactly-once destruction and repeated
   reuse under normal and forced full collections.
@@ -317,7 +317,8 @@ writable aliases and reloads after repair.
 
 In the tracing build, the safepoint trace uses stable slab scratch bitmaps
 and existing layout scanners. A test observer sees the marks and repaired
-weak links before slab participation ends without sweeping. The stage 6
+weak links before retirement. Only an explicit `Collection` request
+triggers a sweep at a committed safepoint. The stage 6
 checklist records the completed fixtures and remaining checks. The verifier
 can exercise existing native roots without changing any native API entry points.
 
@@ -835,7 +836,8 @@ establishes the order of weak repair and slot reuse. The allocator can now
 enumerate dead slots before publishing the completed free bitmap. The
 [multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L445)
 exercises the following steps. The first three change the shared
-allocator and live RC path. Stable marking and sweep remain isolated.
+allocator and live RC path. Stage 8 also uses stable marking and sweep
+for explicit VM collections.
 
 1. **Align slab mappings.** Use `DefaultSlabSize` (64 KiB) as the power-of-two
    base alignment, independent of mapping length. Use the alignment mask

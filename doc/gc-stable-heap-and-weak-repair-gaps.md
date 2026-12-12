@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Investigation |
 | Status | Proposed |
-| Implementation | Partial. RC is the default. The tracing build repairs weak links at observed polls and sweeps at shutdown. Live heap sweep ordering is tested in isolation. |
+| Implementation | Partial. RC is the default. The tracing build sweeps on explicit collection requests and at shutdown. |
 | Scope | Weak target lifetime, stable allocation during tracing, and safe storage reuse |
 | Owning layers | The collector decides liveness and ordering. Layouts own invalidation and teardown. The allocator owns slot geometry and reuse. |
 | Validated against | Stable heap and real-layout collector tests (2026-12-12) |
@@ -186,8 +186,10 @@ retirement. The surviving `CodeObject` keeps its resources while its dead
 neighbor's slot becomes reusable after publication. In the RC build, native
 containers release children outside the swept heaps into the zero-count table.
 
-This closes the isolated ordering check. Live VM safepoints still end after
-weak repair without sweeping.
+At a committed safepoint, an explicit collection uses the same sweep after
+weak repair. The [VM tests](../tests/test_gc_mark_phase.cpp) check that a
+rooted cycle spanning two heaps survives and that dropping its root makes
+both slots reusable on the next collection. Bare polls never sweep.
 
 Python-visible weakref callbacks, finalizers and resurrection require separate
 semantics. The internal cache and shape protocol does not settle them.
