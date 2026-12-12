@@ -155,7 +155,7 @@ def _comment_prefixes(prefixes):
     return tuple(strings)
 
 
-def _read_dict_pair(item):
+def _unpack_pair(item):
     # Read one item beyond the pair to detect surplus values without draining
     # an arbitrary iterator.
     iterator = iter(item)
@@ -270,6 +270,28 @@ class RawConfigParser:
             raise NoSectionError(section)
         names.update(self._defaults)
         return list(names)
+
+    def items(self, section, raw=False, vars=None):
+        """Return the raw option names and values for an explicit section."""
+        values = self._defaults.copy()
+        try:
+            values.update(self._sections[section])
+        except KeyError:
+            if section != self.default_section:
+                raise NoSectionError(section)
+
+        keys = list(values)
+        if vars:
+            for item in vars.items():
+                pair = _unpack_pair(item)
+                values[self.optionxform(pair[0])] = pair[1]
+
+        # Match the raw flag's truth test even when there are no options.
+        bool(raw)
+        result = []
+        for key in keys:
+            result.append((key, values[key]))
+        return result
 
     def optionxform(self, optionstr):
         return optionstr.lower()
@@ -396,7 +418,7 @@ class RawConfigParser:
         """Read section and option mappings in their items() order."""
         seen = {}
         for section_item in dictionary.items():
-            section_pair = _read_dict_pair(section_item)
+            section_pair = _unpack_pair(section_item)
             section = str(section_pair[0])
             try:
                 self.add_section(section)
@@ -408,7 +430,7 @@ class RawConfigParser:
                     raise
             seen[section] = None
             for option_item in section_pair[1].items():
-                option_pair = _read_dict_pair(option_item)
+                option_pair = _unpack_pair(option_item)
                 key = self.optionxform(str(option_pair[0]))
                 value = option_pair[1]
                 if value is not None:
