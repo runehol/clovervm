@@ -1,7 +1,7 @@
 # Portions adapted from CPython's Lib/urllib/parse.py, Python 3.14.10.
 # Copyright (c) Python Software Foundation.
 # Derived portions are licensed under the PSF License Agreement.
-"""URL splitting, reconstruction and percent conversion.
+"""URL splitting, reconstruction, percent conversion and query encoding.
 
 URL splitting accepts text and supports ASCII authorities without brackets.
 Percent conversion uses stored str/bytes/subclass payloads or builtin
@@ -13,9 +13,10 @@ from builtins import (bytes as _bytes, bytearray as _bytearray, str as _str,
                       len as _len, ord as _ord,
                       range as _range, slice as _slice, chr as _chr,
                       TypeError as _TypeError)
+from collections import _pair
 
 __all__ = ['quote_from_bytes', 'unquote_to_bytes', 'quote', 'quote_plus',
-           'urlsplit', 'urlunsplit', 'SplitResult']
+           'urlencode', 'urlsplit', 'urlunsplit', 'SplitResult']
 _c0_or_space = ('\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f' +
                 '\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f ')
 _scheme_letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
@@ -307,6 +308,50 @@ def quote_plus(string, safe='', encoding=None, errors=None):
     else:
         space = b' '
     return quote(string, safe + space, encoding, errors).replace(' ', '+')
+
+
+def _quote_query_component(value, safe, encoding, errors, quote_via):
+    if _isinstance(value, _bytes):
+        return quote_via(value, safe)
+    return quote_via(_str(value), safe, encoding, errors)
+
+
+def urlencode(query, doseq=False, safe='', encoding=None, errors=None,
+              quote_via=quote_plus):
+    """Encode a mapping or sequence of pairs as an ordered URL query string."""
+    if hasattr(query, 'items'):
+        query = query.items()
+    else:
+        try:
+            if _len(query) and not _isinstance(query[0], _tuple):
+                raise _TypeError
+        except _TypeError:
+            raise _TypeError('not a valid non-string sequence or mapping object')
+
+    result = []
+    expand = bool(doseq)
+    for item in query:
+        pair = _pair(item)
+        key = _quote_query_component(pair[0], safe, encoding, errors, quote_via)
+        value = pair[1]
+        if not expand or _isinstance(value, _bytes):
+            quoted = _quote_query_component(value, safe, encoding, errors, quote_via)
+            result.append(key + '=' + quoted)
+        elif _isinstance(value, _str):
+            quoted = quote_via(value, safe, encoding, errors)
+            result.append(key + '=' + quoted)
+        else:
+            # Any successful length check selects iteration, including zero.
+            try:
+                _len(value)
+            except _TypeError:
+                quoted = _quote_query_component(value, safe, encoding, errors, quote_via)
+                result.append(key + '=' + quoted)
+            else:
+                for element in value:
+                    quoted = _quote_query_component(element, safe, encoding, errors, quote_via)
+                    result.append(key + '=' + quoted)
+    return '&'.join(result)
 
 
 def _digit(ch):
