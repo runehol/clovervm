@@ -9,6 +9,7 @@ binary64 arithmetic; weighted float operations can overflow or yield NaNs.
 The number of intervals inherits the existing range/index conversion limits.
 Geometric mean streams logarithms with compensated summation and inherits
 platform log/exp accuracy and builtin numeric payload conversion limits.
+Unweighted fmean uses the builtin numeric conversions of math.fsum.
 Variance and standard deviation stream builtin numeric payloads with exact
 integer accumulation. A supplied center uses ordinary subtraction and
 multiplication before accumulation.
@@ -23,12 +24,51 @@ from math import exp as _exp, fsum as _fsum, log as _log
 
 __all__ = (
     "StatisticsError", "median", "median_low", "median_high", "mode", "multimode",
-    "quantiles", "geometric_mean", "variance", "pvariance", "stdev", "pstdev"
+    "quantiles", "fmean", "geometric_mean", "variance", "pvariance", "stdev", "pstdev"
 )
 
 
 class StatisticsError(ValueError):
     """An error in the supplied statistical data."""
+
+
+class _CountedSamples:
+    """Count samples as fsum pulls them from an unsized source."""
+
+    def __init__(self, data):
+        self._source = iter(data)
+        self.count = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        sample = next(self._source)
+        self.count += 1
+        return sample
+
+
+# Unweighted fmean policy adapted from CPython Lib/statistics.py at v3.14.10.
+# Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+def fmean(data, weights=None):
+    """Return the floating-point arithmetic mean of an iterable.
+
+    Empty data raises StatisticsError. The supported weights argument is None.
+    """
+    if weights is not None:
+        raise NotImplementedError("weighted fmean is not supported")
+    try:
+        count = len(data)
+    except TypeError:
+        samples = _CountedSamples(data)
+        total = _fsum(samples)
+        count = samples.count
+    else:
+        total = _fsum(data)
+    if count == 0:
+        raise StatisticsError("fmean requires at least one data point")
+    return total / count
 
 
 # Geometric mean policy adapted from CPython Lib/statistics.py at v3.14.10.
