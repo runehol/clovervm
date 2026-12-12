@@ -1,7 +1,7 @@
-"""JSON encoding and decoding for CloverVM strings and readable text streams.
+"""JSON encoding and decoding for CloverVM strings and text streams.
 
-This subset follows CPython 3.14.5 for builtin values and ordinary function
-callbacks. dump, bytes input, encoder/decoder classes, cls, indentation,
+This subset follows CPython 3.14 for builtin values and ordinary function
+callbacks. Bytes input, encoder/decoder classes, cls, indentation,
 skipkeys, parse_constant, object_pairs_hook, and strict=False are not provided.
 Nesting (including default conversions) is limited to 512; exceeding it raises
 RuntimeError under this module's explicit cap until VM recursion guards are
@@ -19,22 +19,23 @@ keys may be str, int, float, bool, or None, sorted before string conversion when
 requested.
 Callback exceptions propagate. Error messages and positions follow CPython's
 accelerated decoder, without exception notes or pickling compatibility.
-Unsorted exact-dict callbacks may change the key set, but traversal during
-growth/compaction follows CloverVM's storage layout and can differ from CPython.
-Exact output/callback parity is not guaranteed for such key-set mutations;
-callbacks that only replace existing values do not have this limitation.
-Exact lists returned by dict subclass items() remain shared and are sorted in
-place; other items() iterables are materialized before encoding.
+Unsorted dict traversal follows CloverVM's storage layout. Changes to the key
+set during callbacks can change the output or error compared with CPython.
+Callbacks that only replace existing values do not have this limitation.
+In dumps, exact lists returned by dict subclass items() remain shared and are
+sorted in place; other items() iterables are materialized before encoding.
+Dump uses ordinary iteration and writes each chunk as it is encoded.
 """
 
 # Escape and diagnostic behavior informed by CPython v3.14.5 Lib/json/decoder.py
-# and Lib/json/encoder.py. Portions adapted from that PSF-licensed material.
+# and Lib/json/encoder.py. Dump chunking follows v3.14.10 Lib/json/encoder.py.
+# Portions adapted from that PSF-licensed material.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 
 from _json import is_exact_dict as _is_exact_dict, dict_next as _dict_next
 
-__all__ = ["load", "loads", "dumps", "JSONDecodeError"]
+__all__ = ["dump", "dumps", "load", "loads", "JSONDecodeError"]
 
 _MAX_DEPTH = 512
 _DIGITS = "0123456789"
@@ -296,9 +297,35 @@ def _hex_escape(code):
     )
 
 
-class _Encoder:
+def _read_pair(iterable, arity_error):
+    # Match unpacking's bounded consumption, even for unbounded iterators.
+    iterator = iter(iterable)
+    try:
+        first = next(iterator)
+        second = next(iterator)
+    except StopIteration:
+        pass
+    else:
+        try:
+            next(iterator)
+        except StopIteration:
+            return first, second
+    raise ValueError(arity_error)
+
+
+class _EncodingOptions:
     def __init__(self, ensure_ascii, check_circular, allow_nan, separators,
                  default, sort_keys):
+        # Match the public wrappers' short-circuited cached-encoder selection.
+        # Stateful truth values can be observed here before encoder setup.
+        if ensure_ascii:
+            if check_circular:
+                if allow_nan:
+                    if (separators is None and default is None and not sort_keys):
+                        ensure_ascii = True
+                        check_circular = True
+                        allow_nan = True
+                        sort_keys = False
         self.ensure_ascii = ensure_ascii
         self.check_circular = check_circular
         self.allow_nan = allow_nan
@@ -307,25 +334,13 @@ class _Encoder:
         self.item_separator = ", "
         self.key_separator = ": "
         if separators is not None:
-            # Tuple unpacking requests at most three items. In particular,
-            # do not exhaust arbitrary or unbounded separator iterators.
-            iterator = iter(separators)
-            parts = []
-            for idx in range(3):
-                try:
-                    part = next(iterator)
-                except StopIteration:
-                    break
-                parts.append(part)
-            if len(parts) != 2:
-                raise ValueError("separators must contain exactly two values")
+            parts = _read_pair(separators, "separators must contain exactly two values")
             self.item_separator = parts[0]
             self.key_separator = parts[1]
-        self.chunks = []
 
-    def _string(self, value):
+    def _append_string(self, chunks, value):
         value = str.__str__(value)
-        self.chunks.append('"')
+        chunks.append('"')
         run = 0
         idx = 0
         while idx < len(value):
@@ -344,12 +359,12 @@ class _Encoder:
                         + _hex_escape(56320 + (code & 1023))
                     )
             if escape is not None:
-                self.chunks.append(value[run:idx])
-                self.chunks.append(escape)
+                chunks.append(value[run:idx])
+                chunks.append(escape)
                 run = idx + 1
             idx += 1
-        self.chunks.append(value[run:idx])
-        self.chunks.append('"')
+        chunks.append(value[run:idx])
+        chunks.append('"')
 
     def _float(self, value):
         value = float.__float__(value)
@@ -380,10 +395,17 @@ class _Encoder:
             return self._float(key)
         raise TypeError("keys must be str, int, float, bool or None")
 
+    def _check_separators(self):
+        if (not isinstance(self.key_separator, str)
+                or not isinstance(self.item_separator, str)):
+            raise TypeError("separators must be strings")
+
+
+class _Encoder(_EncodingOptions):
     def _pair(self, key, value, ancestors, depth, first):
         if not first:
             self.chunks.append(self.item_separator)
-        self._string(self._key(key))
+        self._append_string(self.chunks, self._key(key))
         self.chunks.append(self.key_separator)
         self._value(value, ancestors, depth + 1)
 
@@ -397,7 +419,7 @@ class _Encoder:
         elif obj is False:
             self.chunks.append("false")
         elif isinstance(obj, str):
-            self._string(obj)
+            self._append_string(self.chunks, obj)
         elif isinstance(obj, int):
             self.chunks.append(int.__repr__(obj))
         elif isinstance(obj, float):
@@ -472,22 +494,127 @@ class _Encoder:
                 ancestors.pop()
 
 
+class _StreamEncoder(_EncodingOptions):
+    def _write(self, chunk):
+        self.writing = True
+        self.fp.write(chunk)
+        self.writing = False
+
+    def _quote(self, value):
+        parts = []
+        self._append_string(parts, value)
+        return "".join(parts)
+
+    def _scalar(self, obj):
+        if isinstance(obj, str):
+            return self._quote(obj)
+        if obj is None:
+            return "null"
+        if obj is True:
+            return "true"
+        if obj is False:
+            return "false"
+        if isinstance(obj, int):
+            return int.__repr__(obj)
+        if isinstance(obj, float):
+            return self._float(obj)
+        return None
+
+    def _sequence(self, obj, depth):
+        prefix = "["
+        for item in obj:
+            self._value(item, depth + 1, prefix)
+            prefix = self.item_separator
+        self._write("]")
+
+    def _mapping(self, obj, depth):
+        self._write("{")
+        if self.sort_keys:
+            items = sorted(obj.items())
+        else:
+            items = obj.items()
+        exact_dict = _is_exact_dict(obj)
+        first = True
+        for item in items:
+            # Builtin dict.items() always produces exact two-tuples. A
+            # subclass override can supply arbitrary iterable rows.
+            pair = item if exact_dict else _read_pair(
+                item, "items must contain exactly two values"
+            )
+            key = self._key(pair[0])
+            if not first:
+                self._write(self.item_separator)
+            first = False
+            self._write(self._quote(key))
+            self._write(self.key_separator)
+            self._value(pair[1], depth + 1)
+        self._write("}")
+
+    def _value(self, obj, depth, prefix=None):
+        if depth > _MAX_DEPTH:
+            raise RuntimeError("Maximum JSON nesting depth exceeded")
+        text = self._scalar(obj)
+        if text is not None:
+            if prefix is not None:
+                text = prefix + text
+            self._write(text)
+            return
+        # Array punctuation shares a chunk with a scalar. Before a compound
+        # value or a default conversion it is written on its own.
+        if prefix is not None:
+            self._write(prefix)
+        if depth >= _MAX_DEPTH:
+            raise RuntimeError("Maximum JSON nesting depth exceeded")
+        sequence = isinstance(obj, (list, tuple))
+        mapping = isinstance(obj, dict)
+        if (sequence or mapping) and not obj:
+            self._write("[]" if sequence else "{}")
+            return
+        if self.check_circular:
+            for ancestor in self.ancestors:
+                if obj is ancestor:
+                    raise ValueError("Circular reference detected")
+            self.ancestors.append(obj)
+        if sequence:
+            self._sequence(obj, depth)
+        elif mapping:
+            self._mapping(obj, depth)
+        else:
+            if self.default is None:
+                raise TypeError("Object is not JSON serializable")
+            self._value(self.default(obj), depth + 1)
+        if self.check_circular:
+            self.ancestors.pop()
+
+    def write_to(self, obj, fp):
+        self._check_separators()
+        self.check_circular = True if self.check_circular else False
+        self.ensure_ascii = True if self.ensure_ascii else False
+        self.ancestors = []
+        self.fp = fp
+        self.writing = False
+        try:
+            self._value(obj, 0)
+        except StopIteration:
+            # CPython calls the writer outside the encoder generator.
+            if self.writing:
+                raise
+            raise RuntimeError("generator raised StopIteration")
+
+
+def dump(obj, fp, *, ensure_ascii=True, check_circular=True, allow_nan=True,
+         separators=None, default=None, sort_keys=False):
+    """Encode supported builtin values incrementally to a writable text stream."""
+    encoder = _StreamEncoder(ensure_ascii, check_circular, allow_nan,
+                             separators, default, sort_keys)
+    encoder.write_to(obj, fp)
+
+
 def dumps(obj, *, ensure_ascii=True, check_circular=True, allow_nan=True,
           separators=None, default=None, sort_keys=False):
     """Encode supported builtin values as a JSON str."""
-    # Match the public wrapper's short-circuited cached-encoder selection.
-    # Stateful truth values can be observed here before encoder setup.
-    cached = False
-    if ensure_ascii:
-        if check_circular:
-            if allow_nan:
-                if (separators is None and default is None and not sort_keys):
-                    cached = True
-    if cached:
-        encoder = _Encoder(True, True, True, None, None, False)
-    else:
-        encoder = _Encoder(ensure_ascii, check_circular, allow_nan, separators,
-                           default, sort_keys)
+    encoder = _Encoder(ensure_ascii, check_circular, allow_nan, separators,
+                       default, sort_keys)
     if isinstance(obj, str):
         # CPython's root-string shortcut never constructs the native encoder.
         encoder.ensure_ascii = True if encoder.ensure_ascii else False
@@ -495,10 +622,9 @@ def dumps(obj, *, ensure_ascii=True, check_circular=True, allow_nan=True,
         # Freeze the choices before callbacks or traversal, in setup order.
         encoder.check_circular = True if encoder.check_circular else False
         encoder.ensure_ascii = True if encoder.ensure_ascii else False
-        if (not isinstance(encoder.key_separator, str)
-                or not isinstance(encoder.item_separator, str)):
-            raise TypeError("separators must be strings")
+        encoder._check_separators()
         encoder.sort_keys = True if encoder.sort_keys else False
         encoder.allow_nan = True if encoder.allow_nan else False
+    encoder.chunks = []
     encoder._value(obj, [], 0)
     return "".join(encoder.chunks)
