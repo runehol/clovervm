@@ -1,7 +1,5 @@
 #include "bytecode/code_object.h"
-#include "bytecode/inline_cache_slots.h"
 #include "jit/jit_code_object.h"
-#include "memory/gc_config.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/refcount.h"
@@ -10,7 +8,6 @@
 #include "runtime/virtual_machine.h"
 
 #include <cassert>
-#include <type_traits>
 #include <vector>
 
 namespace cl
@@ -82,117 +79,6 @@ namespace cl
         {
             cache.clear();
         }
-    }
-
-    namespace
-    {
-        template <typename T>
-        gc::WeakState repair_weak_target(T *&target, WeakResolver resolver)
-        {
-            if(target == nullptr)
-            {
-                return gc::WeakState::Resolved;
-            }
-            WeakResolution resolution =
-                resolver(const_cast<std::remove_const_t<T> *>(target));
-            if(resolution.state == gc::WeakState::Resolved)
-            {
-                HeapReferenceSlot(&target).rewrite_pointer(resolution.target);
-            }
-            return resolution.state;
-        }
-
-        gc::WeakState repair_weak_value(Value &value, WeakResolver resolver)
-        {
-            if(!value.is_ptr())
-            {
-                return gc::WeakState::Resolved;
-            }
-            WeakResolution resolution = resolver(value.as.ptr);
-            if(resolution.state == gc::WeakState::Resolved)
-            {
-                HeapReferenceSlot(&value).rewrite_pointer(resolution.target);
-            }
-            return resolution.state;
-        }
-
-        // Accumulate without short-circuiting: Pending must not prevent other
-        // fields from being repaired. Dead dominates Pending for whole-entry
-        // invalidation, but no field is dereferenced through its weak target.
-        class WeakCacheRepair
-        {
-        public:
-            explicit WeakCacheRepair(WeakResolver resolver)
-                : resolver_(resolver)
-            {
-            }
-
-            template <typename T> void target(T *&value)
-            {
-                observe(repair_weak_target(value, resolver_));
-            }
-
-            void value(Value &value)
-            {
-                observe(repair_weak_value(value, resolver_));
-            }
-            void key(ShapeKey &key)
-            {
-                observe(key.repair_weak_reference(resolver_));
-            }
-            gc::WeakState state() const { return state_; }
-
-        private:
-            void observe(gc::WeakState state)
-            {
-                if(state == gc::WeakState::Dead ||
-                   state_ == gc::WeakState::Resolved)
-                {
-                    state_ = state;
-                }
-            }
-
-            WeakResolver resolver_;
-            gc::WeakState state_ = gc::WeakState::Resolved;
-        };
-
-        template <typename Cache>
-        gc::WeakRepairResult repair_cache_unit(Cache &cache,
-                                               WeakResolver resolver)
-        {
-            WeakCacheRepair repair(resolver);
-            inline_cache_detail::visit_fields(cache, repair);
-            switch(repair.state())
-            {
-                case gc::WeakState::Dead:
-                    // No mutator or observer runs during repair. Any partial
-                    // repairs are discarded together with the whole entry.
-                    // Expanded-call reset releases its owned name plan; weak
-                    // pointer repair itself performs no refcount operations.
-                    cache = Cache{};
-                    return gc::WeakRepairResult::Complete;
-                case gc::WeakState::Pending:
-                    return gc::WeakRepairResult::Pending;
-                case gc::WeakState::Resolved:
-                    return gc::WeakRepairResult::Complete;
-            }
-            __builtin_unreachable();
-        }
-
-    }  // namespace
-
-    void CodeObject::visit_weak_reference_units(HeapObject *obj,
-                                                WeakUnitVisitor visitor)
-    {
-        assert(obj->native_layout_id() == native_layout);
-        if constexpr(UseTracingGC)
-            return;
-
-        auto &caches = static_cast<CodeObject *>(obj)->inline_caches;
-        inline_cache_detail::visit_entries(
-            caches, [&]<typename Cache>(Cache &cache) {
-                visitor(WeakRepairUnit::bind<repair_cache_unit<Cache>>(cache));
-            });
     }
 
     void CodeObject::release_managed_references(HeapObject *obj)

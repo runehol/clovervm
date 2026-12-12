@@ -235,41 +235,6 @@ TEST(VMPersistentRoots, DispatchNameRewritesPreserveNativePointersAndScalars)
     restore_vm_roots(originals);
 }
 
-TEST(VMPersistentRoots, ReclamationCombinesVMAndThreadRoots)
-{
-    if constexpr(cl::UseTracingGC)
-        GTEST_SKIP() << "Requires deferred reference counting";
-
-    test::VmTestContext context;
-    VirtualMachine &vm = context.vm();
-    ThreadState &thread = *context.thread();
-    ThreadState::ActivationScope activation(&thread);
-    ModuleObject *original = vm.global_builtins_module().extract();
-    auto name = vm.get_or_create_interned_string_value(L"rooted-builtins");
-    ModuleObject *module =
-        context.make_test_module_object(name, Value::from_oop(original));
-    ValidityCell *native = thread.make_internal_raw<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable);
-    thread.add_to_zero_count_table_if_needed(module);
-    thread.add_to_zero_count_table_if_needed(native);
-    ASSERT_EQ(0, module->refcount());
-    ASSERT_EQ(0, native->refcount());
-    vm.set_global_builtins_module(module);
-    {
-        ScopedRoot root(thread, HeapReferenceSlot(&native));
-        vm.run_heap_reclamation();
-        EXPECT_EQ(0, module->refcount());
-        EXPECT_EQ(0, native->refcount());
-        EXPECT_TRUE(thread.zero_count_table_contains_for_testing(module));
-        EXPECT_TRUE(thread.zero_count_table_contains_for_testing(native));
-        EXPECT_EQ(module, vm.global_builtins_module().extract());
-    }
-    vm.set_global_builtins_module(original);
-    vm.run_heap_reclamation();
-    EXPECT_FALSE(thread.zero_count_table_contains_for_testing(module));
-    EXPECT_FALSE(thread.zero_count_table_contains_for_testing(native));
-}
-
 TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
 {
     test::VmTestContext context;
@@ -302,7 +267,6 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
         unsigned polls = 0;
     };
     auto check_at_poll = [&]([[maybe_unused]] bool installed) {
-#if CLOVER_USE_TRACING_GC
         TraceExpectation expected{module, child.as.ptr, installed};
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &marks) {
@@ -313,25 +277,18 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
                 EXPECT_EQ(state.installed, marks.is_marked(state.child));
             },
             &expected);
-#endif
         vm.safepoint_requests().request_poll_for_testing();
         Value result = thread.run_clovervm_code_object(program.extract());
         EXPECT_EQ(Value::from_smi(42), result);
-#if CLOVER_USE_TRACING_GC
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_GT(expected.polls, 0u);
-#endif
     };
 
     vm.set_global_builtins_module(module);
     check_at_poll(true);
-    bool survived = cl::UseTracingGC ||
-                    thread.zero_count_table_contains_for_testing(module);
     EXPECT_EQ(module, vm.global_builtins_module().extract());
-    if(survived)
-        EXPECT_EQ(child, module->get_own_property(attribute));
+    EXPECT_EQ(child, module->get_own_property(attribute));
 
     vm.set_global_builtins_module(original);
-    ASSERT_TRUE(survived);
     check_at_poll(false);
 }

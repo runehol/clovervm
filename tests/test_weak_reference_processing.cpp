@@ -123,21 +123,12 @@ namespace
 
         void rewrite_cache_targets(bool reverse = false)
         {
-            if constexpr(UseTracingGC)
-            {
-                EXPECT_TRUE(units().empty());
-                owner.get()->inline_caches.visit_strong_slots(
-                    [&](HeapReferenceSlot slot) {
-                        slot.rewrite_pointer(
-                            resolve(slot.load_pointer(), reverse));
-                    });
-            }
-            else
-            {
-                repair_late_units(owner.get(), [&](HeapObject *target) {
-                    return resolve(target, reverse);
+
+            EXPECT_TRUE(units().empty());
+            owner.get()->inline_caches.visit_strong_slots(
+                [&](HeapReferenceSlot slot) {
+                    slot.rewrite_pointer(resolve(slot.load_pointer(), reverse));
                 });
-            }
         }
 
         void populate()
@@ -240,14 +231,6 @@ namespace
         }
     };
 
-    class WeakCacheRepair : public WeakReferenceProcessing
-    {
-        void SetUp() override
-        {
-            if constexpr(UseTracingGC)
-                GTEST_SKIP() << "Tracing caches have no weak repair units";
-        }
-    };
 }  // namespace
 
 TEST_F(WeakReferenceProcessing, InvalidGuardMissesUntilReplaced)
@@ -259,7 +242,6 @@ TEST_F(WeakReferenceProcessing, InvalidGuardMissesUntilReplaced)
     old_cell.get()->invalidate();
 
     EXPECT_FALSE(call.guard.matches(callable));
-#if CLOVER_USE_TRACING_GC
     auto check_marks = [&](bool replaced) {
         auto selected = context.vm().stable_spaces_for_testing();
         gc::CloverHeapAdapter marks(&selected);
@@ -272,11 +254,8 @@ TEST_F(WeakReferenceProcessing, InvalidGuardMissesUntilReplaced)
         EXPECT_EQ(replaced, marks.is_marked(new_function.get()));
     };
     check_marks(false);
-#endif
     call.guard = CallTargetGuard::exact(new_function.get(), new_cell.get());
-#if CLOVER_USE_TRACING_GC
     check_marks(true);
-#endif
     EXPECT_TRUE(call.guard.matches(Value::from_oop(new_function.get())));
 }
 
@@ -406,167 +385,6 @@ TEST_F(WeakReferenceProcessing, DescriptorMutationsRewriteBothValues)
         EXPECT_EQ(Value::from_oop(new_function.get()),
                   cache.plan.descriptor_hook);
     }
-
-    if constexpr(UseTracingGC)
-        return;
-
-    for(HeapObject *dead:
-        std::array<HeapObject *, 2>{old_value.extract(), old_function.get()})
-    {
-        populate_plan(AttributeMutationPlanKind::DescriptorSet);
-        repair_late_units(owner.get(), [&](HeapObject *object) {
-            return object == dead ? nullptr : resolve(object);
-        });
-        EXPECT_EQ(nullptr, cache.receiver_shape);
-        EXPECT_EQ(nullptr, cache.lookup_validity_cell);
-    }
-}
-
-TEST_F(WeakCacheRepair, DeadTargetsResetWholeEntriesAcrossAllFamilies)
-{
-    for(HeapObject *dead: sources())
-    {
-        SCOPED_TRACE(dead);
-        populate();
-        repair_late_units(owner.get(), [&](HeapObject *object) {
-            return object == dead ? nullptr : resolve(object);
-        });
-        auto &caches = owner.get()->inline_caches;
-        bool receiver_dead = dead == old_shape.get() || dead == old_cell.get();
-        for(size_t idx = 0; idx < caches.attribute_read_caches.size(); ++idx)
-        {
-            bool cleared = receiver_dead ||
-                           (idx == 0 ? dead == old_value.extract()
-                                     : dead == old_module.get()) ||
-                           (idx >= 2 && dead == old_function.get());
-            const auto &cache = caches.attribute_read_caches[idx];
-            EXPECT_EQ(cleared, cache.receiver_shape == nullptr);
-            if(cleared)
-            {
-                EXPECT_EQ(nullptr, cache.lookup_validity_cell);
-                EXPECT_EQ(nullptr, cache.plan.storage_owner);
-                EXPECT_TRUE(cache.plan.constant_or_getter.is_not_present());
-            }
-        }
-        for(size_t idx = 0; idx < caches.attribute_mutation_caches.size();
-            ++idx)
-        {
-            bool cleared = receiver_dead ||
-                           (idx == 0 && dead == old_module.get()) ||
-                           ((idx == 1 || idx == 2) && dead == old_next.get());
-            const auto &cache = caches.attribute_mutation_caches[idx];
-            EXPECT_EQ(cleared, cache.receiver_shape == nullptr);
-            if(cleared)
-            {
-                EXPECT_EQ(nullptr, cache.lookup_validity_cell);
-                EXPECT_EQ(AttributeMutationPlanKind::StoreExisting,
-                          cache.plan.kind);
-                EXPECT_EQ(nullptr, cache.plan.storage_owner);
-                EXPECT_EQ(-1, cache.plan.physical_idx);
-            }
-        }
-        bool global_dead = dead == old_cell.get() || dead == old_module.get();
-        EXPECT_EQ(global_dead,
-                  caches.module_global_read_caches[0].lookup_validity_cell ==
-                      nullptr);
-        EXPECT_EQ(
-            global_dead,
-            caches.module_global_mutation_caches[0].lookup_validity_cell ==
-                nullptr);
-        if(global_dead)
-        {
-            EXPECT_EQ(nullptr,
-                      caches.module_global_read_caches[0].slot.storage_owner);
-            EXPECT_EQ(nullptr, caches.module_global_mutation_caches[0]
-                                   .store_existing.storage_owner);
-        }
-        bool call_dead = dead == old_function.get() || dead == old_code.get() ||
-                         dead == old_cell.get();
-        const auto &call = caches.function_call_caches[0];
-        const auto &keyword = caches.keyword_call_caches[0];
-        EXPECT_EQ(call_dead, call.function == nullptr);
-        bool keyword_dead = call_dead || dead == old_shape.get();
-        EXPECT_EQ(keyword_dead, keyword.function == nullptr);
-        if(call_dead)
-        {
-            EXPECT_EQ(nullptr, call.guard.identity);
-            EXPECT_EQ(nullptr, call.code_object);
-            EXPECT_EQ(nullptr, call.guard.validity_cell);
-            EXPECT_EQ(UINT32_MAX, call.n_args);
-        }
-        if(keyword_dead)
-        {
-            EXPECT_EQ(nullptr, keyword.guard.identity);
-            EXPECT_EQ(nullptr, keyword.code_object);
-            EXPECT_EQ(nullptr, keyword.guard.validity_cell);
-            EXPECT_EQ(nullptr, keyword.keyword_dest_regs);
-            EXPECT_EQ(UINT8_MAX, keyword.n_pos_args);
-            EXPECT_EQ(ReceiverBinding::None, keyword.receiver_binding);
-            EXPECT_EQ(CallTargetGuardKind::Empty, keyword.guard.kind);
-        }
-        bool expanded_dead =
-            dead == old_function.get() || dead == old_cell.get();
-        const auto &expanded = caches.expanded_call_caches[0];
-        EXPECT_EQ(expanded_dead, expanded.function == nullptr);
-        if(expanded_dead)
-        {
-            EXPECT_EQ(nullptr, expanded.guard.identity);
-            EXPECT_EQ(nullptr, expanded.guard.validity_cell);
-            EXPECT_EQ(nullptr, expanded.binding_plan);
-            EXPECT_EQ(ExpandedCallMode::General, expanded.mode);
-        }
-        bool operator_dead = receiver_dead || dead == old_next.get() ||
-                             dead == old_function.get() ||
-                             dead == old_code.get();
-        const auto &op = caches.operator_caches[0];
-        EXPECT_EQ(operator_dead, op.empty());
-        if(operator_dead)
-        {
-            EXPECT_FALSE(op.operand_shape_keys[1].is_valid());
-            EXPECT_EQ(nullptr, op.operand_lookup_validity_cells[0]);
-            EXPECT_EQ(nullptr, op.operand_lookup_validity_cells[1]);
-            EXPECT_EQ(nullptr, op.function);
-            EXPECT_EQ(nullptr, op.code_object);
-            EXPECT_TRUE(op.trusted_handler.is_null());
-            EXPECT_EQ(UINT32_MAX, op.resume_index);
-        }
-        repair_late_units(owner.get(), [&](HeapObject *object) {
-            return resolve(object, true);
-        });
-    }
-}
-
-TEST_F(WeakCacheRepair, CallGuardsAndResolvedFunctionsCanDieIndependently)
-{
-    for(HeapObject *dead:
-        std::array<HeapObject *, 2>{old_value.extract(), old_function.get()})
-    {
-        SCOPED_TRACE(dead);
-        populate();
-        auto &caches = owner.get()->inline_caches;
-        // Constructor-call caches can guard a different object from the
-        // resolved function. Test each weak role without invoking the cache.
-        caches.function_call_caches[0].guard =
-            CallTargetGuard::exact(old_value.extract());
-        caches.keyword_call_caches[0].guard =
-            CallTargetGuard::exact(old_value.extract());
-        caches.expanded_call_caches[0].guard =
-            CallTargetGuard::exact(old_value.extract());
-        repair_late_units(owner.get(), [&](HeapObject *object) {
-            return object == dead ? nullptr : resolve(object);
-        });
-        EXPECT_EQ(nullptr, caches.function_call_caches[0].guard.identity);
-        EXPECT_EQ(nullptr, caches.function_call_caches[0].function);
-        EXPECT_EQ(nullptr, caches.keyword_call_caches[0].guard.identity);
-        EXPECT_EQ(nullptr, caches.keyword_call_caches[0].function);
-        EXPECT_EQ(nullptr, caches.keyword_call_caches[0].keyword_dest_regs);
-        EXPECT_EQ(nullptr, caches.expanded_call_caches[0].guard.identity);
-        EXPECT_EQ(nullptr, caches.expanded_call_caches[0].function);
-        EXPECT_EQ(nullptr, caches.expanded_call_caches[0].binding_plan);
-        repair_late_units(owner.get(), [&](HeapObject *object) {
-            return resolve(object, true);
-        });
-    }
 }
 
 TEST_F(WeakReferenceProcessing,
@@ -583,11 +401,8 @@ TEST_F(WeakReferenceProcessing,
         resolve(object);  // Reject inline, sentinel and native bits.
         return object;
     };
-    if constexpr(UseTracingGC)
-        caches.visit_strong_slots(
-            [&](HeapReferenceSlot slot) { check(slot.load_pointer()); });
-    else
-        repair_late_units(owner.get(), check);
+    caches.visit_strong_slots(
+        [&](HeapReferenceSlot slot) { check(slot.load_pointer()); });
     EXPECT_GT(calls, 0u);
     EXPECT_EQ(ShapeKey::from_value(Value::from_smi(7)),
               caches.operator_caches[0].operand_shape_keys[0]);
@@ -602,10 +417,9 @@ TEST_F(WeakReferenceProcessing,
     caches.operator_caches.resize(1);
     caches.attribute_read_caches.emplace_back().plan =
         AttributeReadPlan::constant(Value::from_smi(1));
-    if constexpr(UseTracingGC)
-        caches.visit_strong_slots([](HeapReferenceSlot) {
-            ADD_FAILURE() << "empty or immediate cache slot";
-        });
+    caches.visit_strong_slots([](HeapReferenceSlot) {
+        ADD_FAILURE() << "empty or immediate cache slot";
+    });
     repair_late_units(owner.get(), [&](HeapObject *object) -> HeapObject * {
         ADD_FAILURE() << "empty cache reached resolver: " << object;
         return nullptr;
@@ -659,222 +473,10 @@ TEST_F(WeakReferenceProcessing,
               child->lookup_transition(name, ShapeTransitionVerb::Delete));
 }
 
-TEST_F(WeakCacheRepair, ClearingExpandedPlanReleasesOnlyItsStrongOwnership)
+TEST_F(WeakReferenceProcessing, InlineCachesExposeNoWeakUnits)
 {
     populate();
-    // Keep this name exclusively in the strong plan, not also in a weak
-    // constant-value cache from populate().
-    owner.get()->inline_caches.attribute_read_caches.clear();
-    auto &expanded = owner.get()->inline_caches.expanded_call_caches[0];
-    expanded.binding_plan->keyword_names.emplace_back(old_value.value());
-    String *plan_only = thread->make_object_raw<String>(L"plan-only");
-    expanded.binding_plan->keyword_names.emplace_back(
-        TValue<String>::from_oop(plan_only));
-    ASSERT_EQ(cl::test::expected_refcount(2), old_value.extract()->refcount());
-    ASSERT_EQ(cl::test::expected_refcount(1), plan_only->refcount());
-    repair_late_units(owner.get(), [&](HeapObject *object) -> HeapObject * {
-        // A strongly owned keyword is not weak: it must
-        // not reach this resolver.
-        EXPECT_NE(old_value.extract(), object);
-        EXPECT_NE(plan_only, object);
-        return object;
-    });
-    EXPECT_NE(nullptr, expanded.binding_plan);
-    EXPECT_EQ(cl::test::expected_refcount(2), old_value.extract()->refcount());
-    size_t zct_size = thread->zero_count_table_size();
-    repair_late_units(owner.get(), [&](HeapObject *object) {
-        return object == old_function.get() ? nullptr : object;
-    });
-    EXPECT_EQ(nullptr, expanded.binding_plan);
-    EXPECT_EQ(nullptr, expanded.guard.identity);
-    EXPECT_EQ(cl::test::expected_refcount(1), old_value.extract()->refcount());
-    EXPECT_EQ(zct_size + (cl::UseTracingGC ? 0 : 1),
-              thread->zero_count_table_size());
-    EXPECT_EQ(0, plan_only->refcount());
-    EXPECT_EQ(cl::UseTracingGC ? HeapLifecycleState::Normal
-                               : HeapLifecycleState::InZct,
-              plan_only->lifecycle_state());
-    EXPECT_EQ(!cl::UseTracingGC,
-              thread->zero_count_table_contains_for_testing(plan_only));
-}
-
-TEST_F(WeakReferenceProcessing,
-       EnumerationExposesIndividualEntriesWithoutRepair)
-{
-    populate();
-    auto &caches = owner.get()->inline_caches;
-    std::vector<void *> expected;
-    auto append = [&](auto &table) {
-        for(auto &entry: table)
-        {
-            expected.push_back(&entry);
-        }
-    };
-    append(caches.attribute_read_caches);
-    append(caches.attribute_mutation_caches);
-    append(caches.module_global_read_caches);
-    append(caches.module_global_mutation_caches);
-    append(caches.function_call_caches);
-    append(caches.keyword_call_caches);
-    append(caches.expanded_call_caches);
-    append(caches.operator_caches);
-    auto *binding = caches.expanded_call_caches[0].binding_plan.get();
-    auto *keyword = caches.keyword_call_caches[0].keyword_dest_regs.get();
-    auto enumerated = units();
-    if constexpr(UseTracingGC)
-    {
-        EXPECT_TRUE(enumerated.empty());
-        return;
-    }
-    ASSERT_EQ(16u, enumerated.size());
-    ASSERT_EQ(expected.size(), enumerated.size());
-    for(size_t idx = 0; idx < expected.size(); ++idx)
-    {
-        EXPECT_EQ(expected[idx], enumerated[idx].address);
-        EXPECT_NE(nullptr, enumerated[idx].repair);
-    }
-    EXPECT_EQ(old_shape.get(), caches.attribute_read_caches[0].receiver_shape);
-    EXPECT_EQ(old_value.raw_value(),
-              caches.attribute_read_caches[0].plan.constant_or_getter);
-    EXPECT_EQ(binding, caches.expanded_call_caches[0].binding_plan.get());
-    EXPECT_EQ(keyword, caches.keyword_call_caches[0].keyword_dest_regs.get());
-}
-
-TEST_F(WeakCacheRepair, PendingFieldsDoNotShortCircuitAnyCacheFamily)
-{
-    // Independent counts from populate()'s active arms. Function guards and
-    // function targets can be the same object but are distinct weak fields.
-    // The function-binding and descriptor read plans have a weak getter.
-    constexpr std::array<size_t, 7> expected_calls = {3, 10, 8, 12, 3, 16, 1};
-    constexpr std::array<size_t, 7> expected_pending_units = {3, 8,  8, 12,
-                                                              3, 16, 1};
-    auto targets = sources();
-    for(size_t pending = 0; pending < targets.size(); ++pending)
-    {
-        SCOPED_TRACE(pending);
-        populate();
-        auto enumerated = units();
-        std::array<size_t, 7> calls{};
-        std::vector<WeakRepairUnit> deferred;
-        for(WeakRepairUnit unit: enumerated)
-        {
-            gc::WeakRepairResult result =
-                unit.try_repair([&](HeapObject *object) {
-                    bool found = false;
-                    for(size_t idx = 0; idx < targets.size(); ++idx)
-                    {
-                        if(object == targets[idx])
-                        {
-                            ++calls[idx];
-                            found = true;
-                        }
-                    }
-                    EXPECT_TRUE(found);
-                    return object == targets[pending]
-                               ? WeakResolution::pending()
-                               : WeakResolution::resolved(object);
-                });
-            if(result == gc::WeakRepairResult::Pending)
-            {
-                deferred.push_back(unit);
-            }
-        }
-        EXPECT_EQ(expected_calls, calls);
-        EXPECT_EQ(expected_pending_units[pending], deferred.size());
-        for(WeakRepairUnit unit: deferred)
-        {
-            EXPECT_EQ(gc::WeakRepairResult::Complete,
-                      unit.try_repair([](HeapObject *object) {
-                          return WeakResolution::resolved(object);
-                      }));
-        }
-    }
-}
-
-TEST_F(WeakCacheRepair, PartialRepairDefersOnlyOneAdjacentEntry)
-{
-    populate();
-    auto enumerated = units();
-    auto &caches = owner.get()->inline_caches;
-    std::vector<WeakRepairUnit> deferred;
-    for(WeakRepairUnit unit: enumerated)
-    {
-        gc::WeakRepairResult result = unit.try_repair([&](HeapObject *object) {
-            if(unit.address == &caches.attribute_read_caches[0] &&
-               object == old_shape.get())
-            {
-                return WeakResolution::pending();
-            }
-            return WeakResolution::resolved(resolve(object));
-        });
-        if(result == gc::WeakRepairResult::Pending)
-        {
-            deferred.push_back(unit);
-        }
-    }
-    ASSERT_EQ(1u, deferred.size());
-    EXPECT_EQ(&caches.attribute_read_caches[0], deferred[0].address);
-    EXPECT_EQ(old_shape.get(), caches.attribute_read_caches[0].receiver_shape);
-    EXPECT_EQ(new_cell.get(),
-              caches.attribute_read_caches[0].lookup_validity_cell);
-    EXPECT_EQ(new_value.raw_value(),
-              caches.attribute_read_caches[0].plan.constant_or_getter);
-    EXPECT_EQ(new_shape.get(), caches.attribute_read_caches[1].receiver_shape);
-    size_t late_calls = 0;
-    EXPECT_EQ(gc::WeakRepairResult::Complete,
-              deferred[0].try_repair([&](HeapObject *object) {
-                  ++late_calls;
-                  EXPECT_TRUE(object == old_shape.get() ||
-                              object == new_cell.get() ||
-                              object == new_value.extract());
-                  return WeakResolution::resolved(
-                      object == old_shape.get() ? new_shape.get() : object);
-              }));
-    EXPECT_EQ(3u, late_calls);
-    EXPECT_EQ(new_shape.get(), caches.attribute_read_caches[0].receiver_shape);
-    // Restore simulated relocations before ordinary RC teardown.
-    repair_late_units(
-        owner.get(), [&](HeapObject *object) { return resolve(object, true); });
-}
-
-TEST_F(WeakCacheRepair, DeadDominatesPendingAndReleasesExpandedPlan)
-{
-    populate();
-    auto &expanded = owner.get()->inline_caches.expanded_call_caches[0];
-    expanded.binding_plan->keyword_names.emplace_back(old_value.value());
-    ASSERT_EQ(cl::test::expected_refcount(2), old_value.extract()->refcount());
-    auto enumerated = units();
-    size_t calls = 0;
-    for(WeakRepairUnit unit: enumerated)
-    {
-        if(unit.address != &expanded)
-        {
-            continue;
-        }
-        EXPECT_EQ(gc::WeakRepairResult::Complete,
-                  unit.try_repair([&](HeapObject *object) {
-                      ++calls;
-                      EXPECT_TRUE(object == old_function.get() ||
-                                  object == old_cell.get());
-                      return object == old_function.get()
-                                 ? WeakResolution::pending()
-                                 : WeakResolution::dead();
-                  }));
-    }
-    EXPECT_EQ(3u, calls);
-    EXPECT_EQ(nullptr, expanded.binding_plan);
-    EXPECT_EQ(nullptr, expanded.function);
-    EXPECT_EQ(nullptr, expanded.guard.validity_cell);
-    EXPECT_EQ(nullptr, expanded.guard.identity);
-    EXPECT_EQ(cl::test::expected_refcount(1), old_value.extract()->refcount());
-    // Resetting one entry must not invalidate any other stored unit's address.
-    for(WeakRepairUnit unit: enumerated)
-    {
-        EXPECT_EQ(gc::WeakRepairResult::Complete,
-                  unit.try_repair([](HeapObject *object) {
-                      return WeakResolution::resolved(object);
-                  }));
-    }
+    EXPECT_TRUE(units().empty());
 }
 
 TEST_F(WeakReferenceProcessing, ShapeBacklinkCanBeDeferredWithoutMutation)

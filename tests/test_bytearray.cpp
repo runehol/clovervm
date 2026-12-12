@@ -252,7 +252,6 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
     }
 }
 
-#if CLOVER_USE_TRACING_GC
 TEST(ByteArray, SliceAssignmentRootsIndexAcrossIterableCollection)
 {
     test::VmTestContext context;
@@ -286,7 +285,6 @@ target == bytearray(b'abX')
     EXPECT_EQ(Value::True(), result);
     EXPECT_TRUE(saw_slice);
 }
-#endif
 
 TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
 {

@@ -84,7 +84,6 @@ namespace cl
         EXPECT_EQ(PendingExceptionKind::None, thread->pending_exception_kind());
     }
 
-#if CLOVER_USE_TRACING_GC
     TEST(ThreadState, StableAllocationsOutliveTheirThread)
     {
         VirtualMachine vm;
@@ -130,7 +129,6 @@ namespace cl
         EXPECT_EQ(1u, shape->transition_count());
         EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
     }
-#endif
 
     TEST(ThreadState, AllocationLeavesZeroRefcountObjectOutOfZct)
     {
@@ -171,143 +169,15 @@ namespace cl
             list->write_existing_storage_location_returning_zero_ref(location,
                                                                      value);
         auto *old_element = cells.write_slot_returning_zero_ref(0, value);
-        EXPECT_EQ(UseTracingGC ? nullptr : property, old_property);
-        EXPECT_EQ(UseTracingGC ? nullptr : element, old_element);
+        EXPECT_EQ(nullptr, old_property);
+        EXPECT_EQ(nullptr, old_element);
         EXPECT_EQ(value, list->read_storage_location(location));
         EXPECT_EQ(value, cells[0]);
         EXPECT_EQ(test::expected_refcount(2), replacement->refcount());
         thread->add_to_zero_count_table_if_needed(property);
         thread->add_to_zero_count_table_if_needed(element);
-        EXPECT_EQ(!UseTracingGC,
-                  thread->zero_count_table_contains_for_testing(property));
-        EXPECT_EQ(!UseTracingGC,
-                  thread->zero_count_table_contains_for_testing(element));
-    }
-
-    TEST(ThreadState, ZeroRefcountEnqueueIsUnique)
-    {
-        if constexpr(cl::UseTracingGC)
-            GTEST_SKIP() << "Requires deferred reference counting";
-
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active_thread(thread);
-
-        size_t zct_size_before = thread->zero_count_table_size();
-        String *string = thread->make_object_raw<String>(L"zct");
-        thread->add_to_zero_count_table_if_needed(string);
-        ASSERT_EQ(zct_size_before + 1, thread->zero_count_table_size());
-
-        thread->add_to_zero_count_table_if_needed(string);
-
-        EXPECT_EQ(HeapLifecycleState::InZct, string->lifecycle_state());
-        EXPECT_EQ(zct_size_before + 1, thread->zero_count_table_size());
-    }
-
-    TEST(ThreadState, DecrefToZeroDoesNotDuplicateExistingZctEntry)
-    {
-        if constexpr(cl::UseTracingGC)
-            GTEST_SKIP() << "Requires deferred reference counting";
-
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active_thread(thread);
-
-        size_t zct_size_before = thread->zero_count_table_size();
-        String *string = thread->make_object_raw<String>(L"zct");
-        thread->add_to_zero_count_table_if_needed(string);
-        ASSERT_EQ(zct_size_before + 1, thread->zero_count_table_size());
-
-        incref_heap_ptr(string);
-        EXPECT_EQ(1, string->refcount());
-        decref_heap_ptr(string);
-
-        EXPECT_EQ(0, string->refcount());
-        EXPECT_EQ(HeapLifecycleState::InZct, string->lifecycle_state());
-        EXPECT_EQ(zct_size_before + 1, thread->zero_count_table_size());
-    }
-
-    TEST(ThreadState, AdoptReclamationStateMovesZctOwnership)
-    {
-        if constexpr(cl::UseTracingGC)
-            GTEST_SKIP() << "Requires deferred reference counting";
-
-        test::VmTestContext context;
-        ThreadState *parent = context.thread();
-        size_t parent_zct_size = parent->zero_count_table_size();
-        String *string;
-        SlabAllocator *slab;
-
-        {
-            ThreadState child(&context.vm());
-            {
-                ThreadState::ActivationScope active_child(&child);
-                string = child.make_object_raw<String>(L"adopted-zct");
-                child.add_to_zero_count_table_if_needed(string);
-            }
-            slab = SlabAllocator::from_object(string);
-            ASSERT_EQ(2u, slab->slab_pin_count());
-            ASSERT_TRUE(child.zero_count_table_contains_for_testing(string));
-
-            parent->adopt_reclamation_state_from(child);
-
-            EXPECT_EQ(0u, child.zero_count_table_size());
-            EXPECT_EQ(parent_zct_size + 1, parent->zero_count_table_size());
-            EXPECT_TRUE(parent->zero_count_table_contains_for_testing(string));
-        }
-
-        EXPECT_TRUE(
-            context.vm().get_slab_pool().contains_active_address_for_testing(
-                string));
-        EXPECT_EQ(1u, slab->slab_pin_count());
-        EXPECT_TRUE(parent->zero_count_table_contains_for_testing(string));
-    }
-
-    TEST(ThreadState, OwnedValueOverwriteEnqueuesReleasedObject)
-    {
-        if constexpr(cl::UseTracingGC)
-            GTEST_SKIP() << "Requires deferred reference counting";
-
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active_thread(thread);
-        String *old_string = thread->make_object_raw<String>(L"old-owned");
-        String *new_string = thread->make_object_raw<String>(L"new-owned");
-        Owned<Value> owner(Value::from_oop(old_string));
-        Owned<Value> keep_new(Value::from_oop(new_string));
-        ASSERT_FALSE(thread->zero_count_table_contains_for_testing(old_string));
-        ASSERT_EQ(HeapLifecycleState::Normal, old_string->lifecycle_state());
-
-        owner = Value::from_oop(new_string);
-
-        EXPECT_EQ(0, old_string->refcount());
-        EXPECT_EQ(HeapLifecycleState::InZct, old_string->lifecycle_state());
-        EXPECT_TRUE(thread->zero_count_table_contains_for_testing(old_string));
-        EXPECT_FALSE(thread->zero_count_table_contains_for_testing(new_string));
-    }
-
-    TEST(ThreadState, MemberValueOverwriteEnqueuesReleasedObject)
-    {
-        if constexpr(cl::UseTracingGC)
-            GTEST_SKIP() << "Requires deferred reference counting";
-
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active_thread(thread);
-        String *old_string = thread->make_object_raw<String>(L"old-member");
-        String *new_string = thread->make_object_raw<String>(L"new-member");
-        Member<Value> member(Value::from_oop(old_string));
-        Owned<Value> keep_new(Value::from_oop(new_string));
-        ASSERT_FALSE(thread->zero_count_table_contains_for_testing(old_string));
-        ASSERT_EQ(HeapLifecycleState::Normal, old_string->lifecycle_state());
-
-        member = Value::from_oop(new_string);
-
-        EXPECT_EQ(0, old_string->refcount());
-        EXPECT_EQ(HeapLifecycleState::InZct, old_string->lifecycle_state());
-        EXPECT_TRUE(thread->zero_count_table_contains_for_testing(old_string));
-        EXPECT_FALSE(thread->zero_count_table_contains_for_testing(new_string));
-        member.release_ref();
+        EXPECT_FALSE(thread->zero_count_table_contains_for_testing(property));
+        EXPECT_FALSE(thread->zero_count_table_contains_for_testing(element));
     }
 
     TEST(ThreadState, ExactContainerShapesAreCachedForBootstrapAndNewThreads)

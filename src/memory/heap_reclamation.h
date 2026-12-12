@@ -47,10 +47,6 @@ namespace cl
     void
     validate_zero_count_tables_for_reclamation(const ThreadStateList &threads);
 #endif
-    // The caller supplies the complete root set before any object is reclaimed.
-    void run_heap_reclamation(const ThreadStateList &threads,
-                              const ReclamationRootSet &roots);
-
 }  // namespace cl
 
 #endif  // CL_HEAP_RECLAMATION_H

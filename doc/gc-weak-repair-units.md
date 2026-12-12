@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Isolated collector and CloverVM layout/cache unit enumeration implemented; production copying and weak remembered-set integration remain deferred |
+| Implementation | Shape predecessors use weak repair. Inline caches use strong slots. Production copying and weak remembered sets remain deferred. |
 | Scope | Enumerated weak repair units, early resolution, exact-unit deferral, and coordinated payload invalidation |
 | Owning layers | Layout/cache code enumerates units and owns reset semantics; the generic collector owns resolution phase and deferred scheduling |
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
@@ -15,8 +15,8 @@ This is the weak-repair part of the
 It does not implement production weak-root or remembered-unit coverage.
 
 The [tracing cache decision](generational-copying-gc.md#inline-cache-references)
-supersedes the use of weak repair for production inline caches. Cache examples
-below describe the implemented isolated protocol and its tests. Keep the
+supersedes weak repair for inline caches in both the VM and the isolated
+collector. Cache examples below illustrate the former protocol. Keep the
 generic resolver, exact-unit deferral and coordinated reset semantics.
 `Shape::previous_shape` remains a concrete weak unit in the tracing build.
 
@@ -29,8 +29,7 @@ coverage. The runtime contracts below are not discharged merely by that model.
 A weak repair unit is an addressable object, embedded struct, or standalone
 field containing one or more weak references with coordinated invalidation
 semantics. Layout code enumerates units directly; they need not be reached by
-following heap pointers. Adjacent IC entries are distinct units. Do not defer
-the entire `CodeObject` merely because one entry has an unresolved target.
+following heap pointers. Defer only the unit with an unresolved target.
 
 Most targets outside the collected space need no late work. During the object's
 scan, resolve each unit as far as possible:
@@ -100,8 +99,8 @@ invalidation belongs inside that callback, not a second stored callback.
 
 ### Enumeration and Exact-Unit Deferral
 
-The adapter exposes `visit_weak_units(object, visitor)`. For a `CodeObject`, its
-layout implementation visits individual entries in each cache table, for example:
+The adapter exposes `visit_weak_units(object, visitor)`. The former cache
+implementation illustrated per-entry enumeration as follows.
 
 ```cpp
 for(auto &entry: code.inline_caches.attribute_read_caches)
@@ -156,29 +155,14 @@ owner-wide repair hook without growing the descriptor. Layouts without weak
 units do not invoke the visitor. `CloverHeapAdapter::visit_weak_units()` delegates
 to this common entry point; it still has no production copying operations.
 
-Shape enumerates one unit for its `previous_shape` field. CodeObject enumerates
-one unit per entry in all eight cache tables. Enumeration neither repairs nor
-changes ownership; the callback inspects every active weak field without
-short-circuiting Pending. Dead dominates Pending and resets the whole entry.
-Inline/invalid shape keys, null pointers, immediate tagged values, inactive
-payload arms, and native handler pointers never reach the resolver. A pending
-shape key retains its exact bits until a later repair.
+`Shape` enumerates one unit for its `previous_shape` field. The
+[layout tests](../tests/test_weak_reference_processing.cpp) verify deferral
+without mutation and check that populated code objects expose no weak units.
+The [strong slot visitor](../src/bytecode/code_object_strong_slots.h) scans
+active managed fields in all eight cache families. Cache invalidation,
+replacement and clearing still control the lifetime of native payloads.
 
-Callbacks use the entries' default-reset assignment to clear guards and payload
-together. Keyword-call reset frees its native register map; expanded-call reset
-releases its owned keyword-name plan. Successful pointer repair itself is
-RC-neutral and preserves storage class through `HeapReferenceSlot`. The caller
-must install an active thread when reset can enqueue zero-count objects, and
-must exclude reclamation, Python execution, safepoints, and table resizing.
-Resetting one entry does not invalidate another entry's repair-unit address.
-
-Existing fake-relocation tests now enumerate units and invoke their callbacks
-with a late resolver; there is no second runtime owner-wide repair path.
-Additional tests cover exact entry addresses, independent active-field counts
-across every cache family, partial repair with one adjacent deferred entry,
-pending/dead precedence, owned-plan release, and Shape backlink deferral.
-Real object movement and automatic weak remembered-unit discovery are not
-enabled or implied by this migration.
+### Historical verification before the tracing cutover
 
 CloverVM migration working-tree verification on 2026-10-31, based on
 `649dca5b`: all 92 focused layout/weak/collector tests passed. Full Debug
@@ -202,8 +186,8 @@ itself is not fault-injected.
 
 ### IC Repair and Payload Invalidation
 
-For an attribute-read IC, guards and active payload references belong to one
-unit. A schematic callback using the current entry's fields is:
+This historical example groups attribute-read guards and payload references
+in one weak unit. The current collector traces those fields strongly.
 
 ```cpp
 WeakRepairResult repair_attribute_read_ic(

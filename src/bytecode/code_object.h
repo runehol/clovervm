@@ -719,12 +719,9 @@ namespace cl
         static void destroy(HeapObject *obj);
         template <typename Visitor>
         void visit_custom_strong_slots(Visitor &&visitor);
-        static void visit_weak_reference_units(HeapObject *obj,
-                                               WeakUnitVisitor visitor);
 
         CL_DECLARE_CUSTOM_RELEASE(CodeObject, release_managed_references);
         CL_DECLARE_NATIVE_DESTROY(CodeObject, destroy);
-        CL_DECLARE_VISIT_WEAK_UNITS(CodeObject, visit_weak_reference_units);
         CL_DECLARE_STATIC_OBJECT_SIZE(CodeObject);
     };
 

@@ -20,7 +20,6 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "memory/allocation_pressure.h"
-#include "memory/gc_config.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
 #include "memory/safepoint_requests.h"
@@ -116,7 +115,6 @@ namespace cl
             safepoint_callback_context_for_testing_ = context;
         }
 
-#if CLOVER_USE_TRACING_GC
         gc::StableSpaces stable_spaces_for_testing() const;
         void set_allocation_budget_for_testing(size_t bytes)
         {
@@ -132,7 +130,6 @@ namespace cl
             safepoint_trace_context_for_testing_ = context;
         }
 
-#endif
         SlabPool &get_slab_pool() { return slab_pool; }
         size_t immortal_bytes_reserved_for_testing();
 
@@ -459,12 +456,10 @@ namespace cl
         friend class ThreadState;
 
         jit::CodeCache *make_code_cache();
-#if CLOVER_USE_TRACING_GC
         StableHeap *make_stable_heap();
         std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();
         void run_tracing_collection();
-#endif
 
         void register_trusted_handler_metadata(TrustedHandlerTarget target,
                                                TrustedHandlerMetadata metadata);
@@ -505,11 +500,9 @@ namespace cl
         SafepointRequests safepoint_requests_;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
-#if CLOVER_USE_TRACING_GC
         AllocationPressure allocation_pressure_{safepoint_requests_};
         // Thread exit leaves its allocations available to future sweeps.
         std::vector<std::unique_ptr<StableHeap>> stable_heaps;
-#endif
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;
         // Populated only during builtin registration; immutable afterward.
@@ -581,11 +574,9 @@ namespace cl
         bool fire_every_safepoint_for_testing_ = false;
         SafepointCallbackForTesting safepoint_callback_for_testing_ = nullptr;
         void *safepoint_callback_context_for_testing_ = nullptr;
-#if CLOVER_USE_TRACING_GC
         SafepointTraceObserverForTesting safepoint_trace_observer_for_testing_ =
             nullptr;
         void *safepoint_trace_context_for_testing_ = nullptr;
-#endif
     };
 
     template <typename Visitor>

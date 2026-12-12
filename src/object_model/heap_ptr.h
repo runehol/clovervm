@@ -1,7 +1,6 @@
 #ifndef CL_HEAP_PTR_H
 #define CL_HEAP_PTR_H
 
-#include "memory/gc_config.h"
 #include "object_model/heap_object.h"
 #include "object_model/value_tags.h"
 #include <cassert>
@@ -22,19 +21,7 @@ namespace cl
                value_interned_ptr_tag;
     }
 
-    static inline HeapObject *incref_heap_ptr(HeapObject *obj)
-    {
-        if constexpr(UseTracingGC)
-            return obj;
-
-        assert(obj == nullptr || heap_ptr_is_refcounted(obj) ||
-               heap_ptr_is_interned(obj));
-        if(heap_ptr_is_refcounted(obj))
-        {
-            ++obj->refcount();
-        }
-        return obj;
-    }
+    static inline HeapObject *incref_heap_ptr(HeapObject *obj) { return obj; }
 
     template <typename T> T *incref(T *t)
     {
@@ -45,18 +32,7 @@ namespace cl
 
     void add_to_active_zero_count_table_if_needed(HeapObject *obj);
 
-    static inline void decref_heap_ptr(HeapObject *obj)
-    {
-        if constexpr(UseTracingGC)
-            return;
-
-        assert(obj == nullptr || heap_ptr_is_refcounted(obj) ||
-               heap_ptr_is_interned(obj));
-        if(heap_ptr_is_refcounted(obj) && --obj->refcount() == 0)
-        {
-            add_to_active_zero_count_table_if_needed(obj);
-        }
-    }
+    static inline void decref_heap_ptr(HeapObject *) {}
 
     template <typename T> T *decref(T *t)
     {

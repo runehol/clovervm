@@ -3,7 +3,6 @@
 
 #include "bytecode/code_object.h"
 #include "bytecode/inline_cache_slots.h"
-#include "memory/gc_config.h"
 #include "runtime/expanded_call.h"
 
 namespace cl
@@ -58,10 +57,9 @@ namespace cl
         {
             visitor(HeapReferenceSlot(&constant));
         }
-        if constexpr(UseTracingGC)
-            inline_caches.visit_strong_slots(visitor);
+        inline_caches.visit_strong_slots(visitor);
 
-        // Expanded-call plans own their keyword names in both builds.
+        // Expanded-call plans own their keyword names.
         for(ExpandedCallInlineCache &cache: inline_caches.expanded_call_caches)
         {
             if(cache.binding_plan != nullptr)

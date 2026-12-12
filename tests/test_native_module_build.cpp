@@ -289,7 +289,7 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
             });
             // The importer's Root owns an RC reference in the RC build.
             // Only tracing publishes a writable native cell.
-            EXPECT_EQ(UseTracingGC ? 1u : 0u, owning_cells);
+            EXPECT_EQ(1u, owning_cells);
             observed.rewrote = true;
         },
         &observation);
@@ -403,11 +403,6 @@ run_import()
             ASSERT_TRUE(has_native_layout<Float>(*handle_slot));
             ASSERT_TRUE(has_native_layout<List>(*importer_slot));
             EXPECT_EQ(0, handle_slot->as.ptr->refcount());
-            if constexpr(!cl::UseTracingGC)
-            {
-                EXPECT_GT(obs.first->refcount(), 0);
-                EXPECT_GT(obs.second->refcount(), 0);
-            }
 
             auto *list = importer_slot->get_ptr<List>();
             ASSERT_EQ(1u, list->size());
@@ -417,11 +412,8 @@ run_import()
             obs.importer_value = *importer_slot;
             obs.handle_value = *handle_slot;
             obs.handle_slot = handle_slot;
-            if constexpr(!UseTracingGC)
-                ++obs.observations;
         },
         &observed);
-#if CLOVER_USE_TRACING_GC
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const gc::CloverHeapAdapter &marks) {
             auto &obs = *static_cast<Observation *>(opaque);
@@ -443,14 +435,11 @@ run_import()
                       obs.importer_value.get_ptr<List>()->item_unchecked(0));
         },
         &observed);
-#endif
 
     vm.set_fire_every_safepoint_for_testing(true);
     EXPECT_FALSE(
         thread->run_clovervm_code_object(importer).is_exception_marker());
-#if CLOVER_USE_TRACING_GC
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
-#endif
     vm.set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_EQ(2u, observed.observations);
 }

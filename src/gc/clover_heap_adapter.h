@@ -3,7 +3,6 @@
 
 #include "gc/evacuation_destinations.h"
 #include "gc/evacuation_sources.h"
-#include "memory/gc_config.h"
 #include "memory/heap_reference_slot.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/slab_allocator.h"
@@ -165,7 +164,7 @@ namespace cl::gc
             assert(!object->is_forwarded());
             // Drop stale dependencies before tracing the backing array.
             // Inline caches trace their own guards independently.
-            if(UseTracingGC && !evacuation_ &&
+            if(!evacuation_ &&
                object->native_layout_id() == NativeLayoutId::ClassObject)
                 static_cast<ClassObject *>(object)
                     ->compact_attached_validity_cells();

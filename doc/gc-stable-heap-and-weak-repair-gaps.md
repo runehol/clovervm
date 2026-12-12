@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Investigation |
 | Status | Proposed |
-| Implementation | Partial. RC is the default. The tracing build sweeps on allocation pressure, explicit collection requests and shutdown. |
+| Implementation | The VM runs full tracing collections at stable addresses. Moving collections remain isolated. |
 | Scope | Weak target lifetime, stable allocation during tracing, and safe storage reuse |
 | Owning layers | The collector decides liveness and ordering. Layouts own invalidation and teardown. The allocator owns slot geometry and reuse. |
 | Validated against | Stable heap and real-layout collector tests (2026-12-12) |
@@ -12,9 +12,9 @@
 
 **First production collector (stage 8).** Full, non-generational tracing
 visits weak units on reachable owners. Finish repair before native teardown
-and slot reuse (item 8). Item 1 remains a known RC defect. The
+and slot reuse (item 8). Item 1 records the former RC defect. The
 [tracing cache contract](generational-copying-gc.md#inline-cache-references)
-addresses it at the lifetime cutover and supersedes item 7.
+closes it and supersedes item 7.
 
 **Full movement (stage 9).** Scan weak units on all reachable owners.
 Repair surviving references before releasing any moving source slab.
@@ -27,7 +27,7 @@ collection skip old owners, and only then do full collections need to retire
 remembered records. See the [implementation plan](generational-copying-gc-implementation-plan.md#10-introduce-generational-collection).
 Checked items below record isolated coverage.
 
-- [1. Deferred RC validity-cell defect](#1-deferred-rc-validity-cell-defect)
+- [x] [1. Deferred RC validity-cell defect](#1-deferred-rc-validity-cell-defect)
 - [x] [2. Identify dead allocated slots](#2-identify-dead-allocated-slots)
 - [x] [3. Distinguish stable, immortal and moving storage](#3-distinguish-stable-immortal-and-moving-storage)
 - [x] [4. Handle stable slabs acquired during evacuation](#4-handle-stable-slabs-acquired-during-evacuation)
@@ -56,10 +56,10 @@ without running native destructors.
 
 ## 1. Deferred RC validity-cell defect
 
-**Reproduced.** A [module-global cache](../src/import_system/module_global_cache.h#L16)
+**Reproduced under the retired RC collector.** A [module-global cache](../src/import_system/module_global_cache.h#L16)
 holds a raw validity-cell pointer. A module shape change
 [invalidates and releases the cell](../src/builtin_types/module_object.cpp#L252).
-[RC reclamation](../src/memory/heap_reclamation.cpp#L145) can retire the cell
+RC reclamation could retire the cell
 while the code object still holds its address. The
 [next cache lookup](../src/runtime/interpreter.cpp#L3551) reads the validity
 flag through that pointer. Address reuse could make an obsolete guard pass.
@@ -72,16 +72,9 @@ reclamation the cache still held the address and the tracked allocation
 bitmap no longer contained it. The probe stopped before dereferencing retired
 storage. A false cache hit after reuse remains untested.
 
-**Deferred until tracing reclamation.** Leave RC cache handling unchanged.
-There is no interim retain/release protocol, cache registry or reclamation
-walk. The defect remains in the RC build. The RC build does not run the
-safepoint marking diagnostic.
-
-**Verify in the tracing build** from a fresh VM. Keep the code object reachable,
-invalidate the guard, collect and verify that the populated entry keeps the
-invalid cell alive. The next lookup must miss and observe the current binding.
-After replacement or clearing, collect again and verify that an otherwise
-unreachable guard can be reclaimed and reused.
+**Closed by stable tracing.** The [cache retention tests](../tests/test_gc_mark_phase.cpp)
+cover strong cache references and reuse after clearing. Invalidating a guard
+changes cache lookup semantics while the cache still keeps its target alive.
 
 ## 2. Identify dead allocated slots
 
@@ -168,9 +161,7 @@ that subsequent young stores are recorded exactly once.
 
 ## 7. Superseded weak cache reset
 
-The isolated [cache repair callback](../src/bytecode/code_object.cpp#L282)
-can drop an expanded-call plan when a guard dies. In the tracing build a populated
-cache keeps the guard live. Remove cache-specific weak callbacks at cutover.
+A populated cache keeps its guard live. Code objects no longer publish weak cache units.
 Plan cleanup remains part of replacement, clearing and owner teardown.
 Retain the generic [weak repair protocol](gc-weak-repair-units.md) for shape
 predecessors and future weak layouts.
@@ -188,8 +179,7 @@ The fixture checks that weak repair precedes retirement and that each dead
 slot is visited exactly once across two heaps. A dead cycle spans a regular
 slab and a dedicated oversized mapping. Both remain active through the last
 retirement. The surviving `CodeObject` keeps its resources while its dead
-neighbor's slot becomes reusable after publication. In the RC build, native
-containers release children outside the swept heaps into the zero-count table.
+neighbor's slot becomes reusable after publication.
 
 At a committed safepoint, a requested collection uses the same sweep after
 weak repair. The [VM tests](../tests/test_gc_mark_phase.cpp) check that a

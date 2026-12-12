@@ -959,7 +959,6 @@ TEST(Dict, PublicAssignmentKeepsPromotionWhenHashFails)
     EXPECT_EQ(0u, dict->size());
 }
 
-#if CLOVER_USE_TRACING_GC
 namespace
 {
     struct InsertionRootObservation
@@ -1056,7 +1055,6 @@ d
     EXPECT_EQ(Value::from_smi(7), entry.key);
     EXPECT_EQ(Value::from_smi(2), entry.value);
 }
-#endif
 
 TEST(Dict, SemanticApiSetItemPropagatesEqualityExceptionAfterPromotion)
 {
@@ -2538,35 +2536,6 @@ TEST(Dict, SetItemOverwritesExistingValue)
     EXPECT_EQ(Value::from_smi(99), get_dict_item(context.thread(), dict, key));
 }
 
-TEST(Dict, SetItemOverwriteEnqueuesOverwrittenObject)
-{
-    if constexpr(cl::UseTracingGC)
-        GTEST_SKIP() << "Requires deferred reference counting";
-
-    test::VmTestContext context;
-    ThreadState *thread = context.thread();
-    ThreadState::ActivationScope activation_scope(thread);
-    Dict *dict = thread->make_object_raw<Dict>();
-    Value key = make_string(context, L"shared");
-    Value old_value = make_string(context, L"old-dict");
-    Value new_value = make_string(context, L"new-dict");
-    Owned<Value> keep_dict(Value::from_oop(dict));
-    Owned<Value> keep_new(new_value);
-    HeapObject *old_object = old_value.as.ptr;
-    HeapObject *new_object = new_value.as.ptr;
-    set_dict_item(context.thread(), dict, key, old_value);
-    ASSERT_FALSE(thread->zero_count_table_contains_for_testing(old_object));
-    ASSERT_EQ(HeapLifecycleState::Normal, old_object->lifecycle_state());
-
-    set_dict_item(context.thread(), dict, key, new_value);
-
-    EXPECT_EQ(new_value, get_dict_item(context.thread(), dict, key));
-    EXPECT_EQ(0, old_object->refcount());
-    EXPECT_EQ(HeapLifecycleState::InZct, old_object->lifecycle_state());
-    EXPECT_TRUE(thread->zero_count_table_contains_for_testing(old_object));
-    EXPECT_FALSE(thread->zero_count_table_contains_for_testing(new_object));
-}
-
 TEST(Dict, SetItemOverwriteWithSameObjectDoesNotChangeOwnership)
 {
     test::VmTestContext context;
@@ -3720,15 +3689,14 @@ namespace
                 source.extract()
                     ->set_item(thread, Value::from_smi(2), Value::from_smi(20))
                     .has_exception());
-            Owned<TValue<Iterator>> iterator(
-                thread->make_object_value<Iterator>(source.value()));
+            Root<TValue<Iterator>> iterator(
+                thread, thread->make_object_value<Iterator>(source.value()));
             auto next_name =
                 context.vm().get_or_create_interned_string_value(L"__next__");
             auto hint_name = context.vm().get_or_create_interned_string_value(
                 L"__length_hint__");
             const int64_t owned_source_count = source.extract()->refcount();
             ASSERT_EQ(cl::test::expected_refcount(2), owned_source_count);
-            context.vm().run_heap_reclamation();
             ASSERT_FALSE(
                 thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());
@@ -3775,17 +3743,13 @@ namespace
                       source.extract()->refcount());
             EXPECT_EQ(Value::from_smi(0), thread->call_clovervm_method(
                                               iterator.raw_value(), hint_name));
-            source = thread->make_object_value<Dict>();
-            context.vm().run_heap_reclamation();
-            // Discarded item tuples can be discovered in the epoch slab scan,
-            // after ZCT processing. Their newly released children are reclaimed
-            // in the next epoch; this is independent of iterator source
-            // release.
-            context.vm().run_heap_reclamation();
-            // Sticky size errors keep the original source (and its payload)
-            // alive. Exhaustion and key errors release it while i stays alive.
+            // Only a sticky size error keeps the source alive through the
+            // iterator.
+            context.vm().safepoint_requests().request(
+                SafepointAction::Collection);
+            ASSERT_FALSE(context.run_file(L"pass\n").is_exception_marker());
             EXPECT_EQ(
-                cl::UseTracingGC || terminal_kind == 2,
+                terminal_kind == 2,
                 context.vm()
                     .get_slab_pool()
                     .contains_active_address_for_testing(payload_address));

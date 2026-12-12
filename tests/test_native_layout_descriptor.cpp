@@ -919,10 +919,10 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
         EXPECT_EQ(Value::from_oop(frame_float), resolve_handle(frame_handle));
         EXPECT_EQ(Value::from_oop(overflow_float),
                   resolve_handle(overflow_handle));
-        EXPECT_EQ(!cl::UseTracingGC,
-                  thread->zero_count_table_contains_for_testing(frame_float));
-        EXPECT_EQ(!cl::UseTracingGC,
-                  thread->zero_count_table_contains_for_testing(first_chunk));
+        EXPECT_FALSE(
+            thread->zero_count_table_contains_for_testing(frame_float));
+        EXPECT_FALSE(
+            thread->zero_count_table_contains_for_testing(first_chunk));
         EXPECT_DOUBLE_EQ(1.5, frame_float->value());
         EXPECT_DOUBLE_EQ(2.5, overflow_float->value());
     }
@@ -1288,7 +1288,7 @@ TEST(NativeLayoutDescriptor, CodeObjectUsesCustomReleaseDescriptor)
     EXPECT_EQ(CodeObject::release_managed_references, release.custom_release);
     EXPECT_EQ(CodeObject::destroy, release.destroy);
     EXPECT_TRUE(release.has_custom_strong_slots);
-    EXPECT_EQ(CodeObject::visit_weak_reference_units, release.visit_weak_units);
+    EXPECT_EQ(nullptr, release.visit_weak_units);
 
     const ObjectSizeDescriptor &object_size =
         native_layout_descriptor_for(CodeObject::native_layout).object_size;

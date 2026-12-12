@@ -73,7 +73,6 @@ TEST(BuiltinClassRoots, CanonicalRootsSurvivePublicRebindingAndDeletion)
     EXPECT_EQ(canonical, vm.builtin_class_by_name(name));
 }
 
-#if CLOVER_USE_TRACING_GC
 TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
 {
     test::VmTestContext context;
@@ -127,7 +126,6 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
     EXPECT_EQ(mro, canonical->get_mro_value());
 }
 
-#endif
 TEST(BuiltinClassRoots, FollowsOutgoingReferencesAndHandlesCycles)
 {
     test::VmTestContext context;

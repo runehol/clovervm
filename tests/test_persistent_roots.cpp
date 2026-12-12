@@ -321,11 +321,8 @@ run()
                         .is_exception_marker());
             }
             obs.selector_poll = true;
-            if constexpr(!UseTracingGC)
-                ++obs.selector_polls;
         },
         &observation);
-#if CLOVER_USE_TRACING_GC
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const gc::CloverHeapAdapter &marks) {
             auto &obs = *static_cast<Observation *>(opaque);
@@ -349,13 +346,10 @@ run()
             }
         },
         &observation);
-#endif
 
     vm.set_fire_every_safepoint_for_testing(true);
     Value caught = thread.run_clovervm_code_object(program);
-#if CLOVER_USE_TRACING_GC
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
-#endif
     vm.set_safepoint_callback_for_testing(nullptr, nullptr);
 
     ASSERT_EQ(1u, observation.selector_polls);
@@ -386,29 +380,4 @@ TEST(PersistentRoots, SafepointTraceMarksCompactStopIterationPayload)
 {
     check_safepoint_trace_of_pending_exception(
         PendingExceptionKind::StopIteration);
-}
-
-TEST(PersistentRoots, CachedShapeKeepsZeroCountObjectAliveUntilCacheIsRestored)
-{
-    if constexpr(cl::UseTracingGC)
-        GTEST_SKIP() << "Requires deferred reference counting";
-
-    test::VmTestContext context;
-    ThreadState &thread = *context.thread();
-    ThreadState::ActivationScope activation(&thread);
-    Shape *original = thread.get_exact_dict_general_shape();
-    Shape *cached = original->clone_with_flags(original->flags());
-    thread.add_to_zero_count_table_if_needed(cached);
-    ASSERT_EQ(0, cached->refcount());
-    thread.cache_exact_dict_shapes(thread.get_exact_dict_string_key_shape(),
-                                   cached);
-    context.vm().run_heap_reclamation();
-    EXPECT_EQ(0, cached->refcount());
-    EXPECT_TRUE(thread.zero_count_table_contains_for_testing(cached));
-    EXPECT_EQ(cached, thread.get_exact_dict_general_shape());
-
-    thread.cache_exact_dict_shapes(thread.get_exact_dict_string_key_shape(),
-                                   original);
-    context.vm().run_heap_reclamation();
-    EXPECT_FALSE(thread.zero_count_table_contains_for_testing(cached));
 }

@@ -226,45 +226,6 @@ TEST(HeapObjectHeader, ObjectForwardingTouchesOnlyContainedHeader)
     std::destroy_at(destination);
 }
 
-TEST(HeapObjectHeader, RealRefcountAndZctUpdatesPreserveGenerationAndMetadata)
-{
-    if constexpr(cl::UseTracingGC)
-        GTEST_SKIP() << "Requires deferred reference counting";
-
-    test::VmTestContext context;
-    ThreadState::ActivationScope activation(context.thread());
-    Float *raw = context.thread()->make_object_raw<Float>(1.5);
-    // Synthetic metadata exercise only: current RC allocation never evacuates.
-    raw->make_non_moving();
-    {
-        Owned<TValue<Float>> owner(TValue<Float>::from_oop(raw));
-        raw->set_generation_state(HeapGenerationState::Young);
-        std::array<std::byte, 4> prefix;
-        std::memcpy(prefix.data(), raw, prefix.size());
-        EXPECT_EQ(1, raw->refcount());
-        {
-            Owned<TValue<Float>> second(owner.value());
-            EXPECT_EQ(2, raw->refcount());
-            std::array<std::byte, 4> current;
-            std::memcpy(current.data(), raw, current.size());
-            EXPECT_EQ(prefix, current);
-        }
-        EXPECT_EQ(1, raw->refcount());
-        EXPECT_EQ(HeapGenerationState::Young, raw->generation_state());
-        EXPECT_EQ(HeapLifecycleState::Normal, raw->lifecycle_state());
-    }
-    // No allocation or safepoint between releasing the final owner and these
-    // reads. ZCT publication changes lifecycle but preserves generation.
-    EXPECT_EQ(0, raw->refcount());
-    EXPECT_EQ(HeapLifecycleState::InZct, raw->lifecycle_state());
-    EXPECT_TRUE(raw->is_non_moving());
-    EXPECT_EQ(0x45u,
-              std::bit_cast<HeaderBytes>(*static_cast<HeapObject *>(raw))[0]);
-    EXPECT_EQ(HeapGenerationState::Young, raw->generation_state());
-    EXPECT_EQ(Float::native_layout, raw->native_layout_id());
-    EXPECT_EQ(0u, raw->native_layout_aux_count_value());
-}
-
 #ifndef NDEBUG
 TEST(HeapObjectHeaderDeathTest, NormalOnlyAccessorsRejectForwardedHeaders)
 {

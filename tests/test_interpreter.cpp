@@ -6869,7 +6869,6 @@ assert invoke(inner, {"key": 6}) == 12
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
 
-#if CLOVER_USE_TRACING_GC
 TEST(Interpreter, expanded_call_reentry_keeps_entry_function_rooted)
 {
     test::VmTestContext context;
@@ -6923,7 +6922,6 @@ invoke(Target(), Mapping())
     EXPECT_GE(observation.collections, 2u);
     EXPECT_EQ(Value::from_smi(62), result);
 }
-#endif
 
 TEST(Interpreter, call_non_callable)
 {
@@ -7004,9 +7002,6 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
 
     ASSERT_FALSE(result.is_exception_marker());
     ASSERT_NE(nullptr, g_every_safepoint_reclamation_target_address);
-    if constexpr(!cl::UseTracingGC)
-        EXPECT_LT(heap.count_valid_objects_in_tracked_bump_slabs_slow(),
-                  g_every_safepoint_reclamation_valid_objects);
     EXPECT_FALSE(heap.contains_active_address_for_testing(
         g_every_safepoint_reclamation_target_address));
     EXPECT_FALSE(
@@ -7017,9 +7012,7 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
 TEST(Interpreter, dict_literal_survives_allocation_pressure_in_hash)
 {
     test::VmTestContext context;
-#if CLOVER_USE_TRACING_GC
     context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
-#endif
     // The first hash collects before the literal publishes its dictionary.
     // The second collects with the completed dictionary in the caller.
     EXPECT_EQ(Value::from_smi(42), context.run_file(LR"(
@@ -7988,7 +7981,6 @@ TEST(Interpreter,
     EXPECT_EQ(exception.value(), thread->pending_exception_object());
 }
 
-#if CLOVER_USE_TRACING_GC
 TEST(Interpreter, exception_formatting_roots_original_during_collection)
 {
     test::VmTestContext context;
@@ -8035,7 +8027,6 @@ raise TypeError(Argument())
     ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
     EXPECT_EQ(observation.original, thread->pending_exception_object());
 }
-#endif
 
 TEST(Interpreter, unhandled_pending_exception_reports_class_and_message)
 {

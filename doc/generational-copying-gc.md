@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | RC remains the default. The opt-in tracing build collects at stable addresses. Movement remains isolated. |
+| Implementation | The VM runs full tracing collections at stable addresses. Moving collections remain isolated. |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
@@ -22,9 +22,8 @@ minor collections start relying on store barriers.
 | 10. Generations | Add nursery-only collections with immediate promotion | Scan roots and remembered owners on minors, retain full traversal for full collections |
 | 11. Expansion | Admit more layouts and execution paths | Verify each new source of references and remove transitional machinery |
 
-The temporary CMake option `CLOVER_USE_TRACING_GC` selects one lifetime
-authority per binary. RC stays the default during bring-up. Retire the option,
-RC ownership and ZCT processing before production movement.
+Tracing governs object lifetime in every build. Remove the remaining RC
+interfaces and ZCT storage before production movement.
 
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
@@ -224,8 +223,7 @@ Drain the queue and finish scanning the active object before completing
 weak repair. Keep source storage valid throughout repair.
 
 The work queue drives scanning independently of slab order. Bump allocation
-needs no occupancy bits. Stable sweep uses its own bitmaps and RC still
-uses tracked object starts. A wide live graph can create a large pending
+needs no occupancy bits. Stable sweep uses its own bitmaps. A wide live graph can create a large pending
 frontier even though processed objects leave the queue.
 
 Destination storage grows by acquiring slabs without relocating earlier copies.
@@ -390,9 +388,8 @@ Unreachable cycles are collectible. A retained invalid validity cell must still
 cause a cache miss. Semantic invalidation remains independent of reclamation.
 `Shape::previous_shape` stays weak and uses the generic repair protocol.
 
-The tracing build applies this contract from the first cache fill. The RC build keeps
-its borrowed cache pointers and [known lifetime defect](gc-stable-heap-and-weak-repair-gaps.md#1-deferred-rc-validity-cell-defect).
-Do not enable cache traversal on a heap that may already contain stale entries.
+This contract applies from the first cache fill. It closes the former
+[RC lifetime defect](gc-stable-heap-and-weak-repair-gaps.md#1-deferred-rc-validity-cell-defect).
 
 ## Generational Barriers and Minor Collection
 
@@ -420,7 +417,7 @@ Input mappings stay alive until strong closure and weak repair complete, and
 until collection-scoped containment indexes are no longer used. The detailed
 [routing and lifetime contract](gc-copying-adapter-readiness.md#collection-routing-and-space-lifetime)
 does not select an old-generation movement policy or permit source discard
-while RC still owns lifetime.
+before all references have been repaired.
 
 Minor collection should evacuate the full young generation reachable from roots
 and remembered old objects. Promoted objects should normally end the collection

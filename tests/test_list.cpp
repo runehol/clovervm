@@ -130,32 +130,6 @@ TEST(List, CheckedIndexingSupportsNegativeIndices)
     EXPECT_EQ(Value::from_smi(99), list->get_item(2));
 }
 
-TEST(List, SetItemUncheckedEnqueuesOverwrittenObject)
-{
-    if constexpr(cl::UseTracingGC)
-        GTEST_SKIP() << "Requires deferred reference counting";
-
-    test::VmTestContext context;
-    ThreadState *thread = context.thread();
-    ThreadState::ActivationScope activation_scope(thread);
-    List *list = thread->make_object_raw<List>();
-    String *old_string = make_string(context, L"old-list");
-    String *new_string = make_string(context, L"new-list");
-    Owned<Value> keep_list(Value::from_oop(list));
-    Owned<Value> keep_new(Value::from_oop(new_string));
-    list->append(Value::from_oop(old_string));
-    ASSERT_FALSE(thread->zero_count_table_contains_for_testing(old_string));
-    ASSERT_EQ(HeapLifecycleState::Normal, old_string->lifecycle_state());
-
-    list->set_item_unchecked(0, Value::from_oop(new_string));
-
-    EXPECT_EQ(Value::from_oop(new_string), list->item_unchecked(0));
-    EXPECT_EQ(0, old_string->refcount());
-    EXPECT_EQ(HeapLifecycleState::InZct, old_string->lifecycle_state());
-    EXPECT_TRUE(thread->zero_count_table_contains_for_testing(old_string));
-    EXPECT_FALSE(thread->zero_count_table_contains_for_testing(new_string));
-}
-
 TEST(List, CheckedInsertClampsToPythonListSemantics)
 {
     test::VmTestContext context;
@@ -619,7 +593,6 @@ assert len(builder) == 3 and builder[2] == 7
                context.thread()->pending_exception_object()));
 }
 
-#if CLOVER_USE_TRACING_GC
 TEST(List, SortRootsDetachedStorageWhenKeyCollectsAndRaises)
 {
     test::VmTestContext context;
@@ -668,7 +641,6 @@ assert source == [3, 1, 2]
     EXPECT_FALSE(result.is_exception_marker());
     EXPECT_TRUE(saw_detached_root);
 }
-#endif
 
 TEST(HeavyList, SortRetainsDetachedStorageAndKeysAcrossReclamation)
 {

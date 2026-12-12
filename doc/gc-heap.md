@@ -10,9 +10,8 @@
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | N/A |
 
-The default RC build uses tracked bump allocation for collectible objects.
-The [stage 8 tracing build](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
-uses `StableHeap` for all collectible objects. Both use `BumpHeap` for immortals.
+The [VM](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
+uses `StableHeap` for collectible objects and `BumpHeap` for immortals.
 
 [Full movement](generational-copying-gc.md#full-movement-before-generations)
 adds separate moving bump heaps for admitted allocations. Every collection

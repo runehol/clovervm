@@ -58,40 +58,6 @@ namespace cl::jit
         }
     }  // namespace
 
-    TEST(JitCodeObject, OwnsAndReleasesPublishedPoolValues)
-    {
-        if constexpr(cl::UseTracingGC)
-            GTEST_SKIP() << "Requires deferred reference counting";
-
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope activation_scope(thread);
-
-        String *string = thread->make_internal_raw<String>(L"pooled");
-        Owned<Value> retained(Value::from_oop(string));
-        ASSERT_EQ(cl::test::expected_refcount(1), string->refcount());
-
-        PublishedCode published =
-            publish_test_code(thread->code_cache(), retained.value());
-        JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
-            published.code(), test_interpreter_tail_entry_thunk(),
-            published.constant_pool(), published.tagged_value_count(),
-            published.encoded_code_size(), 4);
-
-        EXPECT_EQ(cl::test::expected_refcount(2), string->refcount());
-        EXPECT_TRUE(jit_code->is_non_moving());
-        EXPECT_EQ(4u, jit_code->managed_frame_spill_extent());
-        ASSERT_EQ(1u, jit_code->tagged_values().size());
-        EXPECT_EQ(retained.value(), jit_code->tagged_values()[0]);
-
-        incref_heap_ptr(jit_code);
-        decref_heap_ptr(jit_code);
-        context.vm().run_heap_reclamation();
-
-        EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
-        EXPECT_TRUE(published.tagged_values()[0].is_not_present());
-    }
-
     TEST(JitCodeObject, ReleasesPoolOwnershipBeforeNativeDestruction)
     {
         test::VmTestContext context;
@@ -247,8 +213,7 @@ namespace cl::jit
         context.vm().run_heap_reclamation();
 
         EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
-        EXPECT_EQ(UseTracingGC ? retained.value() : Value::not_present(),
-                  pool[0]);
+        EXPECT_EQ(retained.value(), pool[0]);
         EXPECT_EQ(retained.value(), pool[1]);
     }
 

@@ -87,15 +87,11 @@ No Python-visible weakref layout currently exists.
 ## CodeObject Cache Fields
 
 The [cache field visitor](../src/bytecode/inline_cache_slots.h) selects
-the active managed fields for both builds. In the tracing build,
+the active managed fields for tracing. The
 [strong scanning](../src/bytecode/code_object_strong_slots.h) visits these
 writable slots on each reachable code object. Code objects emit no weak
-cache units. Both builds scan expanded-call keyword names once as owned fields.
+cache units. Expanded-call keyword names are scanned once as owned fields.
 
-In the RC build the cache pointers remain borrowed. The isolated collector
-uses [weak cache repair](../src/bytecode/code_object.cpp) with one unit per
-entry. The RC reclamation path does not perform that repair.
-In both builds,
 [`Shape::visit_weak_reference_units`](../src/object_model/shape.cpp) exposes its
 `previous_shape` back-link as a separate unit.
 

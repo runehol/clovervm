@@ -1,7 +1,6 @@
 #ifndef CL_VM_ARRAY_H
 #define CL_VM_ARRAY_H
 
-#include "memory/gc_config.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/object.h"
 #include "object_model/owned.h"
@@ -362,23 +361,7 @@ namespace cl
         static HeapObject *write_value_slot_returning_zero_ref(Value *slot,
                                                                Value value)
         {
-            if constexpr(UseTracingGC)
-            {
-                *slot = value;
-                return nullptr;
-            }
-
-            Value old = *slot;
-            if(old == value)
-            {
-                return nullptr;
-            }
-
-            *slot = incref(value);
-            if(old.is_refcounted_ptr() && --old.as.ptr->refcount() == 0)
-            {
-                return old.as.ptr;
-            }
+            *slot = value;
             return nullptr;
         }
 

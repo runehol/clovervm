@@ -6,12 +6,10 @@
 #include <vector>
 
 #include "jit/transition_executor.h"
-#include "memory/gc_config.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
 #include "memory/safepoint_requests.h"
 #include "memory/stable_heap.h"
-#include "memory/thread_local_heap.h"
 #include "object_model/owned.h"
 #include "object_model/shape.h"
 #include "object_model/typed_value.h"
@@ -39,11 +37,8 @@ namespace cl
     class VirtualMachine;
     class CodeObject;
     class ThreadState;
-    class ReclamationRootSet;
     class ScopedRoot;
 
-    void process_thread_reclamation_epoch(ThreadState &thread,
-                                          const ReclamationRootSet &roots);
 #ifndef NDEBUG
     void validate_zero_count_tables_for_reclamation(
         const std::vector<std::unique_ptr<ThreadState>> &threads);
@@ -164,12 +159,7 @@ namespace cl
         void adopt_reclamation_state_from(ThreadState &child);
         size_t zero_count_table_size() const { return zero_count_table.size(); }
         bool zero_count_table_contains_for_testing(HeapObject *obj) const;
-        void switch_to_new_heap_slabs()
-        {
-#if !CLOVER_USE_TRACING_GC
-            refcounted_heap.switch_to_new_slabs();
-#endif
-        }
+        void switch_to_new_heap_slabs() {}
 
         [[nodiscard]] Value run_clovervm_code_object(CodeObject *obj);
         bool trace_interpreter_instructions() const
@@ -336,14 +326,10 @@ namespace cl
         {
             static_assert(std::is_base_of_v<HeapObject, T>);
             static_assert(HasNativeObjectSize<T>::value);
-#if CLOVER_USE_TRACING_GC
             T *obj =
                 construct_object<T>(*stable_heap_, std::forward<Args>(args)...);
             obj->make_non_moving();
             return obj;
-#else
-            return refcounted_heap.make<T>(std::forward<Args>(args)...);
-#endif
         }
 
         template <typename T, typename... Args>
@@ -490,9 +476,6 @@ namespace cl
                                                            uint32_t n_args);
         NOINLINE Shape *shape_of_inline_value(Value value) const;
 
-        friend void
-        process_thread_reclamation_epoch(ThreadState &thread,
-                                         const ReclamationRootSet &roots);
 #ifndef NDEBUG
         friend void validate_zero_count_tables_for_reclamation(
             const std::vector<std::unique_ptr<ThreadState>> &threads);
@@ -503,11 +486,7 @@ namespace cl
         jit::CodeCache *code_cache_;
         SafepointRequests *safepoint_requests_;
 
-#if CLOVER_USE_TRACING_GC
         StableHeap *stable_heap_;
-#else
-        ThreadLocalHeap refcounted_heap;
-#endif
         std::array<ClassObject *, static_cast<size_t>(NativeLayoutId::Count)>
             class_for_native_layouts = {};
         Shape *exact_string_shape_ = nullptr;

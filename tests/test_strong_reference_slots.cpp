@@ -110,10 +110,9 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsAndTracingCacheSlots)
                                        nullptr,
                                        name.extract(),
                                        name.extract()};
-    if constexpr(UseTracingGC)
-        expected.insert(expected.end(),
-                        {name.extract(), name.extract(), guard_cell.get(),
-                         code.get()->get_shape()});
+    expected.insert(expected.end(),
+                    {name.extract(), name.extract(), guard_cell.get(),
+                     code.get()->get_shape()});
     expect_references(code.get(), expected);
 
     size_t rewrites = 0;
@@ -124,7 +123,7 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsAndTracingCacheSlots)
             ++rewrites;
         }
     });
-    EXPECT_EQ(UseTracingGC ? 9u : 7u, rewrites);
+    EXPECT_EQ(9u, rewrites);
     EXPECT_EQ(replacement.value(), code.get()->name.value());
     EXPECT_EQ(replacement.raw_value(),
               code.get()->lexical_qualname.raw_value());
@@ -136,7 +135,7 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsAndTracingCacheSlots)
               expanded.binding_plan->keyword_names[0].value());
     EXPECT_EQ(replacement.value(),
               expanded.binding_plan->keyword_names[1].value());
-    auto *guard_name = UseTracingGC ? replacement.extract() : name.extract();
+    auto *guard_name = replacement.extract();
     EXPECT_EQ(guard_name, caches.function_call_caches[0].guard.identity);
     EXPECT_EQ(guard_name, expanded.guard.identity);
     EXPECT_EQ(guard_cell.get(), expanded.guard.validity_cell);

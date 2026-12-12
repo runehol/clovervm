@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Accepted |
-| Implementation | RC is the default. The opt-in tracing build runs full collections at stable addresses. Moving collections remain isolated. |
+| Implementation | The VM runs full tracing collections at stable addresses. Moving collections remain isolated. |
 | Scope | Incremental transition from deferred refcounting to tracing and moving collection, including scanning, rewriting, barriers, and a collector model for Lean proofs |
 | Owning layers | Memory manager owns collection; runtime layouts and root publication supply precise mutable references; mutator store paths own barriers |
 | Validated against | Stable heap, native roots and VM safepoint collection (2026-12-12). |
@@ -18,13 +18,13 @@ collectible stable slabs. Every reachable owner is scanned, so this mode needs
 no generational write barriers or remembered sets. It still needs complete
 root coverage, weak repair and native teardown before storage reuse.
 
-Each build selects one lifetime authority. Retire RC and the zero-count table
+Tracing controls object lifetime. Remove the remaining RC interfaces and the zero-count table
 (ZCT) before [full moving collection](#9-enable-full-moving-collection).
 Stage 9 keeps the full graph walk and evacuates all movable spaces. The
 [generational rollout](#10-introduce-generational-collection) adds barriers
 and remembered owners when minor collections begin skipping old owners.
 See [stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
-for the remaining lifetime checks and the deferred RC cache defect.
+for the remaining lifetime checks and the history of the RC cache defect.
 
 `Instance` already reports its full extent
 from its current shape's inline capacity while retaining lazy initialization
@@ -166,16 +166,14 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 
 ### Stage 8. Full non-generational tracing at stable addresses
 
-- [x] Select one lifetime authority per binary with the temporary CMake
-  option `CLOVER_USE_TRACING_GC` (default `OFF`, RC). Select allocation,
-  ownership operations, pressure handling, polls and shutdown at compile time.
-- [x] In the tracing build allocate collectible objects in `StableHeap` and
+- [x] Compare RC and tracing in separate builds during bring-up.
+- [x] Allocate collectible objects in `StableHeap` and
   immortals in `BumpHeap`.
 - [x] Trace published VM and thread roots through reachable immortal and
   stable owners. The [root coverage audit](#stage-6-read-only-tracing-on-the-live-heap)
   remains open.
 - [x] Scan all eight inline-cache families [strongly](../src/bytecode/code_object_strong_slots.h)
-  from the first fill in the tracing build. Skip cache-specific weak callbacks.
+  from the first fill. Code objects expose no weak cache units.
 - [x] At committed safepoints with a test observer, finish deferred weak
   repair after strong closure. Preserve a predecessor discovered later
   through a strong transition, then clear the backlink when that path disappears.
@@ -191,7 +189,7 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 - [x] Root test fixtures across managed re-entry and drop roots before
   testing reclamation. Verify [cross-heap cycle reclamation, repeated slot
   reuse and forced sweeps](../tests/test_gc_mark_phase.cpp).
-- [x] **8h** Verify [cache-only targets survive VM sweeps](../tests/test_gc_mark_phase.cpp#L571).
+- [x] **8h** Verify [cache-only targets survive VM sweeps](../tests/test_gc_mark_phase.cpp#L616).
   Each cache family retains a distinct validity cell. Invalidating the
   function-call guard causes a miss. Clearing the caches makes all eight
   cell slots and the function slot reusable after the next collection.
@@ -200,8 +198,10 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   shutdown. VM collection and shutdown share the same sweep and destructor.
 - [x] Run the local Debug `check` target independently in both builds.
   RC passed 2,640 tests. Tracing passed 2,622 with 38 skips.
-- [ ] Once tracing covers the supported runtime, remove the build option,
-  RC ownership traffic and ZCT reclamation before enabling movement.
+- [x] **8j.1** Make stable tracing unconditional and remove the build switch
+  and collector-specific test selection. The default Debug check passed
+  all 2,625 tests after retiring the 38 previously skipped cases.
+- [ ] Remove the remaining RC ownership calls and ZCT machinery before enabling movement.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
 
 ### Stage 9. Full moving collection
@@ -362,8 +362,7 @@ can exercise existing native roots without changing any native API entry points.
    stage 7 fixtures to check retirement ordering independently.
 3. **Validate full stable tracing (stage 8).** Trace from committed roots,
    finish weak repair and sweep all collectible heaps. Establish tracing
-   as the sole lifetime authority in the tracing build. Retire RC, the ZCT
-   and the build option once tracing replaces their guarantees.
+   as the sole lifetime authority. Remove the remaining RC and ZCT machinery.
 4. **Enable full movement (stages 4 and 9).** Audit handles, borrowed
    addresses and alias reloads for admitted paths. Verify one callback path
    before extending the contract. Exercise repeated evacuation and retirement
@@ -587,10 +586,10 @@ must outlive registration; the cell must remain writable and address-stable.
 Enumeration cannot mutate the chain, allocate managed objects, or reenter.
 
 Callers must reload the registered cell after safepoints rather than retaining
-an extracted raw pointer. Existing `Owned<T>` ownership remains independent;
-registration does not automatically apply to all owners. Production RC reclamation now reads these cells alongside the managed frame
-walker. Test scope cleanup, aliases, per-thread isolation,
-controlled RC-neutral rewrites, and zero-count liveness across reclamation.
+an extracted raw pointer. Use `Root<T>` for stack locals that must survive collection.
+`Owned<T>` does not register a root. The collector visits registered cells
+alongside managed frames. Test scope cleanup, aliases, per-thread isolation,
+controlled rewrites and liveness across collection.
 
 #### Root Slices
 
@@ -863,8 +862,8 @@ The [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L354)
 establishes the order of weak repair and slot reuse. The allocator can now
 enumerate dead slots before publishing the completed free bitmap. The
 [multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L445)
-exercises the following steps. The first three change the shared
-allocator and live RC path. Stage 8 also uses stable marking and sweep
+exercises the following steps. The first three changed the shared
+allocator and the former RC path. Stage 8 also uses stable marking and sweep
 for explicit and allocation-triggered VM collections.
 
 1. **Align slab mappings.** Use `DefaultSlabSize` (64 KiB) as the power-of-two
@@ -918,21 +917,11 @@ and reuse independently of the abstract model.
 
 ### 8. Transfer Lifetime Authority to Tracing
 
-**Build selection.** Introduce a temporary CMake option during bring-up.
+**8j.1. Single collector.** The temporary build switch allowed side-by-side
+verification during bring-up. All targets now use stable tracing. The remaining
+retain and release helpers are inert pending their removal.
 
-```cmake
-option(CLOVER_USE_TRACING_GC "Use tracing garbage collection" OFF)
-```
-
-Give the VM and every target compiling its headers the same setting.
-Centralize the choice in a configuration header. Select `ManagedHeap` as
-`ThreadLocalHeap` by default or `StableHeap` when tracing is enabled. Keep
-heap-specific allocation and placement in the selected path. Use compile-time
-selection for retain/release, cache scanning, allocation pressure, safepoint
-polls and shutdown. Each binary has one lifetime authority and no runtime
-collector switch.
-
-**Tracing build.** Route ordinary collectible objects to stable size classes
+**Allocation.** Route ordinary collectible objects to stable size classes
 or dedicated oversized mappings. Keep immortals on the VM's bump heap.
 Apply the strong cache contract from the first cache fill so tracing never
 inherits potentially dangling RC cache fields. Define how allocation pressure
@@ -962,12 +951,12 @@ Every collection is a stop-the-world full collection. No generation selection,
 forwarding, remembered-owner buffers or generational write barriers are needed.
 
 1. **Mark.** Prepare all collectible slabs, including full and oversized
-   slabs. The RC allocation-epoch list covers only recent candidates. Seed
+   slabs. Seed
    the complete root set, including canonical builtin classes. Follow strong
    edges through reachable immortal owners without sweeping their storage.
    Scan active `CodeObject` cache references strongly under the
    [tracing cache contract](generational-copying-gc.md#inline-cache-references).
-   Preserve lookup validity checks and leave RC cache behavior unchanged.
+   Preserve lookup validity checks.
 2. **Repair.** Visit weak units on reachable owners. Finish deferred repair
    after strong closure. Clear dead shape predecessors before destroying
    targets. Full traversal finds these units without a store log.
@@ -976,17 +965,13 @@ forwarding, remembered-owner buffers or generational write barriers are needed.
    empty slabs. Keep native destruction separate from managed-edge release.
    Ensure no deferred RC work can later act on recycled addresses.
 
-**Verification.** Use local Debug builds with the option off and on. Run the
-shared behavioral suite in both and the RC reclamation regressions in the
-default build. In the tracing build, exercise root-only objects, unreachable
-cycles, cache replacement, weak-only targets, native teardown, repeated reuse
+**Verification.** Run the shared and tracing suites in the default Debug build.
+Exercise root-only objects, unreachable cycles, cache replacement, weak-only targets, native teardown, repeated reuse
 and shutdown. Require native liveness for each supported path even though
 addresses stay stable. Test normal allocation pressure and forced polls with
 no remembered records or ZCT processing.
 
-**Before movement.** Once tracing replaces the lifetime guarantees of RC
-for the supported runtime, remove the option, retain/release traffic and ZCT
-processing. Run the shared and tracing suites on the resulting single build.
+**Before movement.** Remove the remaining retain/release calls and ZCT machinery.
 Before enabling production movement, verify that no queued address or RC
 cleanup can act on evacuated storage. Forwarding overwrites RC and lifecycle
 fields. Later header repacking is independent of this gate.

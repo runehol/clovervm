@@ -6,7 +6,7 @@
 
 namespace cl::inline_cache_detail
 {
-    // Both tracing and weak repair must select the same active fields.
+    // Trace only active fields of populated cache entries.
     // Owned expanded-call keyword names are always scanned by CodeObject.
     inline void visit_fields(AttributeReadInlineCache &cache, auto &visitor)
     {

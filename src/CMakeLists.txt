@@ -152,7 +152,6 @@ add_library(libclovervm_objects OBJECT
     object_model/function.h
     memory/slab_pool.cpp
     memory/slab_pool.h
-    memory/gc_config.h
     memory/heap_constants.h
     memory/heap_construction.h
     object_model/heap_object.h

@@ -677,11 +677,8 @@ namespace
 
         auto expect_released = [&](HeapObject *child) {
             EXPECT_EQ(0, child->refcount());
-            EXPECT_EQ(UseTracingGC ? HeapLifecycleState::Normal
-                                   : HeapLifecycleState::InZct,
-                      child->lifecycle_state());
-            EXPECT_EQ(!UseTracingGC,
-                      thread->zero_count_table_contains_for_testing(child));
+            EXPECT_EQ(HeapLifecycleState::Normal, child->lifecycle_state());
+            EXPECT_FALSE(thread->zero_count_table_contains_for_testing(child));
         };
         // The dead cycle crosses heaps and includes a dedicated mapping.
         auto *small = make_slots(stable, 1, HeapGenerationState::Old);

@@ -1386,7 +1386,6 @@ TEST(ImportSystem, FromImportStarUsesAll)
     EXPECT_EQ(Value::from_smi(111), actual);
 }
 
-#if CLOVER_USE_TRACING_GC
 TEST(ImportSystem, FromImportStarRootsYieldedNamesAcrossCollection)
 {
     test::VmTestContext context;
@@ -1438,7 +1437,6 @@ public1 = 42
     EXPECT_TRUE(saw_names);
     EXPECT_EQ(Value::from_smi(42), actual);
 }
-#endif
 
 TEST(ImportSystem, FromImportStarMissingAllNameRaisesAttributeError)
 {

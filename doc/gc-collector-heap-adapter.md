@@ -238,7 +238,6 @@ drains the strong worklist and resolves deferred weak units. An optional
 observer sees the marks and repaired shape backlinks before retirement.
 Only a `Collection` request triggers `StableSpaces::sweep`. It destroys dead
 objects across all selected heaps before publishing any free slots.
-The RC build continues to use its reclamation walker.
 
 ## Evacuation adapter responsibilities
 

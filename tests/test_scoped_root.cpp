@@ -56,11 +56,8 @@ TEST(Root, TypedAssignmentAndDestruction)
         EXPECT_EQ(second.raw_value(), root.raw_value());
         EXPECT_EQ(0, first.extract()->refcount());
         EXPECT_EQ(test::expected_refcount(1), second.extract()->refcount());
-        if constexpr(UseTracingGC)
-            EXPECT_EQ((std::vector<HeapObject *>{second.extract()}),
-                      native_roots(thread));
-        else
-            EXPECT_TRUE(native_roots(thread).empty());
+        EXPECT_EQ((std::vector<HeapObject *>{second.extract()}),
+                  native_roots(thread));
     }
     EXPECT_EQ(0, second.extract()->refcount());
     EXPECT_TRUE(native_roots(thread).empty());
@@ -80,10 +77,9 @@ TEST(Root, OptionalAssignmentPreservesRegistrationOrderAcrossEarlyReturn)
         Root<Value> inner(&thread, second.raw_value());
         outer = MaybeFloat::some(first);
         EXPECT_EQ(second.raw_value(), inner.value());
-        if constexpr(UseTracingGC)
-            EXPECT_EQ(
-                (std::vector<HeapObject *>{second.extract(), first.extract()}),
-                native_roots(thread));
+        EXPECT_EQ(
+            (std::vector<HeapObject *>{second.extract(), first.extract()}),
+            native_roots(thread));
         if(outer.value().has_value())
             return;
         FAIL();
@@ -91,15 +87,13 @@ TEST(Root, OptionalAssignmentPreservesRegistrationOrderAcrossEarlyReturn)
     enter();
     EXPECT_EQ(first.extract(), outer.value().value().extract());
     EXPECT_EQ(0, second.extract()->refcount());
-    if constexpr(UseTracingGC)
-        EXPECT_EQ((std::vector<HeapObject *>{first.extract()}),
-                  native_roots(thread));
+    EXPECT_EQ((std::vector<HeapObject *>{first.extract()}),
+              native_roots(thread));
     outer = MaybeFloat::none();
     EXPECT_TRUE(outer.value().is_none());
     EXPECT_EQ(0, first.extract()->refcount());
 }
 
-#if CLOVER_USE_TRACING_GC
 TEST(Root, ReadsRewrittenSlotWithoutAnActiveThread)
 {
     test::VmTestContext context;
@@ -116,7 +110,6 @@ TEST(Root, ReadsRewrittenSlotWithoutAnActiveThread)
     EXPECT_EQ(second.extract(), root.value().extract());
     EXPECT_EQ(second.raw_value(), root.raw_value());
 }
-#endif
 
 TEST(ScopedRoot, NestedScopesRestorePreviousChain)
 {
@@ -244,47 +237,6 @@ TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
     EXPECT_EQ(original.extract(), owner.extract());
 }
 
-TEST(ScopedRoot, ReclamationProtectsOnlyCurrentlyRegisteredReferents)
-{
-    if constexpr(cl::UseTracingGC)
-        GTEST_SKIP() << "Requires deferred reference counting";
-
-    test::VmTestContext context;
-    ThreadState &thread = *context.thread();
-    ThreadState::ActivationScope activation(&thread);
-    // Measure after bootstrap temporaries discovered in the first epoch clear.
-    context.vm().run_heap_reclamation();
-    context.vm().run_heap_reclamation();
-    SlabPool &heap = context.vm().get_slab_pool();
-    uint64_t baseline = heap.count_valid_objects_in_tracked_bump_slabs_slow();
-    ValidityCell *object = thread.make_internal_raw<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable);
-    Value cell;
-    cell.as.ptr = object;
-    thread.add_to_zero_count_table_if_needed(object);
-    ASSERT_EQ(0, object->refcount());
-    ASSERT_EQ(baseline + 1,
-              heap.count_valid_objects_in_tracked_bump_slabs_slow());
-    {
-        ScopedRoot root(thread, HeapReferenceSlot(&cell));
-        ReclamationRootSet roots;
-        collect_reclamation_roots_from_thread(roots, thread);
-        EXPECT_TRUE(roots.contains(object));
-        context.vm().run_heap_reclamation();
-        EXPECT_EQ(baseline + 1,
-                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
-        EXPECT_EQ(0, object->refcount());
-        EXPECT_TRUE(thread.zero_count_table_contains_for_testing(object));
-    }
-
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, thread);
-    EXPECT_FALSE(roots.contains(object));
-    context.vm().run_heap_reclamation();
-    EXPECT_EQ(baseline, heap.count_valid_objects_in_tracked_bump_slabs_slow());
-    EXPECT_FALSE(thread.zero_count_table_contains_for_testing(object));
-}
-
 TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
 {
     test::VmTestContext context;
@@ -316,7 +268,6 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
         unsigned polls = 0;
     };
     auto check_at_poll = [&]([[maybe_unused]] TraceExpectation &expected) {
-#if CLOVER_USE_TRACING_GC
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &marks) {
                 auto &state = *static_cast<TraceExpectation *>(opaque);
@@ -335,16 +286,13 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
                 }
             },
             &expected);
-#endif
         vm.safepoint_requests().request_poll_for_testing();
         Value result = thread.run_clovervm_code_object(program.extract());
         EXPECT_EQ(Value::from_smi(42), result);
-#if CLOVER_USE_TRACING_GC
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_GT(expected.polls, 0u);
         EXPECT_FALSE(SlabAllocator::from_object(expected.list)
                          ->is_participating_in_collection());
-#endif
     };
 
     {
@@ -352,8 +300,7 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
         TraceExpectation registered{list, child.as.ptr, true, unrooted_list,
                                     unrooted_child.as.ptr};
         check_at_poll(registered);
-        ASSERT_EQ(!cl::UseTracingGC,
-                  thread.zero_count_table_contains_for_testing(list));
+        ASSERT_FALSE(thread.zero_count_table_contains_for_testing(list));
         EXPECT_EQ(Value::from_oop(list), cell);
         ASSERT_EQ(1u, list->size());
         EXPECT_EQ(child, list->item_unchecked(0));

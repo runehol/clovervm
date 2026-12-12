@@ -522,9 +522,7 @@ namespace cl
                     vm->builtin_implementation_module_ = nullptr;
                     vm->sys_module_ = nullptr;
                     vm->imported_modules_ = nullptr;
-#if CLOVER_USE_TRACING_GC
                     vm->retire_stable_objects();
-#endif
                 }
             }
         } bootstrap_cleanup{this};
@@ -582,9 +580,7 @@ namespace cl
             builtin_implementation_module_ = nullptr;
             sys_module_ = nullptr;
             imported_modules_ = nullptr;
-#if CLOVER_USE_TRACING_GC
             retire_stable_objects();
-#endif
         }
     }
 
@@ -629,7 +625,6 @@ namespace cl
         return result;
     }
 
-#if CLOVER_USE_TRACING_GC
     StableHeap *VirtualMachine::make_stable_heap()
     {
         return stable_heaps
@@ -653,26 +648,14 @@ namespace cl
         gc::StableSpaces spaces(stable_heap_inventory());
         spaces.sweep(gc::destroy_stable_object);
     }
-#endif
 
     ThreadState *VirtualMachine::make_new_thread()
     {
         return threads.emplace_back(std::make_unique<ThreadState>(this)).get();
     }
 
-    void VirtualMachine::run_heap_reclamation()
-    {
-#if !CLOVER_USE_TRACING_GC
-        ReclamationRootSet roots =
-            collect_reclamation_roots_from_threads(threads);
-        visit_persistent_root_slots([&roots](HeapReferenceSlot slot) {
-            roots.add_if_refcounted(slot.load_pointer());
-        });
-        cl::run_heap_reclamation(threads, roots);
-#endif
-    }
+    void VirtualMachine::run_heap_reclamation() {}
 
-#if CLOVER_USE_TRACING_GC
     gc::StableSpaces VirtualMachine::stable_spaces_for_testing() const
     {
         return gc::StableSpaces(stable_heap_inventory());
@@ -708,17 +691,12 @@ namespace cl
             allocation_pressure_.reset();
         }
     }
-#endif
 
     void VirtualMachine::complete_safepoint()
     {
-#if CLOVER_USE_TRACING_GC
         if(safepoint_requests_.requested(SafepointAction::Collection) ||
            safepoint_trace_observer_for_testing_ != nullptr)
             run_tracing_collection();
-#else
-        run_heap_reclamation();
-#endif
         clear_safepoint_request();
         if(fire_every_safepoint_for_testing())
         {

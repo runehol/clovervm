@@ -7,7 +7,6 @@
 #include "compiler/compilation_unit.h"
 #include "compiler/parser.h"
 #include "compiler/tokenizer.h"
-#include "memory/gc_config.h"
 #include "memory/heap_reclamation.h"
 #include "memory/root.h"
 #include "object_model/attr.h"
@@ -92,12 +91,7 @@ namespace cl
                              jit::CodeCache *_code_cache)
         : machine(_machine), code_cache_(_code_cache),
           safepoint_requests_(&machine->safepoint_requests()),
-#if CLOVER_USE_TRACING_GC
-          stable_heap_(machine->make_stable_heap()),
-#else
-          refcounted_heap(&machine->get_slab_pool(), safepoint_requests_),
-#endif
-          stack(1024 * 1024)
+          stable_heap_(machine->make_stable_heap()), stack(1024 * 1024)
     {
         assert(code_cache_ != nullptr);
         Value *sentinel_fp = compute_clover_frame_sentinel(stack);
@@ -556,26 +550,7 @@ namespace cl
         ts->add_to_zero_count_table_if_needed(obj);
     }
 
-    void ThreadState::add_to_zero_count_table_if_needed(HeapObject *obj)
-    {
-        if constexpr(UseTracingGC)
-            return;
-
-        assert(obj != nullptr);
-        assert((reinterpret_cast<uintptr_t>(obj) & value_ptr_mask) ==
-               value_refcounted_ptr_tag);
-        assert(obj->lifecycle_state() != HeapLifecycleState::Reclaiming);
-        assert(obj->lifecycle_state() != HeapLifecycleState::Dead);
-        if(obj->lifecycle_state() == HeapLifecycleState::InZct)
-        {
-            return;
-        }
-
-        assert(obj->lifecycle_state() == HeapLifecycleState::Normal);
-        assert(obj->refcount() == 0);
-        obj->set_lifecycle_state(HeapLifecycleState::InZct);
-        zero_count_table.push_back(obj);
-    }
+    void ThreadState::add_to_zero_count_table_if_needed(HeapObject *) {}
 
     void ThreadState::adopt_reclamation_state_from(ThreadState &child)
     {
@@ -594,9 +569,6 @@ namespace cl
             std::make_move_iterator(child.zero_count_table.begin()),
             std::make_move_iterator(child.zero_count_table.end()));
         child.zero_count_table.clear();
-#if !CLOVER_USE_TRACING_GC
-        refcounted_heap.adopt_epoch_state_from(child.refcounted_heap);
-#endif
     }
 
     bool

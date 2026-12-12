@@ -1,9 +1,7 @@
 #ifndef CL_ROOT_H
 #define CL_ROOT_H
 
-#include "memory/gc_config.h"
 #include "memory/scoped_root.h"
-#include "object_model/owned.h"
 
 #include <cstddef>
 
@@ -22,7 +20,6 @@ namespace cl
         void *operator new(size_t) = delete;
         void *operator new[](size_t) = delete;
 
-#if CLOVER_USE_TRACING_GC
         Root(ThreadState *thread, T value)
             : slot_(value.raw_value()),
               registration_(*thread, HeapReferenceSlot(&slot_))
@@ -36,17 +33,6 @@ namespace cl
         }
 
         Value raw_value() const { return slot_; }
-#else
-        Root(ThreadState *, T value) : owner_(value) {}
-
-        Root &operator=(T value)
-        {
-            owner_ = value;
-            return *this;
-        }
-
-        Value raw_value() const { return owner_.raw_value(); }
-#endif
 
         T value() const { return T::from_value_unchecked(raw_value()); }
 
@@ -57,12 +43,8 @@ namespace cl
         }
 
     private:
-#if CLOVER_USE_TRACING_GC
         Value slot_;
         ScopedRoot registration_;
-#else
-        Owned<T> owner_;
-#endif
     };
 }  // namespace cl
 

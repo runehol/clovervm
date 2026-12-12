@@ -1,7 +1,6 @@
 #ifndef CL_VALUE_H
 #define CL_VALUE_H
 
-#include "memory/gc_config.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/object.h"
 #include "util/compiler.h"
@@ -284,22 +283,7 @@ namespace cl
                 }
         }
 
-        if constexpr(UseTracingGC)
-        {
-            slots[location.physical_idx] = value;
-            return nullptr;
-        }
-
-        Value old_value = slots[location.physical_idx];
-        if(value.is_refcounted_ptr())
-        {
-            ++value.as.ptr->refcount();
-        }
         slots[location.physical_idx] = value;
-        if(old_value.is_refcounted_ptr() && --old_value.as.ptr->refcount() == 0)
-        {
-            return old_value.as.ptr;
-        }
         return nullptr;
     }
 
