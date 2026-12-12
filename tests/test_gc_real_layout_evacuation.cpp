@@ -7,9 +7,14 @@
 #include "gc_stable_destination.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
+#include "memory/heap_construction.h"
+#include "memory/native_layout_descriptor.h"
 #include "memory/slab_pool.h"
 #include "object_model/overflow_slots.h"
+#include "object_model/shape.h"
+#include "runtime/expanded_call.h"
 #include "runtime/fatal.h"
+#include "test_helpers.h"
 
 #include <absl/container/flat_hash_map.h>
 #include <gtest/gtest.h>
@@ -281,6 +286,9 @@ namespace
         fixed_owner->make_non_moving();
         HeapObject *root = old_owner;
         HeapObject *fixed_root = fixed_owner;
+        auto *uncollected = make_slots(non_moving, 0, HeapGenerationState::Old);
+        uncollected->make_non_moving();
+        WeakRoot weak_stable{uncollected};
         RememberedSet remembered;
         WeakRoot dead{nullptr};
         {
@@ -310,6 +318,7 @@ namespace
                 adapter(inputs, destinations, placement);
             Evacuation collection(adapter);
             collection.add_weak_root(dead.unit());
+            collection.add_weak_root(weak_stable.unit());
             collection.add_root(HeapReferenceSlot(&root));
             collection.add_root(HeapReferenceSlot(&fixed_root));
             collection.drain();
@@ -333,6 +342,9 @@ namespace
             expect_unchanged_payload(second, second_before);
             EXPECT_EQ(nullptr, dead.target);
             EXPECT_EQ(2u, dead.repairs);
+            EXPECT_EQ(uncollected, weak_stable.target);
+            EXPECT_EQ(1u, weak_stable.repairs);
+            EXPECT_EQ(0u, adapter.scan_count(uncollected));
         }
         EXPECT_EQ(old_owner, root);
         EXPECT_EQ(fixed_owner, fixed_root);
@@ -624,6 +636,193 @@ namespace
         stable.visit_slabs([](const SlabAllocator &) {
             ADD_FAILURE() << "retained empty slab";
         });
+    }
+
+    TEST(GCRealLayoutEvacuation, FullRepairsImmortalOwnerWithoutSweepingIt)
+    {
+        SlabPool pool;
+        BumpHeap old(pool, value_refcounted_ptr_tag);
+        StableHeap stable(pool);
+        auto cleanup = test::retire_stable_on_exit(stable);
+        test::VmTestContext context;
+        auto *immortal =
+            context.vm().make_immortal_internal_raw<OverflowSlots>(0u, 1u);
+        auto *live = make_slots(stable, 1, HeapGenerationState::Old);
+        auto *dead = make_slots(stable, 1, HeapGenerationState::Old);
+        live->make_non_moving();
+        dead->make_non_moving();
+        live->slot_value_base()[0] = Value::from_smi(42);
+        WeakRoot weak_immortal{immortal};
+        WeakRoot weak_dead{dead};
+        {
+            BumpHeap nursery(pool, value_refcounted_ptr_tag);
+            auto *young = make_slots(nursery, 1, HeapGenerationState::Young);
+            connect(immortal, 0, young);
+            connect(young, 0, live);
+
+            std::array sources{
+                EvacuationSpace{&nursery, HeapGenerationState::Young}};
+            EvacuationSpaces inputs(sources);
+            std::array heaps{&stable};
+            StableSpaces selected(heaps);
+            EvacuationDestinations destinations(old, stable);
+            auto placement = [](HeapObject *) { return Destination::Old; };
+            RealLayoutTestAdapter<CollectionKind::Full, decltype(placement)>
+                adapter(inputs, destinations, placement);
+            Evacuation collection(adapter);
+            collection.add_weak_root(weak_immortal.unit());
+            collection.add_weak_root(weak_dead.unit());
+            // Only scanning the immortal owner's outgoing edge can reach
+            // the nursery object and, through it, the stable survivor.
+            ASSERT_FALSE(adapter.is_collected(immortal));
+            EXPECT_EQ(0u, adapter.scan_count(immortal));
+            EXPECT_TRUE(adapter.copies().empty());
+            collection.add_remembered_owner(immortal);
+            collection.finish();
+            EXPECT_EQ(1u, adapter.scan_count(immortal));
+            EXPECT_FALSE(adapter.is_marked(immortal));
+            EXPECT_FALSE(immortal->is_forwarded());
+            ASSERT_EQ(1u, adapter.copies().size());
+            adapter.expect_canonical_copies();
+            ASSERT_TRUE(young->is_forwarded());
+            ASSERT_EQ(young->forwarding_target(), edge(immortal, 0));
+            EXPECT_TRUE(adapter.is_marked(live));
+            EXPECT_EQ(1u, adapter.scan_count(live));
+            EXPECT_EQ(1u, weak_immortal.repairs);
+            EXPECT_EQ(2u, weak_dead.repairs);
+            size_t retired = 0;
+            selected.sweep([&](char *slot) {
+                EXPECT_EQ(nullptr, weak_dead.target);
+                EXPECT_EQ(reinterpret_cast<char *>(dead), slot);
+                ++retired;
+            });
+            EXPECT_EQ(1u, retired);
+        }
+        EXPECT_EQ(immortal, weak_immortal.target);
+        EXPECT_EQ(-1, immortal->refcount());
+        auto *copy = static_cast<OverflowSlots *>(edge(immortal, 0));
+        ASSERT_EQ(live, edge(copy, 0));
+        EXPECT_EQ(Value::from_smi(42), live->get(0));
+    }
+
+    TEST(GCRealLayoutEvacuation, FullDestroysStableResourcesBeforeReuse)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope activation(thread);
+        SlabPool pool;
+        StableHeap stable(pool);
+        auto cleanup = test::retire_stable_on_exit(stable);
+        BumpHeap old(pool, value_refcounted_ptr_tag);
+        EvacuationDestinations destinations(old, stable);
+        EvacuationSpaces inputs({});
+        std::array heaps{&stable};
+        auto placement = [](HeapObject *) { return Destination::Old; };
+        using Adapter =
+            RealLayoutTestAdapter<CollectionKind::Full, decltype(placement)>;
+
+        // Only the native containers own these RC children. Dropping the
+        // last owner must queue the child without reclaiming it during sweep.
+        auto name = vm.get_or_create_interned_string_value(L"fixture");
+        auto make_code = [&] {
+            auto *code = construct_object_at<CodeObject,
+                                             InitialMobilityPolicy::NonMoving>(
+                stable.allocate(sizeof(CodeObject)), vm.code_class(), nullptr,
+                vm.global_builtins_module(), nullptr, name);
+            auto child = thread->make_object_value<String>(L"keyword");
+            code->constant_table.emplace_back(child.raw_value());
+            auto &cache =
+                code->inline_caches.expanded_call_caches.emplace_back();
+            cache.binding_plan = std::make_unique<ExpandedCallCachedPlan>();
+            cache.binding_plan->keyword_names.emplace_back(child);
+            return code;
+        };
+        auto *dead = make_code();
+        auto *live = make_code();
+        auto *code_slab = SlabAllocator::from_object(dead);
+        ASSERT_EQ(code_slab, SlabAllocator::from_object(live));
+        auto *dead_child = dead->constant_table.front().value().as.ptr;
+        auto *live_child = live->constant_table.front().value().as.ptr;
+        auto *shape =
+            construct_object_at<Shape, InitialMobilityPolicy::NonMoving>(
+                stable.allocate(sizeof(Shape)),
+                TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0, 0,
+                0, shape_flag(ShapeFlag::None), 0);
+        auto *next = shape->derive_transition(name, ShapeTransitionVerb::Add);
+        ASSERT_EQ(shape, next->get_previous_shape());
+        ASSERT_EQ(1, next->refcount());
+        ASSERT_EQ(2, dead_child->refcount());
+        ASSERT_EQ(2, live_child->refcount());
+
+        auto expect_deferred = [&](HeapObject *child) {
+            EXPECT_EQ(0, child->refcount());
+            EXPECT_EQ(HeapLifecycleState::InZct, child->lifecycle_state());
+            EXPECT_TRUE(thread->zero_count_table_contains_for_testing(child));
+        };
+        // Every slot in this fixture holds a constructed native owner.
+        // Exercise destruction alone, without the RC custom release pass.
+        auto destroy = [](char *slot) {
+            auto *obj = reinterpret_cast<HeapObject *>(slot);
+            const auto &release =
+                native_layout_descriptor_for(obj->native_layout_id()).release;
+            ASSERT_NE(nullptr, release.destroy);
+            release.destroy(obj);
+        };
+        {
+            StableSpaces selected(heaps);
+            Adapter adapter(inputs, destinations, placement);
+            Evacuation collection(adapter);
+            WeakRoot weak{dead};
+            collection.add_weak_root(weak.unit());
+            // The transition target lives outside the stable heap. Repair
+            // its weak predecessor before destroying the transition vector.
+            collection.add_remembered_owner(next);
+            HeapObject *root = live;
+            collection.add_root(HeapReferenceSlot(&root));
+            collection.drain();
+            EXPECT_EQ(dead, weak.target);
+            EXPECT_EQ(shape, next->get_previous_shape());
+            collection.finish();
+            std::unordered_set<HeapObject *> pending{dead, shape};
+            selected.sweep([&](char *slot) {
+                EXPECT_EQ(nullptr, weak.target);
+                EXPECT_EQ(nullptr, next->get_previous_shape());
+                EXPECT_TRUE(code_slab->is_participating_in_collection());
+                EXPECT_TRUE(pool.contains_active_address_for_testing(shape));
+                ASSERT_EQ(1u,
+                          pending.erase(reinterpret_cast<HeapObject *>(slot)));
+                destroy(slot);
+            });
+            EXPECT_TRUE(pending.empty());
+        }
+        expect_deferred(next);
+        expect_deferred(dead_child);
+        EXPECT_FALSE(pool.contains_active_address_for_testing(shape));
+        EXPECT_EQ(2, live_child->refcount());
+        EXPECT_FALSE(thread->zero_count_table_contains_for_testing(live_child));
+        EXPECT_EQ(live_child, live->constant_table.front().value().as.ptr);
+        EXPECT_EQ(live_child, live->inline_caches.expanded_call_caches.front()
+                                  .binding_plan->keyword_names.front()
+                                  .extract());
+
+        auto *replacement = make_code();
+        EXPECT_EQ(dead, replacement);
+        auto *replacement_child =
+            replacement->constant_table.front().value().as.ptr;
+        StableSpaces selected(heaps);
+        Adapter adapter(inputs, destinations, placement);
+        Evacuation collection(adapter);
+        collection.finish();
+        std::unordered_set<HeapObject *> pending{live, replacement};
+        selected.sweep([&](char *slot) {
+            ASSERT_EQ(1u, pending.erase(reinterpret_cast<HeapObject *>(slot)));
+            destroy(slot);
+        });
+        EXPECT_TRUE(pending.empty());
+        expect_deferred(live_child);
+        expect_deferred(replacement_child);
+        EXPECT_FALSE(pool.contains_active_address_for_testing(live));
     }
 
     TEST(GCRealLayoutEvacuation, FullRepairsMixedCyclesAndRealWeakRoots)
