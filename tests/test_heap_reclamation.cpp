@@ -83,7 +83,16 @@ namespace cl
         }
         context.vm().run_heap_reclamation();
 
-        ASSERT_TRUE(slab_has_valid_object(shape_slab, general_shape));
+        if constexpr(UseTracingGC)
+        {
+            ASSERT_TRUE(
+                context.vm()
+                    .get_slab_pool()
+                    .contains_active_address_for_testing(general_shape));
+            EXPECT_TRUE(general_shape->is_non_moving());
+        }
+        else
+            ASSERT_TRUE(slab_has_valid_object(shape_slab, general_shape));
         EXPECT_NE(HeapLifecycleState::Dead, general_shape->lifecycle_state());
         if constexpr(!UseTracingGC)
             EXPECT_GT(general_shape->refcount(), 0);

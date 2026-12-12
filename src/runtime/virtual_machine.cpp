@@ -1,5 +1,4 @@
 #include "runtime/virtual_machine.h"
-#include "memory/gc_config.h"
 
 #include "api/clover_entry.h"
 #include "api/extension_handle.h"
@@ -37,6 +36,7 @@
 #include "compiler/codegen.h"
 #include "compiler/parser.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc/stable_spaces.h"
 #include "gc/strong_closure.h"
 #include "import_system/import_system.h"
 #include "import_system/module_global.h"
@@ -45,6 +45,7 @@
 #include "memory/bump_heap.h"
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/native_layout_descriptor.h"
 #include "memory/scoped_root.h"
 #include "object_model/bound_method.h"
 #include "object_model/cell.h"
@@ -520,6 +521,9 @@ namespace cl
                     vm->builtin_implementation_module_ = nullptr;
                     vm->sys_module_ = nullptr;
                     vm->imported_modules_ = nullptr;
+#if CLOVER_USE_TRACING_GC
+                    vm->retire_stable_objects();
+#endif
                 }
             }
         } bootstrap_cleanup{this};
@@ -577,6 +581,9 @@ namespace cl
             builtin_implementation_module_ = nullptr;
             sys_module_ = nullptr;
             imported_modules_ = nullptr;
+#if CLOVER_USE_TRACING_GC
+            retire_stable_objects();
+#endif
         }
     }
 
@@ -621,6 +628,33 @@ namespace cl
         return result;
     }
 
+#if CLOVER_USE_TRACING_GC
+    StableHeap *VirtualMachine::make_stable_heap()
+    {
+        return stable_heaps
+            .emplace_back(std::make_unique<StableHeap>(slab_pool))
+            .get();
+    }
+
+    void VirtualMachine::retire_stable_objects()
+    {
+        std::vector<StableHeap *> heaps;
+        heaps.reserve(stable_heaps.size());
+        for(auto &heap: stable_heaps)
+            heaps.push_back(heap.get());
+
+        // No survivors at shutdown. Only invoke native destruction.
+        gc::StableSpaces spaces(heaps);
+        spaces.sweep([](char *slot) {
+            auto *obj = reinterpret_cast<HeapObject *>(slot);
+            const auto &release =
+                native_layout_descriptor_for(obj->native_layout_id()).release;
+            if(release.destroy)
+                release.destroy(obj);
+        });
+    }
+#endif
+
     ThreadState *VirtualMachine::make_new_thread()
     {
         return threads.emplace_back(std::make_unique<ThreadState>(this)).get();
@@ -628,15 +662,14 @@ namespace cl
 
     void VirtualMachine::run_heap_reclamation()
     {
-        if constexpr(UseTracingGC)
-            return;
-
+#if !CLOVER_USE_TRACING_GC
         ReclamationRootSet roots =
             collect_reclamation_roots_from_threads(threads);
         visit_persistent_root_slots([&roots](HeapReferenceSlot slot) {
             roots.add_if_refcounted(slot.load_pointer());
         });
         cl::run_heap_reclamation(threads, roots);
+#endif
     }
 
     void VirtualMachine::trace_safepoint_for_testing()

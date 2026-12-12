@@ -1,6 +1,7 @@
 #include "bytecode/code_object_builder.h"
 #include "test_helpers.h"
 
+#include "builtin_types/float.h"
 #include "builtin_types/list.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
@@ -14,6 +15,7 @@
 #include "object_model/shape_key.h"
 #include "object_model/value_string.h"
 #include "object_model/vm_array.h"
+#include "object_model/vm_array_backing.h"
 #include "runtime/exception_object.h"
 
 #include <gtest/gtest.h>
@@ -77,6 +79,54 @@ namespace cl
         EXPECT_FALSE(thread->has_pending_exception());
         EXPECT_EQ(PendingExceptionKind::None, thread->pending_exception_kind());
     }
+
+#if CLOVER_USE_TRACING_GC
+    TEST(ThreadState, StableAllocationsOutliveTheirThread)
+    {
+        VirtualMachine vm;
+        ThreadState *parent = vm.get_default_thread();
+        ThreadState::ActivationScope active_parent(parent);
+        Float *first = parent->make_object_raw<Float>(1.0);
+        Float *second;
+        String *text;
+        RawArrayBacking *large;
+        Shape *shape;
+        {
+            ThreadState child(&vm);
+            ThreadState::ActivationScope active_child(&child);
+            second = child.make_object_raw<Float>(2.0);
+            text = child.make_object_raw<String>(L"stable");
+            large = child.make_internal_raw<RawArrayBacking>(DefaultSlabSize);
+            large->bytes[DefaultSlabSize - 1] = 42;
+            shape = child.make_internal_raw<Shape>(
+                TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0, 0,
+                0, shape_flag(ShapeFlag::None), 0);
+            shape->derive_transition(
+                vm.get_or_create_interned_string_value(L"key"),
+                ShapeTransitionVerb::Add);
+        }
+
+        auto &pool = vm.get_slab_pool();
+        HeapObject *objects[] = {first, second, text, large, shape};
+        for(auto *obj: objects)
+        {
+            ASSERT_TRUE(pool.contains_active_address_for_testing(obj));
+            EXPECT_TRUE(heap_ptr_is_refcounted(obj));
+            EXPECT_TRUE(obj->is_non_moving());
+        }
+        EXPECT_NE(SlabAllocator::from_object(first),
+                  SlabAllocator::from_object(second));
+        auto *slab = SlabAllocator::from_object(large);
+        EXPECT_GT(slab->end() - slab->start(),
+                  static_cast<ptrdiff_t>(DefaultSlabSize));
+        EXPECT_EQ(0u, slab->stable_slot_index(reinterpret_cast<char *>(large)));
+        EXPECT_EQ(2.0, second->value());
+        EXPECT_STREQ(L"stable", text->data);
+        EXPECT_EQ(42, large->bytes[DefaultSlabSize - 1]);
+        EXPECT_EQ(1u, shape->transition_count());
+        EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
+    }
+#endif
 
     TEST(ThreadState, AllocationLeavesZeroRefcountObjectOutOfZct)
     {

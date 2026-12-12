@@ -1,5 +1,6 @@
 #include "memory/heap_reclamation.h"
 
+#include "memory/gc_config.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/scoped_root.h"
@@ -13,6 +14,7 @@
 
 namespace cl
 {
+#if !CLOVER_USE_TRACING_GC
     namespace
     {
         class ReclamationContext
@@ -195,6 +197,7 @@ namespace cl
             });
         }
     }  // namespace
+#endif
 
     void collect_reclamation_roots_from_thread(ReclamationRootSet &roots,
                                                ThreadState &thread)
@@ -241,6 +244,7 @@ namespace cl
     }
 #endif
 
+#if !CLOVER_USE_TRACING_GC
     void process_thread_reclamation_epoch(ThreadState &thread,
                                           const ReclamationRootSet &roots)
     {
@@ -274,4 +278,5 @@ namespace cl
         }
     }
 
+#endif
 }  // namespace cl

@@ -719,7 +719,7 @@ TEST(SlabPoolDeathTest, RejectsReturningInitializedSlab)
 }
 #endif
 
-TEST(SlabPool, VmCountsOnlyRefcountedObjectsInSharedPool)
+TEST(SlabPool, VmCountsOnlyTrackedBumpObjectsInSharedPool)
 {
     test::VmTestContext context;
     auto &vm = context.vm();
@@ -729,23 +729,28 @@ TEST(SlabPool, VmCountsOnlyRefcountedObjectsInSharedPool)
         pool.count_valid_objects_in_tracked_bump_slabs_slow();
     auto *ordinary = context.thread()->make_internal_raw<ValidityCell>(
         ValidityCellDependencyMutability::Mutable);
-    EXPECT_EQ(tracked_before + 1,
+    EXPECT_EQ(tracked_before + (UseTracingGC ? 0 : 1),
               pool.count_valid_objects_in_tracked_bump_slabs_slow());
 
     size_t immortal_before = vm.immortal_bytes_reserved_for_testing();
     auto *interned =
         vm.get_or_create_interned_string_raw(L"shared-slab-pool-test");
     auto *immortal = vm.make_immortal_object_raw<Tuple>(0);
-    EXPECT_EQ(tracked_before + 1,
+    EXPECT_EQ(tracked_before + (UseTracingGC ? 0 : 1),
               pool.count_valid_objects_in_tracked_bump_slabs_slow());
     EXPECT_GT(vm.immortal_bytes_reserved_for_testing(), immortal_before);
 
     SlabAllocator *ordinary_slab = SlabAllocator::from_object(ordinary);
     ASSERT_NE(nullptr, ordinary_slab);
-    auto ordinary_objects = valid_objects_in(ordinary_slab);
-    EXPECT_NE(
-        ordinary_objects.end(),
-        std::find(ordinary_objects.begin(), ordinary_objects.end(), ordinary));
+    if constexpr(UseTracingGC)
+        EXPECT_TRUE(ordinary->is_non_moving());
+    else
+    {
+        auto ordinary_objects = valid_objects_in(ordinary_slab);
+        EXPECT_NE(ordinary_objects.end(),
+                  std::find(ordinary_objects.begin(), ordinary_objects.end(),
+                            ordinary));
+    }
     EXPECT_EQ(value_refcounted_ptr_tag,
               reinterpret_cast<uintptr_t>(ordinary) % value_ptr_granularity);
     EXPECT_EQ(interned,
@@ -846,7 +851,7 @@ TEST(SlabPool, SwitchingThreadLocalHeapToNewSlabsDropsPreviousActivePin)
     EXPECT_EQ(1u, local_heap.ordinary_inactive_slabs_since_reclamation_count());
 }
 
-TEST(SlabPool, VmBootstrapSwitchesDefaultThreadToFreshSlab)
+TEST(SlabPool, VmBootstrapLeavesPinsOnlyOnTrackedSlabs)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -857,8 +862,13 @@ TEST(SlabPool, VmBootstrapSwitchesDefaultThreadToFreshSlab)
               object->dependency_mutability());
     SlabAllocator *slab = SlabAllocator::from_object(object);
 
-    EXPECT_EQ(2u, slab->slab_pin_count());
-    EXPECT_EQ(1u, slab->tracked_bump_count_valid_objects_slow());
+    if constexpr(UseTracingGC)
+        EXPECT_EQ(0u, slab->slab_pin_count());
+    else
+    {
+        EXPECT_EQ(2u, slab->slab_pin_count());
+        EXPECT_EQ(1u, slab->tracked_bump_count_valid_objects_slow());
+    }
 }
 
 TEST(SlabPool, DedicatedLargeRawAllocationHasEpochPin)

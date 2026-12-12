@@ -6,7 +6,10 @@
 #include <vector>
 
 #include "jit/transition_executor.h"
+#include "memory/gc_config.h"
+#include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
+#include "memory/stable_heap.h"
 #include "memory/thread_local_heap.h"
 #include "object_model/owned.h"
 #include "object_model/shape.h"
@@ -162,7 +165,9 @@ namespace cl
         bool zero_count_table_contains_for_testing(HeapObject *obj) const;
         void switch_to_new_heap_slabs()
         {
+#if !CLOVER_USE_TRACING_GC
             refcounted_heap.switch_to_new_slabs();
+#endif
         }
 
         [[nodiscard]] Value run_clovervm_code_object(CodeObject *obj);
@@ -334,7 +339,14 @@ namespace cl
         {
             static_assert(std::is_base_of_v<HeapObject, T>);
             static_assert(HasNativeObjectSize<T>::value);
+#if CLOVER_USE_TRACING_GC
+            T *obj =
+                construct_object<T>(*stable_heap_, std::forward<Args>(args)...);
+            obj->make_non_moving();
+            return obj;
+#else
             return refcounted_heap.make<T>(std::forward<Args>(args)...);
+#endif
         }
 
         template <typename T, typename... Args>
@@ -494,7 +506,11 @@ namespace cl
         jit::CodeCache *code_cache_;
         bool *safepoint_requested_ptr;
 
+#if CLOVER_USE_TRACING_GC
+        StableHeap *stable_heap_;
+#else
         ThreadLocalHeap refcounted_heap;
+#endif
         std::array<ClassObject *, static_cast<size_t>(NativeLayoutId::Count)>
             class_for_native_layouts = {};
         Shape *exact_string_shape_ = nullptr;

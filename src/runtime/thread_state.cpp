@@ -91,9 +91,12 @@ namespace cl
                              jit::CodeCache *_code_cache)
         : machine(_machine), code_cache_(_code_cache),
           safepoint_requested_ptr(machine->safepoint_requested_ptr()),
+#if CLOVER_USE_TRACING_GC
+          stable_heap_(machine->make_stable_heap()),
+#else
           refcounted_heap(&machine->get_slab_pool(),
-                          UseTracingGC ? nullptr
-                                       : machine->safepoint_requested_ptr()),
+                          machine->safepoint_requested_ptr()),
+#endif
           stack(1024 * 1024)
     {
         assert(code_cache_ != nullptr);
@@ -590,7 +593,9 @@ namespace cl
             std::make_move_iterator(child.zero_count_table.begin()),
             std::make_move_iterator(child.zero_count_table.end()));
         child.zero_count_table.clear();
+#if !CLOVER_USE_TRACING_GC
         refcounted_heap.adopt_epoch_state_from(child.refcounted_heap);
+#endif
     }
 
     bool

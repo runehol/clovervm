@@ -19,6 +19,7 @@
 #include "builtin_types/intern_store.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
+#include "memory/gc_config.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
 #include "memory/slab_pool.h"
@@ -446,6 +447,10 @@ namespace cl
         friend class ThreadState;
 
         jit::CodeCache *make_code_cache();
+#if CLOVER_USE_TRACING_GC
+        StableHeap *make_stable_heap();
+        void retire_stable_objects();
+#endif
 
         void register_trusted_handler_metadata(TrustedHandlerTarget target,
                                                TrustedHandlerMetadata metadata);
@@ -486,6 +491,10 @@ namespace cl
         SlabPool slab_pool;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
+#if CLOVER_USE_TRACING_GC
+        // Thread exit leaves its allocations available to future sweeps.
+        std::vector<std::unique_ptr<StableHeap>> stable_heaps;
+#endif
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;
         // Populated only during builtin registration; immutable afterward.
