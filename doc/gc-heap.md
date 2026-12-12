@@ -148,10 +148,12 @@ to free for every valid slot. Slabs acquired during collection start with
 participation disabled, including slabs recycled from the pool. Ending
 participation leaves the scratch storage untouched until the next collection.
 
-For a sweep, clear the scratch bits for survivors. Keep the original bitmap
-until the collector has repaired weak references and completed any native
-teardown. The allocator then assigns the completed free bitmap and resets
-the cursor.
+On a participating slab, `stable_try_mark` clears the scratch free bit and
+returns true on the first visit. The installed bitmap continues to govern
+allocation. After weak repair, `StableSpaces::sweep` visits dead slots across
+all selected heaps before any heap publishes its completed bitmaps. The
+caller supplies retirement logic. The isolated fixtures use raw storage
+and still need coverage for native teardown.
 
 Stable initialization derives the active bitmap word count from the number of
 slots. Padding bits in the last active word stay zero. Each slab keeps a word
@@ -164,9 +166,10 @@ updates the bitmap in bulk. Both keep free-slot bookkeeping in slab metadata.
 ### First milestone and open choices
 
 `StableSizeClass` owns the allocation state and slab inventory for one
-stride. Tests supply completed sweep bitmaps while allocation is quiescent.
-The size class rebuilds its list of slabs with room and returns empty slabs to
-the pool. A final sweep retires all slots before destruction.
+stride. During publication the size class rebuilds its list of slabs with
+room and returns empty participating slabs to the pool. A fresh current slab
+keeps its cursor. Earlier fresh slabs filled before allocation moved on.
+A final sweep retires all slots before destruction.
 
 Keep one object alive in a stable slab, reclaim its neighbors, and allocate new
 objects of the same class into the freed slots without acquiring another slab.

@@ -10,7 +10,7 @@
 | Validated against | `96b08b60` (2026-12-12) |
 | Supersedes | N/A |
 
-**Item 3 starts with aligned slab mappings.** Item 1 remains a known RC
+**Item 3 still needs immortal edge repair coverage.** Item 1 remains a known RC
 defect. The [tracing cache contract](generational-copying-gc.md#inline-cache-references)
 defers its resolution to the lifetime cutover and supersedes item 7.
 The remaining checklist supports the [implementation plan](generational-copying-gc-implementation-plan.md).
@@ -19,7 +19,7 @@ No production stage advances by completing an isolated test.
 - [1. Deferred RC validity-cell defect](#1-deferred-rc-validity-cell-defect)
 - [x] [2. Identify dead allocated slots](#2-identify-dead-allocated-slots)
 - [ ] [3. Distinguish stable, immortal and moving storage](#3-distinguish-stable-immortal-and-moving-storage)
-- [ ] [4. Handle stable slabs acquired during evacuation](#4-handle-stable-slabs-acquired-during-evacuation)
+- [x] [4. Handle stable slabs acquired during evacuation](#4-handle-stable-slabs-acquired-during-evacuation)
 - [ ] [5. Cover weak stores during minor collection](#5-cover-weak-stores-during-minor-collection)
 - [ ] [6. Retire remembered owners during full collection](#6-retire-remembered-owners-during-full-collection)
 - [7. Superseded weak cache reset](#7-superseded-weak-cache-reset)
@@ -27,7 +27,7 @@ No production stage advances by completing an isolated test.
 
 ## What the single-slab test establishes
 
-[FullPreservesStableCopyThroughSweep](../tests/test_gc_real_layout_evacuation.cpp#L427)
+[FullPreservesStableCopyThroughSweep](../tests/test_gc_real_layout_evacuation.cpp#L451)
 places a weak-only victim and a rooted owner in slots 0 and 1. The owner
 points to a nursery object that points to itself. Evacuation copies it into
 slot 2 and repairs both edges. A probe allocation gets slot 3 while the weak
@@ -37,9 +37,11 @@ intact.
 
 The fixture drives retirement and publication explicitly.
 [Evacuation::finish()](../src/gc/evacuation.h#L78) completes weak repair.
-[StableHeap::apply_sweep()](../src/memory/stable_heap.cpp#L66) installs
-completed bitmaps and can immediately return empty slabs to the pool.
-Neither operation discovers dead objects requiring native destruction.
+[StableSpaces::sweep()](../src/gc/stable_spaces.h#L25) visits dead slots
+across all participating heaps before calling
+[StableHeap::apply_sweep()](../src/memory/stable_heap.cpp#L79) to publish
+completed bitmaps and return empty slabs. The fixture records retirements
+without running native destructors.
 
 ## 1. Deferred RC validity-cell defect
 
@@ -72,7 +74,7 @@ unreachable guard can be reclaimed and reused.
 
 ## 2. Identify dead allocated slots
 
-[SlabAllocator::stable_for_each_dead_slot](../src/memory/slab_allocator.h#L201)
+[SlabAllocator::stable_for_each_dead_slot](../src/memory/slab_allocator.h#L258)
 visits allocated slots that the completed sweep will free. Both bitmaps
 use one for free. The caller must keep padding and inactive words zero and
 must never retain an unallocated slot. Debug builds assert these invariants
@@ -87,15 +89,15 @@ constructed objects from unused reservations before running teardown.
 Publication remains a separate call to `stable_apply_sweep`, which counts
 free slots with `std::popcount` while installing the active words.
 
-[Allocator tests](../tests/test_heap.cpp#L235) cover existing holes, new
+[Allocator tests](../tests/test_heap.cpp#L283) cover existing holes, new
 copies, word boundaries, partial final words, oversized slabs and invalid
 bitmaps. Repeated enumeration preserves the scratch bits and allocation
-behavior. Collector integration remains open.
+behavior. The isolated collector uses this walk during retirement.
 
 ## 3. Distinguish stable, immortal and moving storage
 
 The [full test adapter](../tests/test_gc_real_layout_evacuation.cpp#L141)
-selects every NonMoving object. [Immortal construction](../src/runtime/virtual_machine.h#L414)
+checks slab participation for NonMoving objects. [Immortal construction](../src/runtime/virtual_machine.h#L414)
 also sets NonMoving. Mobility alone cannot select a sweep bitmap.
 
 **Decision.** Follow the [stage 7 alignment and backpointer plan](generational-copying-gc-implementation-plan.md#7-implement-evacuation-against-a-test-heap).
@@ -112,20 +114,15 @@ uncollected stable target.
 
 ## 4. Handle stable slabs acquired during evacuation
 
-An initial slab snapshot misses later mappings. Today's sweep asks for a
-bitmap for **every current slab**, including oversized allocations. A missing
-entry cannot safely mean all-free.
+The [multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L535)
+fills an existing hole and copies a cycle into a fresh size-class slab and
+a dedicated oversized mapping. Selected slabs use inline marks. Copies on
+fresh slabs use adapter marks for exactly-once scanning. Sweep preserves
+their installed allocation state without an acquisition callback.
 
-**Decision.** Revisit the participating heaps at sweep. Preserve installed
-occupancy for new slabs whose participation flag is clear and skip bitmap
-publication for them. No acquisition callback is needed. Enqueue and scan
-every fresh copy exactly once.
-Copies placed into selected slabs need both allocation and survivor bits
-updated.
-
-**Close when** one collection fills an existing hole, grows into another slab
-and allocates an oversized survivor. Verify outgoing edges, weak aliases and
-occupancy after sweep, then collect again with some roots removed.
+The fixture checks the repaired weak alias and cycle after source disposal,
+then allocates from the fresh slab's tail. A second collection without roots
+clears the weak alias, retires all five remaining objects and empties the heap.
 
 ## 5. Cover weak stores during minor collection
 

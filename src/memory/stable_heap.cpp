@@ -76,15 +76,18 @@ namespace cl
         }
     }
 
-    void StableHeap::apply_sweep(FreeBitmapForSlab free_bitmap_for)
+    void StableHeap::apply_sweep()
     {
         for(StableSizeClass &size_class: classes)
         {
-            size_class.apply_sweep(free_bitmap_for);
+            size_class.apply_sweep();
         }
         std::erase_if(oversized_slabs, [&](SlabAllocator *slab) {
-            auto occupancy =
-                slab->stable_apply_sweep(free_bitmap_for(*slab).get());
+            if(!slab->is_participating_in_collection())
+            {
+                return false;
+            }
+            auto occupancy = slab->stable_apply_sweep();
             assert(occupancy != StableSlabOccupancy::Partial);
             if(occupancy == StableSlabOccupancy::Empty)
             {

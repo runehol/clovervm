@@ -81,6 +81,34 @@ TEST(GCStableSpaces, SelectsExistingSlabsAcrossHeaps)
     EXPECT_EQ(small + 64, first.allocate(32));
 }
 
+TEST(GCStableSpaces, RetiresAcrossHeapsBeforePublishingAnySlab)
+{
+    SlabPool pool;
+    StableHeap first(pool);
+    StableHeap second(pool);
+    auto retire_first = test::retire_stable_on_exit(first);
+    auto retire_second = test::retire_stable_on_exit(second);
+    char *dead = first.allocate(32);
+    char *live = first.allocate(32);
+    char *oversized = second.allocate(DefaultSlabSize + 1);
+    std::array heaps{&first, &second};
+    StableSpaces spaces(heaps);
+    EXPECT_TRUE(SlabAllocator::from_object(live)->stable_try_mark(live));
+    size_t retired = 0;
+    spaces.sweep([&](char *slot) {
+        EXPECT_TRUE(participates(live));
+        EXPECT_TRUE(participates(oversized));
+        EXPECT_TRUE(slot == dead || slot == oversized);
+        ++retired;
+    });
+    EXPECT_EQ(2u, retired);
+    EXPECT_FALSE(participates(live));
+    EXPECT_EQ(dead, first.allocate(32));
+    second.visit_slabs([](const SlabAllocator &) {
+        ADD_FAILURE() << "retained oversized slab";
+    });
+}
+
 TEST(GCStableSpaces, GrowthParticipatesOnlyInNextCollection)
 {
     SlabPool pool;

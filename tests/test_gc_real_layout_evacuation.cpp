@@ -3,6 +3,7 @@
 #include "gc/evacuation_destinations.h"
 #include "gc/evacuation_spaces.h"
 #include "gc/remembered_set.h"
+#include "gc/stable_spaces.h"
 #include "gc_stable_destination.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
@@ -121,8 +122,7 @@ namespace
         }
     };
 
-    template <CollectionKind Kind, typename Placement,
-              typename Tracing = CloverHeapAdapter>
+    template <CollectionKind Kind, typename Placement>
     class RealLayoutTestAdapter
     {
     public:
@@ -132,22 +132,15 @@ namespace
 
         RealLayoutTestAdapter(const EvacuationSpaces &inputs,
                               EvacuationDestinations &destinations,
-                              Placement placement, Tracing tracing = {})
-            : tracing_(std::move(tracing)), inputs_(inputs),
-              destinations_(destinations), placement_(std::move(placement))
+                              Placement placement)
+            : inputs_(inputs), destinations_(destinations),
+              placement_(std::move(placement))
         {
         }
 
         bool is_collected(Object *object) const
         {
-            if constexpr(Kind == CollectionKind::Full)
-            {
-                if(object->is_non_moving())
-                {
-                    return true;
-                }
-            }
-            return inputs_.contains(object);
+            return selected_slab(object) != nullptr || inputs_.contains(object);
         }
 
         bool is_movable(Object *object) const
@@ -184,9 +177,24 @@ namespace
             source->install_forwarding_target(destination);
         }
 
-        bool try_mark(Object *object) { return tracing_.try_mark(object); }
+        bool try_mark(Object *object)
+        {
+            if(auto *slab = selected_slab(object))
+            {
+                return slab->stable_try_mark(
+                    reinterpret_cast<const char *>(object));
+            }
+            // Copies on fresh slabs still need exactly one scan.
+            return tracing_.try_mark(object);
+        }
+
         bool is_marked(Object *object) const
         {
+            if(auto *slab = selected_slab(object))
+            {
+                return slab->stable_is_marked(
+                    reinterpret_cast<const char *>(object));
+            }
             return tracing_.is_marked(object);
         }
 
@@ -238,7 +246,23 @@ namespace
         }
 
     private:
-        Tracing tracing_;
+        static SlabAllocator *selected_slab(Object *object)
+        {
+            if constexpr(Kind == CollectionKind::Full)
+            {
+                if(object->is_non_moving())
+                {
+                    auto *slab = SlabAllocator::from_object(object);
+                    if(slab->is_participating_in_collection())
+                    {
+                        return slab;
+                    }
+                }
+            }
+            return nullptr;
+        }
+
+        CloverHeapAdapter tracing_;
         const EvacuationSpaces &inputs_;
         EvacuationDestinations &destinations_;
         Placement placement_;
@@ -441,12 +465,8 @@ namespace
         HeapObject *root = owner;
         WeakRoot weak{dead};
 
-        const SlabAllocator *slab = nullptr;
-        stable.visit_slabs([&](const SlabAllocator &candidate) {
-            EXPECT_EQ(nullptr, slab);
-            slab = &candidate;
-        });
-        ASSERT_NE(nullptr, slab);
+        auto *slab = SlabAllocator::from_object(dead);
+        ASSERT_EQ(slab, SlabAllocator::from_object(owner));
         char *dead_slot = reinterpret_cast<char *>(dead);
         ASSERT_EQ(0u, slab->stable_slot_index(dead_slot));
         ASSERT_EQ(1u, slab->stable_slot_index(reinterpret_cast<char *>(owner)));
@@ -456,37 +476,11 @@ namespace
         EvacuationSpaces inputs(spaces);
         EvacuationDestinations destinations(next_old, stable);
         auto placement = [](HeapObject *) { return Destination::NonMoving; };
-        // Every canonical object in this graph lives in this one slab.
-        // A clear scratch bit means the slot survives the coming sweep.
-        struct StableTracing : CloverHeapAdapter
-        {
-            const SlabAllocator &slab;
-            SlabBitmap &free_slots;
-
-            size_t index(Object *object) const
-            {
-                return slab.stable_slot_index(
-                    reinterpret_cast<const char *>(object));
-            }
-
-            bool is_marked(Object *object) const
-            {
-                return !free_slots.test(index(object));
-            }
-
-            bool try_mark(Object *object)
-            {
-                size_t bit = index(object);
-                bool first = free_slots.test(bit);
-                free_slots.clear(bit);
-                return first;
-            }
-        };
-        SlabBitmap free_slots = slab->stable_all_free_bitmap();
-        RealLayoutTestAdapter<CollectionKind::Full, decltype(placement),
-                              StableTracing>
-            adapter(inputs, destinations, placement,
-                    StableTracing{{}, *slab, free_slots});
+        std::array heaps{&stable};
+        StableSpaces selected(heaps);
+        const auto &free_slots = slab->stable_scratch_bitmap();
+        RealLayoutTestAdapter<CollectionKind::Full, decltype(placement)>
+            adapter(inputs, destinations, placement);
         Evacuation collection(adapter);
         collection.add_weak_root(weak.unit());
         collection.add_root(HeapReferenceSlot(&root));
@@ -523,14 +517,113 @@ namespace
         ASSERT_EQ(nullptr, weak.target);
         EXPECT_EQ(2u, weak.repairs);
         // Retire the raw victim and unused probe together. No RC teardown.
-        stable.apply_sweep([&](const SlabAllocator &candidate) {
-            EXPECT_EQ(slab, &candidate);
-            return std::cref(free_slots);
+        std::vector<char *> retired;
+        selected.sweep([&](char *slot) {
+            EXPECT_EQ(nullptr, weak.target);
+            EXPECT_TRUE(slab->is_participating_in_collection());
+            retired.push_back(slot);
         });
+        EXPECT_EQ((std::vector<char *>{dead_slot, probe}), retired);
+        EXPECT_FALSE(slab->is_participating_in_collection());
         EXPECT_EQ(dead_slot, stable.allocate(extent));
         EXPECT_EQ(probe, stable.allocate(extent));
         EXPECT_EQ(copy, edge(owner, 0));
         EXPECT_EQ(copy, edge(copy, 0));
+    }
+
+    TEST(GCRealLayoutEvacuation,
+         FullSweepsExistingAndFreshSlabsAcrossCollections)
+    {
+        SlabPool pool;
+        StableHeap stable(pool);
+        auto cleanup = test::retire_stable_on_exit(stable);
+        std::array heaps{&stable};
+        BumpHeap old(pool, value_refcounted_ptr_tag);
+        EvacuationDestinations destinations(old, stable);
+        auto placement = [](HeapObject *) { return Destination::NonMoving; };
+        using Adapter =
+            RealLayoutTestAdapter<CollectionKind::Full, decltype(placement)>;
+
+        // Three 16 KiB slots fit. The first copy fills the last hole.
+        constexpr uint32_t capacity = 1500;
+        auto *owner = make_slots(stable, capacity, HeapGenerationState::Old);
+        auto *dead = make_slots(stable, capacity, HeapGenerationState::Old);
+        owner->make_non_moving();
+        dead->make_non_moving();
+        auto *original = SlabAllocator::from_object(owner);
+        ASSERT_EQ(original, SlabAllocator::from_object(dead));
+        WeakRoot victim{dead};
+        WeakRoot weak{nullptr};
+        HeapObject *root = owner;
+        {
+            BumpHeap nursery(pool, value_refcounted_ptr_tag);
+            auto *a = make_slots(nursery, capacity, HeapGenerationState::Young);
+            auto *b = make_slots(nursery, capacity, HeapGenerationState::Young);
+            auto *large = make_slots(nursery, 9000, HeapGenerationState::Young);
+            connect(owner, 0, a);
+            connect(a, 0, b);
+            connect(a, 1, b);
+            connect(b, 0, large);
+            connect(large, 0, a);
+
+            std::array sources{
+                EvacuationSpace{&nursery, HeapGenerationState::Young}};
+            EvacuationSpaces inputs(sources);
+            StableSpaces selected(heaps);
+            Adapter adapter(inputs, destinations, placement);
+            Evacuation collection(adapter);
+            weak.target = large;
+            collection.add_weak_root(weak.unit());
+            collection.add_weak_root(victim.unit());
+            collection.add_root(HeapReferenceSlot(&root));
+            collection.finish();
+            ASSERT_EQ(3u, adapter.copies().size());
+            adapter.expect_canonical_copies();
+            EXPECT_EQ(original,
+                      SlabAllocator::from_object(a->forwarding_target()));
+            EXPECT_TRUE(adapter.is_collected(a->forwarding_target()));
+            EXPECT_FALSE(adapter.is_collected(b->forwarding_target()));
+            EXPECT_FALSE(adapter.is_collected(large->forwarding_target()));
+            size_t retired = 0;
+            selected.sweep([&](char *slot) {
+                EXPECT_EQ(nullptr, victim.target);
+                EXPECT_EQ(reinterpret_cast<char *>(dead), slot);
+                ++retired;
+            });
+            EXPECT_EQ(1u, retired);
+        }
+
+        auto *first = static_cast<OverflowSlots *>(edge(owner, 0));
+        auto *second = static_cast<OverflowSlots *>(edge(first, 0));
+        auto *oversized = static_cast<OverflowSlots *>(edge(second, 0));
+        ASSERT_EQ(oversized, weak.target);
+        EXPECT_EQ(second, edge(first, 1));
+        EXPECT_EQ(first, edge(oversized, 0));
+        // The fresh slab keeps both its copy and its allocation cursor.
+        auto *extra = make_slots(stable, capacity, HeapGenerationState::Old);
+        extra->make_non_moving();
+        EXPECT_EQ(reinterpret_cast<char *>(second) + 16 * 1024,
+                  reinterpret_cast<char *>(extra));
+        EXPECT_EQ(oversized, edge(second, 0));
+
+        // With no roots the whole cycle dies, including both fresh slabs.
+        EvacuationSpaces empty({});
+        StableSpaces next(heaps);
+        Adapter adapter(empty, destinations, placement);
+        Evacuation collection(adapter);
+        collection.add_weak_root(weak.unit());
+        collection.finish();
+        std::unordered_set<HeapObject *> remaining{owner, first, second,
+                                                   oversized, extra};
+        next.sweep([&](char *slot) {
+            EXPECT_EQ(nullptr, weak.target);
+            EXPECT_EQ(1u,
+                      remaining.erase(reinterpret_cast<HeapObject *>(slot)));
+        });
+        EXPECT_TRUE(remaining.empty());
+        stable.visit_slabs([](const SlabAllocator &) {
+            ADD_FAILURE() << "retained empty slab";
+        });
     }
 
     TEST(GCRealLayoutEvacuation, FullRepairsMixedCyclesAndRealWeakRoots)
@@ -570,6 +663,8 @@ namespace
                 EvacuationSpace{&nursery, HeapGenerationState::Young},
                 EvacuationSpace{&previous_old, HeapGenerationState::Old}};
             EvacuationSpaces inputs(spaces);
+            std::array heaps{&non_moving};
+            StableSpaces selected(heaps);
             EvacuationDestinations destinations(next_old, non_moving);
             auto placement = [second](HeapObject *object) {
                 return object == second ? Destination::NonMoving
@@ -607,6 +702,12 @@ namespace
             expect_unchanged_payload(first, first_before);
             expect_unchanged_payload(second, second_before);
             expect_unchanged_payload(third, third_before);
+            size_t retired = 0;
+            selected.sweep([&](char *slot) {
+                EXPECT_EQ(reinterpret_cast<char *>(dead_fixed), slot);
+                ++retired;
+            });
+            EXPECT_EQ(1u, retired);
         }
         EXPECT_EQ(owner, root);
         auto *first = static_cast<OverflowSlots *>(edge(owner, 0));

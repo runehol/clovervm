@@ -53,14 +53,22 @@ namespace cl
         }
     }
 
-    void StableSizeClass::apply_sweep(FreeBitmapForSlab free_bitmap_for)
+    void StableSizeClass::apply_sweep()
     {
         available_slabs.reserve(slabs.size());
         available_slabs.clear();
-        current_slab = nullptr;
+        // A slab acquired during tracing still has its original cursor.
+        // All other new slabs filled before we switched away from them.
+        if(current_slab && current_slab->is_participating_in_collection())
+        {
+            current_slab = nullptr;
+        }
         std::erase_if(slabs, [&](SlabAllocator *slab) {
-            auto occupancy =
-                slab->stable_apply_sweep(free_bitmap_for(*slab).get());
+            if(!slab->is_participating_in_collection())
+            {
+                return false;
+            }
+            auto occupancy = slab->stable_apply_sweep();
             if(occupancy == StableSlabOccupancy::Partial)
             {
                 available_slabs.push_back(slab);

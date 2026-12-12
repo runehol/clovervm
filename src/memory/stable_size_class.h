@@ -6,16 +6,11 @@
 #include <absl/functional/function_ref.h>
 
 #include <cstddef>
-#include <functional>
 #include <vector>
 
 namespace cl
 {
     class SlabPool;
-
-    using FreeBitmapForSlab =
-        absl::FunctionRef<std::reference_wrapper<const SlabBitmap>(
-            const SlabAllocator &)>;
 
     // The pool outlives the size class. The caller serializes access and
     // completes a final sweep that retires all slots before destruction.
@@ -47,10 +42,8 @@ namespace cl
         void
         visit_mutable_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
 
-        // The callback supplies the completed bitmap for each slab. Slots
-        // being freed have already been retired. The bitmap stays alive
-        // through the copy. The callback must not throw or re-enter the class.
-        void apply_sweep(FreeBitmapForSlab free_bitmap_for);
+        // Publish participating slabs after all dead slots have been retired.
+        void apply_sweep();
 
     private:
         NOINLINE char *allocate_slow();

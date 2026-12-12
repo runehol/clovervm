@@ -19,7 +19,7 @@ before enabling nursery evacuation and bulk discard.
 
 See [Stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
 for the deferred RC cache defect and open sweep decisions. The next isolated
-slice integrates stable marking and sweep across multiple slabs. The production
+slice verifies native teardown before stable slot reuse. The production
 priority is non-moving tracing reclamation under the [strong cache contract](generational-copying-gc.md#inline-cache-references).
 
 The first groundwork is already present: `Instance` reports its full extent
@@ -143,10 +143,10 @@ order for the remaining work.
 - [x] Verify abstract strong closure and full and young evacuation with the
   Lean model and executable differential harness.
 - [x] Use `StableHeap` for non-moving copies. Verify weak repair before slot
-  reuse in [one slab](../tests/test_gc_real_layout_evacuation.cpp#L427) at
+  reuse in [one slab](../tests/test_gc_real_layout_evacuation.cpp#L451) at
   `96b08b60`.
 - [x] Enumerate dead allocated slots without publishing the sweep result.
-  [Allocator tests](../tests/test_heap.cpp#L235) passed alongside the full
+  [Allocator tests](../tests/test_heap.cpp#L283) passed alongside the full
   Debug check (2,590 tests).
 - [x] Align ordinary and oversized slab mappings to 64 KiB.
 - [x] Recover the owning slab from a managed object start via a backpointer.
@@ -154,7 +154,7 @@ order for the remaining work.
 - [x] Prepare selected stable heaps in [StableSpaces](../src/gc/stable_spaces.h).
 - [x] Store the scratch bitmap and collection participation flag inline on
   each slab. Verify cleanup and reuse across collections.
-- [ ] Mark and sweep across multiple slabs. Verify evacuation into existing
+- [x] Mark and sweep across multiple slabs. Verify evacuation into existing
   holes, newly acquired slabs and oversized mappings over successive collections.
 - [ ] Verify native teardown before slot reuse in isolated fixtures.
   [Stage details](#7-implement-evacuation-against-a-test-heap)
@@ -842,10 +842,11 @@ Production copying-adapter readiness follows separately; these slices do not
 change production object-header layouts, frame roots, barriers, or lifetime
 authority.
 
-The [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L427)
+The [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L451)
 establishes the order of weak repair and slot reuse. The allocator can now
-enumerate dead slots before publishing the completed free bitmap. Extend
-this to multiple slabs in five steps. The first three change the shared
+enumerate dead slots before publishing the completed free bitmap. The
+[multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L535)
+exercises the following steps. The first three change the shared
 allocator and live RC path. Stable marking and sweep remain isolated.
 
 1. **Align slab mappings.** Use `DefaultSlabSize` (64 KiB) as the power-of-two
