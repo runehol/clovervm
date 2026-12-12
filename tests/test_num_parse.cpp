@@ -1,7 +1,6 @@
 #include "builtin_types/num_parse.h"
 
 #include "builtin_types/bigint.h"
-#include "object_model/owned.h"
 #include "test_helpers.h"
 
 #include <algorithm>
@@ -303,17 +302,16 @@ namespace cl
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation(context.thread());
-        Owned<Value> value(Value::None());
+        Value value(Value::None());
         {
             std::wstring input = L"12_345_678_901_234_567_890_123_456_789";
             auto parsed = parse_int_string_view(context.thread(), input);
             ASSERT_FALSE(parsed.has_exception());
             value = parsed.value();
         }
-        ASSERT_TRUE(has_native_layout<BigInt>(value.value()));
-        EXPECT_EQ(
-            L"12345678901234567890123456789",
-            bigint_to_decimal_string(value.value().get_ptr<BigInt>()->view()));
+        ASSERT_TRUE(has_native_layout<BigInt>(value));
+        EXPECT_EQ(L"12345678901234567890123456789",
+                  bigint_to_decimal_string(value.get_ptr<BigInt>()->view()));
     }
 
     TEST(IntParse, ReturnsSMIFromBoundedAndNormalizedViews)
@@ -444,12 +442,11 @@ namespace cl
             auto parsed = parse_int_string_view(context.thread(), sample.text,
                                                 sample.base);
             ASSERT_FALSE(parsed.has_exception());
-            Owned<Value> value(parsed.value());
+            Value value(parsed.value());
             std::wstring decimal =
-                value.value().is_smi()
-                    ? std::to_wstring(value.value().get_smi())
-                    : bigint_to_decimal_string(
-                          value.value().get_ptr<BigInt>()->view());
+                value.is_smi()
+                    ? std::to_wstring(value.get_smi())
+                    : bigint_to_decimal_string(value.get_ptr<BigInt>()->view());
             EXPECT_EQ(sample.expected, decimal);
             if(std::all_of(sample.text.begin(), sample.text.end(),
                            [](wchar_t ch) { return ch < 0x80; }))
@@ -458,12 +455,12 @@ namespace cl
                 auto parsed_bytes = parse_int_string_view(
                     context.thread(), std::string_view(bytes), sample.base);
                 ASSERT_FALSE(parsed_bytes.has_exception());
-                Owned<Value> byte_value(parsed_bytes.value());
+                Value byte_value(parsed_bytes.value());
                 std::wstring byte_decimal =
-                    byte_value.value().is_smi()
-                        ? std::to_wstring(byte_value.value().get_smi())
+                    byte_value.is_smi()
+                        ? std::to_wstring(byte_value.get_smi())
                         : bigint_to_decimal_string(
-                              byte_value.value().get_ptr<BigInt>()->view());
+                              byte_value.get_ptr<BigInt>()->view());
                 EXPECT_EQ(sample.expected, byte_decimal);
             }
         }
@@ -564,21 +561,21 @@ namespace cl
             auto expected = parse_int_string_view(context.thread(),
                                                   std::wstring_view(wide));
             ASSERT_FALSE(expected.has_exception());
-            Owned<Value> expected_value(expected.value());
+            Value expected_value(expected.value());
             auto parsed = parse_int_string_view(context.thread(), text);
             ASSERT_FALSE(parsed.has_exception());
-            Owned<Value> value(parsed.value());
-            EXPECT_EQ(expected_value.value().is_smi(), value.value().is_smi());
-            if(value.value().is_smi())
+            Value value(parsed.value());
+            EXPECT_EQ(expected_value.is_smi(), value.is_smi());
+            if(value.is_smi())
             {
-                EXPECT_EQ(expected_value.value(), value.value());
+                EXPECT_EQ(expected_value, value);
             }
             else
             {
-                EXPECT_EQ(bigint_to_decimal_string(
-                              expected_value.value().get_ptr<BigInt>()->view()),
-                          bigint_to_decimal_string(
-                              value.value().get_ptr<BigInt>()->view()));
+                EXPECT_EQ(
+                    bigint_to_decimal_string(
+                        expected_value.get_ptr<BigInt>()->view()),
+                    bigint_to_decimal_string(value.get_ptr<BigInt>()->view()));
             }
         }
         const char buffer[] = {'1', '2', '3', '4', '5', 'x'};

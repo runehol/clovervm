@@ -2,8 +2,8 @@
 #include "memory/heap_reference_slot.h"
 #include "memory/native_layout_descriptor.h"
 #include "object_model/instance.h"
+#include "object_model/member.h"
 #include "object_model/overflow_slots.h"
-#include "object_model/owned.h"
 #include "object_model/shape.h"
 #include "test_helpers.h"
 
@@ -36,15 +36,13 @@ TEST(HeapReferenceSlot, RewritesTaggedRawAndWrappedReferences)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Owned<TValue<Float>> original(
-        context.thread()->make_object_value<Float>(1));
-    Owned<TValue<Float>> replacement(
-        context.thread()->make_object_value<Float>(2));
+    TValue<Float> original(context.thread()->make_object_value<Float>(1));
+    TValue<Float> replacement(context.thread()->make_object_value<Float>(2));
 
     Value value = original.raw_value();
     Float *pointer = original.extract();
     Member<Value> member_value(original.raw_value());
-    Member<TValue<Float>> member_typed_value(original.value());
+    Member<TValue<Float>> member_typed_value(original);
     MemberHeapPtr<Float> member_pointer(original.extract());
 
     for(void *address:
@@ -98,19 +96,19 @@ TEST(HeapReferenceSlot, WalksMixedInstanceFieldsAndOnlyInitializedInlineCells)
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
         cls_name, 4, context.vm().object_class(), NativeLayoutId::Instance);
     Instance *instance = thread->make_internal_raw<Instance>(cls);
-    Owned<TValue<Float>> original(thread->make_object_value<Float>(1));
-    Owned<TValue<Float>> replacement(thread->make_object_value<Float>(2));
+    TValue<Float> original(thread->make_object_value<Float>(1));
+    TValue<Float> replacement(thread->make_object_value<Float>(2));
     ASSERT_TRUE(
         instance->set_own_property(pointer_name, original.raw_value()).value());
     ASSERT_TRUE(
         instance->set_own_property(integer_name, Value::from_smi(42)).value());
-    OwnedHeapPtr<OverflowSlots> original_overflow(
+    OverflowSlots *original_overflow(
         thread->make_internal_raw<OverflowSlots>(0, 1));
-    OwnedHeapPtr<OverflowSlots> replacement_overflow(
+    OverflowSlots *replacement_overflow(
         thread->make_internal_raw<OverflowSlots>(0, 1));
-    instance->overflow_storage = original_overflow.get();
+    instance->overflow_storage = original_overflow;
     Shape *original_shape = instance->get_shape();
-    OwnedHeapPtr<Shape> replacement_shape(
+    Shape *replacement_shape(
         original_shape->clone_with_flags(original_shape->flags()));
 
     // Poison the unused tail with borrowed pointer bits. It is outside the
@@ -122,10 +120,9 @@ TEST(HeapReferenceSlot, WalksMixedInstanceFieldsAndOnlyInitializedInlineCells)
         instance,
         native_layout_descriptor_for(Instance::native_layout).release);
     ASSERT_TRUE(span.has_value());
-    std::array<HeapObject *, 3> sources{original_shape, original_overflow.get(),
+    std::array<HeapObject *, 3> sources{original_shape, original_overflow,
                                         original.extract()};
-    std::array<HeapObject *, 3> targets{replacement_shape.get(),
-                                        replacement_overflow.get(),
+    std::array<HeapObject *, 3> targets{replacement_shape, replacement_overflow,
                                         replacement.extract()};
     size_t cells = 0;
     size_t rewrites = 0;
@@ -145,8 +142,8 @@ TEST(HeapReferenceSlot, WalksMixedInstanceFieldsAndOnlyInitializedInlineCells)
 
     EXPECT_EQ(4u, cells);
     EXPECT_EQ(3u, rewrites);
-    EXPECT_EQ(replacement_shape.get(), instance->get_shape());
-    EXPECT_EQ(replacement_overflow.get(), instance->overflow_storage.get());
+    EXPECT_EQ(replacement_shape, instance->get_shape());
+    EXPECT_EQ(replacement_overflow, instance->overflow_storage.get());
     EXPECT_EQ(replacement.raw_value(), instance->inline_slot_base()[0]);
     EXPECT_EQ(Value::from_smi(42), instance->inline_slot_base()[1]);
     EXPECT_EQ(original.raw_value(), instance->inline_slot_base()[2]);
@@ -164,7 +161,7 @@ TEST(HeapReferenceSlot, WalksMixedInstanceFieldsAndOnlyInitializedInlineCells)
         }
     });
     EXPECT_EQ(original_shape, instance->get_shape());
-    EXPECT_EQ(original_overflow.get(), instance->overflow_storage.get());
+    EXPECT_EQ(original_overflow, instance->overflow_storage.get());
     EXPECT_EQ(original.raw_value(), instance->inline_slot_base()[0]);
     instance->inline_slot_base()[2] = Value::not_present();
     instance->inline_slot_base()[3] = Value::not_present();

@@ -48,53 +48,46 @@ namespace
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation{thread};
-        OwnedHeapPtr<CodeObject> owner{context.compile_file(L"pass")};
-        OwnedHeapPtr<CodeObject> old_code{context.compile_file(L"pass")};
-        OwnedHeapPtr<CodeObject> new_code{context.compile_file(L"pass")};
-        OwnedHeapPtr<Function> old_function{thread->make_object_raw<Function>(
-            TValue<CodeObject>::from_oop(old_code.get()),
+        CodeObject *owner{context.compile_file(L"pass")};
+        CodeObject *old_code{context.compile_file(L"pass")};
+        CodeObject *new_code{context.compile_file(L"pass")};
+        Function *old_function{thread->make_object_raw<Function>(
+            TValue<CodeObject>::from_oop(old_code),
             Optional<TValue<String>>::none())};
-        OwnedHeapPtr<Function> new_function{thread->make_object_raw<Function>(
-            TValue<CodeObject>::from_oop(new_code.get()),
+        Function *new_function{thread->make_object_raw<Function>(
+            TValue<CodeObject>::from_oop(new_code),
             Optional<TValue<String>>::none())};
-        OwnedHeapPtr<ModuleObject> old_module{context.make_test_module_object(
+        ModuleObject *old_module{context.make_test_module_object(
             context.vm().get_or_create_interned_string_value(L"old"),
             Value::None())};
-        OwnedHeapPtr<ModuleObject> new_module{context.make_test_module_object(
+        ModuleObject *new_module{context.make_test_module_object(
             context.vm().get_or_create_interned_string_value(L"new"),
             Value::None())};
-        OwnedHeapPtr<Shape> old_shape{thread->make_internal_raw<Shape>(
+        Shape *old_shape{thread->make_internal_raw<Shape>(
             TValue<ClassObject>::from_oop(context.vm().object_class()), nullptr,
             0, 0, 0, mutable_attribute_shape_flags(), 0)};
-        OwnedHeapPtr<Shape> new_shape{
-            old_shape.get()->clone_with_flags(old_shape.get()->flags())};
-        OwnedHeapPtr<Shape> old_next{
-            old_shape.get()->clone_with_flags(old_shape.get()->flags())};
-        OwnedHeapPtr<Shape> new_next{
-            old_shape.get()->clone_with_flags(old_shape.get()->flags())};
-        OwnedHeapPtr<ValidityCell> old_cell{
-            thread->make_internal_raw<ValidityCell>(
-                ValidityCellDependencyMutability::Mutable)};
-        OwnedHeapPtr<ValidityCell> new_cell{
-            thread->make_internal_raw<ValidityCell>(
-                ValidityCellDependencyMutability::Mutable)};
-        Owned<TValue<String>> old_value{
+        Shape *new_shape{old_shape->clone_with_flags(old_shape->flags())};
+        Shape *old_next{old_shape->clone_with_flags(old_shape->flags())};
+        Shape *new_next{old_shape->clone_with_flags(old_shape->flags())};
+        ValidityCell *old_cell{thread->make_internal_raw<ValidityCell>(
+            ValidityCellDependencyMutability::Mutable)};
+        ValidityCell *new_cell{thread->make_internal_raw<ValidityCell>(
+            ValidityCellDependencyMutability::Mutable)};
+        TValue<String> old_value{
             thread->make_object_value<String>(L"old-value")};
-        Owned<TValue<String>> new_value{
+        TValue<String> new_value{
             thread->make_object_value<String>(L"new-value")};
 
         std::array<HeapObject *, 7> sources()
         {
-            return {old_code.get(),     old_function.get(), old_module.get(),
-                    old_shape.get(),    old_next.get(),     old_cell.get(),
-                    old_value.extract()};
+            return {old_code, old_function, old_module,         old_shape,
+                    old_next, old_cell,     old_value.extract()};
         }
 
         std::array<HeapObject *, 7> destinations()
         {
-            return {new_code.get(),     new_function.get(), new_module.get(),
-                    new_shape.get(),    new_next.get(),     new_cell.get(),
-                    new_value.extract()};
+            return {new_code, new_function, new_module,         new_shape,
+                    new_next, new_cell,     new_value.extract()};
         }
 
         HeapObject *resolve(HeapObject *pointer, bool reverse = false)
@@ -115,9 +108,8 @@ namespace
         std::vector<WeakRepairUnit> units()
         {
             std::vector<WeakRepairUnit> result;
-            visit_weak_reference_units(owner.get(), [&](WeakRepairUnit unit) {
-                result.push_back(unit);
-            });
+            visit_weak_reference_units(
+                owner, [&](WeakRepairUnit unit) { result.push_back(unit); });
             return result;
         }
 
@@ -125,7 +117,7 @@ namespace
         {
 
             EXPECT_TRUE(units().empty());
-            owner.get()->inline_caches.visit_strong_slots(
+            owner->inline_caches.visit_strong_slots(
                 [&](HeapReferenceSlot slot) {
                     slot.rewrite_pointer(resolve(slot.load_pointer(), reverse));
                 });
@@ -133,15 +125,15 @@ namespace
 
         void populate()
         {
-            InlineCacheTables &caches = owner.get()->inline_caches;
+            InlineCacheTables &caches = owner->inline_caches;
             caches = InlineCacheTables{};
             caches.attribute_read_caches.resize(6);
             auto &constant = caches.attribute_read_caches[0];
-            constant.receiver_shape = old_shape.get();
-            constant.lookup_validity_cell = old_cell.get();
+            constant.receiver_shape = old_shape;
+            constant.lookup_validity_cell = old_cell;
             constant.plan = AttributeReadPlan::constant(old_value.raw_value());
             // This inactive field must not influence constant-plan liveness.
-            constant.plan.storage_owner = old_module.get();
+            constant.plan.storage_owner = old_module;
             std::array read_kinds{AttributeReadPlanKind::ReceiverSlot,
                                   AttributeReadPlanKind::BindFunctionReceiver,
                                   AttributeReadPlanKind::DataDescriptorGet,
@@ -150,25 +142,25 @@ namespace
             for(size_t idx = 0; idx < read_kinds.size(); ++idx)
             {
                 auto &cache = caches.attribute_read_caches[idx + 1];
-                cache.receiver_shape = old_shape.get();
-                cache.lookup_validity_cell = old_cell.get();
+                cache.receiver_shape = old_shape;
+                cache.lookup_validity_cell = old_cell;
                 cache.plan = AttributeReadPlan::from_storage(
                     AttributeReadPlanPath::InstanceClassChain, read_kinds[idx],
-                    old_module.get(), {3, StorageKind::Inline});
+                    old_module, {3, StorageKind::Inline});
                 cache.plan.constant_or_getter =
                     idx == 0 ? old_value.raw_value()
-                             : Value::from_oop(old_function.get());
+                             : Value::from_oop(old_function);
             }
             caches.attribute_mutation_caches.resize(4);
             caches.attribute_mutation_caches[0].plan =
-                AttributeMutationPlan::store_existing(old_module.get(),
+                AttributeMutationPlan::store_existing(old_module,
                                                       {3, StorageKind::Inline});
             caches.attribute_mutation_caches[1].plan =
                 AttributeMutationPlan::add_own_property(
-                    old_next.get(), {3, StorageKind::Inline});
+                    old_next, {3, StorageKind::Inline});
             caches.attribute_mutation_caches[2].plan =
                 AttributeMutationPlan::delete_own_property(
-                    old_next.get(), {3, StorageKind::Inline});
+                    old_next, {3, StorageKind::Inline});
             caches.attribute_mutation_caches[3].plan =
                 AttributeMutationPlan::change_class();
             // ChangeClass has no active pointer arm. Detect accidental visits
@@ -177,34 +169,32 @@ namespace
                 reinterpret_cast<Shape *>(uintptr_t{1});
             for(auto &cache: caches.attribute_mutation_caches)
             {
-                cache.receiver_shape = old_shape.get();
-                cache.lookup_validity_cell = old_cell.get();
+                cache.receiver_shape = old_shape;
+                cache.lookup_validity_cell = old_cell;
             }
             caches.module_global_read_caches.resize(1);
-            caches.module_global_read_caches[0].lookup_validity_cell =
-                old_cell.get();
+            caches.module_global_read_caches[0].lookup_validity_cell = old_cell;
             caches.module_global_read_caches[0].slot = {
-                old_module.get(), {3, StorageKind::Inline}};
+                old_module, {3, StorageKind::Inline}};
             caches.module_global_mutation_caches.resize(1);
             caches.module_global_mutation_caches[0].lookup_validity_cell =
-                old_cell.get();
+                old_cell;
             caches.module_global_mutation_caches[0].store_existing =
-                ModuleGlobalStoreExistingPlan::make(old_module.get(),
+                ModuleGlobalStoreExistingPlan::make(old_module,
                                                     {3, StorageKind::Inline});
             caches.function_call_caches.resize(1);
             auto &call = caches.function_call_caches[0];
-            call.guard =
-                CallTargetGuard::exact(old_function.get(), old_cell.get());
-            call.function = old_function.get();
-            call.code_object = old_code.get();
+            call.guard = CallTargetGuard::exact(old_function, old_cell);
+            call.function = old_function;
+            call.code_object = old_code;
             call.n_args = 3;
             caches.keyword_call_caches.resize(1);
             auto &keyword = caches.keyword_call_caches[0];
-            keyword.guard = CallTargetGuard::receiver_shape(old_shape.get(),
-                                                            old_cell.get());
+            keyword.guard =
+                CallTargetGuard::receiver_shape(old_shape, old_cell);
             keyword.receiver_binding = ReceiverBinding::PrependCallable;
-            keyword.function = old_function.get();
-            keyword.code_object = old_code.get();
+            keyword.function = old_function;
+            keyword.code_object = old_code;
             keyword.n_pos_args = 3;
             keyword.n_kw_args = 2;
             keyword.keyword_dest_regs = std::make_unique<int8_t[]>(2);
@@ -213,18 +203,18 @@ namespace
             caches.expanded_call_caches.resize(1);
             auto &expanded = caches.expanded_call_caches[0];
             expanded.guard = call.guard;
-            expanded.function = old_function.get();
+            expanded.function = old_function;
             expanded.mode = ExpandedCallMode::PureCollector;
             expanded.binding_plan = std::make_unique<ExpandedCallCachedPlan>();
             expanded.binding_plan->positional_count = 3;
             caches.operator_caches.resize(1);
             auto &op = caches.operator_caches[0];
-            op.operand_shape_keys[0] = ShapeKey::from_shape(old_shape.get());
-            op.operand_shape_keys[1] = ShapeKey::from_shape(old_next.get());
+            op.operand_shape_keys[0] = ShapeKey::from_shape(old_shape);
+            op.operand_shape_keys[1] = ShapeKey::from_shape(old_next);
             op.operand_lookup_validity_cells[0] = nullptr;
-            op.operand_lookup_validity_cells[1] = old_cell.get();
-            op.function = old_function.get();
-            op.code_object = old_code.get();
+            op.operand_lookup_validity_cells[1] = old_cell;
+            op.function = old_function;
+            op.code_object = old_code;
             op.trusted_handler.binary = native_handler;
             op.n_args = 3;
             op.resume_index = 9;
@@ -235,34 +225,34 @@ namespace
 
 TEST_F(WeakReferenceProcessing, InvalidGuardMissesUntilReplaced)
 {
-    auto &call = owner.get()->inline_caches.function_call_caches.emplace_back();
-    call.guard = CallTargetGuard::exact(old_function.get(), old_cell.get());
-    Value callable = Value::from_oop(old_function.get());
+    auto &call = owner->inline_caches.function_call_caches.emplace_back();
+    call.guard = CallTargetGuard::exact(old_function, old_cell);
+    Value callable = Value::from_oop(old_function);
     ASSERT_TRUE(call.guard.matches(callable));
-    old_cell.get()->invalidate();
+    old_cell->invalidate();
 
     EXPECT_FALSE(call.guard.matches(callable));
     auto check_marks = [&](bool replaced) {
         auto selected = context.vm().stable_spaces_for_testing();
         gc::CloverHeapAdapter marks(&selected);
         gc::StrongMarker closure(marks);
-        closure.add_root_object(owner.get());
+        closure.add_root_object(owner);
         closure.drain();
-        EXPECT_EQ(!replaced, marks.is_marked(old_cell.get()));
-        EXPECT_EQ(!replaced, marks.is_marked(old_function.get()));
-        EXPECT_EQ(replaced, marks.is_marked(new_cell.get()));
-        EXPECT_EQ(replaced, marks.is_marked(new_function.get()));
+        EXPECT_EQ(!replaced, marks.is_marked(old_cell));
+        EXPECT_EQ(!replaced, marks.is_marked(old_function));
+        EXPECT_EQ(replaced, marks.is_marked(new_cell));
+        EXPECT_EQ(replaced, marks.is_marked(new_function));
     };
     check_marks(false);
-    call.guard = CallTargetGuard::exact(new_function.get(), new_cell.get());
+    call.guard = CallTargetGuard::exact(new_function, new_cell);
     check_marks(true);
-    EXPECT_TRUE(call.guard.matches(Value::from_oop(new_function.get())));
+    EXPECT_TRUE(call.guard.matches(Value::from_oop(new_function)));
 }
 
 TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
 {
     populate();
-    auto &caches = owner.get()->inline_caches;
+    auto &caches = owner->inline_caches;
     auto property = caches.attribute_read_caches.back();
     property.plan.kind = AttributeReadPlanKind::ExactPropertyGet;
     caches.attribute_read_caches.push_back(property);
@@ -280,18 +270,18 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     for(size_t idx = 0; idx < caches.attribute_read_caches.size(); ++idx)
     {
         const auto &cache = caches.attribute_read_caches[idx];
-        EXPECT_EQ(new_shape.get(), cache.receiver_shape);
-        EXPECT_EQ(new_cell.get(), cache.lookup_validity_cell);
+        EXPECT_EQ(new_shape, cache.receiver_shape);
+        EXPECT_EQ(new_cell, cache.lookup_validity_cell);
         if(idx == 0)
         {
             EXPECT_EQ(new_value.raw_value(), cache.plan.constant_or_getter);
-            EXPECT_EQ(old_module.get(), cache.plan.storage_owner);
+            EXPECT_EQ(old_module, cache.plan.storage_owner);
         }
         else
         {
-            EXPECT_EQ(new_module.get(), cache.plan.storage_owner);
+            EXPECT_EQ(new_module, cache.plan.storage_owner);
             EXPECT_EQ(idx == 1 ? old_value.raw_value()
-                               : Value::from_oop(new_function.get()),
+                               : Value::from_oop(new_function),
                       cache.plan.constant_or_getter);
             EXPECT_EQ(3, cache.plan.storage_location.physical_idx);
         }
@@ -299,54 +289,54 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     for(size_t idx = 0; idx < caches.attribute_mutation_caches.size(); ++idx)
     {
         const auto &cache = caches.attribute_mutation_caches[idx];
-        EXPECT_EQ(new_shape.get(), cache.receiver_shape);
-        EXPECT_EQ(new_cell.get(), cache.lookup_validity_cell);
+        EXPECT_EQ(new_shape, cache.receiver_shape);
+        EXPECT_EQ(new_cell, cache.lookup_validity_cell);
         if(idx == 0)
-            EXPECT_EQ(new_module.get(), cache.plan.storage_owner);
+            EXPECT_EQ(new_module, cache.plan.storage_owner);
         else if(idx < 3)
-            EXPECT_EQ(new_next.get(), cache.plan.next_shape);
+            EXPECT_EQ(new_next, cache.plan.next_shape);
         else
             EXPECT_TRUE(cache.plan.is_change_class());
     }
-    EXPECT_EQ(new_module.get(),
+    EXPECT_EQ(new_module,
               caches.module_global_read_caches[0].slot.storage_owner);
-    EXPECT_EQ(new_cell.get(),
+    EXPECT_EQ(new_cell,
               caches.module_global_read_caches[0].lookup_validity_cell);
     EXPECT_EQ(
-        new_module.get(),
+        new_module,
         caches.module_global_mutation_caches[0].store_existing.storage_owner);
-    EXPECT_EQ(new_cell.get(),
+    EXPECT_EQ(new_cell,
               caches.module_global_mutation_caches[0].lookup_validity_cell);
     const auto &call = caches.function_call_caches[0];
-    EXPECT_EQ(new_function.get(), call.guard.identity);
-    EXPECT_EQ(new_function.get(), call.function);
-    EXPECT_EQ(new_code.get(), call.code_object);
-    EXPECT_EQ(new_cell.get(), call.guard.validity_cell);
+    EXPECT_EQ(new_function, call.guard.identity);
+    EXPECT_EQ(new_function, call.function);
+    EXPECT_EQ(new_code, call.code_object);
+    EXPECT_EQ(new_cell, call.guard.validity_cell);
     EXPECT_EQ(3u, call.n_args);
     const auto &keyword = caches.keyword_call_caches[0];
-    EXPECT_EQ(new_shape.get(), keyword.guard.identity);
+    EXPECT_EQ(new_shape, keyword.guard.identity);
     EXPECT_EQ(ReceiverBinding::PrependCallable, keyword.receiver_binding);
     EXPECT_EQ(CallTargetGuardKind::ReceiverShape, keyword.guard.kind);
-    EXPECT_EQ(new_function.get(), keyword.function);
-    EXPECT_EQ(new_code.get(), keyword.code_object);
-    EXPECT_EQ(new_cell.get(), keyword.guard.validity_cell);
+    EXPECT_EQ(new_function, keyword.function);
+    EXPECT_EQ(new_code, keyword.code_object);
+    EXPECT_EQ(new_cell, keyword.guard.validity_cell);
     EXPECT_EQ(keyword_storage, keyword.keyword_dest_regs.get());
     EXPECT_EQ(-3, keyword.keyword_dest_regs[1]);
     EXPECT_EQ(2, keyword.n_kw_args);
     const auto &expanded = caches.expanded_call_caches[0];
     EXPECT_EQ(call.guard.identity, expanded.guard.identity);
     EXPECT_EQ(CallTargetGuardKind::ExactCallable, expanded.guard.kind);
-    EXPECT_EQ(new_function.get(), expanded.function);
-    EXPECT_EQ(new_cell.get(), expanded.guard.validity_cell);
+    EXPECT_EQ(new_function, expanded.function);
+    EXPECT_EQ(new_cell, expanded.guard.validity_cell);
     EXPECT_EQ(plan, expanded.binding_plan.get());
     EXPECT_EQ(ExpandedCallMode::PureCollector, expanded.mode);
     const auto &op = caches.operator_caches[0];
-    EXPECT_EQ(ShapeKey::from_shape(new_shape.get()), op.operand_shape_keys[0]);
-    EXPECT_EQ(ShapeKey::from_shape(new_next.get()), op.operand_shape_keys[1]);
+    EXPECT_EQ(ShapeKey::from_shape(new_shape), op.operand_shape_keys[0]);
+    EXPECT_EQ(ShapeKey::from_shape(new_next), op.operand_shape_keys[1]);
     EXPECT_EQ(nullptr, op.operand_lookup_validity_cells[0]);
-    EXPECT_EQ(new_cell.get(), op.operand_lookup_validity_cells[1]);
-    EXPECT_EQ(new_function.get(), op.function);
-    EXPECT_EQ(new_code.get(), op.code_object);
+    EXPECT_EQ(new_cell, op.operand_lookup_validity_cells[1]);
+    EXPECT_EQ(new_function, op.function);
+    EXPECT_EQ(new_code, op.code_object);
     EXPECT_EQ(native_handler, op.trusted_handler.binary);
     EXPECT_EQ(9u, op.resume_index);
     for(size_t idx = 0; idx < sources().size(); ++idx)
@@ -361,14 +351,14 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
 
 TEST_F(WeakReferenceProcessing, DescriptorMutationsRewriteBothValues)
 {
-    auto &caches = owner.get()->inline_caches.attribute_mutation_caches;
+    auto &caches = owner->inline_caches.attribute_mutation_caches;
     caches.resize(1);
     auto &cache = caches[0];
     auto populate_plan = [&](AttributeMutationPlanKind kind) {
-        cache.receiver_shape = old_shape.get();
-        cache.lookup_validity_cell = old_cell.get();
+        cache.receiver_shape = old_shape;
+        cache.lookup_validity_cell = old_cell;
         cache.plan = AttributeMutationPlan::descriptor_mutation(
-            kind, old_value.raw_value(), Value::from_oop(old_function.get()));
+            kind, old_value.raw_value(), Value::from_oop(old_function));
     };
 
     for(auto kind: {AttributeMutationPlanKind::DescriptorSet,
@@ -377,11 +367,10 @@ TEST_F(WeakReferenceProcessing, DescriptorMutationsRewriteBothValues)
     {
         populate_plan(kind);
         rewrite_cache_targets();
-        EXPECT_EQ(new_shape.get(), cache.receiver_shape);
-        EXPECT_EQ(new_cell.get(), cache.lookup_validity_cell);
+        EXPECT_EQ(new_shape, cache.receiver_shape);
+        EXPECT_EQ(new_cell, cache.lookup_validity_cell);
         EXPECT_EQ(new_value.raw_value(), cache.plan.descriptor);
-        EXPECT_EQ(Value::from_oop(new_function.get()),
-                  cache.plan.descriptor_hook);
+        EXPECT_EQ(Value::from_oop(new_function), cache.plan.descriptor_hook);
     }
 }
 
@@ -389,7 +378,7 @@ TEST_F(WeakReferenceProcessing,
        UnmovedTargetsAndNonPointerStatesRemainUnchanged)
 {
     populate();
-    auto &caches = owner.get()->inline_caches;
+    auto &caches = owner->inline_caches;
     caches.operator_caches[0].operand_shape_keys[0] =
         ShapeKey::from_value(Value::from_smi(7));
     caches.operator_caches[0].operand_shape_keys[1] = ShapeKey{};
@@ -405,11 +394,9 @@ TEST_F(WeakReferenceProcessing,
     EXPECT_EQ(ShapeKey::from_value(Value::from_smi(7)),
               caches.operator_caches[0].operand_shape_keys[0]);
     EXPECT_FALSE(caches.operator_caches[0].operand_shape_keys[1].is_valid());
-    EXPECT_EQ(old_function.get(),
-              caches.function_call_caches[0].guard.identity);
-    EXPECT_EQ(old_cell.get(),
-              caches.function_call_caches[0].guard.validity_cell);
-    EXPECT_EQ(old_function.get(), caches.function_call_caches[0].function);
+    EXPECT_EQ(old_function, caches.function_call_caches[0].guard.identity);
+    EXPECT_EQ(old_cell, caches.function_call_caches[0].guard.validity_cell);
+    EXPECT_EQ(old_function, caches.function_call_caches[0].function);
     caches = InlineCacheTables{};
     caches.function_call_caches.resize(1);
     caches.operator_caches.resize(1);
@@ -418,11 +405,11 @@ TEST_F(WeakReferenceProcessing,
     caches.visit_strong_slots([](HeapReferenceSlot) {
         ADD_FAILURE() << "empty or immediate cache slot";
     });
-    repair_late_units(owner.get(), [&](HeapObject *object) -> HeapObject * {
+    repair_late_units(owner, [&](HeapObject *object) -> HeapObject * {
         ADD_FAILURE() << "empty cache reached resolver: " << object;
         return nullptr;
     });
-    Owned<TValue<Float>> floating(thread->make_object_value<Float>(1));
+    TValue<Float> floating(thread->make_object_value<Float>(1));
     repair_late_units(floating.extract(), [&](HeapObject *) -> HeapObject * {
         ADD_FAILURE() << "layout with no weak callback reached resolver";
         return nullptr;
@@ -433,27 +420,26 @@ TEST_F(WeakReferenceProcessing,
        ShapeBackLinkIsRepairedOrClearedWithoutOwnership)
 {
     auto name = context.vm().get_or_create_interned_string_value(L"x");
-    Shape *child =
-        old_shape.get()->derive_transition(name, ShapeTransitionVerb::Add);
-    int32_t old_refs = old_shape.get()->refcount();
-    int32_t new_refs = new_shape.get()->refcount();
+    Shape *child = old_shape->derive_transition(name, ShapeTransitionVerb::Add);
+    int32_t old_refs = old_shape->refcount();
+    int32_t new_refs = new_shape->refcount();
     repair_late_units(child,
                       [&](HeapObject *object) { return resolve(object); });
-    EXPECT_EQ(new_shape.get(), child->get_previous_shape());
-    EXPECT_EQ(new_shape.get(),
+    EXPECT_EQ(new_shape, child->get_previous_shape());
+    EXPECT_EQ(new_shape,
               child->lookup_transition(name, ShapeTransitionVerb::Delete));
-    EXPECT_EQ(old_refs, old_shape.get()->refcount());
-    EXPECT_EQ(new_refs, new_shape.get()->refcount());
+    EXPECT_EQ(old_refs, old_shape->refcount());
+    EXPECT_EQ(new_refs, new_shape->refcount());
     repair_late_units(
         child, [&](HeapObject *object) { return resolve(object, true); });
-    EXPECT_EQ(old_shape.get(), child->get_previous_shape());
+    EXPECT_EQ(old_shape, child->get_previous_shape());
     repair_late_units(child, [&](HeapObject *object) -> HeapObject * {
-        EXPECT_EQ(old_shape.get(), object);
+        EXPECT_EQ(old_shape, object);
         return nullptr;
     });
     EXPECT_EQ(nullptr, child->get_previous_shape());
-    EXPECT_EQ(old_refs, old_shape.get()->refcount());
-    EXPECT_EQ(new_refs, new_shape.get()->refcount());
+    EXPECT_EQ(old_refs, old_shape->refcount());
+    EXPECT_EQ(new_refs, new_shape->refcount());
     repair_late_units(child, [&](HeapObject *) -> HeapObject * {
         ADD_FAILURE() << "cleared back-link reached resolver";
         return nullptr;
@@ -477,8 +463,7 @@ TEST_F(WeakReferenceProcessing, InlineCachesExposeNoWeakUnits)
 TEST_F(WeakReferenceProcessing, ShapeBacklinkCanBeDeferredWithoutMutation)
 {
     auto name = context.vm().get_or_create_interned_string_value(L"pending");
-    Shape *child =
-        old_shape.get()->derive_transition(name, ShapeTransitionVerb::Add);
+    Shape *child = old_shape->derive_transition(name, ShapeTransitionVerb::Add);
     std::vector<WeakRepairUnit> enumerated;
     visit_weak_reference_units(
         child, [&](WeakRepairUnit unit) { enumerated.push_back(unit); });
@@ -487,11 +472,11 @@ TEST_F(WeakReferenceProcessing, ShapeBacklinkCanBeDeferredWithoutMutation)
     EXPECT_EQ(gc::WeakRepairResult::Pending,
               enumerated[0].try_repair([&](HeapObject *object) {
                   ++calls;
-                  EXPECT_EQ(old_shape.get(), object);
+                  EXPECT_EQ(old_shape, object);
                   return WeakResolution::pending();
               }));
     EXPECT_EQ(1u, calls);
-    EXPECT_EQ(old_shape.get(), child->get_previous_shape());
+    EXPECT_EQ(old_shape, child->get_previous_shape());
     EXPECT_EQ(gc::WeakRepairResult::Complete,
               enumerated[0].try_repair(
                   [](HeapObject *) { return WeakResolution::dead(); }));
@@ -500,7 +485,7 @@ TEST_F(WeakReferenceProcessing, ShapeBacklinkCanBeDeferredWithoutMutation)
 
 TEST_F(WeakReferenceProcessing, LayoutWithoutWeakUnitsDoesNotInvokeVisitor)
 {
-    Owned<TValue<Float>> value(thread->make_object_value<Float>(1.5));
+    TValue<Float> value(thread->make_object_value<Float>(1.5));
     visit_weak_reference_units(value.extract(), [&](WeakRepairUnit) {
         ADD_FAILURE() << "layout without weak units invoked visitor";
     });
@@ -509,9 +494,9 @@ TEST_F(WeakReferenceProcessing, LayoutWithoutWeakUnitsDoesNotInvokeVisitor)
 TEST_F(WeakReferenceProcessing, FullCacheClearIncludesKeywordAndExpandedEntries)
 {
     populate();
-    auto &caches = owner.get()->inline_caches;
+    auto &caches = owner->inline_caches;
     caches.expanded_call_caches[0].binding_plan->keyword_names.emplace_back(
-        old_value.value());
+        old_value);
     ASSERT_EQ(cl::test::expected_refcount(2), old_value.extract()->refcount());
     caches.clear();
     const auto &keyword = caches.keyword_call_caches[0];

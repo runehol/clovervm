@@ -320,7 +320,7 @@ reflection, and `NotImplemented` handling. Sorting does not add a separate
 lexicographic comparator or general callable dispatcher.
 
 List owns temporary sort state. It swaps its ValueArray into a temporary
-`Owned<TValue<List>>`, leaving the receiver empty during key and comparison
+`Root<TValue<List>>`, leaving the receiver empty during key and comparison
 callbacks. C++ enters the Python helper once with that exact detached List, the
 key callable, and the normalized reverse flag. The helper's frame roots keys,
 evaluated once in original order, along with its permutation temporaries. The

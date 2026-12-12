@@ -40,38 +40,6 @@ namespace cl
 
     static_assert(sizeof(HeapPtr<HeapObject>) == sizeof(HeapObject *));
 
-    template <typename T> class OwnedHeapPtr
-    {
-    public:
-        OwnedHeapPtr() : ptr_(nullptr) {}
-        OwnedHeapPtr(std::nullptr_t) : ptr_(nullptr) {}
-        explicit OwnedHeapPtr(T *ptr) : ptr_(ptr) {}
-        explicit OwnedHeapPtr(HeapPtr<T> ptr) : OwnedHeapPtr(ptr.get()) {}
-
-        OwnedHeapPtr &operator=(T *ptr)
-        {
-            ptr_ = ptr;
-            return *this;
-        }
-        OwnedHeapPtr &operator=(std::nullptr_t)
-        {
-            ptr_ = nullptr;
-            return *this;
-        }
-        OwnedHeapPtr &operator=(HeapPtr<T> ptr) { return *this = ptr.get(); }
-
-        T *get() const { return ptr_; }
-        T *extract() const { return ptr_; }
-        T *operator->() const { return ptr_; }
-        explicit operator bool() const { return ptr_ != nullptr; }
-        operator HeapPtr<T>() const { return HeapPtr<T>(ptr_); }
-        bool operator==(std::nullptr_t) const { return ptr_ == nullptr; }
-        bool operator!=(std::nullptr_t) const { return ptr_ != nullptr; }
-
-    private:
-        T *ptr_;
-    };
-
     template <typename T> class MemberHeapPtr
     {
     public:
@@ -106,7 +74,6 @@ namespace cl
         T *ptr_;
     };
 
-    static_assert(sizeof(OwnedHeapPtr<HeapObject>) == sizeof(HeapObject *));
     static_assert(sizeof(MemberHeapPtr<HeapObject>) == sizeof(HeapObject *));
 
 }  // namespace cl

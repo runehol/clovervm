@@ -53,7 +53,8 @@ static Expected<TValue<ClassObject>> make_storage_selection_class(
     test::VmTestContext &context, std::initializer_list<ClassObject *> bases,
     NativeLayoutId layout = NativeLayoutId::Instance, uint32_t capacity = 10)
 {
-    Owned<TValue<Tuple>> retained_bases(
+    Root<TValue<Tuple>> retained_bases(
+        context.thread(),
         context.thread()->make_object_value<Tuple>(bases.size()));
     size_t idx = 0;
     for(ClassObject *base: bases)
@@ -83,11 +84,12 @@ TEST(InstanceStorageSelection, InstanceOnlyUsesSuppliedCapacity)
     auto mixin = make_storage_selection_class(
         context, {context.vm().object_class()}, NativeLayoutId::Instance, 7);
     ASSERT_FALSE(mixin.has_exception());
-    Owned<TValue<ClassObject>> retained_mixin(mixin.value());
+    Root<TValue<ClassObject>> retained_mixin(context.thread(), mixin.value());
     auto candidate =
         make_storage_selection_class(context, {retained_mixin.extract()});
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> retained_candidate(candidate.value());
+    Root<TValue<ClassObject>> retained_candidate(context.thread(),
+                                                 candidate.value());
     auto selected = select_instance_storage(
         TValue<Tuple>::from_value_assumed(
             retained_candidate.extract()->get_mro_value()),
@@ -105,20 +107,21 @@ TEST(InstanceStorageSelection, FindsBuiltinBehindInstanceMixinsAndSubclasses)
     auto first =
         make_storage_selection_class(context, {context.vm().list_class()});
     ASSERT_FALSE(first.has_exception());
-    Owned<TValue<ClassObject>> retained_first(first.value());
+    Root<TValue<ClassObject>> retained_first(context.thread(), first.value());
     auto second =
         make_storage_selection_class(context, {context.vm().list_class()});
     ASSERT_FALSE(second.has_exception());
-    Owned<TValue<ClassObject>> retained_second(second.value());
+    Root<TValue<ClassObject>> retained_second(context.thread(), second.value());
     auto mixin =
         make_storage_selection_class(context, {context.vm().object_class()});
     ASSERT_FALSE(mixin.has_exception());
-    Owned<TValue<ClassObject>> retained_mixin(mixin.value());
+    Root<TValue<ClassObject>> retained_mixin(context.thread(), mixin.value());
     auto candidate = make_storage_selection_class(
         context, {retained_mixin.extract(), retained_first.extract(),
                   retained_second.extract()});
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> retained_candidate(candidate.value());
+    Root<TValue<ClassObject>> retained_candidate(context.thread(),
+                                                 candidate.value());
     auto selected = select_instance_storage(
         TValue<Tuple>::from_value_assumed(
             retained_candidate.extract()->get_mro_value()),
@@ -141,7 +144,8 @@ TEST(InstanceStorageSelection, SkipsCandidateStorageAndUsesAncestorCapacity)
     auto candidate = make_storage_selection_class(
         context, {context.vm().slice_class()}, NativeLayoutId::List, 0);
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> retained_candidate(candidate.value());
+    Root<TValue<ClassObject>> retained_candidate(context.thread(),
+                                                 candidate.value());
     auto selected = select_instance_storage(
         TValue<Tuple>::from_value_assumed(
             retained_candidate.extract()->get_mro_value()),
@@ -167,7 +171,8 @@ TEST(InstanceStorageSelection, StopIterationKeepsTwoSlotsWithExceptionAncestors)
                 ? make_storage_selection_class(context, {stop, exception})
                 : make_storage_selection_class(context, {stop});
         ASSERT_FALSE(candidate.has_exception());
-        Owned<TValue<ClassObject>> retained_candidate(candidate.value());
+        Root<TValue<ClassObject>> retained_candidate(context.thread(),
+                                                     candidate.value());
         auto selected = select_instance_storage(
             TValue<Tuple>::from_value_assumed(
                 retained_candidate.extract()->get_mro_value()),
@@ -187,7 +192,8 @@ TEST(InstanceStorageSelection, RepeatedExceptionLayoutsKeepFirstProvider)
         context.thread()->class_for_builtin_name(L"TypeError");
     auto candidate = make_storage_selection_class(context, {type_error});
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> retained_candidate(candidate.value());
+    Root<TValue<ClassObject>> retained_candidate(context.thread(),
+                                                 candidate.value());
     auto selected = select_instance_storage(
         TValue<Tuple>::from_value_assumed(
             retained_candidate.extract()->get_mro_value()),
@@ -209,7 +215,8 @@ TEST(InstanceStorageSelection, RejectsDistinctLayouts)
                      std::initializer_list<ClassObject *>{
                          context.vm().slice_class(), exception}})
     {
-        Owned<TValue<Tuple>> mro(
+        Root<TValue<Tuple>> mro(
+            context.thread(),
             context.thread()->make_object_value<Tuple>(bases.size() + 1));
         mro.extract()->initialize_item_unchecked(
             0, Value::from_oop(context.vm().object_class()));
@@ -243,11 +250,12 @@ TEST(InstanceStorageSelection, UpgradesExceptionSubclassToStopIterationStorage)
     auto e = make_storage_selection_class(context, {exception},
                                           NativeLayoutId::Exception, 1);
     ASSERT_FALSE(e.has_exception());
-    Owned<TValue<ClassObject>> retained_e(e.value());
+    Root<TValue<ClassObject>> retained_e(context.thread(), e.value());
     auto stop_subclass = make_storage_selection_class(
         context, {stop}, NativeLayoutId::StopIteration, 2);
     ASSERT_FALSE(stop_subclass.has_exception());
-    Owned<TValue<ClassObject>> retained_stop_subclass(stop_subclass.value());
+    Root<TValue<ClassObject>> retained_stop_subclass(context.thread(),
+                                                     stop_subclass.value());
     for(ClassObject *stop_provider: {stop, retained_stop_subclass.extract()})
     {
         for(bool exception_first: {true, false})
@@ -259,7 +267,8 @@ TEST(InstanceStorageSelection, UpgradesExceptionSubclassToStopIterationStorage)
                     : make_storage_selection_class(
                           context, {stop_provider, retained_e.extract()});
             ASSERT_FALSE(candidate.has_exception());
-            Owned<TValue<ClassObject>> retained_candidate(candidate.value());
+            Root<TValue<ClassObject>> retained_candidate(context.thread(),
+                                                         candidate.value());
             auto mro = TValue<Tuple>::from_value_assumed(
                 retained_candidate.extract()->get_mro_value());
             EXPECT_EQ(Value::from_oop(exception_first ? retained_e.extract()
@@ -290,7 +299,7 @@ TEST(ClassSubclassPolicy, PermitsSupportedBuiltinBasesAndTheirSubclasses)
         ASSERT_TRUE(base->allows_subclasses());
         auto candidate = make_storage_selection_class(context, {base});
         ASSERT_FALSE(candidate.has_exception());
-        Owned<TValue<ClassObject>> cls(candidate.value());
+        Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
         EXPECT_TRUE(cls.extract()->allows_subclasses());
         auto child = make_storage_selection_class(context, {cls.extract()});
         ASSERT_FALSE(child.has_exception());
@@ -336,8 +345,10 @@ TEST(NativeAllocationValidation, CachedSliceShapeInitializesPredefinedFields)
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     Shape *root = context.vm().slice_class()->get_instance_root_shape();
-    Owned<TValue<Slice>> slice(context.thread()->make_internal_value<Slice>(
-        root, Value::from_smi(1), Value::from_smi(9), Value::from_smi(2)));
+    Root<TValue<Slice>> slice(
+        context.thread(),
+        context.thread()->make_internal_value<Slice>(
+            root, Value::from_smi(1), Value::from_smi(9), Value::from_smi(2)));
     EXPECT_EQ(root, slice.extract()->get_shape());
     EXPECT_EQ(Value::from_smi(1), slice.extract()->start.value());
     EXPECT_EQ(Value::from_smi(9), slice.extract()->stop.value());
@@ -355,20 +366,22 @@ TEST(NativeAllocationValidationDeathTest, RejectsMismatchedZeroSlotLayouts)
     EXPECT_DEATH(context.thread()->make_internal_raw<Float>(
                      context.vm().list_class(), 1.5),
                  "instance_native_layout_id");
-    OwnedHeapPtr<Shape> mismatched(Shape::make_root_with_descriptors(
+    Shape *mismatched(Shape::make_root_with_descriptors(
         TValue<ClassObject>::from_oop(context.vm().float_class()), nullptr, 0,
         0, 0, Slice::kInlineSlotCount, mutable_attribute_shape_flags()));
-    EXPECT_DEATH(
-        context.thread()->make_internal_raw<Slice>(
-            mismatched.extract(), Value::None(), Value::None(), Value::None()),
-        "instance_native_layout_id");
+    ScopedRoot mismatched_root(*context.thread(),
+                               HeapReferenceSlot(&mismatched));
+    EXPECT_DEATH(context.thread()->make_internal_raw<Slice>(
+                     mismatched, Value::None(), Value::None(), Value::None()),
+                 "instance_native_layout_id");
 }
 
 TEST(NativeAllocationValidationDeathTest, RejectsBootstrapAndShapeMismatch)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Owned<TValue<List>> list(context.thread()->make_object_value<List>());
+    Root<TValue<List>> list(context.thread(),
+                            context.thread()->make_object_value<List>());
     EXPECT_DEATH(
         list.extract()->install_bootstrap_class(context.vm().float_class()),
         "instance_native_layout_id");
@@ -382,7 +395,8 @@ TEST(NativeAllocationValidationDeathTest,
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Owned<TValue<ClassObject>> cls(
+    Root<TValue<ClassObject>> cls(
+        context.thread(),
         context.thread()->make_internal_value<ClassObject>(
             context.vm().get_or_create_interned_string_value(L"Oversized"),
             uint32_t(UINT16_MAX) + 1, context.vm().object_class(),
@@ -403,7 +417,7 @@ TEST(ConstructorAllocatorSelection, RejectsUnsupportedLayoutBeforeCachingThunk)
         auto candidate = make_storage_selection_class(
             context, {context.vm().object_class()}, NativeLayoutId::Tuple, 0);
         ASSERT_FALSE(candidate.has_exception());
-        Owned<TValue<ClassObject>> cls(candidate.value());
+        Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
         auto thunk = cls.extract()->get_or_create_constructor_thunk();
         ASSERT_TRUE(thunk.has_exception());
         EXPECT_EQ(nullptr, cls.extract()->current_constructor_thunk());
@@ -418,7 +432,7 @@ TEST(ConstructorAllocatorSelection, RejectsUnsupportedLayoutBeforeCachingThunk)
     auto ordinary =
         make_storage_selection_class(context, {context.vm().object_class()});
     ASSERT_FALSE(ordinary.has_exception());
-    Owned<TValue<ClassObject>> cls(ordinary.value());
+    Root<TValue<ClassObject>> cls(context.thread(), ordinary.value());
     auto thunk = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(thunk.has_exception());
     EXPECT_TRUE(thunk.value().is_found());
@@ -431,13 +445,14 @@ TEST(ConstructorAllocatorSelection, TupleUsesInheritedAllocator)
     auto candidate =
         make_storage_selection_class(context, {context.vm().tuple_class()});
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> cls(candidate.value());
+    Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
     auto thunk = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(thunk.has_exception());
     ASSERT_TRUE(thunk.value().is_found());
     EXPECT_EQ(thunk.value().thunk, cls.extract()->current_constructor_thunk());
-    Owned<Value> result(context.thread()->call_clovervm_function(
-        TValue<Function>::from_oop(thunk.value().thunk)));
+    Root<Value> result(context.thread(),
+                       context.thread()->call_clovervm_function(
+                           TValue<Function>::from_oop(thunk.value().thunk)));
     ASSERT_TRUE(has_native_layout<Tuple>(result.value()));
     EXPECT_EQ(cls.extract(),
               native_cast<Tuple>(result.value())->get_shape()->get_class());
@@ -450,7 +465,7 @@ TEST(ConstructorAllocatorSelection, ListUsesDedicatedOpcode)
     auto candidate =
         make_storage_selection_class(context, {context.vm().list_class()});
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> cls(candidate.value());
+    Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
     auto thunk = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(thunk.has_exception());
     ASSERT_TRUE(thunk.value().is_found());
@@ -473,7 +488,7 @@ TEST(ConstructorAllocatorSelection, ExceptionUsesDedicatedOpcode)
     auto candidate = make_storage_selection_class(
         context, {context.thread()->class_for_builtin_name(L"Exception")});
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> cls(candidate.value());
+    Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
     auto thunk = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(thunk.has_exception());
     ASSERT_TRUE(thunk.value().is_found());
@@ -493,7 +508,7 @@ TEST(ConstructorAllocatorSelection, StopIterationUsesDedicatedOpcode)
     auto candidate = make_storage_selection_class(
         context, {context.thread()->class_for_builtin_name(L"StopIteration")});
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> cls(candidate.value());
+    Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
     auto thunk = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(thunk.has_exception());
     ASSERT_TRUE(thunk.value().is_found());
@@ -517,7 +532,7 @@ TEST(ClassStorageSelection, InheritsPredefinedRootDescriptors)
     {
         auto candidate = make_storage_selection_class(context, {provider});
         ASSERT_FALSE(candidate.has_exception());
-        Owned<TValue<ClassObject>> cls(candidate.value());
+        Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
         Shape *source = provider->get_instance_root_shape();
         Shape *root = cls.extract()->get_instance_root_shape();
         EXPECT_NE(source, root);
@@ -552,8 +567,9 @@ TEST(ClassStorageSelection,
     auto candidate =
         make_storage_selection_class(context, {context.vm().list_class()});
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> cls(candidate.value());
-    Owned<TValue<List>> list(
+    Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
+    Root<TValue<List>> list(
+        context.thread(),
         context.thread()->make_internal_value<List>(cls.extract()));
     EXPECT_EQ(cls.extract(), list.extract()->get_shape()->get_class());
     EXPECT_EQ(0u, list.extract()->get_shape()->get_inline_slot_capacity());
@@ -578,13 +594,15 @@ TEST(ClassStorageSelection, NativeExceptionFactoriesInitializeInheritedFields)
         context.thread()->class_for_builtin_name(L"StopIteration");
     auto e = make_storage_selection_class(context, {base});
     ASSERT_FALSE(e.has_exception());
-    Owned<TValue<ClassObject>> retained_e(e.value());
+    Root<TValue<ClassObject>> retained_e(context.thread(), e.value());
     auto candidate =
         make_storage_selection_class(context, {retained_e.extract(), stop});
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> cls(candidate.value());
-    Owned<TValue<Exception>> exception(make_exception_object_with_arg(
-        context.thread(), cls.value(), Value::from_smi(19)));
+    Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
+    Root<TValue<Exception>> exception(
+        context.thread(),
+        make_exception_object_with_arg(context.thread(), cls.value(),
+                                       Value::from_smi(19)));
     EXPECT_EQ(NativeLayoutId::StopIteration,
               exception.extract()->native_layout_id());
     EXPECT_EQ(cls.extract(), exception.extract()->get_shape()->get_class());
@@ -2271,14 +2289,14 @@ TEST(InstanceStorageSelection, OSErrorPreservesProviderAndCapacity)
         context.thread()->class_for_builtin_name(L"Exception");
     auto ordinary = make_storage_selection_class(context, {exception});
     ASSERT_FALSE(ordinary.has_exception());
-    Owned<TValue<ClassObject>> e(ordinary.value());
+    Root<TValue<ClassObject>> e(context.thread(), ordinary.value());
     for(bool first: {false, true})
     {
         auto candidate =
             first ? make_storage_selection_class(context, {e.extract(), os})
                   : make_storage_selection_class(context, {os, e.extract()});
         ASSERT_FALSE(candidate.has_exception());
-        Owned<TValue<ClassObject>> cls(candidate.value());
+        Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
         auto selected = select_instance_storage(
             TValue<Tuple>::from_value_assumed(cls.extract()->get_mro_value()),
             10);
@@ -2335,7 +2353,7 @@ TEST(ConstructorAllocatorSelection, OSErrorRebuildsDoNotAllocateImmortalHelpers)
     auto candidate = make_storage_selection_class(
         context, {context.thread()->class_for_builtin_name(L"OSError")});
     ASSERT_FALSE(candidate.has_exception());
-    Owned<TValue<ClassObject>> cls(candidate.value());
+    Root<TValue<ClassObject>> cls(context.thread(), candidate.value());
     auto warm = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(warm.has_exception());
     ASSERT_TRUE(warm.value().is_found());
@@ -2378,8 +2396,8 @@ TEST(ConstructorAllocatorSelection, IOBaseRebuildsUseReclaimableAllocator)
     // globals.
     Value value = context.run_file(L"import io\nio.C\n");
     ASSERT_TRUE(has_native_layout<ClassObject>(value));
-    Owned<TValue<ClassObject>> cls(
-        TValue<ClassObject>::from_value_assumed(value));
+    Root<TValue<ClassObject>> cls(
+        context.thread(), TValue<ClassObject>::from_value_assumed(value));
     auto warm = cls.extract()->get_or_create_constructor_thunk();
     ASSERT_FALSE(warm.has_exception());
     ASSERT_TRUE(warm.value().is_found());

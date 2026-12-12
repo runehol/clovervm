@@ -4,7 +4,7 @@
 #include "memory/native_layout_declarations.h"
 #include "object_model/heap_object.h"
 #include "object_model/heap_ptr.h"
-#include "object_model/owned.h"
+#include "object_model/member.h"
 #include "object_model/shape_descriptor.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -120,11 +120,11 @@ namespace cl
             }
 
         private:
-            Owned<TValue<String>> name;
+            Member<TValue<String>> name;
             ShapeTransitionVerb verb;
             DescriptorFlags descriptor_flags;
             // A null target denotes an inverse delete using the weak backlink.
-            OwnedHeapPtr<Shape> next_shape;
+            MemberHeapPtr<Shape> next_shape;
         };
 
         Shape(TValue<ClassObject> class_value, Shape *previous_shape,

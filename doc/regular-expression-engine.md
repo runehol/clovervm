@@ -130,7 +130,7 @@ backtracking stacks or establish thread safety for mutable subjects.
 
 Use the existing [native boundary](native-managed-boundaries.md) and
 [typed-handle/fallibility](typed-handles-and-expected.md) contracts: managed
-heap references use `Member<...>`, and native local owners use `Owned<...>`
+heap references use `Member<...>`, and native stack roots use `Root<...>`
 where needed. Execution-time storage access follows existing runtime/buffer
 contracts; the matcher's [non-safepoint boundary](#interrupt-polling-and-safepoint-integration)
 is explicit. Native-resource cleanup and concrete binding APIs must implement the ownership model described here.

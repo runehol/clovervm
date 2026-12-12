@@ -3,7 +3,7 @@
 
 #include "memory/native_layout_declarations.h"
 #include "object_model/heap_object.h"
-#include "object_model/owned.h"
+#include "object_model/member.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "runtime/fatal.h"

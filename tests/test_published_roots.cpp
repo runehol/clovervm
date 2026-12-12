@@ -3,7 +3,6 @@
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
-#include "object_model/owned.h"
 #include "test_helpers.h"
 #include "thread_roots.h"
 
@@ -102,8 +101,8 @@ TEST(PublishedRoots, FrameVisitorRewritesAliasedCellsAndSkipsPadding)
     thread.link_native_entry_frame(fp);
     layout->clear_interpreter_parameter_padding(fp);
     fp[-2] = Value::not_present();
-    Owned<TValue<Float>> original(thread.make_object_value<Float>(1));
-    Owned<TValue<Float>> replacement(thread.make_object_value<Float>(2));
+    TValue<Float> original(thread.make_object_value<Float>(1));
+    TValue<Float> replacement(thread.make_object_value<Float>(2));
     Value &parameter = fp[layout->encode_reg(0)];
     parameter = original.raw_value();
     fp[-1] = original.raw_value();
@@ -137,23 +136,22 @@ TEST(PublishedRoots, RewritesAccumulatorWithoutChangingFrontierOrCode)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
-    Owned<TValue<Float>> original(thread.make_object_value<Float>(1));
-    Owned<TValue<Float>> replacement(thread.make_object_value<Float>(2));
-    Owned<Value> code(Value::from_oop(context.compile_file(L"pass\n")));
+    TValue<Float> original(thread.make_object_value<Float>(1));
+    TValue<Float> replacement(thread.make_object_value<Float>(2));
+    Value code(Value::from_oop(context.compile_file(L"pass\n")));
     PublishedFrameState record =
         PublishedFrameState::idle(thread.clover_frame_sentinel());
     record.accumulator_or_not_present = original.raw_value();
-    record.active_code_object_or_not_present = code.value();
+    record.active_code_object_or_not_present = code;
     thread.publish_safepoint(record);
 
     rewrite_published(thread, original.extract(), replacement.extract());
     EXPECT_EQ(replacement.raw_value(),
               thread.published_frame().accumulator_or_not_present);
-    EXPECT_EQ(code.value(),
-              thread.published_frame().active_code_object_or_not_present);
+    EXPECT_EQ(code, thread.published_frame().active_code_object_or_not_present);
     auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
-    EXPECT_TRUE(roots.contains(code.value().get_ptr<CodeObject>()));
+    EXPECT_TRUE(roots.contains(code.get_ptr<CodeObject>()));
     EXPECT_FALSE(roots.contains(original.extract()));
 
     for(Value immediate:

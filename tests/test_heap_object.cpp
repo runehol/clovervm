@@ -1,7 +1,6 @@
 #include "builtin_types/float.h"
 #include "object_model/heap_header.h"
 #include "object_model/heap_object.h"
-#include "object_model/owned.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>

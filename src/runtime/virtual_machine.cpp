@@ -1998,99 +1998,99 @@ namespace cl
 
     TValue<Function> VirtualMachine::enumerate_call_function() const
     {
-        assert(enumerate_call_function_.value().has_value());
-        return enumerate_call_function_.value().value();
+        assert(enumerate_call_function_.has_value());
+        return enumerate_call_function_.value();
     }
 
     TValue<Function> VirtualMachine::iterable_to_exact_tuple_function() const
     {
-        assert(iterable_to_exact_tuple_function_.value().has_value());
-        return iterable_to_exact_tuple_function_.value().value();
+        assert(iterable_to_exact_tuple_function_.has_value());
+        return iterable_to_exact_tuple_function_.value();
     }
 
     TValue<Function> VirtualMachine::bytearray_snapshot_function() const
     {
-        assert(bytearray_snapshot_function_.value().has_value());
-        return bytearray_snapshot_function_.value().value();
+        assert(bytearray_snapshot_function_.has_value());
+        return bytearray_snapshot_function_.value();
     }
 
     TValue<Function> VirtualMachine::iterable_to_exact_list_function() const
     {
-        assert(iterable_to_exact_list_function_.value().has_value());
-        return iterable_to_exact_list_function_.value().value();
+        assert(iterable_to_exact_list_function_.has_value());
+        return iterable_to_exact_list_function_.value();
     }
 
     TValue<Function>
     VirtualMachine::dict_insert_if_absent_known_hash_function() const
     {
-        assert(dict_insert_if_absent_known_hash_function_.value().has_value());
-        return dict_insert_if_absent_known_hash_function_.value().value();
+        assert(dict_insert_if_absent_known_hash_function_.has_value());
+        return dict_insert_if_absent_known_hash_function_.value();
     }
 
     TValue<Function> VirtualMachine::call_keyword_error_function() const
     {
-        assert(call_keyword_error_function_.value().has_value());
-        return call_keyword_error_function_.value().value();
+        assert(call_keyword_error_function_.has_value());
+        return call_keyword_error_function_.value();
     }
 
     TValue<Function> VirtualMachine::call_keyword_mapping_function() const
     {
-        assert(call_keyword_mapping_function_.value().has_value());
-        return call_keyword_mapping_function_.value().value();
+        assert(call_keyword_mapping_function_.has_value());
+        return call_keyword_mapping_function_.value();
     }
 
     TValue<Function> VirtualMachine::call_keyword_merge_function() const
     {
-        assert(call_keyword_merge_function_.value().has_value());
-        return call_keyword_merge_function_.value().value();
+        assert(call_keyword_merge_function_.has_value());
+        return call_keyword_merge_function_.value();
     }
 
     TValue<Function> VirtualMachine::call_keyword_add_function() const
     {
-        assert(call_keyword_add_function_.value().has_value());
-        return call_keyword_add_function_.value().value();
+        assert(call_keyword_add_function_.has_value());
+        return call_keyword_add_function_.value();
     }
 
     TValue<Function> VirtualMachine::list_extend_function() const
     {
-        assert(list_extend_function_.value().has_value());
-        return list_extend_function_.value().value();
+        assert(list_extend_function_.has_value());
+        return list_extend_function_.value();
     }
 
     TValue<Function> VirtualMachine::membership_iter_fallback_function() const
     {
-        assert(membership_iter_fallback_function_.value().has_value());
-        return membership_iter_fallback_function_.value().value();
+        assert(membership_iter_fallback_function_.has_value());
+        return membership_iter_fallback_function_.value();
     }
 
     TValue<Function>
     VirtualMachine::membership_acquired_iterator_function() const
     {
-        assert(membership_acquired_iterator_function_.value().has_value());
-        return membership_acquired_iterator_function_.value().value();
+        assert(membership_acquired_iterator_function_.has_value());
+        return membership_acquired_iterator_function_.value();
     }
 
     Expected<TValue<Dict>> VirtualMachine::os_error_errno_map()
     {
-        if(!os_error_errno_map_.value().has_value())
+        if(!os_error_errno_map_.has_value())
         {
             TValue<Dict> mapping =
                 CL_TRY(make_os_error_errno_map(active_thread()));
             os_error_errno_map_ = Optional<TValue<Dict>>::some(mapping);
         }
-        return Expected<TValue<Dict>>::ok(os_error_errno_map_.value().value());
+        return Expected<TValue<Dict>>::ok(os_error_errno_map_.value());
     }
 
     TValue<Function> VirtualMachine::hash_value_helper_function() const
     {
-        assert(hash_value_helper_function_.value().has_value());
-        return hash_value_helper_function_.value().value();
+        assert(hash_value_helper_function_.has_value());
+        return hash_value_helper_function_.value();
     }
 
     TValue<Function> VirtualMachine::test_equal_helper_function() const
     {
-        assert(test_equal_helper_function_.value().has_value());
-        return test_equal_helper_function_.value().value();
+        assert(test_equal_helper_function_.has_value());
+        return test_equal_helper_function_.value();
     }
 
     TValue<Function>
@@ -2114,15 +2114,15 @@ namespace cl
             default:
                 fatal("invalid ordering helper operation");
         }
-        assert(ordering_helper_functions_[index].value().has_value());
-        return ordering_helper_functions_[index].value().value();
+        assert(ordering_helper_functions_[index].has_value());
+        return ordering_helper_functions_[index].value();
     }
 
     TValue<Function>
     VirtualMachine::membership_sequence_fallback_function() const
     {
-        assert(membership_sequence_fallback_function_.value().has_value());
-        return membership_sequence_fallback_function_.value().value();
+        assert(membership_sequence_fallback_function_.has_value());
+        return membership_sequence_fallback_function_.value();
     }
 
 }  // namespace cl

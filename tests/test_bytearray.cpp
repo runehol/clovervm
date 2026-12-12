@@ -185,12 +185,13 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Owned<TValue<ByteArray>> target(thread->make_object_value<ByteArray>());
+        Root<TValue<ByteArray>> target(thread,
+                                       thread->make_object_value<ByteArray>());
         target.extract()->items.reserve(64);
         target.extract()->items.resize(2);
         target.extract()->items[0] = 'A';
         target.extract()->items[1] = 'B';
-        Owned<Value> source(target.raw_value());
+        Root<Value> source(thread, target.raw_value());
         const uint8_t payload[] = {'C', 'D'};
         if(kind == 0 || kind == 3)
             source = thread
@@ -298,16 +299,18 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
                              L"    target[key] = value\n"
                              L"assign\n");
         ASSERT_TRUE(has_native_layout<Function>(function_value));
-        Owned<TValue<Function>> function(
-            TValue<Function>::from_value_assumed(function_value));
-        Owned<Value> key(context.run_file(L"slice(1, 1)\n"));
+        Root<TValue<Function>> function(
+            thread, TValue<Function>::from_value_assumed(function_value));
+        Root<Value> key(thread, context.run_file(L"slice(1, 1)\n"));
         ASSERT_FALSE(key.value().is_exception_marker());
-        Owned<TValue<ByteArray>> target(thread->make_object_value<ByteArray>());
+        Root<TValue<ByteArray>> target(thread,
+                                       thread->make_object_value<ByteArray>());
         target.extract()->items.reserve(64);
         target.extract()->items.resize(2);
         target.extract()->items[0] = 'A';
         target.extract()->items[1] = 'B';
-        Owned<Value> source(
+        Root<Value> source(
+            thread,
             context.run_file(from_bytes ? L"b'CD'\n" : L"bytearray(b'CD')\n"));
         ASSERT_FALSE(source.value().is_exception_marker());
         ASSERT_EQ(Value::None(), thread->call_clovervm_function(
@@ -360,7 +363,8 @@ TEST(ByteArray, ItemOperatorsCacheSmiAndSliceHandlers)
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Owned<TValue<Function>> function(
+        Root<TValue<Function>> function(
+            thread,
             TValue<Function>::from_value_assumed(context.run_file(body)));
         bool set = std::wstring(body).find(L"a[k] =") != std::wstring::npos;
         bool scalar_set =
@@ -371,10 +375,11 @@ TEST(ByteArray, ItemOperatorsCacheSmiAndSliceHandlers)
             if((scalar_set && key_source[0] != L'0') ||
                (set && !scalar_set && key_source[0] == L'0'))
                 continue;
-            Owned<Value> key(context.run_file(key_source));
+            Root<Value> key(thread, context.run_file(key_source));
             for(int repeat = 0; repeat < 2; ++repeat)
             {
-                Owned<Value> target(context.run_file(L"bytearray(b'CD')\n"));
+                Root<Value> target(thread,
+                                   context.run_file(L"bytearray(b'CD')\n"));
                 ASSERT_FALSE(thread
                                  ->call_clovervm_function(function.value(),
                                                           target.value(),
@@ -444,14 +449,17 @@ TEST(ByteArray, AllComparisonCachesAndReflectedHandlersPreserveOrdering)
         std::wstring source = L"def compare(left, right):\n    return left ";
         source += operators[op];
         source += L" right\ncompare\n";
-        Owned<TValue<Function>> function(TValue<Function>::from_value_assumed(
-            context.run_file(source.c_str())));
+        Root<TValue<Function>> function(thread,
+                                        TValue<Function>::from_value_assumed(
+                                            context.run_file(source.c_str())));
         for(int kind = 0; kind < 3; ++kind)
         {
             SCOPED_TRACE(kind);
-            Owned<Value> left(context.run_file(
-                kind == 2 ? L"b'ab'\n" : L"bytearray(b'ab')\n"));
-            Owned<Value> right(
+            Root<Value> left(
+                thread, context.run_file(kind == 2 ? L"b'ab'\n"
+                                                   : L"bytearray(b'ab')\n"));
+            Root<Value> right(
+                thread,
                 context.run_file(kind == 1 ? L"b'b'\n" : L"bytearray(b'b')\n"));
             for(int repeat = 0; repeat < 2; ++repeat)
             {
@@ -512,7 +520,8 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Owned<TValue<ByteArray>> target(thread->make_object_value<ByteArray>());
+        Root<TValue<ByteArray>> target(thread,
+                                       thread->make_object_value<ByteArray>());
         target.extract()->items.reserve(64);
         auto name = context.vm().get_or_create_interned_string_value(
             operation == 0   ? L"pop"

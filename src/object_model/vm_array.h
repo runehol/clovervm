@@ -2,8 +2,8 @@
 #define CL_VM_ARRAY_H
 
 #include "object_model/heap_ptr.h"
+#include "object_model/member.h"
 #include "object_model/object.h"
-#include "object_model/owned.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "object_model/vm_array_backing.h"
@@ -378,7 +378,7 @@ namespace cl
         // Transfer storage between heap-owned arrays without copying elements.
         void swap(ValueArray &other)
         {
-            OwnedHeapPtr<Backing> saved_backing(backing.get());
+            Backing *saved_backing = backing.get();
             auto saved_size = size_value.value();
             auto saved_capacity = capacity_value.value();
             // TODO(write-barrier): Check both containing objects for
@@ -386,7 +386,7 @@ namespace cl
             backing = other.backing;
             size_value = other.size_value;
             capacity_value = other.capacity_value;
-            other.backing = saved_backing.get();
+            other.backing = saved_backing;
             other.size_value = saved_size;
             other.capacity_value = saved_capacity;
         }

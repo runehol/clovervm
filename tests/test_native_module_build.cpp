@@ -17,7 +17,6 @@
 #include "memory/scoped_root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
-#include "object_model/owned.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"

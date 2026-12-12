@@ -1,3 +1,4 @@
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "runtime/trusted_handler.h"
@@ -74,9 +75,9 @@ namespace
     Value reenter_setitem(ThreadState *thread, Value self, Value key,
                           Value value)
     {
-        Owned<Value> owner(self);
-        Owned<Value> index(key);
-        Owned<Value> replacement(value);
+        Root<Value> owner(thread, self);
+        Root<Value> index(thread, key);
+        Root<Value> replacement(thread, value);
         return thread->call_clovervm_method(
             owner.value(),
             thread->get_machine()->get_or_create_interned_string_value(
@@ -114,7 +115,8 @@ TEST(TrustedHandler,
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Owned<TValue<ClassObject>> cls(
+        Root<TValue<ClassObject>> cls(
+            thread,
             TValue<ClassObject>::from_value_assumed(context.run_file(
                 L"class Target:\n"
                 L"    def __setitem__(self, key, value):\n"
@@ -145,10 +147,11 @@ TEST(TrustedHandler,
                                TrustedHandlerEffects::Safepoint |
                                TrustedHandlerEffects::Raise |
                                TrustedHandlerEffects::CallPython);
-        Owned<Value> receiver(Value::None());
+        Root<Value> receiver(thread, Value::None());
         // Construct through Python to exercise the normal class call boundary.
-        Owned<TValue<Function>> factory(TValue<Function>::from_value_assumed(
-            context.run_file(L"def make(cls):\n    return cls()\nmake\n")));
+        Root<TValue<Function>> factory(
+            thread, TValue<Function>::from_value_assumed(context.run_file(
+                        L"def make(cls):\n    return cls()\nmake\n")));
         receiver =
             thread->call_clovervm_function(factory.value(), cls.raw_value());
         ASSERT_FALSE(receiver.value().is_exception_marker());
@@ -170,7 +173,8 @@ def exercise(target):
         assert target.result == n
 exercise
 )";
-        Owned<TValue<Function>> exercise(
+        Root<TValue<Function>> exercise(
+            thread,
             TValue<Function>::from_value_assumed(context.run_file(source)));
         context.vm().set_fire_every_safepoint_for_testing(true);
         Value result =

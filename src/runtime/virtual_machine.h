@@ -26,7 +26,6 @@
 #include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/heap_ptr.h"
-#include "object_model/owned.h"
 #include "object_model/shape_key.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -249,7 +248,7 @@ namespace cl
         }
         Shape *exact_dict_general_shape() const
         {
-            return exact_dict_general_shape_.get();
+            return exact_dict_general_shape_;
         }
         ClassObject *slotdict_class() const
         {
@@ -532,7 +531,7 @@ namespace cl
         Shape *str_instance_root_shape_ = nullptr;
         Shape *exact_dict_string_key_shape_ = nullptr;
         // Unlike the string-key root, this clone has no owning class edge.
-        OwnedHeapPtr<Shape> exact_dict_general_shape_;
+        Shape *exact_dict_general_shape_ = nullptr;
         Shape *slice_step_none_shape_ = nullptr;
         Shape *slice_general_shape_ = nullptr;
         std::array<ClassObject *, NativeLayoutCount> class_for_native_layouts =
@@ -540,31 +539,27 @@ namespace cl
         std::array<CodeObject *, MaxCloverFunctionEntryAdapterArgs + 1>
             clover_function_entry_adapters = {};
         CodeObject *native_module_initializer_layout_ = nullptr;
-        Owned<Value> range_builtin;
-        Owned<Optional<TValue<Dict>>> os_error_errno_map_{
+        Value range_builtin;
+        Optional<TValue<Dict>> os_error_errno_map_{
             Optional<TValue<Dict>>::none()};
-        Owned<Optional<TValue<Function>>> hash_value_helper_function_;
-        Owned<Optional<TValue<Function>>> test_equal_helper_function_;
-        std::array<Owned<Optional<TValue<Function>>>, 4>
-            ordering_helper_functions_;
-        Owned<Optional<TValue<Function>>> enumerate_call_function_;
-        Owned<Optional<TValue<Function>>> iterable_to_exact_tuple_function_;
-        Owned<Optional<TValue<Function>>> iterable_to_exact_list_function_;
+        Optional<TValue<Function>> hash_value_helper_function_;
+        Optional<TValue<Function>> test_equal_helper_function_;
+        std::array<Optional<TValue<Function>>, 4> ordering_helper_functions_;
+        Optional<TValue<Function>> enumerate_call_function_;
+        Optional<TValue<Function>> iterable_to_exact_tuple_function_;
+        Optional<TValue<Function>> iterable_to_exact_list_function_;
         // TODO: Group bootstrap helper handles in a dedicated holder if this
         // collection keeps growing, rather than adding unrelated VM fields.
-        Owned<Optional<TValue<Function>>> bytearray_snapshot_function_;
-        Owned<Optional<TValue<Function>>>
-            dict_insert_if_absent_known_hash_function_;
-        Owned<Optional<TValue<Function>>> call_keyword_error_function_;
-        Owned<Optional<TValue<Function>>> call_keyword_merge_function_;
-        Owned<Optional<TValue<Function>>> call_keyword_mapping_function_;
-        Owned<Optional<TValue<Function>>> call_keyword_add_function_;
-        Owned<Optional<TValue<Function>>> list_extend_function_;
-        Owned<Optional<TValue<Function>>> membership_iter_fallback_function_;
-        Owned<Optional<TValue<Function>>>
-            membership_acquired_iterator_function_;
-        Owned<Optional<TValue<Function>>>
-            membership_sequence_fallback_function_;
+        Optional<TValue<Function>> bytearray_snapshot_function_;
+        Optional<TValue<Function>> dict_insert_if_absent_known_hash_function_;
+        Optional<TValue<Function>> call_keyword_error_function_;
+        Optional<TValue<Function>> call_keyword_merge_function_;
+        Optional<TValue<Function>> call_keyword_mapping_function_;
+        Optional<TValue<Function>> call_keyword_add_function_;
+        Optional<TValue<Function>> list_extend_function_;
+        Optional<TValue<Function>> membership_iter_fallback_function_;
+        Optional<TValue<Function>> membership_acquired_iterator_function_;
+        Optional<TValue<Function>> membership_sequence_fallback_function_;
         ModuleObject *global_builtins_module_ = nullptr;
         ModuleObject *builtin_implementation_module_ = nullptr;
         ModuleObject *sys_module_ = nullptr;

@@ -4,7 +4,6 @@
 #include "compiler/codegen.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
-#include "object_model/owned.h"
 #include "object_model/typed_value.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
@@ -21,7 +20,8 @@ namespace
     {
         auto name = context.vm().get_or_create_interned_string_value(
             L"<container-conversion-test>");
-        Owned<TValue<ModuleObject>> module(
+        Root<TValue<ModuleObject>> module(
+            context.thread(),
             TValue<ModuleObject>::from_oop(context.make_test_module_object(
                 name, context.vm().global_builtins_module().raw_value())));
         auto compiled = context.thread()->compile_in_module(
@@ -199,12 +199,12 @@ TEST(List, ToTupleRetainsElementsAndPreservesSource)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<List>> source(thread->make_object_value<List>());
-    Owned<TValue<List>> element(thread->make_object_value<List>());
+    Root<TValue<List>> source(thread, thread->make_object_value<List>());
+    Root<TValue<List>> element(thread, thread->make_object_value<List>());
     source.extract()->append(element.raw_value());
     source.extract()->append(Value::from_smi(42));
     int32_t refs_before = element.extract()->refcount();
-    Owned<TValue<Tuple>> tuple(source.extract()->to_tuple(thread));
+    Root<TValue<Tuple>> tuple(thread, source.extract()->to_tuple(thread));
     EXPECT_EQ(refs_before + cl::test::expected_refcount(1),
               element.extract()->refcount());
     ASSERT_EQ(2u, tuple.extract()->size());
@@ -214,7 +214,7 @@ TEST(List, ToTupleRetainsElementsAndPreservesSource)
     source.extract()->clear();
     EXPECT_EQ(element.raw_value(), tuple.extract()->item_unchecked(0));
     EXPECT_EQ(refs_before, element.extract()->refcount());
-    Owned<TValue<Tuple>> empty(source.extract()->to_tuple(thread));
+    Root<TValue<Tuple>> empty(thread, source.extract()->to_tuple(thread));
     EXPECT_TRUE(empty.extract()->empty());
     EXPECT_EQ(context.vm().tuple_class(),
               empty.extract()->get_shape()->get_class());
@@ -227,9 +227,9 @@ TEST(List, TrustedBuilderPrimitivesPreserveAliasesAndEvaluationOrder)
     ThreadState::ActivationScope activation(thread);
     auto name = context.vm().get_or_create_interned_string_value(
         L"<list-builder-test>");
-    Owned<TValue<ModuleObject>> module(
-        TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value())));
+    Root<TValue<ModuleObject>> module(
+        thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
+                    name, context.vm().global_builtins_module().raw_value())));
     auto compiled =
         thread->compile_in_module(LR"(
 events = []
@@ -323,9 +323,9 @@ TEST(ExactContainerConversion, SubclassesUseIteratorOverrides)
     ThreadState::ActivationScope activation(thread);
     auto name = context.vm().get_or_create_interned_string_value(
         L"<conversion-subclasses>");
-    Owned<TValue<ModuleObject>> module(
-        TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value())));
+    Root<TValue<ModuleObject>> module(
+        thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
+                    name, context.vm().global_builtins_module().raw_value())));
     auto classes =
         thread->compile_in_module(LR"(
 events = []
@@ -349,10 +349,11 @@ class T(tuple):
                 context.vm().get_or_create_interned_string_value(text))
             .get_ptr<ClassObject>();
     };
-    Owned<TValue<List>> list(thread->make_internal_value<List>(cls(L"L")));
+    Root<TValue<List>> list(thread,
+                            thread->make_internal_value<List>(cls(L"L")));
     list.extract()->append(Value::from_smi(1));
-    Owned<TValue<Tuple>> tuple(
-        thread->make_internal_value<Tuple>(cls(L"T"), 1));
+    Root<TValue<Tuple>> tuple(thread,
+                              thread->make_internal_value<Tuple>(cls(L"T"), 1));
     tuple.extract()->initialize_item_unchecked(0, Value::from_smi(2));
     ASSERT_TRUE(module.extract()
                     ->set_own_property(

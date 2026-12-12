@@ -5,7 +5,6 @@
 #include "memory/scoped_root.h"
 #include "memory/slab_allocator.h"
 #include "memory/slab_pool.h"
-#include "object_model/owned.h"
 #include "object_model/validity_cell.h"
 #include "test_helpers.h"
 #include "thread_roots.h"
@@ -196,11 +195,11 @@ TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
-    Owned<TValue<Float>> original(thread.make_object_value<Float>(1));
-    Owned<TValue<Float>> replacement(thread.make_object_value<Float>(2));
+    TValue<Float> original(thread.make_object_value<Float>(1));
+    TValue<Float> replacement(thread.make_object_value<Float>(2));
     Value value = original.raw_value();
     Float *pointer = original.extract();
-    Owned<TValue<Float>> owner(original.value());
+    TValue<Float> owner(original);
     ScopedRoot value_root(thread, HeapReferenceSlot(&value));
     ScopedRoot pointer_root(thread, HeapReferenceSlot(&pointer));
     ScopedRoot owner_root(thread, HeapReferenceSlot(&owner));
@@ -224,8 +223,6 @@ TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
     EXPECT_TRUE(roots.contains(replacement.extract()));
     EXPECT_FALSE(roots.contains(original.extract()));
 
-    // These are unrelated objects, not a real relocation. Restore ownership
-    // before the Owned cell's destructor performs ordinary RC cleanup.
     thread.visit_native_root_slots([&](HeapReferenceSlot slot) {
         slot.rewrite_pointer(original.extract());
     });
@@ -242,7 +239,8 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
     ThreadState::ActivationScope activation(&thread);
     CodeObject *code = context.compile_file(L"42\n");
     ASSERT_NE(nullptr, code);
-    Owned<TValue<CodeObject>> program(TValue<CodeObject>::from_oop(code));
+    Root<TValue<CodeObject>> program(&thread,
+                                     TValue<CodeObject>::from_oop(code));
 
     List *list = thread.make_object_raw<List>();
     Value child = thread.make_object_value<Float>(19.25).raw_value();

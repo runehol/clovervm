@@ -1,3 +1,4 @@
+#include "memory/root.h"
 #include "native_handle_test_helpers.h"
 #include "test_helpers.h"
 
@@ -20,7 +21,7 @@ namespace cl
         Shape *general_shape = context.vm().exact_dict_general_shape();
 
         {
-            Owned<TValue<Dict>> dict(thread->make_object_value<Dict>());
+            Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
             ASSERT_FALSE(
                 dict.value()
                     .extract()
@@ -43,7 +44,7 @@ namespace cl
                 context.vm().get_or_create_interned_string_value(L"__class__")),
             0);
 
-        Owned<TValue<Dict>> dict(thread->make_object_value<Dict>());
+        Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
         ASSERT_FALSE(dict.value()
                          .extract()
                          ->set_item(thread, Value::from_smi(2), Value::None())

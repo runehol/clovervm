@@ -1,6 +1,7 @@
 #include "gc/clover_heap_adapter.h"
 #include "import_system/module_global.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "test_helpers.h"
 
@@ -81,7 +82,8 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
     ThreadState::ActivationScope activation(&thread);
     CodeObject *code = context.compile_file(L"42\n");
     ASSERT_NE(nullptr, code);
-    Owned<TValue<CodeObject>> program(TValue<CodeObject>::from_oop(code));
+    Root<TValue<CodeObject>> program(&thread,
+                                     TValue<CodeObject>::from_oop(code));
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
 
     auto name = vm.get_or_create_interned_string_value(L"ResourceWarning");
@@ -150,10 +152,10 @@ TEST(BuiltinClassRoots, RewritesChildCellsWithoutMovingClassOrChangingMap)
     ThreadState::ActivationScope activation(&thread);
     auto name = vm.get_or_create_interned_string_value(L"TypeError");
     ClassObject *cls = vm.builtin_class_by_name(name);
-    Owned<TValue<Tuple>> original(
+    TValue<Tuple> original(
         TValue<Tuple>::from_value_assumed(cls->get_mro_value()));
     ASSERT_TRUE(original.raw_value().is_refcounted_ptr());
-    Owned<TValue<Tuple>> replacement(
+    TValue<Tuple> replacement(
         thread.make_object_value<Tuple>(original.extract()->size()));
     for(size_t index = 0; index < original.extract()->size(); ++index)
         replacement.extract()->initialize_item_unchecked(

@@ -2,7 +2,7 @@
 #define CL_JIT_COMPILATION_SESSION_H
 
 #include "jit/compilation_storage.h"
-#include "object_model/owned.h"
+#include "object_model/value.h"
 
 #include <vector>
 
@@ -41,9 +41,9 @@ namespace cl::jit
         }
 
     private:
-        // Members are destroyed in reverse order, so storage-owned compiler
-        // state is released before the values it may reference.
-        std::vector<Owned<Value>> retained_values_;
+        // TODO(gc-jit-roots): These copies do not pin or root compiler
+        // references. Audit live slots before allowing compiler safepoints.
+        std::vector<Value> retained_values_;
         ThreadState &thread_;
         CompilationStorage storage_;
     };

@@ -205,6 +205,8 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 - [x] **8j.3** Remove direct retain and release calls outside ownership
   wrappers. Mark managed stores and backing replacements for write barriers.
 - [x] **8j.4** Simplify ownership wrappers.
+- [x] **8j.4b** Remove `Owned` and `OwnedHeapPtr`. Use members in scanned
+  heap storage and explicit roots for locals that must survive collection.
 - [ ] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
 - [ ] **8j.6** Clean up header lifecycle fields and release descriptors.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
@@ -573,7 +575,6 @@ Split the audit and implementation by source:
 - CloverVM native handles and C++ references live across safepoints;
 - JIT mainline, transition, side-exit, and compiled-constant state.
 
-`Owned<T>` currently retains a value; it does not register an updateable root.
 Define how native code roots and reloads live references across safepoints.
 Interior addresses and borrowed references require explicit lifetime rules.
 For the same logical root stored in multiple places, update every place that
@@ -595,7 +596,7 @@ Enumeration cannot mutate the chain, allocate managed objects, or reenter.
 
 Callers must reload the registered cell after safepoints rather than retaining
 an extracted raw pointer. Use `Root<T>` for stack locals that must survive collection.
-`Owned<T>` does not register a root. The collector visits registered cells
+The collector visits registered cells
 alongside managed frames. Test scope cleanup, aliases, per-thread isolation,
 controlled rewrites and liveness across collection.
 
@@ -982,7 +983,7 @@ use the same inline storage write. New properties still initialize the
 instance slot prefix. Tests that need reclamation request a collection and
 enter a committed safepoint. Thread exit leaves the stable heap with the VM.
 
-**8j.4. Wrapper cleanup.** The four [storage wrappers](typed-handles-and-expected.md#ownership)
+**8j.4. Wrapper cleanup.** The [member wrappers](typed-handles-and-expected.md#ownership)
 store values and pointers directly. Only explicit root registration or
 traversal from a live owner makes these references visible to tracing.
 

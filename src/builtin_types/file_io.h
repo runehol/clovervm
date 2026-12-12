@@ -2,8 +2,8 @@
 #define CL_FILE_IO_H
 
 #include "builtin_types/io_base.h"
+#include "object_model/member.h"
 #include "object_model/object.h"
-#include "object_model/owned.h"
 #include "object_model/typed_value.h"
 #include <cstddef>
 #include <cstdint>

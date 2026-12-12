@@ -25,12 +25,11 @@ TEST(BytesIterator, DescriptorAndSourceSlotAreCompleteAndRewritable)
     auto thread = context.thread();
     ThreadState::ActivationScope activation(thread);
     const uint8_t payload[] = {255};
-    Owned<TValue<Bytes>> source(
+    TValue<Bytes> source(thread->make_object_value<Bytes>(std::span(payload)));
+    TValue<Bytes> replacement(
         thread->make_object_value<Bytes>(std::span(payload)));
-    Owned<TValue<Bytes>> replacement(
-        thread->make_object_value<Bytes>(std::span(payload)));
-    Owned<TValue<BytesIterator>> iterator(
-        thread->make_object_value<BytesIterator>(source.value()));
+    TValue<BytesIterator> iterator(
+        thread->make_object_value<BytesIterator>(source));
     const auto &release =
         native_layout_descriptor_for(NativeLayoutId::BytesIterator).release;
     EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
@@ -50,7 +49,7 @@ TEST(BytesIterator, DescriptorAndSourceSlotAreCompleteAndRewritable)
             }
         });
     EXPECT_EQ(1u, source_slots);
-    EXPECT_EQ(replacement.value(), iterator.extract()->source.value().value());
+    EXPECT_EQ(replacement, iterator.extract()->source.value().value());
     EXPECT_EQ(source_refs, source.extract()->refcount());
     EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
     // Collector slot rewriting deliberately bypasses RC; restore before RAII

@@ -2,7 +2,7 @@
 #define CL_EXPANDED_CALL_H
 
 #include "builtin_types/tuple.h"
-#include "object_model/owned.h"
+#include "object_model/member.h"
 #include "object_model/typed_value.h"
 #include <cstddef>
 #include <cstdint>
@@ -61,7 +61,7 @@ namespace cl
     struct ExpandedCallCachedPlan
     {
         uint32_t positional_count = 0;
-        std::vector<Owned<TValue<String>>> keyword_names;
+        std::vector<Member<TValue<String>>> keyword_names;
         ExpandedCallBindingPlan plan;
     };
 

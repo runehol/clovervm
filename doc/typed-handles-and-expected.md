@@ -280,29 +280,23 @@ exact native layout. It accepts `ExceptionObject` and its exception subclasses.
 `Value` and `TValue<T>` are borrowed handles. Use them for parameters and locals
 whose lifetime is managed elsewhere.
 
-`Owned<T>` and `Member<T>` are storage wrappers over handle-like `T`:
+Use `Member<T>` for fields of Clover heap objects.
 
 ```cpp
-Owned<Value>
-Owned<TValue<String>>
-Owned<Optional<TValue<String>>>
-
 Member<Value>
 Member<TValue<String>>
 Member<Optional<TValue<String>>>
 ```
 
-Both store a `T` directly. Construction, assignment and destruction perform
-no reference counting or root registration. Use `Member<T>` for direct
-fields of Clover heap objects. The object's slot visitor must expose those
-fields to the collector. Containers of `Owned<T>` also need explicit
+A member stores a `T` directly. The object's slot visitor must expose
+the field to the collector. Native containers of members also need explicit
 visitation, as in the [code object constant table](../src/bytecode/code_object_strong_slots.h).
 
 When a stack local must keep a value alive across a safepoint, use
 [`Root<T>`](../src/memory/root.h) with an explicit thread and reload the
 value from the root afterward. Destroy roots in reverse construction order.
 
-`OwnedHeapPtr<T>` and `MemberHeapPtr<T>` store nullable VM-internal pointers
+`MemberHeapPtr<T>` stores a nullable VM-internal pointer
 directly. The same tracing requirements apply.
 
 ## Factories

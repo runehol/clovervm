@@ -53,7 +53,7 @@ namespace cl
             .visit_strong_reference_slots(visitor);
         function_keyword_remap.keyword_bindable_parameter_indexes
             .visit_strong_reference_slots(visitor);
-        for(Owned<Value> &constant: constant_table)
+        for(Member<Value> &constant: constant_table)
         {
             visitor(HeapReferenceSlot(&constant));
         }
@@ -64,7 +64,7 @@ namespace cl
         {
             if(cache.binding_plan != nullptr)
             {
-                for(Owned<TValue<String>> &name:
+                for(Member<TValue<String>> &name:
                     cache.binding_plan->keyword_names)
                 {
                     visitor(HeapReferenceSlot(&name));

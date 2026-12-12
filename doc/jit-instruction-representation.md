@@ -465,23 +465,11 @@ not distinguish values that will become machine
 immediates from values that will require the traced constant pool, and does not
 assign a pool index or otherwise model that eventual pool.
 
-Every pointer-valued constant embedded in Core is retained in one monotonic
-session vector of `Owned<Value>`. For an existing compiler input,
-`retain_and_pin_value()` adds the retain required to keep its address usable
-from unscannable instruction storage. A newly created managed value, such as a
-tuple produced by constant folding, has no durable source owner; the same
-operation adds its ownership retain immediately and returns the same typed
-handle. `GraphBuilder` and `RewriteContext` both expose this capability.
-
-Retained values are session state rather than fields in instruction entries.
-Instruction construction does not infer ownership from a
-`ValueConstant`; the builder or transformation registers the value at the
-point where it encounters or creates it. In the current collector, the
-`Owned<Value>` is both the lifetime root and the compilation pin. A future
-moving collector must preserve the address of these retained values while the
-session is active because it cannot rewrite the copies embedded in instruction
-payloads. The initial vector permits duplicates and is released as a unit when
-the session ends.
+`GraphBuilder` and `RewriteContext` expose `retain_and_pin_value()` to
+record existing and newly created pointer constants in a session vector of
+`Value`. Duplicates are allowed. The vector does not root or pin its entries.
+Before admitting compiler safepoints, [audit compiler roots](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection),
+including aliases in instruction storage.
 
 Backend or Machine-IR lowering classifies each surviving `Const`. It may encode
 or synthesize a suitable non-pointer value as an immediate, or pass any `Value`
@@ -489,9 +477,8 @@ to `MachineCodeEmitter::add_value_to_constant_pool()`. The emitter owns pool
 values and assigns and deduplicates final `ConstantPoolEntry` offsets. Pointer-valued
 constants must take the traced-pool path; Core itself does not express this
 split.
-Successful publication initializes the `JitCodeObject` pool and establishes its
-ownership before session-retained constants are released. On failure, the
-emitter owners, retained values, and compilation storage are discarded while
+Successful publication exposes the tagged pool prefix to tracing through
+`JitCodeObject`. On failure, the temporary storage is discarded while
 the interpreter continues.
 
 Allocation may request a future safepoint but does not synchronously enter one.

@@ -11,7 +11,6 @@
 #include "memory/safepoint_requests.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
-#include "object_model/owned.h"
 #include "object_model/shape.h"
 #include "object_model/shape_key.h"
 #include "object_model/value_string.h"
@@ -174,8 +173,8 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Owned<TValue<List>> list(thread->make_object_value<List>());
-        Owned<TValue<Tuple>> tuple(thread->make_object_value<Tuple>(0));
+        Root<TValue<List>> list(thread, thread->make_object_value<List>());
+        Root<TValue<Tuple>> tuple(thread, thread->make_object_value<Tuple>(0));
         EXPECT_EQ(list.extract()->get_shape(), thread->get_exact_list_shape());
         EXPECT_EQ(tuple.extract()->get_shape(),
                   thread->get_exact_tuple_shape());
@@ -270,9 +269,10 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
         CodeObject *code = make_return_42_test_code(context);
-        Owned<TValue<Function>> function(thread->make_object_value<Function>(
-            TValue<CodeObject>::from_oop(code),
-            Optional<TValue<String>>::none()));
+        Root<TValue<Function>> function(thread,
+                                        thread->make_object_value<Function>(
+                                            TValue<CodeObject>::from_oop(code),
+                                            Optional<TValue<String>>::none()));
         TargetSafepointRecorder recorder;
         begin_recording_target_safepoints(context, &recorder, code);
 
@@ -483,10 +483,10 @@ namespace cl
         ThreadState::ActivationScope activation(thread);
         TValue<ClassObject> cls = TValue<ClassObject>::from_oop(
             thread->class_for_builtin_name(L"ValueError"));
-        Owned<TValue<Exception>> empty(
-            make_exception_object_no_args(thread, cls));
-        Owned<TValue<Exception>> explicit_empty(
-            make_exception_object_with_string(thread, cls, L""));
+        Root<TValue<Exception>> empty(
+            thread, make_exception_object_no_args(thread, cls));
+        Root<TValue<Exception>> explicit_empty(
+            thread, make_exception_object_with_string(thread, cls, L""));
         EXPECT_TRUE(empty.extract()->args.extract()->empty());
         ASSERT_EQ(1u, explicit_empty.extract()->args.extract()->size());
         EXPECT_STREQ(L"", explicit_empty.extract()
@@ -505,12 +505,12 @@ namespace cl
         ThreadState::ActivationScope activation(thread);
         TValue<ClassObject> cls = TValue<ClassObject>::from_oop(
             thread->class_for_builtin_name(L"ValueError"));
-        Owned<TValue<Tuple>> args(thread->make_object_value<Tuple>(2));
+        Root<TValue<Tuple>> args(thread, thread->make_object_value<Tuple>(2));
         args.extract()->initialize_item_unchecked(
             0, interned_string(L"bad").raw_value());
         args.extract()->initialize_item_unchecked(1, Value::from_smi(42));
-        Owned<TValue<Exception>> exception(
-            make_exception_object(thread, cls, args.value()));
+        Root<TValue<Exception>> exception(
+            thread, make_exception_object(thread, cls, args.value()));
         EXPECT_EQ(args.value(), exception.extract()->args.value());
         Value text = exception_args_to_string(thread, exception.value());
         ASSERT_FALSE(text.is_exception_marker());
@@ -519,7 +519,8 @@ namespace cl
         ASSERT_FALSE(representation.is_exception_marker());
         EXPECT_STREQ(L"ValueError('bad', 42)",
                      representation.get_ptr<String>()->data);
-        Owned<TValue<Exception>> single(
+        Root<TValue<Exception>> single(
+            thread,
             make_exception_object_with_arg(thread, cls, Value::from_smi(7)));
         ASSERT_EQ(1u, single.extract()->args.extract()->size());
         EXPECT_EQ(Value::from_smi(7),
@@ -537,11 +538,12 @@ namespace cl
         ThreadState::ActivationScope activation(thread);
         TValue<ClassObject> cls = TValue<ClassObject>::from_oop(
             thread->class_for_native_layout(NativeLayoutId::StopIteration));
-        Owned<TValue<Exception>> empty(
-            make_exception_object_no_args(thread, cls));
-        Owned<TValue<Exception>> none(
-            make_exception_object_with_arg(thread, cls, Value::None()));
-        Owned<TValue<Exception>> number(
+        Root<TValue<Exception>> empty(
+            thread, make_exception_object_no_args(thread, cls));
+        Root<TValue<Exception>> none(
+            thread, make_exception_object_with_arg(thread, cls, Value::None()));
+        Root<TValue<Exception>> number(
+            thread,
             make_exception_object_with_arg(thread, cls, Value::from_smi(42)));
         ASSERT_TRUE(has_native_layout<StopIterationObject>(empty.raw_value()));
         ASSERT_TRUE(has_native_layout<StopIterationObject>(none.raw_value()));

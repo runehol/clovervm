@@ -97,7 +97,7 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRefcountChanges)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Owned<TValue<Float>> child(context.thread()->make_object_value<Float>(3.5));
+    TValue<Float> child(context.thread()->make_object_value<Float>(3.5));
     SlabPool pool;
     BumpHeap sources(pool, value_refcounted_ptr_tag);
     for(size_t count: {size_t{0}, size_t{1}, size_t{5}})

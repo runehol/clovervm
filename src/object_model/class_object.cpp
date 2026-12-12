@@ -416,14 +416,14 @@ namespace cl
             ShapeFlags permission_flags = immutable_shape_flags();
             ShapeFlags flags =
                 (source->flags() & ~permission_flags) | instance_shape_flags;
-            OwnedHeapPtr<Shape> root(Shape::make_root_with_descriptors(
+            Shape *root = Shape::make_root_with_descriptors(
                 cls.value(), descriptors.data(), descriptors.size(),
                 source->get_next_slot_index(), source->present_count(),
-                storage.inline_slot_capacity, flags));
+                storage.inline_slot_capacity, flags);
             cls.extract()->instance_native_layout_id_ = storage.layout;
             cls.extract()->instance_inline_slot_count =
                 storage.inline_slot_capacity;
-            cls.extract()->instance_root_shape = root.get();
+            cls.extract()->instance_root_shape = root;
         }
         return Expected<TValue<ClassObject>>::ok(cls.value());
     }

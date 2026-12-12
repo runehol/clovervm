@@ -3,8 +3,8 @@
 
 #include "builtin_types/tuple.h"
 #include "object_model/builtin_class_registry.h"
+#include "object_model/member.h"
 #include "object_model/object.h"
-#include "object_model/owned.h"
 #include "object_model/typed_value.h"
 
 namespace cl

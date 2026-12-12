@@ -482,11 +482,11 @@ TEST(NativeLayoutDescriptor, CachedSliceAllocationRejectsInvalidInlineCapacity)
         TValue<ClassObject>::from_oop(context.vm().slice_class());
     for(uint32_t capacity: {2u, 4u})
     {
-        OwnedHeapPtr<Shape> shape(Shape::make_root_with_descriptors(
+        Shape *shape(Shape::make_root_with_descriptors(
             cls, nullptr, 0, 0, 0, capacity, immutable_shape_flags()));
         EXPECT_DEATH(
             context.thread()->make_object_raw_with_initial_shape<Slice>(
-                shape.extract(), Value::None(), Value::None(), Value::None()),
+                shape, Value::None(), Value::None(), Value::None()),
             "native_inline_slot_capacity_is_valid");
     }
 }
@@ -495,14 +495,14 @@ TEST(NativeLayoutDescriptor, ShapeInstallationRejectsFixedCapacityOverflow)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Owned<TValue<Slice>> slice(
+    TValue<Slice> slice(
         context.thread()->make_object_value_with_initial_shape<Slice>(
             context.vm().slice_class()->get_instance_root_shape(),
             Value::None(), Value::None(), Value::None()));
-    OwnedHeapPtr<Shape> shape(Shape::make_root_with_descriptors(
+    Shape *shape(Shape::make_root_with_descriptors(
         TValue<ClassObject>::from_oop(context.vm().slice_class()), nullptr, 0,
         0, 0, 4, immutable_shape_flags()));
-    EXPECT_DEATH(slice.extract()->set_shape(shape.extract()),
+    EXPECT_DEATH(slice.extract()->set_shape(shape),
                  "native_inline_slot_capacity_is_valid");
 }
 
@@ -573,13 +573,12 @@ TEST(NativeLayoutDescriptor, CellOwnsAndTracesItsCurrentValue)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    Owned<TValue<List>> first(thread->make_object_value<List>());
-    Owned<TValue<List>> second(thread->make_object_value<List>());
+    TValue<List> first(thread->make_object_value<List>());
+    TValue<List> second(thread->make_object_value<List>());
     const auto first_refcount = first.extract()->refcount();
     const auto second_refcount = second.extract()->refcount();
 
-    Owned<TValue<Cell>> cell(
-        thread->make_object_value<Cell>(Value::not_present()));
+    TValue<Cell> cell(thread->make_object_value<Cell>(Value::not_present()));
     EXPECT_EQ(Value::not_present(), cell.extract()->value());
 
     cell.extract()->set_value(first.raw_value());
@@ -608,23 +607,21 @@ TEST(NativeLayoutDescriptor, CellOwnsAndTracesItsCurrentValue)
     EXPECT_EQ(second_refcount, second.extract()->refcount());
 }
 
-static Owned<TValue<CodeObject>>
-make_one_freevar_code(test::VmTestContext &context)
+static TValue<CodeObject> make_one_freevar_code(test::VmTestContext &context)
 {
     auto name =
         context.vm().get_or_create_interned_string_value(L"closure_fixture");
-    OwnedHeapPtr<Scope> scope(
-        context.thread()->make_internal_raw<Scope>(nullptr));
+    Scope *scope(context.thread()->make_internal_raw<Scope>(nullptr));
     CodeObjectBuilder builder(&context.vm(), nullptr,
-                              context.vm().global_builtins_module(),
-                              scope.extract(), name);
+                              context.vm().global_builtins_module(), scope,
+                              name);
     builder.configure_positional_function(1);
-    scope.extract()->register_slot_index_for_write(
+    scope->register_slot_index_for_write(
         context.vm().get_or_create_interned_string_value(L"captured"));
     builder.set_n_freevars(1);
     builder.emit_lda_none(0).value();
     builder.emit_return(0).value();
-    return Owned<TValue<CodeObject>>(
+    return TValue<CodeObject>(
         TValue<CodeObject>::from_oop(builder.finalize().value()));
 }
 
@@ -633,21 +630,18 @@ TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritableAndReleased)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<String>> original(
-        thread->make_object_value<String>(L"original"));
-    Owned<TValue<String>> replacement(
+    TValue<String> original(thread->make_object_value<String>(L"original"));
+    TValue<String> replacement(
         thread->make_object_value<String>(L"replacement"));
     auto *module = context.make_test_module_object(
-        original.value(), context.vm().global_builtins_module().raw_value());
-    Owned<TValue<CodeObject>> code(thread->make_object_value<CodeObject>(
-        nullptr, TValue<ModuleObject>::from_oop(module), nullptr,
-        original.value()));
-    code.extract()->lexical_qualname =
-        Optional<TValue<String>>::some(original.value());
+        original, context.vm().global_builtins_module().raw_value());
+    TValue<CodeObject> code(thread->make_object_value<CodeObject>(
+        nullptr, TValue<ModuleObject>::from_oop(module), nullptr, original));
+    code.extract()->lexical_qualname = Optional<TValue<String>>::some(original);
     int32_t refs = original.extract()->refcount();
     {
-        Owned<TValue<Function>> fn(thread->make_object_value<Function>(
-            code.value(), Optional<TValue<String>>::none()));
+        TValue<Function> fn(thread->make_object_value<Function>(
+            code, Optional<TValue<String>>::none()));
         ASSERT_EQ(refs + cl::test::expected_refcount(3),
                   original.extract()->refcount());
         auto rewrite = [&](String *from, String *to) {
@@ -688,13 +682,13 @@ TEST(NativeLayoutDescriptor, FunctionsTraceTheirOwnClosureTuples)
                   first_local_slot));
 
     auto make_function = [&](Value contents) {
-        Owned<TValue<Cell>> cell(thread->make_object_value<Cell>(contents));
-        Owned<TValue<Tuple>> tuple(thread->make_object_value<Tuple>(1));
+        TValue<Cell> cell(thread->make_object_value<Cell>(contents));
+        TValue<Tuple> tuple(thread->make_object_value<Tuple>(1));
         tuple.extract()->initialize_item_unchecked(0, cell.raw_value());
-        return Owned<TValue<Function>>(thread->make_object_value<Function>(
-            code.value(), Optional<TValue<String>>::none(),
+        return TValue<Function>(thread->make_object_value<Function>(
+            code, Optional<TValue<String>>::none(),
             Optional<TValue<Tuple>>::none(),
-            Optional<TValue<Tuple>>::some(tuple.value())));
+            Optional<TValue<Tuple>>::some(tuple)));
     };
     auto first = make_function(Value::not_present());
     auto second = make_function(Value::from_smi(42));
@@ -725,33 +719,32 @@ TEST(NativeLayoutDescriptor, FunctionConstructionRejectsInvalidClosures)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     auto code = make_one_freevar_code(context);
-    Owned<TValue<CodeObject>> closure_free_code(
+    TValue<CodeObject> closure_free_code(
         TValue<CodeObject>::from_oop(context.compile_file(L"pass\n")));
     auto no_docstring = Optional<TValue<String>>::none();
     auto no_defaults = Optional<TValue<Tuple>>::none();
-    Owned<TValue<Function>> closure_free(thread->make_object_value<Function>(
-        closure_free_code.value(), no_docstring));
+    TValue<Function> closure_free(
+        thread->make_object_value<Function>(closure_free_code, no_docstring));
     EXPECT_EQ(0u, closure_free_code.extract()->n_freevars);
     EXPECT_FALSE(closure_free.extract()->closure().has_value());
 
-    Owned<TValue<Tuple>> empty(thread->make_object_value<Tuple>(0));
-    Owned<TValue<Tuple>> non_cell(thread->make_object_value<Tuple>(1));
+    TValue<Tuple> empty(thread->make_object_value<Tuple>(0));
+    TValue<Tuple> non_cell(thread->make_object_value<Tuple>(1));
     non_cell.extract()->initialize_item_unchecked(0, Value::from_smi(1));
-    auto empty_closure = Optional<TValue<Tuple>>::some(empty.value());
-    auto non_cell_closure = Optional<TValue<Tuple>>::some(non_cell.value());
+    auto empty_closure = Optional<TValue<Tuple>>::some(empty);
+    auto non_cell_closure = Optional<TValue<Tuple>>::some(non_cell);
 
+    EXPECT_DEATH((void)thread->make_object_value<Function>(code, no_docstring),
+                 "does not match the free-variable count");
+    EXPECT_DEATH((void)thread->make_object_value<Function>(
+                     code, no_docstring, no_defaults, empty_closure),
+                 "does not match the free-variable count");
     EXPECT_DEATH(
-        (void)thread->make_object_value<Function>(code.value(), no_docstring),
+        (void)thread->make_object_value<Function>(
+            closure_free_code, no_docstring, no_defaults, empty_closure),
         "does not match the free-variable count");
     EXPECT_DEATH((void)thread->make_object_value<Function>(
-                     code.value(), no_docstring, no_defaults, empty_closure),
-                 "does not match the free-variable count");
-    EXPECT_DEATH((void)thread->make_object_value<Function>(
-                     closure_free_code.value(), no_docstring, no_defaults,
-                     empty_closure),
-                 "does not match the free-variable count");
-    EXPECT_DEATH((void)thread->make_object_value<Function>(
-                     code.value(), no_docstring, no_defaults, non_cell_closure),
+                     code, no_docstring, no_defaults, non_cell_closure),
                  "contains a non-cell value");
 }
 

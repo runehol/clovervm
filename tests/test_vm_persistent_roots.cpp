@@ -1,6 +1,7 @@
 #include "builtin_types/dict.h"
 #include "builtin_types/float.h"
 #include "gc/clover_heap_adapter.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/function.h"
 #include "object_model/shape.h"
@@ -137,13 +138,13 @@ TEST(VMPersistentRoots, RewritesVMAliasesWithoutTouchingThreadCachesOrMaps)
     ClassObject *replacement_class = vm.float_class();
     auto name = original_class->get_name();
     Shape *original_shape = vm.exact_dict_general_shape();
-    OwnedHeapPtr<Shape> replacement_shape(
+    Shape *replacement_shape(
         original_shape->clone_with_flags(original_shape->flags()));
     SavedRoots originals;
     int32_t class_refs = original_class->refcount();
     int32_t replacement_class_refs = replacement_class->refcount();
     int32_t shape_refs = original_shape->refcount();
-    int32_t replacement_shape_refs = replacement_shape.get()->refcount();
+    int32_t replacement_shape_refs = replacement_shape->refcount();
     vm.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original_class)
         {
@@ -153,13 +154,13 @@ TEST(VMPersistentRoots, RewritesVMAliasesWithoutTouchingThreadCachesOrMaps)
         else if(slot.load_pointer() == original_shape)
         {
             originals.emplace_back(slot, original_shape);
-            slot.rewrite_pointer(replacement_shape.get());
+            slot.rewrite_pointer(replacement_shape);
         }
     });
     EXPECT_EQ(replacement_class, vm.int_class());
     EXPECT_EQ(replacement_class,
               vm.class_for_native_layout(NativeLayoutId::BigInt));
-    EXPECT_EQ(replacement_shape.get(), vm.exact_dict_general_shape());
+    EXPECT_EQ(replacement_shape, vm.exact_dict_general_shape());
     EXPECT_EQ(original_class,
               thread.class_for_native_layout(NativeLayoutId::BigInt));
     EXPECT_EQ(original_shape, thread.get_exact_dict_general_shape());
@@ -167,7 +168,7 @@ TEST(VMPersistentRoots, RewritesVMAliasesWithoutTouchingThreadCachesOrMaps)
     EXPECT_EQ(class_refs, original_class->refcount());
     EXPECT_EQ(replacement_class_refs, replacement_class->refcount());
     EXPECT_EQ(shape_refs, original_shape->refcount());
-    EXPECT_EQ(replacement_shape_refs, replacement_shape.get()->refcount());
+    EXPECT_EQ(replacement_shape_refs, replacement_shape->refcount());
     restore_vm_roots(originals);
     EXPECT_EQ(original_class, vm.int_class());
     EXPECT_EQ(original_class,
@@ -241,7 +242,8 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     // Compile and cache the entry adapter before installing the test module.
     CodeObject *code = context.compile_file(L"42\n");
     ASSERT_NE(nullptr, code);
-    Owned<TValue<CodeObject>> program(TValue<CodeObject>::from_oop(code));
+    Root<TValue<CodeObject>> program(&thread,
+                                     TValue<CodeObject>::from_oop(code));
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
 
     ModuleObject *original = vm.global_builtins_module().extract();

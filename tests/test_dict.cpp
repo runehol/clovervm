@@ -9,7 +9,6 @@
 #include "memory/root.h"
 #include "memory/slab_pool.h"
 #include "object_model/function.h"
-#include "object_model/owned.h"
 #include "object_model/typed_value.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
@@ -135,7 +134,7 @@ TEST(Dict, SemanticApiAcceptsStringValueKeys)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
 
     Value key = make_string(context, L"key");
 
@@ -153,7 +152,7 @@ TEST(Dict, SemanticApiPopAndSetdefaultAcceptStringValueKeys)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
 
     Value key = make_string(context, L"key");
 
@@ -174,7 +173,7 @@ TEST(Dict, SemanticApiGetItemIfPresentDistinguishesNoneFromMissing)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     Value key = make_string(context, L"key");
     Value missing = make_string(context, L"missing");
 
@@ -265,14 +264,18 @@ TEST(Dict, StringSubclassKeysPromoteEverySemanticEntryPoint)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<Value> key(context.run_file(L"class S(str): pass\nS('key')\n"));
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    Root<Value> key(thread,
+                    context.run_file(L"class S(str): pass\nS('key')\n"));
     ASSERT_FALSE(key.value().is_exception_marker());
-    Owned<TValue<String>> exact(thread->make_object_value<String>(L"key"));
-    Owned<TValue<String>> kept(thread->make_object_value<String>(L"kept"));
+    Root<TValue<String>> exact(thread,
+                               thread->make_object_value<String>(L"key"));
+    Root<TValue<String>> kept(thread,
+                              thread->make_object_value<String>(L"kept"));
     for(int operation = 0; operation < 15; ++operation)
     {
         SCOPED_TRACE(operation);
-        Owned<TValue<Dict>> dict(thread->make_object_value<Dict>());
+        Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
         ASSERT_FALSE(
             dict.extract()
                 ->set_item(thread, exact.raw_value(), Value::from_smi(7))
@@ -348,8 +351,8 @@ TEST(Dict, StringSubclassKeysPromoteEverySemanticEntryPoint)
                 break;
             case 12:
                 {
-                    Owned<TValue<Dict>> source(
-                        thread->make_object_value<Dict>());
+                    Root<TValue<Dict>> source(
+                        thread, thread->make_object_value<Dict>());
                     ASSERT_FALSE(
                         source.extract()
                             ->set_item(thread, key.value(), Value::from_smi(8))
@@ -387,17 +390,19 @@ TEST(Dict, StringSubclassHashFailuresPreservePromotionAndContents)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<Value> key(context.run_file(LR"(
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    Root<Value> key(thread, context.run_file(LR"(
 class S(str):
     def __hash__(self): raise ValueError("hash failed")
 S("key")
 )"));
     ASSERT_FALSE(key.value().is_exception_marker());
-    Owned<TValue<String>> exact(thread->make_object_value<String>(L"key"));
+    Root<TValue<String>> exact(thread,
+                               thread->make_object_value<String>(L"key"));
     for(int operation = 0; operation < 6; ++operation)
     {
         SCOPED_TRACE(operation);
-        Owned<TValue<Dict>> dict(thread->make_object_value<Dict>());
+        Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
         ASSERT_FALSE(
             dict.extract()
                 ->set_item(thread, exact.raw_value(), Value::from_smi(7))
@@ -526,7 +531,7 @@ TEST(Dict, SemanticApiLookupAndContainsPromoteNonStringMisses)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
     EXPECT_TRUE(dict->get_item(thread, Value::from_smi(1)).has_exception());
@@ -544,7 +549,7 @@ TEST(Dict, SemanticApiDeleteAndPopPromoteNonStringMisses)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
     EXPECT_TRUE(dict->del_item(thread, Value::from_smi(1)).has_exception());
@@ -563,7 +568,7 @@ TEST(Dict, SemanticApiLookupKeepsPromotionWhenHashFails)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
     Value bad_hash_key = context.run_file(L"class BadHash:\n"
@@ -585,7 +590,7 @@ TEST(Dict, SemanticApiSetItemPromotesNonStringKeys)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
 
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
@@ -621,7 +626,7 @@ TEST(Dict, SemanticApiSetItemKeepsStringShapeForStringKeys)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
 
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
     Value key = make_string(context, L"key");
@@ -640,13 +645,13 @@ TEST(Dict, SemanticApiSetItemUsesGeneralSemanticsAfterPromotion)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
     ASSERT_FALSE(dict->set_item(thread, Value::from_smi(1), Value::from_smi(11))
                      .has_exception());
-    Owned<TValue<String>> string_key(
-        thread->make_object_value<String>(L"later"));
+    Root<TValue<String>> string_key(
+        thread, thread->make_object_value<String>(L"later"));
     ASSERT_FALSE(
         dict->set_item(thread, string_key.raw_value(), Value::from_smi(33))
             .has_exception());
@@ -670,7 +675,7 @@ TEST(Dict, SemanticApiLookupUsesGeneralSemanticsAfterPromotion)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
 
     ASSERT_FALSE(dict->set_item(thread, Value::from_smi(1), Value::from_smi(11))
                      .has_exception());
@@ -821,7 +826,7 @@ TEST(Dict, SemanticApiDeleteUsesGeneralSemanticsAfterPromotion)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
 
     ASSERT_FALSE(dict->set_item(thread, Value::from_smi(1), Value::from_smi(11))
                      .has_exception());
@@ -915,7 +920,7 @@ TEST(Dict, SemanticApiSetItemKeepsPromotionWhenHashFails)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
     Value bad_hash_key = context.run_file(L"class BadHash:\n"
@@ -953,7 +958,7 @@ TEST(Dict, PublicAssignmentKeepsPromotionWhenHashFails)
 
     ASSERT_TRUE(has_native_layout<Dict>(result));
     Dict *dict = result.get_ptr<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     EXPECT_NE(string_key_shape, dict->get_shape());
     EXPECT_EQ(1u, dict->table_generation());
     EXPECT_EQ(0u, dict->size());
@@ -1062,18 +1067,19 @@ TEST(Dict, SemanticApiSetItemPropagatesEqualityExceptionAfterPromotion)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
-    Owned<Value> keys_value(context.run_file(L"class Stored:\n"
-                                             L"    def __hash__(self):\n"
-                                             L"        return 7\n"
-                                             L"    def __eq__(self, other):\n"
-                                             L"        raise ValueError\n"
-                                             L"class Probe:\n"
-                                             L"    def __hash__(self):\n"
-                                             L"        return 7\n"
-                                             L"(Stored(), Probe())\n"));
+    Root<Value> keys_value(thread,
+                           context.run_file(L"class Stored:\n"
+                                            L"    def __hash__(self):\n"
+                                            L"        return 7\n"
+                                            L"    def __eq__(self, other):\n"
+                                            L"        raise ValueError\n"
+                                            L"class Probe:\n"
+                                            L"    def __hash__(self):\n"
+                                            L"        return 7\n"
+                                            L"(Stored(), Probe())\n"));
     ASSERT_FALSE(thread->has_pending_exception());
     ASSERT_TRUE(has_native_layout<Tuple>(keys_value.value()));
     Tuple *keys = keys_value.value().get_ptr<Tuple>();
@@ -1376,7 +1382,7 @@ TEST(Dict, SemanticApiSetdefaultPromotesNonStringMiss)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
     EXPECT_EQ(Value::from_smi(11),
@@ -1399,7 +1405,7 @@ TEST(Dict, SemanticApiSetdefaultDoesNotOverwritePromotedHit)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
 
     ASSERT_FALSE(dict->set_item(thread, Value::from_smi(1), Value::from_smi(11))
                      .has_exception());
@@ -1516,9 +1522,9 @@ TEST(Dict, SemanticApiUpdatePromotesFromNonStringSourceKey)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *target = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> target_owner(TValue<Dict>::from_oop(target));
+    Root<TValue<Dict>> target_owner(thread, TValue<Dict>::from_oop(target));
     Dict *source = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> source_owner(TValue<Dict>::from_oop(source));
+    Root<TValue<Dict>> source_owner(thread, TValue<Dict>::from_oop(source));
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
     ASSERT_FALSE(
@@ -1870,22 +1876,24 @@ TEST(Dict, SemanticApiUpdateReusesStoredSourceHashes)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     Dict *target = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> target_owner(TValue<Dict>::from_oop(target));
+    Root<TValue<Dict>> target_owner(thread, TValue<Dict>::from_oop(target));
     Dict *source = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> source_owner(TValue<Dict>::from_oop(source));
+    Root<TValue<Dict>> source_owner(thread, TValue<Dict>::from_oop(source));
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
-    Owned<TValue<String>> good_key(thread->make_object_value<String>(L"good"));
-    Owned<Value> bad_hash_key(context.run_file(L"hash_count = 0\n"
-                                               L"class MaybeBadHash:\n"
-                                               L"    def __hash__(self):\n"
-                                               L"        global hash_count\n"
-                                               L"        hash_count = "
-                                               L"hash_count + 1\n"
-                                               L"        if hash_count > 1:\n"
-                                               L"            return 'bad'\n"
-                                               L"        return 42\n"
-                                               L"MaybeBadHash()\n"));
+    Root<TValue<String>> good_key(thread,
+                                  thread->make_object_value<String>(L"good"));
+    Root<Value> bad_hash_key(thread,
+                             context.run_file(L"hash_count = 0\n"
+                                              L"class MaybeBadHash:\n"
+                                              L"    def __hash__(self):\n"
+                                              L"        global hash_count\n"
+                                              L"        hash_count = "
+                                              L"hash_count + 1\n"
+                                              L"        if hash_count > 1:\n"
+                                              L"            return 'bad'\n"
+                                              L"        return 42\n"
+                                              L"MaybeBadHash()\n"));
     ASSERT_FALSE(thread->has_pending_exception());
 
     ASSERT_FALSE(
@@ -1922,8 +1930,9 @@ TEST(Dict, FromTupleKeysPromotesForNonStringKeys)
     ThreadState::ActivationScope activation_scope(thread);
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
-    Owned<TValue<Tuple>> keys(thread->make_object_value<Tuple>(2));
-    Owned<TValue<String>> string_key(thread->make_object_value<String>(L"a"));
+    Root<TValue<Tuple>> keys(thread, thread->make_object_value<Tuple>(2));
+    Root<TValue<String>> string_key(thread,
+                                    thread->make_object_value<String>(L"a"));
     keys.extract()->initialize_item_unchecked(0, Value::from_smi(1));
     keys.extract()->initialize_item_unchecked(1, string_key.raw_value());
 
@@ -1954,7 +1963,7 @@ TEST(Dict, FromListKeysPromotesForNonStringKeys)
     ThreadState::ActivationScope activation_scope(thread);
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
-    Owned<TValue<List>> keys(thread->make_object_value<List>());
+    Root<TValue<List>> keys(thread, thread->make_object_value<List>());
     keys.extract()->append(Value::from_smi(1));
     keys.extract()->append(Value::True());
 
@@ -1981,8 +1990,9 @@ TEST(Dict, FromTupleKeysKeepsStringShapeForStringKeys)
     ThreadState::ActivationScope activation_scope(thread);
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
-    Owned<TValue<Tuple>> keys(thread->make_object_value<Tuple>(1));
-    Owned<TValue<String>> string_key(thread->make_object_value<String>(L"a"));
+    Root<TValue<Tuple>> keys(thread, thread->make_object_value<Tuple>(1));
+    Root<TValue<String>> string_key(thread,
+                                    thread->make_object_value<String>(L"a"));
     keys.extract()->initialize_item_unchecked(0, string_key.raw_value());
 
     Value result =
@@ -1991,7 +2001,7 @@ TEST(Dict, FromTupleKeysKeepsStringShapeForStringKeys)
     ASSERT_FALSE(result.is_exception_marker());
     ASSERT_TRUE(has_native_layout<Dict>(result));
     Dict *dict = result.get_ptr<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     EXPECT_EQ(string_key_shape, dict->get_shape());
     EXPECT_EQ(0u, dict->table_generation());
     EXPECT_EQ(Value::from_smi(7),
@@ -2048,7 +2058,8 @@ TEST(Dict, ExactBuiltinDictConstructionStartsStringKeyed)
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
 
     Dict *native_dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> native_dict_owner(TValue<Dict>::from_oop(native_dict));
+    Root<TValue<Dict>> native_dict_owner(thread,
+                                         TValue<Dict>::from_oop(native_dict));
     EXPECT_EQ(string_key_shape, native_dict->get_shape());
 
     Value literal = context.run_file(L"{}\n");
@@ -2178,7 +2189,8 @@ TEST(Dict, InsertProbeReadDistinguishesSlotStates)
     ThreadState::ActivationScope activation_scope(thread);
 
     Dict *empty_dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> empty_dict_owner(TValue<Dict>::from_oop(empty_dict));
+    Root<TValue<Dict>> empty_dict_owner(thread,
+                                        TValue<Dict>::from_oop(empty_dict));
     Expected<TValue<SMI>> hash_one_result =
         thread->hash_value(Value::from_smi(1));
     ASSERT_FALSE(hash_one_result.has_exception());
@@ -2192,7 +2204,7 @@ TEST(Dict, InsertProbeReadDistinguishesSlotStates)
                                                           empty_hash_idx));
 
     Dict *dict = thread->make_object_raw<Dict>();
-    Owned<TValue<Dict>> dict_owner(TValue<Dict>::from_oop(dict));
+    Root<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
     Expected<void> inserted =
         dict->set_item(thread, Value::from_smi(1), Value::None());
     ASSERT_FALSE(inserted.has_exception());
@@ -2543,7 +2555,7 @@ TEST(Dict, SetItemOverwriteWithSameObjectDoesNotChangeOwnership)
     ThreadState::ActivationScope activation_scope(thread);
     Dict *dict = thread->make_object_raw<Dict>();
     Value key = make_string(context, L"shared");
-    Owned<Value> value(make_string(context, L"same-value"));
+    Root<Value> value(thread, make_string(context, L"same-value"));
     HeapObject *value_object = value.value().as.ptr;
 
     set_dict_item(thread, dict, key, value.value());
@@ -2580,19 +2592,21 @@ TEST(DictKeywordStorage, CopyPreservesStringEntriesAndOwnsReferences)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<Dict>> source(thread->make_object_value<Dict>());
-    Owned<TValue<String>> removed(
-        thread->make_object_value<String>(L"removed"));
-    Owned<TValue<String>> first(thread->make_object_value<String>(L"first"));
-    Owned<TValue<String>> second(thread->make_object_value<String>(L"second"));
-    Owned<TValue<List>> item(thread->make_object_value<List>());
+    Root<TValue<Dict>> source(thread, thread->make_object_value<Dict>());
+    Root<TValue<String>> removed(thread,
+                                 thread->make_object_value<String>(L"removed"));
+    Root<TValue<String>> first(thread,
+                               thread->make_object_value<String>(L"first"));
+    Root<TValue<String>> second(thread,
+                                thread->make_object_value<String>(L"second"));
+    Root<TValue<List>> item(thread, thread->make_object_value<List>());
     source.extract()->string_keyed_insert(removed.value(), Value::None());
     source.extract()->string_keyed_insert(first.value(), item.raw_value());
     source.extract()->string_keyed_insert(second.value(), Value::from_smi(2));
     ASSERT_EQ(Value::None(),
               source.extract()->string_keyed_delete(removed.value()));
 
-    Owned<TValue<Dict>> copy(source.extract()->copy());
+    Root<TValue<Dict>> copy(thread, source.extract()->copy());
     EXPECT_NE(source.extract(), copy.extract());
     EXPECT_EQ(thread->get_exact_dict_string_key_shape(),
               copy.extract()->get_shape());
@@ -2614,7 +2628,7 @@ TEST(DictKeywordStorage, CopyGeneralStorageDoesNotCallKeyProtocols)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<Value> result(context.run_file(LR"(
+    Root<Value> result(thread, context.run_file(LR"(
 armed = False
 class Key:
     def __hash__(self):
@@ -2635,8 +2649,8 @@ armed = True
 d
 )"));
     ASSERT_FALSE(result.value().is_exception_marker());
-    Owned<TValue<Dict>> source(
-        TValue<Dict>::from_value_assumed(result.value()));
+    Root<TValue<Dict>> source(thread,
+                              TValue<Dict>::from_value_assumed(result.value()));
     ASSERT_EQ(thread->get_exact_dict_general_shape(),
               source.extract()->get_shape());
     std::vector<Dict::EntryView> original;
@@ -2644,7 +2658,7 @@ d
     {
         original.push_back(entry);
     }
-    Owned<TValue<Dict>> copy(source.extract()->copy());
+    Root<TValue<Dict>> copy(thread, source.extract()->copy());
     EXPECT_NE(source.extract(), copy.extract());
     EXPECT_EQ(thread->get_exact_dict_general_shape(),
               copy.extract()->get_shape());
@@ -2665,10 +2679,12 @@ TEST(DictKeywordStorage, UniqueInsertionPreservesDuplicateAndReusesTombstone)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<Dict>> dict(thread->make_object_value<Dict>());
-    Owned<TValue<String>> first(thread->make_object_value<String>(L"same"));
-    Owned<TValue<String>> equal(thread->make_object_value<String>(L"same"));
-    Owned<TValue<List>> value(thread->make_object_value<List>());
+    Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+    Root<TValue<String>> first(thread,
+                               thread->make_object_value<String>(L"same"));
+    Root<TValue<String>> equal(thread,
+                               thread->make_object_value<String>(L"same"));
+    Root<TValue<List>> value(thread, thread->make_object_value<List>());
     ASSERT_NE(first.raw_value(), equal.raw_value());
     ASSERT_TRUE(dict.extract()->string_keyed_insert_if_absent(
         first.value(), value.raw_value()));
@@ -2690,13 +2706,16 @@ TEST(DictKeywordStorage, UniqueMergeStopsAtFirstConflictAndHandlesSelfMerge)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<Dict>> destination(thread->make_object_value<Dict>());
-    Owned<TValue<Dict>> source(thread->make_object_value<Dict>());
-    Owned<TValue<String>> existing(
-        thread->make_object_value<String>(L"conflict"));
-    Owned<TValue<String>> equal(thread->make_object_value<String>(L"conflict"));
-    Owned<TValue<String>> prefix(thread->make_object_value<String>(L"prefix"));
-    Owned<TValue<String>> suffix(thread->make_object_value<String>(L"suffix"));
+    Root<TValue<Dict>> destination(thread, thread->make_object_value<Dict>());
+    Root<TValue<Dict>> source(thread, thread->make_object_value<Dict>());
+    Root<TValue<String>> existing(
+        thread, thread->make_object_value<String>(L"conflict"));
+    Root<TValue<String>> equal(thread,
+                               thread->make_object_value<String>(L"conflict"));
+    Root<TValue<String>> prefix(thread,
+                                thread->make_object_value<String>(L"prefix"));
+    Root<TValue<String>> suffix(thread,
+                                thread->make_object_value<String>(L"suffix"));
     destination.extract()->string_keyed_insert(existing.value(),
                                                Value::from_smi(1));
     source.extract()->string_keyed_insert(prefix.value(), Value::from_smi(2));
@@ -2734,13 +2753,14 @@ TEST(DictKeywordStorage, UniqueMergeGrowsAndRetainsReferencesInOrder)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<Dict>> destination(thread->make_object_value<Dict>());
-    Owned<TValue<Dict>> source(thread->make_object_value<Dict>());
-    Owned<TValue<List>> item(thread->make_object_value<List>());
+    Root<TValue<Dict>> destination(thread, thread->make_object_value<Dict>());
+    Root<TValue<Dict>> source(thread, thread->make_object_value<Dict>());
+    Root<TValue<List>> item(thread, thread->make_object_value<List>());
     for(int64_t i = 0; i < 80; ++i)
     {
-        Owned<TValue<String>> key(thread->make_object_value<String>(
-            (L"key" + std::to_wstring(i)).c_str()));
+        Root<TValue<String>> key(thread,
+                                 thread->make_object_value<String>(
+                                     (L"key" + std::to_wstring(i)).c_str()));
         ASSERT_TRUE(source.extract()->string_keyed_insert_if_absent(
             key.value(), item.raw_value()));
     }
@@ -2755,8 +2775,9 @@ TEST(DictKeywordStorage, UniqueMergeGrowsAndRetainsReferencesInOrder)
         EXPECT_EQ(L"key" + std::to_wstring(index),
                   std::wstring(entry.key.get_ptr<String>()->data));
         EXPECT_EQ(item.raw_value(), entry.value);
-        Owned<TValue<String>> equal_key(thread->make_object_value<String>(
-            (L"key" + std::to_wstring(index)).c_str()));
+        Root<TValue<String>> equal_key(
+            thread, thread->make_object_value<String>(
+                        (L"key" + std::to_wstring(index)).c_str()));
         EXPECT_EQ(item.raw_value(), destination.extract()->string_keyed_lookup(
                                         equal_key.value()));
         ++index;
@@ -2960,7 +2981,8 @@ namespace
     {
         auto name = context.vm().get_or_create_interned_string_value(
             L"<call-keyword-test>");
-        Owned<TValue<ModuleObject>> module(
+        Root<TValue<ModuleObject>> module(
+            context.thread(),
             TValue<ModuleObject>::from_oop(context.make_test_module_object(
                 name, context.vm().global_builtins_module().raw_value())));
         auto compiled = context.thread()->compile_in_module(
@@ -3028,7 +3050,7 @@ TEST(CallKeywordConstruction, BuildsStringKeyedStorageForValidGeneralSources)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<Value> result(run_trusted_keyword_test(context, LR"(
+    Root<Value> result(thread, run_trusted_keyword_test(context, LR"(
 def target(): pass
 value = []
 populated = {42: 0, 'flag': value, 'next': 2}
@@ -3675,73 +3697,81 @@ namespace
             test::VmTestContext context;
             ThreadState *thread = context.thread();
             ThreadState::ActivationScope activation(thread);
-            Owned<TValue<Dict>> source(thread->make_object_value<Dict>());
+            auto dict = thread->make_object_value<Dict>();
             // A large source value gives reclamation a separately observable
             // slab, even when the dictionary shares its slab with live objects.
             auto payload = thread->make_object_value<Tuple>(100000);
             void *payload_address = payload.raw_value().as.ptr;
             ASSERT_FALSE(
-                source.extract()
+                dict.extract()
                     ->set_item(thread, Value::from_smi(1), payload.raw_value())
                     .has_exception());
             ASSERT_FALSE(
-                source.extract()
+                dict.extract()
                     ->set_item(thread, Value::from_smi(2), Value::from_smi(20))
                     .has_exception());
             Root<TValue<Iterator>> iterator(
-                thread, thread->make_object_value<Iterator>(source.value()));
+                thread, thread->make_object_value<Iterator>(dict));
             auto next_name =
                 context.vm().get_or_create_interned_string_value(L"__next__");
             auto hint_name = context.vm().get_or_create_interned_string_value(
                 L"__length_hint__");
-            const int64_t owned_source_count = source.extract()->refcount();
-            ASSERT_EQ(cl::test::expected_refcount(2), owned_source_count);
-            ASSERT_FALSE(
-                thread->call_clovervm_method(iterator.raw_value(), next_name)
-                    .is_exception_marker());
-            // Successful yields do not detach, including the last yield below.
-            ASSERT_EQ(owned_source_count, source.extract()->refcount());
-            if(terminal_kind == 1)
             {
-                ASSERT_FALSE(source.extract()
-                                 ->del_item(thread, Value::from_smi(1))
-                                 .has_exception());
-                ASSERT_FALSE(source.extract()
-                                 ->set_item(thread, Value::from_smi(3),
-                                            Value::from_smi(30))
-                                 .has_exception());
-            }
-            else if(terminal_kind == 2)
-            {
-                ASSERT_FALSE(source.extract()
-                                 ->set_item(thread, Value::from_smi(3),
-                                            Value::from_smi(30))
-                                 .has_exception());
-            }
-            if(terminal_kind != 2)
-            {
+                Root<TValue<Dict>> source(thread, dict);
+                const int64_t owned_source_count = source.extract()->refcount();
+                ASSERT_EQ(cl::test::expected_refcount(2), owned_source_count);
                 ASSERT_FALSE(
                     thread
                         ->call_clovervm_method(iterator.raw_value(), next_name)
                         .is_exception_marker());
+                // Successful yields do not detach, including the last yield
+                // below.
+                ASSERT_EQ(owned_source_count, source.extract()->refcount());
+                if(terminal_kind == 1)
+                {
+                    ASSERT_FALSE(source.extract()
+                                     ->del_item(thread, Value::from_smi(1))
+                                     .has_exception());
+                    ASSERT_FALSE(source.extract()
+                                     ->set_item(thread, Value::from_smi(3),
+                                                Value::from_smi(30))
+                                     .has_exception());
+                }
+                else if(terminal_kind == 2)
+                {
+                    ASSERT_FALSE(source.extract()
+                                     ->set_item(thread, Value::from_smi(3),
+                                                Value::from_smi(30))
+                                     .has_exception());
+                }
+                if(terminal_kind != 2)
+                {
+                    ASSERT_FALSE(thread
+                                     ->call_clovervm_method(
+                                         iterator.raw_value(), next_name)
+                                     .is_exception_marker());
+                }
+                ASSERT_EQ(owned_source_count, source.extract()->refcount());
+                ASSERT_TRUE(
+                    thread
+                        ->call_clovervm_method(iterator.raw_value(), next_name)
+                        .is_exception_marker());
+                if(terminal_kind != 0)
+                {
+                    expect_pending_exception(
+                        thread, L"RuntimeError",
+                        terminal_kind == 1
+                            ? L"dictionary keys changed during iteration"
+                            : L"dictionary changed size during iteration");
+                }
+                thread->clear_pending_exception();
+                EXPECT_EQ(
+                    cl::test::expected_refcount(terminal_kind == 2 ? 2 : 1),
+                    source.extract()->refcount());
+                EXPECT_EQ(Value::from_smi(0),
+                          thread->call_clovervm_method(iterator.raw_value(),
+                                                       hint_name));
             }
-            ASSERT_EQ(owned_source_count, source.extract()->refcount());
-            ASSERT_TRUE(
-                thread->call_clovervm_method(iterator.raw_value(), next_name)
-                    .is_exception_marker());
-            if(terminal_kind != 0)
-            {
-                expect_pending_exception(
-                    thread, L"RuntimeError",
-                    terminal_kind == 1
-                        ? L"dictionary keys changed during iteration"
-                        : L"dictionary changed size during iteration");
-            }
-            thread->clear_pending_exception();
-            EXPECT_EQ(cl::test::expected_refcount(terminal_kind == 2 ? 2 : 1),
-                      source.extract()->refcount());
-            EXPECT_EQ(Value::from_smi(0), thread->call_clovervm_method(
-                                              iterator.raw_value(), hint_name));
             // Only a sticky size error keeps the source alive through the
             // iterator.
             context.vm().safepoint_requests().request(

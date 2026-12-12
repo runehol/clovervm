@@ -191,7 +191,8 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
     ASSERT_TRUE(has_native_layout<Function>(method));
     CodeObject *code = method.get_ptr<Function>()->code_object.extract();
     ASSERT_NE(nullptr, code->trusted_handler_resolver);
-    Owned<TValue<Tuple>> tuple(context.thread()->make_object_value<Tuple>(0));
+    Root<TValue<Tuple>> tuple(context.thread(),
+                              context.thread()->make_object_value<Tuple>(0));
     ShapeKey key = ShapeKey::from_value(tuple.raw_value());
     ShapeKey unused = ShapeKey::from_value(Value::not_present());
     TrustedResolution resolution = code->trusted_handler_resolver(
@@ -216,7 +217,8 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
     ASSERT_TRUE(protocol_hash.has_value());
     EXPECT_EQ(hash, protocol_hash.value().raw_value());
 
-    Owned<Value> subclass(
+    Root<Value> subclass(
+        context.thread(),
         context.run_file(L"class T(tuple):\n    pass\nT((1,))\n"));
     ASSERT_TRUE(has_native_layout<Tuple>(subclass.value()));
     for(ShapeKey rejected: {ShapeKey::from_value(Value::from_smi(0)),

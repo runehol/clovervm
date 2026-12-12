@@ -62,7 +62,7 @@ TEST(PersistentRoots, CoversClassArrayShapesAndInitializedExceptionCellsOnly)
     EXPECT_EQ(nullptr, expected[static_cast<size_t>(NativeLayoutId::TestOnly)]);
 
     // Scoped roots and interpreter publication are visited separately.
-    Owned<TValue<String>> native(thread.make_object_value<String>(L"native"));
+    TValue<String> native(thread.make_object_value<String>(L"native"));
     ScopedRoot root(thread, HeapReferenceSlot(&native));
     PublishedFrameState record =
         PublishedFrameState::idle(thread.clover_frame_sentinel());
@@ -80,7 +80,7 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
     ThreadState::ActivationScope activation(&thread);
     std::vector<HeapObject *> originals = persistent_roots(thread);
     auto shapes = cached_shapes(thread);
-    OwnedHeapPtr<Shape> replacement_shape(
+    Shape *replacement_shape(
         shapes.back()->clone_with_flags(shapes.back()->flags()));
     auto replacement_for = [&](HeapObject *original) -> HeapObject * {
         if(original->native_layout_id() == NativeLayoutId::ClassObject)
@@ -92,7 +92,7 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
         EXPECT_EQ(NativeLayoutId::Shape, original->native_layout_id());
         if(heap_ptr_is_refcounted(original))
         {
-            return replacement_shape.get();
+            return replacement_shape;
         }
         return original == shapes[0] ? shapes[1] : shapes[0];
     };
@@ -101,7 +101,7 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
     {
         refcounts.push_back(original == nullptr ? 0 : original->refcount());
     }
-    int32_t replacement_refs = replacement_shape.get()->refcount();
+    int32_t replacement_refs = replacement_shape->refcount();
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(HeapObject *original = slot.load_pointer())
         {
@@ -129,7 +129,7 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
             EXPECT_EQ(refcounts[idx], originals[idx]->refcount());
         }
     }
-    EXPECT_EQ(replacement_refs, replacement_shape.get()->refcount());
+    EXPECT_EQ(replacement_refs, replacement_shape->refcount());
 
     // No dispatch or collection while caches describe unrelated replacement
     // objects. Restore each physical cell, preserving its original aliasing.
@@ -151,12 +151,12 @@ TEST(PersistentRoots, PendingExceptionObjectRewriteIsGetterVisibleAndRCNeutral)
     ThreadState::ActivationScope activation(&thread);
     ASSERT_TRUE(thread.set_pending_builtin_exception_none(L"TypeError")
                     .is_exception_marker());
-    Owned<TValue<Exception>> original(thread.pending_exception_object());
+    TValue<Exception> original(thread.pending_exception_object());
     ASSERT_TRUE(thread.set_pending_builtin_exception_none(L"ValueError")
                     .is_exception_marker());
-    Owned<TValue<Exception>> replacement(thread.pending_exception_object());
-    ASSERT_TRUE(thread.set_pending_exception_object(original.value())
-                    .is_exception_marker());
+    TValue<Exception> replacement(thread.pending_exception_object());
+    ASSERT_TRUE(
+        thread.set_pending_exception_object(original).is_exception_marker());
     int32_t original_refs = original.extract()->refcount();
     int32_t replacement_refs = replacement.extract()->refcount();
     size_t rewrites = 0;
@@ -196,8 +196,8 @@ TEST(PersistentRoots, PendingStopIterationVisitsPointerAndInlinePayloads)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
-    Owned<TValue<String>> original(thread.make_object_value<String>(L"old"));
-    Owned<TValue<String>> replacement(thread.make_object_value<String>(L"new"));
+    TValue<String> original(thread.make_object_value<String>(L"old"));
+    TValue<String> replacement(thread.make_object_value<String>(L"new"));
     ASSERT_TRUE(thread.set_pending_stop_iteration_value(original.raw_value())
                     .is_exception_marker());
     int32_t original_refs = original.extract()->refcount();

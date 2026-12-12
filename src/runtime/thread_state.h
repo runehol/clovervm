@@ -10,7 +10,7 @@
 #include "memory/heap_reference_slot.h"
 #include "memory/safepoint_requests.h"
 #include "memory/stable_heap.h"
-#include "object_model/owned.h"
+#include "object_model/member.h"
 #include "object_model/shape.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"

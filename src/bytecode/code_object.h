@@ -10,7 +10,7 @@
 #include "object_model/builtin_class_registry.h"
 #include "object_model/function_call_adaptation.h"
 #include "object_model/heap_ptr.h"
-#include "object_model/owned.h"
+#include "object_model/member.h"
 #include "object_model/shape_key.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -592,7 +592,7 @@ namespace cl
         std::vector<uint8_t> code;
 
         std::vector<uint32_t> source_offsets;
-        std::vector<Owned<Value>> constant_table;
+        std::vector<Member<Value>> constant_table;
         InlineCacheTables inline_caches;
         std::vector<NativeFunctionTarget> native_function_targets;
         std::vector<ExceptionTableEntry> exception_table;
