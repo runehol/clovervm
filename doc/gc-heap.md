@@ -89,7 +89,7 @@ The heap returns a byte pointer and records every slab for `visit_slabs`
 and `release_slabs`.
 
 The isolated collector selects moving inputs by building a collection-local
-[page index](../src/gc/evacuation_spaces.cpp) from the chosen bump heaps.
+[page index](../src/gc/evacuation_sources.cpp) from the chosen bump heaps.
 The caller supplies each source generation. Destination heaps stay outside
 the index, even when they contain objects of the same generation.
 

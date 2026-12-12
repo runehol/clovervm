@@ -42,7 +42,7 @@ the sweep result. Allocations get slots 0 and 3 again. Both survivors remain
 intact.
 
 The fixture drives retirement and publication explicitly.
-[Evacuation::finish()](../src/gc/evacuation.h#L78) completes weak repair.
+[TracingCollector::finish()](../src/gc/tracing_collector.h#L76) completes weak repair.
 [StableSpaces::sweep()](../src/gc/stable_spaces.h#L25) visits dead slots
 across all participating heaps before calling
 [StableHeap::apply_sweep()](../src/memory/stable_heap.cpp#L79) to publish
@@ -109,7 +109,7 @@ also sets NonMoving. Mobility alone cannot select a sweep bitmap.
 **Decision.** Follow the [stage 7 alignment and backpointer plan](generational-copying-gc-implementation-plan.md#7-implement-evacuation-against-a-test-heap).
 Each selected stable slab sets its participation flag and initializes its
 inline scratch bitmap. End participation before pool return. Keep
-[EvacuationSpaces](../src/gc/evacuation_spaces.h) responsible for selected
+[EvacuationSources](../src/gc/evacuation_sources.h) responsible for selected
 moving sources. Immortal owners need outgoing reference repair even though
 their storage survives.
 

@@ -270,7 +270,7 @@ These labels are local to that investigation, not implementation-plan stage
 numbers. Byte-copy fixtures leave sources unchanged. Separate raw-space
 evacuation fixtures exercise forwarding without enrolling objects in RC
 ownership; both kinds of fixture remain test-owned and unpublished.
-The classification-only part of 5c now has `gc::EvacuationSpaces`: a snapshot
+The classification-only part of 5c now has `gc::EvacuationSources`: a snapshot
 of selected BumpHeap slabs backed by a private page table, with
 forwarding-safe generation and NonMoving checks. It distinguishes fresh
 destinations from selected sources without
@@ -278,9 +278,9 @@ object enumeration or per-allocation bookkeeping. The isolated collector uses
 [`CloverHeapAdapter`](../src/gc/clover_heap_adapter.h) for real objects in
 both young and full tests. Participating stable slabs supply the sweep marks.
 The isolated test heap separately distinguishes collection participation
-(`is_collected`) from mode-independent movability (`is_movable`), and existing
+(`is_selected`) from mode-independent movability (`is_movable`), and existing
 NonMoving objects from fresh destinations.
-The isolated Evacuation phase consumes both predicates, marks canonical copies
+The isolated `TracingCollector` consumes both predicates, marks canonical copies
 and existing NonMoving objects in a single work queue, and resolves weak targets
 through forwarding or marks. This does not supply runtime immortal policy,
 stable sweeping, or ownership transfer.
@@ -856,7 +856,7 @@ allocator and live RC path. Stable marking and sweep remain isolated.
    and return, and the VM and heap plumbing. Verify reclamation on older
    and dedicated slabs. Tests that check released addresses must observe
    pool state without reading retired mappings. Keep the separate
-   `EvacuationSpaces` index for moving-source selection.
+   `EvacuationSources` index for moving-source selection.
 4. **Select stable slabs at collection start.** `StableSpaces` retains
    the participating heap pointers and visits each existing slab once.
    `stable_begin_collection()` initializes the slab's inline scratch bitmap

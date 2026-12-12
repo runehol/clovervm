@@ -7,7 +7,7 @@
 | Implementation | Owner-based remembered scanning, model proofs and both differential runners |
 | Scope | One full or young collection with strong and weak fields |
 | Owning layers | C++ collector owns owner scanning; Lean owns the model and proofs; runners own conversion and capture |
-| Validated against | `src/gc/evacuation.h`, `src/gc/remembered_set.h`, Lean definitions and differential checks |
+| Validated against | `src/gc/tracing_collector.h`, `src/gc/remembered_set.h`, Lean definitions and differential checks |
 | Supersedes | Separate weak-unit remembered-set proposal |
 
 ## One remembered owner set

@@ -1,5 +1,5 @@
-#ifndef CL_GC_EVACUATION_SPACES_H
-#define CL_GC_EVACUATION_SPACES_H
+#ifndef CL_GC_EVACUATION_SOURCES_H
+#define CL_GC_EVACUATION_SOURCES_H
 
 #include "object_model/heap_object.h"
 
@@ -16,7 +16,7 @@ namespace cl
 
 namespace cl::gc
 {
-    struct EvacuationSpace
+    struct EvacuationSource
     {
         BumpHeap *space;
         // Young or Old. Old includes OldRemembered object headers.
@@ -27,11 +27,11 @@ namespace cl::gc
     // roots. Stop allocation in selected spaces before construction and keep
     // their mappings alive throughout use. Fresh destination spaces must not be
     // selected.
-    class EvacuationSpaces
+    class EvacuationSources
     {
     public:
-        explicit EvacuationSpaces(
-            std::span<const EvacuationSpace> sources) noexcept;
+        explicit EvacuationSources(
+            std::span<const EvacuationSource> sources) noexcept;
 
         // Requires a valid, non-null object pointer, not an arbitrary address.
         // Membership is determined by mapping ranges. Non-moving or
@@ -50,4 +50,4 @@ namespace cl::gc
     };
 }  // namespace cl::gc
 
-#endif  // CL_GC_EVACUATION_SPACES_H
+#endif  // CL_GC_EVACUATION_SOURCES_H

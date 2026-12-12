@@ -2,7 +2,7 @@
 #include "bytecode/code_object.h"
 #include "gc/clover_heap_adapter.h"
 #include "gc/stable_spaces.h"
-#include "gc/strong_closure.h"
+#include "gc/strong_marker.h"
 #include "memory/native_layout_descriptor.h"
 #include "object_model/function.h"
 #include "object_model/shape.h"
@@ -263,7 +263,7 @@ TEST_F(WeakReferenceProcessing, InvalidGuardMissesUntilReplaced)
     auto check_marks = [&](bool replaced) {
         auto selected = context.vm().stable_spaces_for_testing();
         gc::CloverHeapAdapter marks(&selected);
-        gc::StrongClosure closure(marks);
+        gc::StrongMarker closure(marks);
         closure.add_root_object(owner.get());
         closure.drain();
         EXPECT_EQ(!replaced, marks.is_marked(old_cell.get()));

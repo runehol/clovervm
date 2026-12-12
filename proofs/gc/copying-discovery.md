@@ -6,7 +6,7 @@
 | Status | Accepted |
 | Implementation | Implemented |
 | Scope | Local copying discovery and forwarding with all sources selected; no scan/repair traversal |
-| Owning layers | Lean owns the model/proofs; the C++ adapter owns physical copying/placement and `Evacuation` owns traversal |
+| Owning layers | Lean owns the model/proofs; the C++ adapter owns physical copying/placement and `TracingCollector` owns traversal |
 | Validated against | Lean 4.35.0; C++ `Evacuation::discover_slot` at `33cb9cf6` (2026-11-01) |
 | Supersedes | N/A |
 

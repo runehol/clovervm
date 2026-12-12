@@ -1,5 +1,5 @@
-#ifndef CL_GC_EVACUATION_H
-#define CL_GC_EVACUATION_H
+#ifndef CL_GC_TRACING_COLLECTOR_H
+#define CL_GC_TRACING_COLLECTOR_H
 
 #include "gc/collection_observer.h"
 #include "gc/weak_repair.h"
@@ -24,20 +24,21 @@ namespace cl::gc
     // null copies use the adapter's failure handler; escaping native exceptions
     // terminate at noexcept entry points. No C++ exception handling is
     // required.
-    template <typename Heap, typename Observer = NoObserver> class Evacuation
+    template <typename Heap, typename Observer = NoObserver>
+    class TracingCollector
     {
         using Object = typename Heap::Object;
         using Slot = typename Heap::Slot;
         using WeakUnit = typename Heap::WeakUnit;
 
     public:
-        explicit Evacuation(Heap &heap, Observer observer = {}) noexcept
+        explicit TracingCollector(Heap &heap, Observer observer = {}) noexcept
             : heap_(heap), observer_(std::move(observer))
         {
         }
 
-        Evacuation(const Evacuation &) = delete;
-        Evacuation &operator=(const Evacuation &) = delete;
+        TracingCollector(const TracingCollector &) = delete;
+        TracingCollector &operator=(const TracingCollector &) = delete;
 
         void add_root(Slot slot) noexcept
         {
@@ -49,7 +50,7 @@ namespace cl::gc
         void add_remembered_owner(Object *owner) noexcept
         {
             assert(phase_ == Phase::Tracing);
-            assert(owner != nullptr && !heap_.is_collected(owner));
+            assert(owner != nullptr && !heap_.is_selected(owner));
             scan(owner);
         }
 
@@ -106,7 +107,7 @@ namespace cl::gc
         WeakResolution<Object> resolve_weak(Object *target, WeakPhase phase)
         {
             assert(target != nullptr);
-            if(!heap_.is_collected(target))
+            if(!heap_.is_selected(target))
             {
                 return WeakResolution<Object>::resolved(target);
             }
@@ -155,7 +156,7 @@ namespace cl::gc
         void discover_slot(Slot slot)
         {
             Object *object = slot.load_pointer();
-            if(object == nullptr || !heap_.is_collected(object))
+            if(object == nullptr || !heap_.is_selected(object))
             {
                 return;
             }
@@ -188,4 +189,4 @@ namespace cl::gc
     };
 }  // namespace cl::gc
 
-#endif  // CL_GC_EVACUATION_H
+#endif  // CL_GC_TRACING_COLLECTOR_H

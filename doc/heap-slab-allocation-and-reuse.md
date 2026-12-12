@@ -56,7 +56,7 @@ object starts within the first 64 KiB because a larger mapping contains just
 one object at the initial offset. The pointer survives pool reuse.
 
 Never use this operation to validate an arbitrary address, an interior pointer
-or a stale reference. The [evacuation index](../src/gc/evacuation_spaces.cpp)
+or a stale reference. The [evacuation index](../src/gc/evacuation_sources.cpp)
 answers a different question. It indexes 4 KiB granules of selected moving
 sources for one collection. RC reclamation maintains no address registry.
 

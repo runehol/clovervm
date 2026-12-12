@@ -1,4 +1,4 @@
-#include "gc/strong_closure.h"
+#include "gc/strong_marker.h"
 #include "gc_test_heap.h"
 
 #include "builtin_types/float.h"
@@ -88,7 +88,7 @@ namespace
 
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
         fixture::ScanCounts scans;
-        cl::gc::StrongClosure mark(adapter, fixture::ScanObserver{scans});
+        cl::gc::StrongMarker mark(adapter, fixture::ScanObserver{scans});
         for(TestCell &root: roots)
         {
             mark.add_root(TestSlot(root));
@@ -249,7 +249,7 @@ TEST(GCCloverHeapAdapter, OrdinaryCellsAreMarkedWithoutOwnershipChanges)
 
     auto selected = context.vm().stable_spaces_for_testing();
     cl::gc::CloverHeapAdapter adapter(&selected);
-    cl::gc::StrongClosure mark(adapter);
+    cl::gc::StrongMarker mark(adapter);
     mark.add_root(cl::HeapReferenceSlot(&parent_root));
     for(cl::Value &root: roots)
     {
@@ -305,7 +305,7 @@ TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
     {
         auto selected = context.vm().stable_spaces_for_testing();
         cl::gc::CloverHeapAdapter adapter(&selected);
-        cl::gc::StrongClosure mark(adapter);
+        cl::gc::StrongMarker mark(adapter);
         mark.add_root(cl::HeapReferenceSlot(&root));
         mark.drain();
 
@@ -329,7 +329,7 @@ TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
     caches.clear();
     auto selected = context.vm().stable_spaces_for_testing();
     cl::gc::CloverHeapAdapter cleared(&selected);
-    cl::gc::StrongClosure remark(cleared);
+    cl::gc::StrongMarker remark(cleared);
     remark.add_root(cl::HeapReferenceSlot(&root));
     remark.drain();
     EXPECT_TRUE(cleared.is_marked(constant.extract()));

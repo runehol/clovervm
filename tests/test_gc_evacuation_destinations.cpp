@@ -66,7 +66,7 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
             auto *ordinary =
                 static_cast<Float *>(destinations.copy_to_old(source));
             auto *fixed =
-                static_cast<Float *>(destinations.copy_to_non_moving(source));
+                static_cast<Float *>(destinations.copy_to_stable(source));
             for(Float *copy: {ordinary, fixed})
             {
                 EXPECT_NE(source, copy);
@@ -120,7 +120,7 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtentsWithoutRCOrZctTraffic)
             auto *ordinary =
                 static_cast<Tuple *>(destinations.copy_to_old(source));
             auto *fixed =
-                static_cast<Tuple *>(destinations.copy_to_non_moving(source));
+                static_cast<Tuple *>(destinations.copy_to_stable(source));
             for(Tuple *copy: {ordinary, fixed})
             {
                 EXPECT_EQ(count, copy->size());
@@ -171,7 +171,7 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
     {
         EvacuationDestinations first(old, non_moving);
         first_old = static_cast<Float *>(first.copy_to_old(source));
-        first_fixed = static_cast<Float *>(first.copy_to_non_moving(source));
+        first_fixed = static_cast<Float *>(first.copy_to_stable(source));
     }
     std::array<std::byte, sizeof(Float)> before_old;
     std::array<std::byte, sizeof(Float)> before_fixed;
@@ -186,7 +186,7 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
             (void)old.allocate(DefaultSlabSize + 1);
             (void)non_moving.allocate(DefaultSlabSize + 1);
             HeapObject *ordinary = next.copy_to_old(source);
-            HeapObject *fixed = next.copy_to_non_moving(source);
+            HeapObject *fixed = next.copy_to_stable(source);
             EXPECT_NE(first_old, ordinary);
             EXPECT_NE(first_fixed, fixed);
             EXPECT_TRUE(contains_address(old, ordinary));

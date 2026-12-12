@@ -33,17 +33,17 @@ configure_file(
     @ONLY)
 
 add_library(libclovervm_objects OBJECT
-    gc/strong_closure.h
+    gc/strong_marker.h
     gc/remembered_set.cpp
     gc/remembered_set.h
     gc/collection_observer.h
-    gc/evacuation.h
+    gc/tracing_collector.h
     gc/weak_repair.h
     gc/clover_heap_adapter.h
     gc/evacuation_destinations.cpp
     gc/evacuation_destinations.h
-    gc/evacuation_spaces.cpp
-    gc/evacuation_spaces.h
+    gc/evacuation_sources.cpp
+    gc/evacuation_sources.h
     gc/stable_spaces.cpp
     gc/stable_spaces.h
     codecs/codec.cpp

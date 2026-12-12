@@ -112,7 +112,7 @@ In both builds,
 
 ### Isolated weak repair
 
-The [evacuation driver](../src/gc/evacuation.h) attempts repair while draining
+The [tracing collector](../src/gc/tracing_collector.h) attempts repair while draining
 strong work. Targets outside the collection, forwarded movable targets and
 marked stationary targets resolve immediately. An unresolved target remains
 unchanged, and the driver queues its exact repair unit for a late pass. Other

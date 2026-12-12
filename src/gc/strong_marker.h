@@ -1,5 +1,5 @@
-#ifndef CL_GC_STRONG_CLOSURE_H
-#define CL_GC_STRONG_CLOSURE_H
+#ifndef CL_GC_STRONG_MARKER_H
+#define CL_GC_STRONG_MARKER_H
 
 #include "gc/collection_observer.h"
 
@@ -12,13 +12,13 @@ namespace cl::gc
     // Roots and objects are borrowed; the caller must exclude graph mutation,
     // reclamation and safepoints for the entire phase. Native scratch failure
     // requires discarding both this worklist and the adapter's partial marks.
-    template <typename Heap, typename Observer = NoObserver> class StrongClosure
+    template <typename Heap, typename Observer = NoObserver> class StrongMarker
     {
         using Object = typename Heap::Object;
         using Slot = typename Heap::Slot;
 
     public:
-        explicit StrongClosure(Heap &heap, Observer observer = {})
+        explicit StrongMarker(Heap &heap, Observer observer = {})
             : heap_(heap), observer_(std::move(observer))
         {
         }
@@ -53,4 +53,4 @@ namespace cl::gc
     };
 }  // namespace cl::gc
 
-#endif  // CL_GC_STRONG_CLOSURE_H
+#endif  // CL_GC_STRONG_MARKER_H

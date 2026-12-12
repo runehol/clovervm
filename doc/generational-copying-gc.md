@@ -112,7 +112,7 @@ exposed beyond a relocation-exclusion scope require stable storage.
 ### Stable sweep
 
 The isolated implementation separates moving source selection from stable
-sweep participation. [EvacuationSpaces](../src/gc/evacuation_spaces.cpp)
+sweep participation. [EvacuationSources](../src/gc/evacuation_sources.cpp)
 indexes the selected moving mappings. [StableSpaces](../src/gc/stable_spaces.h)
 prepares the existing slabs of each selected stable heap. The NonMoving bit
 alone cannot select a slab for sweeping because immortals also carry it.

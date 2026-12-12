@@ -7,7 +7,7 @@
 | Implementation | Implemented |
 | Scope | Proof-carrying generational heaps and full/young strong evacuation |
 | Owning layers | Lean owns the executable model and proofs; runners decode and capture heap snapshots |
-| Validated against | Lean 4.35.0 and the standalone C++ Evacuation collector |
+| Validated against | Lean 4.35.0 and the standalone C++ `TracingCollector` |
 | Supersedes | N/A |
 
 Stage one extends the executable strong collector with generational selection

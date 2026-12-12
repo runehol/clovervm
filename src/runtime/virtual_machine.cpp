@@ -36,8 +36,8 @@
 #include "compiler/codegen.h"
 #include "compiler/parser.h"
 #include "gc/clover_heap_adapter.h"
-#include "gc/evacuation.h"
 #include "gc/stable_spaces.h"
+#include "gc/tracing_collector.h"
 #include "import_system/import_system.h"
 #include "import_system/module_global.h"
 #include "import_system/native_extension_loader_internal.h"
@@ -686,9 +686,9 @@ namespace cl
     {
         auto selected = stable_spaces_for_testing();
         gc::CloverHeapAdapter adapter(&selected);
-        gc::Evacuation collection(adapter);
-        auto add_root = [&collection](HeapReferenceSlot slot) {
-            collection.add_root(slot);
+        gc::TracingCollector collector(adapter);
+        auto add_root = [&collector](HeapReferenceSlot slot) {
+            collector.add_root(slot);
         };
         for(const auto &thread: threads)
         {
@@ -702,7 +702,7 @@ namespace cl
         // Canonical classes are immortal, so a temporary root cell suffices.
         for_each_builtin_class(
             [&](ClassObject *cls) { add_root(HeapReferenceSlot(&cls)); });
-        collection.finish();
+        collector.finish();
         safepoint_trace_observer_for_testing_(
             safepoint_trace_context_for_testing_, adapter);
     }

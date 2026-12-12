@@ -1,9 +1,9 @@
 #include "gc/clover_heap_adapter.h"
-#include "gc/evacuation.h"
 #include "gc/evacuation_destinations.h"
-#include "gc/evacuation_spaces.h"
+#include "gc/evacuation_sources.h"
 #include "gc/remembered_set.h"
 #include "gc/stable_spaces.h"
+#include "gc/tracing_collector.h"
 #include "gc_stable_destination.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
@@ -142,7 +142,7 @@ namespace
         std::span<Object *const> copies() const { return copies_; }
 
         void expect_canonical_copies(const CloverHeapAdapter &adapter,
-                                     const EvacuationSpaces &inputs) const
+                                     const EvacuationSources &sources) const
         {
             for(Object *copy: copies_)
             {
@@ -150,12 +150,12 @@ namespace
                 EXPECT_EQ(HeapGenerationState::Old, copy->generation_state());
                 EXPECT_EQ(0, copy->refcount());
                 EXPECT_EQ(1u, scan_count(copy));
-                EXPECT_EQ(adapter.is_collected(copy), adapter.is_marked(copy));
-                EXPECT_FALSE(inputs.contains(copy));
+                EXPECT_EQ(adapter.is_selected(copy), adapter.is_marked(copy));
+                EXPECT_FALSE(sources.contains(copy));
                 visit_strong_reference_slots(copy, [&](Slot slot) {
                     if(Object *target = slot.load_pointer())
                     {
-                        EXPECT_FALSE(inputs.contains(target));
+                        EXPECT_FALSE(sources.contains(target));
                     }
                 });
             }
@@ -198,18 +198,19 @@ namespace
             auto first_before = snapshot_payload(first);
             auto second_before = snapshot_payload(second);
             std::array spaces{
-                EvacuationSpace{&nursery, HeapGenerationState::Young}};
-            EvacuationSpaces inputs(spaces);
+                EvacuationSource{&nursery, HeapGenerationState::Young}};
+            EvacuationSources sources(spaces);
             EvacuationDestinations destinations(old, non_moving);
             auto placement = [second](HeapObject *object) {
-                return object == second ? Destination::NonMoving
-                                        : Destination::Old;
+                return object == second ? CopyDestination::Stable
+                                        : CopyDestination::Old;
             };
             CloverHeapAdapter adapter(
-                nullptr,
-                CloverHeapAdapter::Copying{inputs, destinations, placement});
+                nullptr, CloverHeapAdapter::Evacuation{sources, destinations,
+                                                       placement});
             CollectionRecord record;
-            Evacuation collection(adapter, CollectionRecord::Observer{record});
+            TracingCollector collection(adapter,
+                                        CollectionRecord::Observer{record});
             collection.add_weak_root(dead.unit());
             collection.add_weak_root(weak_stable.unit());
             collection.add_root(HeapReferenceSlot(&root));
@@ -222,15 +223,15 @@ namespace
             collection.finish();
             remembered.clear_after_collection();
             ASSERT_EQ(2u, record.copies().size());
-            record.expect_canonical_copies(adapter, inputs);
+            record.expect_canonical_copies(adapter, sources);
             EXPECT_EQ(1u, record.scan_count(old_owner));
             EXPECT_EQ(1u, record.scan_count(fixed_owner));
             ASSERT_TRUE(first->is_forwarded());
             ASSERT_TRUE(second->is_forwarded());
             EXPECT_EQ(first->forwarding_target(), edge(old_owner, 0));
             EXPECT_EQ(second->forwarding_target(), edge(fixed_owner, 0));
-            EXPECT_TRUE(inputs.contains(first));
-            EXPECT_TRUE(inputs.contains(second));
+            EXPECT_TRUE(sources.contains(first));
+            EXPECT_TRUE(sources.contains(second));
             expect_unchanged_payload(first, first_before);
             expect_unchanged_payload(second, second_before);
             EXPECT_EQ(nullptr, dead.target);
@@ -319,16 +320,18 @@ namespace
                 }
 
                 std::array spaces{
-                    EvacuationSpace{&nursery, HeapGenerationState::Young}};
-                EvacuationSpaces inputs(spaces);
+                    EvacuationSource{&nursery, HeapGenerationState::Young}};
+                EvacuationSources sources(spaces);
                 EvacuationDestinations destinations(old, non_moving);
-                auto placement = [](HeapObject *) { return Destination::Old; };
+                auto placement = [](HeapObject *) {
+                    return CopyDestination::Old;
+                };
                 CloverHeapAdapter adapter(
-                    nullptr, CloverHeapAdapter::Copying{inputs, destinations,
-                                                        placement});
+                    nullptr, CloverHeapAdapter::Evacuation{
+                                 sources, destinations, placement});
                 CollectionRecord record;
-                Evacuation collection(adapter,
-                                      CollectionRecord::Observer{record});
+                TracingCollector collection(adapter,
+                                            CollectionRecord::Observer{record});
                 WeakRoot weak_dead{dead};
                 collection.add_weak_root(weak_dead.unit());
                 remembered.for_each_owner([&](HeapObject *object) {
@@ -337,7 +340,7 @@ namespace
                 collection.finish();
                 remembered.clear_after_collection();
                 EXPECT_EQ(1u, record.copies().size());
-                record.expect_canonical_copies(adapter, inputs);
+                record.expect_canonical_copies(adapter, sources);
                 EXPECT_FALSE(dead->is_forwarded());
                 EXPECT_EQ(nullptr, weak_dead.target);
                 EXPECT_EQ(edge(owner, 1), edge(fixed, 0));
@@ -379,18 +382,19 @@ namespace
         ASSERT_EQ(1u, slab->stable_slot_index(reinterpret_cast<char *>(owner)));
 
         std::array spaces{
-            EvacuationSpace{&nursery, HeapGenerationState::Young}};
-        EvacuationSpaces inputs(spaces);
+            EvacuationSource{&nursery, HeapGenerationState::Young}};
+        EvacuationSources sources(spaces);
         EvacuationDestinations destinations(next_old, stable);
-        auto placement = [](HeapObject *) { return Destination::NonMoving; };
+        auto placement = [](HeapObject *) { return CopyDestination::Stable; };
         StableSpaces selected({&stable});
         const auto &free_slots = slab->stable_scratch_bitmap();
         CloverHeapAdapter adapter(
             &selected,
-            CloverHeapAdapter::Copying{inputs, destinations, placement});
+            CloverHeapAdapter::Evacuation{sources, destinations, placement});
         EXPECT_FALSE(adapter.is_marked(dead));
         CollectionRecord record;
-        Evacuation collection(adapter, CollectionRecord::Observer{record});
+        TracingCollector collection(adapter,
+                                    CollectionRecord::Observer{record});
         collection.add_weak_root(weak.unit());
         collection.add_root(HeapReferenceSlot(&root));
         EXPECT_TRUE(adapter.is_marked(owner));
@@ -407,7 +411,7 @@ namespace
         EXPECT_EQ(copy, edge(owner, 0));
         EXPECT_EQ(copy, edge(copy, 0));
         EXPECT_EQ(1u, record.scan_count(owner));
-        record.expect_canonical_copies(adapter, inputs);
+        record.expect_canonical_copies(adapter, sources);
         EXPECT_EQ(0u, record.scan_count(dead));
         EXPECT_TRUE(free_slots.test(0));
         EXPECT_FALSE(free_slots.test(1));
@@ -448,7 +452,7 @@ namespace
         auto cleanup = test::retire_stable_on_exit(stable);
         BumpHeap old(pool, value_refcounted_ptr_tag);
         EvacuationDestinations destinations(old, stable);
-        auto placement = [](HeapObject *) { return Destination::NonMoving; };
+        auto placement = [](HeapObject *) { return CopyDestination::Stable; };
 
         // Three 16 KiB slots fit. The first copy fills the last hole.
         constexpr uint32_t capacity = 1500;
@@ -472,15 +476,16 @@ namespace
             connect(b, 0, large);
             connect(large, 0, a);
 
-            std::array sources{
-                EvacuationSpace{&nursery, HeapGenerationState::Young}};
-            EvacuationSpaces inputs(sources);
+            std::array spaces{
+                EvacuationSource{&nursery, HeapGenerationState::Young}};
+            EvacuationSources sources(spaces);
             StableSpaces selected({&stable});
             CloverHeapAdapter adapter(
-                &selected,
-                CloverHeapAdapter::Copying{inputs, destinations, placement});
+                &selected, CloverHeapAdapter::Evacuation{sources, destinations,
+                                                         placement});
             CollectionRecord record;
-            Evacuation collection(adapter, CollectionRecord::Observer{record});
+            TracingCollector collection(adapter,
+                                        CollectionRecord::Observer{record});
             weak.target = large;
             collection.add_weak_root(weak.unit());
             collection.add_weak_root(victim.unit());
@@ -496,12 +501,12 @@ namespace
             }
             collection.finish();
             ASSERT_EQ(3u, record.copies().size());
-            record.expect_canonical_copies(adapter, inputs);
+            record.expect_canonical_copies(adapter, sources);
             EXPECT_EQ(original,
                       SlabAllocator::from_object(a->forwarding_target()));
-            EXPECT_TRUE(adapter.is_collected(a->forwarding_target()));
-            EXPECT_FALSE(adapter.is_collected(b->forwarding_target()));
-            EXPECT_FALSE(adapter.is_collected(large->forwarding_target()));
+            EXPECT_TRUE(adapter.is_selected(a->forwarding_target()));
+            EXPECT_FALSE(adapter.is_selected(b->forwarding_target()));
+            EXPECT_FALSE(adapter.is_selected(large->forwarding_target()));
             size_t retired = 0;
             selected.sweep([&](char *slot) {
                 EXPECT_EQ(nullptr, victim.target);
@@ -525,11 +530,11 @@ namespace
         EXPECT_EQ(oversized, edge(second, 0));
 
         // With no roots the whole cycle dies, including both fresh slabs.
-        EvacuationSpaces empty({});
+        EvacuationSources empty({});
         StableSpaces next({&stable});
-        CloverHeapAdapter adapter(
-            &next, CloverHeapAdapter::Copying{empty, destinations, placement});
-        Evacuation collection(adapter);
+        CloverHeapAdapter adapter(&next, CloverHeapAdapter::Evacuation{
+                                             empty, destinations, placement});
+        TracingCollector collection(adapter);
         collection.add_weak_root(weak.unit());
         collection.finish();
         std::unordered_set<HeapObject *> remaining{owner, first, second,
@@ -572,22 +577,23 @@ namespace
             connect(immortal, 0, young);
             connect(young, 0, live);
 
-            std::array sources{
-                EvacuationSpace{&nursery, HeapGenerationState::Young}};
-            EvacuationSpaces inputs(sources);
+            std::array spaces{
+                EvacuationSource{&nursery, HeapGenerationState::Young}};
+            EvacuationSources sources(spaces);
             StableSpaces selected({&stable});
             EvacuationDestinations destinations(old, stable);
-            auto placement = [](HeapObject *) { return Destination::Old; };
+            auto placement = [](HeapObject *) { return CopyDestination::Old; };
             CloverHeapAdapter adapter(
-                &selected,
-                CloverHeapAdapter::Copying{inputs, destinations, placement});
+                &selected, CloverHeapAdapter::Evacuation{sources, destinations,
+                                                         placement});
             CollectionRecord record;
-            Evacuation collection(adapter, CollectionRecord::Observer{record});
+            TracingCollector collection(adapter,
+                                        CollectionRecord::Observer{record});
             collection.add_weak_root(weak_immortal.unit());
             collection.add_weak_root(weak_dead.unit());
             // Only scanning the immortal owner's outgoing edge can reach
             // the nursery object and, through it, the stable survivor.
-            ASSERT_TRUE(adapter.is_collected(immortal));
+            ASSERT_TRUE(adapter.is_selected(immortal));
             EXPECT_EQ(0u, record.scan_count(immortal));
             EXPECT_TRUE(record.copies().empty());
             collection.drain();
@@ -601,7 +607,7 @@ namespace
             EXPECT_TRUE(adapter.is_marked(immortal));
             EXPECT_FALSE(immortal->is_forwarded());
             ASSERT_EQ(1u, record.copies().size());
-            record.expect_canonical_copies(adapter, inputs);
+            record.expect_canonical_copies(adapter, sources);
             ASSERT_TRUE(young->is_forwarded());
             ASSERT_EQ(young->forwarding_target(), edge(immortal, 0));
             EXPECT_TRUE(adapter.is_marked(live));
@@ -634,8 +640,8 @@ namespace
         auto cleanup = test::retire_stable_on_exit(stable);
         BumpHeap old(pool, value_refcounted_ptr_tag);
         EvacuationDestinations destinations(old, stable);
-        EvacuationSpaces inputs({});
-        auto placement = [](HeapObject *) { return Destination::Old; };
+        EvacuationSources sources({});
+        auto placement = [](HeapObject *) { return CopyDestination::Old; };
 
         // Only the native containers own these RC children. Dropping the
         // last owner must queue the child without reclaiming it during sweep.
@@ -691,9 +697,9 @@ namespace
         {
             StableSpaces selected({&stable});
             CloverHeapAdapter adapter(
-                &selected,
-                CloverHeapAdapter::Copying{inputs, destinations, placement});
-            Evacuation collection(adapter);
+                &selected, CloverHeapAdapter::Evacuation{sources, destinations,
+                                                         placement});
+            TracingCollector collection(adapter);
             WeakRoot weak{dead};
             collection.add_weak_root(weak.unit());
             // The transition target lives outside the stable heap. Repair
@@ -734,8 +740,8 @@ namespace
         StableSpaces selected({&stable});
         CloverHeapAdapter adapter(
             &selected,
-            CloverHeapAdapter::Copying{inputs, destinations, placement});
-        Evacuation collection(adapter);
+            CloverHeapAdapter::Evacuation{sources, destinations, placement});
+        TracingCollector collection(adapter);
         collection.finish();
         std::unordered_set<HeapObject *> pending{live, replacement};
         selected.sweep([&](char *slot) {
@@ -782,20 +788,21 @@ namespace
             auto second_before = snapshot_payload(second);
             auto third_before = snapshot_payload(third);
             std::array spaces{
-                EvacuationSpace{&nursery, HeapGenerationState::Young},
-                EvacuationSpace{&previous_old, HeapGenerationState::Old}};
-            EvacuationSpaces inputs(spaces);
+                EvacuationSource{&nursery, HeapGenerationState::Young},
+                EvacuationSource{&previous_old, HeapGenerationState::Old}};
+            EvacuationSources sources(spaces);
             StableSpaces selected({&non_moving});
             EvacuationDestinations destinations(next_old, non_moving);
             auto placement = [second](HeapObject *object) {
-                return object == second ? Destination::NonMoving
-                                        : Destination::Old;
+                return object == second ? CopyDestination::Stable
+                                        : CopyDestination::Old;
             };
             CloverHeapAdapter adapter(
-                &selected,
-                CloverHeapAdapter::Copying{inputs, destinations, placement});
+                &selected, CloverHeapAdapter::Evacuation{sources, destinations,
+                                                         placement});
             CollectionRecord record;
-            Evacuation collection(adapter, CollectionRecord::Observer{record});
+            TracingCollector collection(adapter,
+                                        CollectionRecord::Observer{record});
             for(WeakRoot *weak: {&live, &dead, &fixed})
             {
                 collection.add_weak_root(weak->unit());
@@ -812,7 +819,7 @@ namespace
             collection.add_root(HeapReferenceSlot(&duplicate));
             collection.finish();
             ASSERT_EQ(3u, record.copies().size());
-            record.expect_canonical_copies(adapter, inputs);
+            record.expect_canonical_copies(adapter, sources);
             EXPECT_EQ(1u, record.scan_count(owner));
             EXPECT_EQ(0u, record.scan_count(dead_fixed));
             EXPECT_FALSE(adapter.is_marked(dead_fixed));
@@ -871,23 +878,24 @@ namespace
             connect(objects[0], 0, empty);
             root = objects[0];
             std::array spaces{
-                EvacuationSpace{&nursery, HeapGenerationState::Young}};
-            EvacuationSpaces inputs(spaces);
+                EvacuationSource{&nursery, HeapGenerationState::Young}};
+            EvacuationSources sources(spaces);
             EvacuationDestinations destinations(old, non_moving);
             auto placement = [&](HeapObject *object) {
                 return object == objects[1] || object == objects[3]
-                           ? Destination::NonMoving
-                           : Destination::Old;
+                           ? CopyDestination::Stable
+                           : CopyDestination::Old;
             };
             CloverHeapAdapter adapter(
-                nullptr,
-                CloverHeapAdapter::Copying{inputs, destinations, placement});
+                nullptr, CloverHeapAdapter::Evacuation{sources, destinations,
+                                                       placement});
             CollectionRecord record;
-            Evacuation collection(adapter, CollectionRecord::Observer{record});
+            TracingCollector collection(adapter,
+                                        CollectionRecord::Observer{record});
             collection.add_root(HeapReferenceSlot(&root));
             collection.finish();
             ASSERT_EQ(5u, record.copies().size());
-            record.expect_canonical_copies(adapter, inputs);
+            record.expect_canonical_copies(adapter, sources);
             auto check_growth = [](auto &space) {
                 size_t mappings = 0;
                 space.visit_slabs([&](const SlabAllocator &) { ++mappings; });
@@ -921,16 +929,17 @@ namespace
         auto *young = make_slots(nursery, 0, HeapGenerationState::Young);
         connect(owner, 0, young);
         HeapObject *root = owner;
-        std::array sources{
-            EvacuationSpace{&nursery, HeapGenerationState::Young}};
-        EvacuationSpaces inputs(sources);
+        std::array spaces{
+            EvacuationSource{&nursery, HeapGenerationState::Young}};
+        EvacuationSources sources(spaces);
         EvacuationDestinations destinations(old, stable);
-        auto placement = [](HeapObject *) { return Destination::Old; };
+        auto placement = [](HeapObject *) { return CopyDestination::Old; };
         CloverHeapAdapter adapter(
             nullptr,
-            CloverHeapAdapter::Copying{inputs, destinations, placement});
+            CloverHeapAdapter::Evacuation{sources, destinations, placement});
         CollectionRecord record;
-        Evacuation collection(adapter, CollectionRecord::Observer{record});
+        TracingCollector collection(adapter,
+                                    CollectionRecord::Observer{record});
         collection.add_root(HeapReferenceSlot(&root));
         collection.drain();
         EXPECT_EQ(0u, record.scan_count(owner));
@@ -941,7 +950,7 @@ namespace
         EXPECT_FALSE(adapter.is_marked(owner));
         ASSERT_TRUE(young->is_forwarded());
         EXPECT_EQ(young->forwarding_target(), edge(owner, 0));
-        record.expect_canonical_copies(adapter, inputs);
+        record.expect_canonical_copies(adapter, sources);
     }
 
     TEST(GCRealLayoutEvacuation, FullKeepsWeakOnlyImmortalWithoutScanningIt)
@@ -954,16 +963,17 @@ namespace
         SlabPool pool;
         BumpHeap old(pool, value_refcounted_ptr_tag);
         StableHeap stable(pool);
-        EvacuationSpaces inputs({});
+        EvacuationSources sources({});
         StableSpaces selected({});
         EvacuationDestinations destinations(old, stable);
-        auto placement = [](HeapObject *) { return Destination::Old; };
+        auto placement = [](HeapObject *) { return CopyDestination::Old; };
         CloverHeapAdapter adapter(
             &selected,
-            CloverHeapAdapter::Copying{inputs, destinations, placement});
+            CloverHeapAdapter::Evacuation{sources, destinations, placement});
         CollectionRecord record;
-        Evacuation collection(adapter, CollectionRecord::Observer{record});
-        ASSERT_TRUE(adapter.is_collected(owner));
+        TracingCollector collection(adapter,
+                                    CollectionRecord::Observer{record});
+        ASSERT_TRUE(adapter.is_selected(owner));
         collection.add_weak_root(weak.unit());
         collection.finish();
         EXPECT_EQ(owner, weak.target);

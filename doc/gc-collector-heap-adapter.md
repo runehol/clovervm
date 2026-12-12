@@ -76,13 +76,13 @@ An algorithm sketch:
 
 ```cpp
 template<typename Heap>
-class StrongClosure
+class StrongMarker
 {
     using Object = typename Heap::Object;
     using Slot = typename Heap::Slot;
 
 public:
-    explicit StrongClosure(Heap &heap) : heap_(heap) {}
+    explicit StrongMarker(Heap &heap) : heap_(heap) {}
 
     void add_root(Slot slot) { discover(slot.load_pointer()); }
 
@@ -215,8 +215,9 @@ for full marking. Participating stable slabs hold marks in their scratch
 bitmaps. The adapter keeps a local set of visited immortal owners to avoid
 rescanning cycles. Immortals survive regardless of visitation.
 
-Moving collections add `Copying`, which borrows a moving source index,
-destinations and a placement callable through `finish()`. Full evacuations supply
+Moving collections supply `CloverHeapAdapter::Evacuation`, which borrows
+`EvacuationSources`, `EvacuationDestinations` and a `CopyPlacement` callable
+through `finish()`. Full evacuations supply
 `StableSpaces` even when empty. Young evacuations omit `StableSpaces` and
 rely on explicit remembered owners.
 
@@ -231,7 +232,7 @@ In the tracing build, the [VM](../src/runtime/virtual_machine.cpp) marks at
 a committed safepoint when a test observer is installed. It selects every
 VM-owned stable heap, including heaps retained after thread exit. It traces
 linked managed frames, published cells, native and persistent roots, and
-canonical builtin classes. With no copying inputs, `Evacuation::finish()`
+canonical builtin classes. With no copying inputs, `TracingCollector::finish()`
 drains the strong worklist and resolves deferred weak units. The observer
 sees the marks and repaired shape backlinks before `StableSpaces` ends
 participation. No sweep runs and allocation bitmaps remain unchanged.
@@ -270,7 +271,7 @@ Both expose the same single-object copy operation to the algorithm.
 
 ### One Work Queue Across Destination Heaps
 
-Evacuation is a worklist-based copying collector, not a Cheney scan. A single
+`TracingCollector` uses a worklist for both stable and moving collections. A single
 `std::deque<Object *>` holds pending scans of copies, collected stable objects
 and reachable immortal owners during full tracing. The first encounter with
 a moving source installs forwarding, calls `mark_copy` and schedules the copy.
@@ -286,7 +287,7 @@ walk, or `for_each_valid_object()` dependency in the copying algorithm. Layout
 queries are still required to copy an individual object; they are not a means
 of walking an arbitrary destination heap.
 
-The success-path sketch below is implemented by `src/gc/evacuation.h`.
+The success-path sketch below is implemented by `src/gc/tracing_collector.h`.
 `copy_object(source)` chooses a destination internally, allocates one object,
 and initializes its copied state before returning its address. It does not
 scan children or install forwarding. The concrete adapter is plumbing: a
@@ -309,7 +310,7 @@ void enqueue_once(Object *object)
 void discover_slot(Slot slot)
 {
     Object *object = slot.load_pointer();
-    if(object == nullptr || !heap.is_collected(object))
+    if(object == nullptr || !heap.is_selected(object))
         return;
 
     if(heap.is_movable(object))
@@ -351,7 +352,7 @@ slots, applying `discover_slot()` before draining. An uncollected object is not
 thereby dead: old/stable owners' relevant edges still need remembered-set/root
 coverage. This sketch does not supply that runtime integration.
 
-The adapter answers two independent questions: `is_collected()` selects this
+The adapter answers two independent questions: `is_selected()` selects this
 collection's inputs, while `is_movable()` describes allocation capability and
 does not inspect collection mode or forwarding state. Both remain true for a
 selected forwarded source, so references still follow forwarding. A fresh
@@ -481,7 +482,7 @@ but no production copying adapter. The mark phase remains usable.
    logical identity and strong/weak cell contents, and neither publishes
    forwarding nor traces children. Test the primitives directly; do not claim
    a complete collection yet.
-2. **Shared copying traversal.** Add `src/gc/evacuation.h` containing the
+2. **Shared copying traversal.** Add `src/gc/tracing_collector.h` containing the
    templated root/slot evacuation and single pending deque described above.
    Copy one object, publish its forwarding, enqueue its destination,
    and repair incoming slots. Exercise ordinary/stable chains, cycles, sharing,
@@ -542,7 +543,7 @@ and fatal destination exhaustion. These tests do not enable production copying.
 
 ## Implemented Mark Phase and Verification
 
-The shared algorithm lives in `src/gc/strong_closure.h` and the production
+The shared algorithm lives in `src/gc/strong_marker.h` and the production
 adapter in `src/gc/clover_heap_adapter.h`, under `cl::gc`. Existing memory
 primitives remain in `src/memory/`. Test-only representation and instrumentation
 live in `tests/gc_test_heap.h`, with coverage in `tests/test_gc_mark_phase.cpp`.
@@ -564,7 +565,7 @@ do not claim an independent oracle for the entire VM metadata graph.
 ## Collection Selection
 
 The synthetic test adapter distinguishes collection participation
-(`is_collected`) from allocation movability (`is_movable`). YoungOnly
+(`is_selected`) from allocation movability (`is_movable`). YoungOnly
 selects young movable sources. Full participation includes young/old movable
 sources and existing NonMoving objects. Movability is independent of selection:
 an uncollected old moving object is still movable, as is a fresh ordinary
@@ -577,7 +578,7 @@ is non-moving.
 `TestStorage::NonMoving` and `make_non_moving_object()` represent existing stable
 objects; StableDestination records preserve allocation provenance for test
 instrumentation, not a different full-collection participation policy.
-Evacuation consumes both predicates: strong discovery canonicalizes moving
+`TracingCollector` consumes both predicates: strong discovery canonicalizes moving
 references, then marks and queues canonical destinations or existing NonMoving
 objects once. Only
 canonical objects are scanned; movable source payloads remain untouched, while
@@ -608,7 +609,7 @@ sweeping, even when Full participation includes those NonMoving records.
 
 The [first Lean slice](../proofs/gc/README.md) proves finite-graph strong closure,
 exactly-once scanning and the scan bound for an executable model corresponding
-to `StrongClosure`. It does not yet model evacuation or weak units. Complete
+to `StrongMarker`. It does not yet model evacuation or weak units. Complete
 runtime roots, faithful slot decoding/enumeration, resource success, and the
 C++ correspondence remain outside this proof; no production collection is
 enabled by it.
@@ -634,8 +635,8 @@ The tracing/copying checkpoint `1c001cda` and the subsequent orthogonal-protocol
 working tree both passed 81 focused Debug GC/storage/copy tests and 80 applicable
 Release tests. Full Debug `all check` passed 2,378 tests and full Release passed
 2,362, with three existing JIT-disabled skips and one disabled test each. The
-revision removes the combined adapter predicate in favor of `is_collected()`
-and `is_movable()`, and renames the mapping index to `EvacuationSpaces::contains()`.
+revision removes the combined adapter predicate in favor of `is_selected()`
+and `is_movable()`, and renames the mapping index to `EvacuationSources::contains()`.
 Tests include uncollected-but-movable old objects and ordinary destinations,
 non-moving stable destinations, and sources forwarded into non-moving storage.
 The independent oracle covers mixed moving/NonMoving graphs and in-place weak
@@ -660,8 +661,8 @@ combinations of source selection, generations, root order, and independent
 destination choices. A dedicated test checks that backing storage is not copied
 before scanning its owner's strong slot. No runtime relocation is enabled.
 
-The isolated strong copying phase is `Evacuation<Heap>` in
-`src/gc/evacuation.h`. Its borrowed adapter must outlive the phase. Callers add
+The isolated strong copying phase is `TracingCollector<Heap>` in
+`src/gc/tracing_collector.h`. Its borrowed adapter must outlive the phase. Callers add
 roots/remembered slots with `add_root()` and reach strong closure with `drain()`;
 full tracing also follows strong edges to immortal owners. Collected NonMoving
 objects are marked and scanned in place. The phase is
@@ -673,7 +674,7 @@ points are `noexcept`; native allocation exceptions terminate without requiring
 C++ exception support in the collector. A null copy result reaches the adapter's
 non-returning allocation-failure handler before forwarding is published.
 
-`tests/test_gc_evacuation.cpp` compares copied graphs with a source-graph oracle
+`tests/test_gc_tracing_collector.cpp` compares copied graphs with a source-graph oracle
 that does not use adapter enumeration or forwarding to discover reachability.
 It checks graph identity/connections, source-payload preservation, exactly-once
 destination scanning, repaired weak targets, duplicate roots,

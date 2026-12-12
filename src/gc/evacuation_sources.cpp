@@ -1,4 +1,4 @@
-#include "gc/evacuation_spaces.h"
+#include "gc/evacuation_sources.h"
 
 #include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
@@ -18,10 +18,10 @@ namespace cl::gc
         }
     }  // namespace
 
-    EvacuationSpaces::EvacuationSpaces(
-        std::span<const EvacuationSpace> sources) noexcept
+    EvacuationSources::EvacuationSources(
+        std::span<const EvacuationSource> sources) noexcept
     {
-        for(const EvacuationSpace &source: sources)
+        for(const EvacuationSource &source: sources)
         {
             if(source.space == nullptr)
             {
@@ -47,7 +47,7 @@ namespace cl::gc
         }
     }
 
-    bool EvacuationSpaces::contains(const HeapObject *object) const noexcept
+    bool EvacuationSources::contains(const HeapObject *object) const noexcept
     {
         assert(object != nullptr);
         auto page = pages_.find(page_key(object));

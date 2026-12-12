@@ -38,7 +38,7 @@ These preparatory changes do not require a nursery or physical relocation.
 | Current code | Established | Still missing for copying |
 |---|---|---|
 | [HeapObject](../src/object_model/heap_object.h) | Contains standalone eight-byte HeapHeader with generation/lifecycle/native-ID/aux/RC and tested forwarding encoding | Runtime source-space selection, remembered coverage, and admitted production forwarding |
-| [EvacuationSpaces](../src/gc/evacuation_spaces.h) | Collection-local page table with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission |
+| [EvacuationSources](../src/gc/evacuation_sources.h) | Collection-local page table with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission |
 | [Layout descriptors](../src/memory/native_layout_descriptor.h) | Unified allocation/copy query, ordinary strong spans, custom strong and weak hooks | Explicit relocation admission and forwarding-safe metadata contract |
 | [Instance](../src/object_model/instance.cpp) | Shape-derived capacity, aux-counted lazy initialized prefix | Forwarding-safe metadata contract during real copying |
 | [Array backings](../src/object_model/vm_array_backing.h) | Live reference backings have local capacity counts; raw backings copy full byte storage; old-count zeroing is RC bookkeeping | Relocation admission; no retired-backing copy requirement |
@@ -247,7 +247,7 @@ to the existing destination heaps.
 The memory manager owns destinations beyond the collection. The destination
 component borrows a `BumpHeap` for `old` and a
 [StableHeap](../src/memory/stable_heap.h) for `non_moving`.
-`gc::EvacuationDestinations::copy_to_old()` and `copy_to_non_moving()` call the
+`gc::EvacuationDestinations::copy_to_old()` and `copy_to_stable()` call the
 existing byte-copy primitive and prepare the destination generation/mobility.
 They return unpublished copies, without marking, forwarding, or reference repair.
 They neither own nor retire storage. Sources must be admitted, non-forwarded,
@@ -258,9 +258,9 @@ responsibilities:
 
 - The generic collector decides when to copy, publishes forwarding, records
   any necessary sweep mark, queues each copy once and repairs references.
-- CloverVM placement policy chooses Old or NonMoving destination. It must not
-  infer destination placement solely from the source NonMoving bit: a movable
-  source can require a NonMoving destination.
+- The placement policy chooses `CopyDestination::Old` or
+  `CopyDestination::Stable`. A movable source can require a stable
+  destination, so the source NonMoving bit alone cannot decide placement.
 - `EvacuationDestinations` allocates/copies into the chosen borrowed space and
   prepares its header. Old destinations are movable; NonMoving destinations
   carry that bit. Both have Old generation, not OldRemembered.
@@ -290,7 +290,7 @@ its collection participants must be traced, and sweeping remains separate.
 Not every future full collection must move old objects: a tracing-only full
 collection can retain their addresses instead.
 
-The collection-scoped `EvacuationSpaces` index borrows frozen input mappings.
+The collection-scoped `EvacuationSources` index borrows frozen input mappings.
 Stop using it before those mappings are retired. Neither destination may be an
 evacuation input; destination growth must not change containment of inputs or
 earlier destination addresses. This is a caller contract, not a new runtime
@@ -304,7 +304,7 @@ Weak references to unselected targets survive without marking them.
 Young collections rely on remembered owners for young children. Ordinary
 destinations stay outside selected moving mappings to prevent recopying.
 
-Raw-header routing tests in `test_gc_evacuation_spaces.cpp` cover minor appends
+Raw-header routing tests in `test_gc_evacuation_sources.cpp` cover minor appends
 into populated destinations, full movement into separate ordinary storage,
 mapping disjointness through destination growth, and destination lifetime after
 disposable input storage is released. They do not model strong closure or
@@ -312,9 +312,9 @@ authorize runtime retirement. The isolated collector's
 `OrdinaryAndStablePathsJoinSameClosure` test independently covers strong closure
 across ordinary and NonMoving promotion paths.
 
-The classification code builds a collection-scoped `gc::EvacuationSpaces`
+The classification code builds a collection-scoped `gc::EvacuationSources`
 index using `BumpHeap::visit_slabs()`. Callers supply a span of
-`EvacuationSpace` records containing a borrowed space pointer and expected
+`EvacuationSource` records containing a borrowed space pointer and expected
 Young or Old generation (Old also accepts OldRemembered headers). Construction
 indexes every page of the selected slabs in a private table. Each entry holds the
 slab pointer and its expected generation. A duplicate page is fatal. Lookups
@@ -335,7 +335,7 @@ may continue growing independently. The index alone cannot establish stable-obje
 In particular, returning false does not establish that an outside-source object
 is live or that a full collection can skip scanning it.
 
-`EvacuationSpaces::contains()` tests containment in the selected mappings and
+`EvacuationSources::contains()` tests containment in the selected mappings and
 remains true after forwarding. Header generation and NonMoving checks validate
 the invariants of those spaces; they do not decide whether an object needs
 copying. The collector's adapter separately answers membership and movability.
@@ -380,8 +380,8 @@ only after an ineligible object needs evacuation.
 
 ## Real-Layout Evacuation Integration Tests
 
-`tests/test_gc_real_layout_evacuation.cpp` composes the generic `Evacuation`
-algorithm with actual HeapObject forwarding, EvacuationSpaces containment,
+`tests/test_gc_real_layout_evacuation.cpp` composes the generic `TracingCollector`
+algorithm with actual HeapObject forwarding, EvacuationSources containment,
 EvacuationDestinations copying, and CloverHeapAdapter marks/slot enumeration.
 Both young and full tests use the same concrete adapter. Fixtures supply the
 placement callable and select moving sources. Full tests also select stable
@@ -449,7 +449,7 @@ and reloading aliases after repair. Minor collections add a remembered-owner
 set covering strong and weak stores, including strong cache entries and
 weak shape predecessors. No generational barrier is needed for full tracing.
 
-The isolated phase now separates collection membership (`is_collected()`) from
+The isolated phase now separates collection membership (`is_selected()`) from
 allocation capability (`is_movable()`). Movability does not depend on the
 collection mode or whether an object was forwarded: ordinary destinations are
 movable but uncollected. The synthetic adapter selects all NonMoving objects
@@ -466,7 +466,7 @@ Weak references to uncollected targets survive without scheduling scans.
 Full tracing follows strong edges to immortal owners once per collection. This closes
 the isolated stable-liveness gap, not runtime integration: VM adapter policy,
 immortal root coverage, coordinated sweep and lifetime authority remain
-separate gates. The allocator's `EvacuationSpaces::contains()` remains a storage
+separate gates. The allocator's `EvacuationSources::contains()` remains a storage
 containment helper, not a collector adapter predicate.
 
 ## Follow-Up Slices Proposed for Review
@@ -561,7 +561,7 @@ Slices 1--4 and raw reservations are useful independently; raw reservations
 do not authorize the remaining admission or activation work. Root
 publication, write barriers, non-moving tracing reclamation, and any Lean-model
 work retain their existing stage reviews. Nothing here adds stub copying
-methods to make `Evacuation<CloverHeapAdapter>` compile.
+methods to make `TracingCollector<CloverHeapAdapter>` compile.
 
 ## Verification of This Investigation
 

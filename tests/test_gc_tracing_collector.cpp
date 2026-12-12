@@ -1,4 +1,4 @@
-#include "gc/evacuation.h"
+#include "gc/tracing_collector.h"
 #include "gc_test_heap.h"
 
 #include <gtest/gtest.h>
@@ -19,10 +19,10 @@ namespace cl::gc::test
     namespace
     {
         static_assert(
-            !std::is_copy_constructible_v<Evacuation<TestHeapAdapter>>);
+            !std::is_copy_constructible_v<TracingCollector<TestHeapAdapter>>);
         static_assert(
-            !std::is_move_constructible_v<Evacuation<TestHeapAdapter>>);
-        using Collection = Evacuation<TestHeapAdapter>;
+            !std::is_move_constructible_v<TracingCollector<TestHeapAdapter>>);
+        using Collection = TracingCollector<TestHeapAdapter>;
         static_assert(
             std::is_nothrow_constructible_v<Collection, TestHeapAdapter &>);
         static_assert(noexcept(
@@ -97,7 +97,7 @@ namespace cl::gc::test
             }
             TestHeapAdapter adapter(heap, kind);
             ScanCounts scans;
-            Evacuation collection(adapter, ScanObserver{scans});
+            TracingCollector collection(adapter, ScanObserver{scans});
             for(TestCell &root: roots)
             {
                 collection.add_root(TestSlot(root));
@@ -127,7 +127,7 @@ namespace cl::gc::test
                         EXPECT_EQ(kind == TestCollectionKind::Full &&
                                       object->preferred_destination ==
                                           EvacuationDestination::Stable,
-                                  adapter.is_collected(copy));
+                                  adapter.is_selected(copy));
                         EXPECT_EQ(object->logical_identity,
                                   copy->logical_identity);
                         EXPECT_EQ(TestHeaderKind::Normal, copy->header.kind);
@@ -275,7 +275,7 @@ namespace cl::gc::test
         };
     }  // namespace
 
-    TEST(GCEvacuation,
+    TEST(GCTracingCollector,
          StrongEdgesRespectSelectionRootOrderAndIndependentPlacement)
     {
         enum class RootOrder
@@ -329,8 +329,8 @@ namespace cl::gc::test
                                     backing_generation == TestGeneration::Young;
                                 TestHeapAdapter adapter(heap, kind);
                                 ScanCounts scans;
-                                Evacuation collection(adapter,
-                                                      ScanObserver{scans});
+                                TracingCollector collection(
+                                    adapter, ScanObserver{scans});
                                 TestCell owner_root =
                                     TestCell::reference(owner);
                                 TestCell backing_root =
@@ -384,7 +384,7 @@ namespace cl::gc::test
                                     {
                                         EXPECT_NE(source, result);
                                         EXPECT_TRUE(
-                                            adapter.is_collected(source));
+                                            adapter.is_selected(source));
                                         EXPECT_TRUE(adapter.is_movable(source));
                                         EXPECT_EQ(result,
                                                   adapter.forwarded_to(source));
@@ -395,7 +395,7 @@ namespace cl::gc::test
                                                 source->preferred_destination ==
                                                     EvacuationDestination::
                                                         Stable,
-                                            adapter.is_collected(result));
+                                            adapter.is_selected(result));
                                         EXPECT_EQ(
                                             source->preferred_destination ==
                                                     EvacuationDestination::
@@ -410,7 +410,7 @@ namespace cl::gc::test
                                     {
                                         EXPECT_EQ(source, result);
                                         EXPECT_FALSE(
-                                            adapter.is_collected(source));
+                                            adapter.is_selected(source));
                                         EXPECT_EQ(TestHeaderKind::Normal,
                                                   source->header.kind);
                                         EXPECT_EQ(0u, scans[source]);
@@ -432,7 +432,8 @@ namespace cl::gc::test
                             }
     }
 
-    TEST(GCEvacuation, ReportsCopyBeforeForwardingAndScanOnceForAliasedRoots)
+    TEST(GCTracingCollector,
+         ReportsCopyBeforeForwardingAndScanOnceForAliasedRoots)
     {
         struct Observer
         {
@@ -463,7 +464,7 @@ namespace cl::gc::test
         TestCell second = first;
         TestObject *copy = nullptr;
         size_t scans = 0;
-        Evacuation collection(adapter, Observer{source, copy, scans});
+        TracingCollector collection(adapter, Observer{source, copy, scans});
         collection.add_root(TestSlot(first));
         ASSERT_NE(nullptr, copy);
         EXPECT_EQ(copy, pointer(first));
@@ -474,7 +475,7 @@ namespace cl::gc::test
         EXPECT_EQ(1u, scans);
     }
 
-    TEST(GCEvacuation, ChildIsDiscoveredOnlyWhenOwnerIsScanned)
+    TEST(GCTracingCollector, ChildIsDiscoveredOnlyWhenOwnerIsScanned)
     {
         TestHeap heap(1);
         TestObject *owner = heap.make_object();
@@ -482,7 +483,7 @@ namespace cl::gc::test
         owner->strong_cells = {TestCell::reference(backing)};
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
         ScanCounts scans;
-        Evacuation collection(adapter, ScanObserver{scans});
+        TracingCollector collection(adapter, ScanObserver{scans});
         TestCell root = TestCell::reference(owner);
         collection.add_root(TestSlot(root));
         ASSERT_NE(nullptr, adapter.forwarded_to(owner));
@@ -496,7 +497,7 @@ namespace cl::gc::test
         EXPECT_EQ(1u, scans[adapter.forwarded_to(backing)]);
     }
 
-    TEST(GCEvacuation, RootedBackingDoesNotRetainItsUnreachableOwner)
+    TEST(GCTracingCollector, RootedBackingDoesNotRetainItsUnreachableOwner)
     {
         for(auto kind:
             {TestCollectionKind::YoungOnly, TestCollectionKind::Full})
@@ -507,7 +508,7 @@ namespace cl::gc::test
             owner->strong_cells = {TestCell::reference(backing)};
             TestHeapAdapter adapter(heap, kind);
             ScanCounts scans;
-            Evacuation collection(adapter, ScanObserver{scans});
+            TracingCollector collection(adapter, ScanObserver{scans});
             TestCell root = TestCell::reference(backing);
             collection.add_root(TestSlot(root));
             collection.finish();
@@ -519,7 +520,7 @@ namespace cl::gc::test
         }
     }
 
-    TEST(GCEvacuation, StableOwnerIsNotCopiedEvenInFullSelection)
+    TEST(GCTracingCollector, StableOwnerIsNotCopiedEvenInFullSelection)
     {
         for(auto kind:
             {TestCollectionKind::YoungOnly, TestCollectionKind::Full})
@@ -530,7 +531,7 @@ namespace cl::gc::test
             owner->strong_cells = {TestCell::reference(backing)};
             TestHeapAdapter adapter(heap, kind);
             ScanCounts scans;
-            Evacuation collection(adapter, ScanObserver{scans});
+            TracingCollector collection(adapter, ScanObserver{scans});
             TestCell root = TestCell::reference(owner);
             collection.add_root(TestSlot(root));
             // Full traces the owner itself. A minor collection still needs
@@ -550,7 +551,7 @@ namespace cl::gc::test
         }
     }
 
-    TEST(GCEvacuation, OldWeakTargetsFollowCollectionSelection)
+    TEST(GCTracingCollector, OldWeakTargetsFollowCollectionSelection)
     {
         for(auto kind:
             {TestCollectionKind::YoungOnly, TestCollectionKind::Full})
@@ -560,7 +561,7 @@ namespace cl::gc::test
             target->generation = TestGeneration::Old;
             TestCell weak = TestCell::reference(target);
             TestHeapAdapter adapter(heap, kind);
-            Evacuation<TestHeapAdapter> collection(adapter);
+            TracingCollector<TestHeapAdapter> collection(adapter);
             collection.add_weak_root(
                 TestHeapAdapter::WeakUnit::bind<repair_test_weak_field>(weak));
             collection.finish();
@@ -573,7 +574,8 @@ namespace cl::gc::test
         }
     }
 
-    TEST(GCEvacuation, SelectedSourceRetirementPreservesOldAndStableRecords)
+    TEST(GCTracingCollector,
+         SelectedSourceRetirementPreservesOldAndStableRecords)
     {
         for(auto kind:
             {TestCollectionKind::YoungOnly, TestCollectionKind::Full})
@@ -584,7 +586,7 @@ namespace cl::gc::test
             old->generation = TestGeneration::Old;
             TestObject *stable = heap.make_non_moving_object();
             TestHeapAdapter adapter(heap, kind);
-            Evacuation<TestHeapAdapter> collection(adapter);
+            TracingCollector<TestHeapAdapter> collection(adapter);
             TestCell root = TestCell::reference(young);
             collection.add_root(TestSlot(root));
             collection.finish();
@@ -604,7 +606,7 @@ namespace cl::gc::test
         }
     }
 
-    TEST(GCEvacuation, MixedGenerationGraphsMatchOracleInBothModes)
+    TEST(GCTracingCollector, MixedGenerationGraphsMatchOracleInBothModes)
     {
         for(auto kind:
             {TestCollectionKind::YoungOnly, TestCollectionKind::Full})
@@ -628,7 +630,7 @@ namespace cl::gc::test
         }
     }
 
-    TEST(GCEvacuation, NonMovingRootReachesMovingCycleAndWeakOnlyGarbage)
+    TEST(GCTracingCollector, NonMovingRootReachesMovingCycleAndWeakOnlyGarbage)
     {
         for(auto destination:
             {EvacuationDestination::Ordinary, EvacuationDestination::Stable})
@@ -652,7 +654,8 @@ namespace cl::gc::test
         }
     }
 
-    TEST(GCEvacuation, FreshNonMovingCopiesAreMarkedBeforeRootsAreRewritten)
+    TEST(GCTracingCollector,
+         FreshNonMovingCopiesAreMarkedBeforeRootsAreRewritten)
     {
         for(auto kind:
             {TestCollectionKind::YoungOnly, TestCollectionKind::Full})
@@ -669,13 +672,13 @@ namespace cl::gc::test
             child->strong_cells = {TestCell::reference(source)};
             TestHeapAdapter adapter(heap, kind);
             ScanCounts scans;
-            Evacuation collection(adapter, ScanObserver{scans});
+            TracingCollector collection(adapter, ScanObserver{scans});
             TestCell root = TestCell::reference(source);
             collection.add_root(TestSlot(root));
             TestObject *copy = pointer(root);
             ASSERT_NE(source, copy);
             EXPECT_EQ(kind == TestCollectionKind::Full,
-                      adapter.is_collected(copy));
+                      adapter.is_selected(copy));
             EXPECT_TRUE(adapter.is_marked(copy));
             EXPECT_EQ(0u, scans[copy]);
 
@@ -708,7 +711,8 @@ namespace cl::gc::test
         }
     }
 
-    TEST(GCEvacuation, SharedNonMovingWeakUnitsUseMarksForOldAndFreshTargets)
+    TEST(GCTracingCollector,
+         SharedNonMovingWeakUnitsUseMarksForOldAndFreshTargets)
     {
         TestHeap heap;
         TestObject *source = heap.make_object();
@@ -717,7 +721,7 @@ namespace cl::gc::test
         TestObject *dead = heap.make_non_moving_object();
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
         ScanCounts scans;
-        Evacuation collection(adapter, ScanObserver{scans});
+        TracingCollector collection(adapter, ScanObserver{scans});
         TestCell root = TestCell::reference(source);
         collection.add_root(TestSlot(root));
         TestObject *copy = pointer(root);
@@ -751,7 +755,7 @@ namespace cl::gc::test
         EXPECT_EQ(0u, scans[dead]);
     }
 
-    TEST(GCEvacuation, WeakOnlyUnmarkedNonMovingAllocationIsNotKeptAlive)
+    TEST(GCTracingCollector, WeakOnlyUnmarkedNonMovingAllocationIsNotKeptAlive)
     {
         TestHeap heap;
         TestObject *source = heap.make_object();
@@ -764,7 +768,7 @@ namespace cl::gc::test
         TestObject *allocation = adapter.copy_object(source);
         TestCell weak = TestCell::reference(allocation);
         ScanCounts scans;
-        Evacuation collection(adapter, ScanObserver{scans});
+        TracingCollector collection(adapter, ScanObserver{scans});
         collection.add_weak_root(
             TestHeapAdapter::WeakUnit::bind<repair_test_weak_field>(weak));
         EXPECT_EQ(TestCell::reference(allocation), weak);
@@ -776,7 +780,7 @@ namespace cl::gc::test
         EXPECT_EQ(nullptr, adapter.forwarded_to(child));
     }
 
-    TEST(GCEvacuation, NonMovingOnlyCyclesNeedNoCopies)
+    TEST(GCTracingCollector, NonMovingOnlyCyclesNeedNoCopies)
     {
         TestHeap heap;
         TestObject *first = heap.make_non_moving_object();
@@ -795,7 +799,8 @@ namespace cl::gc::test
                   heap.destination_object_count(EvacuationDestination::Stable));
     }
 
-    TEST(GCEvacuation, WeakOnlyNonMovingOwnerDoesNotRetainItsStrongChildren)
+    TEST(GCTracingCollector,
+         WeakOnlyNonMovingOwnerDoesNotRetainItsStrongChildren)
     {
         TestHeap heap;
         TestObject *head = heap.make_object();
@@ -809,7 +814,8 @@ namespace cl::gc::test
         expect_evacuation(heap, roots, TestCollectionKind::Full);
     }
 
-    TEST(GCEvacuation, NonMovingOwnerKeepsRepairedSlotsAfterSourceDisposal)
+    TEST(GCTracingCollector,
+         NonMovingOwnerKeepsRepairedSlotsAfterSourceDisposal)
     {
         TestHeap heap(1);
         TestObject *owner = heap.make_non_moving_object();
@@ -819,7 +825,7 @@ namespace cl::gc::test
         owner->weak_cells = {TestCell::reference(child)};
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
         ScanCounts scans;
-        Evacuation collection(adapter, ScanObserver{scans});
+        TracingCollector collection(adapter, ScanObserver{scans});
         TestCell root = TestCell::reference(owner);
         collection.add_root(TestSlot(root));
         collection.finish();
@@ -834,7 +840,7 @@ namespace cl::gc::test
         EXPECT_EQ(1u, scans[owner]);
     }
 
-    TEST(GCEvacuation, EmptyNullAndImmediateRoots)
+    TEST(GCTracingCollector, EmptyNullAndImmediateRoots)
     {
         TestHeap heap;
         expect_evacuation(heap, {}, TestCollectionKind::Full);
@@ -844,7 +850,7 @@ namespace cl::gc::test
         expect_evacuation(heap, roots, TestCollectionKind::Full);
     }
 
-    TEST(GCEvacuation, CyclesSharingDuplicateRootsAndWeakOnlyGarbage)
+    TEST(GCTracingCollector, CyclesSharingDuplicateRootsAndWeakOnlyGarbage)
     {
         TestHeap heap(1);
         TestObject *a = heap.make_object();
@@ -862,7 +868,7 @@ namespace cl::gc::test
         expect_evacuation(heap, roots, TestCollectionKind::Full);
     }
 
-    TEST(GCEvacuation, OrdinaryAndStablePathsJoinSameClosure)
+    TEST(GCTracingCollector, OrdinaryAndStablePathsJoinSameClosure)
     {
         TestHeap heap(1);
         TestObject *first = heap.make_object();
@@ -886,7 +892,7 @@ namespace cl::gc::test
             3u, heap.destination_object_count(EvacuationDestination::Ordinary));
     }
 
-    TEST(GCEvacuation, MinorNonMovingRootsNeedExplicitRememberedSlots)
+    TEST(GCTracingCollector, MinorNonMovingRootsNeedExplicitRememberedSlots)
     {
         TestHeap heap(1);
         TestHeapAdapter adapter(heap, TestCollectionKind::YoungOnly);
@@ -897,7 +903,7 @@ namespace cl::gc::test
         old->strong_cells = {TestCell::reference(child)};
         TestCell root = TestCell::reference(old);
         ScanCounts scans;
-        Evacuation collection(adapter, ScanObserver{scans});
+        TracingCollector collection(adapter, ScanObserver{scans});
         collection.add_root(TestSlot(root));
         collection.drain();
         EXPECT_EQ(old, pointer(root));
@@ -910,7 +916,7 @@ namespace cl::gc::test
         EXPECT_EQ(1u, scans[adapter.forwarded_to(child)]);
     }
 
-    TEST(GCEvacuation, WideFrontierAndChunkGrowthDuringScanning)
+    TEST(GCTracingCollector, WideFrontierAndChunkGrowthDuringScanning)
     {
         TestHeap heap(7);
         TestObject *root = heap.make_object();
@@ -927,7 +933,7 @@ namespace cl::gc::test
         expect_evacuation(heap, roots, TestCollectionKind::Full);
     }
 
-    TEST(GCEvacuation, DeepChainUsesWorklistRatherThanRecursiveTraversal)
+    TEST(GCTracingCollector, DeepChainUsesWorklistRatherThanRecursiveTraversal)
     {
         TestHeap heap(127);
         TestObject *head = heap.make_object();
@@ -942,7 +948,7 @@ namespace cl::gc::test
         expect_evacuation(heap, roots, TestCollectionKind::Full);
     }
 
-    TEST(GCEvacuation, SeededGraphsMatchIndependentOracle)
+    TEST(GCTracingCollector, SeededGraphsMatchIndependentOracle)
     {
         std::mt19937 random(0x5eed);
         for(size_t trial = 0; trial < 24; ++trial)
@@ -983,17 +989,17 @@ namespace cl::gc::test
         }
     }
 
-    TEST(GCEvacuation, NullCopyIsFatalBeforePublishingForwarding)
+    TEST(GCTracingCollector, NullCopyIsFatalBeforePublishingForwarding)
     {
         TestHeap heap;
         TestCell root = TestCell::reference(heap.make_object());
         NullCopyAdapter failing_copy(heap, TestCollectionKind::Full);
-        Evacuation<NullCopyAdapter> copying(failing_copy);
+        TracingCollector<NullCopyAdapter> copying(failing_copy);
         EXPECT_DEATH(copying.add_root(TestSlot(root)),
                      "test GC allocation failed");
     }
 
-    TEST(GCEvacuation, DestinationExhaustionDuringScanningIsFatal)
+    TEST(GCTracingCollector, DestinationExhaustionDuringScanningIsFatal)
     {
         for(auto destination:
             {EvacuationDestination::Ordinary, EvacuationDestination::Stable})
@@ -1005,7 +1011,7 @@ namespace cl::gc::test
             child->preferred_destination = destination;
             source->strong_cells = {TestCell::reference(child)};
             TestCell root = TestCell::reference(source);
-            Evacuation<TestHeapAdapter> collection(adapter);
+            TracingCollector<TestHeapAdapter> collection(adapter);
             collection.add_root(TestSlot(root));
             ASSERT_NE(nullptr, adapter.forwarded_to(source));
             heap.limit_destination_chunks(

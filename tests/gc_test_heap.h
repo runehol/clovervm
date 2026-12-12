@@ -407,7 +407,7 @@ namespace cl::gc::test
         {
         }
 
-        bool is_collected(Object *object) const
+        bool is_selected(Object *object) const
         {
             switch(object->storage)
             {
@@ -439,13 +439,13 @@ namespace cl::gc::test
 
         Object *copy_object(Object *source)
         {
-            assert(is_collected(source) && is_movable(source));
+            assert(is_selected(source) && is_movable(source));
             return heap_.copy_object(source);
         }
 
         Object *forwarded_to(Object *source) const
         {
-            assert(is_collected(source) && is_movable(source));
+            assert(is_selected(source) && is_movable(source));
             return source->header.kind == TestHeaderKind::Forwarded
                        ? source->header.target
                        : nullptr;
@@ -453,7 +453,7 @@ namespace cl::gc::test
 
         void install_forwarding(Object *source, Object *destination)
         {
-            assert(is_collected(source) && is_movable(source));
+            assert(is_selected(source) && is_movable(source));
             assert(source->header.kind == TestHeaderKind::Normal);
             assert(destination != nullptr && destination != source);
             assert(destination->storage == TestStorage::OrdinaryDestination ||

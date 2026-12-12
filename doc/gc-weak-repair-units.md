@@ -124,7 +124,7 @@ queue contains only unresolved units, though a pathological workload may defer
 every unit. Its allocation failure follows the same fatal policy as other
 collector allocation.
 
-In the isolated implementation, `Evacuation::drain()` scans strong slots and
+In the isolated implementation, `TracingCollector::drain()` scans strong slots and
 enumerates weak units in destination objects. `add_weak_root()` accepts explicit
 weak roots or exact units supplied by an external provider. `finish()` drains
 remaining strong work, seals tracing, and runs late repair on the deferred

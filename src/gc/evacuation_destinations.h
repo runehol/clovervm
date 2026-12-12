@@ -21,19 +21,19 @@ namespace cl::gc
     class EvacuationDestinations
     {
     public:
-        EvacuationDestinations(BumpHeap &old, StableHeap &non_moving) noexcept
-            : old_(old), non_moving_(non_moving)
+        EvacuationDestinations(BumpHeap &old, StableHeap &stable) noexcept
+            : old_(old), stable_(stable)
         {
         }
 
         [[nodiscard]] HeapObject *
         copy_to_old(const HeapObject *source) noexcept;
         [[nodiscard]] HeapObject *
-        copy_to_non_moving(const HeapObject *source) noexcept;
+        copy_to_stable(const HeapObject *source) noexcept;
 
     private:
         BumpHeap &old_;
-        StableHeap &non_moving_;
+        StableHeap &stable_;
     };
 }  // namespace cl::gc
 

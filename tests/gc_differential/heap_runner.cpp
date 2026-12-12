@@ -1,7 +1,7 @@
 #include "heap_runner.h"
 
-#include "gc/evacuation.h"
-#include "gc/strong_closure.h"
+#include "gc/strong_marker.h"
+#include "gc/tracing_collector.h"
 
 #include <algorithm>
 #include <charconv>
@@ -209,8 +209,8 @@ namespace cl::gc::test::differential
                 {
                     case Algorithm::Mark:
                         {
-                            StrongClosure collection(adapter_,
-                                                     ScanObserver{scans_});
+                            StrongMarker collection(adapter_,
+                                                    ScanObserver{scans_});
                             for(auto &root: roots_)
                                 collection.add_root(TestSlot(root));
                             collection.drain();
@@ -218,7 +218,7 @@ namespace cl::gc::test::differential
                         }
                     case Algorithm::Evacuate:
                         {
-                            Evacuation collection(
+                            TracingCollector collection(
                                 adapter_,
                                 AllocationObserver{allocations_, scans_});
                             for(auto &unit: external_weak_)
