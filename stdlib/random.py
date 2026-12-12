@@ -1,7 +1,8 @@
 """Deterministic, non-cryptographic MT19937 generators.
 
 Integer seeds and the supported draw methods reproduce CPython 3.14.10.
-An omitted seed or None reads from the system entropy device.
+The module functions share a generator seeded from the system entropy device
+at import. An omitted seed or None reseeds from the same device.
 """
 
 import _random
@@ -10,7 +11,10 @@ from bisect import bisect_right as _bisect_right
 from itertools import accumulate as _accumulate, repeat as _repeat
 from math import floor as _floor, isfinite as _isfinite
 
-__all__ = ("Random",)
+__all__ = (
+    "Random", "choice", "choices", "getrandbits", "getstate", "randint",
+    "random", "randrange", "sample", "seed", "setstate", "shuffle",
+)
 _ONE = 1
 _ENTROPY_BYTES = 624 * 4
 _SSIZE_MAX = (1 << 63) - 1
@@ -222,3 +226,17 @@ class Random:
             raise ValueError("unsupported random state version")
         engine = _random.restore_state(tuple.__getitem__(state, 1), version == 2)
         self._state = (engine, tuple.__getitem__(state, 2))
+
+
+_inst = Random()
+choice = _inst.choice
+choices = _inst.choices
+getrandbits = _inst.getrandbits
+getstate = _inst.getstate
+randint = _inst.randint
+random = _inst.random
+randrange = _inst.randrange
+sample = _inst.sample
+seed = _inst.seed
+setstate = _inst.setstate
+shuffle = _inst.shuffle
