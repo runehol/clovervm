@@ -911,6 +911,17 @@ inherits potentially dangling RC cache fields. Define how allocation pressure
 requests a committed safepoint and how the collector finds every participating
 heap, including storage left by exiting threads.
 
+**8g. Allocation pressure.** Start with the [fixed VM budget](generational-copying-gc.md#stable-heap-allocation-pressure)
+and exercise it with a small test budget before enabling automatic requests
+by default in the tracing build. Verify that a bare poll preserves the
+remaining budget and a completed full sweep resets it.
+
+**Later tuning.** Compare the fixed budget with the MemBalancer square-root
+rule from [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455).
+Measure collection duration and allocation throughput, including workloads
+that reuse many slots. Compare peak memory and total GC time on the same
+workloads. Adaptive tuning can wait until after stage 8.
+
 Every collection is a stop-the-world full collection. No generation selection,
 forwarding, remembered-owner buffers or generational write barriers are needed.
 

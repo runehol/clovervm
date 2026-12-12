@@ -134,6 +134,23 @@ unmarked stable object across all participating heaps before publishing any
 free slots. See the [heap design](gc-heap.md#stable-heap) for the bitmap
 protocol. The first tracing build uses this sweep without copying.
 
+### Stable heap allocation pressure
+
+Start with one fixed budget per VM for capacity acquired by its stable
+heaps between full collections. Charge regular slabs on acquisition from
+the pool, including cached slabs, and oversized mappings at their mapping
+size. Reusing a slot in an existing slab costs no budget. Exhaustion requests
+`Collection` at the next committed safepoint. Reset the budget after sweep.
+
+For later tuning, Kirisame, Shenoy and Panchekha propose a square-root rule
+in [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455)
+(2022, sections 4–5). Their model gives extra allocation headroom above
+live memory of `sqrt(L * g / (c * s))`, where `L` is live bytes, `g` is
+allocation throughput, `s` is collection throughput and `c` controls the
+memory versus CPU tradeoff. The model estimates collection time as `L / s`.
+We could measure that duration directly. Estimating `g` needs separate
+attention because allocations into existing holes consume no new capacity.
+
 ## Object and Storage Categories
 
 ### Movable VM Objects
