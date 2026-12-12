@@ -27,10 +27,9 @@ namespace cl::gc
         NonMoving
     };
 
-    // One adapter per collection. Read-only traces keep all marks local.
-    // Evacuation borrows its spaces, destinations and placement callable
-    // through finish(). Supply StableSpaces for a full collection, including
-    // when the stable heaps are empty. Its slabs own the sweep marks.
+    // Borrow the selected spaces and any placement callable for one collection.
+    // Full tracing selects stable spaces, even when empty. Young evacuation
+    // supplies only copying inputs and destinations.
     class CloverHeapAdapter
     {
     public:
@@ -40,25 +39,29 @@ namespace cl::gc
 
         using Placement = absl::FunctionRef<Destination(Object *)>;
 
-        CloverHeapAdapter() = default;
-
-        CloverHeapAdapter(const EvacuationSpaces &inputs,
-                          EvacuationDestinations &destinations,
-                          Placement placement,
-                          const StableSpaces *stable = nullptr) noexcept
-            : evacuation_(Copying{inputs, destinations, placement, stable})
+        struct Copying
         {
+            const EvacuationSpaces &inputs;
+            EvacuationDestinations &destinations;
+            Placement placement;
+        };
+
+        explicit CloverHeapAdapter(
+            const StableSpaces *stable,
+            std::optional<Copying> copying = std::nullopt) noexcept
+            : stable_(stable), copying_(copying)
+        {
+            assert(stable_ || copying_);
         }
 
         bool is_collected(Object *object) const
         {
-            assert(evacuation_);
             if(heap_ptr_is_interned(object))
             {
-                return evacuation_->stable != nullptr;
+                return stable_ != nullptr;
             }
             return selected_slab(object) != nullptr ||
-                   evacuation_->inputs.contains(object);
+                   (copying_ && copying_->inputs.contains(object));
         }
 
         bool is_movable(Object *object) const
@@ -74,13 +77,13 @@ namespace cl::gc
 
         Object *copy_object(Object *source)
         {
-            assert(evacuation_);
-            switch(evacuation_->placement(source))
+            assert(copying_);
+            switch(copying_->placement(source))
             {
                 case Destination::Old:
-                    return evacuation_->destinations.copy_to_old(source);
+                    return copying_->destinations.copy_to_old(source);
                 case Destination::NonMoving:
-                    return evacuation_->destinations.copy_to_non_moving(source);
+                    return copying_->destinations.copy_to_non_moving(source);
             }
             fatal("invalid evacuation destination");
         }
@@ -110,9 +113,9 @@ namespace cl::gc
         bool try_mark(Object *object)
         {
             assert(object != nullptr);
-            if(!evacuation_ || heap_ptr_is_interned(object))
+            if(heap_ptr_is_interned(object))
             {
-                return marked_.insert(object).second;
+                return visited_immortals_.insert(object).second;
             }
             auto *slab = selected_slab(object);
             assert(slab != nullptr);
@@ -130,12 +133,17 @@ namespace cl::gc
 
         bool is_marked(Object *object) const
         {
-            if(auto *slab = selected_slab(object))
+            if(object == nullptr)
             {
-                return slab->stable_is_marked(
-                    reinterpret_cast<const char *>(object));
+                return false;
             }
-            return marked_.contains(object);
+            if(heap_ptr_is_interned(object))
+            {
+                return visited_immortals_.contains(object);
+            }
+            auto *slab = selected_slab(object);
+            return slab && slab->stable_is_marked(
+                               reinterpret_cast<const char *>(object));
         }
 
         template <typename Visitor>
@@ -155,17 +163,9 @@ namespace cl::gc
         }
 
     private:
-        struct Copying
-        {
-            const EvacuationSpaces &inputs;
-            EvacuationDestinations &destinations;
-            Placement placement;
-            const StableSpaces *stable;
-        };
-
         SlabAllocator *selected_slab(Object *object) const
         {
-            if(!evacuation_ || !evacuation_->stable || !object->is_non_moving())
+            if(!stable_ || !object->is_non_moving())
             {
                 return nullptr;
             }
@@ -173,9 +173,9 @@ namespace cl::gc
             return slab->is_participating_in_collection() ? slab : nullptr;
         }
 
-        std::optional<Copying> evacuation_;
-        // During evacuation only immortal owners need a side set.
-        absl::flat_hash_set<Object *> marked_;
+        const StableSpaces *stable_;
+        std::optional<Copying> copying_;
+        absl::flat_hash_set<Object *> visited_immortals_;
     };
 }  // namespace cl::gc
 
