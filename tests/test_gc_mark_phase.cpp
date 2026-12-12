@@ -350,7 +350,9 @@ TEST(GCCloverHeapAdapter, AllocationRequestedSafepointTracesStrongCodeSlots)
     cl::RawArrayBacking *pressure =
         thread.make_internal_raw<cl::RawArrayBacking>(
             cl::ThreadLocalHeap::ReclamationPolicyDedicatedLargeBytesLimit);
-    ASSERT_TRUE(thread.safepoint_requested());
+    ASSERT_EQ(!cl::UseTracingGC, thread.safepoint_requested());
+    if constexpr(cl::UseTracingGC)
+        vm.request_safepoint();
 
     struct Observation
     {

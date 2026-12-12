@@ -73,7 +73,7 @@ TEST(Owned, StoresTypedWrapperAndRetainsRawValue)
     {
         Owned<TValue<String>> owned(typed_string);
 
-        EXPECT_EQ(1, string->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
         EXPECT_EQ(typed_string.raw_value(), owned.raw_value());
         EXPECT_EQ(string, owned.value().extract());
         EXPECT_EQ(string, (*owned).extract());
@@ -101,7 +101,7 @@ TEST(Owned, StoresRawValueAndRetainsIt)
     {
         Owned<Value> owned(value);
 
-        EXPECT_EQ(1, string->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
         EXPECT_EQ(value, owned.raw_value());
         EXPECT_EQ(value, owned.value());
         EXPECT_EQ(value, raw_value_from_value(owned));
@@ -140,13 +140,13 @@ TEST(Owned, CopyRetainsRawValue)
     EXPECT_EQ(0, string->refcount());
     {
         Owned<TValue<String>> first(typed_string);
-        EXPECT_EQ(1, string->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
         {
             Owned<TValue<String>> second(first);
-            EXPECT_EQ(2, string->refcount());
+            EXPECT_EQ(cl::test::expected_refcount(2), string->refcount());
             EXPECT_EQ(string, second.value().extract());
         }
-        EXPECT_EQ(1, string->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
     }
     EXPECT_EQ(0, string->refcount());
 }
@@ -183,12 +183,12 @@ TEST(Member, StoresTypedWrapperAndRetainsRawValue)
     {
         Member<TValue<String>> member(typed_string);
 
-        EXPECT_EQ(1, string->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
         EXPECT_EQ(typed_string.raw_value(), member.raw_value());
         EXPECT_EQ(string, member.value().extract());
         EXPECT_EQ(string, (*member).extract());
     }
-    EXPECT_EQ(1, string->refcount());
+    EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
 
     decref(Value::from_oop(string));
     EXPECT_EQ(0, string->refcount());
@@ -213,7 +213,7 @@ TEST(Member, StoresRawValueAndRetainsIt)
     EXPECT_EQ(0, string->refcount());
     Member<Value> member(value);
 
-    EXPECT_EQ(1, string->refcount());
+    EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
     EXPECT_EQ(value, member.raw_value());
     EXPECT_EQ(value, member.value());
     EXPECT_EQ(value, raw_value_from_value(member));
@@ -275,7 +275,7 @@ TEST(Member, ReleaseRefReleasesRawValueForDealloc)
     TValue<String> typed_string = TValue<String>::from_oop(string);
     Member<TValue<String>> member(typed_string);
 
-    EXPECT_EQ(1, string->refcount());
+    EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
 
     member.release_ref();
 
@@ -293,12 +293,12 @@ TEST(Member, AssignmentRetainsNewValueAndReleasesOldValue)
 
     Member<MaybeString> member(
         MaybeString::some(TValue<String>::from_oop(first)));
-    EXPECT_EQ(1, first->refcount());
+    EXPECT_EQ(cl::test::expected_refcount(1), first->refcount());
     EXPECT_EQ(0, second->refcount());
 
     member = MaybeString::some(TValue<String>::from_oop(second));
     EXPECT_EQ(0, first->refcount());
-    EXPECT_EQ(1, second->refcount());
+    EXPECT_EQ(cl::test::expected_refcount(1), second->refcount());
     EXPECT_EQ(second, member.value().value().extract());
 
     member = MaybeString::none();

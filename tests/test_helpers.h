@@ -9,6 +9,7 @@
 #include "compiler/parser.h"
 #include "compiler/token.h"
 #include "compiler/tokenizer.h"
+#include "memory/gc_config.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "runtime/exception_object.h"
@@ -19,6 +20,11 @@
 
 namespace cl::test
 {
+    constexpr int32_t expected_refcount(int32_t owners)
+    {
+        return UseTracingGC ? 0 : owners;
+    }
+
     inline ThreadState &compiler_thread()
     {
         static VirtualMachine vm;

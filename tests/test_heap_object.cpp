@@ -228,6 +228,9 @@ TEST(HeapObjectHeader, ObjectForwardingTouchesOnlyContainedHeader)
 
 TEST(HeapObjectHeader, RealRefcountAndZctUpdatesPreserveGenerationAndMetadata)
 {
+    if constexpr(cl::UseTracingGC)
+        GTEST_SKIP() << "Requires deferred reference counting";
+
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     Float *raw = context.thread()->make_object_raw<Float>(1.5);

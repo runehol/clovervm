@@ -71,9 +71,9 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
     auto source = thread->make_object_value<Bytes>(std::span(payload));
     Owned<TValue<BytesIterator>> iterator(
         thread->make_object_value<BytesIterator>(source));
-    EXPECT_EQ(1, source.extract()->refcount());
+    EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
     context.vm().run_heap_reclamation();
-    EXPECT_EQ(1, source.extract()->refcount());
+    EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
     auto next_name =
         context.vm().get_or_create_interned_string_value(L"__next__");
     EXPECT_EQ(Value::from_smi(255),
@@ -83,7 +83,7 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
         // Keep a separate owner while inspecting the reference count after
         // the iterator releases its edge; exception transport may safepoint.
         Owned<TValue<Bytes>> observer(source);
-        EXPECT_EQ(2, source.extract()->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
         ASSERT_TRUE(
             thread->call_clovervm_method(iterator.raw_value(), next_name)
                 .is_exception_marker());
@@ -93,7 +93,7 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
                 thread->pending_exception_object().raw_value()));
         thread->clear_pending_exception();
         EXPECT_FALSE(iterator.extract()->source.value());
-        EXPECT_EQ(1, source.extract()->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(1), source.extract()->refcount());
     }
     context.vm().run_heap_reclamation();
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)

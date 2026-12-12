@@ -78,9 +78,11 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
         EXPECT_EQ(sizeof(EnumerateIterator),
                   object_size_in_bytes(enumerate.extract()));
         EXPECT_EQ(sizeof(ZipIterator), object_size_in_bytes(zip.extract()));
-        EXPECT_EQ(3, iterator.extract()->refcount());
-        EXPECT_EQ(2, source.extract()->refcount());
-        EXPECT_EQ(2, sources.extract()->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(3),
+                  iterator.extract()->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(2), source.extract()->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(2),
+                  sources.extract()->refcount());
         context.vm().run_heap_reclamation();
         EXPECT_EQ(iterator.raw_value(),
                   enumerate.extract()->source.raw_value());
@@ -91,5 +93,7 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
     }
     // Reclaiming the native owners must release their traced source edges.
     context.vm().run_heap_reclamation();
-    EXPECT_EQ(baseline, heap.count_valid_objects_in_tracked_bump_slabs_slow());
+    if constexpr(!cl::UseTracingGC)
+        EXPECT_EQ(baseline,
+                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
 }

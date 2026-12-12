@@ -7,6 +7,7 @@
 #include "compiler/compilation_unit.h"
 #include "compiler/parser.h"
 #include "compiler/tokenizer.h"
+#include "memory/gc_config.h"
 #include "memory/heap_reclamation.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
@@ -91,7 +92,8 @@ namespace cl
         : machine(_machine), code_cache_(_code_cache),
           safepoint_requested_ptr(machine->safepoint_requested_ptr()),
           refcounted_heap(&machine->get_slab_pool(),
-                          machine->safepoint_requested_ptr()),
+                          UseTracingGC ? nullptr
+                                       : machine->safepoint_requested_ptr()),
           stack(1024 * 1024)
     {
         assert(code_cache_ != nullptr);
@@ -552,6 +554,9 @@ namespace cl
 
     void ThreadState::add_to_zero_count_table_if_needed(HeapObject *obj)
     {
+        if constexpr(UseTracingGC)
+            return;
+
         assert(obj != nullptr);
         assert((reinterpret_cast<uintptr_t>(obj) & value_ptr_mask) ==
                value_refcounted_ptr_tag);

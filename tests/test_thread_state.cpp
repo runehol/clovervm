@@ -13,6 +13,7 @@
 #include "object_model/shape.h"
 #include "object_model/shape_key.h"
 #include "object_model/value_string.h"
+#include "object_model/vm_array.h"
 #include "runtime/exception_object.h"
 
 #include <gtest/gtest.h>
@@ -91,8 +92,49 @@ namespace cl
         EXPECT_EQ(zct_size_before, thread->zero_count_table_size());
     }
 
+    TEST(ThreadState, ReplacingSlotsReportsOnlyCountedLastOwners)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active_thread(thread);
+        auto name = context.vm().get_or_create_interned_string_value(L"attr");
+        auto *cls = thread->make_internal_raw<ClassObject>(
+            name, 0, context.vm().list_class(), NativeLayoutId::List);
+        auto *list = thread->make_internal_raw<List>(cls);
+        auto *property = thread->make_object_raw<String>(L"property");
+        auto *element = thread->make_object_raw<String>(L"element");
+        auto *replacement = thread->make_object_raw<String>(L"replacement");
+        Value value = Value::from_oop(replacement);
+        ASSERT_TRUE(
+            list->set_own_property(name, Value::from_oop(property)).value());
+        auto location = list->get_shape()->resolve_present_property(name);
+        ValueArray<Value> cells;
+        cells.push_back(Value::from_oop(element));
+        ASSERT_EQ(test::expected_refcount(1), property->refcount());
+        ASSERT_EQ(test::expected_refcount(1), element->refcount());
+
+        auto *old_property =
+            list->write_existing_storage_location_returning_zero_ref(location,
+                                                                     value);
+        auto *old_element = cells.write_slot_returning_zero_ref(0, value);
+        EXPECT_EQ(UseTracingGC ? nullptr : property, old_property);
+        EXPECT_EQ(UseTracingGC ? nullptr : element, old_element);
+        EXPECT_EQ(value, list->read_storage_location(location));
+        EXPECT_EQ(value, cells[0]);
+        EXPECT_EQ(test::expected_refcount(2), replacement->refcount());
+        thread->add_to_zero_count_table_if_needed(property);
+        thread->add_to_zero_count_table_if_needed(element);
+        EXPECT_EQ(!UseTracingGC,
+                  thread->zero_count_table_contains_for_testing(property));
+        EXPECT_EQ(!UseTracingGC,
+                  thread->zero_count_table_contains_for_testing(element));
+    }
+
     TEST(ThreadState, ZeroRefcountEnqueueIsUnique)
     {
+        if constexpr(cl::UseTracingGC)
+            GTEST_SKIP() << "Requires deferred reference counting";
+
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
@@ -110,6 +152,9 @@ namespace cl
 
     TEST(ThreadState, DecrefToZeroDoesNotDuplicateExistingZctEntry)
     {
+        if constexpr(cl::UseTracingGC)
+            GTEST_SKIP() << "Requires deferred reference counting";
+
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
@@ -130,6 +175,9 @@ namespace cl
 
     TEST(ThreadState, AdoptReclamationStateMovesZctOwnership)
     {
+        if constexpr(cl::UseTracingGC)
+            GTEST_SKIP() << "Requires deferred reference counting";
+
         test::VmTestContext context;
         ThreadState *parent = context.thread();
         size_t parent_zct_size = parent->zero_count_table_size();
@@ -163,6 +211,9 @@ namespace cl
 
     TEST(ThreadState, OwnedValueOverwriteEnqueuesReleasedObject)
     {
+        if constexpr(cl::UseTracingGC)
+            GTEST_SKIP() << "Requires deferred reference counting";
+
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
@@ -183,6 +234,9 @@ namespace cl
 
     TEST(ThreadState, MemberValueOverwriteEnqueuesReleasedObject)
     {
+        if constexpr(cl::UseTracingGC)
+            GTEST_SKIP() << "Requires deferred reference counting";
+
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);

@@ -385,6 +385,9 @@ TEST(PersistentRoots, SafepointTraceMarksCompactStopIterationPayload)
 
 TEST(PersistentRoots, CachedShapeKeepsZeroCountObjectAliveUntilCacheIsRestored)
 {
+    if constexpr(cl::UseTracingGC)
+        GTEST_SKIP() << "Requires deferred reference counting";
+
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);

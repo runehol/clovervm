@@ -85,7 +85,8 @@ namespace cl
 
         ASSERT_TRUE(slab_has_valid_object(shape_slab, general_shape));
         EXPECT_NE(HeapLifecycleState::Dead, general_shape->lifecycle_state());
-        EXPECT_GT(general_shape->refcount(), 0);
+        if constexpr(!UseTracingGC)
+            EXPECT_GT(general_shape->refcount(), 0);
         EXPECT_EQ(general_shape, thread->get_exact_dict_general_shape());
         EXPECT_EQ(context.vm().dict_class(), general_shape->get_class());
         EXPECT_GE(
@@ -174,7 +175,16 @@ namespace cl
         EXPECT_TRUE(roots.contains(reinterpret_cast<HeapObject *>(0x1010)));
     }
 
-    TEST(HeapReclamation, ZctProcessingRestoresPositiveRefcountEntry)
+    class RCReclamation : public testing::Test
+    {
+        void SetUp() override
+        {
+            if constexpr(UseTracingGC)
+                GTEST_SKIP() << "Requires deferred reference counting";
+        }
+    };
+
+    TEST_F(RCReclamation, ZctProcessingRestoresPositiveRefcountEntry)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -195,7 +205,7 @@ namespace cl
     }
 
 #ifndef NDEBUG
-    TEST(HeapReclamation, ZctProcessingRejectsDuplicateZctEntry)
+    TEST_F(RCReclamation, ZctProcessingRejectsDuplicateZctEntry)
     {
         test::VmTestContext context;
         ThreadState *thread = context.vm().make_new_thread();
@@ -214,7 +224,7 @@ namespace cl
             "duplicate heap object in zero count table");
     }
 
-    TEST(HeapReclamation, ReclamationRejectsDuplicateEntryAcrossThreadZcts)
+    TEST_F(RCReclamation, ReclamationRejectsDuplicateEntryAcrossThreadZcts)
     {
         EXPECT_DEATH(
             {
@@ -239,7 +249,7 @@ namespace cl
     }
 #endif
 
-    TEST(HeapReclamation, ZctProcessingKeepsStackRootedZeroEntry)
+    TEST_F(RCReclamation, ZctProcessingKeepsStackRootedZeroEntry)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -259,7 +269,7 @@ namespace cl
         *slot = Value::not_present();
     }
 
-    TEST(HeapReclamation, FullReclamationReclaimsUnrootedZctEntry)
+    TEST_F(RCReclamation, FullReclamationReclaimsUnrootedZctEntry)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -285,7 +295,7 @@ namespace cl
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(object));
     }
 
-    TEST(HeapReclamation, ZctProcessingReclaimsCascadedChild)
+    TEST_F(RCReclamation, ZctProcessingReclaimsCascadedChild)
     {
         test::VmTestContext context;
         ThreadState *thread = context.vm().make_new_thread();
@@ -320,7 +330,7 @@ namespace cl
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(child));
     }
 
-    TEST(HeapReclamation, StringIteratorRetainsSourceAndReclaimsItWithOwner)
+    TEST_F(RCReclamation, StringIteratorRetainsSourceAndReclaimsItWithOwner)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -358,7 +368,7 @@ namespace cl
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(source_ptr));
     }
 
-    TEST(HeapReclamation, NativeObjectOverflowStorageReleasesChild)
+    TEST_F(RCReclamation, NativeObjectOverflowStorageReleasesChild)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -381,7 +391,7 @@ namespace cl
         EXPECT_FALSE(slab_has_valid_object(child_slab, child));
     }
 
-    TEST(HeapReclamation, CodeObjectReleasesOwnershipBeforeNativeDestruction)
+    TEST_F(RCReclamation, CodeObjectReleasesOwnershipBeforeNativeDestruction)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -424,7 +434,7 @@ namespace cl
         EXPECT_EQ(zct_size, thread->zero_count_table_size());
     }
 
-    TEST(HeapReclamation, CodeObjectCustomReleaseReclaimsConstantTableChild)
+    TEST_F(RCReclamation, CodeObjectCustomReleaseReclaimsConstantTableChild)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -487,7 +497,7 @@ namespace cl
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(module));
     }
 
-    TEST(HeapReclamation, ShapeReleasesOwnershipBeforeNativeDestruction)
+    TEST_F(RCReclamation, ShapeReleasesOwnershipBeforeNativeDestruction)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -523,7 +533,7 @@ namespace cl
         EXPECT_EQ(zct_size, thread->zero_count_table_size());
     }
 
-    TEST(HeapReclamation, ShapeCustomReleaseReclaimsTransitionTarget)
+    TEST_F(RCReclamation, ShapeCustomReleaseReclaimsTransitionTarget)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -561,7 +571,7 @@ namespace cl
             thread->zero_count_table_contains_for_testing(child_shape));
     }
 
-    TEST(HeapReclamation, HeapPtrArrayBackingReclaimsFakeValuePointerCell)
+    TEST_F(RCReclamation, HeapPtrArrayBackingReclaimsFakeValuePointerCell)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -593,7 +603,7 @@ namespace cl
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(child));
     }
 
-    TEST(HeapReclamation, FullReclamationReclaimsCompactDynamicObject)
+    TEST_F(RCReclamation, FullReclamationReclaimsCompactDynamicObject)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -625,7 +635,7 @@ namespace cl
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(child));
     }
 
-    TEST(HeapReclamation, FullReclamationReleasesInactiveSlab)
+    TEST_F(RCReclamation, FullReclamationReleasesInactiveSlab)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -661,7 +671,7 @@ namespace cl
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(target));
     }
 
-    TEST(HeapReclamation, FullReclamationReleasesDedicatedLargeSlab)
+    TEST_F(RCReclamation, FullReclamationReleasesDedicatedLargeSlab)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -688,7 +698,7 @@ namespace cl
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(tuple));
     }
 
-    TEST(HeapReclamation, EpochScanReclaimsUnrootedYoungZeroRefcountObject)
+    TEST_F(RCReclamation, EpochScanReclaimsUnrootedYoungZeroRefcountObject)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -709,7 +719,7 @@ namespace cl
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(tuple));
     }
 
-    TEST(HeapReclamation, EpochScanMovesRootedYoungZeroRefcountObjectToZct)
+    TEST_F(RCReclamation, EpochScanMovesRootedYoungZeroRefcountObjectToZct)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -736,7 +746,7 @@ namespace cl
         EXPECT_TRUE(thread->zero_count_table_contains_for_testing(tuple));
     }
 
-    TEST(HeapReclamation, EpochScanIgnoresPositiveRefcountObject)
+    TEST_F(RCReclamation, EpochScanIgnoresPositiveRefcountObject)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -767,7 +777,7 @@ namespace cl
         context.vm().run_heap_reclamation();
     }
 
-    TEST(HeapReclamation, EpochScanIgnoresNonNormalYoungObjects)
+    TEST_F(RCReclamation, EpochScanIgnoresNonNormalYoungObjects)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();

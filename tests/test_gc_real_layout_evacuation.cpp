@@ -749,14 +749,17 @@ namespace
         shape->make_non_moving();
         auto *next = shape->derive_transition(name, ShapeTransitionVerb::Add);
         ASSERT_EQ(shape, next->get_previous_shape());
-        ASSERT_EQ(1, next->refcount());
-        ASSERT_EQ(2, dead_child->refcount());
-        ASSERT_EQ(2, live_child->refcount());
+        ASSERT_EQ(cl::test::expected_refcount(1), next->refcount());
+        ASSERT_EQ(cl::test::expected_refcount(2), dead_child->refcount());
+        ASSERT_EQ(cl::test::expected_refcount(2), live_child->refcount());
 
-        auto expect_deferred = [&](HeapObject *child) {
+        auto expect_released = [&](HeapObject *child) {
             EXPECT_EQ(0, child->refcount());
-            EXPECT_EQ(HeapLifecycleState::InZct, child->lifecycle_state());
-            EXPECT_TRUE(thread->zero_count_table_contains_for_testing(child));
+            EXPECT_EQ(UseTracingGC ? HeapLifecycleState::Normal
+                                   : HeapLifecycleState::InZct,
+                      child->lifecycle_state());
+            EXPECT_EQ(!UseTracingGC,
+                      thread->zero_count_table_contains_for_testing(child));
         };
         // Every slot in this fixture holds a constructed native owner.
         // Exercise destruction alone, without the RC custom release pass.
@@ -794,10 +797,10 @@ namespace
             });
             EXPECT_TRUE(pending.empty());
         }
-        expect_deferred(next);
-        expect_deferred(dead_child);
+        expect_released(next);
+        expect_released(dead_child);
         EXPECT_FALSE(pool.contains_active_address_for_testing(shape));
-        EXPECT_EQ(2, live_child->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(2), live_child->refcount());
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(live_child));
         EXPECT_EQ(live_child, live->constant_table.front().value().as.ptr);
         EXPECT_EQ(live_child, live->inline_caches.expanded_call_caches.front()
@@ -818,8 +821,8 @@ namespace
             destroy(slot);
         });
         EXPECT_TRUE(pending.empty());
-        expect_deferred(live_child);
-        expect_deferred(replacement_child);
+        expect_released(live_child);
+        expect_released(replacement_child);
         EXPECT_FALSE(pool.contains_active_address_for_testing(live));
     }
 

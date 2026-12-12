@@ -2437,6 +2437,9 @@ TEST(Dict, SetItemOverwritesExistingValue)
 
 TEST(Dict, SetItemOverwriteEnqueuesOverwrittenObject)
 {
+    if constexpr(cl::UseTracingGC)
+        GTEST_SKIP() << "Requires deferred reference counting";
+
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
@@ -3621,7 +3624,7 @@ namespace
             auto hint_name = context.vm().get_or_create_interned_string_value(
                 L"__length_hint__");
             const int64_t owned_source_count = source.extract()->refcount();
-            ASSERT_EQ(2, owned_source_count);
+            ASSERT_EQ(cl::test::expected_refcount(2), owned_source_count);
             context.vm().run_heap_reclamation();
             ASSERT_FALSE(
                 thread->call_clovervm_method(iterator.raw_value(), next_name)
@@ -3665,7 +3668,8 @@ namespace
                         : L"dictionary changed size during iteration");
             }
             thread->clear_pending_exception();
-            EXPECT_EQ(terminal_kind == 2 ? 2 : 1, source.extract()->refcount());
+            EXPECT_EQ(cl::test::expected_refcount(terminal_kind == 2 ? 2 : 1),
+                      source.extract()->refcount());
             EXPECT_EQ(Value::from_smi(0), thread->call_clovervm_method(
                                               iterator.raw_value(), hint_name));
             source = thread->make_object_value<Dict>();
@@ -3678,7 +3682,7 @@ namespace
             // Sticky size errors keep the original source (and its payload)
             // alive. Exhaustion and key errors release it while i stays alive.
             EXPECT_EQ(
-                terminal_kind == 2,
+                cl::UseTracingGC || terminal_kind == 2,
                 context.vm()
                     .get_slab_pool()
                     .contains_active_address_for_testing(payload_address));

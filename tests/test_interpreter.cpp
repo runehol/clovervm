@@ -6952,10 +6952,12 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
 
     ASSERT_FALSE(result.is_exception_marker());
     ASSERT_NE(nullptr, g_every_safepoint_reclamation_target_address);
-    EXPECT_LT(heap.count_valid_objects_in_tracked_bump_slabs_slow(),
-              g_every_safepoint_reclamation_valid_objects);
-    EXPECT_FALSE(heap.contains_active_address_for_testing(
-        g_every_safepoint_reclamation_target_address));
+    if constexpr(!cl::UseTracingGC)
+        EXPECT_LT(heap.count_valid_objects_in_tracked_bump_slabs_slow(),
+                  g_every_safepoint_reclamation_valid_objects);
+    EXPECT_EQ(cl::UseTracingGC,
+              heap.contains_active_address_for_testing(
+                  g_every_safepoint_reclamation_target_address));
     EXPECT_FALSE(
         thread->zero_count_table_contains_for_testing(static_cast<HeapObject *>(
             g_every_safepoint_reclamation_target_address)));

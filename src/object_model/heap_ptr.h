@@ -1,6 +1,7 @@
 #ifndef CL_HEAP_PTR_H
 #define CL_HEAP_PTR_H
 
+#include "memory/gc_config.h"
 #include "object_model/heap_object.h"
 #include "object_model/value_tags.h"
 #include <cassert>
@@ -23,6 +24,9 @@ namespace cl
 
     static inline HeapObject *incref_heap_ptr(HeapObject *obj)
     {
+        if constexpr(UseTracingGC)
+            return obj;
+
         assert(obj == nullptr || heap_ptr_is_refcounted(obj) ||
                heap_ptr_is_interned(obj));
         if(heap_ptr_is_refcounted(obj))
@@ -43,6 +47,9 @@ namespace cl
 
     static inline void decref_heap_ptr(HeapObject *obj)
     {
+        if constexpr(UseTracingGC)
+            return;
+
         assert(obj == nullptr || heap_ptr_is_refcounted(obj) ||
                heap_ptr_is_interned(obj));
         if(heap_ptr_is_refcounted(obj) && --obj->refcount() == 0)

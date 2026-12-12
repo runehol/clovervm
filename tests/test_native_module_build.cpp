@@ -405,8 +405,11 @@ run_import()
             ASSERT_TRUE(has_native_layout<Float>(*handle_slot));
             ASSERT_TRUE(has_native_layout<List>(*importer_slot));
             EXPECT_EQ(0, handle_slot->as.ptr->refcount());
-            EXPECT_GT(obs.first->refcount(), 0);
-            EXPECT_GT(obs.second->refcount(), 0);
+            if constexpr(!cl::UseTracingGC)
+            {
+                EXPECT_GT(obs.first->refcount(), 0);
+                EXPECT_GT(obs.second->refcount(), 0);
+            }
 
             auto *list = importer_slot->get_ptr<List>();
             ASSERT_EQ(1u, list->size());

@@ -585,12 +585,14 @@ TEST(NativeLayoutDescriptor, CellOwnsAndTracesItsCurrentValue)
 
     cell.extract()->set_value(first.raw_value());
     EXPECT_EQ(first.raw_value(), cell.extract()->value());
-    EXPECT_EQ(first_refcount + 1, first.extract()->refcount());
+    EXPECT_EQ(first_refcount + cl::test::expected_refcount(1),
+              first.extract()->refcount());
 
     cell.extract()->set_value(second.raw_value());
     EXPECT_EQ(second.raw_value(), cell.extract()->value());
     EXPECT_EQ(first_refcount, first.extract()->refcount());
-    EXPECT_EQ(second_refcount + 1, second.extract()->refcount());
+    EXPECT_EQ(second_refcount + cl::test::expected_refcount(1),
+              second.extract()->refcount());
 
     size_t value_slots = 0;
     visit_strong_reference_slots(cell.extract(), [&](HeapReferenceSlot slot) {
@@ -647,7 +649,8 @@ TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritableAndReleased)
     {
         Owned<TValue<Function>> fn(thread->make_object_value<Function>(
             code.value(), Optional<TValue<String>>::none()));
-        ASSERT_EQ(refs + 3, original.extract()->refcount());
+        ASSERT_EQ(refs + cl::test::expected_refcount(3),
+                  original.extract()->refcount());
         auto rewrite = [&](String *from, String *to) {
             visit_strong_reference_slots(fn.extract(),
                                          [&](HeapReferenceSlot slot) {
@@ -663,8 +666,10 @@ TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritableAndReleased)
             EXPECT_EQ(replacement.raw_value(),
                       fn.extract()->get_own_property(interned_string(field)));
         }
-        EXPECT_EQ(refs + 3, original.extract()->refcount());
-        EXPECT_EQ(1, replacement.extract()->refcount());
+        EXPECT_EQ(refs + cl::test::expected_refcount(3),
+                  original.extract()->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(1),
+                  replacement.extract()->refcount());
         rewrite(replacement.extract(), original.extract());
     }
     context.vm().run_heap_reclamation();
@@ -869,7 +874,7 @@ TEST(NativeHandle, OverflowStorageRetainsValuesButFrameStorageDoesNot)
     EXPECT_EQ(0, overflow_float->refcount());
     clover_handle overflow_handle =
         allocate_handle(&handle_context, Value::from_oop(overflow_float));
-    EXPECT_EQ(1, overflow_float->refcount());
+    EXPECT_EQ(cl::test::expected_refcount(1), overflow_float->refcount());
     EXPECT_EQ(Value::from_oop(overflow_float), resolve_handle(overflow_handle));
 }
 
@@ -914,8 +919,10 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
         EXPECT_EQ(Value::from_oop(frame_float), resolve_handle(frame_handle));
         EXPECT_EQ(Value::from_oop(overflow_float),
                   resolve_handle(overflow_handle));
-        EXPECT_TRUE(thread->zero_count_table_contains_for_testing(frame_float));
-        EXPECT_TRUE(thread->zero_count_table_contains_for_testing(first_chunk));
+        EXPECT_EQ(!cl::UseTracingGC,
+                  thread->zero_count_table_contains_for_testing(frame_float));
+        EXPECT_EQ(!cl::UseTracingGC,
+                  thread->zero_count_table_contains_for_testing(first_chunk));
         EXPECT_DOUBLE_EQ(1.5, frame_float->value());
         EXPECT_DOUBLE_EQ(2.5, overflow_float->value());
     }

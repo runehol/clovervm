@@ -1,6 +1,7 @@
 #ifndef CL_VALUE_H
 #define CL_VALUE_H
 
+#include "memory/gc_config.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/object.h"
 #include "util/compiler.h"
@@ -281,6 +282,12 @@ namespace cl
                     slots = overflow_slots->slot_value_base();
                     break;
                 }
+        }
+
+        if constexpr(UseTracingGC)
+        {
+            slots[location.physical_idx] = value;
+            return nullptr;
         }
 
         Value old_value = slots[location.physical_idx];

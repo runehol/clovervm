@@ -1,4 +1,5 @@
 #include "runtime/virtual_machine.h"
+#include "memory/gc_config.h"
 
 #include "api/clover_entry.h"
 #include "api/extension_handle.h"
@@ -627,6 +628,9 @@ namespace cl
 
     void VirtualMachine::run_heap_reclamation()
     {
+        if constexpr(UseTracingGC)
+            return;
+
         ReclamationRootSet roots =
             collect_reclamation_roots_from_threads(threads);
         visit_persistent_root_slots([&roots](HeapReferenceSlot slot) {

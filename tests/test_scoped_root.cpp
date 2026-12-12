@@ -162,6 +162,9 @@ TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
 
 TEST(ScopedRoot, ReclamationProtectsOnlyCurrentlyRegisteredReferents)
 {
+    if constexpr(cl::UseTracingGC)
+        GTEST_SKIP() << "Requires deferred reference counting";
+
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
@@ -256,7 +259,8 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
         TraceExpectation registered{list, child.as.ptr, true, unrooted_list,
                                     unrooted_child.as.ptr};
         check_at_poll(registered);
-        ASSERT_TRUE(thread.zero_count_table_contains_for_testing(list));
+        ASSERT_EQ(!cl::UseTracingGC,
+                  thread.zero_count_table_contains_for_testing(list));
         EXPECT_EQ(Value::from_oop(list), cell);
         ASSERT_EQ(1u, list->size());
         EXPECT_EQ(child, list->item_unchecked(0));

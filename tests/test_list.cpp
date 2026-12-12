@@ -109,7 +109,7 @@ TEST(List, ReserveTransfersBackingElementOwnership)
     list->reserve(8);
 
     EXPECT_EQ(Value::from_oop(item), list->item_unchecked(0));
-    EXPECT_EQ(1, item->refcount());
+    EXPECT_EQ(cl::test::expected_refcount(1), item->refcount());
 }
 
 TEST(List, CheckedIndexingSupportsNegativeIndices)
@@ -131,6 +131,9 @@ TEST(List, CheckedIndexingSupportsNegativeIndices)
 
 TEST(List, SetItemUncheckedEnqueuesOverwrittenObject)
 {
+    if constexpr(cl::UseTracingGC)
+        GTEST_SKIP() << "Requires deferred reference counting";
+
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
@@ -226,7 +229,8 @@ TEST(List, ToTupleRetainsElementsAndPreservesSource)
     source.extract()->append(Value::from_smi(42));
     int32_t refs_before = element.extract()->refcount();
     Owned<TValue<Tuple>> tuple(source.extract()->to_tuple(thread));
-    EXPECT_EQ(refs_before + 1, element.extract()->refcount());
+    EXPECT_EQ(refs_before + cl::test::expected_refcount(1),
+              element.extract()->refcount());
     ASSERT_EQ(2u, tuple.extract()->size());
     EXPECT_EQ(element.raw_value(), tuple.extract()->item_unchecked(0));
     EXPECT_EQ(Value::from_smi(42), tuple.extract()->item_unchecked(1));
@@ -772,7 +776,8 @@ keys
     List *observed = keys.value().get_ptr<List>();
     ASSERT_EQ(5u, observed->size());
     for(size_t index = 0; index < observed->size(); ++index)
-        EXPECT_EQ(1, observed->item_unchecked(index).get_ptr()->refcount());
+        EXPECT_EQ(cl::test::expected_refcount(1),
+                  observed->item_unchecked(index).get_ptr()->refcount());
 }
 
 TEST(List, SortAcceptsCallableInstanceKeys)

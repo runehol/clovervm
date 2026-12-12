@@ -237,6 +237,9 @@ TEST(VMPersistentRoots, DispatchNameRewritesPreserveNativePointersAndScalars)
 
 TEST(VMPersistentRoots, ReclamationCombinesVMAndThreadRoots)
 {
+    if constexpr(cl::UseTracingGC)
+        GTEST_SKIP() << "Requires deferred reference counting";
+
     test::VmTestContext context;
     VirtualMachine &vm = context.vm();
     ThreadState &thread = *context.thread();
@@ -318,7 +321,8 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
 
     vm.set_global_builtins_module(module);
     check_at_poll(true);
-    bool survived = thread.zero_count_table_contains_for_testing(module);
+    bool survived = cl::UseTracingGC ||
+                    thread.zero_count_table_contains_for_testing(module);
     EXPECT_EQ(module, vm.global_builtins_module().extract());
     if(survived)
         EXPECT_EQ(child, module->get_own_property(attribute));
