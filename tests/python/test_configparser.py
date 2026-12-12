@@ -46,6 +46,40 @@ assert p.getint("Zulu", "number", vars={"number": "\uff11_\uff12"}) == 12
 assert p.getfloat("Zulu", "size", vars={"size": "\u0661.\u0662"}) == 1.2
 assert p.getboolean("Zulu", "BOOLEAN", vars={"boolean": "oFF"}) is False
 
+def check_items():
+    parser = RawConfigParser({"first": "default", "Shared": "default"}, default_section="BASE")
+    parser.read_string("[s]\nlast = %(first)s\nSHARED = section\n[empty]\n")
+    expected = [("first", "default"), ("shared", "section"), ("last", "%(first)s")]
+    items = parser.items("s")
+    assert items == expected
+    items.clear()
+    assert parser.items(section="s", raw=True) == expected
+    assert parser.items("s", True, {"FIRST": None, "SHARED": 41, "shared": 42, "extra": 1}) == [
+        ("first", None), ("shared", 42), ("last", "%(first)s"),
+    ]
+    assert parser.items("BASE", vars={"shared": 42}) == [("first", "default"), ("shared", 42)]
+    assert parser.items("empty") == [("first", "default"), ("shared", "default")]
+    assert RawConfigParser().items(DEFAULTSECT, vars={"extra": 1}) == []
+
+    for section in (DEFAULTSECT, "", None, "missing"):
+        try:
+            parser.items(section)
+        except NoSectionError as error:
+            assert error.section == section
+            assert isinstance(error.__context__, KeyError)
+        else:
+            assert False
+
+    try:
+        parser.items([])
+    except TypeError:
+        pass
+    else:
+        assert False
+
+
+check_items()
+
 try:
     p.get("Zulu", "MISSING")
 except NoOptionError as error:

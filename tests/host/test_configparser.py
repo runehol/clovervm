@@ -39,7 +39,7 @@ def snapshot(config, inputs, file):
         values = []
         for option in options:
             values.append(parser.get(section, option))
-        state.append((section, options, values))
+        state.append((section, options, values, parser.items(section)))
     return outcomes, list(parser.defaults().items()), state
 '''
 

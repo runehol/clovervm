@@ -384,8 +384,141 @@ def check_read_dict_pair_failure():
     assert parser.options("t") == ["kept"]
 
 
+def check_items_snapshot():
+    events = []
+    override = object()
+    parser = RawConfigParser({"first": "default", "shared": "default"})
+    parser.read_string("[s]\nshared=section\nlast=original")
+
+    class Section(str):
+        def __hash__(self):
+            self.events.append("section hash")
+            self.parser.defaults()["first"] = "changed in lookup"
+            return hash("s")
+
+    class Vars:
+        def __init__(self, events, parser, override):
+            self.events = events
+            self.parser = parser
+            self.override = override
+
+        def __bool__(self):
+            self.events.append("vars bool")
+            self.parser.defaults()["extra"] = "changed in vars"
+            return True
+
+        def items(self):
+            self.events.append("vars items")
+            self.parser.set("s", "last", "changed in items")
+            return iter([iter(["SHARED", self.override]), ("UNUSED", 42)])
+
+    def transform(key):
+        events.append(("transform", key))
+        return key.lower()
+
+    class Raw:
+        def __init__(self, events, parser):
+            self.events = events
+            self.parser = parser
+
+        def __bool__(self):
+            self.events.append("raw bool")
+            self.parser.remove_section("s")
+            return False
+
+    parser.optionxform = transform
+    section = Section("s")
+    section.events = events
+    section.parser = parser
+    result = parser.items(section, Raw(events, parser), Vars(events, parser, override))
+    assert events == [
+        "section hash", "vars bool", "vars items", ("transform", "last"),
+        ("transform", "SHARED"), ("transform", "UNUSED"), "raw bool",
+    ]
+    assert result == [("first", "default"), ("shared", override), ("last", "original")]
+    assert result[1][1] is override
+    assert parser.defaults() == {
+        "first": "changed in lookup", "shared": "default", "extra": "changed in vars",
+    }
+    assert parser.sections() == []
+
+
+def check_items_failures():
+    events = []
+    parser = RawConfigParser()
+    failure = RuntimeError("callback failed")
+
+    class Vars:
+        def __init__(self, events, truth, rows):
+            self.events = events
+            self.truth = truth
+            self.rows = rows
+
+        def __bool__(self):
+            self.events.append("vars bool")
+            return self.truth
+
+        def items(self):
+            self.events.append("vars items")
+            return self.rows
+
+    class Raw:
+        def __init__(self, events, failure):
+            self.events = events
+            self.failure = failure
+
+        def __bool__(self):
+            self.events.append("raw bool")
+            raise self.failure
+
+    def transform(key):
+        events.append(("transform", key))
+        if key == "fail":
+            raise failure
+        return key
+
+    parser.optionxform = transform
+    raw = Raw(events, failure)
+    try:
+        parser.items("missing", raw, Vars(events, True, []))
+    except NoSectionError:
+        assert events == []
+    else:
+        assert False
+
+    try:
+        parser.items(DEFAULTSECT, raw, Vars(events, False, []))
+    except RuntimeError as error:
+        assert error is failure
+        assert events == ["vars bool", "raw bool"]
+    else:
+        assert False
+
+    events.clear()
+    try:
+        parser.items(DEFAULTSECT, raw, Vars(events, True, [("first", 1), ("fail", 2)]))
+    except RuntimeError as error:
+        assert error is failure
+        assert events == ["vars bool", "vars items", ("transform", "first"), ("transform", "fail")]
+        assert parser.defaults() == {}
+    else:
+        assert False
+
+    events.clear()
+    row = iter(["key", "value", "surplus", "unconsumed"])
+    try:
+        parser.items(DEFAULTSECT, raw, Vars(events, True, [row]))
+    except ValueError:
+        assert events == ["vars bool", "vars items"]
+        assert next(row) == "unconsumed"
+    else:
+        assert False
+
+
 check_mutation_callbacks()
 check_write_callbacks()
 check_read_dict_callbacks(True)
 check_read_dict_callbacks(False)
 check_read_dict_pair_failure()
+check_items_snapshot()
+check_items_failures()
