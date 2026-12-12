@@ -63,6 +63,19 @@ namespace cl
         }
     }
 
+    void StableHeap::visit_mutable_slabs(
+        absl::FunctionRef<void(SlabAllocator &)> visitor)
+    {
+        for(StableSizeClass &size_class: classes)
+        {
+            size_class.visit_mutable_slabs(visitor);
+        }
+        for(SlabAllocator *slab: oversized_slabs)
+        {
+            visitor(*slab);
+        }
+    }
+
     void StableHeap::apply_sweep(FreeBitmapForSlab free_bitmap_for)
     {
         for(StableSizeClass &size_class: classes)

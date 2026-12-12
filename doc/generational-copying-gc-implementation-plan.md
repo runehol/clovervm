@@ -19,7 +19,7 @@ before enabling nursery evacuation and bulk discard.
 
 See [Stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
 for the deferred RC cache defect and open sweep decisions. The next isolated
-slice attaches scratch bitmaps to selected stable slabs. The production
+slice integrates stable marking and sweep across multiple slabs. The production
 priority is non-moving tracing reclamation under the [strong cache contract](generational-copying-gc.md#inline-cache-references).
 
 The first groundwork is already present: `Instance` reports its full extent
@@ -151,8 +151,8 @@ order for the remaining work.
 - [x] Align ordinary and oversized slab mappings to 64 KiB.
 - [x] Recover the owning slab from a managed object start via a backpointer.
 - [x] Replace RC slab lookup with the backpointer and remove `SlabAddressRegistry`.
-- [ ] Attach scratch bitmaps to selected stable slabs via
-  `SlabAllocator::collection_data`.
+- [x] Attach scratch bitmaps to selected stable slabs via
+  `SlabAllocator::collection_data` in [StableSpaces](../src/gc/stable_spaces.h).
 - [ ] Mark and sweep across multiple slabs. Verify evacuation into existing
   holes, newly acquired slabs and oversized mappings over successive collections.
 - [ ] Verify native teardown before slot reuse in isolated fixtures.
