@@ -680,9 +680,9 @@ attribute order; an implementation may compact or drop latent
 descriptors for non-fixed names as long as observable lookup and
 `__dict__` behavior remain correct.
 
-When a fresh, unflagged attribute is added to an ordinary instance Shape,
-its new Shape records the inverse delete transition in its transition
-table. That entry uses the weak predecessor link as its target.
+When a fresh, unflagged attribute is added to an ordinary instance or
+module, its new Shape records the inverse delete transition in its
+transition table. That entry uses the weak predecessor link as its target.
 
 ### Deletion
 

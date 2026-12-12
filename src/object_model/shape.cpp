@@ -332,8 +332,9 @@ namespace cl
                 get_descriptor_info(property_idx);
             ++next_property_idx;
         }
-        if(get_class()->instance_native_layout_id() ==
-               NativeLayoutId::Instance &&
+        NativeLayoutId layout = get_class()->instance_native_layout_id();
+        if((layout == NativeLayoutId::Instance ||
+            layout == NativeLayoutId::ModuleObject) &&
            !descriptor.is_latent() &&
            descriptor_flags == descriptor_flag(DescriptorFlag::None))
         {
