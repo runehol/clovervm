@@ -50,22 +50,6 @@ namespace cl
             return *reinterpret_cast<SlabAllocator *const *>(base);
         }
 
-        // Borrowed only for the duration of a collection.
-        void attach_collection_data(void *data)
-        {
-            assert(data != nullptr);
-            assert(collection_data == nullptr);
-            collection_data = data;
-        }
-
-        void detach_collection_data()
-        {
-            assert(collection_data != nullptr);
-            collection_data = nullptr;
-        }
-
-        void *get_collection_data() const { return collection_data; }
-
         void initialize(SlabMode mode, size_t offset, size_t stride = 0);
         void tracked_bump_deinitialize();
         // The caller has retired the entire slab.
@@ -217,6 +201,24 @@ namespace cl
         // The caller has retired the object before releasing its slot.
         void stable_release_slot(char *slot);
 
+        void stable_begin_collection();
+        void stable_end_collection()
+        {
+            assert(participating_in_collection);
+            participating_in_collection = false;
+        }
+
+        bool is_participating_in_collection() const
+        {
+            return participating_in_collection;
+        }
+
+        SlabBitmap &stable_scratch_bitmap()
+        {
+            assert(participating_in_collection);
+            return scratch_bitmap;
+        }
+
         SlabBitmap stable_all_free_bitmap() const;
         size_t stable_slot_index(const char *slot) const;
 
@@ -311,11 +313,14 @@ namespace cl
         SlabBitmap bitmap;
         uint32_t n_slab_pins = 0;
         SlabMode mode_ = SlabMode::Uninitialized;
+        bool participating_in_collection = false;
         size_t stable_stride = 0;
         size_t stable_slot_count = 0;
         size_t stable_word_count = 0;
         size_t stable_word_cursor = 0;
-        void *collection_data = nullptr;
+        // Valid only during participation. Do not initialize on slab
+        // acquisition.
+        SlabBitmap scratch_bitmap;
     };
 
     inline void SlabAllocator::tracked_bump_mark_valid_object(HeapObject *obj)

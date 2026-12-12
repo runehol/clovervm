@@ -151,8 +151,9 @@ order for the remaining work.
 - [x] Align ordinary and oversized slab mappings to 64 KiB.
 - [x] Recover the owning slab from a managed object start via a backpointer.
 - [x] Replace RC slab lookup with the backpointer and remove `SlabAddressRegistry`.
-- [x] Attach scratch bitmaps to selected stable slabs via
-  `SlabAllocator::collection_data` in [StableSpaces](../src/gc/stable_spaces.h).
+- [x] Prepare selected stable heaps in [StableSpaces](../src/gc/stable_spaces.h).
+- [x] Store the scratch bitmap and collection participation flag inline on
+  each slab. Verify cleanup and reuse across collections.
 - [ ] Mark and sweep across multiple slabs. Verify evacuation into existing
   holes, newly acquired slabs and oversized mappings over successive collections.
 - [ ] Verify native teardown before slot reuse in isolated fixtures.
@@ -870,25 +871,26 @@ allocator and live RC path. Stable marking and sweep remain isolated.
    and dedicated slabs. Tests that check released addresses must observe
    pool state without reading retired mappings. Keep the separate
    `EvacuationSpaces` index for moving-source selection.
-4. **Select stable slabs at collection start.** Give each `SlabAllocator`
-   a non-owning `void *collection_data = nullptr`. The collector owns and
-   interprets the pointed-to data. Record the participating heaps and visit
-   their existing slabs. For each selected stable slab, point this field at
-   a scratch free bitmap with every valid slot initially free. Keep the
-   bitmap address stable through sweep. Marking follows the backpointer
-   to the slab and reads `collection_data` directly, avoiding a hash lookup
-   per mark.
+4. **Select stable slabs at collection start.** `StableSpaces` retains
+   the participating heap pointers and visits each existing slab once.
+   `stable_begin_collection()` initializes the slab's inline scratch bitmap
+   with every valid slot free and sets its participation flag. The installed
+   bitmap still governs allocation. Marking can follow the backpointer
+   and reach the scratch word directly. On destruction, `StableSpaces`
+   revisits the heaps and ends any remaining participation. Ending a
+   collection clears only the flag. Scratch bits are invalid until the next
+   preparation.
 5. **Mark and sweep.** Clear the scratch free bit for each live selected
    slot. A copy into an existing hole consumes the installed free bit too.
-   Slabs acquired during evacuation retain a null pointer. Their installed
+   Slabs acquired during evacuation do not participate. Their installed
    bits already describe all new allocations. Enqueue and scan every fresh
    copy exactly once, including copies in these new slabs. After strong
    closure and weak repair, walk the participating heaps again. Retire dead
    slots before publishing completed bitmaps or returning empty slabs.
-   Preserve occupancy on new slabs. Clear each attachment after its last
-   use, before returning the slab to the pool or freeing the scratch data.
-   Assert that `collection_data` is null on pool return. Collect again with
-   roots removed to verify that the new slabs now participate normally.
+   Preserve occupancy on new slabs. End participation before deinitializing
+   or returning a slab to the pool. Assert that no pooled slab participates.
+   Collect again with roots removed to verify that the new slabs now
+   participate normally.
 
 Completion: the isolated algorithm preserves the test heap's reachable graph,
 and the Lean model and executable comparisons described below cover its state

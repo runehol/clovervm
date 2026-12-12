@@ -61,8 +61,8 @@ namespace cl
     void SlabPool::return_empty_slab(SlabAllocator *slab)
     {
         assert(slab != nullptr);
+        assert(!slab->is_participating_in_collection());
         assert(!slab->is_initialized());
-        assert(slab->get_collection_data() == nullptr);
         const std::lock_guard<std::mutex> lock(pool_mutex);
         if(slab->size() == slab_size)
         {

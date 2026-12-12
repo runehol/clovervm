@@ -12,24 +12,21 @@ namespace cl::gc
         for(StableHeap *heap: heaps_)
         {
             assert(heap != nullptr);
-            heap->visit_mutable_slabs([&](SlabAllocator &slab) {
-                entries_.push_back({&slab, slab.stable_all_free_bitmap()});
-            });
-        }
-
-        // Publish pointers only after the vector has stopped growing.
-        for(Entry &entry: entries_)
-        {
-            entry.slab->attach_collection_data(&entry.free_slots);
+            heap->visit_mutable_slabs(
+                [](SlabAllocator &slab) { slab.stable_begin_collection(); });
         }
     }
 
     StableSpaces::~StableSpaces()
     {
-        for(Entry &entry: entries_)
+        for(StableHeap *heap: heaps_)
         {
-            assert(free_bitmap(*entry.slab) == &entry.free_slots);
-            entry.slab->detach_collection_data();
+            heap->visit_mutable_slabs([](SlabAllocator &slab) {
+                if(slab.is_participating_in_collection())
+                {
+                    slab.stable_end_collection();
+                }
+            });
         }
     }
 }  // namespace cl::gc
