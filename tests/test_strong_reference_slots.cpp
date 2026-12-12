@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <initializer_list>
 #include <memory>
 #include <vector>
 
@@ -19,7 +18,7 @@ using namespace cl;
 namespace
 {
     void expect_references(HeapObject *object,
-                           std::initializer_list<HeapObject *> expected)
+                           const std::vector<HeapObject *> &expected)
     {
         std::vector<HeapObject *> actual;
         visit_strong_reference_slots(object, [&](HeapReferenceSlot slot) {
@@ -46,7 +45,7 @@ namespace
     }
 }  // namespace
 
-TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsButNotWeakCaches)
+TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsAndTracingCacheSlots)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -81,10 +80,10 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsButNotWeakCaches)
     // Include both an absent plan and an owned plan in external native storage.
     caches.expanded_call_caches.resize(2);
     auto &expanded = caches.expanded_call_caches.back();
-    OwnedHeapPtr<ValidityCell> weak_cell(
+    OwnedHeapPtr<ValidityCell> guard_cell(
         thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable));
-    expanded.guard = CallTargetGuard::exact(name.extract(), weak_cell.get());
+    expanded.guard = CallTargetGuard::exact(name.extract(), guard_cell.get());
     expanded.binding_plan = std::make_unique<ExpandedCallCachedPlan>();
     expanded.binding_plan->keyword_names.emplace_back(name.value());
     expanded.binding_plan->keyword_names.emplace_back(name.value());
@@ -96,12 +95,26 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsButNotWeakCaches)
     int32_t name_refs = name.extract()->refcount();
     int32_t replacement_refs = replacement.extract()->refcount();
     size_t zct_size = thread->zero_count_table_size();
-    expect_references(code.get(),
-                      {code.get()->get_shape(), overflow.get(), module.get(),
-                       scope.get(), name.extract(), name.extract(),
-                       name.extract(), nullptr, names_backing, indexes_backing,
-                       name.extract(), name.extract(), nullptr, name.extract(),
-                       name.extract()});
+    std::vector<HeapObject *> expected{code.get()->get_shape(),
+                                       overflow.get(),
+                                       module.get(),
+                                       scope.get(),
+                                       name.extract(),
+                                       name.extract(),
+                                       name.extract(),
+                                       nullptr,
+                                       names_backing,
+                                       indexes_backing,
+                                       name.extract(),
+                                       name.extract(),
+                                       nullptr,
+                                       name.extract(),
+                                       name.extract()};
+    if constexpr(UseTracingGC)
+        expected.insert(expected.end(),
+                        {name.extract(), name.extract(), guard_cell.get(),
+                         code.get()->get_shape()});
+    expect_references(code.get(), expected);
 
     size_t rewrites = 0;
     visit_strong_reference_slots(code.get(), [&](HeapReferenceSlot slot) {
@@ -111,7 +124,7 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsButNotWeakCaches)
             ++rewrites;
         }
     });
-    EXPECT_EQ(7u, rewrites);
+    EXPECT_EQ(UseTracingGC ? 9u : 7u, rewrites);
     EXPECT_EQ(replacement.value(), code.get()->name.value());
     EXPECT_EQ(replacement.raw_value(),
               code.get()->lexical_qualname.raw_value());
@@ -123,9 +136,10 @@ TEST(StrongReferenceSlots, CodeObjectVisitsOwnedCellsButNotWeakCaches)
               expanded.binding_plan->keyword_names[0].value());
     EXPECT_EQ(replacement.value(),
               expanded.binding_plan->keyword_names[1].value());
-    EXPECT_EQ(name.extract(), caches.function_call_caches[0].guard.identity);
-    EXPECT_EQ(name.extract(), expanded.guard.identity);
-    EXPECT_EQ(weak_cell.get(), expanded.guard.validity_cell);
+    auto *guard_name = UseTracingGC ? replacement.extract() : name.extract();
+    EXPECT_EQ(guard_name, caches.function_call_caches[0].guard.identity);
+    EXPECT_EQ(guard_name, expanded.guard.identity);
+    EXPECT_EQ(guard_cell.get(), expanded.guard.validity_cell);
     // Neither the module nor the VM-array backing is recursively scanned.
     EXPECT_EQ(name.raw_value(), code.get()->function_keyword_remap.name_at(0));
     EXPECT_EQ(name_refs, name.extract()->refcount());

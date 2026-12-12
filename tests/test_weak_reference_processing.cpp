@@ -1,6 +1,7 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc/strong_closure.h"
 #include "memory/native_layout_descriptor.h"
 #include "object_model/function.h"
 #include "object_model/shape.h"
@@ -120,6 +121,25 @@ namespace
             return result;
         }
 
+        void rewrite_cache_targets(bool reverse = false)
+        {
+            if constexpr(UseTracingGC)
+            {
+                EXPECT_TRUE(units().empty());
+                owner.get()->inline_caches.visit_strong_slots(
+                    [&](HeapReferenceSlot slot) {
+                        slot.rewrite_pointer(
+                            resolve(slot.load_pointer(), reverse));
+                    });
+            }
+            else
+            {
+                repair_late_units(owner.get(), [&](HeapObject *target) {
+                    return resolve(target, reverse);
+                });
+            }
+        }
+
         void populate()
         {
             InlineCacheTables &caches = owner.get()->inline_caches;
@@ -219,12 +239,53 @@ namespace
             op.resume_index = 9;
         }
     };
+
+    class WeakCacheRepair : public WeakReferenceProcessing
+    {
+        void SetUp() override
+        {
+            if constexpr(UseTracingGC)
+                GTEST_SKIP() << "Tracing caches have no weak repair units";
+        }
+    };
 }  // namespace
+
+TEST_F(WeakReferenceProcessing, InvalidGuardMissesUntilReplaced)
+{
+    auto &call = owner.get()->inline_caches.function_call_caches.emplace_back();
+    call.guard = CallTargetGuard::exact(old_function.get(), old_cell.get());
+    Value callable = Value::from_oop(old_function.get());
+    ASSERT_TRUE(call.guard.matches(callable));
+    old_cell.get()->invalidate();
+
+    auto trace = [&] {
+        gc::CloverHeapAdapter marks;
+        gc::StrongClosure<gc::CloverHeapAdapter> closure(marks);
+        closure.add_root_object(owner.get());
+        closure.drain();
+        return marks;
+    };
+    auto invalid = trace();
+    EXPECT_FALSE(call.guard.matches(callable));
+    EXPECT_EQ(UseTracingGC, invalid.is_marked(old_cell.get()));
+    EXPECT_EQ(UseTracingGC, invalid.is_marked(old_function.get()));
+
+    call.guard = CallTargetGuard::exact(new_function.get(), new_cell.get());
+    auto replaced = trace();
+    EXPECT_FALSE(replaced.is_marked(old_cell.get()));
+    EXPECT_FALSE(replaced.is_marked(old_function.get()));
+    EXPECT_EQ(UseTracingGC, replaced.is_marked(new_cell.get()));
+    EXPECT_EQ(UseTracingGC, replaced.is_marked(new_function.get()));
+    EXPECT_TRUE(call.guard.matches(Value::from_oop(new_function.get())));
+}
 
 TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
 {
     populate();
     auto &caches = owner.get()->inline_caches;
+    auto property = caches.attribute_read_caches.back();
+    property.plan.kind = AttributeReadPlanKind::ExactPropertyGet;
+    caches.attribute_read_caches.push_back(property);
     auto *keyword_storage =
         caches.keyword_call_caches[0].keyword_dest_regs.get();
     auto *plan = caches.expanded_call_caches[0].binding_plan.get();
@@ -236,8 +297,7 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
         destination_refs[idx] = destinations()[idx]->refcount();
     }
     size_t zct_size = thread->zero_count_table_size();
-    repair_late_units(owner.get(),
-                      [&](HeapObject *object) { return resolve(object); });
+    rewrite_cache_targets();
     for(size_t idx = 0; idx < caches.attribute_read_caches.size(); ++idx)
     {
         const auto &cache = caches.attribute_read_caches[idx];
@@ -318,35 +378,41 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     EXPECT_EQ(zct_size, thread->zero_count_table_size());
     // These are simulated relocations, not actual copies. Restore references
     // before allowing ordinary refcount teardown to observe the graph.
-    repair_late_units(
-        owner.get(), [&](HeapObject *object) { return resolve(object, true); });
+    rewrite_cache_targets(true);
 }
 
-TEST_F(WeakReferenceProcessing, CachedDescriptorSetterRepairsBothWeakValues)
+TEST_F(WeakReferenceProcessing, DescriptorMutationsRewriteBothValues)
 {
     auto &caches = owner.get()->inline_caches.attribute_mutation_caches;
     caches.resize(1);
     auto &cache = caches[0];
-    auto populate_setter = [&] {
+    auto populate_plan = [&](AttributeMutationPlanKind kind) {
         cache.receiver_shape = old_shape.get();
         cache.lookup_validity_cell = old_cell.get();
         cache.plan = AttributeMutationPlan::descriptor_mutation(
-            AttributeMutationPlanKind::DescriptorSet, old_value.raw_value(),
-            Value::from_oop(old_function.get()));
+            kind, old_value.raw_value(), Value::from_oop(old_function.get()));
     };
 
-    populate_setter();
-    repair_late_units(owner.get(),
-                      [&](HeapObject *object) { return resolve(object); });
-    EXPECT_EQ(new_shape.get(), cache.receiver_shape);
-    EXPECT_EQ(new_cell.get(), cache.lookup_validity_cell);
-    EXPECT_EQ(new_value.raw_value(), cache.plan.descriptor);
-    EXPECT_EQ(Value::from_oop(new_function.get()), cache.plan.descriptor_hook);
+    for(auto kind: {AttributeMutationPlanKind::DescriptorSet,
+                    AttributeMutationPlanKind::DescriptorDelete,
+                    AttributeMutationPlanKind::ExactPropertySet})
+    {
+        populate_plan(kind);
+        rewrite_cache_targets();
+        EXPECT_EQ(new_shape.get(), cache.receiver_shape);
+        EXPECT_EQ(new_cell.get(), cache.lookup_validity_cell);
+        EXPECT_EQ(new_value.raw_value(), cache.plan.descriptor);
+        EXPECT_EQ(Value::from_oop(new_function.get()),
+                  cache.plan.descriptor_hook);
+    }
+
+    if constexpr(UseTracingGC)
+        return;
 
     for(HeapObject *dead:
         std::array<HeapObject *, 2>{old_value.extract(), old_function.get()})
     {
-        populate_setter();
+        populate_plan(AttributeMutationPlanKind::DescriptorSet);
         repair_late_units(owner.get(), [&](HeapObject *object) {
             return object == dead ? nullptr : resolve(object);
         });
@@ -355,7 +421,7 @@ TEST_F(WeakReferenceProcessing, CachedDescriptorSetterRepairsBothWeakValues)
     }
 }
 
-TEST_F(WeakReferenceProcessing, DeadTargetsResetWholeEntriesAcrossAllFamilies)
+TEST_F(WeakCacheRepair, DeadTargetsResetWholeEntriesAcrossAllFamilies)
 {
     for(HeapObject *dead: sources())
     {
@@ -469,8 +535,7 @@ TEST_F(WeakReferenceProcessing, DeadTargetsResetWholeEntriesAcrossAllFamilies)
     }
 }
 
-TEST_F(WeakReferenceProcessing,
-       CallGuardsAndResolvedFunctionsCanDieIndependently)
+TEST_F(WeakCacheRepair, CallGuardsAndResolvedFunctionsCanDieIndependently)
 {
     for(HeapObject *dead:
         std::array<HeapObject *, 2>{old_value.extract(), old_function.get()})
@@ -512,12 +577,16 @@ TEST_F(WeakReferenceProcessing,
         ShapeKey::from_value(Value::from_smi(7));
     caches.operator_caches[0].operand_shape_keys[1] = ShapeKey{};
     size_t calls = 0;
-    repair_late_units(owner.get(), [&](HeapObject *object) {
+    auto check = [&](HeapObject *object) {
         ++calls;
-        resolve(
-            object);  // Validates that no inline/sentinel/native bits arrive.
+        resolve(object);  // Reject inline, sentinel and native bits.
         return object;
-    });
+    };
+    if constexpr(UseTracingGC)
+        caches.visit_strong_slots(
+            [&](HeapReferenceSlot slot) { check(slot.load_pointer()); });
+    else
+        repair_late_units(owner.get(), check);
     EXPECT_GT(calls, 0u);
     EXPECT_EQ(ShapeKey::from_value(Value::from_smi(7)),
               caches.operator_caches[0].operand_shape_keys[0]);
@@ -530,6 +599,12 @@ TEST_F(WeakReferenceProcessing,
     caches = InlineCacheTables{};
     caches.function_call_caches.resize(1);
     caches.operator_caches.resize(1);
+    caches.attribute_read_caches.emplace_back().plan =
+        AttributeReadPlan::constant(Value::from_smi(1));
+    if constexpr(UseTracingGC)
+        caches.visit_strong_slots([](HeapReferenceSlot) {
+            ADD_FAILURE() << "empty or immediate cache slot";
+        });
     repair_late_units(owner.get(), [&](HeapObject *object) -> HeapObject * {
         ADD_FAILURE() << "empty cache reached resolver: " << object;
         return nullptr;
@@ -583,8 +658,7 @@ TEST_F(WeakReferenceProcessing,
               child->lookup_transition(name, ShapeTransitionVerb::Delete));
 }
 
-TEST_F(WeakReferenceProcessing,
-       ClearingExpandedPlanReleasesOnlyItsStrongOwnership)
+TEST_F(WeakCacheRepair, ClearingExpandedPlanReleasesOnlyItsStrongOwnership)
 {
     populate();
     // Keep this name exclusively in the strong plan, not also in a weak
@@ -646,6 +720,11 @@ TEST_F(WeakReferenceProcessing,
     auto *binding = caches.expanded_call_caches[0].binding_plan.get();
     auto *keyword = caches.keyword_call_caches[0].keyword_dest_regs.get();
     auto enumerated = units();
+    if constexpr(UseTracingGC)
+    {
+        EXPECT_TRUE(enumerated.empty());
+        return;
+    }
     ASSERT_EQ(16u, enumerated.size());
     ASSERT_EQ(expected.size(), enumerated.size());
     for(size_t idx = 0; idx < expected.size(); ++idx)
@@ -660,7 +739,7 @@ TEST_F(WeakReferenceProcessing,
     EXPECT_EQ(keyword, caches.keyword_call_caches[0].keyword_dest_regs.get());
 }
 
-TEST_F(WeakReferenceProcessing, PendingFieldsDoNotShortCircuitAnyCacheFamily)
+TEST_F(WeakCacheRepair, PendingFieldsDoNotShortCircuitAnyCacheFamily)
 {
     // Independent counts from populate()'s active arms. Function guards and
     // function targets can be the same object but are distinct weak fields.
@@ -711,7 +790,7 @@ TEST_F(WeakReferenceProcessing, PendingFieldsDoNotShortCircuitAnyCacheFamily)
     }
 }
 
-TEST_F(WeakReferenceProcessing, PartialRepairDefersOnlyOneAdjacentEntry)
+TEST_F(WeakCacheRepair, PartialRepairDefersOnlyOneAdjacentEntry)
 {
     populate();
     auto enumerated = units();
@@ -757,7 +836,7 @@ TEST_F(WeakReferenceProcessing, PartialRepairDefersOnlyOneAdjacentEntry)
         owner.get(), [&](HeapObject *object) { return resolve(object, true); });
 }
 
-TEST_F(WeakReferenceProcessing, DeadDominatesPendingAndReleasesExpandedPlan)
+TEST_F(WeakCacheRepair, DeadDominatesPendingAndReleasesExpandedPlan)
 {
     populate();
     auto &expanded = owner.get()->inline_caches.expanded_call_caches[0];

@@ -68,7 +68,7 @@ owner scanner must not recursively enumerate them.
 | `ClassMethod` | Wrapped value | None |
 | `String` | No additional heap edges | Count is SMI; characters are not pointers |
 | `Instance` | Initialized inline prefix, aux-counted | Shape supplies capacity for sizing, not the initialized reference bound; uninitialized tail is not scanned |
-| `CodeObject` | Defining module, local scope, name, docstring, JIT code, keyword-remap backing handles, native constant-table entries and owned expanded-call plan names, in addition to shape and overflow | The isolated weak cache fields become strong under tracing (see below). The compilation-unit pointer, bytecode, source offsets, exception tables, native targets and trusted resolver are native metadata. |
+| `CodeObject` | Defining module, local scope, name, docstring, JIT code, keyword-remap backing handles, native constant-table entries and owned expanded-call plan names, in addition to shape and overflow | Tracing also visits the active cache fields listed below. The compilation-unit pointer, bytecode, source offsets, exception tables, native targets and trusted resolver are native metadata. |
 | `jit::JitCodeObject` | Tagged constant-pool prefix, even though externally stored | Untagged pool suffix, code slice, executable addresses and frame metadata are not managed edges |
 | `ValidityCell` | No references | Valid bit and dependency-mutability enum only; immutable dependency does not turn a borrowed cache pointer into strong ownership |
 | `Scope` | Parent scope, raw name-table/index backing handles, value-array name backing handle | Raw index-table elements are not references |
@@ -86,29 +86,31 @@ No Python-visible weakref layout currently exists.
 
 ## CodeObject Cache Fields
 
-The table inventories managed fields currently handled by isolated weak
-callbacks. Under the [tracing contract](generational-copying-gc.md#inline-cache-references)
-all become strong writable slots of the owning code object. Scan only active
-fields and keep the existing strong scan of expanded-call keyword names.
-RC cache pointers remain borrowed. The shape predecessor remains weak.
+The [cache field visitor](../src/bytecode/inline_cache_slots.h) selects
+the active managed fields for both builds. In the tracing build,
+[strong scanning](../src/bytecode/code_object_strong_slots.h) visits these
+writable slots on each reachable code object. Code objects emit no weak
+cache units. Both builds scan expanded-call keyword names once as owned fields.
 
-### Current isolated implementation
-
-[`CodeObject::visit_weak_reference_units`](../src/bytecode/code_object.cpp)
-exposes one repair unit per inline-cache entry.
+In the RC build the cache pointers remain borrowed. The isolated collector
+uses [weak cache repair](../src/bytecode/code_object.cpp) with one unit per
+entry. The RC reclamation path does not perform that repair.
+In both builds,
 [`Shape::visit_weak_reference_units`](../src/object_model/shape.cpp) exposes its
 `previous_shape` back-link as a separate unit.
 
-| Cache family | Managed components becoming strong under tracing |
+| Cache family | Managed components scanned strongly under tracing |
 |---|---|
 | Attribute read | Receiver shape and lookup validity cell. `ConstantValue` adds the cached value, and `ReceiverSlot` adds the storage owner. `BindFunctionReceiver` and the descriptor reads (`DataDescriptorGet`, `NonDataDescriptorGet`, `StaticMethodGet`, `ExactPropertyGet`) add both the storage owner and the cached value or getter in `constant_or_getter`. |
 | Attribute mutation | Receiver shape and lookup validity cell. `StoreExisting` adds the storage owner. `AddOwnProperty` and `DeleteOwnProperty` add the next shape. `DescriptorSet`, `DescriptorDelete` and `ExactPropertySet` add the descriptor and its hook. `ChangeClass` uses only the common fields. |
 | Module-global read | Validity cell and slot storage owner |
 | Module-global mutation | Validity cell and existing-slot storage owner |
 | Ordinary function call | Guard identity (exact callable or receiver shape), optional guard validity cell, function and code object |
-| Keyword call | Same weak fields as an ordinary function call. The destination-register array is native data. |
+| Keyword call | Same fields as an ordinary function call. The destination-register array is native data. |
 | Expanded call | Guard identity, optional guard validity cell and function. The binding plan owns its keyword names strongly. |
 | Operator | Pointer-valued shape keys, optional operand lookup cells, function and code object. The trusted handler is a native function pointer. |
+
+### Isolated weak repair
 
 The [evacuation driver](../src/gc/evacuation.h) attempts repair while draining
 strong work. Targets outside the collection, forwarded movable targets and

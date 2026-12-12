@@ -1,5 +1,7 @@
 #include "bytecode/code_object.h"
+#include "bytecode/inline_cache_slots.h"
 #include "jit/jit_code_object.h"
+#include "memory/gc_config.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/refcount.h"
@@ -154,135 +156,13 @@ namespace cl
             gc::WeakState state_ = gc::WeakState::Resolved;
         };
 
-        gc::WeakState repair_cache(AttributeReadInlineCache &cache,
-                                   WeakResolver resolver)
-        {
-            WeakCacheRepair repair(resolver);
-            repair.target(cache.receiver_shape);
-            repair.target(cache.lookup_validity_cell);
-            switch(cache.plan.kind)
-            {
-                case AttributeReadPlanKind::ConstantValue:
-                    repair.value(cache.plan.constant_or_getter);
-                    return repair.state();
-                case AttributeReadPlanKind::ReceiverSlot:
-                    repair.target(cache.plan.storage_owner);
-                    return repair.state();
-                case AttributeReadPlanKind::BindFunctionReceiver:
-                case AttributeReadPlanKind::DataDescriptorGet:
-                case AttributeReadPlanKind::NonDataDescriptorGet:
-                case AttributeReadPlanKind::StaticMethodGet:
-                case AttributeReadPlanKind::ExactPropertyGet:
-                    repair.target(cache.plan.storage_owner);
-                    repair.value(cache.plan.constant_or_getter);
-                    return repair.state();
-            }
-            assert(false && "invalid attribute read plan kind");
-            __builtin_unreachable();
-        }
-
-        gc::WeakState repair_cache(AttributeMutationInlineCache &cache,
-                                   WeakResolver resolver)
-        {
-            WeakCacheRepair repair(resolver);
-            repair.target(cache.receiver_shape);
-            repair.target(cache.lookup_validity_cell);
-            switch(cache.plan.kind)
-            {
-                case AttributeMutationPlanKind::StoreExisting:
-                    repair.target(cache.plan.storage_owner);
-                    return repair.state();
-                case AttributeMutationPlanKind::AddOwnProperty:
-                case AttributeMutationPlanKind::DeleteOwnProperty:
-                    repair.target(cache.plan.next_shape);
-                    return repair.state();
-                case AttributeMutationPlanKind::ChangeClass:
-                    return repair.state();
-                case AttributeMutationPlanKind::DescriptorSet:
-                case AttributeMutationPlanKind::DescriptorDelete:
-                case AttributeMutationPlanKind::ExactPropertySet:
-                    repair.value(cache.plan.descriptor);
-                    repair.value(cache.plan.descriptor_hook);
-                    return repair.state();
-            }
-            assert(false && "invalid attribute mutation plan kind");
-            __builtin_unreachable();
-        }
-
-        gc::WeakState repair_cache(ModuleGlobalReadInlineCache &cache,
-                                   WeakResolver resolver)
-        {
-            WeakCacheRepair repair(resolver);
-            repair.target(cache.lookup_validity_cell);
-            repair.target(cache.slot.storage_owner);
-            return repair.state();
-        }
-
-        gc::WeakState repair_cache(ModuleGlobalMutationInlineCache &cache,
-                                   WeakResolver resolver)
-        {
-            WeakCacheRepair repair(resolver);
-            repair.target(cache.lookup_validity_cell);
-            repair.target(cache.store_existing.storage_owner);
-            return repair.state();
-        }
-
-        gc::WeakState repair_cache(FunctionCallInlineCache &cache,
-                                   WeakResolver resolver)
-        {
-            WeakCacheRepair repair(resolver);
-            repair.target(cache.guard.identity);
-            repair.target(cache.function);
-            repair.target(cache.code_object);
-            repair.target(cache.guard.validity_cell);
-            return repair.state();
-        }
-
-        gc::WeakState repair_cache(KeywordCallInlineCache &cache,
-                                   WeakResolver resolver)
-        {
-            WeakCacheRepair repair(resolver);
-            repair.target(cache.guard.identity);
-            repair.target(cache.function);
-            repair.target(cache.code_object);
-            repair.target(cache.guard.validity_cell);
-            return repair.state();
-        }
-
-        gc::WeakState repair_cache(ExpandedCallInlineCache &cache,
-                                   WeakResolver resolver)
-        {
-            // binding_plan owns strong keyword names, repaired during strong
-            // closure. Do not treat those names as weak cache guards.
-            WeakCacheRepair repair(resolver);
-            repair.target(cache.guard.identity);
-            repair.target(cache.function);
-            repair.target(cache.guard.validity_cell);
-            return repair.state();
-        }
-
-        gc::WeakState repair_cache(OperatorInlineCache &cache,
-                                   WeakResolver resolver)
-        {
-            WeakCacheRepair repair(resolver);
-            for(ShapeKey &key: cache.operand_shape_keys)
-            {
-                repair.key(key);
-            }
-            for(ValidityCell *&cell: cache.operand_lookup_validity_cells)
-            {
-                repair.target(cell);
-            }
-            repair.target(cache.function);
-            repair.target(cache.code_object);
-            return repair.state();
-        }
-
         template <typename Cache>
         gc::WeakRepairResult repair_cache_unit(Cache &cache,
                                                WeakResolver resolver)
         {
-            switch(repair_cache(cache, resolver))
+            WeakCacheRepair repair(resolver);
+            inline_cache_detail::visit_fields(cache, repair);
+            switch(repair.state())
             {
                 case gc::WeakState::Dead:
                     // No mutator or observer runs during repair. Any partial
@@ -299,31 +179,20 @@ namespace cl
             __builtin_unreachable();
         }
 
-        template <typename Cache>
-        void visit_weak_cache_table(std::vector<Cache> &table,
-                                    WeakUnitVisitor visitor)
-        {
-            for(Cache &cache: table)
-            {
-                visitor(WeakRepairUnit::bind<repair_cache_unit<Cache>>(cache));
-            }
-        }
     }  // namespace
 
     void CodeObject::visit_weak_reference_units(HeapObject *obj,
                                                 WeakUnitVisitor visitor)
     {
         assert(obj->native_layout_id() == native_layout);
-        InlineCacheTables &caches =
-            static_cast<CodeObject *>(obj)->inline_caches;
-        visit_weak_cache_table(caches.attribute_read_caches, visitor);
-        visit_weak_cache_table(caches.attribute_mutation_caches, visitor);
-        visit_weak_cache_table(caches.module_global_read_caches, visitor);
-        visit_weak_cache_table(caches.module_global_mutation_caches, visitor);
-        visit_weak_cache_table(caches.function_call_caches, visitor);
-        visit_weak_cache_table(caches.keyword_call_caches, visitor);
-        visit_weak_cache_table(caches.expanded_call_caches, visitor);
-        visit_weak_cache_table(caches.operator_caches, visitor);
+        if constexpr(UseTracingGC)
+            return;
+
+        auto &caches = static_cast<CodeObject *>(obj)->inline_caches;
+        inline_cache_detail::visit_entries(
+            caches, [&]<typename Cache>(Cache &cache) {
+                visitor(WeakRepairUnit::bind<repair_cache_unit<Cache>>(cache));
+            });
     }
 
     void CodeObject::release_managed_references(HeapObject *obj)

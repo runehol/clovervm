@@ -264,7 +264,7 @@ TEST(GCCloverHeapAdapter, OrdinaryCellsAreMarkedWithoutOwnershipChanges)
     EXPECT_EQ(zct_size, thread->zero_count_table_size());
 }
 
-TEST(GCCloverHeapAdapter, CustomStorageIsStrongButCacheTargetsAreWeak)
+TEST(GCCloverHeapAdapter, CacheTargetsAreStrongOnlyInTracingBuilds)
 {
     cl::test::VmTestContext context;
     cl::ThreadState *thread = context.thread();
@@ -274,13 +274,13 @@ TEST(GCCloverHeapAdapter, CustomStorageIsStrongButCacheTargetsAreWeak)
         thread->make_object_value<cl::Float>(5.0));
     cl::Owned<cl::TValue<cl::String>> keyword(
         thread->make_object_value<cl::String>(L"gc-external-keyword"));
-    cl::Owned<cl::TValue<cl::Float>> weak_only(
+    cl::Owned<cl::TValue<cl::Float>> cache_only(
         thread->make_object_value<cl::Float>(9.0));
     code.get()->constant_table.emplace_back(constant.raw_value());
     auto &caches = code.get()->inline_caches;
     caches.function_call_caches.emplace_back();
     caches.function_call_caches.back().guard =
-        cl::CallTargetGuard::exact(weak_only.extract());
+        cl::CallTargetGuard::exact(cache_only.extract());
     caches.expanded_call_caches.resize(1);
     auto &expanded = caches.expanded_call_caches.back();
     expanded.binding_plan = std::make_unique<cl::ExpandedCallCachedPlan>();
@@ -289,7 +289,7 @@ TEST(GCCloverHeapAdapter, CustomStorageIsStrongButCacheTargetsAreWeak)
     int32_t code_refs = code.get()->refcount();
     int32_t constant_refs = constant.extract()->refcount();
     int32_t keyword_refs = keyword.extract()->refcount();
-    int32_t weak_refs = weak_only.extract()->refcount();
+    int32_t cache_refs = cache_only.extract()->refcount();
     auto code_lifecycle = code.get()->lifecycle_state();
     size_t zct_size = thread->zero_count_table_size();
 
@@ -301,18 +301,27 @@ TEST(GCCloverHeapAdapter, CustomStorageIsStrongButCacheTargetsAreWeak)
     EXPECT_TRUE(adapter.is_marked(code.get()));
     EXPECT_TRUE(adapter.is_marked(constant.extract()));
     EXPECT_TRUE(adapter.is_marked(keyword.extract()));
-    EXPECT_FALSE(adapter.is_marked(weak_only.extract()));
+    EXPECT_EQ(cl::UseTracingGC, adapter.is_marked(cache_only.extract()));
     EXPECT_EQ(cl::Value::from_oop(code.get()), root);
     EXPECT_EQ(constant.raw_value(), code.get()->constant_table.back().value());
     EXPECT_EQ(keyword.value(), expanded.binding_plan->keyword_names[0].value());
-    EXPECT_EQ(weak_only.extract(),
+    EXPECT_EQ(cache_only.extract(),
               caches.function_call_caches.back().guard.identity);
     EXPECT_EQ(code_refs, code.get()->refcount());
     EXPECT_EQ(constant_refs, constant.extract()->refcount());
     EXPECT_EQ(keyword_refs, keyword.extract()->refcount());
-    EXPECT_EQ(weak_refs, weak_only.extract()->refcount());
+    EXPECT_EQ(cache_refs, cache_only.extract()->refcount());
     EXPECT_EQ(code_lifecycle, code.get()->lifecycle_state());
     EXPECT_EQ(zct_size, thread->zero_count_table_size());
+
+    caches.clear();
+    cl::gc::CloverHeapAdapter cleared;
+    cl::gc::StrongClosure<cl::gc::CloverHeapAdapter> remark(cleared);
+    remark.add_root(cl::HeapReferenceSlot(&root));
+    remark.drain();
+    EXPECT_TRUE(cleared.is_marked(constant.extract()));
+    EXPECT_FALSE(cleared.is_marked(cache_only.extract()));
+    EXPECT_FALSE(cleared.is_marked(keyword.extract()));
 }
 
 TEST(GCCloverHeapAdapter, AllocationRequestedSafepointTracesStrongCodeSlots)
@@ -335,12 +344,12 @@ TEST(GCCloverHeapAdapter, AllocationRequestedSafepointTracesStrongCodeSlots)
     cl::Value constant = thread.make_object_value<cl::Float>(5.0).raw_value();
     program->constant_table.emplace_back(constant);
 
-    // Retain the weak target under RC without registering a tracing root.
-    cl::Owned<cl::TValue<cl::Function>> weak_target(
+    // Retain the cache target under RC without registering a tracing root.
+    cl::Owned<cl::TValue<cl::Function>> cache_target(
         thread.make_object_value<cl::Function>(
             code.value(), cl::Optional<cl::TValue<cl::String>>::none()));
     auto &cache = program->inline_caches.function_call_caches.emplace_back();
-    cache.guard = cl::CallTargetGuard::exact(weak_target.extract());
+    cache.guard = cl::CallTargetGuard::exact(cache_target.extract());
 
     vm.run_heap_reclamation();
     vm.clear_safepoint_request();
@@ -358,10 +367,10 @@ TEST(GCCloverHeapAdapter, AllocationRequestedSafepointTracesStrongCodeSlots)
     {
         cl::CodeObject *program;
         cl::Value constant;
-        cl::Function *weak_target;
+        cl::Function *cache_target;
         cl::RawArrayBacking *pressure;
         unsigned polls = 0;
-    } observation{program, constant, weak_target.extract(), pressure};
+    } observation{program, constant, cache_target.extract(), pressure};
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
             auto &state = *static_cast<Observation *>(opaque);
@@ -370,11 +379,11 @@ TEST(GCCloverHeapAdapter, AllocationRequestedSafepointTracesStrongCodeSlots)
                 return;
             EXPECT_TRUE(marks.is_marked(state.program));
             EXPECT_TRUE(marks.is_marked(state.constant.as.ptr));
-            EXPECT_FALSE(marks.is_marked(state.weak_target));
+            EXPECT_EQ(cl::UseTracingGC, marks.is_marked(state.cache_target));
             EXPECT_FALSE(marks.is_marked(state.pressure));
             EXPECT_EQ(state.constant,
                       state.program->constant_table.back().value());
-            EXPECT_EQ(state.weak_target,
+            EXPECT_EQ(state.cache_target,
                       state.program->inline_caches.function_call_caches.back()
                           .guard.identity);
         },

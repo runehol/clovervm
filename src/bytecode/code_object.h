@@ -490,6 +490,7 @@ namespace cl
 
     struct InlineCacheTables
     {
+        template <typename Visitor> void visit_strong_slots(Visitor &&visitor);
         void clear();
 
         std::vector<AttributeReadInlineCache> attribute_read_caches;

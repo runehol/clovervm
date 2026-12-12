@@ -72,6 +72,7 @@ add_library(libclovervm_objects OBJECT
     bytecode/code_object.cpp
     bytecode/code_object.h
     bytecode/code_object_strong_slots.h
+    bytecode/inline_cache_slots.h
     bytecode/code_object_builder.cpp
     bytecode/code_object_builder.h
     bytecode/code_object_print.h

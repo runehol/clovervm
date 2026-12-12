@@ -46,6 +46,12 @@ namespace cl
         bool operator==(ShapeKey other) const { return bits == other.bits; }
         bool operator!=(ShapeKey other) const { return bits != other.bits; }
 
+        template <typename Visitor> void visit_strong_slot(Visitor &&visitor)
+        {
+            if(is_valid() && !is_inline())
+                visitor(HeapReferenceSlot(&bits));
+        }
+
         gc::WeakState repair_weak_reference(WeakResolver resolver)
         {
             if(!is_valid() || is_inline())
