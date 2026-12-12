@@ -203,8 +203,10 @@ The three custom scanners expose:
   or executable addresses.
 
 Enumeration is not recursive. Distinct cells containing the same pointer are
-visited separately. Raw weak-cache references and `Shape::previous_shape` are
-excluded and handled by separate weak processing. Native pointers such as
+visited separately. The current strong scanner skips raw cache fields and
+`Shape::previous_shape`. The [tracing cache contract](generational-copying-gc.md#inline-cache-references)
+moves all active managed cache fields into the strong visitor in tracing mode.
+The shape predecessor remains weak. Native pointers such as
 CodeObject's `compilation_unit` are not heap-reference cells; roots owned by native runtime
 structures require a separate audit. These scans do not enter production
 reclamation or imply relocation safety. The per-layout field inventory and
@@ -219,8 +221,8 @@ ownership graph before refcount teardown.
 
 `visit_weak_reference_units(object, visitor)` invokes an optional descriptor
 enumeration hook, exposing compact borrowed repair units. Shape exposes its
-back-link; CodeObject exposes individual IC entries, not an owner-wide late
-rescan. A borrowed `WeakResolver` reports Resolved, Pending, or Dead. Early
+back-link. The isolated CodeObject experiment exposes individual IC entries.
+A borrowed `WeakResolver` reports Resolved, Pending, or Dead. Early
 repair leaves unresolved fields unchanged and defers only their exact unit;
 after strong closure, late resolution reports unforwarded source targets dead.
 It must not mark or dereference dead inputs, allocate managed objects, or
@@ -604,8 +606,8 @@ Those references are followed and rewritten during strong closure.
 repair already-resolved fields early and report Pending without skipping other
 active fields. After strong closure the remaining units are repaired with the
 late resolver: surviving targets are rewritten and unreached targets are dead.
-For coherent structures such as inline caches, one dead dependency clears the
-complete entry and payload. No mutator observes a partially repaired entry.
+In the isolated IC tests one dead dependency clears the complete entry and
+payload. Production tracing follows cache dependencies during strong closure.
 See [Weak Repair Units](gc-weak-repair-units.md) for lifetime and reset rules.
 
 `custom_release` releases exceptional strong ownership while deferred

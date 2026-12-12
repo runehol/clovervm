@@ -147,13 +147,11 @@ object before scanning its strong slots, copying/forwarding children and
 repairing references as they are visited. A later encounter with a forwarded
 source only repairs the incoming slot; it does not copy or enqueue again.
 
-Layout code also enumerates weak-containing objects/embedded structs as
-[weak repair units](gc-weak-repair-units.md). Resolve uncollected or already
-forwarded targets immediately; remember only exact units with unresolved
-collected targets, not whole owners. After strong closure, repair surviving
-targets or invalidate the unit, including its payload and owned resources.
-Never discover strong liveness through a weak reference. Old/stable units that
-are not scanned by copying still require separate weak-remembered coverage.
+Layout code enumerates [weak repair units](gc-weak-repair-units.md) during
+scanning. Resolve uncollected, forwarded or already marked stationary targets
+immediately. Defer only unresolved units until strong closure. Weak edges
+never establish liveness. A single remembered-owner set covers both strong
+and weak stores from old or stable owners to young targets.
 
 Ordinary old-generation destinations and direct stable promotions enter the
 same queue. Stable placement never exempts a copied object from scanning.
@@ -214,9 +212,9 @@ backings copy their full byte extent without scanning their payload as pointers;
 lazy instances copy only their initialized prefix. Custom scanners remain
 separate from an absent or empty ordinary span. Those ordinary strong
 slots are traced and rewritten in one pass and, while deferred refcounting
-remains, released as the same ownership set. Weak references are enumerated
-separately after strong closure; an ordinary weak object still retains its
-strong `shape` slot.
+remains, released as the same ownership set. Weak units are enumerated
+separately during scanning. Deferred repair follows strong closure. An
+ordinary weak object still retains its strong `shape` slot.
 
 `Instance` retains lazy inline-slot initialization. Its allocated-size query
 uses the current shape's inline capacity, while the existing auxiliary
@@ -318,6 +316,26 @@ destination belongs to a different generation. `OldRemembered` remains an
 object-level barrier fact; a forwarded source retains its pre-copy generation.
 Layout inspection, source selection, and weak repair must follow the
 [destructive-forwarding contract](gc-object-header.md#destructive-forwarding-contract).
+
+## Inline cache references
+
+**Decision for tracing reclamation, 2026-12-12.** Every active managed
+reference in a populated inline cache is a strong outgoing edge of its
+`CodeObject`. Visit each writable cell during strong scanning, including
+pointer-valued shape keys, guards, targets and active plan fields in all eight
+[cache families](native-layout-reference-audit.md#codeobject-cache-fields).
+Skip inactive union arms, immediate keys, sentinels and native pointers.
+Visit already owned keyword names once. Movement rewrites these same cells.
+Generational barriers record the code object on strong stores to young targets.
+
+A live cache can retain a class or function graph until replacement or clearing.
+Unreachable cycles are collectible. A retained invalid validity cell must still
+cause a cache miss. Semantic invalidation remains independent of reclamation.
+`Shape::previous_shape` stays weak and uses the generic repair protocol.
+
+Start tracing with this contract from VM startup. The current RC path keeps
+its borrowed cache pointers and [known lifetime defect](gc-stable-heap-and-weak-repair-gaps.md#1-deferred-rc-validity-cell-defect).
+Do not enable cache traversal on a heap that may already contain stale entries.
 
 ## Generational Barriers and Minor Collection
 

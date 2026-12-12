@@ -489,12 +489,14 @@ and lifetime cutover remain separate review gates.
 ## Weak Repair Units
 
 The accepted [weak repair unit design](gc-weak-repair-units.md) specifies the
-tri-state resolver, borrowed address/callback API, per-IC enumeration, early
+tri-state resolver, borrowed address/callback API, early
 repair, exact-unit deferral, coordinated payload reset, and lifetime/registration
 contracts. The isolated collector implements this protocol; CloverVM layout
 hooks enumerate individual IC entries and Shape backlinks through the same
-compact unit representation. Runtime copying and weak remembered-set coverage
-remain separate integration work.
+compact unit representation. The [tracing cache contract](generational-copying-gc.md#inline-cache-references)
+replaces the isolated IC callbacks with strong writable slots at the lifetime
+cutover. Shape backlinks continue to use weak resolution. One remembered-owner
+set covers both kinds of edges. Runtime barriers remain unwired.
 
 ## Evacuation Implementation Stages
 

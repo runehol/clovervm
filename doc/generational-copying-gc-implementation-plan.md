@@ -18,7 +18,9 @@ write barriers. Lifetime authority transfers to tracing at an explicit cutover
 before enabling nursery evacuation and bulk discard.
 
 See [Stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
-for the current RC cache defect and the open sweep integration decisions.
+for the deferred RC cache defect and open sweep decisions. The next isolated
+slice is dead-slot enumeration. The production priority is non-moving tracing
+reclamation under the [strong cache contract](generational-copying-gc.md#inline-cache-references).
 
 The first groundwork is already present: `Instance` reports its full extent
 from its current shape's inline capacity while retaining lazy initialization
@@ -52,7 +54,8 @@ order for the remaining work.
 - [x] Audit layout references and scan custom owned storage, including code,
   shapes and tagged compiled constants.
 - [x] Enumerate and repair individual weak units in tests, including shape
-  backlinks and coordinated inline-cache invalidation.
+  backlinks and the original isolated weak cache callbacks. Stage 8 replaces
+  the cache callbacks with strong scanning.
   [Stage details](#3-cover-custom-layouts-and-weak-references)
 
 ### Stage 4. Mutable roots and callback contracts
@@ -78,7 +81,8 @@ order for the remaining work.
 - [ ] Define runtime owner lifetime, invalidation before RC reuse, thread
   publication and full-collection retirement.
 - [ ] Record strong and weak stores across construction, members, backings,
-  bulk operations, caches and admitted generated code. Measure hot paths.
+  bulk operations and admitted generated code. In tracing mode, record
+  inline-cache writes as strong and shape predecessors as weak. Measure hot paths.
   [Stage details](#5-introduce-barriers-alongside-refcounting)
 
 ### Stage 6. Read-only tracing on the live heap
@@ -101,8 +105,9 @@ order for the remaining work.
   deleted. Verify both mark checks fail when canonical seeding is disabled.
   [Canonical root test](../tests/test_builtin_class_roots.cpp)
 - [x] Trace a committed poll requested by allocation pressure. Follow the
-  code object's strong constant, skip the weak cache guard and the unrooted
-  allocation, and verify both cells retain their original values.
+  code object's strong constant. In the RC fixture, skip the borrowed cache
+  guard and the unrooted allocation. Verify both cells retain their original
+  values.
   [Allocation-requested trace test](../tests/test_gc_mark_phase.cpp)
 - [x] Trace the initialized inline prefix of a partially initialized
   `Instance`. Check the live value after a deleted slot, the scan count and
@@ -122,6 +127,9 @@ order for the remaining work.
   properties read back after each poll and that the retired backing remains
   unmarked. Suppressing overflow traversal loses the overflow value marks.
   [Instance overflow trace test](../tests/test_gc_mark_phase.cpp)
+- [ ] Audit the remaining layout coverage against the tracing cache contract.
+  Keep raw cache fields out of the RC verifier. Exercise their strong edges
+  in a fresh tracing-mode VM in stage 8.
 - [ ] Complete the supported live-heap root and layout audits, including
   reachable-slot and extent checks where the layout contract requires them.
 - [ ] Compare remembered coverage against an exhaustive scan once the
@@ -134,10 +142,21 @@ order for the remaining work.
   disposal in synthetic and real-layout fixtures without live VM movement.
 - [x] Verify abstract strong closure and full and young evacuation with the
   Lean model and executable differential harness.
+- [x] Use `StableHeap` for non-moving copies. Verify weak repair before slot
+  reuse in [one slab](../tests/test_gc_real_layout_evacuation.cpp#L427) at
+  `96b08b60`.
+- [ ] Enumerate dead allocated slots without publishing the sweep result.
+- [ ] Build a collection-local stable slab index and settle new-slab handling.
+- [ ] Exercise multi-slab marking, oversized survivors and repeated sweep.
+- [ ] Verify native teardown before slot reuse in isolated fixtures.
   [Stage details](#7-implement-evacuation-against-a-test-heap)
 
 ### Stage 8. Non-moving tracing reclamation
 
+- [ ] Scan all eight inline-cache families strongly from startup in tracing
+  mode. Remove cache-specific weak callbacks. Verify invalidation, retention
+  and eventual collection after replacement or loss of the owner.
+- [ ] Keep shape predecessors weak. Complete deferred repair before teardown.
 - [ ] Design the eligible-allocation walk, sweep, weak invalidation and
   native teardown with stable addresses.
 - [ ] Establish one lifetime authority per startup mode. Verify cycles,
@@ -277,7 +296,7 @@ native roots without changing any native API entry points.
 
 ### Subsequent review slices
 
-1. **Expand read-only safepoint coverage first (stage 6).** Add focused
+1. **Keep the stage 6 verifier open.** Preserve the focused
    reachability fixtures for scoped native cells, pending exceptions, VM
    persistent cells and canonical immortal roots. Keep expected live
    targets independent of the visitor and include a known unreachable
@@ -285,8 +304,9 @@ native roots without changing any native API entry points.
    authoritative. Record coverage gaps exposed by the fixtures.
 2. **Complete the live-heap verifier and remembered comparison (stages 5
    and 6).** Audit root declarations and layout coverage for the supported
-   paths. Settle remembered-owner invalidation before RC reuse and
-   retirement at full collection. Compare recorded owners against an
+   paths. In parallel with these audits, use stage 7 fixtures to establish
+   dead-slot enumeration, slab selection, sweep and teardown. Settle
+   remembered-owner retirement at full collection. Compare recorded owners against an
    exhaustive scan of strong and weak edges as each store family is wired.
 3. **Transfer lifetime authority with stable addresses (stage 8).** Establish
    tracing sweep, weak invalidation and native teardown in an explicit
@@ -414,8 +434,8 @@ Implement this stage in bounded slices:
   lazy spans, custom enumeration, repeated aliases, external backing-handle
   rewriting, latent descriptor names, and tagged-only JIT pool rewriting.
 - **3c: audit remaining layouts and implement weak processing**, keeping
-  coherent cache repair separate from strong tracing. Use a non-owning
-  `WeakResolver` returning Resolved/Pending/Dead and an optional descriptor
+  the original isolated cache experiment separate from the stage 8 policy.
+  Use a non-owning `WeakResolver` returning Resolved/Pending/Dead and an optional descriptor
   `visit_weak_units` callback behind
   `visit_weak_reference_units(object, visitor)`. The initial owner-wide,
   late-only interface has been replaced by per-unit enumeration and callbacks.
@@ -473,9 +493,9 @@ reserved but are excluded from the copy prefix. Custom scanners stay separate.
 This query does not enable movement, and the compact formula migration remains
 subsequent work.
 
-Weak processing happens after strong closure. Repair or clear coherent cache
-entries as a unit. Objects in stable storage still expose outgoing references
-to movable objects. Resource-owning layouts need a deliberate destruction and
+Deferred weak repair follows strong closure. The stage 3 cache callbacks
+are historical groundwork. Stage 8 makes cache entries strong. Objects in
+stable storage still expose outgoing references to movable objects. Resource-owning layouts need a deliberate destruction and
 placement contract before they can enter a moving space.
 
 Completion: a per-layout audit identifies every reference category, and tests
@@ -736,8 +756,8 @@ edges require recording, but they confer no liveness.
 
 No runtime stores or ThreadState buffers are wired. Review publication,
 owner invalidation before RC frees or reuses storage, and retirement at a full
-collection. Keep enumerated cache unit storage valid through late repair,
-including when a unit reset releases an owned payload.
+collection. Keep weak unit storage valid through late repair. Under tracing,
+cache references participate in ordinary strong scanning.
 The standalone `adopt_from(RememberedSet &&)` handoff splices active
 blocks in constant time, preserving entry addresses and header membership.
 Sealed counts allow partial intermediate blocks. The receiver keeps its active
@@ -814,11 +834,26 @@ Production copying-adapter readiness follows separately; these slices do not
 change production object-header layouts, frame roots, barriers, or lifetime
 authority.
 
+Extend the [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L427)
+in steps. First compare installed and completed free bits to enumerate dead
+slots without releasing storage. Then establish collection-local slab lookup,
+including slabs acquired during evacuation. Exercise growth, oversized objects
+and successive sweeps. Verify deferred weak repair before native teardown and
+teardown before bitmap publication or slab return.
+
 Completion: the isolated algorithm preserves the test heap's reachable graph,
 and the Lean model and executable comparisons described below cover its state
-transitions. Production lifetime authority remains refcounting.
+transitions. Completion also requires stable fixtures to verify retirement
+and reuse independently of the abstract model. Production lifetime authority remains refcounting.
 
 ### 8. Transfer Lifetime Authority to Tracing
+
+Start the tracing configuration with a fresh heap. Extend the `CodeObject`
+strong visitor to the active cache fields and test cache-only reachability.
+Keep validity checks on lookup. Leave RC cache stores, ownership and
+reclamation unchanged. Do not switch an existing RC heap with potentially
+dangling cache pointers into this mode. Keep generic weak repair, its tests
+and proofs, and exercise a weak shape predecessor through a real sweep.
 
 Establish tracing reclamation with stable addresses first, then make tracing
 authoritative at an explicit mode boundary. Review the non-moving reclamation

@@ -10,18 +10,19 @@
 | Validated against | `96b08b60` (2026-12-12) |
 | Supersedes | N/A |
 
-Start with **1**. It is a reproduced defect in the running VM. The other
-items are open integration decisions. The order below is a discussion queue
-within the [accepted implementation plan](generational-copying-gc-implementation-plan.md).
+**Next work is item 2, dead-slot enumeration.** Item 1 remains a known RC
+defect. The [tracing cache contract](generational-copying-gc.md#inline-cache-references)
+defers its resolution to the lifetime cutover and supersedes item 7.
+The remaining checklist supports the [implementation plan](generational-copying-gc-implementation-plan.md).
 No production stage advances by completing an isolated test.
 
-- [ ] [1. Protect weak cache guards during RC reclamation](#1-protect-weak-cache-guards-during-rc-reclamation)
+- [1. Deferred RC validity-cell defect](#1-deferred-rc-validity-cell-defect)
 - [ ] [2. Identify dead allocated slots](#2-identify-dead-allocated-slots)
 - [ ] [3. Distinguish stable, immortal and moving storage](#3-distinguish-stable-immortal-and-moving-storage)
 - [ ] [4. Handle stable slabs acquired during evacuation](#4-handle-stable-slabs-acquired-during-evacuation)
 - [ ] [5. Cover weak stores during minor collection](#5-cover-weak-stores-during-minor-collection)
 - [ ] [6. Retire remembered owners during full collection](#6-retire-remembered-owners-during-full-collection)
-- [ ] [7. Account for ownership effects of weak repair](#7-account-for-ownership-effects-of-weak-repair)
+- [7. Superseded weak cache reset](#7-superseded-weak-cache-reset)
 - [ ] [8. Finish native teardown before slot reuse](#8-finish-native-teardown-before-slot-reuse)
 
 ## What the single-slab test establishes
@@ -40,7 +41,7 @@ The fixture drives retirement and publication explicitly.
 completed bitmaps and can immediately return empty slabs to the pool.
 Neither operation discovers dead objects requiring native destruction.
 
-## 1. Protect weak cache guards during RC reclamation
+## 1. Deferred RC validity-cell defect
 
 **Reproduced.** A [module-global cache](../src/import_system/module_global_cache.h#L16)
 holds a raw validity-cell pointer. A module shape change
@@ -58,14 +59,16 @@ reclamation the cache still held the address and the tracked allocation
 bitmap no longer contained it. The probe stopped before dereferencing retired
 storage. A false cache hit after reuse remains untested.
 
-**Decision.** How should the RC runtime keep a guard safe to read or detach
-it before reclamation? Audit other cache families and the weak shape
-predecessor for the same lifetime assumption. Only the module-global case
-has been reproduced.
+**Deferred until tracing reclamation.** Leave RC cache handling unchanged.
+There is no interim retain/release protocol, cache registry or reclamation
+walk. The defect remains in RC mode. Do not follow potentially stale cache
+pointers in the read-only RC verifier.
 
-**Close when** a permanent regression verifies that the guard is cleared or
-still allocated before any subsequent read, then forces storage reuse and
-checks that the next lookup observes the current binding.
+**Verify in tracing mode** from a fresh VM. Keep the code object reachable,
+invalidate the guard, collect and verify that the populated entry keeps the
+invalid cell alive. The next lookup must miss and observe the current binding.
+After replacement or clearing, collect again and verify that an otherwise
+unreachable guard can be reclaimed and reused.
 
 ## 2. Identify dead allocated slots
 
@@ -130,13 +133,13 @@ owner on either a strong or weak store to a young target. A weak-only store
 must trigger inspection without keeping the target alive. The runtime store
 paths are still unwired.
 
-**Decision.** Inventory cache population, replacement, construction and shape
-backlinks. Reconcile the [weak-unit notes](gc-weak-repair-units.md) with the
-single remembered-owner set and the mark-based stable resolver.
+**Decision.** Keep one remembered-owner set. Record stores to
+`Shape::previous_shape` as weak edges. Under tracing, cache population and
+replacement are strong stores by the owning `CodeObject`.
 
-**Close when** an exhaustive scan agrees with remembered coverage. Exercise
-weak-only dead targets, targets promoted through another root, overwritten
-entries and repeated minors with real cache and shape layouts.
+**Close when** remembered coverage agrees with an exhaustive scan. Across
+successive minors, clear a weak-only predecessor, repair one kept alive by
+another root and preserve a young target reachable only through a live cache.
 
 ## 6. Retire remembered owners during full collection
 
@@ -152,21 +155,14 @@ dropping records. Never follow an old record into reused storage.
 stable owner and a forwarded owner together. Reuse the dead slot and verify
 that subsequent young stores are recorded exactly once.
 
-## 7. Account for ownership effects of weak repair
+## 7. Superseded weak cache reset
 
-[Cache reset](../src/bytecode/code_object.cpp#L282) can release an expanded-call
-plan's strongly owned keyword names. Their earlier marks may conservatively
-keep them alive for this cycle. An RC decrement can also enqueue a raw pointer
-in the zero-count table. The [weak proof](../proofs/gc/weak-repair.md#L77)
-does not model those effects.
-
-**Decision.** Specify reset behavior under each lifetime authority. Keep
-deferred units addressable through late repair. Resetting one entry must
-preserve adjacent queued entries and exclude reentrant reclamation.
-
-**Close when** a real cache with a dead guard releases its plan exactly once,
-an adjacent deferred entry still resolves, and no stale zero-count entry
-survives storage retirement.
+The isolated [cache repair callback](../src/bytecode/code_object.cpp#L282)
+can drop an expanded-call plan when a guard dies. In tracing mode a populated
+cache keeps the guard live. Remove cache-specific weak callbacks at cutover.
+Plan cleanup remains part of replacement, clearing and owner teardown.
+Retain the generic [weak repair protocol](gc-weak-repair-units.md) for shape
+predecessors and future weak layouts.
 
 ## 8. Finish native teardown before slot reuse
 
