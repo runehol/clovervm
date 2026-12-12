@@ -7,7 +7,7 @@
 | Implementation | Implemented |
 | Scope | Heap record headers, lifecycle metadata, layout identity, and object sizing |
 | Owning layers | Heap objects, native layout descriptors, allocator, and reclamation |
-| Validated against | `6120300` (2026-05-15) |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | N/A |
 
 This document describes the current heap object metadata shape. The older
@@ -15,63 +15,36 @@ packed `HeapLayout` word and expanded-header scheme have been removed.
 
 ## HeapObject Header
 
-All VM heap records derive from `HeapObject`, whether or not they are
-Python-visible objects:
+[HeapObject](../src/object_model/heap_object.h) contains a private eight-byte
+[HeapHeader](../src/object_model/heap_header.h). Access its fields through the
+named methods. The transitional layout in address order is as follows.
 
-```cpp
-class HeapObject {
-public:
-    int32_t refcount;
-    HeapLifecycleState lifecycle_state;
-    NativeLayoutId native_layout_id_;
-    uint16_t native_layout_aux_count;
-};
-```
+| Bytes | Normal header |
+|---|---|
+| 0 | Generation, NonMoving, reserved forwarding tags, spare bit and RC lifecycle |
+| 1 | Native layout ID used for descriptor dispatch |
+| 2–3 | Auxiliary count for layouts such as instances and array backings |
+| 4–7 | Signed reference count |
 
-The header is currently 8 bytes. Its fields mean:
-
-- `refcount`: heap-owned reference count. Stack/register values are borrowed and
-  do not increment this count.
-- `lifecycle_state`: `Normal`, `InZct`, `Reclaiming`, or `Dead`; this prevents
-  duplicate zero-count table entries and double reclamation.
-- `native_layout_id_`: descriptor dispatch key for release and opaque size
-  queries.
-- `native_layout_aux_count`: small physical count field used by dynamic native
-  layouts, such as `Instance` inline slot count and array backing cell counts.
+The [header contract](gc-object-header.md) specifies the destructive forwarding
+encoding used in isolated copying and the proposed RC-free layout. Production
+RC reads only normal headers. Managed frame cells are borrowed roots. Native
+owners and owning heap fields contribute to the reference count.
 
 The auxiliary count is physical layout metadata. Semantic information, such as
 which attributes exist on an object, remains in `Shape`.
 
 ## Python-Visible Object Header
 
-Python-visible heap records derive from `Object`:
+[Object](../src/object_model/object.h) extends `HeapObject` with two
+adjacent references, `Shape *shape` and
+`MemberHeapPtr<OverflowSlots> overflow_storage`. The shape supplies class
+identity and property locations. Growing overflow storage replaces the
+backing reference on the owner.
 
-```cpp
-class Object : public HeapObject {
-public:
-    Shape *shape;
-};
-```
-
-`Object` carries Python class identity and own-property shape metadata. It does
-not physically carry inline attribute slots or overflow slot storage.
-
-Slot-backed Python-visible objects derive from `SlotObject`:
-
-```cpp
-class SlotObject : public Object {
-public:
-    OverflowSlots *overflow_storage;
-    // inline Value slots follow the SlotObject header for slot-bearing layouts
-};
-```
-
-`Object` still exposes storage APIs such as `read_storage_location()` and
-`inline_slot_base()`, but those APIs assert that the native layout is
-slot-bearing and delegate to `SlotObject`.
-
-Current slot-bearing layouts are `Instance`, `ClassObject`, `Function`,
-`Exception`, and `StopIteration`.
+`InlineSlotObject` extends `Object` for layouts with inline property storage.
+Use the layout's initialized slot range when scanning. For example, an
+`Instance` can reserve more inline space than it has initialized.
 
 ## Release Metadata
 
@@ -107,15 +80,15 @@ For already-allocated opaque objects, the runtime can call:
 object_size_in_bytes(const HeapObject *obj)
 ```
 
-That query dispatches by native layout ID through the object-size descriptor
-table. It is intended for validation, accounting, debugging, and future policy
-work, not for hot allocation.
+The native layout ID selects one descriptor containing release and size
+metadata. The [layout query](gc-copying-adapter-readiness.md) distinguishes
+reservation size from the initialized bytes available to copy.
 
 ## Slab Visibility
 
-Constructed object presence is tracked by each slab's valid-object bitmap.
-Successful construction marks the object's bit. Failed construction leaves the
-reserved bump memory unmarked. Reclamation clears the bit after object teardown
-and later deinitializes empty, unpinned slabs before returning them to
-`SlabPool`. The [mapping prefix](gc-heap.md#shared-slab-allocator) stores
-one backpointer per slab. Object headers need no slab pointer.
+Only tracked bump slabs publish constructed object starts in a valid-object
+bitmap. The thread-local allocator sets the bit after construction and header
+setup. RC reclamation clears it after teardown. Plain bump slabs have no
+per-object occupancy tracking. Stable slabs reserve a slot by clearing its
+free bit before construction. Their separate scratch bitmap tracks liveness
+during a collection. See [slab allocation and reuse](heap-slab-allocation-and-reuse.md).

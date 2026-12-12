@@ -7,7 +7,7 @@
 | Implementation | Partial groundwork and isolated collector implemented; production tracing and movement disabled |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Staging and isolated collector through `1ee26bd2` (2026-12-12). Production movement remains proposed. |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
 This document sketches an alternative garbage-collection direction for CloverVM:
@@ -21,7 +21,9 @@ outgoing edges from reachable immortal owners. It finishes weak repair and
 native teardown before publishing reusable slots. No nursery, generational
 barrier or remembered set is needed for this build.
 
-The plan retires RC ownership and ZCT reclamation before production movement.
+The proposed temporary CMake option `CLOVER_USE_TRACING_GC` selects one
+lifetime authority per binary. RC stays the default during bring-up. The
+plan removes the option, RC ownership and ZCT processing before movement.
 It introduces remembered sets when minor collections can skip old owners.
 It also defines the boundary for an isolated collector algorithm and Lean model.
 The concrete template/heap-adapter design is kept separately in
@@ -101,12 +103,35 @@ Stable placement is permanent for the allocation, including after its last expor
 released; stable objects remain collectible and participate in tracing and
 remembered-set policy.
 
-Major collections may collect young, ordinary old, and stable objects. The
-ordinary old-generation policy remains open: old objects may move during major
-collection, or the old generation may use a non-moving policy. Stable-heap
-objects never move under either choice. The exact reclamation policy for stable
-participants remains to be specified. Native handles remain updateable. Raw
-addresses exposed beyond a relocation-exclusion scope require stable storage.
+The old-generation movement policy remains open. Stable objects keep their
+addresses. Full collections reclaim dead stable objects by sweeping slots.
+A minor collection skips stable sweep and relies on remembered owners for
+references into the nursery. Native handles remain updateable. Raw addresses
+exposed beyond a relocation-exclusion scope require stable storage.
+
+### Stable sweep
+
+The isolated implementation separates moving source selection from stable
+sweep participation. [EvacuationSpaces](../src/gc/evacuation_spaces.cpp)
+indexes the selected moving mappings. [StableSpaces](../src/gc/stable_spaces.h)
+prepares the existing slabs of each selected stable heap. The NonMoving bit
+alone cannot select a slab for sweeping because immortals also carry it.
+
+| Destination of a stable copy during full evacuation | Allocation | First visit | This sweep |
+|---|---|---|---|
+| Hole in a participating slab | Clear the installed free bit | Clear the scratch free bit and enqueue | Publish scratch bits after retirement |
+| Slab acquired during evacuation | Clear the installed free bit | Mark through the adapter and enqueue | Preserve installed bits and cursor |
+
+Both paths scan outgoing edges once. No slab acquisition callback is needed.
+An immortal owner also needs its outgoing edges traced and repaired, even
+though its storage is never swept. The [isolated fixture](../tests/test_gc_real_layout_evacuation.cpp#L638)
+supplies that owner explicitly. Production tracing must find reachable
+immortal owners from its roots.
+
+Finish deferred weak repair after strong closure. Retire every allocated,
+unmarked stable object across all participating heaps before publishing any
+free slots. See the [heap design](gc-heap.md#stable-heap) for the bitmap
+protocol. The first tracing build uses this sweep without copying.
 
 ## Object and Storage Categories
 
@@ -140,11 +165,14 @@ the collected generation are copied to new storage, and every root or heap slot
 that referenced the old address is rewritten to the new address before
 execution resumes.
 
-A collection has three broad phases:
+A moving collection has three broad phases.
 
-1. Stop mutators at safepoints and publish all VM-controlled roots.
-2. Evacuate reachable movable objects from the collected generation.
-3. Rewrite roots, handle slots, and heap references to point at copied objects.
+1. Stop mutators, publish roots and freeze the moving inputs. Prepare any
+   stable slabs selected for sweep.
+2. Trace to strong closure, copying selected moving objects and repairing
+   incoming strong slots as they are encountered.
+3. Finish deferred weak repair. Complete retirement before reusing storage
+   or resuming mutators.
 
 The evacuation algorithm uses one explicit double-ended work queue. Roots and
 remembered references copy their collected targets into destination storage,
@@ -167,12 +195,10 @@ reclaiming the nursery or resuming mutators. In particular, a nursery child
 reachable only through a newly stable object must be copied and its incoming
 slot repaired too.
 
-This is worklist copying, not a Cheney allocation-frontier scan. Scanning does
-not require walking slabs, finding arbitrary object starts, or using the current
-valid-object bitmap. Removing bitmap work from young allocation is an eventual
-allocator goal, not an instruction to remove bookkeeping still needed by
-current RC reclamation or stable storage. The queue holds pending objects, not
-processed objects; a wide live graph can still create a large pending frontier.
+The work queue drives scanning independently of slab order. Bump allocation
+needs no occupancy bits. Stable sweep uses its own bitmaps and RC still
+uses tracked object starts. A wide live graph can create a large pending
+frontier even though processed objects leave the queue.
 
 Destination storage grows by acquiring slabs without relocating earlier copies.
 Each object is copied and forwarded independently. Overflow storage is reached
@@ -264,10 +290,8 @@ publication. Shared construction leaves the initial mobility bit clear.
 Current production allocations still initialize as Old/Normal.
 Generation reads use a byte load and low-two-bit mask in either header form.
 Forwarding-target reads clear only bits 0--1, preserving every address bit above
-them. Forwarding overwrites RC and lifecycle, so this header slice does not
-enable production forwarding. Any future overlap
-with RC requires a separate forwarding-aware reclamation/metadata protocol;
-the accepted staging still transfers lifetime authority before evacuation.
+them. Forwarding overwrites RC and lifecycle. Production evacuation therefore waits
+until RC and ZCT retirement. Header repacking can happen later.
 
 The GC state must represent generation/remembered state and any state required
 by the eventual old-generation and stable-heap collection policies. Allocation
@@ -975,4 +999,3 @@ scanning is a material minor-GC cost.
   directly in stable storage rather than promote on first exposure?
 - What major-collection policy applies to the ordinary old generation, including
   whether it moves?
-- What non-moving reclamation policy applies to stable participants?

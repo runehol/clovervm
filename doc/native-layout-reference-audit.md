@@ -7,7 +7,7 @@
 | Implementation | Partial (strong scanning and weak repair implemented, production collector integration pending) |
 | Scope | Managed-reference ownership, weak fields, and native storage for every registered native layout |
 | Owning layers | Runtime layouts supply cells. Memory management supplies liveness and forwarding decisions. |
-| Validated against | `fc815dc5` (2026-11-27) |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | N/A |
 
 This inventory follows `CL_NATIVE_LAYOUT_REGISTRY` in
@@ -151,8 +151,8 @@ is RC-neutral. Whole-cache clearing also includes keyword-call entries.
 - Movement must preserve logical identity and the validity of hashes cached in
   dict entries. Float NaN hashing is already address-independent.
 - `CodeObject`, `Shape` and `jit::JitCodeObject` all declare native destruction
-  hooks. [Heap construction](../src/memory/heap_construction.h) marks such
-  layouts NonMoving. Their native vectors, owned plans and external code storage
+  hooks. [ThreadLocalHeap::make](../src/memory/thread_local_heap.h) marks
+  these layouts NonMoving before publication. Their native vectors, owned plans and external code storage
   require stable placement until there is a relocation strategy for them.
 - File descriptors and any future finalization/native resource policy remain
   separate from tracing. Python finalizers, resurrection, Python weakrefs, and
