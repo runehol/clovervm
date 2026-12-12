@@ -616,9 +616,8 @@ TEST(SlabPool, CountsValidObjectsOnlyInTrackedBumpSlabs)
     EXPECT_EQ(0u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
 
     ThreadLocalHeap local_heap(&pool, value_refcounted_ptr_tag);
-    auto *object =
-        local_heap.make<ValidityCell, InitialMobilityPolicy::Movable>(
-            ValidityCellDependencyMutability::Mutable);
+    auto *object = local_heap.make<ValidityCell>(
+        ValidityCellDependencyMutability::Mutable);
     EXPECT_EQ(1u, pool.count_valid_objects_in_tracked_bump_slabs_slow());
 
     SlabAllocator *tracked = SlabAllocator::from_object(object);
@@ -764,6 +763,8 @@ TEST(SlabPool, ImmortalConstructionCanAllocateAnImmortalObject)
     ASSERT_NE(nullptr, object->nested);
     EXPECT_EQ(-1, object->refcount());
     EXPECT_EQ(-1, object->nested->refcount());
+    EXPECT_TRUE(object->is_non_moving());
+    EXPECT_TRUE(object->nested->is_non_moving());
 }
 
 TEST(SlabPool, ThreadLocalHeapPinsActiveAllocatorSlab)
@@ -1057,9 +1058,7 @@ TEST(SlabPool, FailedOrdinaryConstructionLeavesActiveSlabUnmarked)
     SlabPool heap;
     ThreadLocalHeap local_heap(&heap, value_refcounted_ptr_tag);
 
-    EXPECT_THROW(
-        (local_heap.make<ThrowingHeapObject, InitialMobilityPolicy::Movable>()),
-        std::runtime_error);
+    EXPECT_THROW(local_heap.make<ThrowingHeapObject>(), std::runtime_error);
 
     char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
     SlabAllocator *slab = SlabAllocator::from_object(memory);
@@ -1072,9 +1071,8 @@ TEST(SlabPool, SuccessfulConstructionMarksValidObject)
     SlabPool heap;
     ThreadLocalHeap local_heap(&heap, value_refcounted_ptr_tag);
 
-    ValidityCell *object =
-        local_heap.make<ValidityCell, InitialMobilityPolicy::Movable>(
-            ValidityCellDependencyMutability::Mutable);
+    ValidityCell *object = local_heap.make<ValidityCell>(
+        ValidityCellDependencyMutability::Mutable);
     SlabAllocator *slab = SlabAllocator::from_object(object);
 
     std::vector<HeapObject *> objects = valid_objects_in(slab);
@@ -1088,9 +1086,7 @@ TEST(SlabPool, FailedConstructionDoesNotMarkValidObject)
     SlabPool heap;
     ThreadLocalHeap local_heap(&heap, value_refcounted_ptr_tag);
 
-    EXPECT_THROW(
-        (local_heap.make<ThrowingHeapObject, InitialMobilityPolicy::Movable>()),
-        std::runtime_error);
+    EXPECT_THROW(local_heap.make<ThrowingHeapObject>(), std::runtime_error);
 
     char *memory = local_heap.allocate(sizeof(HeapObject)).memory;
     SlabAllocator *slab = SlabAllocator::from_object(memory);
@@ -1099,14 +1095,12 @@ TEST(SlabPool, FailedConstructionDoesNotMarkValidObject)
 
 TEST(SlabPool, ConstructionUsesStorageMovementPolicyBeforePublication)
 {
-    auto check_policy = []<InitialMobilityPolicy policy>() {
+    for(size_t offset: {value_refcounted_ptr_tag, value_interned_ptr_tag})
+    {
         SlabPool heap(SlabLookupGranuleSize);
-        constexpr size_t offset = policy == InitialMobilityPolicy::NonMoving
-                                      ? value_interned_ptr_tag
-                                      : value_refcounted_ptr_tag;
         ThreadLocalHeap local_heap(&heap, offset);
         auto check = [&](HeapObject *object) {
-            EXPECT_EQ(policy == InitialMobilityPolicy::NonMoving,
+            EXPECT_EQ(offset == value_interned_ptr_tag,
                       object->is_non_moving());
             EXPECT_EQ(HeapGenerationState::Old, object->generation_state());
             EXPECT_EQ(HeapLifecycleState::Normal, object->lifecycle_state());
@@ -1122,7 +1116,7 @@ TEST(SlabPool, ConstructionUsesStorageMovementPolicyBeforePublication)
         for(size_t idx = 0;
             idx < SlabLookupGranuleSize / value_ptr_granularity + 1; ++idx)
         {
-            auto *object = local_heap.make<ValidityCell, policy>(
+            auto *object = local_heap.make<ValidityCell>(
                 ValidityCellDependencyMutability::Mutable);
             check(object);
             last_slab = SlabAllocator::from_object(object);
@@ -1132,41 +1126,19 @@ TEST(SlabPool, ConstructionUsesStorageMovementPolicyBeforePublication)
             }
         }
         EXPECT_NE(first_slab, last_slab);
-        check(local_heap.make<Tuple, policy>(
-            BootstrapObjectTag{}, LargeAllocationSize / sizeof(Value)));
-    };
-    check_policy.operator()<InitialMobilityPolicy::Movable>();
-    check_policy.operator()<InitialMobilityPolicy::NonMoving>();
+        check(local_heap.make<Tuple>(BootstrapObjectTag{},
+                                     LargeAllocationSize / sizeof(Value)));
+    }
 }
-
-#ifndef NDEBUG
-TEST(SlabPoolDeathTest, RejectsConstructionPolicyThatDisagreesWithStorage)
-{
-    SlabPool heap;
-    ThreadLocalHeap managed_local(&heap, value_refcounted_ptr_tag);
-    ThreadLocalHeap interned_local(&heap, value_interned_ptr_tag);
-    EXPECT_DEATH(
-        (managed_local.make<ValidityCell, InitialMobilityPolicy::NonMoving>(
-            ValidityCellDependencyMutability::Mutable)),
-        "initial_mobility_policy");
-    EXPECT_DEATH(
-        (interned_local.make<ValidityCell, InitialMobilityPolicy::Movable>(
-            ValidityCellDependencyMutability::Mutable)),
-        "initial_mobility_policy");
-}
-#endif
 
 TEST(SlabPool, ValidObjectIterationSkipsAbandonedBumpGaps)
 {
     SlabPool heap;
     ThreadLocalHeap local_heap(&heap, value_refcounted_ptr_tag);
 
-    EXPECT_THROW(
-        (local_heap.make<ThrowingHeapObject, InitialMobilityPolicy::Movable>()),
-        std::runtime_error);
-    ValidityCell *object =
-        local_heap.make<ValidityCell, InitialMobilityPolicy::Movable>(
-            ValidityCellDependencyMutability::Mutable);
+    EXPECT_THROW(local_heap.make<ThrowingHeapObject>(), std::runtime_error);
+    ValidityCell *object = local_heap.make<ValidityCell>(
+        ValidityCellDependencyMutability::Mutable);
     SlabAllocator *slab = SlabAllocator::from_object(object);
 
     std::vector<HeapObject *> objects = valid_objects_in(slab);
@@ -1179,8 +1151,8 @@ TEST(SlabPool, DedicatedLargeObjectMarksOnlyBitZero)
     SlabPool heap;
     ThreadLocalHeap local_heap(&heap, value_refcounted_ptr_tag);
 
-    Tuple *object = local_heap.make<Tuple, InitialMobilityPolicy::Movable>(
-        BootstrapObjectTag{}, LargeAllocationSize / sizeof(Value));
+    Tuple *object = local_heap.make<Tuple>(BootstrapObjectTag{},
+                                           LargeAllocationSize / sizeof(Value));
     SlabAllocator *slab = SlabAllocator::from_object(object);
 
     std::vector<HeapObject *> objects = valid_objects_in(slab);

@@ -2,27 +2,15 @@
 #define CL_HEAP_CONSTRUCTION_H
 
 #include "memory/native_layout_declarations.h"
-#include "memory/slab_allocator.h"
 #include "object_model/value.h"
-#include <cstdint>
+#include <cassert>
+#include <cstddef>
 #include <memory>
 #include <type_traits>
 #include <utility>
 
 namespace cl
 {
-    enum class InitialMobilityPolicy : uint8_t
-    {
-        Movable,
-        NonMoving,
-    };
-
-    struct HeapAllocation
-    {
-        char *memory;
-        SlabAllocator *slab;
-    };
-
     template <typename T>
     concept HasHeapNativeLayoutIdConcept = requires { T::native_layout; };
 
@@ -59,31 +47,22 @@ namespace cl
         }
     }
 
-    template <typename T, InitialMobilityPolicy policy, typename... Args>
+    template <typename T, typename... Args>
     T *construct_object_at(char *memory, Args &&...args)
     {
         T *obj = std::construct_at(reinterpret_cast<T *>(memory),
                                    std::forward<Args>(args)...);
         assert(obj->HeapObject::native_layout_id() == T::native_layout);
-        if constexpr(requires { T::native_destroy; } ||
-                     policy == InitialMobilityPolicy::NonMoving)
-        {
-            obj->make_non_moving();
-        }
         return obj;
     }
 
-    template <typename T, InitialMobilityPolicy policy, typename Heap,
-              typename... Args>
-    T *construct_object(Heap *heap, Args &&...args)
+    // The caller sets placement-specific header bits before publication.
+    template <typename T, typename Heap, typename... Args>
+    T *construct_object(Heap &heap, Args &&...args)
     {
-        size_t allocation_size_in_bytes =
-            allocation_size_for<T>(std::forward<Args>(args)...);
-        HeapAllocation allocation = heap->allocate(allocation_size_in_bytes);
-        T *obj = construct_object_at<T, policy>(allocation.memory,
-                                                std::forward<Args>(args)...);
-        allocation.slab->tracked_bump_mark_valid_object(obj);
-        return obj;
+        size_t size = allocation_size_for<T>(std::forward<Args>(args)...);
+        return construct_object_at<T>(heap.allocate(size),
+                                      std::forward<Args>(args)...);
     }
 }  // namespace cl
 

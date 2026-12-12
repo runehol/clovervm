@@ -51,10 +51,7 @@ namespace
     OverflowSlots *make_slots(auto &space, uint32_t capacity,
                               HeapGenerationState generation)
     {
-        auto *object = std::construct_at(
-            reinterpret_cast<OverflowSlots *>(
-                space.allocate(OverflowSlots::allocation_size_for(capacity))),
-            0u, capacity);
+        auto *object = construct_object<OverflowSlots>(space, 0u, capacity);
         object->set_generation_state(generation);
         return object;
     }
@@ -726,10 +723,12 @@ namespace
         // last owner must queue the child without reclaiming it during sweep.
         auto name = vm.get_or_create_interned_string_value(L"fixture");
         auto make_code = [&] {
-            auto *code = construct_object_at<CodeObject,
-                                             InitialMobilityPolicy::NonMoving>(
-                stable.allocate(sizeof(CodeObject)), vm.code_class(), nullptr,
-                vm.global_builtins_module(), nullptr, name);
+            auto *code = construct_object<CodeObject>(
+                stable, vm.code_class(), nullptr, vm.global_builtins_module(),
+                nullptr, name);
+            // Even for a native destructor, placement belongs to the caller.
+            EXPECT_FALSE(code->is_non_moving());
+            code->make_non_moving();
             auto child = thread->make_object_value<String>(L"keyword");
             code->constant_table.emplace_back(child.raw_value());
             auto &cache =
@@ -744,11 +743,10 @@ namespace
         ASSERT_EQ(code_slab, SlabAllocator::from_object(live));
         auto *dead_child = dead->constant_table.front().value().as.ptr;
         auto *live_child = live->constant_table.front().value().as.ptr;
-        auto *shape =
-            construct_object_at<Shape, InitialMobilityPolicy::NonMoving>(
-                stable.allocate(sizeof(Shape)),
-                TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0, 0,
-                0, shape_flag(ShapeFlag::None), 0);
+        auto *shape = construct_object<Shape>(
+            stable, TValue<ClassObject>::from_oop(vm.object_class()), nullptr,
+            0, 0, 0, shape_flag(ShapeFlag::None), 0);
+        shape->make_non_moving();
         auto *next = shape->derive_transition(name, ShapeTransitionVerb::Add);
         ASSERT_EQ(shape, next->get_previous_shape());
         ASSERT_EQ(1, next->refcount());
