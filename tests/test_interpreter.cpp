@@ -19,6 +19,7 @@
 #include "compiler/token_print.h"
 #include "compiler/tokenizer.h"
 #include "import_system/module_global.h"
+#include "memory/heap_constants.h"
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/scoped_root.h"
@@ -6961,6 +6962,26 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
     EXPECT_FALSE(
         thread->zero_count_table_contains_for_testing(static_cast<HeapObject *>(
             g_every_safepoint_reclamation_target_address)));
+}
+
+TEST(Interpreter, dict_literal_survives_allocation_pressure_in_hash)
+{
+    test::VmTestContext context;
+#if CLOVER_USE_TRACING_GC
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+#endif
+    // The first hash collects before the literal publishes its dictionary.
+    // The second collects with the completed dictionary in the caller.
+    EXPECT_EQ(Value::from_smi(42), context.run_file(LR"(
+class Key:
+    def __hash__(self):
+        scratch = bytearray(128 * 1024)
+        return 7
+
+key = Key()
+d = {key: 42}
+d[key]
+)"));
 }
 
 TEST(Interpreter, dict_literal_retains_builder_across_reclamation_callbacks)

@@ -296,6 +296,7 @@ add_library(libclovervm_objects OBJECT
     memory/heap_reclamation.cpp
     memory/heap_reclamation.h
     memory/managed_frame_roots.h
+    memory/root.h
     memory/scoped_root.h
     object_model/shape.cpp
     object_model/shape.h

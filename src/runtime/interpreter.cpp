@@ -18,6 +18,7 @@
 #include "import_system/module_global.h"
 #include "jit/aarch64_jit_entry.h"
 #include "jit/jit_code_object.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/attr.h"
 #include "object_model/cell.h"
@@ -5619,7 +5620,7 @@ namespace cl
         // Insertion may execute __hash__ or __eq__ and run reclamation. The
         // inputs are in the published caller frame, but the partial dictionary
         // is not in that frame or the accumulator yet.
-        Owned<TValue<Dict>> dict(thread->make_object_value<Dict>());
+        Root<TValue<Dict>> dict(*thread, thread->make_object_value<Dict>());
         for(uint8_t idx = 0; idx < n_items; ++idx)
         {
             Value key = fp[int32_t(reg) - int32_t(idx) * 2];

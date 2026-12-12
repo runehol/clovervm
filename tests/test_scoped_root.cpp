@@ -2,6 +2,7 @@
 #include "builtin_types/list.h"
 #include "gc/clover_heap_adapter.h"
 #include "memory/heap_reclamation.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "memory/slab_allocator.h"
 #include "memory/slab_pool.h"
@@ -22,6 +23,10 @@ static_assert(!std::is_copy_constructible_v<ScopedRoot>);
 static_assert(!std::is_copy_assignable_v<ScopedRoot>);
 static_assert(!std::is_move_constructible_v<ScopedRoot>);
 static_assert(!std::is_move_assignable_v<ScopedRoot>);
+static_assert(!std::is_copy_constructible_v<Root<Value>>);
+static_assert(!std::is_copy_assignable_v<Root<Value>>);
+static_assert(!std::is_move_constructible_v<Root<Value>>);
+static_assert(!std::is_move_assignable_v<Root<Value>>);
 
 namespace
 {
@@ -34,6 +39,83 @@ namespace
         return roots;
     }
 }  // namespace
+
+TEST(Root, TypedAssignmentAndDestruction)
+{
+    test::VmTestContext context;
+    ThreadState &thread = *context.thread();
+    ThreadState::ActivationScope activation(&thread);
+    auto first = thread.make_object_value<Float>(1);
+    auto second = thread.make_object_value<Float>(2);
+    {
+        Root<TValue<Float>> root(first);
+        EXPECT_EQ(first.extract(), root.extract());
+        EXPECT_EQ(test::expected_refcount(1), first.extract()->refcount());
+        root = second;
+        EXPECT_EQ(second.raw_value(), root.raw_value());
+        EXPECT_EQ(0, first.extract()->refcount());
+        EXPECT_EQ(test::expected_refcount(1), second.extract()->refcount());
+        if constexpr(UseTracingGC)
+            EXPECT_EQ((std::vector<HeapObject *>{second.extract()}),
+                      native_roots(thread));
+        else
+            EXPECT_TRUE(native_roots(thread).empty());
+    }
+    EXPECT_EQ(0, second.extract()->refcount());
+    EXPECT_TRUE(native_roots(thread).empty());
+}
+
+TEST(Root, OptionalAssignmentPreservesRegistrationOrderAcrossEarlyReturn)
+{
+    test::VmTestContext context;
+    ThreadState &thread = *context.thread();
+    ThreadState::ActivationScope activation(&thread);
+    auto first = thread.make_object_value<Float>(1);
+    auto second = thread.make_object_value<Float>(2);
+    using MaybeFloat = Optional<TValue<Float>>;
+    Root<MaybeFloat> outer(thread, MaybeFloat::none());
+    EXPECT_TRUE(outer.value().is_none());
+    auto enter = [&] {
+        Root<Value> inner(thread, second.raw_value());
+        outer = MaybeFloat::some(first);
+        EXPECT_EQ(second.raw_value(), inner.value());
+        if constexpr(UseTracingGC)
+            EXPECT_EQ(
+                (std::vector<HeapObject *>{second.extract(), first.extract()}),
+                native_roots(thread));
+        if(outer.value().has_value())
+            return;
+        FAIL();
+    };
+    enter();
+    EXPECT_EQ(first.extract(), outer.value().value().extract());
+    EXPECT_EQ(0, second.extract()->refcount());
+    if constexpr(UseTracingGC)
+        EXPECT_EQ((std::vector<HeapObject *>{first.extract()}),
+                  native_roots(thread));
+    outer = MaybeFloat::none();
+    EXPECT_TRUE(outer.value().is_none());
+    EXPECT_EQ(0, first.extract()->refcount());
+}
+
+#if CLOVER_USE_TRACING_GC
+TEST(Root, ReadsRewrittenSlotWithoutAnActiveThread)
+{
+    test::VmTestContext context;
+    ThreadState &thread = *context.thread();
+    auto first = thread.make_object_value<Float>(1);
+    auto second = thread.make_object_value<Float>(2);
+    ThreadState::NoActiveThreadScope inactive;
+    Root<TValue<Float>> root(thread, first);
+    thread.visit_native_root_slots([&](HeapReferenceSlot slot) {
+        ASSERT_EQ(first.extract(), slot.load_pointer());
+        slot.rewrite_pointer(second.extract());
+    });
+    EXPECT_EQ(second.extract(), root.extract());
+    EXPECT_EQ(second.extract(), root.value().extract());
+    EXPECT_EQ(second.raw_value(), root.raw_value());
+}
+#endif
 
 TEST(ScopedRoot, NestedScopesRestorePreviousChain)
 {
