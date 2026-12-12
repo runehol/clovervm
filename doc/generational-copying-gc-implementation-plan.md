@@ -7,22 +7,25 @@
 | Implementation | Partial. Frame-aware RC reclamation is wired. Copying and generational tracing run in isolated collectors and test harnesses. |
 | Scope | Incremental transition from deferred refcounting to tracing and moving collection, including scanning, rewriting, barriers, and a collector model for Lean proofs |
 | Owning layers | Memory manager owns collection; runtime layouts and root publication supply precise mutable references; mutator store paths own barriers |
-| Validated against | Safepoint tracing through `db3e0efd`. Upstream callback changes reviewed at the #200 merge, `c7625058` (2026-12-05). |
+| Validated against | Allocator and isolated collector through `1ee26bd2` (2026-12-12). Production tracing remains disabled. |
 | Supersedes | N/A |
 
 The target architecture is described in
 [Generational Copying GC Design Notes](generational-copying-gc.md). This plan
-stages that work through usable runtime states. Deferred refcounting remains
-authoritative while we introduce layout queries, scanners, mutable roots, and
-write barriers. Lifetime authority transfers to tracing at an explicit cutover
-before enabling nursery evacuation and bulk discard.
+starts production tracing with **full, non-generational, non-moving collections**.
+At each collection, trace the entire reachable graph from roots and sweep all
+collectible stable slabs. Every reachable owner is scanned, so this mode needs
+no generational write barriers or remembered sets. It still needs complete
+root coverage, weak repair and native teardown before storage reuse.
 
-See [Stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
-for the deferred RC cache defect and open sweep decisions. The next isolated
-slice verifies native teardown before stable slot reuse. The production
-priority is non-moving tracing reclamation under the [strong cache contract](generational-copying-gc.md#inline-cache-references).
+Deferred refcounting remains authoritative in the current VM. Introduce tracing
+in an opt-in build, then retire RC and the zero-count table (ZCT) before
+production movement. The [generational rollout](#9-enable-restricted-production-movement)
+adds the store barriers and owner records needed when a minor collection
+stops scanning the whole graph. See [stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
+for the remaining lifetime checks and the deferred RC cache defect.
 
-The first groundwork is already present: `Instance` reports its full extent
+`Instance` already reports its full extent
 from its current shape's inline capacity while retaining lazy initialization
 and an auxiliary initialized-slot count. Concrete construction helpers use
 `allocation_size_for(...)`; existing-object queries use
@@ -30,10 +33,9 @@ and an auxiliary initialized-slot count. Concrete construction helpers use
 
 ## Working Runtime Stages
 
-A checked item has passed its required verification. The checklist identifies
-work verified on upstream main or in isolated fixtures. **Stage 6 is active and
-remains open.** The
-[forward route](#current-stopping-point-and-forward-route) gives the dependency
+A checked item has passed its required verification. The checklist distinguishes
+production behavior from isolated fixtures. **Stage 6 is active and remains
+open.** The [forward route](#current-stopping-point-and-forward-route) gives the dependency
 order for the remaining work.
 
 ### Stage 1. Ordinary reference spans
@@ -74,16 +76,11 @@ order for the remaining work.
   restoration before enabling compiled movement.
   [Stage details](#4-publish-mutable-roots)
 
-### Stage 5. Remembered coverage and barriers
+### Stage 5. Header and remembered-set groundwork
 
 - [x] Establish generation, mobility and forwarding representations. Test
   remembered-owner recording, deduplication, handoff and reset in isolation.
-- [ ] Define runtime owner lifetime, invalidation before RC reuse, thread
-  publication and full-collection retirement.
-- [ ] Record strong and weak stores across construction, members, backings,
-  bulk operations and admitted generated code. In tracing mode, record
-  inline-cache writes as strong and shape predecessors as weak. Measure hot paths.
-  [Stage details](#5-introduce-barriers-alongside-refcounting)
+  [Stage details](#5-header-and-remembered-set-groundwork)
 
 ### Stage 6. Read-only tracing on the live heap
 
@@ -129,11 +126,9 @@ order for the remaining work.
   [Instance overflow trace test](../tests/test_gc_mark_phase.cpp)
 - [ ] Audit the remaining layout coverage against the tracing cache contract.
   Keep raw cache fields out of the RC verifier. Exercise their strong edges
-  in a fresh tracing-mode VM in stage 8.
+  in the stage 8 tracing build.
 - [ ] Complete the supported live-heap root and layout audits, including
   reachable-slot and extent checks where the layout contract requires them.
-- [ ] Compare remembered coverage against an exhaustive scan once the
-  corresponding store paths are wired.
   [Stage details](#6-exercise-tracing-without-reclaiming-through-it)
 
 ### Stage 7. Isolated evacuation and model coverage
@@ -143,7 +138,7 @@ order for the remaining work.
 - [x] Verify abstract strong closure and full and young evacuation with the
   Lean model and executable differential harness.
 - [x] Use `StableHeap` for non-moving copies. Verify weak repair before slot
-  reuse in [one slab](../tests/test_gc_real_layout_evacuation.cpp#L451) at
+  reuse in [one slab](../tests/test_gc_real_layout_evacuation.cpp#L460) at
   `96b08b60`.
 - [x] Enumerate dead allocated slots without publishing the sweep result.
   [Allocator tests](../tests/test_heap.cpp#L283) passed alongside the full
@@ -156,24 +151,39 @@ order for the remaining work.
   each slab. Verify cleanup and reuse across collections.
 - [x] Mark and sweep across multiple slabs. Verify evacuation into existing
   holes, newly acquired slabs and oversized mappings over successive collections.
-- [ ] Verify native teardown before slot reuse in isolated fixtures.
+- [x] Verify [immortal owner repair](../tests/test_gc_real_layout_evacuation.cpp#L638)
+  and [native destruction before slot reuse](../tests/test_gc_real_layout_evacuation.cpp#L705)
+  for real shapes and code objects in isolation. Broader teardown cases remain
+  in the [retirement checklist](gc-stable-heap-and-weak-repair-gaps.md#8-finish-native-teardown-before-slot-reuse).
   [Stage details](#7-implement-evacuation-against-a-test-heap)
 
-### Stage 8. Non-moving tracing reclamation
+### Stage 8. Full non-generational tracing at stable addresses
 
-- [ ] Scan all eight inline-cache families strongly from startup in tracing
-  mode. Remove cache-specific weak callbacks. Verify invalidation, retention
-  and eventual collection after replacement or loss of the owner.
-- [ ] Keep shape predecessors weak. Complete deferred repair before teardown.
-- [ ] Design the eligible-allocation walk, sweep, weak invalidation and
-  native teardown with stable addresses.
-- [ ] Establish one lifetime authority per startup mode. Verify cycles,
-  native liveness, teardown and repeated reuse before dropping RC protection
-  in tracing mode.
+- [ ] Select one lifetime authority per binary with the temporary CMake
+  option `CLOVER_USE_TRACING_GC` (default `OFF`, RC). Select allocation,
+  ownership operations, pressure handling, polls and shutdown at compile time.
+- [ ] In the tracing build allocate collectible objects in `StableHeap` and
+  immortals in `BumpHeap`.
+- [ ] Trace from all supported roots through reachable immortal and stable
+  owners. Scan all eight inline-cache families strongly from the first
+  cache fill in the tracing build. Remove cache-specific weak callbacks from that path.
+  Verify invalidation, retention and eventual collection.
+- [ ] Keep shape predecessors weak. Finish deferred repair after strong
+  closure, retire dead objects across all heaps, then publish free slots.
+- [ ] Verify cycles, native liveness, exactly-once destruction and repeated
+  reuse under normal and forced full collections.
+- [ ] Run CI independently for both builds during bring-up.
+- [ ] Once tracing covers the supported runtime, remove the build option,
+  RC ownership traffic and ZCT reclamation before enabling movement.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
 
-### Stage 9. Restricted production movement
+### Stage 9. Generational rollout and restricted production movement
 
+- [ ] Define remembered-owner publication, thread handoff and retirement
+  across full collections. Test dead, surviving and forwarded owners together
+  before reusing their storage.
+- [ ] Wire strong and weak old-to-young stores. Compare coverage against an
+  exhaustive scan, exercise successive minors and measure store costs.
 - [ ] Agree on the first supported execution paths, movable layouts and
   native address and export rules. Verify carriers and reloads for those paths.
 - [ ] Wire the production nursery, copying adapter and destination ownership.
@@ -185,8 +195,7 @@ order for the remaining work.
 ### Stage 10. Broader coverage and transition cleanup
 
 - [ ] Widen layout and execution coverage after each admission audit.
-- [ ] Retire RC/ZCT state and RC-specific backing retirement once the supported
-  runtime modes no longer depend on them.
+- [ ] Remove obsolete header fields and RC-specific backing cleanup.
   [Stage details](#10-expand-coverage-and-retire-transitional-machinery)
 
 ## Collector Boundary
@@ -205,15 +214,15 @@ CloverVM adapter
     read and write forwarding state
 
 Collector algorithm
-    evacuate roots and remembered references
-    drain one copying work queue for ordinary and stable destinations
-    resolve settled weak units early; finish deferred units after strong closure
-    complete collection
+    full stable collection: mark from roots to strong closure
+    later minor collection: evacuate from roots and remembered owners
+    finish deferred weak repair after strong closure
+    retire dead allocations before publishing reusable storage
 
 Mutator integration
     allocation policy
     ownership operations
-    write barriers
+    generational write barriers from stage 9
     safepoints and root publication
 ```
 
@@ -310,32 +319,25 @@ native roots without changing any native API entry points.
    targets independent of the visitor and include a known unreachable
    graph. Exercise ordinary and forced committed polls while RC remains
    authoritative. Record coverage gaps exposed by the fixtures.
-2. **Complete the live-heap verifier and remembered comparison (stages 5
-   and 6).** Audit root declarations and layout coverage for the supported
-   paths. In parallel with these audits, use stage 7 fixtures to establish
-   dead-slot enumeration, slab selection, sweep and teardown. Settle
-   remembered-owner retirement at full collection. Compare recorded owners against an
-   exhaustive scan of strong and weak edges as each store family is wired.
-3. **Transfer lifetime authority with stable addresses (stage 8).** Establish
-   tracing sweep, weak invalidation and native teardown in an explicit
-   startup mode. Supply explicit liveness roots for any native code
-   admitted to that mode before removing its RC protection.
-4. **Review native API relocation for the first moving configuration
-   (stages 4 and 9).** Select the native paths the configuration will
-   support. Audit native owners, raw and interior aliases, handle-cell
-   stability and borrowed backing addresses. Review how resumed native code
-   reloads rewritten cells before it touches movable storage. Verify this
-   contract on one callback path before extending it to more APIs.
-5. **Wire an audited nursery (stage 9).** Review initial layout and
-   execution-path admission, runtime space ownership and destination
-   publication, and source retirement. Use immediate promotion for the
-   first minor collector.
+2. **Complete root and layout audits (stages 4 and 6).** Check native
+   liveness, slot coverage and required extents for admitted paths. Use
+   stage 7 fixtures to check retirement ordering independently.
+3. **Enable full stable tracing (stage 8).** Trace from committed roots,
+   finish weak repair and sweep all collectible heaps. Establish tracing
+   as the sole lifetime authority in the tracing build. Retire RC, the ZCT
+   and the build option once tracing replaces their guarantees.
+4. **Prepare for partial collection and movement (stages 4 and 9).** Verify
+   strong and weak remembered coverage and owner retirement. For admitted
+   native paths, audit handles, borrowed addresses and alias reloads after
+   relocation. Verify one callback path before extending the contract.
+5. **Enable a restricted nursery (stage 9).** Admit audited layouts, promote
+   surviving objects immediately and verify source retirement.
 6. **Expand and simplify (stage 10).** Review compiled execution, broader
    layout and native API admission, and transitional cleanup separately.
 
 Liveness and address stability have different gates. A stage 6 fixture can
-expose a missing native root while RC keeps the object alive. A stage 8 mode
-must close that liveness gap for each admitted path before tracing reclaims
+expose a missing native root while RC keeps the object alive. The stage 8 tracing
+build must close that liveness gap for each admitted path before tracing reclaims
 the object. Rewriting roots and reloading native aliases become mandatory
 when that path is allowed to hold references to movable objects. The
 accepted sequence keeps tracing lifetime authority ahead of production
@@ -595,7 +597,7 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   survive public builtin rebinding/deletion, traversal handles cycles and
   reaches child objects, and restored child-cell rewrites leave class/name
   identities and map lookups unchanged. Nursery collections use remembered
-  owners; initialization and mutation barriers remain in stage 5.
+  owners; initialization and mutation barriers belong to stage 9.
 - **4c: Published interpreter state (implemented).**
   `ThreadState::visit_published_root_slots(visitor)` visits the
   active code and the accumulator saved in `PublishedFrameState` as writable
@@ -708,7 +710,7 @@ ordinary tiering off. AArch64 dispatch can still enter a published code object,
 so verify the mode at compiled publication and entry boundaries, including
 explicit publication and standalone entry.
 
-### 5. Introduce Barriers Alongside Refcounting
+### 5. Header and Remembered-Set Groundwork
 
 Add generation and remembered state without removing refcount, lifecycle, or
 native-layout state. Keep the total header eight bytes: state byte, 8-bit native
@@ -744,12 +746,6 @@ is in place. These header slices do not enable promotion, production forwarding,
 nursery routing, or barriers. The detailed slices and verification are in
 [the header contract](gc-object-header.md#code-migration-slices).
 
-Introduce object-level remembered sets and barrier entry points following the
-GC design's hot-path lessons. Cover ordinary members, raw pointer stores,
-backing arrays, bulk copies, runtime caches, and relevant generated stores.
-Distinguish construction into young storage from construction into old or
-stable storage. Retain current incref/decref behavior throughout.
-
 The standalone remembered-set primitive is implemented with reusable
 4 KiB linked blocks and header-based deduplication. Its post-store recording and
 minor-reset contract are exercised on test-owned headers and through real-layout
@@ -761,30 +757,15 @@ strong slots and visits its exact weak repair units. It then drains strong
 closure and finishes deferred weak repair before resetting the set. Weak-only
 edges require recording, but they confer no liveness.
 
-No runtime stores or ThreadState buffers are wired. Review publication,
-owner invalidation before RC frees or reuses storage, and retirement at a full
-collection. Keep weak unit storage valid through late repair. Under tracing,
-cache references participate in ordinary strong scanning.
+Runtime stores and thread buffers are deferred to stage 9.
 The standalone `adopt_from(RememberedSet &&)` handoff splices active
 blocks in constant time, preserving entry addresses and header membership.
 Sealed counts allow partial intermediate blocks. The receiver keeps its active
 prefix and takes the entire source chain; the source becomes empty and receives
 the receiver's displaced spare cache. Boundary/cache-exchange/destruction tests, resealing
 after refill, and repeated real-layout minor collections exercise the transfer.
-ThreadState adoption is not wired, and this does not provide RC invalidation or
-full-collection cleanup.
-
-Provide a non-moving test configuration with young and old classifications so
-the barrier is exercised before a nursery exists. Compare remembered coverage
-with an exhaustive scan of both edge kinds. Include class and shape stores,
-cache installation and reset, handle-chunk writes, and generated stores when
-compiled execution is admitted. Remembered membership must never retain an unsafe
-address after refcount reclamation or storage reuse; define cleanup or
-invalidation before enabling these sets in the running VM.
-
-Completion: all old-to-young edges are covered after mutation, including bulk
-and construction paths. Immediate stores avoid irrelevant work. Measure the
-cost of changed hot store paths while checking the existing runtime still works.
+This establishes the isolated data structure and test protocol. The first
+production tracer scans all reachable owners on each collection.
 
 ### 6. Exercise Tracing Without Reclaiming Through It
 
@@ -800,8 +781,8 @@ root. An unreachable cycle can therefore remain allocated under RC while
 absent from the trace.
 
 Broaden the verifier through root and layout audits, reachable-slot and
-extent checks where required, and the remembered-set comparison. Native
-reload and handle-placement changes are scheduled with movement readiness.
+extent checks where required. Schedule native reload and handle-placement
+changes with movement readiness.
 The verifier may expose native liveness gaps that must close earlier for
 a supported tracing-authoritative configuration.
 
@@ -834,17 +815,16 @@ weak-unit enumeration. The [weak repair unit design](gc-weak-repair-units.md)
 defines early resolution, exact-unit deferral, and coordinated entry/payload
 invalidation. The [generational weak collector](../proofs/gc/young-weak.md)
 exercises owner-based weak coverage in the isolated collector and the model.
-Production store wiring remains in stage 5. Concrete boundaries and the
-first-slice review are in the
+Production store wiring belongs to stage 9. See the
 [adapter design](gc-collector-heap-adapter.md#evacuation-implementation-stages).
 Production copying-adapter readiness follows separately; these slices do not
 change production object-header layouts, frame roots, barriers, or lifetime
 authority.
 
-The [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L451)
+The [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L460)
 establishes the order of weak repair and slot reuse. The allocator can now
 enumerate dead slots before publishing the completed free bitmap. The
-[multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L535)
+[multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L544)
 exercises the following steps. The first three change the shared
 allocator and live RC path. Stable marking and sweep remain isolated.
 
@@ -899,49 +879,85 @@ and reuse independently of the abstract model. Production lifetime authority rem
 
 ### 8. Transfer Lifetime Authority to Tracing
 
-Start the tracing configuration with a fresh heap. Extend the `CodeObject`
-strong visitor to the active cache fields and test cache-only reachability.
-Keep validity checks on lookup. Leave RC cache stores, ownership and
-reclamation unchanged. Do not switch an existing RC heap with potentially
-dangling cache pointers into this mode. Keep generic weak repair, its tests
-and proofs, and exercise a weak shape predecessor through a real sweep.
+**Build selection.** Introduce a temporary CMake option during bring-up.
 
-Establish tracing reclamation with stable addresses first, then make tracing
-authoritative at an explicit mode boundary. Review the non-moving reclamation
-policy, weak processing, destruction order, and treatment of cycles before this
-stage is implemented. This supplies the reclamation path needed by stable
-allocations. Sweep needs the full valid allocation population, including
-inactive slabs and large allocations. The RC allocation-epoch list only
-provides recent allocation candidates. Keep immortal roots alive and scan
-their outgoing references. Clear or repair weak units before destroying their
-targets or reusing storage. Define native teardown separately from releasing
-outgoing managed references.
+```cmake
+option(CLOVER_USE_TRACING_GC "Use tracing garbage collection" OFF)
+```
 
-Do not combine nursery bulk discard with active deferred-refcount reclamation
-without a separate ownership design. A dead nursery object can retain an old object.
-Bulk discard would leak that count. RC release can enqueue raw nursery
-addresses, and forwarding overwrites the source RC and lifecycle fields.
-The selected staging transfers lifetime authority before production
-evacuation.
+Give the VM and every target compiling its headers the same setting.
+Centralize the choice in a configuration header. Select `ManagedHeap` as
+`ThreadLocalHeap` by default or `StableHeap` when tracing is enabled. Keep
+heap-specific allocation and placement in the selected path. Use compile-time
+selection for retain/release, cache scanning, allocation pressure, safepoint
+polls and shutdown. Each binary has one lifetime authority and no runtime
+collector switch.
 
-Refcount fields may remain temporarily, but refcount operations and ZCT actions
-must have defined behavior in tracing mode. Root registration and tracing must
-replace their lifetime guarantees before those guarantees are disabled. Verify native liveness in the
-supported mode while addresses stay stable. Address repair and reload are
-separate admission checks for movement.
+**Tracing build.** Route ordinary collectible objects to stable size classes
+or dedicated oversized mappings. Keep immortals on the VM's bump heap.
+Apply the strong cache contract from the first cache fill so tracing never
+inherits potentially dangling RC cache fields. Define how allocation pressure
+requests a committed safepoint and how the collector finds every participating
+heap, including storage left by exiting threads.
 
-Completion: tracing reclaims the non-moving heap, including cycles, with correct
-weak handling and native teardown. Exactly one mechanism controls reclamation
-in each runtime mode. Exercise root-only objects, cycles, weak invalidation,
-exactly-once native teardown, shutdown and repeated slab reuse. Keep the RC
-mode available at startup during bring-up.
+Every collection is a stop-the-world full collection. No generation selection,
+forwarding, remembered-owner buffers or generational write barriers are needed.
+
+1. **Mark.** Prepare all collectible slabs, including full and oversized
+   slabs. The RC allocation-epoch list covers only recent candidates. Seed
+   the complete root set, including canonical builtin classes. Follow strong
+   edges through reachable immortal owners without sweeping their storage.
+   Scan active `CodeObject` cache references strongly under the
+   [tracing cache contract](generational-copying-gc.md#inline-cache-references).
+   Preserve lookup validity checks and leave RC cache behavior unchanged.
+2. **Repair.** Visit weak units on reachable owners. Finish deferred repair
+   after strong closure. Clear dead shape predecessors before destroying
+   targets. Full traversal finds these units without a store log.
+3. **Retire and publish.** Destroy dead constructed objects across all
+   participating heaps before publishing any completed bitmap or returning
+   empty slabs. Keep native destruction separate from managed-edge release.
+   Ensure no deferred RC work can later act on recycled addresses.
+
+**Verification.** Run separate CI builds with the option off and on. Run the
+shared behavioral suite in both and the RC reclamation regressions in the
+default build. In the tracing build, exercise root-only objects, unreachable
+cycles, cache replacement, weak-only targets, native teardown, repeated reuse
+and shutdown. Require native liveness for each supported path even though
+addresses stay stable. Test normal allocation pressure and forced polls with
+no remembered records or ZCT processing.
+
+**Before movement.** Once tracing replaces the lifetime guarantees of RC
+for the supported runtime, remove the option, retain/release traffic and ZCT
+processing. Run the shared and tracing suites on the resulting single build.
+Before enabling production movement, verify that no queued address or RC
+cleanup can act on evacuated storage. Forwarding overwrites RC and lifecycle
+fields. Later header repacking is independent of this gate.
 
 ### 9. Enable Restricted Production Movement
 
-Connect nursery allocation and the isolated evacuation algorithm to the runtime
-adapter. The memory manager owns the nursery, old and stable destinations, and
-allocation cursors. Begin with explicitly admitted layouts and use immediate
-promotion. Keep other allocations stable while tracing their outgoing edges.
+**Generational prerequisites.** A minor collection skips most old objects.
+Before enabling it, establish how the collector finds every incoming edge
+from outside the nursery.
+
+- Wire owner recording for strong and weak stores into old, stable and
+  immortal owners. Cover construction, ordinary members, raw pointers,
+  backings, bulk copies, class and shape updates, handles, cache writes and
+  admitted generated stores. Cache references are strong. A store to
+  `Shape::previous_shape` records its owner without retaining the target.
+- Define thread publication and handoff. Compare remembered coverage with
+  an exhaustive scan of both edge kinds using test generations before
+  enabling nursery allocation. Exercise overwritten stores, weak-only
+  targets and surviving aliases across successive minors. Measure hot paths.
+- A full collection in this mode can destroy or forward a recorded owner.
+  Discard obsolete entries and reset surviving membership safely before
+  storage reuse. Never run the minor reset on invalid or forwarded owners.
+  Verify recording after reuse. See [gaps 5 and 6](gc-stable-heap-and-weak-repair-gaps.md#5-cover-weak-stores-during-minor-collection).
+
+**Restricted nursery.** Connect nursery allocation and the isolated
+evacuation algorithm to the runtime adapter. The memory manager owns the
+nursery, old and stable destinations, and allocation cursors. Begin with
+explicitly admitted layouts and use immediate promotion. Keep other
+allocations stable while tracing their outgoing edges.
 Freeze the nursery mappings and invalidate borrowed allocation cursors before
 using them as collection inputs.
 
@@ -968,16 +984,15 @@ collection with source poisoning or release and address reuse. Verify identity,
 sharing, cycles, admitted native paths, and guards on unsupported engines.
 Compiled movement has its own publication and recovery gate.
 
-Verify startup selection, nursery pressure and poll behavior, shutdown, pauses
+Verify nursery pressure and poll behavior, shutdown, pauses
 and retention before enablement. After forwarding begins, failed collector
 allocation is fatal under the accepted protocol.
 
 ### 10. Expand Coverage and Retire Transitional Machinery
 
-Expand nursery admission by audited layout family. Remove refcount operations,
-ZCT processing, and obsolete lifecycle state after tracing has replaced their
-contracts. Repack the header in a later slice rather than coupling that cleanup
-to first movement.
+Expand nursery admission by audited layout family. Remove obsolete lifecycle
+fields and repack the header in a later slice. Stage 8 already requires retirement
+of RC ownership and ZCT processing before movement.
 
 Purge RC-specific array-backing retirement once tracing is authoritative and no
 supported RC reclamation path needs it. In particular, remove the

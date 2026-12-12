@@ -7,18 +7,24 @@
 | Implementation | Partial. The VM uses deferred reference counting. Stable evacuation and sweep ordering are exercised in isolation. |
 | Scope | Weak target lifetime, stable allocation during tracing, and safe storage reuse |
 | Owning layers | The collector decides liveness and ordering. Layouts own invalidation and teardown. The allocator owns slot geometry and reuse. |
-| Validated against | `96b08b60` (2026-12-12) |
+| Validated against | Isolated fixtures through `1ee26bd2` (2026-12-12) |
 | Supersedes | N/A |
 
-**Item 3 still needs immortal edge repair coverage.** Item 1 remains a known RC
-defect. The [tracing cache contract](generational-copying-gc.md#inline-cache-references)
-defers its resolution to the lifetime cutover and supersedes item 7.
-The remaining checklist supports the [implementation plan](generational-copying-gc-implementation-plan.md).
-No production stage advances by completing an isolated test.
+**First production collector (stage 8).** Full, non-generational tracing
+visits weak units on reachable owners. Finish repair before native teardown
+and slot reuse (item 8). Item 1 remains a known RC defect. The
+[tracing cache contract](generational-copying-gc.md#inline-cache-references)
+addresses it at the lifetime cutover and supersedes item 7.
+
+**Generational rollout (stage 9).** [Items 5 and 6](#5-cover-weak-stores-during-minor-collection)
+are deferred until the runtime introduces minor collections. Only then can a
+collection skip old owners, and only then do full collections need to retire
+remembered records. See the [implementation plan](generational-copying-gc-implementation-plan.md#9-enable-restricted-production-movement).
+Checked items below record isolated coverage.
 
 - [1. Deferred RC validity-cell defect](#1-deferred-rc-validity-cell-defect)
 - [x] [2. Identify dead allocated slots](#2-identify-dead-allocated-slots)
-- [ ] [3. Distinguish stable, immortal and moving storage](#3-distinguish-stable-immortal-and-moving-storage)
+- [x] [3. Distinguish stable, immortal and moving storage](#3-distinguish-stable-immortal-and-moving-storage)
 - [x] [4. Handle stable slabs acquired during evacuation](#4-handle-stable-slabs-acquired-during-evacuation)
 - [ ] [5. Cover weak stores during minor collection](#5-cover-weak-stores-during-minor-collection)
 - [ ] [6. Retire remembered owners during full collection](#6-retire-remembered-owners-during-full-collection)
@@ -27,7 +33,7 @@ No production stage advances by completing an isolated test.
 
 ## What the single-slab test establishes
 
-[FullPreservesStableCopyThroughSweep](../tests/test_gc_real_layout_evacuation.cpp#L451)
+[FullPreservesStableCopyThroughSweep](../tests/test_gc_real_layout_evacuation.cpp#L460)
 places a weak-only victim and a rooted owner in slots 0 and 1. The owner
 points to a nursery object that points to itself. Evacuation copies it into
 slot 2 and repairs both edges. A probe allocation gets slot 3 while the weak
@@ -63,10 +69,10 @@ storage. A false cache hit after reuse remains untested.
 
 **Deferred until tracing reclamation.** Leave RC cache handling unchanged.
 There is no interim retain/release protocol, cache registry or reclamation
-walk. The defect remains in RC mode. Do not follow potentially stale cache
+walk. The defect remains in the RC build. Do not follow potentially stale cache
 pointers in the read-only RC verifier.
 
-**Verify in tracing mode** from a fresh VM. Keep the code object reachable,
+**Verify in the tracing build** from a fresh VM. Keep the code object reachable,
 invalidate the guard, collect and verify that the populated entry keeps the
 invalid cell alive. The next lookup must miss and observe the current binding.
 After replacement or clearing, collect again and verify that an otherwise
@@ -96,8 +102,8 @@ behavior. The isolated collector uses this walk during retirement.
 
 ## 3. Distinguish stable, immortal and moving storage
 
-The [full test adapter](../tests/test_gc_real_layout_evacuation.cpp#L141)
-checks slab participation for NonMoving objects. [Immortal construction](../src/runtime/virtual_machine.h#L414)
+The [full test adapter](../tests/test_gc_real_layout_evacuation.cpp#L143)
+checks slab participation for NonMoving objects. [Immortal construction](../src/runtime/virtual_machine.h#L409)
 also sets NonMoving. Mobility alone cannot select a sweep bitmap.
 
 **Decision.** Follow the [stage 7 alignment and backpointer plan](generational-copying-gc-implementation-plan.md#7-implement-evacuation-against-a-test-heap).
@@ -107,14 +113,15 @@ inline scratch bitmap. End participation before pool return. Keep
 moving sources. Immortal owners need outgoing reference repair even though
 their storage survives.
 
-**Close when** a full collection preserves a weak reference to an immortal,
-clears one to an unreachable stable object, and repairs an immortal owner's
-strong edge to a moving survivor. A minor collection must preserve an
-uncollected stable target.
+**Verified in isolation.** The [full collection fixture](../tests/test_gc_real_layout_evacuation.cpp#L638)
+explicitly supplies an immortal owner. Its edge is repaired, its weak alias
+survives and a weak-only stable target dies. The [minor fixture](../tests/test_gc_real_layout_evacuation.cpp#L275)
+preserves a weak-only uncollected stable target. Production root coverage
+remains open.
 
 ## 4. Handle stable slabs acquired during evacuation
 
-The [multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L535)
+The [multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L544)
 fills an existing hole and copies a cycle into a fresh size-class slab and
 a dedicated oversized mapping. Selected slabs use inline marks. Copies on
 fresh slabs use adapter marks for exactly-once scanning. Sweep preserves
@@ -156,7 +163,7 @@ that subsequent young stores are recorded exactly once.
 ## 7. Superseded weak cache reset
 
 The isolated [cache repair callback](../src/bytecode/code_object.cpp#L282)
-can drop an expanded-call plan when a guard dies. In tracing mode a populated
+can drop an expanded-call plan when a guard dies. In the tracing build a populated
 cache keeps the guard live. Remove cache-specific weak callbacks at cutover.
 Plan cleanup remains part of replacement, clearing and owner teardown.
 Retain the generic [weak repair protocol](gc-weak-repair-units.md) for shape
@@ -164,15 +171,17 @@ predecessors and future weak layouts.
 
 ## 8. Finish native teardown before slot reuse
 
-The raw fixture discards bytes. Real stable objects such as
-[Shape](../src/object_model/shape.cpp#L55) own native resources. Destroying
-those resources can itself release managed references.
+The [native teardown fixture](../tests/test_gc_real_layout_evacuation.cpp#L705)
+destroys real `Shape` and `CodeObject` resources after weak repair. It checks
+that a survivor keeps its resources, a freed slot can be reused and children
+released by native containers enter the RC zero-count table. Those children
+are outside the swept heap. This verifies isolated ordering only.
 
-**Decision.** Define a collection-wide retirement boundary. The proposed
-order is strong closure, late weak repair, retirement of obsolete metadata,
-native teardown of all dead allocations, then bitmap publication and slab
-return. Any index borrowing a slab must stop using it before return.
-Keep managed-edge release under the active lifetime authority.
+**Decision.** Use a collection-wide retirement boundary. Complete strong
+closure and late weak repair, retire obsolete metadata, then finish native
+teardown of all dead allocations before bitmap publication and slab return.
+Stop using borrowed slab pointers before return. Keep managed-edge release
+under the active lifetime authority.
 
 **Close when** cross-slab cycles, a partially live slab and an empty oversized
 slab demonstrate exactly-once teardown. Verify that weak units are repaired
