@@ -18,11 +18,12 @@ collectible stable slabs. Every reachable owner is scanned, so this mode needs
 no generational write barriers or remembered sets. It still needs complete
 root coverage, weak repair and native teardown before storage reuse.
 
-Deferred refcounting remains authoritative in the current VM. Introduce tracing
-in an opt-in build, then retire RC and the zero-count table (ZCT) before
-production movement. The [generational rollout](#9-enable-restricted-production-movement)
-adds the store barriers and owner records needed when a minor collection
-stops scanning the whole graph. See [stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
+Each build selects one lifetime authority. Retire RC and the zero-count table
+(ZCT) before [full moving collection](#9-enable-full-moving-collection).
+Stage 9 keeps the full graph walk and evacuates all movable spaces. The
+[generational rollout](#10-introduce-generational-collection) adds barriers
+and remembered owners when minor collections begin skipping old owners.
+See [stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
 for the remaining lifetime checks and the deferred RC cache defect.
 
 `Instance` already reports its full extent
@@ -189,26 +190,32 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   RC ownership traffic and ZCT reclamation before enabling movement.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
 
-### Stage 9. Generational rollout and restricted production movement
+### Stage 9. Full moving collection
+
+- [ ] Admit the first movable layouts and execution paths. Verify writable
+  roots, alias reloads, identity, hashing and raw-address contracts.
+- [ ] Route admitted allocations to a moving heap. At every collection,
+  evacuate all moving sources, mark all reachable stable objects and scan
+  reachable immortals. Keep the full graph walk free of generational barriers.
+- [ ] Finish weak repair and native retirement before source reuse. Verify
+  repeated forced movement with poisoned or released source storage.
+  [Stage details](#9-enable-full-moving-collection)
+
+### Stage 10. Generational collection
 
 - [ ] Define remembered-owner publication, thread handoff and retirement
-  across full collections. Test dead, surviving and forwarded owners together
-  before reusing their storage.
+  across full collections. Test dead, surviving and forwarded owners together.
 - [ ] Wire strong and weak old-to-young stores. Compare coverage against an
-  exhaustive scan, exercise successive minors and measure store costs.
-- [ ] Agree on the first supported execution paths, movable layouts and
-  native address and export rules. Verify carriers and reloads for those paths.
-- [ ] Wire the production nursery, copying adapter and destination ownership.
-  Promote surviving nursery objects immediately.
-- [ ] Verify identity and surviving references through forced collections,
-  then retire and reuse source space.
-  [Stage details](#9-enable-restricted-production-movement)
+  exhaustive scan before enabling minor collections.
+- [ ] Introduce a nursery and immediate promotion. Verify successive minors
+  against the full collector and measure store costs, pauses and retention.
+  [Stage details](#10-introduce-generational-collection)
 
-### Stage 10. Broader coverage and transition cleanup
+### Stage 11. Broader coverage and transition cleanup
 
 - [ ] Widen layout and execution coverage after each admission audit.
 - [ ] Remove obsolete header fields and RC-specific backing cleanup.
-  [Stage details](#10-expand-coverage-and-retire-transitional-machinery)
+  [Stage details](#11-expand-coverage-and-retire-transitional-machinery)
 
 ## Collector Boundary
 
@@ -227,6 +234,7 @@ CloverVM adapter
 
 Collector algorithm
     full stable collection: mark from roots to strong closure
+    full moving collection: evacuate all moving spaces and mark stable survivors
     later minor collection: evacuate from roots and remembered owners
     finish deferred weak repair after strong closure
     retire dead allocations before publishing reusable storage
@@ -234,7 +242,7 @@ Collector algorithm
 Mutator integration
     allocation policy
     ownership operations
-    generational write barriers from stage 9
+    generational write barriers from stage 10
     safepoints and root publication
 ```
 
@@ -341,13 +349,14 @@ can exercise existing native roots without changing any native API entry points.
    finish weak repair and sweep all collectible heaps. Establish tracing
    as the sole lifetime authority in the tracing build. Retire RC, the ZCT
    and the build option once tracing replaces their guarantees.
-4. **Prepare for partial collection and movement (stages 4 and 9).** Verify
-   strong and weak remembered coverage and owner retirement. For admitted
-   native paths, audit handles, borrowed addresses and alias reloads after
-   relocation. Verify one callback path before extending the contract.
-5. **Enable a restricted nursery (stage 9).** Admit audited layouts, promote
-   surviving objects immediately and verify source retirement.
-6. **Expand and simplify (stage 10).** Review compiled execution, broader
+4. **Enable full movement (stages 4 and 9).** Audit handles, borrowed
+   addresses and alias reloads for admitted paths. Verify one callback path
+   before extending the contract. Exercise repeated evacuation and retirement
+   while tracing the entire reachable graph.
+5. **Introduce generations (stage 10).** Verify strong and weak remembered
+   coverage and owner retirement. Then enable nursery allocation, immediate
+   promotion and minor collections.
+6. **Expand and simplify (stage 11).** Review compiled execution, broader
    layout and native API admission, and transitional cleanup separately.
 
 Liveness and address stability have different gates. A stage 6 fixture can
@@ -612,7 +621,7 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   survive public builtin rebinding/deletion, traversal handles cycles and
   reaches child objects, and restored child-cell rewrites leave class/name
   identities and map lookups unchanged. Nursery collections use remembered
-  owners; initialization and mutation barriers belong to stage 9.
+  owners; initialization and mutation barriers belong to stage 10.
 - **4c: Published interpreter state (implemented).**
   `ThreadState::visit_published_root_slots(visitor)` visits the
   active code and the accumulator saved in `PublishedFrameState` as writable
@@ -772,7 +781,7 @@ strong slots and visits its exact weak repair units. It then drains strong
 closure and finishes deferred weak repair before resetting the set. Weak-only
 edges require recording, but they confer no liveness.
 
-Runtime stores and thread buffers are deferred to stage 9.
+Runtime stores and thread buffers are deferred to stage 10.
 The standalone `adopt_from(RememberedSet &&)` handoff splices active
 blocks in constant time, preserving entry addresses and header membership.
 Sealed counts allow partial intermediate blocks. The receiver keeps its active
@@ -829,7 +838,7 @@ weak-unit enumeration. The [weak repair unit design](gc-weak-repair-units.md)
 defines early resolution, exact-unit deferral, and coordinated entry/payload
 invalidation. The [generational weak collector](../proofs/gc/young-weak.md)
 exercises owner-based weak coverage in the isolated collector and the model.
-Production store wiring belongs to stage 9. See the
+Production store wiring belongs to stage 10. See the
 [adapter design](gc-collector-heap-adapter.md#evacuation-implementation-stages).
 Production copying-adapter readiness follows separately; these slices do not
 change production object-header layouts, frame roots, barriers, or lifetime
@@ -959,7 +968,56 @@ Before enabling production movement, verify that no queued address or RC
 cleanup can act on evacuated storage. Forwarding overwrites RC and lifecycle
 fields. Later header repacking is independent of this gate.
 
-### 9. Enable Restricted Production Movement
+### 9. Enable Full Moving Collection
+
+**First moving policy.** Keep the stage 8 stop-the-world full traversal.
+Restrict which layouts can move and which execution paths can run. Every
+collection covers every moving heap and every collectible stable heap.
+There is no nursery, age-based promotion, remembered set or generational
+write barrier. Every reachable owner is scanned on each collection.
+
+**Admission.** Require complete slots, verified copy extents and object lifetime,
+forwarding-safe metadata, and an audit of identity, hash and raw-address use.
+Keep code and other objects with unresolved address dependencies stable.
+The existing Float NaN hash is location-independent. Keep the separate
+`id()` and pointer-keyed identity policies explicit. Check `is` and existing-key
+lookup across repeated movement. A raw export must keep the exposed allocation
+alive and address-stable and prevent invalidating resize for the export lifetime.
+The Clover UTF-8 copy-out API needs no such borrow.
+
+Before admitting native execution that can hold movable references, close
+the relocation and reload gates in stage 4e. Keep handle cells and retained
+raw exports address-stable. Verify that native continuations consume rewritten
+roots across re-entry. Guard unsupported engines. Compiled movement has its
+own publication and recovery gate.
+
+**Collection and retirement.**
+
+1. Route admitted allocations to moving bump storage. At a committed poll,
+   freeze all moving inputs, invalidate borrowed allocation cursors and
+   prepare all stable heaps for sweep. The memory manager owns the fresh
+   moving destination and the stable destination.
+2. Seed the same roots as stage 8. Copy each live moving object once, install
+   forwarding and rewrite incoming slots. Scan copies, marked stable objects
+   and reachable immortals to closure, including references back into moving
+   storage. A movable survivor can move again at the next full collection.
+3. Finish weak repair while source mappings are valid. Verify that surviving
+   roots, strong slots and weak units contain no source references. Complete
+   native teardown of dead objects without destroying transferred resources
+   on forwarded sources. Publish reusable stable slots, retire source mappings
+   and install fresh mutator cursors before resuming execution.
+
+Force successive full collections with source poisoning or release and address
+reuse. Check sharing, cycles, weak-only targets, identity, native re-entry and
+shutdown. Verify pressure and poll behavior, pauses and retention. After
+forwarding begins, failed collector allocation is fatal under the accepted
+protocol.
+
+### 10. Introduce Generational Collection
+
+Keep the stage 9 full collector as the reference for checking partial
+collections. Introduce young and old allocation roles for movable objects.
+Decide the old generation's full-collection movement policy separately.
 
 **Generational prerequisites.** A minor collection skips most old objects.
 Before enabling it, establish how the collector finds every incoming edge
@@ -979,42 +1037,18 @@ from outside the nursery.
   storage reuse. Never run the minor reset on invalid or forwarded owners.
   Verify recording after reuse. See [gaps 5 and 6](gc-stable-heap-and-weak-repair-gaps.md#5-cover-weak-stores-during-minor-collection).
 
-**Restricted nursery.** Connect nursery allocation and the isolated
-evacuation algorithm to the runtime adapter. The memory manager owns the
-nursery, old and stable destinations, and allocation cursors. Begin with
-explicitly admitted layouts and use immediate promotion. Keep other
-allocations stable while tracing their outgoing edges.
-Freeze the nursery mappings and invalidate borrowed allocation cursors before
-using them as collection inputs.
+**Minor collections.** Once remembered coverage is verified, route new
+movable allocations to the nursery. Freeze nursery inputs and retire their
+allocation cursors. Trace from roots and remembered owners. Promote every
+survivor immediately to old or stable storage and scan its outgoing edges.
+Finish weak repair before reclaiming the nursery. Skip stable sweep on minors.
 
-Admission requires complete slots, verified copy extents and object lifetime,
-forwarding-safe metadata, and an audit of identity, hash and raw-address use.
-Keep code and other objects with unresolved address dependencies outside the
-nursery. The existing Float NaN hash is location-independent. Keep the separate
-`id()` and pointer-keyed identity policies explicit. Check `is` and existing-key
-lookup across movement. A raw export must keep the actual exposed allocation
-alive and address-stable and prevent invalidating resize for the export lifetime.
-The Clover UTF-8 copy-out API needs no such borrow. Settle the copy-lifetime
-contract for each admitted layout before enabling copying in this mode.
+Exercise successive minors interleaved with full collections. Compare
+reachable values, identity, sharing and repaired slots with equivalent full
+collection runs. Account for retention by unswept owners when comparing weak
+targets. Verify nursery pressure, pauses and retention before enablement.
 
-Before admitting native execution that can hold nursery references, close
-the relocation and reload gates in stage 4e. Keep handle cells and retained
-raw exports address-stable, and verify native continuations can consume
-rewritten roots across re-entry.
-
-The production path will repair roots and remembered owners, drain the copying
-queue, and finish weak repair while source mappings are still valid. Check that
-surviving roots, strong slots and weak units contain no source references, then
-retire the input mappings and install fresh mutator cursors. Exercise repeated
-collection with source poisoning or release and address reuse. Verify identity,
-sharing, cycles, admitted native paths, and guards on unsupported engines.
-Compiled movement has its own publication and recovery gate.
-
-Verify nursery pressure and poll behavior, shutdown, pauses
-and retention before enablement. After forwarding begins, failed collector
-allocation is fatal under the accepted protocol.
-
-### 10. Expand Coverage and Retire Transitional Machinery
+### 11. Expand Coverage and Retire Transitional Machinery
 
 Expand nursery admission by audited layout family. Remove obsolete lifecycle
 fields and repack the header in a later slice. Stage 8 already requires retirement

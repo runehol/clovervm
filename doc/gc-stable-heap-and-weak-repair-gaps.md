@@ -16,10 +16,15 @@ and slot reuse (item 8). Item 1 remains a known RC defect. The
 [tracing cache contract](generational-copying-gc.md#inline-cache-references)
 addresses it at the lifetime cutover and supersedes item 7.
 
-**Generational rollout (stage 9).** [Items 5 and 6](#5-cover-weak-stores-during-minor-collection)
+**Full movement (stage 9).** Scan weak units on all reachable owners.
+Repair surviving references before releasing any moving source slab.
+[Items 3 and 4](#3-distinguish-stable-immortal-and-moving-storage) cover
+placement and stable destinations during evacuation.
+
+**Generational rollout (stage 10).** [Items 5 and 6](#5-cover-weak-stores-during-minor-collection)
 are deferred until the runtime introduces minor collections. Only then can a
 collection skip old owners, and only then do full collections need to retire
-remembered records. See the [implementation plan](generational-copying-gc-implementation-plan.md#9-enable-restricted-production-movement).
+remembered records. See the [implementation plan](generational-copying-gc-implementation-plan.md#10-introduce-generational-collection).
 Checked items below record isolated coverage.
 
 - [1. Deferred RC validity-cell defect](#1-deferred-rc-validity-cell-defect)

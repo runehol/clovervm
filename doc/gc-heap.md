@@ -10,12 +10,15 @@
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | N/A |
 
-Today the VM uses tracked bump allocation for collectible objects and
-plain bump allocation for immortals. The [first tracing build](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
-will put **all collectible allocations** in `StableHeap` and sweep them on
-every collection. It keeps immortals in `BumpHeap`. Only the later
-[generational rollout](generational-copying-gc.md#heap-spaces-and-movement-policy)
-moves ordinary allocation pressure to bump-allocated nursery slabs.
+The default RC build uses tracked bump allocation for collectible objects.
+The [stage 8 tracing build](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
+uses `StableHeap` for all collectible objects. Both use `BumpHeap` for immortals.
+
+[Full movement](generational-copying-gc.md#full-movement-before-generations)
+adds separate moving bump heaps for admitted allocations. Every collection
+evacuates all moving inputs into fresh destinations and sweeps the stable
+heaps. Only [stage 10](generational-copying-gc.md#generational-policy)
+divides moving storage into nursery and old roles.
 
 ## Shared slab allocator
 

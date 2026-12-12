@@ -144,7 +144,7 @@ is RC-neutral. Whole-cache clearing also includes keyword-call entries.
   bookkeeping, not a moving-GC prerequisite. The front array exclusively owns
   its backing; after replacement the old backing is unreachable garbage and is
   not traced or copied. Keep zeroing while RC needs it, then remove it as part
-  of the [post-cutover cleanup](generational-copying-gc-implementation-plan.md#10-expand-coverage-and-retire-transitional-machinery).
+  of the [post-cutover cleanup](generational-copying-gc-implementation-plan.md#11-expand-coverage-and-retire-transitional-machinery).
   No new historical-capacity field or retired-backing shrink audit is required.
   Live backing extents and initialized storage still require correct queries.
 - `Instance` shape-derived sizing and lazy initialization remain unchanged.

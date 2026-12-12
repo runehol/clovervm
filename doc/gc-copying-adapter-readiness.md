@@ -130,7 +130,7 @@ The live-data cases are:
    policy to prove and no new immutable-capacity field required for that purpose.
    The current `set_value_cell_count(0)` writes prevent duplicate RC release and
    remain while RC is active. Remove them after the cutover, as recorded in
-   [stage 10](generational-copying-gc-implementation-plan.md#10-expand-coverage-and-retire-transitional-machinery).
+   [stage 11](generational-copying-gc-implementation-plan.md#11-expand-coverage-and-retire-transitional-machinery).
 3. **Raw backing spare capacity.** `RawArrayBacking::storage_bytes` records
    its complete extent. Copy the backing's full extent opaquely, including spare
    capacity. It has no ordinary strong cells: copying raw bytes does not
@@ -226,9 +226,9 @@ The reservations provide raw, unpublished storage. The collector still needs
 separate layout admission, publication, and source-retirement rules for runtime
 movement.
 
-The planned memory manager owns the nursery, old, and stable spaces across
-collections. A runtime minor collection covers the entire VM nursery, including
-slabs borrowed by different thread-local cursors.
+The memory manager owns moving and stable spaces across collections.
+Stage 9 selects all moving inputs regardless of the allocating thread.
+Stage 10 adds a nursery shared across thread-local allocation cursors.
 
 ## Source Classification and Initial Admission
 
@@ -241,8 +241,9 @@ to the existing destination heaps.
 
 | Collection | Frozen evacuation inputs | Ordinary destination | NonMoving destination |
 |---|---|---|---|
-| Young | Whole nursery | Append to existing old space | Append to existing NonMoving space |
-| Full moving | Nursery and selected movable old spaces | Fresh old space, outside every selected mapping | Append to existing NonMoving space |
+| Stage 9 full | All moving heaps | Fresh moving space | Append to existing NonMoving space |
+| Stage 10 minor | Whole nursery | Append to existing old space | Append to existing NonMoving space |
+| Stage 10 full moving | Nursery and selected movable old spaces | Fresh old space, outside every selected mapping | Append to existing NonMoving space |
 
 The memory manager owns destinations beyond the collection. The destination
 component borrows a `BumpHeap` for `old` and a
@@ -282,13 +283,13 @@ and fresh mutator allocation cursors installed. No source destructor or RC
 release accompanies that discard. This requires tracing lifetime authority;
 it is not allowed for production RC-owned objects today.
 
-For a full moving collection, the memory manager retains the old inputs and a
-fresh ordinary destination concurrently. It retires selected input storage only
-after strong and weak repair, retaining the destination as the old space used
-by subsequent minor collections. Existing NonMoving storage stays in place;
-its collection participants must be traced, and sweeping remains separate.
-Not every future full collection must move old objects: a tracing-only full
-collection can retain their addresses instead.
+For a full moving collection, retain the frozen inputs and fresh ordinary
+destination concurrently through strong and weak repair. In stage 9 the
+destination becomes moving input at the next full collection. The existing
+`Old` destination label does not imply an age threshold or promotion policy.
+Trace reachable NonMoving owners and sweep stable storage every time.
+In stage 10 the old destination receives subsequent minor promotions.
+Whether every generational full collection moves old objects remains open.
 
 The collection-scoped `EvacuationSources` index borrows frozen input mappings.
 Stop using it before those mappings are retired. Neither destination may be an
@@ -358,7 +359,7 @@ and leave references pointing into storage that will be discarded.
 
 Initial admission should be an explicit conservative routing policy using the
 native layout descriptors/audit, not a new registry that equates "scanable"
-with "movable". Unknown/unapproved layouts bypass the nursery.
+with "movable". Unapproved layouts stay in stable storage.
 
 | Candidate | Evidence and remaining gate |
 |---|---|
@@ -375,8 +376,7 @@ Current [float hashing](../src/builtin_types/float.cpp) uses a canonical,
 location-independent NaN hash. The earlier address-derived NaN blocker is
 resolved; generic identity/`id()` and raw-address exposure still require their
 own activation audit.
-The exclusions must be enforced before allocating into the nursery, not found
-only after an ineligible object needs evacuation.
+Enforce exclusions before allocating into any moving space.
 
 ## Real-Layout Evacuation Integration Tests
 
@@ -431,7 +431,8 @@ Raw ZCT entries would also retain stale source addresses.
 The [first production tracing build](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
 uses full non-generational collections at stable addresses. Complete weak
 repair and native teardown before reuse. Retire RC ownership and ZCT
-processing before production movement. The generational rollout adds
+processing before production movement. Stage 9 evacuates all moving inputs
+while preserving full traversal and stable sweep. Stage 10 adds
 remembered coverage and full-collection retirement of recorded owners.
 Do not retain all positive-refcount objects as fake tracing roots.
 
@@ -553,9 +554,11 @@ containment helper, not a collector adapter predicate.
      implemented. Production admission/wiring, forwarding-safe metadata and
      lifetime ownership remain gates. Keep reference mapping ahead of full
      pinning support.
-6. **Activation readiness.** Recheck root completeness, barriers, stable tracing
-   lifetime authority, hash/identity, and source retirement. Only then implement
-   runtime copying and a restricted nursery under a separate approval.
+6. **Full movement readiness.** Recheck tracing authority, writable roots,
+   native reloads, hash/identity and source retirement. Start with full
+   evacuation of admitted layouts and a full stable sweep.
+7. **Generational readiness.** Verify barriers and remembered-owner lifetime
+   before enabling the nursery and minor collections.
 
 Slices 1--4 and raw reservations are useful independently; raw reservations
 do not authorize the remaining admission or activation work. Root
