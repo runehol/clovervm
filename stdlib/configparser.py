@@ -1,7 +1,7 @@
 """Read, edit, and write raw INI configuration."""
 
 # Parse and lookup semantics referenced to CPython Lib/configparser.py v3.14.10.
-# Portions of the diagnostics are adapted from that file.
+# Portions of the diagnostics and read_dict are adapted from that file.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 
@@ -153,6 +153,27 @@ def _comment_prefixes(prefixes):
             raise TypeError("comment prefixes must be strings")
         strings.append(str.__str__(prefix))
     return tuple(strings)
+
+
+def _read_dict_pair(item):
+    # Read one item beyond the pair to detect surplus values without draining
+    # an arbitrary iterator.
+    iterator = iter(item)
+    count = 0
+    try:
+        key = next(iterator)
+        count = 1
+        value = next(iterator)
+    except StopIteration:
+        pass
+    else:
+        try:
+            next(iterator)
+        except StopIteration:
+            return key, value
+        raise ValueError("too many values to unpack (expected 2)")
+    # Iterator exhaustion is consumed before reporting the malformed pair.
+    raise ValueError("not enough values to unpack (expected 2, got " + str(count) + ")")
 
 
 class RawConfigParser:
@@ -370,6 +391,34 @@ class RawConfigParser:
     def read_string(self, string, source="<string>"):
         """Read an INI string, preserving LF and CRLF in diagnostics."""
         self.read_file(_StringLines(string), source)
+
+    def read_dict(self, dictionary, source="<dict>"):
+        """Read section and option mappings in their items() order."""
+        seen = {}
+        for section_item in dictionary.items():
+            section_pair = _read_dict_pair(section_item)
+            section = str(section_pair[0])
+            try:
+                self.add_section(section)
+            except DuplicateSectionError:
+                if self._strict and section in seen:
+                    raise
+            except ValueError:
+                if self._strict and section in seen:
+                    raise
+            seen[section] = None
+            for option_item in section_pair[1].items():
+                option_pair = _read_dict_pair(option_item)
+                key = self.optionxform(str(option_pair[0]))
+                value = option_pair[1]
+                if value is not None:
+                    value = str(value)
+                seen_key = (section, key)
+                if self._strict and seen_key in seen:
+                    raise DuplicateOptionError(section, key, source)
+                seen[seen_key] = None
+                # set() runs the mutation hooks, including optionxform again.
+                self.set(section, key, value)
 
     def read_file(self, f, source=None):
         """Read an iterable yielding one text line at a time."""

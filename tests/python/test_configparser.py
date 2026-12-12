@@ -456,9 +456,66 @@ def check_write_converted_text():
         parser.remove_option(section, key)
 
 
+def check_read_dict():
+    parser = RawConfigParser(default_section="Base")
+    assert parser.read_dict(dictionary={
+        "Base": {"COMMON": False},
+        12: {"First": 3.5, 7: True, "flag": None, " literal ": "%(raw)s"},
+        "DEFAULT": {},
+        "": {"empty": 0},
+    }) is None
+    assert parser.sections() == ["12", "DEFAULT", ""]
+    assert list(parser.defaults().items()) == [("common", "False"), ("empty", "0")]
+    assert parser.options("12") == ["first", "7", "flag", " literal ", "common", "empty"]
+    assert parser.get("12", "FIRST") == "3.5"
+    assert parser.get("12", "7") == "True"
+    assert parser.get("12", "FLAG") is None
+    assert parser.get("12", " literal ") == "%(raw)s"
+
+    assert parser.read_dict({"12": {"FIRST": "next call"}}) is None
+    assert parser.get("12", "first") == "next call"
+    try:
+        parser.read_dict({"12": {"FIRST": 1, "first": 2, "skipped": 3}}, "overrides")
+    except DuplicateOptionError as error:
+        assert error.args == ("12", "first", "overrides", None)
+        assert str(error) == "While reading from 'overrides': option 'first' in section '12' already exists"
+    else:
+        assert False
+    assert parser.get("12", "first") == "1"
+    assert not parser.has_option("12", "skipped")
+    try:
+        parser.read_dict({12: {}, "12": {"skipped": 3}}, source="unused")
+    except DuplicateSectionError as error:
+        assert error.args == ("12", None, None)
+    else:
+        assert False
+    assert not parser.has_option("12", "skipped")
+
+    parser = RawConfigParser(default_section="1")
+    try:
+        parser.read_dict({1: {"kept": True}, "1": {"skipped": True}})
+    except ValueError as error:
+        assert error.args == ("Invalid section name: '1'",)
+    else:
+        assert False
+    assert parser.sections() == []
+    assert parser.defaults() == {"kept": "True"}
+
+    parser = RawConfigParser(strict=False, default_section="1")
+    parser.read_dict({
+        1: {"A": "first"}, "1": {"a": "last"},
+        2: {"B": 1, "b": 2, "c": 3}, "s": {}, "2": {"B": 4},
+    })
+    assert parser.sections() == ["2", "s"]
+    assert parser.defaults() == {"a": "last"}
+    assert parser.options("2") == ["b", "c", "a"]
+    assert parser.get("2", "b") == "4"
+
+
 check_mutation()
 for allow_no_value in (False, True):
     for spaced in (False, True):
         check_write_round_trip(allow_no_value, spaced)
 check_invalid_write()
 check_write_converted_text()
+check_read_dict()

@@ -255,5 +255,137 @@ def check_write_callbacks():
     assert events == ["lookup", "[s]\n"]
 
 
+def check_read_dict_callbacks(strict):
+    events = []
+
+    class Mapping(EventRecorder):
+        def __init__(self, events, label, rows):
+            EventRecorder.__init__(self, events)
+            self.label = label
+            self.rows = rows
+
+        def items(self):
+            self.events.append(("items", self.label))
+            return iter(self.rows)
+
+    class Text(EventRecorder):
+        def __init__(self, events, label, text):
+            EventRecorder.__init__(self, events)
+            self.label = label
+            self.text = text
+
+        def __str__(self):
+            self.events.append(("str", self.label))
+            if self.text is None:
+                raise RuntimeError(self.label)
+            return self.text
+
+    class Parser(RawConfigParser):
+        def add_section(self, section):
+            self.events.append(("add", section))
+            return RawConfigParser.add_section(self, section)
+
+        def optionxform(self, option):
+            self.events.append(("xform", option))
+            return option.lower() + "!"
+
+        def set(self, section, option, value):
+            self.events.append(("set", section, option, value))
+            return RawConfigParser.set(self, section, option, value)
+
+    parser = Parser(strict=strict)
+    parser.events = events
+    parser.add_section("s")
+    parser.set("s", "a!", "preexisting")
+    events.clear()
+    options = Mapping(events, "options", [
+        iter([Text(events, "first key", "A"), Text(events, "first value", "first")]),
+        (Text(events, "second key", "a"), Text(events, "second value", "second")),
+        ("valueless", None),
+    ])
+    later = Mapping(events, "later", [("kept", 1), ("stop", Text(events, "conversion failed", None))])
+    dictionary = Mapping(events, "outer", [
+        (Text(events, "section", "s"), options), ("later", later), ("unseen", {}),
+    ])
+    try:
+        parser.read_dict(dictionary)
+    except DuplicateOptionError as error:
+        assert strict
+        assert error.args == ("s", "a!", "<dict>", None)
+    except RuntimeError as error:
+        assert not strict
+        assert error.args == ("conversion failed",)
+    else:
+        assert False
+    prefix = [
+        ("items", "outer"), ("str", "section"), ("add", "s"), ("items", "options"),
+        ("str", "first key"), ("xform", "A"), ("str", "first value"),
+        ("set", "s", "a!", "first"), ("xform", "a!"),
+        ("str", "second key"), ("xform", "a"), ("str", "second value"),
+    ]
+    if strict:
+        assert events == prefix
+        assert parser.sections() == ["s"]
+        assert parser.options("s") == ["a!!"]
+        assert parser.get("s", "a!") == "first"
+        events.clear()
+        try:
+            parser.read_dict({"s": {"a": "kept", "A": Text(events, "duplicate conversion failed", None)}})
+        except RuntimeError as error:
+            assert error.args == ("duplicate conversion failed",)
+        else:
+            assert False
+        assert events == [
+            ("add", "s"), ("xform", "a"), ("set", "s", "a!", "kept"), ("xform", "a!"),
+            ("xform", "A"), ("str", "duplicate conversion failed"),
+        ]
+        assert parser.get("s", "a!") == "kept"
+        return
+    assert events == prefix + [
+        ("set", "s", "a!", "second"), ("xform", "a!"),
+        ("xform", "valueless"), ("set", "s", "valueless!", None), ("xform", "valueless!"),
+        ("add", "later"), ("items", "later"),
+        ("xform", "kept"), ("set", "later", "kept!", "1"), ("xform", "kept!"),
+        ("xform", "stop"), ("str", "conversion failed"),
+    ]
+    assert parser.sections() == ["s", "later"]
+    assert parser.get("s", "a!") == "second"
+    assert parser.get("s", "valueless!") is None
+    assert parser.get("later", "kept!") == "1"
+    assert parser.options("later") == ["kept!!"]
+
+
+def check_read_dict_pair_failure():
+    class Rows:
+        def items(self):
+            return [("kept", 1), self.bad_row]
+
+    rows = Rows()
+    rows.bad_row = iter(["too", "many", "items", "unconsumed"])
+    parser = RawConfigParser()
+    try:
+        parser.read_dict({"s": rows})
+    except ValueError as error:
+        assert error.args == ("too many values to unpack (expected 2)",)
+    else:
+        assert False
+    assert next(rows.bad_row) == "unconsumed"
+    assert parser.options("s") == ["kept"]
+    assert parser.get("s", "kept") == "1"
+
+    rows.bad_row = iter(["short"])
+    try:
+        parser.read_dict({"t": rows})
+    except ValueError as error:
+        assert error.args == ("not enough values to unpack (expected 2, got 1)",)
+        assert getattr(error, "__context__", None) is None
+    else:
+        assert False
+    assert parser.options("t") == ["kept"]
+
+
 check_mutation_callbacks()
 check_write_callbacks()
+check_read_dict_callbacks(True)
+check_read_dict_callbacks(False)
+check_read_dict_pair_failure()
