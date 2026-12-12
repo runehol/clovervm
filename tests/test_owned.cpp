@@ -189,9 +189,6 @@ TEST(Member, StoresTypedWrapperAndRetainsRawValue)
         EXPECT_EQ(string, (*member).extract());
     }
     EXPECT_EQ(cl::test::expected_refcount(1), string->refcount());
-
-    decref(Value::from_oop(string));
-    EXPECT_EQ(0, string->refcount());
 }
 
 TEST(Member, StoresRawValueAndRetainsIt)

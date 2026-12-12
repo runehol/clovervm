@@ -11,7 +11,6 @@
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
-#include "object_model/refcount.h"
 #include "object_model/shape.h"
 #include "runtime/exception_object.h"
 #include "runtime/exception_propagation.h"

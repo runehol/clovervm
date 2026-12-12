@@ -2,7 +2,6 @@
 #include "jit/jit_code_object.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
-#include "object_model/refcount.h"
 #include "object_model/shape.h"
 #include "runtime/expanded_call.h"
 #include "runtime/virtual_machine.h"
@@ -86,7 +85,6 @@ namespace cl
         assert(obj->native_layout_id() == native_layout);
         CodeObject *code_object = static_cast<CodeObject *>(obj);
 
-        decref_heap_ptr(code_object->shape);
         code_object->shape = nullptr;
         code_object->overflow_storage.release_ref();
 

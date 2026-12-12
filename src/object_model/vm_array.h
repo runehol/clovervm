@@ -4,7 +4,6 @@
 #include "object_model/heap_ptr.h"
 #include "object_model/object.h"
 #include "object_model/owned.h"
-#include "object_model/refcount.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "object_model/vm_array_backing.h"
@@ -219,6 +218,8 @@ namespace cl
                 std::construct_at(new_data + idx, (*this)[idx]);
             }
 
+            // TODO(write-barrier): Remember the containing object if it
+            // acquires a young backing while old.
             backing = new_backing;
             set_capacity(requested_capacity);
         }
@@ -384,12 +385,13 @@ namespace cl
         ValueArray &operator=(ValueArray &&) = delete;
 
         // Transfer storage between heap-owned arrays without copying elements.
-        // The temporary owner keeps the old backing alive during reassignment.
         void swap(ValueArray &other)
         {
             OwnedHeapPtr<Backing> saved_backing(backing.get());
             auto saved_size = size_value.value();
             auto saved_capacity = capacity_value.value();
+            // TODO(write-barrier): Check both containing objects for
+            // old-to-young backing references after the swap.
             backing = other.backing;
             size_value = other.size_value;
             capacity_value = other.capacity_value;
@@ -481,6 +483,8 @@ namespace cl
 
             T *new_data = storage_data(new_backing);
             size_t current_size = size();
+            // TODO(write-barrier): Remember an old ValueArrayBacking if any
+            // copied element references the nursery.
             for(size_t idx = 0; idx < current_size; ++idx)
             {
                 std::construct_at(new_data + idx, (*this)[idx]);
@@ -491,6 +495,8 @@ namespace cl
                 backing.extract()->set_value_cell_count(0);
             }
 
+            // TODO(write-barrier): Remember the containing object if it
+            // acquires a young backing while old.
             backing = new_backing;
             set_capacity(requested_capacity);
         }
@@ -515,9 +521,9 @@ namespace cl
             reserve(requested_size);
             while(current_size < requested_size)
             {
-                T *slot =
-                    std::construct_at(storage_data() + current_size, value);
-                incref_element(slot);
+                // TODO(write-barrier): Remember the ValueArrayBacking for
+                // young references in the new elements.
+                std::construct_at(storage_data() + current_size, value);
                 ++current_size;
             }
             set_size(current_size);
@@ -526,10 +532,9 @@ namespace cl
         void set(size_t idx, T value)
         {
             assert(idx < size());
-            T *slot = mutable_non_empty_data() + idx;
-            clear_element(slot);
-            slot = std::construct_at(storage_data() + idx, value);
-            incref_element(slot);
+            // TODO(write-barrier): Remember the ValueArrayBacking for
+            // young references in the replacement element.
+            std::construct_at(storage_data() + idx, value);
         }
 
         void copy_from(const ValueArray<T> &other)
@@ -558,9 +563,10 @@ namespace cl
                 reserve(detail::grown_capacity(capacity(), current_size + 1));
             }
 
+            // TODO(write-barrier): Remember the ValueArrayBacking for
+            // young references in the appended element.
             T *slot = std::construct_at(storage_data() + current_size,
                                         std::forward<Args>(args)...);
-            incref_element(slot);
             set_size(current_size + 1);
             return *slot;
         }
@@ -573,11 +579,6 @@ namespace cl
             return reinterpret_cast<Value *>(element);
         }
 
-        static const Value *element_cells(const T *element)
-        {
-            return reinterpret_cast<const Value *>(element);
-        }
-
         T *mutable_data()
         {
             if(backing == nullptr)
@@ -588,21 +589,11 @@ namespace cl
             return empty() ? storage : std::launder(storage);
         }
 
-        static void incref_element(T *element)
-        {
-            Value *cells = element_cells(element);
-            for(size_t idx = 0; idx < values_per_element; ++idx)
-            {
-                cells[idx] = incref(cells[idx]);
-            }
-        }
-
         static void clear_element(T *element)
         {
             Value *cells = element_cells(element);
             for(size_t idx = 0; idx < values_per_element; ++idx)
             {
-                decref(cells[idx]);
                 cells[idx] = Value::from_smi(0);
             }
         }
@@ -762,6 +753,8 @@ namespace cl
             size_t current_size = size();
             for(size_t idx = 0; idx < current_size; ++idx)
             {
+                // TODO(write-barrier): Remember an old HeapPtrArrayBacking
+                // if any copied pointer targets the nursery.
                 new_data[idx] = data()[idx];
             }
 
@@ -769,6 +762,8 @@ namespace cl
             {
                 backing.extract()->set_value_cell_count(0);
             }
+            // TODO(write-barrier): Remember the containing object if it
+            // acquires a young backing while old.
             backing = new_backing;
             set_capacity(requested_capacity);
         }
@@ -796,9 +791,9 @@ namespace cl
         void set(size_t idx, T *value)
         {
             assert(idx < size());
-            T **slot = mutable_non_empty_data() + idx;
-            decref_heap_ptr(*slot);
-            *slot = static_cast<T *>(incref_heap_ptr(value));
+            // TODO(write-barrier): Remember the HeapPtrArrayBacking on an
+            // old-to-young replacement.
+            mutable_non_empty_data()[idx] = value;
         }
 
         void push_back(T *value)
@@ -809,8 +804,9 @@ namespace cl
                 reserve(detail::grown_capacity(capacity(), current_size + 1));
             }
 
-            mutable_non_empty_data()[current_size] =
-                static_cast<T *>(incref_heap_ptr(value));
+            // TODO(write-barrier): Remember the HeapPtrArrayBacking on an
+            // old-to-young append.
+            mutable_non_empty_data()[current_size] = value;
             set_size(current_size + 1);
         }
 
@@ -832,7 +828,6 @@ namespace cl
             T **items = mutable_non_empty_data();
             for(size_t idx = start_idx; idx < end_idx; ++idx)
             {
-                decref_heap_ptr(items[idx]);
                 items[idx] = nullptr;
             }
         }

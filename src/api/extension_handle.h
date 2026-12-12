@@ -1,7 +1,6 @@
 #ifndef CL_EXTENSION_HANDLE_H
 #define CL_EXTENSION_HANDLE_H
 
-#include "object_model/refcount.h"
 #include "object_model/value.h"
 
 #include <clovervm/native_module.h>
@@ -23,8 +22,6 @@ struct clover_context
     cl::ThreadState *thread;
     cl::Value *handle_chunk_next;
     cl::Value *handle_chunk_end;
-    // Only selects deferred-refcount store ownership. Remove with refcounting.
-    bool handle_chunk_is_overflow;
 };
 
 namespace cl
@@ -69,10 +66,8 @@ namespace cl
         assert(ctx->handle_chunk_next < ctx->handle_chunk_end);
         Value *slot = ctx->handle_chunk_next++;
         assert(slot->is_not_present());
-        if(ctx->handle_chunk_is_overflow)
-        {
-            incref(value);
-        }
+        // TODO(write-barrier): Remember an old HandleChunk receiving a
+        // young value. Frame cells are roots.
         *slot = value;
         if(ctx->handle_chunk_next == ctx->handle_chunk_end)
         {
@@ -98,7 +93,7 @@ namespace cl
         }
         return clover_context{
             thread, begin,
-            begin + native_handle_detail::frame_handle_cell_count - 1, false};
+            begin + native_handle_detail::frame_handle_cell_count - 1};
     }
 }  // namespace cl
 

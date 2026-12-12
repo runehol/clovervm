@@ -10,7 +10,6 @@
 #include "object_model/function.h"
 #include "object_model/native_function.h"
 #include "object_model/overflow_slots.h"
-#include "object_model/refcount.h"
 #include "object_model/shape.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -334,8 +333,8 @@ namespace cl
         assert(old_shape == nullptr ||
                !old_shape->has_flag(ShapeFlag::IsImmutable) ||
                old_shape == new_shape);
-        shape = incref(new_shape);
-        decref(old_shape);
+        // TODO(write-barrier): Remember an old object acquiring a young shape.
+        shape = new_shape;
         ensure_storage_for_shape(new_shape);
 
         if(old_shape != nullptr && old_shape != new_shape &&
@@ -596,6 +595,8 @@ namespace cl
             }
         }
 
+        // TODO(write-barrier): Remember this object if its new OverflowSlots
+        // are young and it is old.
         overflow_storage = new_overflow_slots;
         return new_overflow_slots;
     }

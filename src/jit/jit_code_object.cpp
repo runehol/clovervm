@@ -1,6 +1,5 @@
 #include "jit/jit_code_object.h"
 
-#include "object_model/refcount.h"
 #include "runtime/fatal.h"
 
 #include <cassert>
@@ -32,10 +31,8 @@ namespace cl::jit
         assert(reinterpret_cast<uintptr_t>(constant_pool.data()) %
                    alignof(Value) ==
                0);
-        for(Value value: tagged_values())
-        {
-            incref(value);
-        }
+        // TODO(write-barrier): Remember an old JitCodeObject if its
+        // published tagged pool prefix contains young references.
     }
 
     void JitCodeObject::release_managed_references(HeapObject *obj)
@@ -44,7 +41,6 @@ namespace cl::jit
         JitCodeObject *jit_code = static_cast<JitCodeObject *>(obj);
         for(Value &value: jit_code->tagged_values())
         {
-            decref(value);
             value = Value::not_present();
         }
     }

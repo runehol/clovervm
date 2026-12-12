@@ -7,7 +7,6 @@
 #include "memory/stable_heap.h"
 #include "memory/stable_size_class.h"
 #include "memory/thread_local_heap.h"
-#include "object_model/refcount.h"
 #include "object_model/validity_cell.h"
 #include "platform/virtual_memory.h"
 #include "test_helpers.h"

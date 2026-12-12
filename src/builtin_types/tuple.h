@@ -4,7 +4,6 @@
 #include "object_model/builtin_class_registry.h"
 #include "object_model/object.h"
 #include "object_model/owned.h"
-#include "object_model/refcount.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "runtime/runtime_helpers.h"
@@ -41,7 +40,9 @@ namespace cl
             {
                 Value value = fp[int32_t(first_arg_reg) - int32_t(idx)];
                 value.assert_not_vm_sentinel();
-                elements[idx] = incref(value);
+                // TODO(write-barrier): Remember an old tuple receiving a young
+                // element.
+                elements[idx] = value;
             }
         }
 
@@ -61,7 +62,9 @@ namespace cl
             assert(idx < size());
             assert(elements[idx] == Value::not_present());
             value.assert_not_vm_sentinel();
-            elements[idx] = incref(value);
+            // TODO(write-barrier): Remember an old tuple receiving a young
+            // element.
+            elements[idx] = value;
         }
         [[nodiscard]] Value get_item(int64_t py_idx) const;
         [[nodiscard]] TValue<Tuple>

@@ -202,7 +202,8 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   all 2,625 tests after retiring the 38 previously skipped cases.
 - [x] **8j.2** Delete the zero-count table (ZCT), deferred reclamation driver
   and store paths that returned candidates for the ZCT.
-- [ ] **8j.3** Remove remaining retain and release calls.
+- [x] **8j.3** Remove direct retain and release calls outside ownership
+  wrappers. Mark managed stores and backing replacements for write barriers.
 - [ ] **8j.4** Simplify ownership wrappers.
 - [ ] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
 - [ ] **8j.6** Clean up header lifecycle fields and release descriptors.
@@ -979,7 +980,7 @@ use the same inline storage write. New properties still initialize the
 instance slot prefix. Tests that need reclamation request a collection and
 enter a committed safepoint. Thread exit leaves the stable heap with the VM.
 
-**Before movement.** Remove the remaining retain/release calls.
+**Before movement.** Remove the remaining wrapper retain/release helpers.
 Before enabling production movement, verify that no queued address or RC
 cleanup can act on evacuated storage. Forwarding overwrites RC and lifecycle
 fields. Later header repacking is independent of this gate.

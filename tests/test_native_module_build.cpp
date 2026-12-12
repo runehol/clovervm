@@ -18,7 +18,6 @@
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/owned.h"
-#include "object_model/refcount.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -1272,7 +1271,7 @@ TEST(NativeModuleBuild, SignedIntegerApiRoundTripsFullInt64Range)
     {
         Value slots[3] = {Value::not_present(), Value::not_present(),
                           Value::not_present()};
-        clover_context ctx{context.thread(), slots, slots + 3, false};
+        clover_context ctx{context.thread(), slots, slots + 3};
         clover_handle handle = clover_int_from_int64(&ctx, input);
         ASSERT_FALSE(resolve_handle(handle).is_exception_marker());
         EXPECT_EQ(input >= value_smi_min && input <= value_smi_max,
@@ -1299,7 +1298,7 @@ TEST(NativeModuleBuild, UnsignedIntegerApiPreservesFullUint64Range)
     {
         Value slots[3] = {Value::not_present(), Value::not_present(),
                           Value::not_present()};
-        clover_context ctx{context.thread(), slots, slots + 3, false};
+        clover_context ctx{context.thread(), slots, slots + 3};
         clover_handle handle = clover_int_from_uint64(&ctx, input);
         Value value = resolve_handle(handle);
         ASSERT_FALSE(value.is_exception_marker());
@@ -1356,7 +1355,7 @@ TEST(NativeModuleBuild, UnsignedIntegerApiRejectsNegativeOverflowAndNonIntegers)
     {
         Value slots[3] = {Value::not_present(), Value::not_present(),
                           Value::not_present()};
-        clover_context ctx{context.thread(), slots, slots + 3, false};
+        clover_context ctx{context.thread(), slots, slots + 3};
         clover_handle handle = allocate_handle(&ctx, input);
         uint64_t output = 42;
         EXPECT_EQ(CLOVER_STATUS_ERROR,

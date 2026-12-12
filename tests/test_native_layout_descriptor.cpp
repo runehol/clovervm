@@ -827,7 +827,7 @@ TEST(NativeHandle, ArgumentHandleAliasesOriginalRootedSlot)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     Value slot = Value::from_smi(1);
-    clover_context handle_context{context.thread(), nullptr, nullptr, false};
+    clover_context handle_context{context.thread(), nullptr, nullptr};
 
     clover_handle handle = handle_from_rooted_slot(&handle_context, &slot);
 
@@ -837,7 +837,7 @@ TEST(NativeHandle, ArgumentHandleAliasesOriginalRootedSlot)
     EXPECT_EQ(Value::from_smi(2), resolve_handle(handle));
 }
 
-TEST(NativeHandle, OverflowStorageRetainsValuesButFrameStorageDoesNot)
+TEST(NativeHandle, HandlesUseFrameCellsThenOverflowStorage)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
@@ -848,32 +848,33 @@ TEST(NativeHandle, OverflowStorageRetainsValuesButFrameStorageDoesNot)
     }
     clover_context handle_context{
         context.thread(), frame_cells,
-        frame_cells + native_handle_detail::frame_handle_cell_count - 1, false};
+        frame_cells + native_handle_detail::frame_handle_cell_count - 1};
 
     Float *frame_float =
         context.thread()->make_object_value<Float>(1.5).extract();
-    EXPECT_EQ(0, frame_float->refcount());
-    (void)allocate_handle(&handle_context, Value::from_oop(frame_float));
-    EXPECT_EQ(0, frame_float->refcount());
+    clover_handle first =
+        allocate_handle(&handle_context, Value::from_oop(frame_float));
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(frame_cells), first);
 
     for(size_t idx = 1; idx < native_handle_detail::frame_handle_cell_count - 1;
         ++idx)
     {
         (void)allocate_handle(&handle_context, Value::from_smi(int64_t(idx)));
     }
-    ASSERT_TRUE(handle_context.handle_chunk_is_overflow);
     ASSERT_TRUE(frame_cells[native_handle_detail::frame_handle_cell_count - 1]
                     .is_refcounted_ptr());
-    EXPECT_EQ(NativeLayoutId::HandleChunk,
+    ASSERT_EQ(NativeLayoutId::HandleChunk,
               frame_cells[native_handle_detail::frame_handle_cell_count - 1]
                   .as.ptr->native_layout_id());
 
     Float *overflow_float =
         context.thread()->make_object_value<Float>(2.5).extract();
-    EXPECT_EQ(0, overflow_float->refcount());
     clover_handle overflow_handle =
         allocate_handle(&handle_context, Value::from_oop(overflow_float));
-    EXPECT_EQ(cl::test::expected_refcount(1), overflow_float->refcount());
+    auto *chunk = static_cast<HandleChunk *>(
+        frame_cells[native_handle_detail::frame_handle_cell_count - 1].as.ptr);
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(chunk->slots), overflow_handle);
+    EXPECT_EQ(Value::from_oop(frame_float), resolve_handle(first));
     EXPECT_EQ(Value::from_oop(overflow_float), resolve_handle(overflow_handle));
 }
 

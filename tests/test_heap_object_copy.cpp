@@ -297,7 +297,7 @@ TEST(HeapObjectCopy, CopiesLiveValueArrayBackings)
             context.thread()->make_internal_raw<ValueArrayBacking>(count));
         for(size_t idx = 0; idx < count; ++idx)
         {
-            source->elements[idx] = incref(child.raw_value());
+            source->elements[idx] = child.raw_value();
         }
         int32_t child_refs = child.extract()->refcount();
         SlabPool pool;
@@ -327,7 +327,6 @@ TEST(HeapObjectCopy, CopiesLiveHeapPointerArrayBackings)
             context.thread()->make_internal_raw<HeapPtrArrayBacking>(count));
         for(size_t idx = 0; idx < count; ++idx)
         {
-            incref_heap_ptr(child.extract());
             source->elements[idx] = child.extract();
         }
         int32_t child_refs = child.extract()->refcount();
@@ -395,8 +394,6 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
     pointers->elements[0] = child.extract();
     pointers->elements[1] = child.extract();
     pointers->elements[2] = nullptr;
-    incref_heap_ptr(child.extract());
-    incref_heap_ptr(child.extract());
     int32_t child_refs = child.extract()->refcount();
 
     SlabPool pool;
