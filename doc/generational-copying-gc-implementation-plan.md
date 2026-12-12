@@ -18,8 +18,8 @@ write barriers. Lifetime authority transfers to tracing at an explicit cutover
 before enabling nursery evacuation and bulk discard.
 
 See [Stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
-for the deferred RC cache defect and open sweep decisions. The next isolated
-slice is stable slab lookup. The production priority is non-moving tracing
+for the deferred RC cache defect and open sweep decisions. The next allocator
+slice is 64 KiB slab alignment. The production priority is non-moving tracing
 reclamation under the [strong cache contract](generational-copying-gc.md#inline-cache-references).
 
 The first groundwork is already present: `Instance` reports its full extent
@@ -148,8 +148,13 @@ order for the remaining work.
 - [x] Enumerate dead allocated slots without publishing the sweep result.
   [Allocator tests](../tests/test_heap.cpp#L235) passed alongside the full
   Debug check (2,590 tests).
-- [ ] Build a collection-local stable slab index and settle new-slab handling.
-- [ ] Exercise multi-slab marking, oversized survivors and repeated sweep.
+- [ ] Align ordinary and oversized slab mappings to 64 KiB.
+- [ ] Recover the owning slab from a managed object start via a backpointer.
+- [ ] Replace RC slab lookup with the backpointer and remove `SlabAddressRegistry`.
+- [ ] Attach scratch bitmaps to selected stable slabs via
+  `SlabAllocator::collection_data`.
+- [ ] Mark and sweep across multiple slabs. Verify evacuation into existing
+  holes, newly acquired slabs and oversized mappings over successive collections.
 - [ ] Verify native teardown before slot reuse in isolated fixtures.
   [Stage details](#7-implement-evacuation-against-a-test-heap)
 
@@ -836,12 +841,54 @@ Production copying-adapter readiness follows separately; these slices do not
 change production object-header layouts, frame roots, barriers, or lifetime
 authority.
 
-Extend the [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L427)
-in steps. First compare installed and completed free bits to enumerate dead
-slots without releasing storage. Then establish collection-local slab lookup,
-including slabs acquired during evacuation. Exercise growth, oversized objects
-and successive sweeps. Verify deferred weak repair before native teardown and
-teardown before bitmap publication or slab return.
+The [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L427)
+establishes the order of weak repair and slot reuse. The allocator can now
+enumerate dead slots before publishing the completed free bitmap. Extend
+this to multiple slabs in five steps. The first three change the shared
+allocator and live RC path. Stable marking and sweep remain isolated.
+
+1. **Align slab mappings.** Use `DefaultSlabSize` (64 KiB) as the power-of-two
+   base alignment, independent of mapping length. Use the alignment mask
+   with `mach_vm_map` on macOS. On Linux, overmap and trim whole pages at
+   both ends. On Windows, use the system reservation granularity when it
+   suffices or request alignment with `VirtualAlloc2`. Preserve logical
+   allocation bounds. Verify alignment, last-byte access and release for
+   ordinary and irregular oversized lengths.
+2. **Store the slab backpointer.** Reserve the first pointer-sized word of
+   the mapping for the owning `SlabAllocator *`. The existing 8- and 16-byte
+   tag offsets leave room. Mask off the low address bits of a known
+   slab-backed object start and load the pointer. Every ordinary object
+   starts in the first 64 KiB. A dedicated oversized mapping has just one
+   object at the initial offset. This lookup cannot validate arbitrary
+   addresses or interior pointers. Test both offsets, the last ordinary
+   slot, oversized objects and reuse across slab roles.
+3. **Remove the live slab registry.** Use the backpointer in
+   `ReclamationContext::finish_reclaim_object()` while the tracked object
+   still occupies its slot. Preserve bitmap clearing, pins and deferred
+   slab release. Remove `SlabAddressRegistry`, registration on allocation
+   and return, and the VM and heap plumbing. Verify reclamation on older
+   and dedicated slabs. Tests that check released addresses must observe
+   pool state without reading retired mappings. Keep the separate
+   `EvacuationSpaces` index for moving-source selection.
+4. **Select stable slabs at collection start.** Give each `SlabAllocator`
+   a non-owning `void *collection_data = nullptr`. The collector owns and
+   interprets the pointed-to data. Record the participating heaps and visit
+   their existing slabs. For each selected stable slab, point this field at
+   a scratch free bitmap with every valid slot initially free. Keep the
+   bitmap address stable through sweep. Marking follows the backpointer
+   to the slab and reads `collection_data` directly, avoiding a hash lookup
+   per mark.
+5. **Mark and sweep.** Clear the scratch free bit for each live selected
+   slot. A copy into an existing hole consumes the installed free bit too.
+   Slabs acquired during evacuation retain a null pointer. Their installed
+   bits already describe all new allocations. Enqueue and scan every fresh
+   copy exactly once, including copies in these new slabs. After strong
+   closure and weak repair, walk the participating heaps again. Retire dead
+   slots before publishing completed bitmaps or returning empty slabs.
+   Preserve occupancy on new slabs. Clear each attachment after its last
+   use, before returning the slab to the pool or freeing the scratch data.
+   Assert that `collection_data` is null on pool return. Collect again with
+   roots removed to verify that the new slabs now participate normally.
 
 Completion: the isolated algorithm preserves the test heap's reachable graph,
 and the Lean model and executable comparisons described below cover its state

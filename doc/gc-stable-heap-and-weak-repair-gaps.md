@@ -10,7 +10,7 @@
 | Validated against | `96b08b60` (2026-12-12) |
 | Supersedes | N/A |
 
-**Next work is item 3, collection membership.** Item 1 remains a known RC
+**Item 3 starts with aligned slab mappings.** Item 1 remains a known RC
 defect. The [tracing cache contract](generational-copying-gc.md#inline-cache-references)
 defers its resolution to the lifetime cutover and supersedes item 7.
 The remaining checklist supports the [implementation plan](generational-copying-gc-implementation-plan.md).
@@ -98,10 +98,12 @@ The [full test adapter](../tests/test_gc_real_layout_evacuation.cpp#L141)
 selects every NonMoving object. [Immortal construction](../src/runtime/virtual_machine.h#L414)
 also sets NonMoving. Mobility alone cannot select a sweep bitmap.
 
-**Decision.** Define collection membership independently of mobility. Keep
-[EvacuationSpaces](../src/gc/evacuation_spaces.h) responsible for selected
-moving sources until the stable lookup design is settled. Immortal owners
-need outgoing reference repair even though their storage survives.
+**Decision.** Follow the [stage 7 alignment and backpointer plan](generational-copying-gc-implementation-plan.md#7-implement-evacuation-against-a-test-heap).
+A selected stable slab borrows a collector-owned scratch bitmap through
+`SlabAllocator::collection_data`. Clear it before pool return or scratch
+destruction. Keep [EvacuationSpaces](../src/gc/evacuation_spaces.h) responsible for selected
+moving sources. Immortal owners need outgoing reference repair even though
+their storage survives.
 
 **Close when** a full collection preserves a weak reference to an immortal,
 clears one to an unreachable stable object, and repairs an immortal owner's
@@ -114,11 +116,12 @@ An initial slab snapshot misses later mappings. Today's sweep asks for a
 bitmap for **every current slab**, including oversized allocations. A missing
 entry cannot safely mean all-free.
 
-**Decision.** Either register new slabs with scratch storage as they arrive,
-or explicitly exclude them from publication and preserve installed occupancy.
-Both policies must enqueue and scan every fresh copy exactly once. Growth
-must preserve outstanding scratch references. Copies placed into existing
-slabs always need both allocation and survivor bits updated.
+**Decision.** Revisit the participating heaps at sweep. Preserve installed
+occupancy for new slabs with null `collection_data` and skip bitmap
+publication for them. No acquisition callback is needed. Enqueue and scan
+every fresh copy exactly once. Growth must preserve outstanding scratch references.
+Copies placed into selected slabs need both allocation and survivor bits
+updated.
 
 **Close when** one collection fills an existing hole, grows into another slab
 and allocates an oversized survivor. Verify outgoing edges, weak aliases and
