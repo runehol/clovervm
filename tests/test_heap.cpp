@@ -1,5 +1,6 @@
 #include "builtin_types/tuple.h"
 #include "memory/bump_heap.h"
+#include "memory/gc_config.h"
 #include "memory/slab_bitmap.h"
 #include "memory/stable_heap.h"
 #include "memory/stable_size_class.h"
@@ -19,6 +20,7 @@
 #include <limits>
 #include <new>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -26,6 +28,12 @@ using namespace cl;
 
 namespace
 {
+#if CLOVER_USE_TRACING_GC
+    static_assert(std::is_same_v<ManagedHeap, StableHeap>);
+#else
+    static_assert(std::is_same_v<ManagedHeap, ThreadLocalHeap>);
+#endif
+
     class ThrowingHeapObject : public HeapObject
     {
     public:
