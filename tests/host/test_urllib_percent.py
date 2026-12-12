@@ -22,9 +22,27 @@ assert sys.version_info[:3] == (3, 14, 10), sys.version
 reference = urllib.parse
 spec = importlib.util.spec_from_file_location('managed_url_percent', root / 'stdlib/urllib/parse.py')
 managed = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(managed)
+# Resolve urllib.parse's shared pair helper to the managed collections module.
+collections_spec = importlib.util.spec_from_file_location(
+    'managed_collections', root / 'stdlib/collections.py')
+managed_collections = importlib.util.module_from_spec(collections_spec)
+collections_spec.loader.exec_module(managed_collections)
+host_collections = sys.modules['collections']
+sys.modules['collections'] = managed_collections
+try:
+    spec.loader.exec_module(managed)
+finally:
+    sys.modules['collections'] = host_collections
 for name in managed.__all__:
-    assert inspect.signature(getattr(managed, name)) == inspect.signature(getattr(reference, name))
+    actual = inspect.signature(getattr(managed, name))
+    expected = inspect.signature(getattr(reference, name))
+    if name == 'urlencode':
+        assert actual.parameters['quote_via'].default is managed.quote_plus
+        actual = actual.replace(parameters=[
+            param.replace(default=reference.quote_plus) if param.name == 'quote_via' else param
+            for param in actual.parameters.values()
+        ])
+    assert actual == expected, (name, actual, expected)
 for suffix in ('', '_callbacks'):
     path = root / ('tests/python/test_urllib_percent' + suffix + '.py')
     source = compile(path.read_text(), str(path), 'exec')
@@ -94,10 +112,23 @@ for name, data in (('quote_from_bytes', b''), ('quote_from_bytes', b'a'), ('quot
         compare(name, data, safe)
 for invalid in (None, 1, [], ()):
     compare('unquote_to_bytes', invalid)
+query_start = len(blocks)
+for _ in range(100):
+    pairs = []
+    for _ in range(rng.randrange(8)):
+        key = rng.choice(('q', 'q', 'x /', b'\xff', '', 42))
+        value = rng.choice((b'\xff +', 'a /', '', 'café', '漢', [1, b'\xff', 'a b'], [], None))
+        pairs.append((key, value))
+    for doseq in (False, True):
+        compare('urlencode', pairs, doseq=doseq)
+        compare('urlencode', dict(pairs), doseq=doseq, safe=b'/', encoding='latin-1', errors='strict')
 if args.vm:
     with tempfile.TemporaryDirectory(prefix='clover-url-differential-') as directory:
         script = Path(directory) / 'batch.py'
-        for offset in range(0, len(blocks), 100):
-            script.write_text('from urllib import parse\n' + '\n'.join(blocks[offset:offset + 100]) + '\n')
-            subprocess.run([str(args.vm.resolve()), str(script)], cwd=root, check=True)
+        # Nested query literals can exhaust the VM's per-code-object constant table.
+        for cases, batch_size in ((blocks[:query_start], 100), (blocks[query_start:], 20)):
+            for offset in range(0, len(cases), batch_size):
+                batch = cases[offset:offset + batch_size]
+                script.write_text('from urllib import parse\n' + '\n'.join(batch) + '\n')
+                subprocess.run([str(args.vm.resolve()), str(script)], cwd=root, check=True)
 print(f'PASS: shared assertions, signatures and {len(blocks)} differential cases; VM={bool(args.vm)}')

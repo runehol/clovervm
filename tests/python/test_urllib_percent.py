@@ -109,3 +109,33 @@ for invalid in (None, 1, []):
         assert False
     except AttributeError:
         pass
+
+
+def check_urlencode():
+    from collections import UserDict
+
+    assert parse.urlencode({'z': 'a /', 'a': b'\xff'}) == 'z=a+%2F&a=%FF'
+    assert parse.urlencode(UserDict({'z': 1, 'a': None})) == 'z=1&a=None'
+    assert parse.urlencode(query=[('q', 'a b'), ['q', b'\xff']]) == 'q=a+b&q=%FF'
+    assert parse.urlencode([('q', [1, 2])]) == 'q=%5B1%2C+2%5D'
+    assert parse.urlencode([('q', [b'\xff', 'a b', 2]), ('q', ()), ('q', 'x y')],
+                           doseq=True) == 'q=%FF&q=a+b&q=2&q=x+y'
+    assert parse.urlencode([('b', bytearray(b'AZ')), ('m', {'z': 1, 'a': 2})],
+                           True) == 'b=65&b=90&m=z&m=a'
+    assert parse.urlencode([('a b', 'x/y')], False, '/', None, None,
+                           parse.quote) == 'a%20b=x/y'
+    assert parse.urlencode([('\u00e9', b'\xff'), (b'\xe9', '\u00e9')], safe=b'/',
+                           encoding='latin-1', errors='strict') == '%E9=%FF&%E9=%E9'
+    assert parse.urlencode([('\u00e9', '\u00e9')], encoding='utf-8') == '%C3%A9=%C3%A9'
+    assert parse.urlencode([(b'\xff', '')], encoding='missing', errors=42) == '%FF='
+    for query in ({}, [], (), '', b'', bytearray()):
+        assert parse.urlencode(query, quote_via=None, encoding=42) == ''
+    for query in (None, False, 0, 'ab', b'ab', [[1, 2]], iter([('a', 1)])):
+        try:
+            parse.urlencode(query)
+            assert False
+        except TypeError:
+            pass
+
+
+check_urlencode()
