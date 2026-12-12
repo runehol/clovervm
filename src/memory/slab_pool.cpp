@@ -83,6 +83,23 @@ namespace cl
         return total;
     }
 
+    bool
+    SlabPool::contains_active_address_for_testing(const void *address) const
+    {
+        const uintptr_t target = reinterpret_cast<uintptr_t>(address);
+        const std::lock_guard<std::mutex> lock(pool_mutex);
+        for(const auto &slab: slabs)
+        {
+            if(slab->is_initialized() &&
+               target >= reinterpret_cast<uintptr_t>(slab->start()) &&
+               target < reinterpret_cast<uintptr_t>(slab->end()))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     size_t SlabPool::empty_slab_cache_size_for_testing() const
     {
         const std::lock_guard<std::mutex> lock(pool_mutex);

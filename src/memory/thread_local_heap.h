@@ -13,8 +13,6 @@
 
 namespace cl
 {
-    class SlabAddressRegistry;
-
     /* thread local heap, for fast lockless allocation in the common case */
     class ThreadLocalHeap
     {
@@ -23,9 +21,7 @@ namespace cl
         static constexpr uint64_t ReclamationPolicyDedicatedLargeBytesLimit =
             DefaultSlabSize;
 
-        ThreadLocalHeap(SlabPool *_slab_pool,
-                        SlabAddressRegistry *_slab_registry,
-                        size_t _slab_offset,
+        ThreadLocalHeap(SlabPool *_slab_pool, size_t _slab_offset,
                         bool *_safepoint_requested_ptr = nullptr);
         ~ThreadLocalHeap();
 
@@ -54,9 +50,7 @@ namespace cl
             }
         }
         [[nodiscard]] std::vector<SlabAllocator *> finish_reclamation_epoch();
-        static void release_slab_if_empty(SlabPool *pool,
-                                          SlabAddressRegistry *registry,
-                                          SlabAllocator *slab);
+        static void release_slab_if_empty(SlabPool *pool, SlabAllocator *slab);
         size_t epoch_slab_count() const
         {
             return epoch_slabs_since_reclamation.size();
@@ -97,7 +91,6 @@ namespace cl
         NOINLINE HeapAllocation allocate_slow(size_t n_bytes);
         HeapAllocation allocate_large_object(size_t n_bytes);
         SlabAllocator *acquire_slab();
-        void initialize_slab(SlabAllocator &slab);
         void add_active_allocator_pin(SlabAllocator *allocator)
         {
             allocator->tracked_bump_add_active_allocator_pin();
@@ -119,7 +112,6 @@ namespace cl
         bool owns_epoch_slab(SlabAllocator *allocator) const;
 
         SlabPool *slab_pool;
-        SlabAddressRegistry *slab_registry;
         size_t slab_offset;
         bool *safepoint_requested_ptr;
         SlabAllocator *local_allocator;

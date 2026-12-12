@@ -448,8 +448,8 @@ lifecycle bugs.
 
 When object teardown is complete, the object's valid bit is cleared in the
 owning slab's valid-object bitmap, and that slab is remembered for a later
-release check. Slab lookup uses the global slab lookup granule map described in
-[Heap Slab Allocation and Reuse](heap-slab-allocation-and-reuse.md). Slabs are
+release check. `SlabAllocator::from_object` reads the
+[backpointer at the mapping base](gc-heap.md#shared-slab-allocator). Slabs are
 released only at explicit batch points after candidate processing and epoch-list
 scanning are complete.
 

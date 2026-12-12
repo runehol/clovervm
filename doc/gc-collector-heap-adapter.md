@@ -410,7 +410,8 @@ their own review.
 
 `SlabAllocator` already supplies stable-addressed mappings, bump allocation,
 and valid-object-start metadata. `SlabPool` owns normal and oversized slab
-mappings. Allocators register slabs separately when address lookup is needed.
+mappings. `SlabAllocator::from_object` recovers the slab from an object
+start. The collector separately selects the moving source slabs.
 These are useful building blocks, not an instruction to reuse mutator allocation or
 reclamation-epoch policy inside collection unchanged.
 
