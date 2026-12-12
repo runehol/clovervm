@@ -120,13 +120,14 @@ alone cannot select a slab for sweeping because immortals also carry it.
 | Destination of a stable copy during full evacuation | Allocation | First visit | This sweep |
 |---|---|---|---|
 | Hole in a participating slab | Clear the installed free bit | Clear the scratch free bit and enqueue | Publish scratch bits after retirement |
-| Slab acquired during evacuation | Clear the installed free bit | Mark through the adapter and enqueue | Preserve installed bits and cursor |
+| Slab acquired during evacuation | Clear the installed free bit | Enqueue on first copy | Preserve installed bits and cursor |
 
 Both paths scan outgoing edges once. No slab acquisition callback is needed.
 An immortal owner also needs its outgoing edges traced and repaired, even
-though its storage is never swept. The [isolated fixture](../tests/test_gc_real_layout_evacuation.cpp#L638)
-supplies that owner explicitly. Production tracing must find reachable
-immortal owners from its roots.
+though its storage is never swept. The [isolated fixture](../tests/test_gc_real_layout_evacuation.cpp#L549)
+follows a strong root through an immortal cycle. Full evacuation records
+visited immortal owners in a collection-local set. Young evacuation scans
+only the explicitly supplied remembered owners outside its selection.
 
 Finish deferred weak repair after strong closure. Retire every allocated,
 unmarked stable object across all participating heaps before publishing any

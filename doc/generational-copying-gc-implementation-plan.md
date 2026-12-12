@@ -138,7 +138,7 @@ order for the remaining work.
 - [x] Verify abstract strong closure and full and young evacuation with the
   Lean model and executable differential harness.
 - [x] Use `StableHeap` for non-moving copies. Verify weak repair before slot
-  reuse in [one slab](../tests/test_gc_real_layout_evacuation.cpp#L460) at
+  reuse in [one slab](../tests/test_gc_real_layout_evacuation.cpp#L354) at
   `96b08b60`.
 - [x] Enumerate dead allocated slots without publishing the sweep result.
   [Allocator tests](../tests/test_heap.cpp#L283) passed alongside the full
@@ -151,8 +151,8 @@ order for the remaining work.
   each slab. Verify cleanup and reuse across collections.
 - [x] Mark and sweep across multiple slabs. Verify evacuation into existing
   holes, newly acquired slabs and oversized mappings over successive collections.
-- [x] Verify [immortal owner repair](../tests/test_gc_real_layout_evacuation.cpp#L638)
-  and [native destruction before slot reuse](../tests/test_gc_real_layout_evacuation.cpp#L705)
+- [x] Verify [immortal owner repair](../tests/test_gc_real_layout_evacuation.cpp#L549)
+  and [native destruction before slot reuse](../tests/test_gc_real_layout_evacuation.cpp#L627)
   for real shapes and code objects in isolation. Broader teardown cases remain
   in the [retirement checklist](gc-stable-heap-and-weak-repair-gaps.md#8-finish-native-teardown-before-slot-reuse).
   [Stage details](#7-implement-evacuation-against-a-test-heap)
@@ -269,8 +269,9 @@ The classification-only part of 5c now has `gc::EvacuationSpaces`: a snapshot
 of selected BumpHeap slabs backed by a private page table, with
 forwarding-safe generation and NonMoving checks. It distinguishes fresh
 destinations from selected sources without
-object enumeration or per-allocation bookkeeping. This does not wire evacuation
-into CloverHeapAdapter or implement full-collection stable-object liveness.
+object enumeration or per-allocation bookkeeping. The isolated collector uses
+[`CloverHeapAdapter`](../src/gc/clover_heap_adapter.h) for real objects in
+both young and full tests. Participating stable slabs supply the sweep marks.
 The isolated test heap separately distinguishes collection participation
 (`is_collected`) from mode-independent movability (`is_movable`), and existing
 NonMoving objects from fresh destinations.
@@ -822,10 +823,10 @@ Production copying-adapter readiness follows separately; these slices do not
 change production object-header layouts, frame roots, barriers, or lifetime
 authority.
 
-The [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L460)
+The [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L354)
 establishes the order of weak repair and slot reuse. The allocator can now
 enumerate dead slots before publishing the completed free bitmap. The
-[multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L544)
+[multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L445)
 exercises the following steps. The first three change the shared
 allocator and live RC path. Stable marking and sweep remain isolated.
 

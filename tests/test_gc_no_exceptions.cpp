@@ -22,9 +22,10 @@ namespace cl::gc::test
         };
 
         bool is_collected(Object *) const { return false; }
+        void mark_copy(Object *) {}
         bool is_movable(Object *) const { return false; }
         bool try_mark(Object *) { return false; }
-        bool is_marked(Object *) const { return false; }
+        bool is_alive(Object *) const { return false; }
         Object *forwarded_to(Object *) const { return nullptr; }
         Object *copy_object(Object *) { return nullptr; }
         void install_forwarding(Object *, Object *) {}

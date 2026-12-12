@@ -151,13 +151,13 @@ On a participating slab, `stable_try_mark` clears the scratch free bit and
 returns true on the first visit. The installed bitmap continues to govern
 allocation. A copy into an existing hole consumes both bits, first at
 allocation and then at marking. On a newly acquired slab only the installed
-bitmap changes. The isolated adapter uses separate marks to scan each fresh
-copy once.
+bitmap changes. The collector queues each fresh copy once when it installs
+forwarding on the source.
 
 After strong closure and weak repair, `StableSpaces::sweep` visits dead slots
 in every participating heap before publishing any bitmap. A dead slot has
 a clear installed bit and a set scratch bit. The caller supplies retirement
-logic. The [native teardown fixture](../tests/test_gc_real_layout_evacuation.cpp#L705)
+logic. The [native teardown fixture](../tests/test_gc_real_layout_evacuation.cpp#L627)
 exercises real destructors before reuse. Abandoning selection without a sweep
 clears participation without publishing the scratch bitmap.
 
@@ -176,7 +176,7 @@ counts free bits in the same pass, resets the cursor and ends participation.
 Full slabs stay in the inventory. Partial slabs rejoin the refill list.
 Empty slabs return to the pool. A newly acquired current slab keeps its
 cursor and participates in the next collection. The
-[multi-slab test](../tests/test_gc_real_layout_evacuation.cpp#L544)
+[multi-slab test](../tests/test_gc_real_layout_evacuation.cpp#L445)
 covers both a reused hole and new mappings across successive collections.
 
 Class sizing and the oversized cutoff can be tuned after measuring the

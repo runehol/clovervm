@@ -18,12 +18,10 @@ placement, RC lifetime authority, or the managed frame contract.
 
 ## Bottom Line
 
-The generic collector is ahead of the runtime adapter. Strong/weak slot repair
-is implemented. A classification-only index now works with real headers in raw
-BumpHeap storage. Runtime source selection, forwarding, admitted copying, and
-integrated destination ownership are not wired into CloverHeapAdapter. Adding
-those methods to `CloverHeapAdapter` now would hide missing invariants behind an apparently
-complete interface.
+[CloverHeapAdapter](../src/gc/clover_heap_adapter.h) supports read-only
+tracing and isolated evacuation with real headers, forwarding, stable marks
+and weak repair. The VM still needs runtime source selection, layout
+admission and ownership of moving destinations before enabling relocation.
 
 Raw byte copying, source containment, borrowed destination storage, and
 real-layout evacuation tests are implemented while RC remains fully operational.
@@ -40,7 +38,7 @@ These preparatory changes do not require a nursery or physical relocation.
 | Current code | Established | Still missing for copying |
 |---|---|---|
 | [HeapObject](../src/object_model/heap_object.h) | Contains standalone eight-byte HeapHeader with generation/lifecycle/native-ID/aux/RC and tested forwarding encoding | Runtime source-space selection, remembered coverage, and admitted production forwarding |
-| [EvacuationSpaces](../src/gc/evacuation_spaces.h) | Collection-local page table with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission, and adapter integration |
+| [EvacuationSpaces](../src/gc/evacuation_spaces.h) | Collection-local page table with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission |
 | [Layout descriptors](../src/memory/native_layout_descriptor.h) | Unified allocation/copy query, ordinary strong spans, custom strong and weak hooks | Explicit relocation admission and forwarding-safe metadata contract |
 | [Instance](../src/object_model/instance.cpp) | Shape-derived capacity, aux-counted lazy initialized prefix | Forwarding-safe metadata contract during real copying |
 | [Array backings](../src/object_model/vm_array_backing.h) | Live reference backings have local capacity counts; raw backings copy full byte storage; old-count zeroing is RC bookkeeping | Relocation admission; no retired-backing copy requirement |
@@ -258,8 +256,8 @@ movable objects; their bytes and RC ownership remain unchanged.
 Keep the copying adapter as plumbing between three independently testable
 responsibilities:
 
-- The generic collector decides when to copy, publishes forwarding, marks and
-  queues canonical objects, and repairs references.
+- The generic collector decides when to copy, publishes forwarding, records
+  any necessary sweep mark, queues each copy once and repairs references.
 - CloverVM placement policy chooses Old or NonMoving destination. It must not
   infer destination placement solely from the source NonMoving bit: a movable
   source can require a NonMoving destination.
@@ -267,14 +265,14 @@ responsibilities:
   prepares its header. Old destinations are movable; NonMoving destinations
   carry that bit. Both have Old generation, not OldRemembered.
 
-The real-layout test adapter’s `copy_object(source)` switches on the placement decision
+`CloverHeapAdapter::copy_object(source)` switches on the placement decision
 and delegates to the appropriate destination method. No placement enum enters
 the generic collector protocol, and no virtual/callback framework is needed.
 Placement rules require their own policy tests and adapter integration tests;
 synthetic collector tests alone cannot verify those rules. The real destination
 component is tested with CloverVM objects, including exact payload bits, header
 preparation, reserved/copy extents, RC neutrality, and growth of populated spaces.
-It does not wire production copying into CloverHeapAdapter or settle admission.
+Runtime copying and layout admission remain separate gates.
 
 For a young collection, stop mutators and invalidate borrowed nursery allocation
 cursors before freezing the evacuation mappings. Supply precise roots and
@@ -333,8 +331,7 @@ prove that an arbitrary address is a constructed object or allocation start.
 
 The index owns the page table. Selected source mappings must outlive it, and
 source allocation stops before the snapshot is built. Destination spaces
-may continue growing independently. This slice does not wire copying methods
-into CloverHeapAdapter, activate evacuation, or settle stable-object liveness.
+may continue growing independently. The index alone cannot establish stable-object liveness.
 In particular, returning false does not establish that an outside-source object
 is live or that a full collection can skip scanning it.
 
@@ -386,9 +383,9 @@ only after an ineligible object needs evacuation.
 `tests/test_gc_real_layout_evacuation.cpp` composes the generic `Evacuation`
 algorithm with actual HeapObject forwarding, EvacuationSpaces containment,
 EvacuationDestinations copying, and CloverHeapAdapter marks/slot enumeration.
-The adapter and its explicit placement policy are test-only plumbing, with
-separate Young/Full template instantiations. No production adapter copying
-methods or runtime placement/pinning policy are introduced.
+Both young and full tests use the same concrete adapter. Fixtures supply the
+placement callable and select moving sources. Full tests also select stable
+slabs through `StableSpaces`. The VM has no runtime evacuation policy yet.
 
 Fixtures construct actual OverflowSlots objects in BumpHeap and StableHeap storage,
 outside RC registration and the ZCT. Reference cells are initialized without
@@ -455,14 +452,17 @@ The isolated phase now separates collection membership (`is_collected()`) from
 allocation capability (`is_movable()`). Movability does not depend on the
 collection mode or whether an object was forwarded: ordinary destinations are
 movable but uncollected. The synthetic adapter selects all NonMoving objects
-in Full. The real-layout fixture selects only participating stable slabs in
-Full. YoungOnly excludes both existing and fresh stable slots. Strong discovery
-marks and queues canonical copies or collected NonMoving objects once.
+in Full. The real adapter selects participating stable slots and immortal
+owners in full collections. Young collections exclude both groups. Strong
+discovery queues each copy once when forwarding is installed and marks
+copies in participating stable slots.
 Moving input payloads stay unchanged; live NonMoving owners have slots repaired
 in place.
-Weak repair follows moving-source forwarding or NonMoving marks, deferring
-unresolved collected targets early and clearing them after strong closure.
-Uncollected targets remain alive without being scanned implicitly. This closes
+Weak repair follows forwarding for moving sources and queries `is_alive()`
+for selected non-moving targets. Immortals always survive. Stable targets
+need a mark by the end of strong closure.
+Weak references to uncollected targets survive without scheduling scans.
+Full tracing follows strong edges to immortal owners once per collection. This closes
 the isolated stable-liveness gap, not runtime integration: VM adapter policy,
 immortal root coverage, coordinated sweep and lifetime authority remain
 separate gates. The allocator's `EvacuationSpaces::contains()` remains a storage
@@ -544,7 +544,7 @@ containment helper, not a collector adapter predicate.
      identity/hash, exports, and destruction using the existing layout registry.
      Unknown layouts remain non-moving. Establish source classification for
      young/full collections, destination generation/ownership, and forwarding-
-     safe metadata access. Plan real adapter wiring without enabling it ahead
+     safe metadata access. Plan runtime wiring without enabling it ahead
      of the activation gates below.
      The [NonMoving header migration](gc-object-header.md#code-migration-slices),
      placement-specific construction policy, source-containment index,
@@ -554,7 +554,7 @@ containment helper, not a collector adapter predicate.
      pinning support.
 6. **Activation readiness.** Recheck root completeness, barriers, stable tracing
    lifetime authority, hash/identity, and source retirement. Only then implement
-   real adapter copying and a restricted nursery under a separate approval.
+   runtime copying and a restricted nursery under a separate approval.
 
 Slices 1--4 and raw reservations are useful independently; raw reservations
 do not authorize the remaining admission or activation work. Root

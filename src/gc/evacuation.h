@@ -16,8 +16,7 @@ namespace cl::gc
     // supplies roots and remembered owners,
     // excludes mutator activity/safepoints, and keeps source storage alive.
     // Slot decoding, placement and copying belong to the adapter.
-    // Only collected inputs are discovered. Mark/enqueue canonical copies or
-    // existing non-moving objects, never forwarded source headers.
+    // Only the first copy of a source schedules its destination for scanning.
     // finish() closes strong
     // tracing and repairs deferred weak units before source reclamation by the
     // caller. All supplied weak units must have unique, non-overlapping repair
@@ -46,8 +45,7 @@ namespace cl::gc
             discover_slot(slot);
         }
 
-        // Borrowed owner outside this collection. Scan both kinds of fields
-        // without marking, enqueueing or moving the owner itself.
+        // Scan both kinds of fields without marking or moving the owner.
         void add_remembered_owner(Object *owner) noexcept
         {
             assert(phase_ == Phase::Tracing);
@@ -119,7 +117,7 @@ namespace cl::gc
                     return WeakResolution<Object>::resolved(destination);
                 }
             }
-            else if(heap_.is_marked(target))
+            else if(heap_.is_alive(target))
             {
                 return WeakResolution<Object>::resolved(target);
             }
@@ -173,8 +171,9 @@ namespace cl::gc
                     }
                     observer_.on_copy(object, destination);
                     heap_.install_forwarding(object, destination);
+                    heap_.mark_copy(destination);
+                    pending_.push_back(destination);
                 }
-                enqueue_once(destination);
                 slot.rewrite_pointer(destination);
                 return;
             }

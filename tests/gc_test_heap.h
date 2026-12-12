@@ -468,11 +468,20 @@ namespace cl::gc::test
             TestHeap::allocation_failure();
         }
 
+        // The differential snapshot records a mark on every copy.
+        void mark_copy(Object *object)
+        {
+            [[maybe_unused]] bool first = try_mark(object);
+            assert(first);
+        }
+
         bool try_mark(Object *object)
         {
             assert(object != nullptr);
             return marked_.insert(object).second;
         }
+
+        bool is_alive(Object *object) const { return is_marked(object); }
 
         bool is_marked(Object *object) const
         {

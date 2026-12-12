@@ -33,7 +33,7 @@ Checked items below record isolated coverage.
 
 ## What the single-slab test establishes
 
-[FullPreservesStableCopyThroughSweep](../tests/test_gc_real_layout_evacuation.cpp#L460)
+[FullPreservesStableCopyThroughSweep](../tests/test_gc_real_layout_evacuation.cpp#L354)
 places a weak-only victim and a rooted owner in slots 0 and 1. The owner
 points to a nursery object that points to itself. Evacuation copies it into
 slot 2 and repairs both edges. A probe allocation gets slot 3 while the weak
@@ -102,8 +102,8 @@ behavior. The isolated collector uses this walk during retirement.
 
 ## 3. Distinguish stable, immortal and moving storage
 
-The [full test adapter](../tests/test_gc_real_layout_evacuation.cpp#L143)
-checks slab participation for NonMoving objects. [Immortal construction](../src/runtime/virtual_machine.h#L409)
+The [CloverVM adapter](../src/gc/clover_heap_adapter.h#L166)
+checks slab participation for stable objects. [Immortal construction](../src/runtime/virtual_machine.h#L409)
 also sets NonMoving. Mobility alone cannot select a sweep bitmap.
 
 **Decision.** Follow the [stage 7 alignment and backpointer plan](generational-copying-gc-implementation-plan.md#7-implement-evacuation-against-a-test-heap).
@@ -113,18 +113,19 @@ inline scratch bitmap. End participation before pool return. Keep
 moving sources. Immortal owners need outgoing reference repair even though
 their storage survives.
 
-**Verified in isolation.** The [full collection fixture](../tests/test_gc_real_layout_evacuation.cpp#L638)
-explicitly supplies an immortal owner. Its edge is repaired, its weak alias
-survives and a weak-only stable target dies. The [minor fixture](../tests/test_gc_real_layout_evacuation.cpp#L275)
+**Verified in isolation.** The [full collection fixture](../tests/test_gc_real_layout_evacuation.cpp#L549)
+reaches a cycle of immortal owners from a strong root. Each owner is scanned
+once, the outgoing edge is repaired and the weak alias survives. A weak-only
+stable target dies. The [minor fixture](../tests/test_gc_real_layout_evacuation.cpp#L169)
 preserves a weak-only uncollected stable target. Production root coverage
 remains open.
 
 ## 4. Handle stable slabs acquired during evacuation
 
-The [multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L544)
+The [multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L445)
 fills an existing hole and copies a cycle into a fresh size-class slab and
 a dedicated oversized mapping. Selected slabs use inline marks. Copies on
-fresh slabs use adapter marks for exactly-once scanning. Sweep preserves
+fresh slabs are queued once when forwarding is installed. Sweep preserves
 their installed allocation state without an acquisition callback.
 
 The fixture checks the repaired weak alias and cycle after source disposal,
@@ -171,7 +172,7 @@ predecessors and future weak layouts.
 
 ## 8. Finish native teardown before slot reuse
 
-The [native teardown fixture](../tests/test_gc_real_layout_evacuation.cpp#L705)
+The [native teardown fixture](../tests/test_gc_real_layout_evacuation.cpp#L627)
 destroys real `Shape` and `CodeObject` resources after weak repair. It checks
 that a survivor keeps its resources, a freed slot can be reused and children
 released by native containers enter the RC zero-count table. Those children

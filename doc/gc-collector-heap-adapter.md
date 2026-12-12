@@ -210,30 +210,14 @@ external slot storage through the adapter without changing traversal.
 
 ## CloverVM Sketch
 
-The production representation needs no new scanner dispatch:
-
-```cpp
-class CloverHeapAdapter
-{
-public:
-    using Object = HeapObject;
-    using Slot = HeapReferenceSlot;
-
-    bool try_mark(Object *object) { return marked_.insert(object).second; }
-    bool is_marked(Object *object) const { return marked_.contains(object); }
-
-    template<typename Visitor>
-    void visit_strong_slots(Object *object, Visitor &&visitor)
-    {
-        cl::visit_strong_reference_slots(object, [&](HeapReferenceSlot slot) {
-            std::invoke(visitor, slot);
-        });
-    }
-
-private:
-    absl::flat_hash_set<Object *> marked_;
-};
-```
+[CloverHeapAdapter](../src/gc/clover_heap_adapter.h) has two construction paths.
+The temporary read-only test path keeps all marks in a local set, even when
+a stable slab is participating in a collection. The evacuation constructor borrows
+a moving source index, destinations and a placement callable through
+`finish()`. Full collections also supply `StableSpaces`, even if empty.
+Participating stable slabs use their scratch bitmaps. During evacuation
+the local set records only visited immortal owners. Young collections omit
+`StableSpaces` and rely on explicit remembered owners.
 
 `visit_strong_reference_slots()` already combines initialized ordinary spans
 and custom scanning, including supported externally stored references. Weak
@@ -251,9 +235,10 @@ for proving that tracing reaches every live object.
 
 ## Evacuation adapter responsibilities
 
-The isolated collector exercises these operations with synthetic objects
-and a [real-layout test adapter](../tests/test_gc_real_layout_evacuation.cpp).
-`CloverHeapAdapter` itself still supplies tracing and repair primitives.
+The isolated collector uses `TestHeapAdapter` for synthetic objects and
+`CloverHeapAdapter` for [real objects](../tests/test_gc_real_layout_evacuation.cpp).
+The algorithms report scan and copy events to their observers. The selected
+spaces determine participation for both young and full real-layout tests.
 
 | Primitive | Adapter responsibility | Algorithm responsibility |
 |---|---|---|
@@ -271,7 +256,7 @@ and allocation-failure contracts.
 
 The synthetic adapter copies one `TestObject` into separately owned destination
 storage, preserving its logical identity and allocating distinct cell storage.
-The real-layout test adapter uses borrowed destinations and one generic
+`CloverHeapAdapter` uses borrowed destinations and one generic
 memcpy path driven by allocated/copy extents, not per-layout relocation
 constructors. Layout admission and trace/repair coverage remain explicit. The
 accepted temporary C++ lifetime exception for RC-backed member wrappers and
@@ -282,16 +267,13 @@ Both expose the same single-object copy operation to the algorithm.
 ### One Work Queue Across Destination Heaps
 
 Evacuation is a worklist-based copying collector, not a Cheney scan. A single
-`std::deque<Object *>` holds canonical marked but unscanned objects: copied
-ordinary/stable destinations and existing collected NonMoving objects. Pop the
-front before scanning, and push newly discovered objects at the back. Processed
-objects do not remain in the queue. A wide graph can still require a large
-frontier; this is not a constant-space guarantee.
+`std::deque<Object *>` holds pending scans of copies, collected stable objects
+and reachable immortal owners during full tracing. The first encounter with
+a moving source installs forwarding, calls `mark_copy` and schedules the copy.
+Subsequent encounters only rewrite the slot. The real adapter marks a copy
+only when its slot participates in sweep. The synthetic adapter records every
+destination mark for the Lean differential snapshot.
 
-Source forwarding prevents duplicate copies. Adapter marks deduplicate scanning
-of canonical destinations and existing NonMoving objects; the isolated adapter
-uses per-phase scratch marks, not a second traversal before copying. Strong
-closure means the single queue is empty after all roots/remembered edges have been supplied.
 Ordinary/stable destinations follow identical scanning rules, including edges
 that alternate repeatedly between those heaps.
 
@@ -335,8 +317,9 @@ void discover_slot(Slot slot)
             if(destination == nullptr)
                 heap.allocation_failure();
             heap.install_forwarding(object, destination);
+            heap.mark_copy(destination);
+            pending.push_back(destination);
         }
-        enqueue_once(destination);
         slot.rewrite_pointer(destination);
         return;
     }
@@ -369,15 +352,18 @@ collection's inputs, while `is_movable()` describes allocation capability and
 does not inspect collection mode or forwarding state. Both remain true for a
 selected forwarded source, so references still follow forwarding. A fresh
 ordinary destination is movable but uncollected. The synthetic adapter
-includes every NonMoving object in Full. The real-layout fixture selects
-NonMoving objects only on participating stable slabs. YoungOnly skips
-stable sweep. See [stable sweep](generational-copying-gc.md#stable-sweep).
+includes every NonMoving object in Full. In full collections the CloverVM
+adapter selects immortal objects for tracing and participating stable slots
+for tracing and sweep. Young collections skip both groups during discovery.
+See [stable sweep](generational-copying-gc.md#stable-sweep).
 
-After copying, publish forwarding, mark and enqueue the canonical copy,
+After copying, publish forwarding, record any sweep mark and enqueue the copy,
 then rewrite the strong slot. No callback may re-enter tracing during this
 sequence. A copy into an existing stable hole is marked in that slab's
-scratch bitmap. Copies on fresh slabs use adapter marks for scan scheduling.
-Weak resolution tests marks only for selected stable targets. Unselected
+scratch bitmap. Copies on fresh slabs need no sweep mark.
+Weak resolution asks `is_alive()` about selected non-moving targets. A stable
+slot survives if marked. An immortal survives even when unvisited, so a weak
+reference to it resolves immediately without scheduling a scan. Unselected
 targets survive this collection without a liveness test.
 
 Layout queries must remain valid when source metadata has been forwarded; do
@@ -595,15 +581,17 @@ live NonMoving owners have their slots repaired in place. Use fresh per-phase
 adapter marks; do not run a separate mark pass over sources before copying.
 
 Weak resolution leaves uncollected targets alone, follows forwarding for moving
-sources, and tests marks for collected NonMoving targets. Unresolved collected
+sources, and queries survival for selected NonMoving targets. Unresolved
 targets are deferred early and cleared after strong closure. Weak references
 never mark or copy targets. Both strong and weak behavior change together.
-The [real-layout fixture](../tests/test_gc_real_layout_evacuation.cpp#L544)
+The [real-layout fixture](../tests/test_gc_real_layout_evacuation.cpp#L445)
 also exercises stable sweep. Full selects stable slabs present at collection
 start. Copies on fresh slabs are scanned once and join sweep next collection.
-The [immortal owner test](../tests/test_gc_real_layout_evacuation.cpp#L638)
-supplies an uncollected owner explicitly and checks repair of its outgoing
-edge. The VM still needs complete root coverage and tracing authority.
+The [immortal owner test](../tests/test_gc_real_layout_evacuation.cpp#L549)
+follows a cycle through two immortal owners and checks repair of the outgoing
+edge. A [weak-only immortal](../tests/test_gc_real_layout_evacuation.cpp#L942)
+survives without being marked or scanned. The [minor test](../tests/test_gc_real_layout_evacuation.cpp#L909)
+requires an explicit remembered owner. The VM still needs complete root coverage and tracing authority.
 
 Owner/backing graphs use ordinary strong cells. Selection and forwarding apply
 independently to each object, regardless of root order or preferred destination.
@@ -671,7 +659,7 @@ before scanning its owner's strong slot. No runtime relocation is enabled.
 The isolated strong copying phase is `Evacuation<Heap>` in
 `src/gc/evacuation.h`. Its borrowed adapter must outlive the phase. Callers add
 roots/remembered slots with `add_root()` and reach strong closure with `drain()`;
-uncollected inputs are left alone, not implicitly scanned. Collected NonMoving
+full tracing also follows strong edges to immortal owners. Collected NonMoving
 objects are marked and scanned in place. The phase is
 noncopyable and nonmovable so pending scans cannot accidentally be duplicated.
 One deque schedules ordinary/stable destinations and existing NonMoving inputs.
