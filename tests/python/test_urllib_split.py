@@ -1,4 +1,4 @@
-from urllib.parse import SplitResult, urlsplit, urlunsplit
+from urllib.parse import DefragResult, SplitResult, urldefrag, urlsplit, urlunsplit
 
 
 parts = ('http', 'U:S:x@A@ExAmPlE%ZoNe:00080', '/a;b', 'x=%2F', 'f')
@@ -137,3 +137,82 @@ except NotImplementedError:
     pass
 else:
     assert False
+
+
+def check_defrag():
+    result = urldefrag(url='HTTP://HoSt/a?#b#c')
+    parts = ('http://HoSt/a?', 'b#c')
+    assert result.__class__ is DefragResult
+    assert isinstance(result, tuple)
+    assert len(result) == 2 and tuple(iter(result)) == parts
+    assert result == parts and parts == result
+    assert hash(result) == hash(parts)
+    assert result.url == result[0] == parts[0]
+    assert result.fragment == result[-1] == parts[1]
+    assert result.geturl() == 'http://HoSt/a?#b#c'
+    display = "DefragResult(url='http://HoSt/a?', fragment='b#c')"
+    assert repr(result) == display and str(result) == display
+    assert DefragResult(fragment='b#c', url='http://HoSt/a?') == result
+    assert DefragResult('HTTP://[bad', '').geturl() == 'HTTP://[bad'
+    try:
+        result.url = 'other'
+    except AttributeError:
+        pass
+    else:
+        assert False
+
+    for url in ('', ' \tHTTP://HoSt/a?\n', 'HTTP://[bad', 'HTTP://[::1]',
+                'HTTP://\u00e9', 'HTTP://h/a%23b'):
+        result = urldefrag(url)
+        assert result == (url, '') and result.geturl() == url
+
+    for case in (
+        (' \tHTTP://HoSt/a?\n#', ('http://HoSt/a?', ''), 'http://HoSt/a?'),
+        ('#', ('', ''), ''),
+        ('##', ('', '#'), '##'),
+        ('?#', ('?', ''), '?'),
+        ('//#', ('//', ''), '//'),
+        ('FOO:///x#f', ('foo:///x', 'f'), 'foo:///x#f'),
+        ('HTTP:#', ('http:', ''), 'http:'),
+        ('HTTP:/x#', ('http:/x', ''), 'http:/x'),
+        ('HTTP://h:bad/#f', ('http://h:bad/', 'f'), 'http://h:bad/#f'),
+        ('/\u6f22?x#\u00e9', ('/\u6f22?x', '\u00e9'), '/\u6f22?x#\u00e9'),
+    ):
+        result = urldefrag(case[0])
+        assert result == case[1] and result.geturl() == case[2]
+
+    try:
+        urldefrag('HTTP://[bad#')
+    except ValueError:
+        pass
+    else:
+        assert False
+    for url in ('HTTP://[::1]#', 'HTTP://\u00e9#'):
+        try:
+            urldefrag(url)
+        except NotImplementedError:
+            pass
+        else:
+            assert False
+    try:
+        urldefrag(b'http://h/#f')
+    except TypeError:
+        pass
+    else:
+        assert False
+    for arguments in ((), ('url', 'extra')):
+        try:
+            urldefrag(*arguments)
+        except TypeError:
+            pass
+        else:
+            assert False
+    try:
+        DefragResult(url='url')
+    except TypeError:
+        pass
+    else:
+        assert False
+
+
+check_defrag()

@@ -1,4 +1,4 @@
-"""Compare managed URL splitting with CPython 3.14.10 on the supported slice."""
+"""Compare managed URL splitting and defragmenting with CPython 3.14.10."""
 
 import argparse
 from itertools import product
@@ -38,6 +38,12 @@ def check_split(url, scheme, fragments, parts, authority, rebuilt, port, invalid
 
 def check_unsplit(parts, expected):
     assert parse.urlunsplit(iter(parts)) == expected, parts
+
+def check_defrag(url, parts, rebuilt):
+    result = parse.urldefrag(url)
+    assert result.__class__ is parse.DefragResult
+    assert (result.url, result.fragment) == parts, url
+    assert tuple(result) == parts and result.geturl() == rebuilt, url
 """
 
 
@@ -94,6 +100,16 @@ for scheme, netloc, path in product(
         expected = parse.urlunsplit(iter(parts))
         blocks.append('check_unsplit' + ascii((parts, expected)))
 
+for prefix, query, fragment in product(
+    ('', 'HTTP:', 'HTTP:/x', 'HTTP://', 'HTTP://HoSt/a', ' \tHTTP://h/\n',
+     '//', '///', '////x', 'FOO:///x', '/\u6f22', 'a%23b'),
+    ('', '?', '?x=%23'),
+    ('', '#', '#f', '##', '#f#?\u00e9'),
+):
+    url = prefix + query + fragment
+    result = parse.urldefrag(url)
+    blocks.append('check_defrag' + ascii((url, tuple(result), result.geturl())))
+
 with tempfile.TemporaryDirectory(prefix='clover-url-split-') as directory:
     script = Path(directory) / 'batch.py'
     # Keep generated scripts within the VM's constant-table limit.
@@ -103,4 +119,4 @@ with tempfile.TemporaryDirectory(prefix='clover-url-split-') as directory:
         script.write_text(vm_checks + '\n' + '\n'.join(batch) + '\n', encoding='ascii')
         subprocess.run([str(args.vm.resolve()), str(script)], cwd=root, check=True)
 
-print(f'PASS: {len(blocks)} URL splitting and reconstruction cases against CPython 3.14.10')
+print(f'PASS: {len(blocks)} URL split, reconstruction and defrag cases against CPython 3.14.10')
