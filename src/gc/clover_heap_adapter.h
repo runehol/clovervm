@@ -3,9 +3,11 @@
 
 #include "gc/evacuation_destinations.h"
 #include "gc/evacuation_sources.h"
+#include "memory/gc_config.h"
 #include "memory/heap_reference_slot.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/slab_allocator.h"
+#include "object_model/class_object.h"
 #include "object_model/heap_ptr.h"
 #include "runtime/fatal.h"
 
@@ -161,6 +163,12 @@ namespace cl::gc
         void visit_strong_slots(Object *object, Visitor &&visitor)
         {
             assert(!object->is_forwarded());
+            // Drop stale dependencies before tracing the backing array.
+            // Inline caches trace their own guards independently.
+            if(UseTracingGC && !evacuation_ &&
+               object->native_layout_id() == NativeLayoutId::ClassObject)
+                static_cast<ClassObject *>(object)
+                    ->compact_attached_validity_cells();
             cl::visit_strong_reference_slots(object,
                                              std::forward<Visitor>(visitor));
         }

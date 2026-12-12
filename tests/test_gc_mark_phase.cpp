@@ -568,6 +568,67 @@ TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
     }
 }
 
+TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
+{
+    cl::test::VmTestContext context;
+    auto &vm = context.vm();
+    auto *thread = context.thread();
+    cl::ThreadState::ActivationScope activation(thread);
+    auto *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::ScopedRoot code(*thread, cl::HeapReferenceSlot(&program));
+    auto make_class = [&](const wchar_t *name, cl::ClassObject *parent) {
+        return thread->make_internal_raw<cl::ClassObject>(
+            cl::TValue<cl::String>(
+                vm.get_or_create_interned_string_value(name)),
+            2, parent, cl::NativeLayoutId::Instance);
+    };
+    auto *base = make_class(L"Base", vm.object_class());
+    cl::ScopedRoot base_root(*thread, cl::HeapReferenceSlot(&base));
+    std::array<cl::ValidityCell *, 12> cells;
+    for(auto &cell: cells)
+    {
+        auto *child = make_class(L"Child", base);
+        cell = child->get_or_create_mro_shape_and_contents_validity_cell();
+    }
+    ASSERT_EQ(cells.size(),
+              base->attached_mro_shape_and_contents_validity_cell_count());
+    cells[1]->invalidate();
+    cells[9]->invalidate();
+    cells[11]->invalidate();
+    auto &cache = program->inline_caches.attribute_read_caches.emplace_back();
+    cache.lookup_validity_cell = cells[9];
+
+    // Inspect before sweep while the unmarked cells still have storage.
+    struct Observation
+    {
+        cl::ValidityCell *uncached;
+        cl::ValidityCell *cached;
+        bool observed = false;
+    } observation{cells[11], cells[9]};
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            if(state.observed)
+                return;
+            state.observed = true;
+            EXPECT_FALSE(marks.is_marked(state.uncached));
+            EXPECT_TRUE(marks.is_marked(state.cached));
+        },
+        &observation);
+    vm.safepoint_requests().request(cl::SafepointAction::Collection);
+    auto result = thread->run_clovervm_code_object(program);
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+    ASSERT_EQ(cl::Value::from_smi(42), result);
+    ASSERT_TRUE(observation.observed);
+    EXPECT_EQ(9u, base->attached_mro_shape_and_contents_validity_cell_count());
+    ASSERT_EQ(cells[9], cache.lookup_validity_cell);
+    EXPECT_FALSE(cache.lookup_validity_cell->is_valid());
+    EXPECT_TRUE(cells[10]->is_valid());
+    base->invalidate_lookup_validity_cells();
+    EXPECT_FALSE(cells[10]->is_valid());
+}
+
 TEST(GCCloverHeapAdapter, CollectionRetainsCacheTargetsUntilCleared)
 {
     cl::test::VmTestContext context;

@@ -233,6 +233,7 @@ namespace cl
             return create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow();
         }
         void invalidate_lookup_validity_cells();
+        void compact_attached_validity_cells();
         Function *current_constructor_thunk() const
         {
             return constructor_thunk.extract();

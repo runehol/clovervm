@@ -775,6 +775,23 @@ namespace cl
         attached_cells.push_back(cell);
     }
 
+    void ClassObject::compact_attached_validity_cells()
+    {
+        auto &cells = attached_mro_shape_and_contents_validity_cells;
+        size_t dst = 0;
+        for(size_t src = 0; src < cells.size(); ++src)
+        {
+            ValidityCell *cell = cells[src];
+            if(!cell->is_valid())
+                continue;
+            if(dst != src)
+                cells.set(dst, cell);
+            ++dst;
+        }
+        if(dst != cells.size())
+            cells.resize(dst);
+    }
+
     void ClassObject::invalidate_lookup_validity_cells()
     {
         constructor_thunk = nullptr;
