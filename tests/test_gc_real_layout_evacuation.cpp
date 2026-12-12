@@ -638,10 +638,8 @@ namespace
         SlabPool pool;
         StableHeap stable(pool);
         auto cleanup = test::retire_stable_on_exit(stable);
-        BumpHeap old(pool, value_refcounted_ptr_tag);
-        EvacuationDestinations destinations(old, stable);
-        EvacuationSources sources({});
-        auto placement = [](HeapObject *) { return CopyDestination::Old; };
+        StableHeap other(pool);
+        auto cleanup_other = test::retire_stable_on_exit(other);
 
         // Only the native containers own these RC children. Dropping the
         // last owner must queue the child without reclaiming it during sweep.
@@ -668,8 +666,8 @@ namespace
         auto *dead_child = dead->constant_table.front().value().as.ptr;
         auto *live_child = live->constant_table.front().value().as.ptr;
         auto *shape = construct_object<Shape>(
-            stable, TValue<ClassObject>::from_oop(vm.object_class()), nullptr,
-            0, 0, 0, shape_flag(ShapeFlag::None), 0);
+            other, TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0,
+            0, 0, shape_flag(ShapeFlag::None), 0);
         shape->make_non_moving();
         auto *next = shape->derive_transition(name, ShapeTransitionVerb::Add);
         ASSERT_EQ(shape, next->get_previous_shape());
@@ -685,20 +683,17 @@ namespace
             EXPECT_EQ(!UseTracingGC,
                       thread->zero_count_table_contains_for_testing(child));
         };
-        // Every slot in this fixture holds a constructed native owner.
-        // Exercise destruction alone, without the RC custom release pass.
-        auto destroy = [](char *slot) {
-            auto *obj = reinterpret_cast<HeapObject *>(slot);
-            const auto &release =
-                native_layout_descriptor_for(obj->native_layout_id()).release;
-            ASSERT_NE(nullptr, release.destroy);
-            release.destroy(obj);
-        };
+        // The dead cycle crosses heaps and includes a dedicated mapping.
+        auto *small = make_slots(stable, 1, HeapGenerationState::Old);
+        auto *large = make_slots(other, DefaultSlabSize / sizeof(Value) + 1,
+                                 HeapGenerationState::Old);
+        small->make_non_moving();
+        large->make_non_moving();
+        connect(small, 0, large);
+        connect(large, 0, small);
         {
-            StableSpaces selected({&stable});
-            CloverHeapAdapter adapter(
-                &selected, CloverHeapAdapter::Evacuation{sources, destinations,
-                                                         placement});
+            StableSpaces selected({&stable, &other});
+            CloverHeapAdapter adapter(&selected);
             TracingCollector collection(adapter);
             WeakRoot weak{dead};
             collection.add_weak_root(weak.unit());
@@ -711,21 +706,25 @@ namespace
             EXPECT_EQ(dead, weak.target);
             EXPECT_EQ(shape, next->get_previous_shape());
             collection.finish();
-            std::unordered_set<HeapObject *> pending{dead, shape};
+            std::unordered_set<HeapObject *> pending{dead, shape, small, large};
             selected.sweep([&](char *slot) {
                 EXPECT_EQ(nullptr, weak.target);
                 EXPECT_EQ(nullptr, next->get_previous_shape());
                 EXPECT_TRUE(code_slab->is_participating_in_collection());
                 EXPECT_TRUE(pool.contains_active_address_for_testing(shape));
+                EXPECT_TRUE(pool.contains_active_address_for_testing(small));
+                EXPECT_TRUE(pool.contains_active_address_for_testing(large));
                 ASSERT_EQ(1u,
                           pending.erase(reinterpret_cast<HeapObject *>(slot)));
-                destroy(slot);
+                destroy_stable_object(slot);
             });
             EXPECT_TRUE(pending.empty());
         }
         expect_released(next);
         expect_released(dead_child);
         EXPECT_FALSE(pool.contains_active_address_for_testing(shape));
+        EXPECT_FALSE(pool.contains_active_address_for_testing(small));
+        EXPECT_FALSE(pool.contains_active_address_for_testing(large));
         EXPECT_EQ(cl::test::expected_refcount(2), live_child->refcount());
         EXPECT_FALSE(thread->zero_count_table_contains_for_testing(live_child));
         EXPECT_EQ(live_child, live->constant_table.front().value().as.ptr);
@@ -737,16 +736,12 @@ namespace
         EXPECT_EQ(dead, replacement);
         auto *replacement_child =
             replacement->constant_table.front().value().as.ptr;
-        StableSpaces selected({&stable});
-        CloverHeapAdapter adapter(
-            &selected,
-            CloverHeapAdapter::Evacuation{sources, destinations, placement});
-        TracingCollector collection(adapter);
-        collection.finish();
+        // Shutdown sweeps a fresh selection without marking any survivors.
+        StableSpaces selected({&stable, &other});
         std::unordered_set<HeapObject *> pending{live, replacement};
         selected.sweep([&](char *slot) {
             ASSERT_EQ(1u, pending.erase(reinterpret_cast<HeapObject *>(slot)));
-            destroy(slot);
+            destroy_stable_object(slot);
         });
         EXPECT_TRUE(pending.empty());
         expect_released(live_child);

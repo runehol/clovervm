@@ -45,7 +45,6 @@
 #include "memory/bump_heap.h"
 #include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
-#include "memory/native_layout_descriptor.h"
 #include "memory/scoped_root.h"
 #include "object_model/bound_method.h"
 #include "object_model/cell.h"
@@ -649,13 +648,7 @@ namespace cl
     {
         // No survivors at shutdown. Only invoke native destruction.
         gc::StableSpaces spaces(stable_heap_inventory());
-        spaces.sweep([](char *slot) {
-            auto *obj = reinterpret_cast<HeapObject *>(slot);
-            const auto &release =
-                native_layout_descriptor_for(obj->native_layout_id()).release;
-            if(release.destroy)
-                release.destroy(obj);
-        });
+        spaces.sweep(gc::destroy_stable_object);
     }
 #endif
 

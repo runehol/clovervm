@@ -174,7 +174,10 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 - [x] At committed safepoints with a test observer, finish deferred weak
   repair after strong closure. Preserve a predecessor discovered later
   through a strong transition, then clear the backlink when that path disappears.
-- [ ] Retire dead objects across all heaps before publishing free slots.
+- [x] Share native destruction with VM shutdown and verify retirement before
+  slot reuse [across two isolated heaps](gc-stable-heap-and-weak-repair-gaps.md#8-finish-native-teardown-before-slot-reuse).
+- [ ] At an explicit VM collection, retire dead objects across all heaps
+  before publishing free slots.
 - [ ] Verify cycles, native liveness, exactly-once destruction and repeated
   reuse under normal and forced full collections.
 - [ ] Run CI independently for both builds during bring-up.

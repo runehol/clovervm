@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Investigation |
 | Status | Proposed |
-| Implementation | Partial. The VM uses deferred reference counting. Stable evacuation and sweep ordering are exercised in isolation. |
+| Implementation | Partial. RC is the default. The tracing build repairs weak links at observed polls and sweeps at shutdown. Live heap sweep ordering is tested in isolation. |
 | Scope | Weak target lifetime, stable allocation during tracing, and safe storage reuse |
 | Owning layers | The collector decides liveness and ordering. Layouts own invalidation and teardown. The allocator owns slot geometry and reuse. |
-| Validated against | Isolated fixtures through `1ee26bd2` (2026-12-12) |
+| Validated against | Stable heap and real-layout collector tests (2026-12-12) |
 | Supersedes | N/A |
 
 **First production collector (stage 8).** Full, non-generational tracing
@@ -29,7 +29,7 @@ Checked items below record isolated coverage.
 - [ ] [5. Cover weak stores during minor collection](#5-cover-weak-stores-during-minor-collection)
 - [ ] [6. Retire remembered owners during full collection](#6-retire-remembered-owners-during-full-collection)
 - [7. Superseded weak cache reset](#7-superseded-weak-cache-reset)
-- [ ] [8. Finish native teardown before slot reuse](#8-finish-native-teardown-before-slot-reuse)
+- [x] [8. Finish native teardown before slot reuse](#8-finish-native-teardown-before-slot-reuse)
 
 ## What the single-slab test establishes
 
@@ -172,21 +172,22 @@ predecessors and future weak layouts.
 
 ## 8. Finish native teardown before slot reuse
 
-The [native teardown fixture](../tests/test_gc_real_layout_evacuation.cpp#L627)
-destroys real `Shape` and `CodeObject` resources after weak repair. It checks
-that a survivor keeps its resources, a freed slot can be reused and children
-released by native containers enter the RC zero-count table. Those children
-are outside the swept heap. This verifies isolated ordering only.
+The [native teardown fixture](../tests/test_gc_real_layout_evacuation.cpp#L632)
+and [VM shutdown](../src/runtime/virtual_machine.cpp#L647) share
+[`destroy_stable_object`](../src/gc/clover_heap_adapter.h). It calls the
+layout's native destructor when present. Destruction order follows slab
+iteration, so destructors must tolerate managed peers that have already
+been destroyed. Shutdown starts with no marks and retires every allocation.
 
-**Decision.** Use a collection-wide retirement boundary. Complete strong
-closure and late weak repair, retire obsolete metadata, then finish native
-teardown of all dead allocations before bitmap publication and slab return.
-Stop using borrowed slab pointers before return. Keep managed-edge release
-under the active lifetime authority.
+The fixture checks that weak repair precedes retirement and that each dead
+slot is visited exactly once across two heaps. A dead cycle spans a regular
+slab and a dedicated oversized mapping. Both remain active through the last
+retirement. The surviving `CodeObject` keeps its resources while its dead
+neighbor's slot becomes reusable after publication. In the RC build, native
+containers release children outside the swept heaps into the zero-count table.
 
-**Close when** cross-slab cycles, a partially live slab and an empty oversized
-slab demonstrate exactly-once teardown. Verify that weak units are repaired
-before teardown and that no dead slot or mapping is reused during teardown.
+This closes the isolated ordering check. Live VM safepoints still end after
+weak repair without sweeping.
 
 Python-visible weakref callbacks, finalizers and resurrection require separate
 semantics. The internal cache and shape protocol does not settle them.
