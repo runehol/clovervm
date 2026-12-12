@@ -5,9 +5,9 @@
 #include "builtin_types/int.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/native_function.h"
-#include "object_model/owned.h"
 #include "runtime/exception_propagation.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -214,7 +214,8 @@ namespace cl
 
         [[nodiscard]] Value getstate(ThreadState *thread, Value engine)
         {
-            Owned<TValue<RandomEngine>> owner(CL_TRY(get_engine(engine)));
+            Root<TValue<RandomEngine>> owner(thread,
+                                             CL_TRY(get_engine(engine)));
             auto result =
                 thread->make_object_value<Tuple>(MT19937::word_count + 1);
             const auto &state = owner.extract()->state;
@@ -293,7 +294,8 @@ namespace cl
             NativeFunctionMetadata::for_builtin_module(*module);
         for(const auto &function: functions)
         {
-            Owned<TValue<Function>> native(
+            Root<TValue<Function>> native(
+                thread,
                 CL_TRY(make_intrinsic_function(vm, function, metadata)));
             CL_TRY(module->set_own_property(
                 vm->get_or_create_interned_string_value(function.name),

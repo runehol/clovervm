@@ -2,6 +2,7 @@
 #include "builtin_types/bytes.h"
 #include "memory/heap_constants.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/scoped_root.h"
 #include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -94,11 +95,12 @@ TEST(ByteArray, SynchronousWritableBorrowPreservesLengthAndUnwrittenSuffix)
     // Pending collection is deliberately left pending throughout the native
     // borrow; neither the borrow nor platform read enters a safepoint.
     context.vm().request_safepoint();
-    with_bytearray_writable_bytes(
-        owner.value(), [&](std::span<uint8_t> bytes) noexcept {
-            read =
-                platform_file_read(descriptors[0], bytes.data(), bytes.size());
-        });
+    with_bytearray_writable_bytes(context.thread(), owner.value(),
+                                  [&](std::span<uint8_t> bytes) noexcept {
+                                      read = platform_file_read(descriptors[0],
+                                                                bytes.data(),
+                                                                bytes.size());
+                                  });
     EXPECT_EQ(0, read.error);
     EXPECT_EQ(2, read.value);
     EXPECT_EQ(5, owner.extract()->size());
@@ -113,7 +115,7 @@ TEST(ByteArray, SynchronousWritableBorrowPreservesLengthAndUnwrittenSuffix)
     owner.extract()->items.clear();
     bool entered = false;
     with_bytearray_writable_bytes(
-        owner.value(),
+        context.thread(), owner.value(),
         [&](std::span<uint8_t> bytes) noexcept { entered = bytes.empty(); });
     EXPECT_TRUE(entered);
 }
@@ -240,6 +242,42 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         }
     }
 }
+
+#if CLOVER_USE_TRACING_GC
+TEST(ByteArray, SliceAssignmentRootsIndexAcrossIterableCollection)
+{
+    test::VmTestContext context;
+    bool saw_slice = false;
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+           uint32_t, const PublishedFrameState &) {
+            if(!thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                HeapObject *object = slot.load_pointer();
+                if(object &&
+                   object->native_layout_id() == NativeLayoutId::Slice)
+                    *static_cast<bool *>(opaque) = true;
+            });
+        },
+        &saw_slice);
+    Value result = context.run_file(LR"(
+target = bytearray(b'abc')
+class Items:
+    def __iter__(self):
+        target.append(100)
+        scratch = bytearray(128 * 1024)
+        return iter([88])
+target[-2:] = Items()
+target == bytearray(b'abX')
+)");
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_EQ(Value::True(), result);
+    EXPECT_TRUE(saw_slice);
+}
+#endif
 
 TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
 {

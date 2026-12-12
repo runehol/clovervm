@@ -11,7 +11,6 @@
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
-#include "object_model/owned.h"
 #include "object_model/refcount.h"
 #include "object_model/shape.h"
 #include "runtime/exception_object.h"
@@ -1647,10 +1646,11 @@ namespace cl
     void install_dict_class_methods(VirtualMachine *vm,
                                     ClassObject *type_error_class)
     {
-        Owned<TValue<Tuple>> update_defaults(
-            make_single_default(vm, Value::None()));
-        Owned<TValue<Tuple>> fromkeys_defaults(
-            make_single_default(vm, Value::None()));
+        ThreadState *thread = vm->get_default_thread();
+        Root<TValue<Tuple>> update_defaults(
+            thread, make_single_default(vm, Value::None()));
+        Root<TValue<Tuple>> fromkeys_defaults(
+            thread, make_single_default(vm, Value::None()));
         BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__new__", native_dict_new,
                                      L"Create a dict object."),

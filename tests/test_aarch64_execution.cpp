@@ -2826,8 +2826,8 @@ def replace_equal():
         EXPECT_EQ(Value::from_smi(42), fixture.call(L"add", Value::from_smi(19),
                                                     Value::from_smi(23)));
 
-        Owned<TValue<String>> lhs(string_value(L"hello "));
-        Owned<TValue<String>> rhs(string_value(L"world"));
+        Owned<TValue<String>> lhs(string_value(fixture.thread(), L"hello "));
+        Owned<TValue<String>> rhs(string_value(fixture.thread(), L"world"));
         Value result = fixture.call(L"add", lhs.value().raw_value(),
                                     rhs.value().raw_value());
 

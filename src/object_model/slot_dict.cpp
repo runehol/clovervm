@@ -1,4 +1,5 @@
 #include "object_model/slot_dict.h"
+#include "memory/root.h"
 
 #include "builtin_types/list.h"
 #include "builtin_types/str.h"
@@ -87,7 +88,7 @@ namespace cl
                 L"TypeError", L"slotdict.keys expects a slotdict receiver");
         }
 
-        Owned<TValue<List>> keys(make_object_value<List>());
+        Root<TValue<List>> keys(thread, make_object_value<List>());
         for(SlotDict::EntryView entry: *self.get_ptr<SlotDict>())
         {
             keys.value().extract()->append(entry.key);

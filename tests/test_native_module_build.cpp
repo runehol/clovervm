@@ -282,15 +282,13 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 if(slot.load_pointer() == original.as.ptr)
                 {
-                    // Transfer the importer's ownership when substituting a
-                    // different live test object for the original module.
-                    incref(Value::from_oop(observed.replacement));
                     slot.rewrite_pointer(observed.replacement);
-                    decref(original);
                     ++owning_cells;
                 }
             });
-            EXPECT_EQ(1u, owning_cells);
+            // The importer's Root owns an RC reference in the RC build.
+            // Only tracing publishes a writable native cell.
+            EXPECT_EQ(UseTracingGC ? 1u : 0u, owning_cells);
             observed.rewrote = true;
         },
         &observation);

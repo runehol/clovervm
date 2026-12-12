@@ -10,11 +10,11 @@
 #include "builtin_types/num_parse.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/class_method.h"
 #include "object_model/class_object.h"
 #include "object_model/native_function.h"
-#include "object_model/owned.h"
 #include "object_model/value.h"
 #include "runtime/exception_propagation.h"
 #include "runtime/runtime_helpers.h"
@@ -272,7 +272,7 @@ namespace cl
         }
         Value converted_value = convert_to_exact_int(thread, obj);
         CL_PROPAGATE_EXCEPTION(converted_value);
-        Owned<Value> converted(converted_value);
+        Root<Value> converted(thread, converted_value);
         SmiViewStorage storage;
         ConstBigIntView view =
             intlike_value_bigint_view(converted.value(), &storage);
@@ -594,7 +594,7 @@ namespace cl
         IntByteSignedness signedness = is_signed == Value::True()
                                            ? IntByteSignedness::Signed
                                            : IntByteSignedness::Unsigned;
-        Owned<Value> receiver(self);
+        Root<Value> receiver(thread, self);
         SmiViewStorage smi_storage;
         {
             ConstBigIntView view =
@@ -608,8 +608,9 @@ namespace cl
                     L"OverflowError", L"int too big to convert");
         }
 
-        Owned<TValue<Bytes>> output(thread->make_object_value<Bytes>(
-            TValue<SMI>::from_smi(length_value)));
+        Root<TValue<Bytes>> output(thread,
+                                   thread->make_object_value<Bytes>(
+                                       TValue<SMI>::from_smi(length_value)));
         // Acquire the payload pointers after allocation and fill synchronously.
         write_int_bytes(
             intlike_value_bigint_view(receiver.value(), &smi_storage),
@@ -2404,14 +2405,15 @@ namespace cl
 
     void install_int_class_methods(VirtualMachine *vm)
     {
+        ThreadState *thread = vm->get_default_thread();
         SMIAbsHandler::register_with(*vm);
         BigIntAbsHandler::register_with(*vm);
-        Owned<TValue<Tuple>> int_new_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> int_new_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         int_new_defaults.extract()->initialize_item_unchecked(
             0, Value::from_smi(0));
-        Owned<TValue<Tuple>> int_pow_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> int_pow_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         int_pow_defaults.extract()->initialize_item_unchecked(0, Value::None());
         BuiltinIntrinsicMethod methods[] = {
             with_defaults(builtin_intrinsic_method(L"__new__", native_int_new,
@@ -2690,6 +2692,7 @@ namespace cl
 
     void install_int_python_methods(VirtualMachine *vm, ModuleObject *module)
     {
+        ThreadState *thread = vm->get_default_thread();
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
@@ -2706,9 +2709,9 @@ namespace cl
             vm->get_or_create_interned_string_value(L"_clover_int_from_bytes"));
         if(!has_native_layout<Function>(from_bytes))
             fatal("missing int.from_bytes Python method");
-        Owned<TValue<ClassMethod>> descriptor(
-            vm->get_default_thread()->make_object_value<ClassMethod>(
-                from_bytes));
+        Root<TValue<ClassMethod>> descriptor(
+            thread, vm->get_default_thread()->make_object_value<ClassMethod>(
+                        from_bytes));
         if(!vm->int_class()->define_own_property(
                vm->get_or_create_interned_string_value(L"from_bytes"),
                descriptor.value().raw_value(), flags))

@@ -1,4 +1,5 @@
 #include "runtime/virtual_machine.h"
+#include "memory/root.h"
 
 #include "api/clover_entry.h"
 #include "api/extension_handle.h"
@@ -214,7 +215,8 @@ namespace cl
         else
         {
             ThreadState *thread = vm->get_default_thread();
-            Owned<TValue<List>> arguments(thread->make_object_value<List>());
+            Root<TValue<List>> arguments(thread,
+                                         thread->make_object_value<List>());
             arguments.extract()->reserve(argv.size());
             for(const std::wstring &argument: argv)
             {

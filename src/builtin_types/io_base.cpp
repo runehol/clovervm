@@ -1,4 +1,5 @@
 #include "builtin_types/io_base.h"
+#include "memory/root.h"
 
 #include "builtin_types/bytearray.h"
 #include "builtin_types/bytes.h"
@@ -80,10 +81,10 @@ namespace cl
         template <const wchar_t *Name>
         Value native_io_check(ThreadState *thread, Value self)
         {
-            Owned<Value> retained(self);
+            Root<Value> retained(thread, self);
             (void)CL_TRY(io_receiver(self));
-            Owned<Value> result(
-                thread->call_clovervm_method(self, interned_string(Name)));
+            Root<Value> result(thread, thread->call_clovervm_method(
+                                           self, interned_string(Name)));
             CL_PROPAGATE_EXCEPTION(result.value());
             if(result.value() != Value::True())
                 return thread->set_pending_builtin_exception_string(
@@ -114,7 +115,7 @@ namespace cl
         }
         Value native_io_tell(ThreadState *thread, Value self)
         {
-            Owned<Value> retained(self);
+            Root<Value> retained(thread, self);
             (void)CL_TRY(io_receiver(self));
             return thread->call_clovervm_method(self, interned_string(L"seek"),
                                                 Value::from_smi(0),
@@ -123,7 +124,7 @@ namespace cl
         Value native_io_exit(ThreadState *thread, Value self, Value, Value,
                              Value)
         {
-            Owned<Value> retained(self);
+            Root<Value> retained(thread, self);
             (void)CL_TRY(io_receiver(self));
             return thread->call_clovervm_method(self,
                                                 interned_string(L"close"));
@@ -183,11 +184,12 @@ namespace cl
         Value native_buffered_finish_readinto(ThreadState *thread, Value buffer,
                                               Value data, Value requested)
         {
-            Owned<TValue<ByteArray>> destination(
-                CL_TRY(TValue<ByteArray>::from_value_or_raise(
-                    buffer, L"TypeError",
-                    L"readinto destination must be bytearray")));
-            Owned<TValue<Bytes>> source(
+            Root<TValue<ByteArray>> destination(
+                thread, CL_TRY(TValue<ByteArray>::from_value_or_raise(
+                            buffer, L"TypeError",
+                            L"readinto destination must be bytearray")));
+            Root<TValue<Bytes>> source(
+                thread,
                 CL_TRY(TValue<Bytes>::from_value_or_raise(
                     data, L"TypeError", L"read() should return bytes")));
             auto bound = CL_TRY(TValue<SMI>::from_value_or_raise(
@@ -200,7 +202,7 @@ namespace cl
                                    L"destination can hold");
             if(count != 0)
                 with_bytearray_writable_bytes(
-                    destination.value(),
+                    thread, destination.value(),
                     [&](std::span<uint8_t> bytes) noexcept {
                         std::copy_n(source.extract()->data,
                                     static_cast<size_t>(count), bytes.data());
@@ -242,7 +244,8 @@ namespace cl
         Value native_buffered_copy(ThreadState *thread, Value buffer,
                                    Value offset, Value count)
         {
-            Owned<TValue<ByteArray>> source(
+            Root<TValue<ByteArray>> source(
+                thread,
                 CL_TRY(TValue<ByteArray>::from_value_or_raise(
                     buffer, L"TypeError", L"buffer must be bytearray")));
             auto start = CL_TRY(TValue<SMI>::from_value_or_raise(
@@ -257,11 +260,12 @@ namespace cl
                        static_cast<size_t>(start.extract()))
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"invalid buffer range");
-            Owned<TValue<Bytes>> result(
-                thread->make_object_value<Bytes>(length));
+            Root<TValue<Bytes>> result(
+                thread, thread->make_object_value<Bytes>(length));
             if(length.extract() != 0)
                 with_bytearray_writable_bytes(
-                    source.value(), [&](std::span<uint8_t> bytes) noexcept {
+                    thread, source.value(),
+                    [&](std::span<uint8_t> bytes) noexcept {
                         std::copy_n(bytes.data() + start.extract(),
                                     static_cast<size_t>(length.extract()),
                                     result.extract()->data);
@@ -299,7 +303,8 @@ namespace cl
                     L"ValueError", L"invalid readinto buffer range");
             if(length.extract() != 0)
                 with_bytearray_writable_bytes(
-                    destination, [&](std::span<uint8_t> bytes) noexcept {
+                    thread, destination,
+                    [&](std::span<uint8_t> bytes) noexcept {
                         // No allocation or callback can invalidate either
                         // payload. memmove also permits an aliased scratch.
                         std::memmove(bytes.data() + start.extract(),
@@ -407,10 +412,10 @@ namespace cl
         Value native_raw_finish_read(ThreadState *thread, Value buffer,
                                      Value count, Value requested)
         {
-            Owned<TValue<ByteArray>> destination(
-                CL_TRY(TValue<ByteArray>::from_value_or_raise(
-                    buffer, L"TypeError",
-                    L"read destination must be bytearray")));
+            Root<TValue<ByteArray>> destination(
+                thread, CL_TRY(TValue<ByteArray>::from_value_or_raise(
+                            buffer, L"TypeError",
+                            L"read destination must be bytearray")));
             auto bound = CL_TRY(TValue<SMI>::from_value_or_raise(
                 requested, L"TypeError", L"invalid requested read size"));
             if(!is_intlike_value(count))
@@ -432,11 +437,12 @@ namespace cl
                     L"readinto returned a count beyond the resized buffer");
             // Allocate before borrowing either payload. No Python callbacks or
             // allocations occur while copying from the current bytearray view.
-            Owned<TValue<Bytes>> result(thread->make_object_value<Bytes>(
-                TValue<SMI>::from_smi(filled)));
+            Root<TValue<Bytes>> result(thread,
+                                       thread->make_object_value<Bytes>(
+                                           TValue<SMI>::from_smi(filled)));
             if(filled != 0)
                 with_bytearray_writable_bytes(
-                    destination.value(),
+                    thread, destination.value(),
                     [&](std::span<uint8_t> bytes) noexcept {
                         std::copy_n(bytes.data(), static_cast<size_t>(filled),
                                     result.extract()->data);
@@ -488,7 +494,7 @@ namespace cl
 
     Value close_io_base(ThreadState *thread, Value self)
     {
-        Owned<TValue<IOBaseObject>> io(CL_TRY(io_receiver(self)));
+        Root<TValue<IOBaseObject>> io(thread, CL_TRY(io_receiver(self)));
         if(io.extract()->base_closed.value().extract())
             return Value::None();
         Value result =
@@ -568,7 +574,7 @@ namespace cl
 
     void install_io_base_methods(VirtualMachine *vm)
     {
-        ThreadState *thread = active_thread();
+        ThreadState *thread = vm->get_default_thread();
         ClassObject *io =
             thread->class_for_native_layout(NativeLayoutId::IOBase);
         // A bootstrap-only wrapper with cls followed by packed *args/**kwargs.
@@ -600,9 +606,9 @@ namespace cl
             io->set_own_property(interned_string(L"__new__"),
                                  function.raw_value()),
             "installing IOBase allocator");
-        Owned<TValue<Tuple>> zero(thread->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> zero(thread, thread->make_object_value<Tuple>(1));
         zero.extract()->initialize_item_unchecked(0, Value::from_smi(0));
-        Owned<TValue<Tuple>> none(thread->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> none(thread, thread->make_object_value<Tuple>(1));
         none.extract()->initialize_item_unchecked(0, Value::None());
         BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"close", close_io_base),

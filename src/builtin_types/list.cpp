@@ -486,8 +486,9 @@ namespace cl
 
     void install_list_class_methods(VirtualMachine *vm)
     {
-        Owned<TValue<Tuple>> pop_defaults(
-            list_default_single(vm, Value::from_smi(-1)));
+        ThreadState *thread = vm->get_default_thread();
+        Root<TValue<Tuple>> pop_defaults(
+            thread, list_default_single(vm, Value::from_smi(-1)));
         BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__str__", native_list_repr,
                                      L"Return str(self)."),

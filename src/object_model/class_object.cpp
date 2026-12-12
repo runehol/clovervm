@@ -3,6 +3,7 @@
 #include "builtin_types/property.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/constructor_thunk.h"
 #include "object_model/function.h"
@@ -389,9 +390,11 @@ namespace cl
                       TValue<Tuple> bases, ShapeFlags class_shape_flags,
                       ShapeFlags instance_shape_flags)
     {
-        Owned<TValue<ClassObject>> cls(thread->make_internal_value<ClassObject>(
-            BootstrapObjectTag{}, name, instance_inline_slot_count, nullptr,
-            NativeLayoutId::Instance, class_shape_flags, instance_shape_flags));
+        Root<TValue<ClassObject>> cls(
+            thread, thread->make_internal_value<ClassObject>(
+                        BootstrapObjectTag{}, name, instance_inline_slot_count,
+                        nullptr, NativeLayoutId::Instance, class_shape_flags,
+                        instance_shape_flags));
         cls.extract()->install_bootstrap_class(metaclass);
         CL_TRY(validate_bases(bases));
         cls.extract()->bases = bases.raw_value();

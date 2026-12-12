@@ -4,8 +4,8 @@
 #include "builtin_types/list.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
-#include "object_model/owned.h"
 #include "runtime/thread_state.h"
 #include <algorithm>
 #include <cassert>
@@ -32,8 +32,8 @@ namespace cl
         static_assert(std::is_same_v<decltype(item_view(sequence)),
                                      std::optional<std::span<const Char>>>);
         static_assert(std::is_same_v<decltype(Result::data[0]), Char &>);
-        Owned<TValue<Result>> separator(separator_value);
-        Owned<Value> items(sequence);
+        Root<TValue<Result>> separator(thread, separator_value);
+        Root<Value> items(thread, sequence);
         const bool is_list = has_native_layout<List>(sequence);
         assert(is_list || has_native_layout<Tuple>(sequence));
         const size_t count = is_list ? sequence.get_ptr<List>()->size()
