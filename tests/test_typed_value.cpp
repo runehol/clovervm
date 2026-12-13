@@ -444,6 +444,31 @@ TEST(TValue, CustomCheckedConstructionRaisesSuppliedExceptionOnFailure)
                              L"expected an SMI");
 }
 
+TEST(TValue, CheckedBorrowUsesTypedValueError)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    StackRoot<> owner(context.thread(), Value::True());
+    auto result = Borrowed<TValue<SMI>>::from_value_checked(owner.borrow());
+    EXPECT_TRUE(result.has_exception());
+    EXPECT_EQ(Value::True(), owner.value());
+    expect_pending_exception(context.thread(), L"TypeError",
+                             L"invalid typed value construction for SMI");
+}
+
+TEST(TValue, CheckedBorrowRaisesSuppliedException)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    StackRoot<> owner(context.thread(), Value::None());
+    auto result = Borrowed<TValue<SMI>>::from_value_or_raise(
+        owner.borrow(), L"ValueError", L"expected an SMI");
+    EXPECT_TRUE(result.has_exception());
+    EXPECT_EQ(Value::None(), owner.value());
+    expect_pending_exception(context.thread(), L"ValueError",
+                             L"expected an SMI");
+}
+
 TEST(TValue, AssumedConstructionAssertsTypeAndReturnsTypedValue)
 {
     TValue<SMI> smi = TValue<SMI>::from_value_assumed(Value::from_smi(42));
