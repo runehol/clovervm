@@ -7,7 +7,7 @@
 | Implementation | The VM runs full tracing collections at stable addresses. Moving collections remain isolated. |
 | Scope | Incremental transition from deferred refcounting to tracing and moving collection, including scanning, rewriting, barriers, and a collector model for Lean proofs |
 | Owning layers | Memory manager owns collection; runtime layouts and root publication supply precise mutable references; mutator store paths own barriers |
-| Validated against | Stable tracing through `2453651c` (2026-12-13) |
+| Validated against | Stable tracing through `2453651c` and native rooting through `3537f790` (2026-12-13) |
 | Supersedes | N/A |
 
 The target architecture is described in
@@ -72,6 +72,8 @@ order for the remaining work.
   contains have tested managed paths.
 - [x] Migrate native stack-local owners to [StackRoot and StackHeapRoot](../src/memory/root.h)
   with an explicit thread. Reload repaired cells across interpreter re-entry.
+- [x] Verify [borrowed native handles](native-rooting-policies.md#borrowing-a-c-api-handle)
+  across managed re-entry for argument, fixed-frame and overflow slots.
 - [ ] Audit root coverage for every execution path admitted to tracing
   reclamation, including borrowed references across callbacks.
 - [ ] Define and verify writable roots, reloads and address stability for
@@ -665,9 +667,21 @@ per-thread isolation, controlled rewrites and liveness across collection.
     remains valid and repairable. Dead values may stay live until overwrite or
     frame return. Measure retention before requiring per-PC liveness.
 - **4e: Native roots and relocation.** During stage 6, check reachability
-  through the published native frames, handle chains and scoped cells. An
-  explicit `StackRoot<T>` publishes a writable cell. Native callers reload
-  through the root after re-entry.
+  through published native frames, handle chains, stack roots and registered
+  cells. Native callers reload through the authoritative cell after re-entry.
+  [Interpreter tests](../tests/test_interpreter.cpp) verify that generic
+  operators reload reflected and ternary arguments after descriptor binding.
+  On normal return, binding failure and call failure, the interpreter restores
+  the rewritten code and accumulator and reconstructs the PC from the saved
+  offset.
+
+  [`borrow_handle(handle)`](../src/api/extension_handle.h) gives the extension
+  layer a live view of a call-scoped cell. `resolve_handle(handle)` reads a
+  snapshot. [Native module tests](../tests/test_native_module_build.cpp)
+  exercise controlled rewrites through the frame and overflow chunk scanners
+  without adding native registrations. This verifies slot reloads while the
+  cell addresses remain stable.
+
   Record other native alias gaps for the movement review.
    PR #200 closed three scoped callback paths:
    - **Operator fallback.** After the walk, dispatch reloads operands from

@@ -59,6 +59,9 @@ This repository contains clovervm, a Python VM.
   before finalizing. Use focused checks during iteration; repeat verification
   when subsequent changes affect it. Documentation/instruction-only edits need
   relevant content, link, and format checks, not a VM build.
+- Use `build-release/tests/test_clovervm` for separate forced-reclamation
+  runs, including fixtures that collect at every safepoint. Keep the regular
+  Debug check above.
 - Before pushing to `main`, run `ninja -C build-release all check` at the
   exact commit being pushed. This release check is optional for pushes to PR
   branches, including when a task skill refers to pre-push release checks.
