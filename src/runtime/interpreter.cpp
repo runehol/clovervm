@@ -116,8 +116,6 @@ namespace cl
 #define A_NOT_SMI() ((a.as.integer & value_not_smi_mask) != 0)
 #define A_OR_B_NOT_SMI()                                                       \
     (((a.as.integer | b.as.integer) & value_not_smi_mask) != 0)
-#define A_OR_B_REFCOUNTED_PTR()                                                \
-    (((a.as.integer | b.as.integer) & value_refcounted_ptr_tag) != 0)
 
     static int16_t read_int16_le(const uint8_t *p)
     {

@@ -678,7 +678,7 @@ namespace cl
             reverse ? Value::True() : Value::False());
         bool mutated = self.extract()->sort_mutated_;
         // Callback-created contents are discarded, with their backing left in
-        // the temporary list for ordinary deferred reclamation.
+        // the temporary list until the next collection.
         self.extract()->items.swap(original.extract()->items);
         self.extract()->sort_mutated_ = enclosing_mutated || mutated;
         if(result.is_exception_marker())

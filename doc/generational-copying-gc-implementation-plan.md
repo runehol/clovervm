@@ -209,6 +209,7 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 - [x] **8j.4b** Remove `Owned` and `OwnedHeapPtr`. Use members in scanned
   heap storage and explicit roots for locals that must survive collection.
 - [x] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
+- [x] Remove redundant count resets from both array reserve paths.
 - [x] **8j.6a** Remove the header refcount and lifecycle fields and obsolete count assertions.
 - [x] **8j.6b** Replace release descriptors with tracing metadata and native destruction.
 - [x] **8j.6c** Use a 32-bit header property slot count for the initialized
@@ -245,7 +246,6 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 ### Stage 11. Broader coverage and transition cleanup
 
 - [ ] Widen layout and execution coverage after each admission audit.
-- [ ] Remove redundant old-backing count resets after auditing both reserve paths.
   [Stage details](#11-expand-coverage-and-retire-transitional-machinery)
 
 ## Collector Boundary
@@ -478,8 +478,7 @@ Implement this stage in bounded slices:
   of managed cache fields in stage 8. The
   [Native Layout Reference Audit](native-layout-reference-audit.md) records
   ownership, weak fields, native-only state, and unresolved relocation
-  prerequisites. Old-backing count zeroing is RC-only bookkeeping scheduled
-  for post-cutover removal, not a tracing/copying prerequisite.
+  prerequisites.
 
 Audit every native layout, including references in C++ containers, backing
 records, compiled code, and caches. Separate strong-slot enumeration, weak
@@ -927,7 +926,8 @@ instance slot prefix. Tests that need reclamation request a collection and
 enter a committed safepoint. Thread exit leaves the stable heap with the VM.
 
 **8j.4. Wrapper cleanup.** The [member wrappers](typed-handles-and-expected.md#ownership)
-store values and pointers directly. Only explicit root registration or
+store values and pointers directly. Both [array reserve paths](../src/object_model/vm_array.h)
+replace the backing edge without modifying the old backing’s scan extent. Only explicit root registration or
 traversal from a live owner makes these references visible to tracing.
 
 **8j.6a. Header cleanup.** Retire the reference count and lifecycle state.
@@ -1046,12 +1046,6 @@ targets. Verify nursery pressure, pauses and retention before enablement.
 
 Expand nursery admission by audited layout family. Stage 8 removed the
 header reference count, lifecycle state and deferred reclamation driver.
-
-Both [array reserve paths](../src/object_model/vm_array.h) still call
-`set_value_cell_count(0)` on the old backing. Audit and remove these writes.
-Each front array owns its backing exclusively. Once growth replaces that
-edge, the old backing is unreachable and tracing skips its stale cells.
-Keep the count on each live backing for scanning and copying.
 
 Capacity shrinking, more precise remembered entries, barrier specialization,
 and further allocation optimizations follow measured needs. The documented

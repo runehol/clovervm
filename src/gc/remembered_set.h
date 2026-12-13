@@ -15,7 +15,7 @@ namespace cl::gc
     // Single-writer, borrowed old owners. Header generation state deduplicates
     // records across all sets participating in the same collection. Owners
     // must remain alive and non-forwarded through clear_after_collection().
-    // No RC ownership, safepoints, or runtime store integration is provided.
+    // Recording an owner does not root it or trigger a safepoint.
     class RememberedSet
     {
     public:

@@ -44,8 +44,7 @@ namespace cl
         }
 
         // Collector-only relocation: preserves the logical reference and its
-        // storage class, without refcounting, barriers, allocation or
-        // safepoints.
+        // storage class without mutator barriers, allocation or safepoints.
         void rewrite_pointer(HeapObject *replacement) const
         {
             HeapObject *current = load_pointer();

@@ -41,7 +41,7 @@ These preparatory changes do not require a nursery or physical relocation.
 | [EvacuationSources](../src/gc/evacuation_sources.h) | Collection-local page table with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission |
 | [Layout descriptors](../src/memory/native_layout_descriptor.h) | Unified allocation/copy query, ordinary strong spans, custom strong and weak hooks | Explicit relocation admission and forwarding-safe metadata contract |
 | [Instance](../src/object_model/instance.cpp) | Shape-derived capacity, property-counted lazy initialized prefix | Forwarding-safe metadata contract during real copying |
-| [Array backings](../src/object_model/vm_array_backing.h) | Live reference backings have local capacity counts; raw backings copy full byte storage; old-count zeroing is redundant | Relocation admission; no retired-backing copy requirement |
+| [Array backings](../src/object_model/vm_array_backing.h) | Live reference backings have local capacity counts; raw backings copy full byte storage | Relocation admission; no retired-backing copy requirement |
 | [SlabAllocator](../src/memory/slab_allocator.h) | Aligned mappings, backpointers and role-specific bitmaps | Collector-only ownership/publication protocol |
 | [BumpHeap](../src/memory/bump_heap.h) | Reserves raw bytes, visits slabs, and returns them to its pool | Runtime ownership transfer, source-role lifecycle, and publication |
 | [StableHeap](../src/memory/stable_heap.h) | Fixed-stride and oversized slots, VM-wide marking and sweep via `StableSpaces` | Integrating promotions during production evacuation |
@@ -106,8 +106,6 @@ The live-data cases are:
    backing reference leaves the old backing unreachable: do not query, copy,
    normalize, or preserve its old cells. There is no retired-backing shrink
    policy to prove and no new immutable-capacity field required for that purpose.
-   Both reserve paths still reset the old count. That obsolete bookkeeping
-   is tracked in the [implementation plan](generational-copying-gc-implementation-plan.md#11-expand-coverage-and-retire-transitional-machinery).
 3. **Raw backing spare capacity.** `RawArrayBacking::storage_bytes` records
    its complete extent. Copy the backing's full extent opaquely, including spare
    capacity. It has no ordinary strong cells: copying raw bytes does not

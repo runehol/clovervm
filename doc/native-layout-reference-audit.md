@@ -75,8 +75,8 @@ owner scanner must not recursively enumerate them.
 | `Shape` | Class, all descriptor names including latent ones, transition names and explicitly stored successor shapes in native vector storage | `previous_shape` is weak, including when a transition uses it as a fallback. Descriptor location and flag records are scalar. |
 | `OverflowSlots` | Property-counted full capacity of initialized cells | Logical size is not the scan bound; unused capacity is initialized to `not_present` |
 | `RawArrayBacking` | No references | Opaque byte payload; `storage_bytes` records its storage extent |
-| `ValueArrayBacking` | Recorded Value-cell extent | Cells include compound entry records; transferred old backing can have its count zeroed (see below) |
-| `HeapPtrArrayBacking` | Recorded raw-pointer cell extent | Same ownership-transfer count caveat; null cells are valid |
+| `ValueArrayBacking` | Recorded Value-cell extent | Cells include compound entry records |
+| `HeapPtrArrayBacking` | Recorded raw-pointer cell extent | Null cells are valid |
 | `HandleChunk` | All initialized handle cells | Native extension context/frontier pointers are roots/borrow state outside the chunk, not chunk fields |
 | `RandomEngine` | No additional edges | MT19937 state words and index are native data |
 | `ClassObject` | Name, bases, MRO, inline attrs, two current validity cells, attached-cell array backing, instance root shape and constructor thunk | The attached-cell backing owns its validity cells. The class owns the cached constructor thunk. |
@@ -123,13 +123,8 @@ See the [descriptor contract](native-layout-descriptors.md).
   state are not made precise or mutable by this heap-field audit. Root auditing
   remains stage 4. Transient lookup results, views, and native borrows need
   explicit lifetime/safepoint contracts rather than blanket weak treatment.
-- `ValueArray`/`HeapPtrArray` old-backing count zeroing is RC-only retirement
-  bookkeeping, not a moving-GC prerequisite. The front array exclusively owns
-  its backing; after replacement the old backing is unreachable garbage and is
-  not traced or copied. The redundant count resets remain in
-  [both reserve paths](../src/object_model/vm_array.h) pending cleanup.
-  No new historical-capacity field or retired-backing shrink audit is required.
-  Live backing extents and initialized storage still require correct queries.
+- `ValueArray` and `HeapPtrArray` each own their backing exclusively. Growth
+  replaces the edge. The old backing keeps its original extent until sweep.
 - `Instance` shape-derived sizing and lazy initialization remain unchanged.
   Future capacity shrinking is collector policy, not permission to scan or copy
   uninitialized tails.

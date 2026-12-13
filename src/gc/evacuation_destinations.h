@@ -14,10 +14,9 @@ namespace cl::gc
     // placement policy chooses the method, not this component or the collector.
     // Sources must be admitted, movable, non-forwarded objects outside the
     // destination mappings. Selected evacuation spaces remain frozen.
-    // Copies are unpublished: no forwarding, marking, RC traffic, or repair.
-    // The caller owns publication and must never destroy/release abandoned
-    // byte copies. The temporary C++ lifetime exception documented by
-    // copy_object_bytes still applies. This does not enable runtime movement.
+    // Copies are unpublished: no forwarding, marking, or repair.
+    // The caller owns publication. Abandoned byte copies must never run
+    // native destruction.
     class EvacuationDestinations
     {
     public:

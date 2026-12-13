@@ -18,13 +18,6 @@ namespace cl
         RefcountedPtr
     };
 
-    enum class RefcountPolicy
-    {
-        Never,
-        Maybe,
-        Always
-    };
-
     class Value
     {
     public:

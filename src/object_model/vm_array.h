@@ -472,11 +472,6 @@ namespace cl
                 std::construct_at(new_data + idx, (*this)[idx]);
             }
 
-            if(backing != nullptr)
-            {
-                backing.extract()->set_value_cell_count(0);
-            }
-
             // TODO(write-barrier): Remember the containing object if it
             // acquires a young backing while old.
             backing = new_backing;
@@ -740,10 +735,6 @@ namespace cl
                 new_data[idx] = data()[idx];
             }
 
-            if(backing != nullptr)
-            {
-                backing.extract()->set_value_cell_count(0);
-            }
             // TODO(write-barrier): Remember the containing object if it
             // acquires a young backing while old.
             backing = new_backing;

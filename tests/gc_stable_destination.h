@@ -7,8 +7,7 @@
 
 namespace cl::test
 {
-    // Raw fixture copies never acquired RC ownership. Retire all remaining
-    // storage without releasing copied members, even on an early test exit.
+    // Discard raw copies without native destruction even on early test exit.
     [[nodiscard]] inline auto retire_stable_on_exit(StableHeap &heap)
     {
         return absl::MakeCleanup([&heap] {

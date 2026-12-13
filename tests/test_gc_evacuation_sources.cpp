@@ -20,7 +20,7 @@ using namespace cl::gc;
 
 namespace
 {
-    // Disposable headers in raw storage, never registered with the RC heap.
+    // Disposable headers in test-owned raw storage.
     // Oversized reservations below exercise mappings, not layout admission.
     HeapObject *make_header(BumpHeap &space, HeapGenerationState generation,
                             size_t extent = sizeof(HeapObject))
@@ -153,8 +153,6 @@ TEST(GCEvacuationSources, FullRoutingRetainsFreshOldAndExistingNonMovingStorage)
         }
         expect_disjoint_mappings(next_old, non_moving);
         // The containment index dies before its borrowed source mappings.
-        // These disposable headers have no RC children or runtime registration;
-        // this is not permission to discard production RC-owned storage.
     }
     for(HeapObject *survivor: survivors)
     {

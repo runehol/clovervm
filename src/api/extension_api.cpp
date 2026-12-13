@@ -599,7 +599,6 @@ extern "C" CL_EXPORT clover_status clover_byteslike_with_readonly_data(
         return CLOVER_STATUS_ERROR;
     }
     // The caller's input handle is rooted throughout this synchronous call.
-    // Ownership also preserves lifetime under the current refcounting scheme.
     // No VM work or collection is permitted inside either borrow below.
     cl::Value payload = result.value();
     if(cl::has_native_layout<cl::Bytes>(payload))

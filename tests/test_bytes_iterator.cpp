@@ -72,8 +72,7 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
               thread->call_clovervm_method(iterator.raw_value(), next_name));
     EXPECT_TRUE(iterator.extract()->source.value());
     {
-        // Keep a separate owner while inspecting the reference count after
-        // the iterator releases its edge; exception transport may safepoint.
+        // Exception transport may safepoint after the iterator drops its edge.
         Root<TValue<Bytes>> observer(thread, source);
         ASSERT_TRUE(
             thread->call_clovervm_method(iterator.raw_value(), next_name)
