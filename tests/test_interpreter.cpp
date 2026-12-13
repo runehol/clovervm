@@ -8360,6 +8360,66 @@ TEST(Interpreter, globals_slotdict_excludes_builtin_fallbacks)
     expect_python_error(L"globals()[\"len\"]\n", L"KeyError", L"");
 }
 
+TEST(Interpreter, main_module_reloads_after_sys_modules_equality)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    ASSERT_EQ(Value::True(), context.run_file(LR"(
+import sys
+class Key:
+    def __hash__(self): return hash('__main__')
+    def __eq__(self, other): return other == '__main__'
+del sys.modules['__main__']
+sys.modules[Key()] = None
+True
+)"));
+
+    StackRoot<TValue<ModuleObject>> replacement(
+        thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
+                    interned_string(L"replacement"),
+                    context.vm().global_builtins_module().raw_value())));
+    struct Rewrite
+    {
+        Borrowed<TValue<ModuleObject>> replacement;
+        TValue<String> callback;
+        TValue<String> name;
+        bool done = false;
+    } rewrite{replacement.borrow(), interned_string(L"__eq__"),
+              interned_string(L"__main__")};
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
+           uint32_t, const PublishedFrameState &) {
+            auto &state = *static_cast<Rewrite *>(opaque);
+            if(state.done || code->name.value() != state.callback)
+                return;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                HeapObject *object = slot.load_pointer();
+                if(object &&
+                   object->native_layout_id() == NativeLayoutId::ModuleObject &&
+                   static_cast<ModuleObject *>(object)->get_name_binding() ==
+                       state.name.raw_value())
+                {
+                    slot.rewrite_pointer(state.replacement.extract());
+                    state.done = true;
+                }
+            });
+        },
+        &rewrite);
+    TValue<ModuleObject> module =
+        thread->make_main_module(Value::not_present());
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    context.vm().set_fire_every_safepoint_for_testing(false);
+    ASSERT_TRUE(rewrite.done);
+    EXPECT_EQ(replacement.value(), module);
+    Expected<Value> stored =
+        context.vm().imported_modules().extract()->get_item_for_str(
+            thread, rewrite.name);
+    ASSERT_FALSE(stored.has_exception());
+    EXPECT_EQ(replacement.raw_value(), stored.value());
+}
+
 TEST(Interpreter, main_module_file_sets_file_not_name)
 {
     test::VmTestContext test_context;

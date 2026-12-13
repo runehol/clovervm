@@ -402,7 +402,7 @@ namespace cl
         ModuleObject *make_module_object(TValue<String> name, Value builtins,
                                          Value doc, Value package, Value loader,
                                          Value spec, Value file);
-        ModuleObject *make_main_module(Value file);
+        TValue<ModuleObject> make_main_module(Value file);
 
         template <typename T, typename... Args>
         T *make_object_raw(Args &&...args)
