@@ -37,6 +37,18 @@ namespace cloverlint
         return ReferenceKind::Snapshot;
     }
 
+    bool is_heap_object(const clang::CXXRecordDecl *record)
+    {
+        if(!record || !record->hasDefinition())
+            return false;
+        if(record->getQualifiedNameAsString() == "cl::HeapObject")
+            return true;
+        for(const auto &base: record->getDefinition()->bases())
+            if(is_heap_object(base.getType()->getAsCXXRecordDecl()))
+                return true;
+        return false;
+    }
+
     bool is_snapshot_expression(const clang::Expr *expr)
     {
         if(classify(expr->getType()) == ReferenceKind::Snapshot)

@@ -21,14 +21,23 @@ namespace cloverlint
 
         // A null witness means the local holds a valid snapshot. Absent
         // variables have not been declared on this path.
-        using State = llvm::DenseMap<const VarDecl *, const CallExpr *>;
+        struct State
+        {
+            llvm::DenseMap<const VarDecl *, const CallExpr *> locals;
+            const CallExpr *stale_this = nullptr;
+        };
 
         bool merge(State &input, const State &incoming)
         {
             bool changed = false;
-            for(auto [var, cause]: incoming)
+            if(!input.stale_this && incoming.stale_this)
             {
-                auto [it, inserted] = input.try_emplace(var, cause);
+                input.stale_this = incoming.stale_this;
+                changed = true;
+            }
+            for(auto [var, cause]: incoming.locals)
+            {
+                auto [it, inserted] = input.locals.try_emplace(var, cause);
                 if(inserted)
                     changed = true;
                 else if(!it->second && cause)
@@ -73,6 +82,16 @@ namespace cloverlint
             llvm::DenseSet<const DeclRefExpr *> writes_;
             llvm::DenseSet<const CallExpr *> evaluated_;
             llvm::DenseSet<unsigned> reported_;
+
+            bool managed_receiver_ = false;
+            llvm::DenseMap<const CXXThisExpr *, const ValueDecl *> members_;
+
+            bool snapshot(const Expr *expr) const
+            {
+                return is_snapshot_expression(expr) ||
+                       (managed_receiver_ &&
+                        llvm::isa<CXXThisExpr>(expr->IgnoreParenImpCasts()));
+            }
 
             void warn(const Expr *use, const CallExpr *cause,
                       const std::string &description)
@@ -123,17 +142,29 @@ namespace cloverlint
                     args = llvm::make_range(args.begin() + 1, args.end());
                 }
 
+                // (*this).method(...) evaluates the same receiver as
+                // this->method(...).
+                if(receiver && managed_receiver_)
+                {
+                    auto *op = llvm::dyn_cast<UnaryOperator>(
+                        receiver->IgnoreParenImpCasts());
+                    if(op && op->getOpcode() == UO_Deref &&
+                       llvm::isa<CXXThisExpr>(
+                           op->getSubExpr()->IgnoreParenImpCasts()))
+                        receiver = op->getSubExpr();
+                }
+
                 for(auto *arg: args)
                 {
                     auto *cause = effect(arg);
                     if(!cause)
                         continue;
-                    if(receiver && is_snapshot_expression(receiver))
+                    if(receiver && snapshot(receiver))
                         warn(receiver, cause,
                              "receiver evaluated before a safepointing "
                              "argument");
                     for(auto *other: args)
-                        if(other != arg && is_snapshot_expression(other))
+                        if(other != arg && snapshot(other))
                             warn(other, cause,
                                  "argument that may be evaluated before a "
                                  "safepointing sibling");
@@ -160,15 +191,30 @@ namespace cloverlint
                             auto *var = llvm::dyn_cast<VarDecl>(d);
                             if(var && classify(var->getType()) ==
                                           ReferenceKind::Snapshot)
-                                state[var] =
-                                    state.lookup(local(var->getInit()));
+                                state.locals[var] =
+                                    state.locals.lookup(local(var->getInit()));
                         }
+                    }
+                    else if(auto *self = llvm::dyn_cast<CXXThisExpr>(stmt))
+                    {
+                        if(phase != Phase::Diagnose || !state.stale_this)
+                            continue;
+                        std::string description = "'this'";
+                        if(auto *member = members_.lookup(self))
+                        {
+                            description +=
+                                llvm::isa<CXXMethodDecl>(member)
+                                    ? " implicitly calling method '"
+                                    : " implicitly accessing member '";
+                            description += member->getNameAsString() + "'";
+                        }
+                        warn(self, state.stale_this, description);
                     }
                     else if(auto *ref = llvm::dyn_cast<DeclRefExpr>(stmt))
                     {
                         if(phase == Phase::Diagnose && !writes_.contains(ref))
                         {
-                            if(auto *cause = state.lookup(local(ref)))
+                            if(auto *cause = state.locals.lookup(local(ref)))
                                 warn(ref, cause,
                                      "managed value '" +
                                          ref->getDecl()->getNameAsString() +
@@ -180,14 +226,19 @@ namespace cloverlint
                         if(phase == Phase::Diagnose)
                             check_arguments(call);
                         if(evaluated_.contains(call))
-                            for(auto &entry: state)
+                        {
+                            if(managed_receiver_ && !state.stale_this)
+                                state.stale_this = call;
+                            for(auto &entry: state.locals)
                                 if(!entry.second)
                                     entry.second = call;
+                        }
                         if(auto *op = assignment(call))
                         {
-                            auto it = state.find(local(op->getArg(0)));
-                            if(it != state.end())
-                                it->second = state.lookup(local(op->getArg(1)));
+                            auto it = state.locals.find(local(op->getArg(0)));
+                            if(it != state.locals.end())
+                                it->second =
+                                    state.locals.lookup(local(op->getArg(1)));
                         }
                     }
                 }
@@ -204,6 +255,10 @@ namespace cloverlint
 
             void run(const FunctionDecl &fn, const CFG &cfg)
             {
+                if(auto *method = llvm::dyn_cast<CXXMethodDecl>(&fn))
+                    managed_receiver_ = !method->isStatic() &&
+                                        is_heap_object(method->getParent());
+
                 // Only effects in reachable CFG elements count. For example,
                 // creating a lambda does not evaluate its body.
                 llvm::DenseSet<const CFGBlock *> reachable;
@@ -217,6 +272,13 @@ namespace cloverlint
                         if(auto item = element.getAs<CFGStmt>())
                         {
                             auto *stmt = item->getStmt();
+                            if(auto *member = llvm::dyn_cast<MemberExpr>(stmt);
+                               managed_receiver_ && member &&
+                               member->isImplicitAccess())
+                                if(auto *self = llvm::dyn_cast<CXXThisExpr>(
+                                       member->getBase()
+                                           ->IgnoreParenImpCasts()))
+                                    members_[self] = member->getMemberDecl();
                             if(auto *op = assignment(stmt))
                                 if(auto *lhs = variable(op->getArg(0)))
                                     writes_.insert(lhs);
@@ -236,7 +298,7 @@ namespace cloverlint
                 auto &entry = inputs[cfg.getEntry().getBlockID()];
                 for(auto *param: fn.parameters())
                     if(classify(param->getType()) == ReferenceKind::Snapshot)
-                        entry[param] = nullptr;
+                        entry.locals[param] = nullptr;
 
                 std::queue<const CFGBlock *> pending;
                 for(auto *block: blocks)

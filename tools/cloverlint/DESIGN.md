@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Stages 1–3 implemented. Raw pointer and implicit receiver tracking remain open. |
+| Status | Stages 1–3 and 4a implemented. General raw pointer tracking remains open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
@@ -134,13 +134,20 @@ Follow the [native rooting contract](../../doc/native-rooting-policies.md).
 | `StackRoot<T>`, `RegisteredRoot<T>` | Owner of a writable GC-visible slot |
 | `Borrowed<T>` | View valid while its owner keeps the slot live and visible |
 | `.value()`, `.raw_value()`, `.extract()` on a live handle | Fresh snapshot at the point of the read |
-| Heap pointers, implicit `this`, interior references | Later coverage of pointers into potentially movable storage |
+| `this` in methods of `cl::HeapObject` and its subclasses | Potentially movable snapshot on entry |
+| Other heap pointers and interior references | Later coverage of pointers into potentially movable storage |
 | `Member<T>` | Later coverage of fields whose access depends on a valid owner |
 
 Start with valid parameters. A potentially safepointing call invalidates
 existing movable snapshots on paths that continue after the call. Evaluate
 the call arguments before applying that effect. A copy inherits its source's
 state. Reloading from a live slot replaces a stale snapshot with a valid one.
+
+For heap objects, track both explicit uses of `this` and implicit uses through
+field access or method calls. Rooting the receiver preserves a way to reload
+it. Only the reloaded pointer is fresh after a safepoint. The original
+`this` remains potentially stale, even when the current collector keeps
+that type stationary.
 
 At a join, a snapshot is potentially stale if it is stale on any reachable
 incoming path. Iterate to a fixed point over loop backedges, including
@@ -286,7 +293,9 @@ Float allocation policy unchanged while establishing the regression.
 
 ### 4. Broader VM coverage
 
-- [ ] Track raw heap pointers, implicit receivers, interior references and fields.
+- [x] 4a. Track explicit and implicit uses of `this` on heap objects. Verify
+      the three dictionary probes flag `entry_still_matches` after `test_equal`.
+- [ ] Track other raw heap pointers, interior references and fields.
 - [ ] Model indirect calls and native dispatch tables.
 - [ ] Run across the VM and assess missed hazards and false positives.
 

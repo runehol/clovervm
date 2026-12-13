@@ -152,3 +152,95 @@ void caller(StackRoot<Value> &key)
     probe(key.borrow(), true);
     use(key.value());
 }
+
+namespace cl
+{
+    struct HeapObject
+    {
+        int count;
+        int size() const;
+    };
+    struct Object : HeapObject
+    {
+    };
+    template <typename T, typename Policy> struct HeapRoot
+    {
+        HeapRoot(T *);
+        T *get() const;
+    };
+    template <typename T> using StackHeapRoot = HeapRoot<T, StackOwned>;
+
+    void pass(Object *, int);
+    void pass(int, Object *);
+    struct Dict : Object
+    {
+        static int shared;
+        static void helper();
+        void accept(int);
+
+        void probe(bool compare)
+        {
+            StackHeapRoot<Dict> self(this);
+            size();
+            int local = count;
+            if(compare)
+                call_python();
+            helper();
+            shared = local;
+            self.get()->size();
+            size();   // expect: 'this' implicitly calling method 'size'
+            count++;  // expect: 'this' implicitly accessing member 'count'
+            this->count = local;  // expect: 'this'
+            pass(this, local);    // expect: 'this'
+        }
+
+        void retry(bool more) const
+        {
+            while(more)
+            {
+                size();  // expect: 'this' implicitly calling method 'size'
+                call_python();
+            }
+        }
+
+        int early_exit(bool stop)
+        {
+            if(stop)
+                return call_python();
+            return count;
+        }
+
+        void implicit_receiver()
+        {
+            accept(call_python());  // expect: receiver
+        }
+        void explicit_receiver()
+        {
+            this->accept(call_python());  // expect: receiver
+        }
+        void dereferenced_receiver()
+        {
+            (*this).accept(call_python());  // expect: receiver
+        }
+        void first()
+        {
+            pass(this, call_python());  // expect: argument
+        }
+        void second()
+        {
+            pass(call_python(), this);  // expect: 'this'
+        }
+    };
+
+    struct ThreadState
+    {
+        int count;
+        void helper();
+        void run()
+        {
+            call_python();
+            count++;
+            helper();
+        }
+    };
+}  // namespace cl
