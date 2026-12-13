@@ -63,11 +63,7 @@ for size in (0, 1, 2, 3, 7, 16, 255, 256):
     assert binascii.hexlify(bytearray(data)) == binascii.hexlify(data)
     for group in (-17, -3, -1, 0, 1, 2, 17):
         result = binascii.hexlify(data, b':', group)
-        plain = []
-        for i in range(len(result)):
-            if result[i] != 58:
-                plain.append(result[i])
-        assert binascii.unhexlify(bytes(plain)) == data
+        assert binascii.unhexlify(result.replace(b':', b'')) == data
         expected_separators = (size - 1) // abs(group) if group and size else 0
         assert len(result) == 2 * size + expected_separators
 
