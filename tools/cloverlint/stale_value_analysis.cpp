@@ -12,6 +12,7 @@
 #include <optional>
 #include <queue>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cloverlint
@@ -20,25 +21,24 @@ namespace cloverlint
     {
         using namespace clang;
 
+        using FieldSlot = std::pair<const VarDecl *, const FieldDecl *>;
+
         // A null witness means the local holds a valid snapshot. Absent
         // variables hold no snapshot on this path (e.g. a null pointer).
         struct State
         {
             llvm::DenseMap<const VarDecl *, const CallExpr *> locals;
+            llvm::DenseMap<FieldSlot, const CallExpr *> fields;
             const CallExpr *stale_this = nullptr;
         };
 
-        bool merge(State &input, const State &incoming)
+        template <typename Map>
+        bool merge_slots(Map &input, const Map &incoming)
         {
             bool changed = false;
-            if(!input.stale_this && incoming.stale_this)
+            for(auto [var, cause]: incoming)
             {
-                input.stale_this = incoming.stale_this;
-                changed = true;
-            }
-            for(auto [var, cause]: incoming.locals)
-            {
-                auto [it, inserted] = input.locals.try_emplace(var, cause);
+                auto [it, inserted] = input.try_emplace(var, cause);
                 if(inserted)
                     changed = true;
                 else if(!it->second && cause)
@@ -50,14 +50,42 @@ namespace cloverlint
             return changed;
         }
 
-        const DeclRefExpr *variable(const Expr *expr)
+        bool merge(State &input, const State &incoming)
+        {
+            bool changed = merge_slots(input.locals, incoming.locals);
+            changed |= merge_slots(input.fields, incoming.fields);
+            if(!input.stale_this && incoming.stale_this)
+            {
+                input.stale_this = incoming.stale_this;
+                changed = true;
+            }
+            return changed;
+        }
+
+        template <typename Map>
+        void invalidate(Map &slots, const CallExpr *call)
+        {
+            for(auto &entry: slots)
+                if(!entry.second)
+                    entry.second = call;
+        }
+
+        const Expr *copy_source(const Expr *expr)
         {
             if(!expr)
                 return nullptr;
             expr = expr->IgnoreParenImpCasts();
             if(auto *ctor = llvm::dyn_cast<CXXConstructExpr>(expr);
                ctor && ctor->getConstructor()->isCopyOrMoveConstructor())
-                return variable(ctor->getArg(0));
+                return copy_source(ctor->getArg(0));
+            return expr;
+        }
+
+        const DeclRefExpr *variable(const Expr *expr)
+        {
+            expr = copy_source(expr);
+            if(!expr)
+                return nullptr;
             return llvm::dyn_cast<DeclRefExpr>(expr);
         }
 
@@ -65,6 +93,80 @@ namespace cloverlint
         {
             const auto *ref = variable(expr);
             return ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        }
+
+        std::optional<FieldSlot> field_slot(const Expr *expr)
+        {
+            auto *member =
+                llvm::dyn_cast_or_null<MemberExpr>(copy_source(expr));
+            if(!member || member->isArrow())
+                return std::nullopt;
+            auto *owner = local(member->getBase());
+            auto *field = llvm::dyn_cast<FieldDecl>(member->getMemberDecl());
+            if(!owner || !owner->hasLocalStorage() ||
+               owner->getType()->isReferenceType() || !field ||
+               classify(field->getType()) != ReferenceKind::Snapshot)
+                return std::nullopt;
+            return FieldSlot{owner, field};
+        }
+
+        const CallExpr *witness(const State &state, const Expr *source)
+        {
+            if(auto slot = field_slot(source))
+                return state.fields.lookup(*slot);
+            if(source && llvm::isa<CXXThisExpr>(source->IgnoreParenImpCasts()))
+                return state.stale_this;
+            return state.locals.lookup(local(source));
+        }
+
+        void store_field(State &state, FieldSlot slot, const Expr *source)
+        {
+            if(slot.second->getType()->isPointerType() && source &&
+               source->isNullPointerConstant(slot.first->getASTContext(),
+                                             Expr::NPC_ValueDependentIsNotNull))
+                state.fields.erase(slot);
+            else
+                state.fields[slot] = witness(state, source);
+        }
+
+        void store_fields(State &state, const VarDecl *target,
+                          const Expr *source)
+        {
+            auto *record = target->getType()->getAsCXXRecordDecl();
+            if(!record || !record->hasDefinition() || record->isUnion())
+                return;
+            // A direct record copy preserves each field's witness. For a
+            // new aggregate, Clang lists base initializers before fields.
+            auto *from = local(source);
+            const bool copying =
+                from && from->hasLocalStorage() &&
+                !from->getType()->isReferenceType() &&
+                from->getType()->getAsCXXRecordDecl() == record;
+            auto *list =
+                llvm::dyn_cast_or_null<InitListExpr>(copy_source(source));
+            unsigned index = record->getDefinition()->getNumBases();
+            for(auto *field: record->getDefinition()->fields())
+            {
+                if(field->isUnnamedBitField())
+                    continue;
+                const Expr *init = list && index < list->getNumInits()
+                                       ? list->getInit(index)
+                                       : nullptr;
+                ++index;
+                if(classify(field->getType()) != ReferenceKind::Snapshot)
+                    continue;
+                FieldSlot dest{target, field};
+                if(copying)
+                {
+                    auto it = state.fields.find({from, field});
+                    if(it == state.fields.end())
+                        state.fields.erase(dest);
+                    else
+                        state.fields[dest] = it->second;
+                }
+                else
+                    store_field(state, dest, init);
+            }
         }
 
         // No origin means native storage. A present origin uses the same
@@ -142,10 +244,16 @@ namespace cloverlint
             if(!target || !target->hasLocalStorage())
                 return;
             auto type = target->getType();
-            if(classify(type) != ReferenceKind::Snapshot)
+            auto kind = classify(type);
+            if(kind != ReferenceKind::Snapshot)
             {
-                if(!type->isReferenceType() && !type->isPointerType())
+                if(kind != ReferenceKind::Untracked)
                     return;
+                if(!type->isReferenceType() && !type->isPointerType())
+                {
+                    store_fields(state, target, source);
+                    return;
+                }
                 if(!source)
                 {
                     state.locals.erase(target);
@@ -169,15 +277,12 @@ namespace cloverlint
                 return;
             }
 
-            if(source && llvm::isa<CXXThisExpr>(source->IgnoreParenImpCasts()))
-                state.locals[target] = state.stale_this;
-            else
-                state.locals[target] = state.locals.lookup(local(source));
+            state.locals[target] = witness(state, source);
         }
 
         struct Assignment
         {
-            const DeclRefExpr *target;
+            const Expr *target;
             const Expr *source;
         };
 
@@ -201,6 +306,9 @@ namespace cloverlint
             else
                 return std::nullopt;
 
+            if(field_slot(target))
+                return Assignment{target->IgnoreParenImpCasts(), source};
+
             // Writing through a reference uses its address, never rebinds it.
             auto *ref = variable(target);
             if(!ref || ref->getDecl()->getType()->isReferenceType())
@@ -214,7 +322,7 @@ namespace cloverlint
             const CallGraph &graph_;
             const SafepointAnalysis &analysis_;
             DiagnosticsEngine &diagnostics_;
-            llvm::DenseSet<const DeclRefExpr *> writes_;
+            llvm::DenseSet<const Expr *> writes_;
             llvm::DenseSet<const CallExpr *> evaluated_;
             llvm::DenseSet<unsigned> reported_;
 
@@ -334,6 +442,17 @@ namespace cloverlint
                         }
                         warn(self, state.stale_this, description);
                     }
+                    else if(auto *member = llvm::dyn_cast<MemberExpr>(stmt))
+                    {
+                        if(phase != Phase::Diagnose || writes_.contains(member))
+                            continue;
+                        if(auto slot = field_slot(member))
+                            if(auto *cause = state.fields.lookup(*slot))
+                                warn(member, cause,
+                                     "managed field '" +
+                                         slot->first->getNameAsString() + "." +
+                                         slot->second->getNameAsString() + "'");
+                    }
                     else if(auto *ref = llvm::dyn_cast<DeclRefExpr>(stmt))
                     {
                         if(phase == Phase::Diagnose && !writes_.contains(ref))
@@ -363,13 +482,18 @@ namespace cloverlint
                         {
                             if(managed_receiver_ && !state.stale_this)
                                 state.stale_this = call;
-                            for(auto &entry: state.locals)
-                                if(!entry.second)
-                                    entry.second = call;
+                            invalidate(state.locals, call);
+                            invalidate(state.fields, call);
                         }
                     }
                     if(auto op = assignment(stmt))
-                        store_snapshot(state, local(op->target), op->source);
+                    {
+                        if(auto slot = field_slot(op->target))
+                            store_field(state, *slot, op->source);
+                        else
+                            store_snapshot(state, local(op->target),
+                                           op->source);
+                    }
                 }
             }
 
@@ -427,11 +551,14 @@ namespace cloverlint
                 for(auto *param: fn.parameters())
                 {
                     auto type = param->getType();
-                    if(classify(type) == ReferenceKind::Snapshot ||
+                    auto kind = classify(type);
+                    if(kind == ReferenceKind::Snapshot ||
                        (type->isReferenceType() &&
                         is_heap_object(
                             type->getPointeeType()->getAsCXXRecordDecl())))
                         entry.locals[param] = nullptr;
+                    else if(kind == ReferenceKind::Untracked)
+                        store_fields(entry, param, nullptr);
                 }
 
                 std::queue<const CFGBlock *> pending;

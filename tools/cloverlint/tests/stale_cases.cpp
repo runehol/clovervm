@@ -446,3 +446,79 @@ void interior_reload(HeapRoot<Table, View> root)
     ++*index;
     ++*alias;  // expect: interior pointer 'alias'
 }
+
+struct ProbeEntry
+{
+    Value key;
+    Value value;
+    TValue<SMI> hash;
+    Dict *owner;
+    int count;
+};
+
+ProbeEntry read_entry();
+
+void field_reloads(ProbeEntry entry, Borrowed<Value> root, DictView live)
+{
+    call_python();
+    use(entry.key);    // expect: managed field 'entry.key'
+    use(entry.value);  // expect: managed field 'entry.value'
+    use(entry.hash);
+    entry.count++;
+    entry.owner->size();  // expect: managed field 'entry.owner'
+    entry.owner = live.get();
+    entry.owner->size();
+    entry.key = root.value();
+    use(entry.key);
+    use(entry.value);  // expect: managed field 'entry.value'
+    ProbeEntry copy = entry;
+    use(copy.key);
+    use(copy.value);  // expect: managed field 'copy.value'
+    copy.value = root.value();
+    use(copy.value);
+    use(entry.value);  // expect: managed field 'entry.value'
+    copy = entry;
+    use(copy.value);  // expect: managed field 'copy.value'
+    copy = read_entry();
+    use(copy.value);
+}
+
+void field_sources(Borrowed<Value> root)
+{
+    auto a = read_entry();
+    call_python();
+    Value stale = a.value;  // expect: managed field 'a.value'
+    use(stale);             // expect: managed value 'stale'
+    auto b = read_entry();
+    b.key = a.value;  // expect: managed field 'a.value'
+    use(b.key);       // expect: managed field 'b.key'
+    b.value = stale;  // expect: managed value 'stale'
+    use(b.value);     // expect: managed field 'b.value'
+    ProbeEntry init{
+        root.value(), a.key, {}, nullptr, 0};  // expect: managed field
+    use(init.key);
+    use(init.value);  // expect: managed field 'init.value'
+    call_python();
+    pass(init.owner, 1);
+}
+
+void field_paths(ValueArray<ProbeEntry> &entries, Borrowed<Value> root,
+                 bool more)
+{
+    auto saved = entries[0];
+    while(more)
+    {
+        use(saved.value);  // expect: managed field 'saved.value'
+        auto fresh = entries[1];
+        use(fresh.key);
+        call_python();
+    }
+    if(more)
+        saved.key = root.value();
+    use(saved.key);  // expect: managed field 'saved.key'
+    if(more)
+        saved.value = root.value();
+    else
+        saved.value = produce();
+    use(saved.value);
+}

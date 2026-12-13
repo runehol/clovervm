@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Stages 1–3 and 4a–4c implemented. Field-sensitive tracking remains open. |
+| Status | Stages 1–3 and 4a–4d implemented. Indirect calls and VM-wide validation remain open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
@@ -164,8 +164,15 @@ For [VM arrays](../../src/object_model/vm_array.h), distinguish the storage
 from the element value. `RawArray::operator[]` returns a reference into the
 backing object. `ValueArray::operator[]` returns a copy, even when a local
 `const auto &` extends the temporary's lifetime. Both arrays expose backing
-storage through `data()`, `begin()` and `end()`. Tracking individual managed
-fields inside a copied element belongs to Stage 4d.
+storage through `data()`, `begin()` and `end()`.
+
+Track each direct snapshot field of a local record or by-value parameter
+using the variable declaration and field declaration together. A whole
+record copy preserves the individual witnesses. Reloading `entry.key`
+refreshes only that field. A stale `entry.value` remains stale and
+`entry.hash` is an immediate `TValue<SMI>`. Report the stale field at its
+direct use. Nested records and field accesses inside called methods remain
+outside this analysis.
 
 At a join, a snapshot is potentially stale if it is stale on any reachable
 incoming path. Iterate to a fixed point over loop backedges, including
@@ -319,7 +326,8 @@ Float allocation policy unchanged while establishing the regression.
       and `from_list_keys`.
 - [x] 4c. Track pointers and references into managed fields and VM array
       storage. Distinguish element copies from references into the backing.
-- [ ] 4d. Track individual managed fields in local aggregate copies.
+- [x] 4d. Track individual managed fields in local aggregate copies. Verify
+      independent reloads, whole-record copies, branches and loop backedges.
 - [ ] Model indirect calls and native dispatch tables.
 - [ ] Run across the VM and assess missed hazards and false positives.
 
