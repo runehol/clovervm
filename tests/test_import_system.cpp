@@ -803,6 +803,25 @@ TEST(ImportSystem, BuiltinImportOfDottedModuleReturnsTopLevelPackage)
               module_attr(context, child.get_ptr<ModuleObject>(), L"value"));
 }
 
+TEST(ImportSystem, BuiltinImportChecksFromlistAfterModuleExecution)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    TemporaryImportRoot root;
+    root.write_file(L"pkg/__init__.py", "names = []\n");
+    root.write_file(L"pkg/mod.py",
+                    "import pkg\npkg.names.append('value')\nvalue = 42\n");
+
+    List *path = make_sys_path(context);
+    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    replace_sys_path(context, path);
+
+    Value actual = context.run_file(
+        L"import pkg\n"
+        L"__import__('pkg.mod', None, None, pkg.names).value\n");
+    EXPECT_EQ(Value::from_smi(42), actual);
+}
+
 TEST(ImportSystem, BuiltinImportRejectsNonStringName)
 {
     test::VmTestContext context;

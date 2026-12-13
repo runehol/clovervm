@@ -310,26 +310,25 @@ namespace cl
                                 Value locals, Value fromlist, Value level)
     {
         (void)locals;
-        (void)fromlist;
 
         if(!has_native_layout<String>(name))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"__import__ name must be str");
         }
 
         if(!level.is_smi())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"__import__ level must be int");
         }
 
-        auto import_error = [](const wchar_t *message) {
-            return active_thread()->set_pending_builtin_exception_string(
-                L"ImportError", message);
+        auto import_error = [thread](const wchar_t *message) {
+            return thread->set_pending_builtin_exception_string(L"ImportError",
+                                                                message);
         };
 
-        auto globals_item = [](Value globals_arg, TValue<String> key) {
+        auto globals_item = [thread](Value globals_arg, TValue<String> key) {
             if(has_native_layout<SlotDict>(globals_arg))
             {
                 return globals_arg.get_ptr<SlotDict>()->get_item(
@@ -338,11 +337,10 @@ namespace cl
             if(has_native_layout<Dict>(globals_arg))
             {
                 Expected<Value> result =
-                    globals_arg.get_ptr<Dict>()->get_item_for_str(
-                        active_thread(), key);
+                    globals_arg.get_ptr<Dict>()->get_item_for_str(thread, key);
                 if(result.has_exception())
                 {
-                    active_thread()->clear_pending_exception();
+                    thread->clear_pending_exception();
                     return Value::not_present();
                 }
                 return result.value();
@@ -351,45 +349,36 @@ namespace cl
         };
 
         auto resolve_relative_name =
-            [&](TValue<String> relative_name,
+            [&](Borrowed<TValue<String>> relative_name,
                 int64_t relative_level) -> Optional<TValue<String>> {
-            if(relative_level == 0)
-            {
-                return Optional<TValue<String>>::some(relative_name);
-            }
-
+            StackRoot<> retained_globals(thread, globals);
             TValue<String> package_key =
-                active_thread()
-                    ->get_machine()
-                    ->get_or_create_interned_string_value(L"__package__");
-            Value package_value = globals_item(globals, package_key);
+                thread->get_machine()->get_or_create_interned_string_value(
+                    L"__package__");
+            Value package_value =
+                globals_item(retained_globals.value(), package_key);
             if(package_value.is_none() || package_value.is_not_present())
             {
                 TValue<String> spec_key =
-                    active_thread()
-                        ->get_machine()
-                        ->get_or_create_interned_string_value(L"__spec__");
-                Value spec_value = globals_item(globals, spec_key);
-                if(has_native_layout<ModuleSpecObject>(spec_value))
+                    thread->get_machine()->get_or_create_interned_string_value(
+                        L"__spec__");
+                Value spec_value =
+                    globals_item(retained_globals.value(), spec_key);
+                package_value =
+                    has_native_layout<ModuleSpecObject>(spec_value)
+                        ? spec_value.get_ptr<ModuleSpecObject>()->parent.value()
+                        : Value::not_present();
+                if(!has_native_layout<String>(package_value))
                 {
-                    Value parent =
-                        spec_value.get_ptr<ModuleSpecObject>()->parent;
-                    if(has_native_layout<String>(parent))
-                    {
-                        package_value = parent;
-                    }
-                }
-            }
-            if(!has_native_layout<String>(package_value))
-            {
-                if(!package_value.is_none() && !package_value.is_not_present())
-                {
-                    (void)active_thread()->set_pending_builtin_exception_string(
-                        L"TypeError", L"package must be a string");
+                    import_error(L"attempted relative import with no known "
+                                 L"parent package");
                     return Optional<TValue<String>>::none();
                 }
-                import_error(
-                    L"attempted relative import with no known parent package");
+            }
+            else if(!has_native_layout<String>(package_value))
+            {
+                (void)thread->set_pending_builtin_exception_string(
+                    L"TypeError", L"package must be a string");
                 return Optional<TValue<String>>::none();
             }
 
@@ -414,7 +403,7 @@ namespace cl
                 package.resize(dot);
             }
 
-            std::wstring tail = string_as_wchar_t(relative_name);
+            std::wstring tail = string_as_wchar_t(relative_name.value());
             std::wstring absolute_name = package;
             if(!tail.empty())
             {
@@ -422,9 +411,8 @@ namespace cl
                 absolute_name += tail;
             }
             return Optional<TValue<String>>::some(
-                active_thread()
-                    ->get_machine()
-                    ->get_or_create_interned_string_value(absolute_name));
+                thread->get_machine()->get_or_create_interned_string_value(
+                    absolute_name));
         };
 
         if(level.get_smi() < 0)
@@ -432,15 +420,25 @@ namespace cl
             return import_error(L"level must be >= 0");
         }
 
-        Optional<TValue<String>> maybe_module_name = resolve_relative_name(
-            TValue<String>::from_value_assumed(name), level.get_smi());
-        if(!maybe_module_name.has_value())
+        StackRoot<TValue<String>> module_name(
+            thread, TValue<String>::from_value_assumed(name));
+        StackRoot<> retained_fromlist(thread, fromlist);
+        if(level.get_smi() > 0)
         {
-            return Value::exception_marker();
+            Optional<TValue<String>> resolved =
+                resolve_relative_name(module_name.borrow(), level.get_smi());
+            if(!resolved.has_value())
+                return Value::exception_marker();
+            module_name = resolved.value();
         }
 
-        TValue<String> module_name = maybe_module_name.value();
-        Value imported = import_module_absolute(active_thread(), module_name);
+        Value imported = import_module_absolute(thread, module_name.value());
+        if(imported.is_exception_marker())
+            return imported;
+
+        // Module execution can change the contents of a list passed as
+        // fromlist.
+        fromlist = retained_fromlist.value();
         bool wants_leaf_module = !fromlist.is_none();
         if(has_native_layout<Tuple>(fromlist))
         {
@@ -450,12 +448,12 @@ namespace cl
         {
             wants_leaf_module = fromlist.get_ptr<List>()->size() != 0;
         }
-        if(imported.is_exception_marker() || wants_leaf_module)
+        if(wants_leaf_module)
         {
             return imported;
         }
 
-        std::wstring full_name = string_as_wchar_t(module_name);
+        std::wstring full_name = string_as_wchar_t(module_name.value());
         size_t dot = full_name.find(L'.');
         if(dot == std::wstring::npos)
         {
@@ -463,13 +461,12 @@ namespace cl
         }
 
         TValue<String> top_name =
-            active_thread()->get_machine()->get_or_create_interned_string_value(
+            thread->get_machine()->get_or_create_interned_string_value(
                 full_name.substr(0, dot));
-        return CL_TRY(active_thread()
-                          ->get_machine()
+        return CL_TRY(thread->get_machine()
                           ->imported_modules()
                           .extract()
-                          ->get_item_for_str(active_thread(), top_name));
+                          ->get_item_for_str(thread, top_name));
     }
 
     VirtualMachine::VirtualMachine(std::span<const std::wstring> argv)
