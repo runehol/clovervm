@@ -414,8 +414,8 @@ run_import()
             auto &obs = *static_cast<Observation *>(opaque);
             if(obs.first != nullptr)
             {
-                EXPECT_FALSE(marks.is_marked(obs.first));
-                EXPECT_FALSE(marks.is_marked(obs.second));
+                EXPECT_EQ(nullptr, test::trace_survivor(marks, obs.first));
+                EXPECT_EQ(nullptr, test::trace_survivor(marks, obs.second));
                 obs.first = obs.second = nullptr;
             }
             if(obs.handle_slot == nullptr)
@@ -426,12 +426,14 @@ run_import()
             HeapObject *child = test::trace_survivor(marks, obs.child.as.ptr);
             ASSERT_NE(nullptr, handle);
             ASSERT_NE(nullptr, child);
-            EXPECT_TRUE(marks.is_marked(obs.importer_value.as.ptr));
+            HeapObject *importer =
+                test::trace_survivor(marks, obs.importer_value.as.ptr);
+            ASSERT_NE(nullptr, importer);
             EXPECT_EQ(handle, obs.handle_slot->as.ptr);
-            EXPECT_EQ(obs.importer_value, *obs.importer_slot);
+            ASSERT_EQ(importer, obs.importer_slot->as.ptr);
             EXPECT_EQ(
                 child,
-                obs.importer_value.get_ptr<List>()->item_unchecked(0).as.ptr);
+                obs.importer_slot->get_ptr<List>()->item_unchecked(0).as.ptr);
         },
         &observed);
 

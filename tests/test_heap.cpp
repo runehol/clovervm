@@ -1,4 +1,5 @@
 #include "builtin_types/tuple.h"
+#include "gc_test_helpers.h"
 #include "memory/allocation_pressure.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
@@ -775,8 +776,8 @@ TEST(SlabPool, VmCountsOnlyStableSlotsInSharedPool)
     ThreadState::ActivationScope activation(context.thread());
     SlabPool &pool = vm.get_slab_pool();
     size_t slots_before = pool.stable_allocated_slots_for_testing();
-    auto *ordinary = context.thread()->make_internal_raw<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable);
+    CodeObject *ordinary =
+        test::make_stable_test_code(*context.thread()).extract();
     EXPECT_EQ(slots_before + 1, pool.stable_allocated_slots_for_testing());
 
     size_t immortal_before = vm.immortal_bytes_reserved_for_testing();
