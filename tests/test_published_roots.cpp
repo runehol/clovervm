@@ -132,9 +132,9 @@ TEST(PublishedRoots, RewritesAccumulatorWithoutChangingFrontierOrCode)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
+    Value code(Value::from_oop(context.compile_file(L"pass\n")));
     TValue<Float> original(thread.make_object_value<Float>(1));
     TValue<Float> replacement(thread.make_object_value<Float>(2));
-    Value code(Value::from_oop(context.compile_file(L"pass\n")));
     PublishedFrameState record =
         PublishedFrameState::idle(thread.clover_frame_sentinel());
     record.accumulator_or_not_present = original.raw_value();
