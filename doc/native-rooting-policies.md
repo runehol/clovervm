@@ -439,9 +439,14 @@ alias and confirmed that stack registration remained allocation-free.
 Obtain separate approval for interpreter changes beyond the step 3a
 renames. Follow the [runtime instructions](../src/runtime/AGENTS.md).
 
-- [ ] Classify every ScopedRoot use by the cell read after re-entry. Start
-  with [call targets](../src/runtime/call_target.cpp) and
-  [protocol helpers](../src/runtime/protocol_helper_functions.cpp).
+- [x] **4a.** Migrate [slow call resolution](../src/runtime/call_target.cpp)
+  and [descriptor mutation](../src/runtime/protocol_helper_functions.cpp)
+  to owned stack roots. Update the callable in its root on each retry and
+  reload the receiver and right-hand side after binding the hook. Both
+  forced-reclamation fixtures and all 2,626 regular Debug tests passed.
+  Compare [callable descriptor, setter and deleter benchmarks](../benchmark/descriptor_attributes.py)
+  before and after the migration.
+- [ ] Classify each remaining ScopedRoot use by the cell read after re-entry.
   Prefer an owned stack root for locals and reload through it. Use registered
   borrowing where the original cell must be repaired and native map
   allocation is acceptable. Use a pure view only when an independent

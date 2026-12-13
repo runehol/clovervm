@@ -1,6 +1,6 @@
 #include "runtime/call_target.h"
 
-#include "memory/scoped_root.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -63,24 +63,24 @@ namespace cl
     }
 
     Expected<ResolvedCallTarget> resolve_call_slow(ThreadState &thread,
-                                                   Value callable)
+                                                   Value initial_callable)
     {
-        ScopedRoot callable_root(thread, HeapReferenceSlot(&callable));
+        StackRoot<> callable(&thread, initial_callable);
         while(true)
         {
-            auto direct = CL_TRY(resolve_direct_call_target(callable));
+            auto direct = CL_TRY(resolve_direct_call_target(callable.value()));
             if(direct)
             {
                 return Expected<ResolvedCallTarget>::ok({direct->function});
             }
-            if(has_native_layout<ClassObject>(callable))
+            if(has_native_layout<ClassObject>(callable.value()))
             {
                 break;  // Preserve existing class-construction dispatch.
             }
 
             AttributeReadDescriptor lookup =
                 resolve_special_method_read_descriptor(
-                    callable, interned_string(L"__call__"));
+                    callable.value(), interned_string(L"__call__"));
             if(!lookup.is_found())
             {
                 break;
@@ -89,10 +89,11 @@ namespace cl
             {
                 return Expected<ResolvedCallTarget>::ok(
                     {TValue<Function>::from_value_assumed(lookup.lookup_value),
-                     callable});
+                     callable.value()});
             }
 
-            Value next = execute_attribute_read(thread, callable, lookup);
+            Value next =
+                execute_attribute_read(thread, callable.value(), lookup);
             if(next.is_exception_marker())
             {
                 return Expected<ResolvedCallTarget>::propagate_exception();

@@ -102,3 +102,54 @@ def reset_and_delete_property(n):
 
 def reset_and_delete_descriptor(n):
     return reset_and_delete_through_descriptor(DescriptorSubject(), n)
+
+
+def increment(value):
+    return value + 1
+
+
+class CallHook:
+    def __get__(self, obj, owner):
+        return increment
+
+
+class CallSubject:
+    __call__ = CallHook()
+
+
+def call_descriptor(n):
+    target = CallSubject()
+    value = 0
+    for i in range(n):
+        value = target(value)
+    return value
+
+
+class Setter:
+    def __call__(self, obj, value):
+        obj.stored = value
+
+
+class Deleter:
+    def __call__(self, obj):
+        del obj.stored
+
+
+class CallableDescriptor:
+    __set__ = Setter()
+    __delete__ = Deleter()
+
+
+class CallableSubject:
+    value = CallableDescriptor()
+
+
+def write_callable_descriptor(n):
+    obj = CallableSubject()
+    obj.stored = -1
+    write(obj, n)
+    return obj.stored + 1
+
+
+def reset_and_delete_callable_descriptor(n):
+    return reset_and_delete_through_descriptor(CallableSubject(), n)
