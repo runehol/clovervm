@@ -522,3 +522,29 @@ void field_paths(ValueArray<ProbeEntry> &entries, Borrowed<Value> root,
         saved.value = produce();
     use(saved.value);
 }
+
+[[noreturn]] void fatal_error(Value detail)
+{
+    call_python();
+    use(detail);  // expect: managed value 'detail'
+    __builtin_trap();
+}
+
+void check_result(bool failed, Value detail)
+{
+    if(failed)
+        fatal_error(detail);
+}
+
+void fatal_path_only(bool failed, Value value)
+{
+    check_result(failed, value);
+    use(value);
+}
+
+void mixed_paths(bool failed, Value value)
+{
+    check_result(failed, value);
+    call_python();
+    use(value);  // expect: managed value 'value'
+}

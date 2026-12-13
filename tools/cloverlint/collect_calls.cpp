@@ -246,7 +246,9 @@ namespace cloverlint
                 }
                 else
                 {
-                    if(indirect)
+                    // A noreturn callee can safepoint in its own body, but
+                    // execution never resumes at the caller's next statement.
+                    if(indirect || callee->isNoReturn())
                         return true;
                     auto id = function(callee);
                     if(!id)

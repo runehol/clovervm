@@ -94,6 +94,11 @@ edges until no new callers are discovered. Record the edge that first
 established each caller's effect so diagnostics can reconstruct a finite
 path even through recursive call graphs.
 
+Both passes skip direct call edges to functions Clang identifies as
+`[[noreturn]]`. A safepoint during fatal error reporting cannot invalidate
+a snapshot on the caller's successful return path. Still analyze the
+callee's body and the expressions that evaluate its arguments.
+
 ```cpp
 class SafepointAnalysis
 {
