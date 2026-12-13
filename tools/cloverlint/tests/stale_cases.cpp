@@ -11,6 +11,14 @@ namespace cl
 
     struct Value
     {
+        static Value from_smi(int);
+        static Value True();
+        static Value False();
+        static Value None();
+        static Value NotImplemented();
+        static Value Ellipsis();
+        static Value not_present();
+        static Value from_oop(Float *);
         void consume(int);
         bool operator==(Value) const;
     };
@@ -1698,4 +1706,26 @@ void use_ordered_snapshot(Value out)
 {
     ordered_snapshot(out);
     use(out);  // expect: managed value 'out'
+}
+
+struct OtherFactory
+{
+    static Value None();
+};
+
+void consume(Value, Value);
+
+void inline_values(Float *ptr)
+{
+    consume(Value::from_smi(42), call_python());
+    consume(call_python(), cl::Value::from_smi(7));
+    consume(Value::True(), call_python());
+    consume(call_python(), Value::False());
+    consume(Value::None(), call_python());
+    consume(call_python(), Value::NotImplemented());
+    consume(Value::Ellipsis(), call_python());
+    consume(call_python(), Value::not_present());
+    consume(Value::from_oop(ptr), call_python());        // expect: argument
+    consume(call_python(), OtherFactory::None());        // expect: argument
+    consume(produce(), Value::from_smi(call_python()));  // expect: argument
 }
