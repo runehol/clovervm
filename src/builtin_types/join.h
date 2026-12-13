@@ -32,8 +32,8 @@ namespace cl
         static_assert(std::is_same_v<decltype(item_view(sequence)),
                                      std::optional<std::span<const Char>>>);
         static_assert(std::is_same_v<decltype(Result::data[0]), Char &>);
-        Root<TValue<Result>> separator(thread, separator_value);
-        Root<Value> items(thread, sequence);
+        StackRoot<TValue<Result>> separator(thread, separator_value);
+        StackRoot<Value> items(thread, sequence);
         const bool is_list = has_native_layout<List>(sequence);
         assert(is_list || has_native_layout<Tuple>(sequence));
         const size_t count = is_list ? sequence.get_ptr<List>()->size()

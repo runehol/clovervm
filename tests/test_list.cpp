@@ -21,7 +21,7 @@ namespace
     {
         auto name = context.vm().get_or_create_interned_string_value(
             L"<container-conversion-test>");
-        Root<TValue<ModuleObject>> module(
+        StackRoot<TValue<ModuleObject>> module(
             context.thread(),
             TValue<ModuleObject>::from_oop(context.make_test_module_object(
                 name, context.vm().global_builtins_module().raw_value())));
@@ -199,18 +199,18 @@ TEST(List, ToTupleRetainsElementsAndPreservesSource)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Root<TValue<List>> source(thread, thread->make_object_value<List>());
-    Root<TValue<List>> element(thread, thread->make_object_value<List>());
+    StackRoot<TValue<List>> source(thread, thread->make_object_value<List>());
+    StackRoot<TValue<List>> element(thread, thread->make_object_value<List>());
     source.extract()->append(element.raw_value());
     source.extract()->append(Value::from_smi(42));
-    Root<TValue<Tuple>> tuple(thread, source.extract()->to_tuple(thread));
+    StackRoot<TValue<Tuple>> tuple(thread, source.extract()->to_tuple(thread));
     ASSERT_EQ(2u, tuple.extract()->size());
     EXPECT_EQ(element.raw_value(), tuple.extract()->item_unchecked(0));
     EXPECT_EQ(Value::from_smi(42), tuple.extract()->item_unchecked(1));
     EXPECT_EQ(2u, source.extract()->size());
     source.extract()->clear();
     EXPECT_EQ(element.raw_value(), tuple.extract()->item_unchecked(0));
-    Root<TValue<Tuple>> empty(thread, source.extract()->to_tuple(thread));
+    StackRoot<TValue<Tuple>> empty(thread, source.extract()->to_tuple(thread));
     EXPECT_TRUE(empty.extract()->empty());
     EXPECT_EQ(context.vm().tuple_class(),
               empty.extract()->get_shape()->get_class());
@@ -223,7 +223,7 @@ TEST(List, TrustedBuilderPrimitivesPreserveAliasesAndEvaluationOrder)
     ThreadState::ActivationScope activation(thread);
     auto name = context.vm().get_or_create_interned_string_value(
         L"<list-builder-test>");
-    Root<TValue<ModuleObject>> module(
+    StackRoot<TValue<ModuleObject>> module(
         thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
                     name, context.vm().global_builtins_module().raw_value())));
     auto compiled =
@@ -319,7 +319,7 @@ TEST(ExactContainerConversion, SubclassesUseIteratorOverrides)
     ThreadState::ActivationScope activation(thread);
     auto name = context.vm().get_or_create_interned_string_value(
         L"<conversion-subclasses>");
-    Root<TValue<ModuleObject>> module(
+    StackRoot<TValue<ModuleObject>> module(
         thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
                     name, context.vm().global_builtins_module().raw_value())));
     auto classes =
@@ -345,11 +345,11 @@ class T(tuple):
                 context.vm().get_or_create_interned_string_value(text))
             .get_ptr<ClassObject>();
     };
-    Root<TValue<List>> list(thread,
-                            thread->make_internal_value<List>(cls(L"L")));
+    StackRoot<TValue<List>> list(thread,
+                                 thread->make_internal_value<List>(cls(L"L")));
     list.extract()->append(Value::from_smi(1));
-    Root<TValue<Tuple>> tuple(thread,
-                              thread->make_internal_value<Tuple>(cls(L"T"), 1));
+    StackRoot<TValue<Tuple>> tuple(
+        thread, thread->make_internal_value<Tuple>(cls(L"T"), 1));
     tuple.extract()->initialize_item_unchecked(0, Value::from_smi(2));
     ASSERT_TRUE(module.extract()
                     ->set_own_property(
@@ -761,7 +761,7 @@ TEST(List, SortKeysSurviveCollectionAfterSuccessAndFailure)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Root<Value> keys(context.thread(), context.run_file(LR"(
+    StackRoot<Value> keys(context.thread(), context.run_file(LR"(
 keys = []
 class Key:
     def __init__(self, value):

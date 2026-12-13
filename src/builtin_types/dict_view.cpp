@@ -193,8 +193,8 @@ namespace cl
                 L"dict_itemiterator.__next__ expects a dict_itemiterator "
                 L"receiver"));
         Dict::EntryView entry = CL_TRY(next_entry(thread, iterator));
-        Root<Value> key(thread, entry.key);
-        Root<Value> value(thread, entry.value);
+        StackRoot<Value> key(thread, entry.key);
+        StackRoot<Value> value(thread, entry.value);
         TValue<Tuple> item = thread->make_object_value<Tuple>(2);
         item.extract()->initialize_item_unchecked(0, key.value());
         item.extract()->initialize_item_unchecked(1, value.value());

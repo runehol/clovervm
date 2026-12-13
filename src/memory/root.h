@@ -46,6 +46,8 @@ namespace cl
         Value slot_;
         ScopedRoot registration_;
     };
+
+    template <typename T = Value> using StackRoot = Root<T>;
 }  // namespace cl
 
 #endif  // CL_ROOT_H

@@ -236,8 +236,8 @@ TEST_F(ExpandedCallBinding,
 def f(a): pass
 (f, {})
 )");
-    Root<TValue<String>> key(context.thread(),
-                             context.thread()->make_object_value<String>(L"a"));
+    StackRoot<TValue<String>> key(
+        context.thread(), context.thread()->make_object_value<String>(L"a"));
     keywords().extract()->string_keyed_insert(key.value(), Value::from_smi(5));
     auto success = build(0);
     ASSERT_FALSE(success.has_exception());
@@ -323,7 +323,7 @@ namespace
 
         void check()
         {
-            Root<Value> result(context.thread(), call());
+            StackRoot<Value> result(context.thread(), call());
             ASSERT_FALSE(result.value().is_exception_marker());
             EXPECT_EQ(Value::True(),
                       context.thread()->call_clovervm_function(
@@ -656,17 +656,17 @@ def replace():
 def verify(value): return value.value == 14
 (C, (), {'a': 3}, replace, verify)
 )");
-    Root<Value> first(context.thread(), call());
+    StackRoot<Value> first(context.thread(), call());
     ASSERT_FALSE(first.value().is_exception_marker());
     EXPECT_EQ(Value::None(),
               context.thread()->call_clovervm_function(
                   TValue<Function>::from_value_assumed(input(3))));
-    Root<TValue<Dict>> keys(context.thread(),
-                            context.thread()->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> keys(context.thread(),
+                                 context.thread()->make_object_value<Dict>());
     keys.extract()->string_keyed_insert(
         context.vm().get_or_create_interned_string_value(L"b"),
         Value::from_smi(4));
-    Root<Value> second(
+    StackRoot<Value> second(
         context.thread(),
         context.thread()->call_clovervm_function(caller.value(), input(0),
                                                  input(1), keys.raw_value()));
@@ -754,8 +754,8 @@ def f(a, b=2): return a + b
         Value::from_smi(7));
     EXPECT_EQ(Value::from_smi(9), call());
     EXPECT_EQ(installed, cache().binding_plan.get());
-    Root<TValue<Tuple>> defaults(context.thread(),
-                                 context.thread()->make_object_value<Tuple>(1));
+    StackRoot<TValue<Tuple>> defaults(
+        context.thread(), context.thread()->make_object_value<Tuple>(1));
     defaults.extract()->initialize_item_unchecked(0, Value::from_smi(10));
     input(0).get_ptr<Function>()->default_parameters =
         Optional<TValue<Tuple>>::some(defaults.value());
@@ -857,11 +857,11 @@ def f(a=1, b=2): return a + b
 (f, (), {'a': 3})
 )");
     EXPECT_EQ(Value::from_smi(5), call());
-    Root<TValue<Tuple>> positional(
+    StackRoot<TValue<Tuple>> positional(
         context.thread(), context.thread()->make_object_value<Tuple>(1));
     positional.extract()->initialize_item_unchecked(0, Value::from_smi(7));
-    Root<TValue<Dict>> keywords(context.thread(),
-                                context.thread()->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> keywords(
+        context.thread(), context.thread()->make_object_value<Dict>());
     keywords.extract()->string_keyed_insert(
         context.vm().get_or_create_interned_string_value(L"b"),
         Value::from_smi(8));

@@ -125,8 +125,8 @@ namespace cl
     void install_function_class_methods(VirtualMachine *vm)
     {
         ThreadState *thread = vm->get_default_thread();
-        Root<TValue<Tuple>> defaults(thread,
-                                     thread->make_object_value<Tuple>(1));
+        StackRoot<TValue<Tuple>> defaults(thread,
+                                          thread->make_object_value<Tuple>(1));
         defaults.extract()->initialize_item_unchecked(0, Value::None());
         const BuiltinIntrinsicMethod methods[] = {
             with_defaults(builtin_intrinsic_method(

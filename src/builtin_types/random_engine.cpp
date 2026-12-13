@@ -214,8 +214,8 @@ namespace cl
 
         [[nodiscard]] Value getstate(ThreadState *thread, Value engine)
         {
-            Root<TValue<RandomEngine>> owner(thread,
-                                             CL_TRY(get_engine(engine)));
+            StackRoot<TValue<RandomEngine>> owner(thread,
+                                                  CL_TRY(get_engine(engine)));
             auto result =
                 thread->make_object_value<Tuple>(MT19937::word_count + 1);
             const auto &state = owner.extract()->state;
@@ -294,7 +294,7 @@ namespace cl
             NativeFunctionMetadata::for_builtin_module(*module);
         for(const auto &function: functions)
         {
-            Root<TValue<Function>> native(
+            StackRoot<TValue<Function>> native(
                 thread,
                 CL_TRY(make_intrinsic_function(vm, function, metadata)));
             CL_TRY(module->set_own_property(

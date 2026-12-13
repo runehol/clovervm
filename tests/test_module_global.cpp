@@ -713,7 +713,7 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
     ModuleObject *second_builtins = context.make_test_module_object(
         second_builtins_name,
         context.vm().global_builtins_module().raw_value());
-    Root<TValue<ModuleObject>> second_builtins_owner(
+    StackRoot<TValue<ModuleObject>> second_builtins_owner(
         context.thread(), TValue<ModuleObject>::from_oop(second_builtins));
     context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
     ASSERT_TRUE(

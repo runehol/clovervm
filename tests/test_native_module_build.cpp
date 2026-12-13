@@ -82,8 +82,8 @@ run_import()
         context.vm().global_builtins_module().extract()->get_own_property(
             context.vm().get_or_create_interned_string_value(L"__import__"));
     ASSERT_TRUE(has_native_layout<Function>(import_hook));
-    Root<TValue<Float>> replacement(thread,
-                                    thread->make_object_value<Float>(381.75));
+    StackRoot<TValue<Float>> replacement(
+        thread, thread->make_object_value<Float>(381.75));
     struct Observation
     {
         TValue<String> importer_name;
@@ -240,7 +240,7 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
     ThreadState::ActivationScope activation(thread);
     auto name =
         context.vm().get_or_create_interned_string_value(L"_test_native");
-    Root<TValue<ModuleObject>> replacement(
+    StackRoot<TValue<ModuleObject>> replacement(
         thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
                     name, context.vm().global_builtins_module().raw_value())));
     auto *replacement_module = replacement.extract();
@@ -1000,7 +1000,7 @@ TEST(NativeModuleBuild, DictionaryCApiReloadsManagedOperandsAfterRewrite)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Root<TValue<CodeObject>> program(
+    StackRoot<TValue<CodeObject>> program(
         thread, TValue<CodeObject>::from_oop(context.compile_file(LR"(
 from _test_native import dict_set_item, dict_contains
 

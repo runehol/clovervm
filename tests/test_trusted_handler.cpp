@@ -75,9 +75,9 @@ namespace
     Value reenter_setitem(ThreadState *thread, Value self, Value key,
                           Value value)
     {
-        Root<Value> owner(thread, self);
-        Root<Value> index(thread, key);
-        Root<Value> replacement(thread, value);
+        StackRoot<Value> owner(thread, self);
+        StackRoot<Value> index(thread, key);
+        StackRoot<Value> replacement(thread, value);
         return thread->call_clovervm_method(
             owner.value(),
             thread->get_machine()->get_or_create_interned_string_value(
@@ -115,7 +115,7 @@ TEST(TrustedHandler,
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Root<TValue<ClassObject>> cls(
+        StackRoot<TValue<ClassObject>> cls(
             thread,
             TValue<ClassObject>::from_value_assumed(context.run_file(
                 L"class Target:\n"
@@ -147,9 +147,9 @@ TEST(TrustedHandler,
                                TrustedHandlerEffects::Safepoint |
                                TrustedHandlerEffects::Raise |
                                TrustedHandlerEffects::CallPython);
-        Root<Value> receiver(thread, Value::None());
+        StackRoot<Value> receiver(thread, Value::None());
         // Construct through Python to exercise the normal class call boundary.
-        Root<TValue<Function>> factory(
+        StackRoot<TValue<Function>> factory(
             thread, TValue<Function>::from_value_assumed(context.run_file(
                         L"def make(cls):\n    return cls()\nmake\n")));
         receiver =
@@ -173,7 +173,7 @@ def exercise(target):
         assert target.result == n
 exercise
 )";
-        Root<TValue<Function>> exercise(
+        StackRoot<TValue<Function>> exercise(
             thread,
             TValue<Function>::from_value_assumed(context.run_file(source)));
         context.vm().set_fire_every_safepoint_for_testing(true);

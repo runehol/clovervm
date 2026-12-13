@@ -560,8 +560,8 @@ namespace cl
                 L"TypeError",
                 L"float.as_integer_ratio expects a float receiver");
         }
-        Root<TValue<Float>> receiver(thread,
-                                     TValue<Float>::from_value_assumed(self));
+        StackRoot<TValue<Float>> receiver(
+            thread, TValue<Float>::from_value_assumed(self));
         double value = receiver.extract()->value();
         if(std::isnan(value))
         {
@@ -597,10 +597,10 @@ namespace cl
             }
         }
 
-        Root<Value> numerator(
+        StackRoot<Value> numerator(
             thread, CL_TRY(int_value_from_int64(thread, significand)));
-        Root<Value> denominator(thread,
-                                CL_TRY(int_value_from_uint64(thread, 1)));
+        StackRoot<Value> denominator(thread,
+                                     CL_TRY(int_value_from_uint64(thread, 1)));
         SmiViewStorage storage;
         // The reduced significand fits an SMI. Only stack-backed digit views
         // enter allocating helpers; no borrowed heap digits survive allocation.
@@ -1658,7 +1658,7 @@ namespace cl
     void install_float_class_methods(VirtualMachine *vm)
     {
         ThreadState *thread = vm->get_default_thread();
-        Root<TValue<Tuple>> defaults(
+        StackRoot<TValue<Tuple>> defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(1));
         defaults.extract()->initialize_item_unchecked(0, Value::from_smi(0));
         BuiltinIntrinsicMethod methods[] = {
@@ -1810,7 +1810,7 @@ namespace cl
             module->get_own_property(interned_string(L"_clover_float_fromhex"));
         if(!has_native_layout<Function>(function))
             fatal("missing float.fromhex Python method");
-        Root<TValue<ClassMethod>> method(
+        StackRoot<TValue<ClassMethod>> method(
             thread, thread->make_object_value<ClassMethod>(function));
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |

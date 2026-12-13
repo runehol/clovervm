@@ -22,9 +22,9 @@ namespace cl::jit
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
         constexpr uint64_t input_bits = 0x4004000000000000;
-        Root<TValue<Float>> floating(context.thread(),
-                                     context.thread()->make_object_value<Float>(
-                                         std::bit_cast<double>(input_bits)));
+        StackRoot<TValue<Float>> floating(
+            context.thread(), context.thread()->make_object_value<Float>(
+                                  std::bit_cast<double>(input_bits)));
 
         CompilationSession session{*context.thread()};
         GraphBuilder builder(session, IRLevel::Core);
@@ -109,7 +109,7 @@ namespace cl::jit
         Value declared =
             load_module_global(classes->get_defining_module().extract(), name);
         ASSERT_TRUE(has_native_layout<ClassObject>(declared));
-        Root<TValue<ClassObject>> subclass_class(
+        StackRoot<TValue<ClassObject>> subclass_class(
             context.thread(),
             TValue<ClassObject>::from_value_assumed(declared));
         EXPECT_EQ(NativeLayoutId::Float,
@@ -118,7 +118,7 @@ namespace cl::jit
             0u, subclass_class.extract()->get_instance_inline_slot_capacity());
         ASSERT_TRUE(is_subclass_of(subclass_class.extract(),
                                    context.vm().float_class()));
-        Root<TValue<Float>> subclass(
+        StackRoot<TValue<Float>> subclass(
             context.thread(), context.thread()->make_internal_value<Float>(
                                   subclass_class.extract(), 1.5));
         ASSERT_NE(context.vm().float_class()->get_instance_root_shape(),
@@ -151,9 +151,9 @@ namespace cl::jit
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
-        Root<TValue<Float>> first(
+        StackRoot<TValue<Float>> first(
             context.thread(), context.thread()->make_object_value<Float>(1.5));
-        Root<TValue<Float>> second(
+        StackRoot<TValue<Float>> second(
             context.thread(), context.thread()->make_object_value<Float>(1.5));
         ASSERT_NE(first.raw_value(), second.raw_value());
 

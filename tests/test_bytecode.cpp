@@ -251,7 +251,8 @@ TEST(CallTargetGuard, matches_exact_identity_or_shape_with_a_valid_cell)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Root<Value> objects(context.thread(), context.run_file(L"([], [], {})"));
+    StackRoot<Value> objects(context.thread(),
+                             context.run_file(L"([], [], {})"));
     ASSERT_TRUE(has_native_layout<Tuple>(objects.value()));
     Tuple *tuple = objects.value().get_ptr<Tuple>();
     Value first = tuple->item_unchecked(0);
@@ -294,7 +295,7 @@ TEST(KeywordCallInlineCache, copy_clones_keyword_destination_registers)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Root<Value> target(context.thread(), context.run_file(L"[]"));
+    StackRoot<Value> target(context.thread(), context.run_file(L"[]"));
     ASSERT_TRUE(target.value().is_ptr());
     ValidityCell *cell{context.thread()->make_internal_raw<ValidityCell>(
         ValidityCellDependencyMutability::Mutable)};
@@ -716,7 +717,7 @@ TEST(BytecodeInstruction,
                 EXPECT_EQ(BytecodeValueLocationKind::Accumulator,
                           instruction.destinations()[0].kind);
                 EXPECT_FALSE(instruction.continuation_pc_offset().has_value());
-                Root<Value> result(
+                StackRoot<Value> result(
                     context.thread(),
                     context.thread()->run_clovervm_code_object(code));
                 ASSERT_FALSE(result.value().is_exception_marker());
@@ -773,12 +774,12 @@ TEST(BytecodeInstruction, call_keyword_builders_and_traversal_effects)
     ThreadState::ActivationScope activation(context.thread());
     auto name =
         context.vm().get_or_create_interned_string_value(L"<keyword-effects>");
-    Root<TValue<Dict>> source(context.thread(),
-                              context.thread()->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> source(context.thread(),
+                                   context.thread()->make_object_value<Dict>());
     auto key = context.thread()->make_object_value<String>(L"source");
     source.extract()->string_keyed_insert(key, Value::from_smi(7));
-    Root<TValue<Dict>> empty(context.thread(),
-                             context.thread()->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> empty(context.thread(),
+                                  context.thread()->make_object_value<Dict>());
     CodeObjectBuilder builder(
         &context.vm(), nullptr,
         TValue<ModuleObject>::from_oop(context.make_test_module_object(

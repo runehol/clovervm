@@ -128,8 +128,8 @@ namespace cl::jit
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Root<TValue<String>> child(thread,
-                                   thread->make_object_value<String>(L"raw"));
+        StackRoot<TValue<String>> child(
+            thread, thread->make_object_value<String>(L"raw"));
         PublishedCode published =
             publish_test_code(thread->code_cache(), child.raw_value());
         JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
@@ -150,7 +150,7 @@ namespace cl::jit
         ThreadState::ActivationScope activation_scope(thread);
 
         String *string = thread->make_internal_raw<String>(L"tagged");
-        Root<Value> retained(thread, Value::from_oop(string));
+        StackRoot<Value> retained(thread, Value::from_oop(string));
 
         Result<CodeAllocationProposal, JitCodeError> proposal_result =
             thread->code_cache().propose(sizeof(uint32_t), 2 * sizeof(Value),

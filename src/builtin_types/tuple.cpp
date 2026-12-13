@@ -34,12 +34,13 @@ namespace cl
         constexpr uint64_t prime1 = 11400714785074694791ULL;
         constexpr uint64_t prime2 = 14029467366897019727ULL;
         constexpr uint64_t prime5 = 2870177450012600261ULL;
-        Root<TValue<Tuple>> owner(thread, tuple);
+        StackRoot<TValue<Tuple>> owner(thread, tuple);
         const size_t size = owner.extract()->size();
         uint64_t accumulator = prime5;
         for(size_t index = 0; index < size; ++index)
         {
-            Root<Value> item(thread, owner.extract()->item_unchecked(index));
+            StackRoot<Value> item(thread,
+                                  owner.extract()->item_unchecked(index));
             TValue<SMI> hash = CL_TRY(thread->hash_value(item.value()));
             accumulator += static_cast<uint64_t>(hash.extract()) * prime2;
             accumulator = std::rotl(accumulator, 31);
@@ -169,16 +170,16 @@ namespace cl
                              TValue<Tuple> right_value)
     {
         // Keep containers and elements alive across arbitrary Python callbacks.
-        Root<TValue<Tuple>> left(thread, left_value);
-        Root<TValue<Tuple>> right(thread, right_value);
+        StackRoot<TValue<Tuple>> left(thread, left_value);
+        StackRoot<TValue<Tuple>> right(thread, right_value);
         size_t index = 0;
         for(; index < left.extract()->size() && index < right.extract()->size();
             ++index)
         {
-            Root<Value> left_item(thread,
-                                  left.extract()->item_unchecked(index));
-            Root<Value> right_item(thread,
-                                   right.extract()->item_unchecked(index));
+            StackRoot<Value> left_item(thread,
+                                       left.extract()->item_unchecked(index));
+            StackRoot<Value> right_item(thread,
+                                        right.extract()->item_unchecked(index));
             if(left_item.value() == right_item.value())
                 continue;
             if(!CL_TRY(
@@ -194,8 +195,10 @@ namespace cl
         }
         // Tuple payloads are immutable; retain the unequal elements while the
         // requested ordering operation runs arbitrary Python code.
-        Root<Value> left_item(thread, left.extract()->item_unchecked(index));
-        Root<Value> right_item(thread, right.extract()->item_unchecked(index));
+        StackRoot<Value> left_item(thread,
+                                   left.extract()->item_unchecked(index));
+        StackRoot<Value> right_item(thread,
+                                    right.extract()->item_unchecked(index));
         return thread->call_clovervm_function(
             thread->get_machine()->ordering_helper_function(Operation),
             left_item.value(), right_item.value());
@@ -468,7 +471,7 @@ namespace cl
         if(cls == thread->get_machine()->tuple_class())
             return items_value;
 
-        Root<TValue<Tuple>> result(
+        StackRoot<TValue<Tuple>> result(
             thread, thread->make_internal_value<Tuple>(cls, items->size()));
         for(size_t idx = 0; idx < items->size(); ++idx)
             result.extract()->initialize_item_unchecked(

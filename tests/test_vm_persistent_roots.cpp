@@ -230,8 +230,8 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     // Compile and cache the entry adapter before installing the test module.
     CodeObject *code = context.compile_file(L"42\n");
     ASSERT_NE(nullptr, code);
-    Root<TValue<CodeObject>> program(&thread,
-                                     TValue<CodeObject>::from_oop(code));
+    StackRoot<TValue<CodeObject>> program(&thread,
+                                          TValue<CodeObject>::from_oop(code));
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
 
     ModuleObject *original = vm.global_builtins_module().extract();

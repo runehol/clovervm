@@ -22,7 +22,7 @@ namespace cl
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation(context.thread());
-        Root<TValue<Function>> hex(
+        StackRoot<TValue<Function>> hex(
             context.thread(),
             TValue<Function>::from_value_assumed(
                 context.run_file(L"def hex(x): return x.hex()\nhex\n")));
@@ -50,12 +50,13 @@ namespace cl
         for(const Case &sample: cases)
         {
             SCOPED_TRACE(sample.bits);
-            Root<Value> number(context.thread(),
-                               box_float(context.thread(),
-                                         std::bit_cast<double>(sample.bits)));
-            Root<Value> result(context.thread(),
-                               context.thread()->call_clovervm_function(
-                                   hex.value(), number.value()));
+            StackRoot<Value> number(
+                context.thread(),
+                box_float(context.thread(),
+                          std::bit_cast<double>(sample.bits)));
+            StackRoot<Value> result(context.thread(),
+                                    context.thread()->call_clovervm_function(
+                                        hex.value(), number.value()));
             ASSERT_TRUE(has_native_layout<String>(result.value()));
             EXPECT_EQ(sample.expected,
                       string_view(
@@ -97,10 +98,12 @@ namespace cl
              L"def calculate(a, b): return a % b\ncalculate\n",
              TrustedHandlerSemantics::Mod, true, 1.0, 0.0},
         };
-        Root<Value> integer(context.thread(), context.run_file(L"2**60\n"));
-        Root<Value> huge(context.thread(), context.run_file(L"10**400\n"));
-        Root<Value> number(context.thread(), box_float(context.thread(), 1.0));
-        Root<Value> subclass(
+        StackRoot<Value> integer(context.thread(),
+                                 context.run_file(L"2**60\n"));
+        StackRoot<Value> huge(context.thread(), context.run_file(L"10**400\n"));
+        StackRoot<Value> number(context.thread(),
+                                box_float(context.thread(), 1.0));
+        StackRoot<Value> subclass(
             context.thread(),
             context.run_file(L"class I(int): pass\nI(2**60)\n"));
         for(const Operation &operation: operations)
@@ -131,7 +134,7 @@ namespace cl
                                      ShapeKey::from_value(b), handler_order,
                                      TrustedHandlerArity::Binary);
                         ASSERT_TRUE(adapted.has_trusted_handler());
-                        Root<Value> result(
+                        StackRoot<Value> result(
                             context.thread(),
                             adapted.binary(context.thread(), a, b));
                         ASSERT_TRUE(has_native_layout<Float>(result.value()));
@@ -163,20 +166,21 @@ namespace cl
                               TrustedHandlerEffects::Raise,
                           metadata->effects);
                 EXPECT_EQ(operation.semantics, metadata->semantics);
-                Root<TValue<Function>> function(
+                StackRoot<TValue<Function>> function(
                     context.thread(), TValue<Function>::from_value_assumed(
                                           context.run_file(operation.source)));
                 for(int replay = 0; replay < 3; ++replay)
                 {
-                    Root<Value> direct(
+                    StackRoot<Value> direct(
                         context.thread(),
                         resolution.binary(context.thread(), left, right));
                     ASSERT_TRUE(has_native_layout<Float>(direct.value()));
                     EXPECT_EQ(reflected ? operation.reverse : operation.forward,
                               native_cast<Float>(direct.value())->value());
-                    Root<Value> result(context.thread(),
-                                       context.thread()->call_clovervm_function(
-                                           function.value(), left, right));
+                    StackRoot<Value> result(
+                        context.thread(),
+                        context.thread()->call_clovervm_function(
+                            function.value(), left, right));
                     ASSERT_TRUE(has_native_layout<Float>(result.value()));
                     EXPECT_EQ(reflected ? operation.reverse : operation.forward,
                               native_cast<Float>(result.value())->value());
@@ -272,7 +276,7 @@ namespace cl
                                 ->code_object.extract()
                                 ->trusted_handler_resolver;
             ASSERT_NE(nullptr, resolver);
-            Root<TValue<Function>> comparison_function(
+            StackRoot<TValue<Function>> comparison_function(
                 context.thread(),
                 TValue<Function>::from_value_assumed(context.run_file(
                     not_equal ? L"def compare(left, right):\n"
@@ -284,11 +288,12 @@ namespace cl
             for(const Sample &sample: samples)
             {
                 SCOPED_TRACE(sample.integer);
-                Root<Value> integer(context.thread(),
-                                    context.run_file(sample.integer));
+                StackRoot<Value> integer(context.thread(),
+                                         context.run_file(sample.integer));
                 ASSERT_FALSE(integer.value().is_exception_marker());
-                Root<Value> number(context.thread(),
-                                   box_float(context.thread(), sample.number));
+                StackRoot<Value> number(
+                    context.thread(),
+                    box_float(context.thread(), sample.number));
                 for(auto order: {TrustedHandlerOperandOrder::Normal,
                                  TrustedHandlerOperandOrder::Reflected})
                 {
@@ -353,14 +358,14 @@ namespace cl
                               metadata->semantics);
                 }
             }
-            Root<Value> int_subclass(
+            StackRoot<Value> int_subclass(
                 context.thread(),
                 context.run_file(L"class I(int): pass\nI(2**60)\n"));
-            Root<Value> float_subclass(
+            StackRoot<Value> float_subclass(
                 context.thread(),
                 context.run_file(L"class F(float): pass\nF(2**60)\n"));
-            Root<Value> number(context.thread(),
-                               box_float(context.thread(), 0x1p60));
+            StackRoot<Value> number(context.thread(),
+                                    box_float(context.thread(), 0x1p60));
             for(Value subclass: {int_subclass.value(), float_subclass.value()})
             {
                 for(auto order: {TrustedHandlerOperandOrder::Normal,
@@ -438,10 +443,11 @@ namespace cl
             for(const Sample &sample: samples)
             {
                 SCOPED_TRACE(sample.integer);
-                Root<Value> integer(context.thread(),
-                                    context.run_file(sample.integer));
-                Root<Value> number(context.thread(),
-                                   box_float(context.thread(), sample.number));
+                StackRoot<Value> integer(context.thread(),
+                                         context.run_file(sample.integer));
+                StackRoot<Value> number(
+                    context.thread(),
+                    box_float(context.thread(), sample.number));
                 ASSERT_FALSE(integer.value().is_exception_marker());
                 bool result = false;
                 if(sample.comparison != 2)
@@ -491,7 +497,7 @@ namespace cl
                         L"def compare(left, right):\n    return left ";
                     source += reflected ? method.reverse : method.forward;
                     source += L" right\ncompare\n";
-                    Root<TValue<Function>> function(
+                    StackRoot<TValue<Function>> function(
                         context.thread(),
                         TValue<Function>::from_value_assumed(
                             context.run_file(source.c_str())));
@@ -519,14 +525,14 @@ namespace cl
                                 TrustedHandlerArity::Binary));
                 }
             }
-            Root<Value> integer_subclass(
+            StackRoot<Value> integer_subclass(
                 context.thread(),
                 context.run_file(L"class I(int): pass\nI(2**60)\n"));
-            Root<Value> float_subclass(
+            StackRoot<Value> float_subclass(
                 context.thread(),
                 context.run_file(L"class F(float): pass\nF(2**60)\n"));
-            Root<Value> number(context.thread(),
-                               box_float(context.thread(), 0x1p60));
+            StackRoot<Value> number(context.thread(),
+                                    box_float(context.thread(), 0x1p60));
             for(Value subclass: {integer_subclass.value(),
                                  float_subclass.value(), Value::None()})
             {
@@ -559,8 +565,10 @@ namespace cl
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
 
-        Root<Value> first(context.thread(), box_float(context.thread(), 2.5));
-        Root<Value> second(context.thread(), box_float(context.thread(), 2.5));
+        StackRoot<Value> first(context.thread(),
+                               box_float(context.thread(), 2.5));
+        StackRoot<Value> second(context.thread(),
+                                box_float(context.thread(), 2.5));
 
         ASSERT_TRUE(has_native_layout<Float>(first.raw_value()));
         ASSERT_TRUE(has_native_layout<Float>(second.raw_value()));
@@ -573,7 +581,7 @@ namespace cl
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation(context.thread());
-        Root<Value> result(
+        StackRoot<Value> result(
             context.thread(),
             context.run_file(L"class F(float): pass\nF(-0.0)\n"));
         ASSERT_FALSE(result.value().is_exception_marker());
@@ -809,7 +817,7 @@ True
                                  std::numeric_limits<double>::quiet_NaN()};
         for(double number: values)
         {
-            Root<Value> value(
+            StackRoot<Value> value(
                 context.thread(),
                 context.thread()->make_object_value<Float>(number).raw_value());
             Value expected = number != 0.0 ? Value::True() : Value::False();
@@ -832,7 +840,7 @@ True
             ASSERT_TRUE(metadata.has_value());
             EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
         }
-        Root<Value> subclass(
+        StackRoot<Value> subclass(
             context.thread(),
             context.run_file(L"class F(float): pass\nF(0.0)\n"));
         EXPECT_FALSE(resolver(&context.vm(),

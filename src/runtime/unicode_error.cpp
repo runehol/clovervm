@@ -43,9 +43,9 @@ namespace cl
                                           Value object, Value start_value,
                                           Value end_value, Value reason)
         {
-            Root<Value> encoding_owner(thread, encoding);
-            Root<Value> object_owner(thread, object);
-            Root<Value> reason_owner(thread, reason);
+            StackRoot<Value> encoding_owner(thread, encoding);
+            StackRoot<Value> object_owner(thread, object);
+            StackRoot<Value> reason_owner(thread, reason);
             int64_t start = CL_TRY(position(start_value));
             int64_t end = CL_TRY(position(end_value));
             // Construction stores arbitrary objects unchanged. Check the

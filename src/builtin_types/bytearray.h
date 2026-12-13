@@ -72,7 +72,7 @@ namespace cl
             std::is_nothrow_invocable_r_v<void, Fn, std::span<uint8_t>>);
         static_assert(
             std::is_same_v<std::invoke_result_t<Fn, std::span<uint8_t>>, void>);
-        Root<TValue<ByteArray>> owner(thread, value);
+        StackRoot<TValue<ByteArray>> owner(thread, value);
         std::forward<Fn>(operation)(std::span<uint8_t>(
             owner.extract()->items.data(), owner.extract()->size()));
     }

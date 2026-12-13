@@ -83,7 +83,7 @@ TEST(ByteArray, SynchronousWritableBorrowPreservesLengthAndUnwrittenSuffix)
     ThreadState::ActivationScope activation(context.thread());
     Value result = context.run_file(L"bytearray(5)\n");
     ASSERT_FALSE(result.is_exception_marker());
-    Root<TValue<ByteArray>> owner(
+    StackRoot<TValue<ByteArray>> owner(
         context.thread(), TValue<ByteArray>::from_value_assumed(result));
     int descriptors[2];
     ASSERT_EQ(0, pipe(descriptors));
@@ -127,10 +127,10 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
     auto next_name =
         context.vm().get_or_create_interned_string_value(L"__next__");
     const void *backing_address;
-    Root<Value> iterator(thread, Value::None());
+    StackRoot<Value> iterator(thread, Value::None());
     {
-        Root<TValue<ByteArray>> source(thread,
-                                       thread->make_object_value<ByteArray>());
+        StackRoot<TValue<ByteArray>> source(
+            thread, thread->make_object_value<ByteArray>());
         // Give a one-item source a dedicated large backing so its release can
         // be observed independently of unrelated objects in ordinary allocation
         // slabs.
@@ -180,13 +180,13 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Root<TValue<ByteArray>> target(thread,
-                                       thread->make_object_value<ByteArray>());
+        StackRoot<TValue<ByteArray>> target(
+            thread, thread->make_object_value<ByteArray>());
         target.extract()->items.reserve(64);
         target.extract()->items.resize(2);
         target.extract()->items[0] = 'A';
         target.extract()->items[1] = 'B';
-        Root<Value> source(thread, target.raw_value());
+        StackRoot<Value> source(thread, target.raw_value());
         const uint8_t payload[] = {'C', 'D'};
         if(kind == 0 || kind == 3)
             source = thread
@@ -292,17 +292,17 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
                              L"    target[key] = value\n"
                              L"assign\n");
         ASSERT_TRUE(has_native_layout<Function>(function_value));
-        Root<TValue<Function>> function(
+        StackRoot<TValue<Function>> function(
             thread, TValue<Function>::from_value_assumed(function_value));
-        Root<Value> key(thread, context.run_file(L"slice(1, 1)\n"));
+        StackRoot<Value> key(thread, context.run_file(L"slice(1, 1)\n"));
         ASSERT_FALSE(key.value().is_exception_marker());
-        Root<TValue<ByteArray>> target(thread,
-                                       thread->make_object_value<ByteArray>());
+        StackRoot<TValue<ByteArray>> target(
+            thread, thread->make_object_value<ByteArray>());
         target.extract()->items.reserve(64);
         target.extract()->items.resize(2);
         target.extract()->items[0] = 'A';
         target.extract()->items[1] = 'B';
-        Root<Value> source(
+        StackRoot<Value> source(
             thread,
             context.run_file(from_bytes ? L"b'CD'\n" : L"bytearray(b'CD')\n"));
         ASSERT_FALSE(source.value().is_exception_marker());
@@ -354,7 +354,7 @@ TEST(ByteArray, ItemOperatorsCacheSmiAndSliceHandlers)
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Root<TValue<Function>> function(
+        StackRoot<TValue<Function>> function(
             thread,
             TValue<Function>::from_value_assumed(context.run_file(body)));
         bool set = std::wstring(body).find(L"a[k] =") != std::wstring::npos;
@@ -366,11 +366,11 @@ TEST(ByteArray, ItemOperatorsCacheSmiAndSliceHandlers)
             if((scalar_set && key_source[0] != L'0') ||
                (set && !scalar_set && key_source[0] == L'0'))
                 continue;
-            Root<Value> key(thread, context.run_file(key_source));
+            StackRoot<Value> key(thread, context.run_file(key_source));
             for(int repeat = 0; repeat < 2; ++repeat)
             {
-                Root<Value> target(thread,
-                                   context.run_file(L"bytearray(b'CD')\n"));
+                StackRoot<Value> target(
+                    thread, context.run_file(L"bytearray(b'CD')\n"));
                 ASSERT_FALSE(thread
                                  ->call_clovervm_function(function.value(),
                                                           target.value(),
@@ -440,16 +440,16 @@ TEST(ByteArray, AllComparisonCachesAndReflectedHandlersPreserveOrdering)
         std::wstring source = L"def compare(left, right):\n    return left ";
         source += operators[op];
         source += L" right\ncompare\n";
-        Root<TValue<Function>> function(thread,
-                                        TValue<Function>::from_value_assumed(
-                                            context.run_file(source.c_str())));
+        StackRoot<TValue<Function>> function(
+            thread, TValue<Function>::from_value_assumed(
+                        context.run_file(source.c_str())));
         for(int kind = 0; kind < 3; ++kind)
         {
             SCOPED_TRACE(kind);
-            Root<Value> left(
+            StackRoot<Value> left(
                 thread, context.run_file(kind == 2 ? L"b'ab'\n"
                                                    : L"bytearray(b'ab')\n"));
-            Root<Value> right(
+            StackRoot<Value> right(
                 thread,
                 context.run_file(kind == 1 ? L"b'b'\n" : L"bytearray(b'b')\n"));
             for(int repeat = 0; repeat < 2; ++repeat)
@@ -511,8 +511,8 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Root<TValue<ByteArray>> target(thread,
-                                       thread->make_object_value<ByteArray>());
+        StackRoot<TValue<ByteArray>> target(
+            thread, thread->make_object_value<ByteArray>());
         target.extract()->items.reserve(64);
         auto name = context.vm().get_or_create_interned_string_value(
             operation == 0   ? L"pop"

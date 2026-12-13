@@ -535,11 +535,11 @@ def delete_equality():
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
-        Root<TValue<Float>> lhs(
+        StackRoot<TValue<Float>> lhs(
             context.thread(), context.thread()->make_object_value<Float>(2.5));
-        Root<TValue<Float>> equal_rhs(
+        StackRoot<TValue<Float>> equal_rhs(
             context.thread(), context.thread()->make_object_value<Float>(2.5));
-        Root<TValue<Float>> unequal_rhs(
+        StackRoot<TValue<Float>> unequal_rhs(
             context.thread(), context.thread()->make_object_value<Float>(3.5));
 
         CompilationSession session{test::compiler_thread()};
@@ -703,7 +703,7 @@ def delete_equality():
             Value result;
             result.as.integer = static_cast<int64_t>(
                 execute_published_jit(code, {}, context.thread()));
-            Root<Value> owned_result(context.thread(), result);
+            StackRoot<Value> owned_result(context.thread(), result);
             ASSERT_TRUE(has_native_layout<Float>(owned_result.raw_value()));
             EXPECT_EQ(bits,
                       std::bit_cast<uint64_t>(
@@ -1576,7 +1576,8 @@ def augmented_immediate(a):
                                Value::from_smi(3)));
         EXPECT_EQ(Value::from_smi(22),
                   fixture.call(L"augmented_immediate", Value::from_smi(19)));
-        Root<Value> operand(fixture.thread(), fixture.call(L"make_operand"));
+        StackRoot<Value> operand(fixture.thread(),
+                                 fixture.call(L"make_operand"));
         ASSERT_FALSE(operand.value().is_exception_marker());
         fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
             true);
@@ -1893,8 +1894,8 @@ def run(): return reduce(subtract, [10, 2, 3])
         auto make_function = [&](int64_t captured) {
             auto cell =
                 thread->make_object_value<Cell>(Value::from_smi(captured));
-            Root<TValue<Tuple>> closure(context.thread(),
-                                        thread->make_object_value<Tuple>(1));
+            StackRoot<TValue<Tuple>> closure(
+                context.thread(), thread->make_object_value<Tuple>(1));
             closure.extract()->initialize_item_unchecked(0, cell.raw_value());
             return thread->make_object_value<Function>(
                 TValue<CodeObject>::from_oop(code),
@@ -1902,7 +1903,7 @@ def run(): return reduce(subtract, [10, 2, 3])
                 Optional<TValue<Tuple>>::none(),
                 Optional<TValue<Tuple>>::some(closure.value()));
         };
-        std::array<Root<TValue<Function>>, 2> functions{
+        std::array<StackRoot<TValue<Function>>, 2> functions{
             {{thread, make_function(13)}, {thread, make_function(73)}}};
         for(size_t index = 0; index < functions.size(); ++index)
         {
@@ -2654,18 +2655,18 @@ def replace_equal():
             L"add", JitCompilerOptions{&arithmetic_observer}));
         EXPECT_EQ(0u, arithmetic_observer.trusted_handler_call_count);
 
-        Root<TValue<Float>> one(
+        StackRoot<TValue<Float>> one(
             fixture.thread(), fixture.thread()->make_object_value<Float>(1.0));
-        Root<TValue<Float>> two(
+        StackRoot<TValue<Float>> two(
             fixture.thread(), fixture.thread()->make_object_value<Float>(2.0));
         EXPECT_EQ(Value::False(),
                   fixture.call(L"equal", one.value().raw_value(),
                                two.value().raw_value()));
         EXPECT_EQ(Value::True(), fixture.call(L"equal", one.value().raw_value(),
                                               one.value().raw_value()));
-        Root<Value> sum(fixture.thread(),
-                        fixture.call(L"add", one.value().raw_value(),
-                                     two.value().raw_value()));
+        StackRoot<Value> sum(fixture.thread(),
+                             fixture.call(L"add", one.value().raw_value(),
+                                          two.value().raw_value()));
         ASSERT_TRUE(has_native_layout<Float>(sum.raw_value()));
         EXPECT_DOUBLE_EQ(3.0, sum.raw_value().get_ptr<Float>()->value());
         EXPECT_EQ(Value::True(), fixture.call(L"equal", Value::from_smi(7),
@@ -2718,9 +2719,9 @@ def replace_equal():
         EXPECT_EQ(0u, positive_observer.trusted_handler_call_count);
         EXPECT_EQ(0u, positive_observer.neg_f64_count);
 
-        Root<TValue<Float>> operand(
+        StackRoot<TValue<Float>> operand(
             fixture.thread(), fixture.thread()->make_object_value<Float>(2.5));
-        Root<Value> negated(
+        StackRoot<Value> negated(
             fixture.thread(),
             fixture.call(L"negate", operand.value().raw_value()));
         ASSERT_TRUE(has_native_layout<Float>(negated.raw_value()));
@@ -2779,9 +2780,9 @@ def replace_equal():
                                L"        sink = flag is True\n"
                                L"    return x is y\n");
 
-        Root<TValue<Float>> lhs(
+        StackRoot<TValue<Float>> lhs(
             fixture.thread(), fixture.thread()->make_object_value<Float>(2.5));
-        Root<TValue<Float>> rhs(
+        StackRoot<TValue<Float>> rhs(
             fixture.thread(), fixture.thread()->make_object_value<Float>(1.25));
         Value lhs_value = lhs.value().raw_value();
         Value rhs_value = rhs.value().raw_value();
@@ -2824,10 +2825,10 @@ def replace_equal():
         EXPECT_EQ(Value::from_smi(42), fixture.call(L"add", Value::from_smi(19),
                                                     Value::from_smi(23)));
 
-        Root<TValue<String>> lhs(fixture.thread(),
-                                 string_value(fixture.thread(), L"hello "));
-        Root<TValue<String>> rhs(fixture.thread(),
-                                 string_value(fixture.thread(), L"world"));
+        StackRoot<TValue<String>> lhs(
+            fixture.thread(), string_value(fixture.thread(), L"hello "));
+        StackRoot<TValue<String>> rhs(fixture.thread(),
+                                      string_value(fixture.thread(), L"world"));
         Value result = fixture.call(L"add", lhs.value().raw_value(),
                                     rhs.value().raw_value());
 
@@ -3192,9 +3193,9 @@ def replace_equal():
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
-        Root<TValue<Float>> lhs(
+        StackRoot<TValue<Float>> lhs(
             context.thread(), context.thread()->make_object_value<Float>(2.5));
-        Root<TValue<Float>> rhs(
+        StackRoot<TValue<Float>> rhs(
             context.thread(), context.thread()->make_object_value<Float>(3.25));
         CodeObject *code_object = context.compile_file(L"pass\n");
         code_object->function_signature.n_parameters = 2;
@@ -3241,7 +3242,7 @@ def replace_equal():
             {static_cast<uint64_t>(lhs.raw_value().as.integer),
              static_cast<uint64_t>(rhs.raw_value().as.integer)},
             context.thread()));
-        Root<Value> owned_result(context.thread(), boxed_result);
+        StackRoot<Value> owned_result(context.thread(), boxed_result);
 
         ASSERT_TRUE(has_native_layout<Float>(owned_result.raw_value()));
         EXPECT_DOUBLE_EQ(6.5,
@@ -3407,7 +3408,7 @@ def replace_equal():
         Value result;
         result.as.integer = static_cast<int64_t>(
             execute_published_jit(code, {}, context.thread()));
-        Root<Value> owned_result(context.thread(), result);
+        StackRoot<Value> owned_result(context.thread(), result);
         ASSERT_TRUE(has_native_layout<Float>(owned_result.raw_value()));
         EXPECT_EQ(NegativeZeroBits,
                   std::bit_cast<uint64_t>(

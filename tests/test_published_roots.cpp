@@ -170,8 +170,8 @@ TEST(PublishedRoots, InterpreterResumesWithRewrittenAccumulator)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
-    Root<TValue<Float>> replacement(&thread,
-                                    thread.make_object_value<Float>(83.5));
+    StackRoot<TValue<Float>> replacement(&thread,
+                                         thread.make_object_value<Float>(83.5));
     CodeObject *code =
         context.compile_file(L"def value():\n    return 37.25\nvalue()\n");
     AccumulatorRewrite state{replacement.extract()};

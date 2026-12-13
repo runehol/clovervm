@@ -27,11 +27,11 @@ static_assert(!std::is_copy_constructible_v<ScopedRoot>);
 static_assert(!std::is_copy_assignable_v<ScopedRoot>);
 static_assert(!std::is_move_constructible_v<ScopedRoot>);
 static_assert(!std::is_move_assignable_v<ScopedRoot>);
-static_assert(!std::is_constructible_v<Root<Value>, Value>);
-static_assert(!std::is_copy_constructible_v<Root<Value>>);
-static_assert(!std::is_copy_assignable_v<Root<Value>>);
-static_assert(!std::is_move_constructible_v<Root<Value>>);
-static_assert(!std::is_move_assignable_v<Root<Value>>);
+static_assert(!std::is_constructible_v<StackRoot<Value>, Value>);
+static_assert(!std::is_copy_constructible_v<StackRoot<Value>>);
+static_assert(!std::is_copy_assignable_v<StackRoot<Value>>);
+static_assert(!std::is_move_constructible_v<StackRoot<Value>>);
+static_assert(!std::is_move_assignable_v<StackRoot<Value>>);
 
 namespace
 {
@@ -88,7 +88,7 @@ TEST(RootPolicy, MixedStackSlotsAndLegacyRoots)
             EXPECT_EQ(
                 (std::vector<HeapObject *>{first.extract(), second.extract()}),
                 native_roots(*thread));
-            Root<Value> legacy(thread, first.raw_value());
+            StackRoot<Value> legacy(thread, first.raw_value());
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 if(slot.load_pointer() == first.extract())
                     slot.rewrite_pointer(second.extract());
@@ -211,7 +211,7 @@ TEST(Root, TypedAssignmentAndDestruction)
     auto first = thread.make_object_value<Float>(1);
     auto second = thread.make_object_value<Float>(2);
     {
-        Root<TValue<Float>> root(&thread, first);
+        StackRoot<TValue<Float>> root(&thread, first);
         EXPECT_EQ(first.extract(), root.extract());
         root = second;
         EXPECT_EQ(second.raw_value(), root.raw_value());
@@ -229,10 +229,10 @@ TEST(Root, OptionalAssignmentPreservesRegistrationOrderAcrossEarlyReturn)
     auto first = thread.make_object_value<Float>(1);
     auto second = thread.make_object_value<Float>(2);
     using MaybeFloat = Optional<TValue<Float>>;
-    Root<MaybeFloat> outer(&thread, MaybeFloat::none());
+    StackRoot<MaybeFloat> outer(&thread, MaybeFloat::none());
     EXPECT_TRUE(outer.value().is_none());
     auto enter = [&] {
-        Root<Value> inner(&thread, second.raw_value());
+        StackRoot<Value> inner(&thread, second.raw_value());
         outer = MaybeFloat::some(first);
         EXPECT_EQ(second.raw_value(), inner.value());
         EXPECT_EQ(
@@ -257,7 +257,7 @@ TEST(Root, ReadsRewrittenSlotWithoutAnActiveThread)
     auto first = thread.make_object_value<Float>(1);
     auto second = thread.make_object_value<Float>(2);
     ThreadState::NoActiveThreadScope inactive;
-    Root<TValue<Float>> root(&thread, first);
+    StackRoot<TValue<Float>> root(&thread, first);
     thread.visit_native_root_slots([&](HeapReferenceSlot slot) {
         ASSERT_EQ(first.extract(), slot.load_pointer());
         slot.rewrite_pointer(second.extract());
@@ -392,8 +392,8 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
     ThreadState::ActivationScope activation(&thread);
     CodeObject *code = context.compile_file(L"42\n");
     ASSERT_NE(nullptr, code);
-    Root<TValue<CodeObject>> program(&thread,
-                                     TValue<CodeObject>::from_oop(code));
+    StackRoot<TValue<CodeObject>> program(&thread,
+                                          TValue<CodeObject>::from_oop(code));
 
     List *list = thread.make_object_raw<List>();
     Value child = thread.make_object_value<Float>(19.25).raw_value();

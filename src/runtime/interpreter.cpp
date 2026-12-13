@@ -688,7 +688,7 @@ namespace cl
         TValue<Tuple> bases = TValue<Tuple>::from_value_assumed(
             fp[body_code->encode_reg(ClassBodyBasesParameter)]);
 
-        Root<TValue<ClassObject>> cls(
+        StackRoot<TValue<ClassObject>> cls(
             thread, CL_TRY(ClassObject::make(
                         thread, thread->get_machine()->type_class(), class_name,
                         kDefaultFactoryInlineSlotCount, bases)));
@@ -1857,13 +1857,13 @@ namespace cl
         }
 
         // Keep the target and receiver alive through collector allocation.
-        Root<TValue<Function>> function(
+        StackRoot<TValue<Function>> function(
             thread, TValue<Function>::from_oop(cache.function));
         ExpandedCallMode mode = cache.mode;
         CodeObject *target_code = function.extract()->code_object.extract();
         Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp = target_code->interpreter_frame_pointer(caller_low);
-        Root<Value> live_prefix(thread, positional.prefix);
+        StackRoot<Value> live_prefix(thread, positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
             new_fp[target_code->encode_reg(0)] = positional.tuple.raw_value();
@@ -5593,7 +5593,7 @@ namespace cl
         // Insertion may execute __hash__ or __eq__ and run reclamation. The
         // inputs are in the published caller frame, but the partial dictionary
         // is not in that frame or the accumulator yet.
-        Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+        StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
         for(uint8_t idx = 0; idx < n_items; ++idx)
         {
             Value key = fp[int32_t(reg) - int32_t(idx) * 2];

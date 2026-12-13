@@ -1636,8 +1636,8 @@ namespace cl::jit
     TEST(JitCoreBytecodeTranslator, PopulatedTruthinessCacheExitsAtMainOpcode)
     {
         TranslatorFixture fixture;
-        Root<Value> value(fixture.context.thread(),
-                          fixture.context.run_file(L"1.0"));
+        StackRoot<Value> value(fixture.context.thread(),
+                               fixture.context.run_file(L"1.0"));
         uint8_t constant =
             fixture.code_builder.allocate_constant(value.value()).value();
         fixture.code_builder.emit_lda_constant(0, constant).value();

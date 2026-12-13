@@ -38,7 +38,8 @@ namespace cl
         assert(native_inline_slot_capacity_is_valid(
             NativeLayoutId::Exception, root->get_inline_slot_capacity()));
         (void)root;
-        Root<TValue<Tuple>> args(thread, thread->make_object_value<Tuple>(0));
+        StackRoot<TValue<Tuple>> args(thread,
+                                      thread->make_object_value<Tuple>(0));
         return thread->make_internal_value<ExceptionObject>(cls.extract(),
                                                             args.value());
     }
@@ -56,7 +57,8 @@ namespace cl
         assert(native_inline_slot_capacity_is_valid(
             NativeLayoutId::StopIteration, root->get_inline_slot_capacity()));
         (void)root;
-        Root<TValue<Tuple>> args(thread, thread->make_object_value<Tuple>(0));
+        StackRoot<TValue<Tuple>> args(thread,
+                                      thread->make_object_value<Tuple>(0));
         return thread->make_internal_value<StopIterationObject>(cls.extract(),
                                                                 args.value());
     }
@@ -65,7 +67,8 @@ namespace cl
                                    TValue<Exception> exception)
     {
         ThreadState::ActivationScope activation(thread);
-        Root<TValue<Tuple>> args(thread, exception.extract()->args.value());
+        StackRoot<TValue<Tuple>> args(thread,
+                                      exception.extract()->args.value());
         if(args.extract()->empty())
         {
             return thread->get_machine()
@@ -157,7 +160,8 @@ namespace cl
             CL_TRY(TValue<Exception>::from_value_or_raise(
                 self, L"TypeError",
                 L"BaseException.__repr__ expects an exception receiver"));
-        Root<TValue<Tuple>> args(thread, exception.extract()->args.value());
+        StackRoot<TValue<Tuple>> args(thread,
+                                      exception.extract()->args.value());
         StringBuilder builder;
         builder.append_string(
             exception.extract()->get_shape()->get_class()->get_name());
@@ -301,7 +305,7 @@ namespace cl
         assert(is_subclass_of(
             cls.extract(),
             thread->class_for_native_layout(NativeLayoutId::StopIteration)));
-        Root<TValue<Tuple>> retained_args(thread, args);
+        StackRoot<TValue<Tuple>> retained_args(thread, args);
         return thread->make_internal_value<StopIterationObject>(
             cls.extract(), retained_args.value());
     }
@@ -321,15 +325,15 @@ namespace cl
         if(cls.extract()->instance_native_layout_id() ==
            NativeLayoutId::OSError)
         {
-            Root<TValue<Tuple>> retained_args(thread, args);
-            Root<TValue<OSErrorObject>> object(
+            StackRoot<TValue<Tuple>> retained_args(thread, args);
+            StackRoot<TValue<OSErrorObject>> object(
                 thread, allocate_default_os_error(thread, cls));
             // Generic exception factories preserve their ordinary args
             // contract.
             object.extract()->args = retained_args.value();
             return TValue<Exception>::from_value_assumed(object.raw_value());
         }
-        Root<TValue<Tuple>> retained_args(thread, args);
+        StackRoot<TValue<Tuple>> retained_args(thread, args);
         return TValue<Exception>::from_value_assumed(
             thread
                 ->make_internal_value<ExceptionObject>(cls.extract(),
@@ -340,7 +344,8 @@ namespace cl
     TValue<Exception> make_exception_object_no_args(ThreadState *thread,
                                                     TValue<ClassObject> cls)
     {
-        Root<TValue<Tuple>> args(thread, thread->make_object_value<Tuple>(0));
+        StackRoot<TValue<Tuple>> args(thread,
+                                      thread->make_object_value<Tuple>(0));
         return make_exception_object(thread, cls, args.value());
     }
 
@@ -349,8 +354,9 @@ namespace cl
                                                      Value arg)
     {
         arg.assert_not_vm_sentinel();
-        Root<Value> retained_arg(thread, arg);
-        Root<TValue<Tuple>> args(thread, thread->make_object_value<Tuple>(1));
+        StackRoot<Value> retained_arg(thread, arg);
+        StackRoot<TValue<Tuple>> args(thread,
+                                      thread->make_object_value<Tuple>(1));
         args.extract()->initialize_item_unchecked(0, retained_arg.raw_value());
         return make_exception_object(thread, cls, args.value());
     }
@@ -367,7 +373,8 @@ namespace cl
     make_stop_iteration_object_no_value(ThreadState *thread,
                                         TValue<ClassObject> cls)
     {
-        Root<TValue<Tuple>> args(thread, thread->make_object_value<Tuple>(0));
+        StackRoot<TValue<Tuple>> args(thread,
+                                      thread->make_object_value<Tuple>(0));
         return allocate_stop_iteration_object(thread, cls, args.value());
     }
 
@@ -376,8 +383,9 @@ namespace cl
                                           TValue<ClassObject> cls, Value value)
     {
         value.assert_not_vm_sentinel();
-        Root<Value> retained_value(thread, value);
-        Root<TValue<Tuple>> args(thread, thread->make_object_value<Tuple>(1));
+        StackRoot<Value> retained_value(thread, value);
+        StackRoot<TValue<Tuple>> args(thread,
+                                      thread->make_object_value<Tuple>(1));
         args.extract()->initialize_item_unchecked(0,
                                                   retained_value.raw_value());
         return allocate_stop_iteration_object(thread, cls, args.value());
@@ -391,13 +399,13 @@ namespace cl
         {
             return L"InternalError: exception marker without pending exception";
         }
-        Root<Value> stop_value(thread,
-                               kind == PendingExceptionKind::StopIteration
-                                   ? thread->pending_stop_iteration_value()
-                                   : Value::not_present());
+        StackRoot<Value> stop_value(thread,
+                                    kind == PendingExceptionKind::StopIteration
+                                        ? thread->pending_stop_iteration_value()
+                                        : Value::not_present());
         TValue<ClassObject> stop_class = TValue<ClassObject>::from_oop(
             thread->class_for_native_layout(NativeLayoutId::StopIteration));
-        Root<TValue<Exception>> exception(
+        StackRoot<TValue<Exception>> exception(
             thread,
             kind == PendingExceptionKind::Object
                 ? thread->pending_exception_object()

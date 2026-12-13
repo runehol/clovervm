@@ -82,8 +82,8 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
     ThreadState::ActivationScope activation(&thread);
     CodeObject *code = context.compile_file(L"42\n");
     ASSERT_NE(nullptr, code);
-    Root<TValue<CodeObject>> program(&thread,
-                                     TValue<CodeObject>::from_oop(code));
+    StackRoot<TValue<CodeObject>> program(&thread,
+                                          TValue<CodeObject>::from_oop(code));
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
 
     auto name = vm.get_or_create_interned_string_value(L"ResourceWarning");

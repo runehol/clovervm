@@ -188,10 +188,10 @@ namespace cl
     Value ThreadState::run_clovervm_code_object(CodeObject *obj)
     {
         ActivationScope activation_scope(this);
-        Root<TValue<Function>> function(this,
-                                        this->make_object_value<Function>(
-                                            TValue<CodeObject>::from_oop(obj),
-                                            Optional<TValue<String>>::none()));
+        StackRoot<TValue<Function>> function(
+            this, this->make_object_value<Function>(
+                      TValue<CodeObject>::from_oop(obj),
+                      Optional<TValue<String>>::none()));
         return call_clovervm_function_with_args(function.value(), nullptr, 0);
     }
 

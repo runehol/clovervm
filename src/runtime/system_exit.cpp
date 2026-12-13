@@ -59,17 +59,17 @@ namespace cl
 
         void report_system_exit(ThreadState &thread, Value payload)
         {
-            Root<Value> retained_payload(&thread, payload);
+            StackRoot<Value> retained_payload(&thread, payload);
             auto *vm = thread.get_machine();
             auto name = interned_string(L"stderr");
-            Root<Value> stream(
+            StackRoot<Value> stream(
                 &thread, vm->sys_module().extract()->get_own_property(name));
             bool use_process_stderr = stream.raw_value().is_none() ||
                                       stream.raw_value().is_not_present();
-            Root<Value> writer(&thread,
-                               use_process_stderr
-                                   ? Value::not_present()
-                                   : stderr_writer(thread, stream.raw_value()));
+            StackRoot<Value> writer(
+                &thread, use_process_stderr
+                             ? Value::not_present()
+                             : stderr_writer(thread, stream.raw_value()));
             if(use_process_stderr ||
                (!writer.raw_value().is_not_present() &&
                 !writer.raw_value().is_exception_marker()))
@@ -124,7 +124,7 @@ namespace cl
                            system_exit))
             return false;
 
-        Root<TValue<Exception>> exception(&thread, pending);
+        StackRoot<TValue<Exception>> exception(&thread, pending);
         thread.clear_pending_exception();
         const bool report = output == CLOVER_SYSTEM_EXIT_REPORT;
         if(exit_code == nullptr && !report)

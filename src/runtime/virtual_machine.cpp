@@ -216,8 +216,8 @@ namespace cl
         else
         {
             ThreadState *thread = vm->get_default_thread();
-            Root<TValue<List>> arguments(thread,
-                                         thread->make_object_value<List>());
+            StackRoot<TValue<List>> arguments(
+                thread, thread->make_object_value<List>());
             arguments.extract()->reserve(argv.size());
             for(const std::wstring &argument: argv)
             {

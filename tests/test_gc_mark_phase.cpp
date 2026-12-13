@@ -504,7 +504,7 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
     list->append(cl::Value::from_oop(local));
     auto &departed = vm.make_new_thread()->young_heap_for_testing();
     auto *other = make_young(departed, 2.5);
-    cl::Root<cl::TValue<cl::Float>> other_root(
+    cl::StackRoot<cl::TValue<cl::Float>> other_root(
         &thread, cl::TValue<cl::Float>::from_oop(other));
     auto *dedicated = departed.allocate(cl::DefaultSlabSize);
     vm.pop_thread_for_testing();
@@ -662,7 +662,7 @@ TEST(GCCloverHeapAdapter, CollectionRetainsCacheTargetsUntilCleared)
     cl::ThreadState::ActivationScope activation(thread);
     auto *program = context.compile_file(L"42\n");
     ASSERT_NE(nullptr, program);
-    cl::Root<cl::TValue<cl::CodeObject>> code(
+    cl::StackRoot<cl::TValue<cl::CodeObject>> code(
         thread, cl::TValue<cl::CodeObject>::from_oop(program));
     auto collect = [&] {
         vm.safepoint_requests().request(cl::SafepointAction::Collection);
@@ -684,7 +684,8 @@ TEST(GCCloverHeapAdapter, CollectionRetainsCacheTargetsUntilCleared)
     };
     auto *neighbor = make_cell();
     cl::ScopedRoot cell_root(*thread, cl::HeapReferenceSlot(&neighbor));
-    cl::Root<cl::TValue<cl::Function>> function_root(thread, make_function());
+    cl::StackRoot<cl::TValue<cl::Function>> function_root(thread,
+                                                          make_function());
 
     // Each family is the sole strong path to its cell. The function is
     // reachable only through the ordinary call entry.
@@ -1096,8 +1097,8 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
     auto name = vm.get_or_create_interned_string_value(L"WideOverflow");
     auto *cls = thread->make_internal_raw<ClassObject>(
         name, 0, vm.object_class(), NativeLayoutId::Instance);
-    Root<TValue<Instance>> instance(thread,
-                                    thread->make_internal_value<Instance>(cls));
+    StackRoot<TValue<Instance>> instance(
+        thread, thread->make_internal_value<Instance>(cls));
 
     // Exercise real backing growth without constructing a long transition
     // chain.

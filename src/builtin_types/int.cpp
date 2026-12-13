@@ -272,7 +272,7 @@ namespace cl
         }
         Value converted_value = convert_to_exact_int(thread, obj);
         CL_PROPAGATE_EXCEPTION(converted_value);
-        Root<Value> converted(thread, converted_value);
+        StackRoot<Value> converted(thread, converted_value);
         SmiViewStorage storage;
         ConstBigIntView view =
             intlike_value_bigint_view(converted.value(), &storage);
@@ -594,7 +594,7 @@ namespace cl
         IntByteSignedness signedness = is_signed == Value::True()
                                            ? IntByteSignedness::Signed
                                            : IntByteSignedness::Unsigned;
-        Root<Value> receiver(thread, self);
+        StackRoot<Value> receiver(thread, self);
         SmiViewStorage smi_storage;
         {
             ConstBigIntView view =
@@ -608,9 +608,9 @@ namespace cl
                     L"OverflowError", L"int too big to convert");
         }
 
-        Root<TValue<Bytes>> output(thread,
-                                   thread->make_object_value<Bytes>(
-                                       TValue<SMI>::from_smi(length_value)));
+        StackRoot<TValue<Bytes>> output(
+            thread, thread->make_object_value<Bytes>(
+                        TValue<SMI>::from_smi(length_value)));
         // Acquire the payload pointers after allocation and fill synchronously.
         write_int_bytes(
             intlike_value_bigint_view(receiver.value(), &smi_storage),
@@ -2408,11 +2408,11 @@ namespace cl
         ThreadState *thread = vm->get_default_thread();
         SMIAbsHandler::register_with(*vm);
         BigIntAbsHandler::register_with(*vm);
-        Root<TValue<Tuple>> int_new_defaults(
+        StackRoot<TValue<Tuple>> int_new_defaults(
             thread, thread->make_object_value<Tuple>(1));
         int_new_defaults.extract()->initialize_item_unchecked(
             0, Value::from_smi(0));
-        Root<TValue<Tuple>> int_pow_defaults(
+        StackRoot<TValue<Tuple>> int_pow_defaults(
             thread, thread->make_object_value<Tuple>(1));
         int_pow_defaults.extract()->initialize_item_unchecked(0, Value::None());
         BuiltinIntrinsicMethod methods[] = {
@@ -2709,7 +2709,7 @@ namespace cl
             vm->get_or_create_interned_string_value(L"_clover_int_from_bytes"));
         if(!has_native_layout<Function>(from_bytes))
             fatal("missing int.from_bytes Python method");
-        Root<TValue<ClassMethod>> descriptor(
+        StackRoot<TValue<ClassMethod>> descriptor(
             thread, vm->get_default_thread()->make_object_value<ClassMethod>(
                         from_bytes));
         if(!vm->int_class()->define_own_property(

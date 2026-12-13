@@ -151,7 +151,8 @@ TEST(BigInt, IntSubclassSmallValuesRemainHeapBigInts)
     {
         std::wstring source =
             L"class I(int): pass\nx = I(" + std::to_wstring(value) + L")\nx\n";
-        Root<Value> result(context.thread(), context.run_file(source.c_str()));
+        StackRoot<Value> result(context.thread(),
+                                context.run_file(source.c_str()));
         ASSERT_FALSE(result.value().is_exception_marker());
         ASSERT_TRUE(has_native_layout<BigInt>(result.value()));
         EXPECT_FALSE(result.value().is_smi());
@@ -334,7 +335,7 @@ TEST(BigInt, IntValueFromDoubleBuildsExactLargeIntegers)
         auto result = int_value_from_double(context.thread(), sample.input);
         ASSERT_FALSE(result.has_exception());
         ASSERT_TRUE(has_native_layout<BigInt>(result.value()));
-        Root<Value> value(context.thread(), result.value());
+        StackRoot<Value> value(context.thread(), result.value());
         EXPECT_EQ(std::wstring(sample.expected),
                   int_value_decimal(value.value()));
     }
@@ -350,7 +351,7 @@ TEST(BigInt, IntValueFromDoubleHandlesLargestFiniteValues)
         auto result = int_value_from_double(context.thread(), input);
         ASSERT_FALSE(result.has_exception());
         ASSERT_TRUE(has_native_layout<BigInt>(result.value()));
-        Root<Value> value(context.thread(), result.value());
+        StackRoot<Value> value(context.thread(), result.value());
         ConstBigIntView view = value.value().get_ptr<BigInt>()->view();
         EXPECT_TRUE(is_normalized_bigint_view(view));
         ASSERT_EQ(32u, view.n_digits);
@@ -1132,7 +1133,7 @@ TEST(BigInt, LengthValidationAcceptsBoxedPayloadsThroughInt64Max)
                                   : value.get_smi(),
                   result.value());
     }
-    Root<Value> values(context.thread(), context.run_file(LR"(
+    StackRoot<Value> values(context.thread(), context.run_file(LR"(
 class I(int):
     def __bool__(self):
         raise AssertionError
@@ -1178,7 +1179,8 @@ TEST(BigInt, LengthValidationRejectsInvalidNegativeAndOverflowResults)
     for(const InvalidLength &test_case: cases)
     {
         SCOPED_TRACE(test_case.source);
-        Root<Value> value(context.thread(), context.run_file(test_case.source));
+        StackRoot<Value> value(context.thread(),
+                               context.run_file(test_case.source));
         ASSERT_FALSE(value.value().is_exception_marker());
         auto result = validate_length_result(value.value());
         ASSERT_TRUE(result.has_exception());
@@ -1221,10 +1223,10 @@ TEST(BigInt, TrueDivisionRoundsTheRatioOnce)
     {
         SCOPED_TRACE(test_case.numerator);
         SCOPED_TRACE(test_case.denominator);
-        Root<Value> numerator(context.thread(),
-                              context.run_file(test_case.numerator));
-        Root<Value> denominator(context.thread(),
-                                context.run_file(test_case.denominator));
+        StackRoot<Value> numerator(context.thread(),
+                                   context.run_file(test_case.numerator));
+        StackRoot<Value> denominator(context.thread(),
+                                     context.run_file(test_case.denominator));
         SmiViewStorage numerator_storage;
         SmiViewStorage denominator_storage;
         auto result = bigint_true_divide(
@@ -1235,7 +1237,7 @@ TEST(BigInt, TrueDivisionRoundsTheRatioOnce)
         EXPECT_EQ(std::bit_cast<uint64_t>(test_case.expected),
                   std::bit_cast<uint64_t>(result.value()));
     }
-    Root<Value> huge(context.thread(), context.run_file(L"2**1024"));
+    StackRoot<Value> huge(context.thread(), context.run_file(L"2**1024"));
     SmiViewStorage storage;
     auto overflow =
         bigint_true_divide(native_cast<BigInt>(huge.value())->view(),
@@ -1262,8 +1264,8 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
     };
     const Operand operands[] = {
         {L"6", 6.0}, {L"True", 1.0}, {L"2**60", 0x1p60}, {L"2**61", 0x1p61}};
-    Root<Value> subclass(context.thread(),
-                         context.run_file(L"class I(int): pass\nI(3)\n"));
+    StackRoot<Value> subclass(context.thread(),
+                              context.run_file(L"class I(int): pass\nI(3)\n"));
     for(bool reflected: {false, true})
     {
         Value method = context.vm().int_class()->get_own_property(
@@ -1283,10 +1285,10 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
                 {
                     SCOPED_TRACE(left.expression);
                     SCOPED_TRACE(right.expression);
-                    Root<Value> a(context.thread(),
-                                  context.run_file(left.expression));
-                    Root<Value> b(context.thread(),
-                                  context.run_file(right.expression));
+                    StackRoot<Value> a(context.thread(),
+                                       context.run_file(left.expression));
+                    StackRoot<Value> b(context.thread(),
+                                       context.run_file(right.expression));
                     auto resolution =
                         resolver(&context.vm(), ShapeKey::from_value(a.value()),
                                  ShapeKey::from_value(b.value()), order,
@@ -1306,10 +1308,10 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
                                               : left.number / right.number;
                     for(int replay = 0; replay < 3; ++replay)
                     {
-                        Root<Value> result(context.thread(),
-                                           resolution.binary(context.thread(),
-                                                             a.value(),
-                                                             b.value()));
+                        StackRoot<Value> result(
+                            context.thread(),
+                            resolution.binary(context.thread(), a.value(),
+                                              b.value()));
                         ASSERT_TRUE(has_native_layout<Float>(result.value()));
                         EXPECT_EQ(expected,
                                   native_cast<Float>(result.value())->value());
@@ -1329,22 +1331,25 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
         }
     }
 
-    Root<TValue<Function>> function(
+    StackRoot<TValue<Function>> function(
         context.thread(), TValue<Function>::from_value_assumed(context.run_file(
                               L"def divide(a, b): return a / b\ndivide\n")));
-    Root<Value> huge(context.thread(), context.run_file(L"10**400"));
-    Root<Value> larger(context.thread(), context.run_file(L"10**800"));
+    StackRoot<Value> huge(context.thread(), context.run_file(L"10**400"));
+    StackRoot<Value> larger(context.thread(), context.run_file(L"10**800"));
     for(const Operand &left: operands)
     {
         for(const Operand &right: operands)
         {
-            Root<Value> a(context.thread(), context.run_file(left.expression));
-            Root<Value> b(context.thread(), context.run_file(right.expression));
+            StackRoot<Value> a(context.thread(),
+                               context.run_file(left.expression));
+            StackRoot<Value> b(context.thread(),
+                               context.run_file(right.expression));
             for(int replay = 0; replay < 3; ++replay)
             {
-                Root<Value> result(context.thread(),
-                                   context.thread()->call_clovervm_function(
-                                       function.value(), a.value(), b.value()));
+                StackRoot<Value> result(
+                    context.thread(),
+                    context.thread()->call_clovervm_function(
+                        function.value(), a.value(), b.value()));
                 ASSERT_TRUE(has_native_layout<Float>(result.value()));
                 EXPECT_EQ(left.number / right.number,
                           native_cast<Float>(result.value())->value());
@@ -1361,7 +1366,7 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
     // Zero and overflow errors must propagate through already-warm handlers.
     for(int replay = 0; replay < 3; ++replay)
     {
-        Root<Value> success(
+        StackRoot<Value> success(
             context.thread(),
             context.thread()->call_clovervm_function(
                 function.value(), Value::from_smi(3), Value::from_smi(2)));
@@ -1372,9 +1377,10 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
         expect_pending_exception(context.thread(), L"ZeroDivisionError",
                                  L"division by zero");
         context.thread()->clear_pending_exception();
-        Root<Value> balanced(context.thread(),
-                             context.thread()->call_clovervm_function(
-                                 function.value(), huge.value(), huge.value()));
+        StackRoot<Value> balanced(
+            context.thread(),
+            context.thread()->call_clovervm_function(
+                function.value(), huge.value(), huge.value()));
         ASSERT_TRUE(has_native_layout<Float>(balanced.value()));
         Value overflow = context.thread()->call_clovervm_function(
             function.value(), larger.value(), huge.value());

@@ -534,10 +534,10 @@ TEST(Interpreter, truthiness_conversion_handles_float_truthiness)
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation(test_context.thread());
 
-    Root<TValue<Float>> zero(
+    StackRoot<TValue<Float>> zero(
         test_context.thread(),
         test_context.thread()->make_object_value<Float>(0.0));
-    Root<TValue<Float>> one(
+    StackRoot<TValue<Float>> one(
         test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.0));
     test_context.vm().safepoint_requests().request(
@@ -2413,9 +2413,9 @@ class OnlyEq(Plain):
     ASSERT_FALSE(context.thread()
                      ->run_clovervm_code_object(classes)
                      .is_exception_marker());
-    Root<Value> values[] = {{context.thread(), Value::None()},
-                            {context.thread(), Value::None()},
-                            {context.thread(), Value::None()}};
+    StackRoot<Value> values[] = {{context.thread(), Value::None()},
+                                 {context.thread(), Value::None()},
+                                 {context.thread(), Value::None()}};
     const wchar_t *class_names[] = {L"Plain", L"Derived", L"OnlyEq"};
     for(size_t idx = 0; idx < 3; ++idx)
     {
@@ -2487,10 +2487,10 @@ TEST(Interpreter, sequence_search_methods_bypass_subclass_storage_overrides)
         classes, interned_string(L"HostileTuple"));
     ASSERT_TRUE(has_native_layout<ClassObject>(list_class));
     ASSERT_TRUE(has_native_layout<ClassObject>(tuple_class));
-    Root<TValue<ClassObject>> native_list_class(
+    StackRoot<TValue<ClassObject>> native_list_class(
         test_context.thread(),
         TValue<ClassObject>::from_value_assumed(list_class));
-    Root<TValue<ClassObject>> native_tuple_class(
+    StackRoot<TValue<ClassObject>> native_tuple_class(
         test_context.thread(),
         TValue<ClassObject>::from_value_assumed(tuple_class));
     EXPECT_EQ(NativeLayoutId::List,
@@ -2501,14 +2501,15 @@ TEST(Interpreter, sequence_search_methods_bypass_subclass_storage_overrides)
               native_list_class.extract()->get_instance_inline_slot_capacity());
     EXPECT_EQ(
         0u, native_tuple_class.extract()->get_instance_inline_slot_capacity());
-    Root<TValue<List>> list(test_context.thread(),
-                            test_context.thread()->make_internal_value<List>(
-                                native_list_class.extract()));
+    StackRoot<TValue<List>> list(
+        test_context.thread(), test_context.thread()->make_internal_value<List>(
+                                   native_list_class.extract()));
     list.extract()->append(Value::from_smi(7));
     list.extract()->append(Value::from_smi(8));
-    Root<TValue<Tuple>> tuple(test_context.thread(),
-                              test_context.thread()->make_internal_value<Tuple>(
-                                  native_tuple_class.extract(), 2));
+    StackRoot<TValue<Tuple>> tuple(
+        test_context.thread(),
+        test_context.thread()->make_internal_value<Tuple>(
+            native_tuple_class.extract(), 2));
     tuple.extract()->initialize_item_unchecked(0, Value::from_smi(7));
     tuple.extract()->initialize_item_unchecked(1, Value::from_smi(8));
     CodeObject *checks =
@@ -4430,11 +4431,11 @@ def read_bad(obj):
     auto global = [&](const wchar_t *name) {
         return load_global_from_module_for_test(code, interned_string(name));
     };
-    Root<TValue<Function>> reader{
+    StackRoot<TValue<Function>> reader{
         context.thread(),
         TValue<Function>::from_value_assumed(global(L"read"))};
-    Root<Value> first{context.thread(), global(L"first")};
-    Root<Value> second{context.thread(), global(L"second")};
+    StackRoot<Value> first{context.thread(), global(L"first")};
+    StackRoot<Value> second{context.thread(), global(L"second")};
     auto &cache = reader.value()
                       .extract()
                       ->code_object.extract()
@@ -4484,10 +4485,10 @@ def read_bad(obj):
     EXPECT_EQ(Value::from_smi(61), read(second.value()));
 
     native_cast<ClassObject>(global(L"Bad"))->freeze();
-    Root<Value> bad{context.thread(), global(L"bad")};
+    StackRoot<Value> bad{context.thread(), global(L"bad")};
     freeze_object(bad.value().get_ptr<Object>());
     ASSERT_TRUE(base->set_own_property(name, bad.value()).value());
-    Root<TValue<Function>> bad_reader{
+    StackRoot<TValue<Function>> bad_reader{
         context.thread(),
         TValue<Function>::from_value_assumed(global(L"read_bad"))};
     EXPECT_EQ(Value::True(), context.thread()->call_clovervm_function(
@@ -4782,11 +4783,11 @@ def store(obj, value):
     auto global = [&](const wchar_t *name) {
         return load_global_from_module_for_test(code, interned_string(name));
     };
-    Root<TValue<Function>> writer{
+    StackRoot<TValue<Function>> writer{
         context.thread(),
         TValue<Function>::from_value_assumed(global(L"store"))};
-    Root<Value> first{context.thread(), global(L"first")};
-    Root<Value> second{context.thread(), global(L"second")};
+    StackRoot<Value> first{context.thread(), global(L"first")};
+    StackRoot<Value> second{context.thread(), global(L"second")};
     auto &cache = writer.value()
                       .extract()
                       ->code_object.extract()
@@ -5050,11 +5051,11 @@ def erase(obj):
     auto global = [&](const wchar_t *name) {
         return load_global_from_module_for_test(code, interned_string(name));
     };
-    Root<TValue<Function>> eraser{
+    StackRoot<TValue<Function>> eraser{
         context.thread(),
         TValue<Function>::from_value_assumed(global(L"erase"))};
-    Root<Value> first{context.thread(), global(L"first")};
-    Root<Value> second{context.thread(), global(L"second")};
+    StackRoot<Value> first{context.thread(), global(L"first")};
+    StackRoot<Value> second{context.thread(), global(L"second")};
     auto &cache = eraser.value()
                       .extract()
                       ->code_object.extract()
@@ -6106,8 +6107,8 @@ TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
     ClassObject *leaf = test_context.thread()->make_internal_raw<ClassObject>(
         leaf_name, 4, mid, NativeLayoutId::Instance);
     Instance *obj = test_context.thread()->make_internal_raw<Instance>(leaf);
-    Root<TValue<Instance>> obj_owner(test_context.thread(),
-                                     TValue<Instance>::from_oop(obj));
+    StackRoot<TValue<Instance>> obj_owner(test_context.thread(),
+                                          TValue<Instance>::from_oop(obj));
 
     test_context.vm().safepoint_requests().request(
         cl::SafepointAction::Collection);
@@ -6526,13 +6527,14 @@ def outer(x):
         return leaf
     return middle
 )");
-    Root<Value> middle(thread, thread->call_clovervm_function(
-                                   TValue<Function>::from_value_assumed(outer),
-                                   Value::from_smi(37)));
+    StackRoot<Value> middle(
+        thread,
+        thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(outer), Value::from_smi(37)));
     ASSERT_TRUE(has_native_layout<Function>(middle.value()));
-    Root<Value> leaf(thread,
-                     thread->call_clovervm_function(
-                         TValue<Function>::from_value_assumed(middle.value())));
+    StackRoot<Value> leaf(
+        thread, thread->call_clovervm_function(
+                    TValue<Function>::from_value_assumed(middle.value())));
     ASSERT_TRUE(has_native_layout<Function>(leaf.value()));
     auto middle_closure = native_cast<Function>(middle.value())->closure();
     auto leaf_closure = native_cast<Function>(leaf.value())->closure();
@@ -7399,8 +7401,8 @@ TEST(Interpreter, call_clovervm_method_binds_class_function_receiver)
         NativeLayoutId::Instance);
     Instance *instance =
         test_context.thread()->make_internal_raw<Instance>(cls);
-    Root<TValue<Instance>> instance_owner(test_context.thread(),
-                                          TValue<Instance>::from_oop(instance));
+    StackRoot<TValue<Instance>> instance_owner(
+        test_context.thread(), TValue<Instance>::from_oop(instance));
     Value method = make_test_function(test_context, L"method",
                                       L"def method(self, value):\n"
                                       L"    return value + 5\n");
@@ -7428,8 +7430,8 @@ TEST(Interpreter, call_clovervm_method_calls_unbound_own_function)
         NativeLayoutId::Instance);
     Instance *instance =
         test_context.thread()->make_internal_raw<Instance>(cls);
-    Root<TValue<Instance>> instance_owner(test_context.thread(),
-                                          TValue<Instance>::from_oop(instance));
+    StackRoot<TValue<Instance>> instance_owner(
+        test_context.thread(), TValue<Instance>::from_oop(instance));
     Value method = make_test_function(test_context, L"method",
                                       L"def method():\n"
                                       L"    return 42\n");
@@ -7457,8 +7459,8 @@ TEST(Interpreter, call_clovervm_method_uses_function_call_adaptation)
         NativeLayoutId::Instance);
     Instance *instance =
         test_context.thread()->make_internal_raw<Instance>(cls);
-    Root<TValue<Instance>> instance_owner(test_context.thread(),
-                                          TValue<Instance>::from_oop(instance));
+    StackRoot<TValue<Instance>> instance_owner(
+        test_context.thread(), TValue<Instance>::from_oop(instance));
     Value method = make_test_function(test_context, L"method",
                                       L"def method(self, value=32):\n"
                                       L"    return value + 10\n");
@@ -7486,8 +7488,8 @@ TEST(Interpreter, value_repr_uses_special_method_lookup)
         NativeLayoutId::Instance);
     Instance *instance =
         test_context.thread()->make_internal_raw<Instance>(cls);
-    Root<TValue<Instance>> instance_owner(test_context.thread(),
-                                          TValue<Instance>::from_oop(instance));
+    StackRoot<TValue<Instance>> instance_owner(
+        test_context.thread(), TValue<Instance>::from_oop(instance));
     Value class_repr = make_test_function(test_context, L"class_repr",
                                           L"def class_repr(self):\n"
                                           L"    return 'class repr'\n");
@@ -7597,8 +7599,9 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
         test_context.vm().get_or_create_interned_string_value(L"a'b\n");
     expect_method_string(string.raw_value(), dunder_repr_name, L"'a\\'b\\n'");
 
-    Root<TValue<List>> list(test_context.thread(),
-                            test_context.thread()->make_object_value<List>());
+    StackRoot<TValue<List>> list(
+        test_context.thread(),
+        test_context.thread()->make_object_value<List>());
     list.extract()->append(Value::from_smi(42));
     list.extract()->append(Value::True());
     list.extract()->append(Value::None());
@@ -7622,7 +7625,7 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
     expect_method_string(Value::from_oop(tuple), dunder_str_name,
                          L"(42, 'a\\'b\\n')");
 
-    Root<TValue<Dict>> dict_owner(
+    StackRoot<TValue<Dict>> dict_owner(
         test_context.thread(),
         test_context.thread()->make_object_value<Dict>());
     Dict *dict = dict_owner.extract();
@@ -7665,7 +7668,7 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
         class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
-    Root<TValue<Instance>> instance(
+    StackRoot<TValue<Instance>> instance(
         test_context.thread(),
         test_context.thread()->make_internal_value<Instance>(cls));
     expect_method_string(instance.raw_value(), dunder_repr_name,
@@ -7967,7 +7970,7 @@ TEST(Interpreter,
     Value arg = load_global_from_module_for_test(code, interned_string(L"arg"));
     TValue<ClassObject> cls = TValue<ClassObject>::from_oop(
         thread->class_for_builtin_name(L"TypeError"));
-    Root<TValue<Exception>> exception(
+    StackRoot<TValue<Exception>> exception(
         thread, make_exception_object_with_arg(thread, cls, arg));
     EXPECT_EQ(Value::from_smi(0), load_attr(arg, interned_string(L"calls")));
     EXPECT_EQ(arg, exception.extract()->args.extract()->item_unchecked(0));
@@ -8284,7 +8287,7 @@ TEST(Interpreter, generic_special_method_preserves_explicit_arguments)
         L"<test-special-method>");
     ModuleObject *module = context.make_test_module_object(
         name, context.vm().global_builtins_module().raw_value());
-    Root<TValue<ModuleObject>> module_owner(
+    StackRoot<TValue<ModuleObject>> module_owner(
         context.thread(), TValue<ModuleObject>::from_oop(module));
     auto code = context.thread()->compile_in_module(
         LR"(
@@ -9578,15 +9581,15 @@ class E(Exception): pass
         return load_global_from_module_for_test(classes, interned_string(name))
             .get_ptr<ClassObject>();
     };
-    Root<TValue<List>> xs(
+    StackRoot<TValue<List>> xs(
         context.thread(),
         context.thread()->make_internal_value<List>(cls(L"L")));
     xs.extract()->append(Value::from_smi(7));
-    Root<TValue<Tuple>> ys(
+    StackRoot<TValue<Tuple>> ys(
         context.thread(),
         context.thread()->make_internal_value<Tuple>(cls(L"T"), 1));
     ys.extract()->initialize_item_unchecked(0, Value::from_smi(8));
-    Root<TValue<Dict>> ds(
+    StackRoot<TValue<Dict>> ds(
         context.thread(),
         context.thread()->make_internal_value<Dict>(cls(L"D")));
     ASSERT_FALSE(ds.extract()
@@ -9594,13 +9597,13 @@ class E(Exception): pass
                                 interned_string(L"first").raw_value(),
                                 Value::from_smi(99))
                      .has_exception());
-    Root<TValue<Float>> fs(
+    StackRoot<TValue<Float>> fs(
         context.thread(),
         context.thread()->make_internal_value<Float>(cls(L"F"), 1.5));
-    Root<TValue<String>> ss(context.thread(),
-                            context.thread()->make_internal_value<String>(
-                                cls(L"S"), std::wstring(L"payload")));
-    Root<TValue<Exception>> e(
+    StackRoot<TValue<String>> ss(context.thread(),
+                                 context.thread()->make_internal_value<String>(
+                                     cls(L"S"), std::wstring(L"payload")));
+    StackRoot<TValue<Exception>> e(
         context.thread(),
         make_exception_object_with_arg(context.thread(),
                                        TValue<ClassObject>::from_oop(cls(L"E")),
@@ -9827,7 +9830,7 @@ TEST(Interpreter, float_objects_have_builtin_class_and_string_methods)
     ThreadState::ActivationScope activation_scope(test_context.thread());
 
     test_context.vm().set_fire_every_safepoint_for_testing(true);
-    Root<TValue<Float>> receiver(
+    StackRoot<TValue<Float>> receiver(
         test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.5));
     Value value = receiver.raw_value();
@@ -9904,7 +9907,7 @@ TEST(Interpreter, float_objects_have_builtin_class_and_string_methods)
         value, dunder_eq_name,
         test_context.thread()->make_object_value<Float>(1.5).raw_value());
     EXPECT_EQ(Value::True(), equal_float);
-    Root<TValue<Float>> one_receiver(
+    StackRoot<TValue<Float>> one_receiver(
         test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.0));
     Value one_value = one_receiver.raw_value();
@@ -10299,7 +10302,7 @@ TEST(Interpreter, python_defined_hash_builtin_matches_runtime_string_hash)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation(test_context.thread());
-    Root<TValue<String>> abc(
+    StackRoot<TValue<String>> abc(
         test_context.thread(),
         test_context.thread()->make_object_value<String>(L"abc"));
     test_context.vm().set_fire_every_safepoint_for_testing(true);
@@ -11034,13 +11037,13 @@ TEST(Interpreter, int_bool_resolver_registers_allocation_free_exact_handlers)
                         ->code_object.extract()
                         ->trusted_handler_resolver;
     ASSERT_NE(nullptr, resolver);
-    Root<Value> boxed_zero(
+    StackRoot<Value> boxed_zero(
         context.thread(),
         context.thread()
             ->make_object_value<BigInt>(UninitializedBigIntDigitsTag{}, 0,
                                         signum_t{0})
             .raw_value());
-    Root<Value> large(context.thread(), context.run_file(L"2**100\n"));
+    StackRoot<Value> large(context.thread(), context.run_file(L"2**100\n"));
     ASSERT_TRUE(has_native_layout<BigInt>(large.value()));
     for(Value value: {Value::from_smi(0), Value::from_smi(-1), Value::False(),
                       Value::True(), boxed_zero.value(), large.value()})
@@ -11060,8 +11063,8 @@ TEST(Interpreter, int_bool_resolver_registers_allocation_free_exact_handlers)
         ASSERT_TRUE(metadata.has_value());
         EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
     }
-    Root<Value> subclass(context.thread(),
-                         context.run_file(L"class I(int): pass\nI(0)\n"));
+    StackRoot<Value> subclass(context.thread(),
+                              context.run_file(L"class I(int): pass\nI(0)\n"));
     ASSERT_TRUE(has_native_layout<BigInt>(subclass.value()));
     EXPECT_FALSE(resolver(&context.vm(), ShapeKey::from_value(subclass.value()),
                           ShapeKey::from_value(Value::not_present()),
@@ -11088,7 +11091,7 @@ TEST(Interpreter, truthiness_walker_selects_methods_without_calling_python)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Root<Value> values(context.thread(), context.run_file(LR"(
+    StackRoot<Value> values(context.thread(), context.run_file(LR"(
 class Both:
     def __bool__(self): raise AssertionError
     def __len__(self): raise AssertionError
@@ -11136,7 +11139,8 @@ TEST(Interpreter,
                               Value::True(), Value::True()};
     for(size_t idx = 0; idx < std::size(sources); ++idx)
     {
-        Root<Value> receiver(context.thread(), context.run_file(sources[idx]));
+        StackRoot<Value> receiver(context.thread(),
+                                  context.run_file(sources[idx]));
         auto selected = walk_truthiness_for_test(context, receiver.value());
         ASSERT_EQ(OperatorWalkStatus::CallTrustedHandler, selected.status);
         EXPECT_EQ(TruthResultKind::Bool,
@@ -11150,7 +11154,8 @@ TEST(Interpreter,
         ASSERT_TRUE(metadata.has_value());
         EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
     }
-    Root<Value> receiver(context.thread(), context.run_file(L"object()\n"));
+    StackRoot<Value> receiver(context.thread(),
+                              context.run_file(L"object()\n"));
     auto uncached = walk_operator_table<NotImplementedPolicy::ReturnValue>(
         context.thread(), OperatorDispatchTableId::Truthiness, 0,
         OperatorCacheability::Uncacheable, receiver.value(),
@@ -11165,8 +11170,8 @@ TEST(Interpreter,
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Root<Value> values(context.thread(),
-                       context.run_file(L"([], (), {}, '', b'')\n"));
+    StackRoot<Value> values(context.thread(),
+                            context.run_file(L"([], (), {}, '', b'')\n"));
     ASSERT_TRUE(has_native_layout<Tuple>(values.value()));
     Tuple *tuple = values.value().get_ptr<Tuple>();
     for(size_t idx = 0; idx < tuple->size(); ++idx)
@@ -11201,7 +11206,7 @@ TEST(Interpreter, truthiness_walker_does_not_fall_back_from_present_bad_methods)
     };
     for(const wchar_t *source: sources)
     {
-        Root<Value> receiver(context.thread(), context.run_file(source));
+        StackRoot<Value> receiver(context.thread(), context.run_file(source));
         ASSERT_FALSE(receiver.value().is_exception_marker());
         auto selected = walk_truthiness_for_test(context, receiver.value());
         EXPECT_EQ(OperatorWalkStatus::PropagatePendingException,
@@ -11229,7 +11234,7 @@ TEST(Interpreter, truthiness_walker_retains_callable_after_arithmetic_skip_hint)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Root<Value> receiver(
+    StackRoot<Value> receiver(
         context.thread(),
         context.run_file(
             L"class C:\n    def __bool__(self): return NotImplemented\n    def "
@@ -11346,7 +11351,8 @@ TEST(Interpreter, to_bool_dispatches_heap_values_and_validates_lengths)
     };
     for(const auto &item: cases)
     {
-        Root<Value> receiver(context.thread(), context.run_file(item.source));
+        StackRoot<Value> receiver(context.thread(),
+                                  context.run_file(item.source));
         ASSERT_FALSE(receiver.value().is_exception_marker());
         for(Bytecode opcode: {Bytecode::ToBool, Bytecode::ToBoolNot})
         {
@@ -11398,8 +11404,8 @@ TEST(Interpreter, to_bool_propagates_callback_and_return_validation_errors)
         std::wstring source = L"class C:\n    ";
         source += item.body;
         source += L"\nC()\n";
-        Root<Value> receiver(context.thread(),
-                             context.run_file(source.c_str()));
+        StackRoot<Value> receiver(context.thread(),
+                                  context.run_file(source.c_str()));
         ASSERT_FALSE(receiver.value().is_exception_marker());
         for(Bytecode opcode: {Bytecode::ToBool, Bytecode::ToBoolNot})
         {
@@ -11649,10 +11655,10 @@ with_property = WithProperty()
     };
 
     MethodLoadTestCode test = make_method_load_test_code(context);
-    Root<TValue<Function>> load(thread,
-                                thread->make_object_value<Function>(
-                                    TValue<CodeObject>::from_oop(test.code),
-                                    Optional<TValue<String>>::none()));
+    StackRoot<TValue<Function>> load(
+        thread, thread->make_object_value<Function>(
+                    TValue<CodeObject>::from_oop(test.code),
+                    Optional<TValue<String>>::none()));
     auto check_pair = [&](Value base, Value callable, Value receiver) {
         EXPECT_EQ(callable, thread->call_clovervm_function(load.value(), base,
                                                            Value::False()));
@@ -11719,7 +11725,7 @@ with_property = WithProperty()
     attr_builder.emit_load_attr(0, 0, attr_name).value();
     attr_builder.emit_return(0).value();
     CodeObject *attr_code = attr_builder.finalize().value();
-    Root<TValue<Function>> load_attr(
+    StackRoot<TValue<Function>> load_attr(
         thread, thread->make_object_value<Function>(
                     TValue<CodeObject>::from_oop(attr_code),
                     Optional<TValue<String>>::none()));
@@ -11753,7 +11759,7 @@ with_property = WithProperty()
 
     MethodLoadTestCode none_test =
         make_method_load_test_code(context, L"__str__");
-    Root<TValue<Function>> load_none(
+    StackRoot<TValue<Function>> load_none(
         thread, thread->make_object_value<Function>(
                     TValue<CodeObject>::from_oop(none_test.code),
                     Optional<TValue<String>>::none()));
@@ -11807,12 +11813,12 @@ class C:
 
 C()
 )");
-    Root<Value> rooted_base(thread, base);
+    StackRoot<Value> rooted_base(thread, base);
     MethodLoadTestCode test = make_method_load_test_code(context);
-    Root<TValue<Function>> load(thread,
-                                thread->make_object_value<Function>(
-                                    TValue<CodeObject>::from_oop(test.code),
-                                    Optional<TValue<String>>::none()));
+    StackRoot<TValue<Function>> load(
+        thread, thread->make_object_value<Function>(
+                    TValue<CodeObject>::from_oop(test.code),
+                    Optional<TValue<String>>::none()));
     MethodLoadReturnCheck check{test.code, test.load_pc + 4};
     context.vm().set_safepoint_callback_for_testing(
         check_method_load_return_safepoint, &check);
@@ -11870,10 +11876,10 @@ failing = Failing()
     };
 
     MethodLoadTestCode test = make_method_load_test_code(context);
-    Root<TValue<Function>> load(thread,
-                                thread->make_object_value<Function>(
-                                    TValue<CodeObject>::from_oop(test.code),
-                                    Optional<TValue<String>>::none()));
+    StackRoot<TValue<Function>> load(
+        thread, thread->make_object_value<Function>(
+                    TValue<CodeObject>::from_oop(test.code),
+                    Optional<TValue<String>>::none()));
     store_global_to_module_for_test(context, module, L"load",
                                     load.value().raw_value());
     context.vm().set_fire_every_safepoint_for_testing(true);
@@ -11935,8 +11941,8 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
         }
         if(opcode == Bytecode::CallMethodKeyword)
         {
-            Root<TValue<Tuple>> names(thread,
-                                      thread->make_object_value<Tuple>(1));
+            StackRoot<TValue<Tuple>> names(thread,
+                                           thread->make_object_value<Tuple>(1));
             names.extract()->initialize_item_unchecked(
                 0, interned_string(L"flag").raw_value());
             uint8_t names_idx =
@@ -12001,10 +12007,10 @@ class ClassMethod:
         bool keyword = opcode == Bytecode::CallMethodKeyword;
         MethodCallTestCode test =
             make_method_call_test_code(context, opcode, 1, L"method");
-        Root<TValue<Function>> call(thread,
-                                    thread->make_object_value<Function>(
-                                        TValue<CodeObject>::from_oop(test.code),
-                                        Optional<TValue<String>>::none()));
+        StackRoot<TValue<Function>> call(
+            thread, thread->make_object_value<Function>(
+                        TValue<CodeObject>::from_oop(test.code),
+                        Optional<TValue<String>>::none()));
         BytecodeInstruction instruction =
             decode_instruction(*test.code, test.call_pc);
         ASSERT_EQ(opcode, instruction.semantic_opcode());
@@ -12090,10 +12096,10 @@ def plain_keyword(*, flag):
         bool keyword = opcode == Bytecode::CallMethodKeyword;
         MethodCallTestCode test =
             make_method_call_test_code(context, opcode, 0, std::nullopt);
-        Root<TValue<Function>> call(thread,
-                                    thread->make_object_value<Function>(
-                                        TValue<CodeObject>::from_oop(test.code),
-                                        Optional<TValue<String>>::none()));
+        StackRoot<TValue<Function>> call(
+            thread, thread->make_object_value<Function>(
+                        TValue<CodeObject>::from_oop(test.code),
+                        Optional<TValue<String>>::none()));
         Value bound = global(keyword ? L"bound_keyword" : L"bound_positional");
         Value plain = global(keyword ? L"plain_keyword" : L"plain_positional");
         for(int i = 0; i < 2; ++i)
@@ -12157,10 +12163,10 @@ second = Receiver()
     {
         MethodCallTestCode test = make_method_call_test_code(
             context, Bytecode::CallMethodKeyword, 2, test_case.attribute);
-        Root<TValue<Function>> call(thread,
-                                    thread->make_object_value<Function>(
-                                        TValue<CodeObject>::from_oop(test.code),
-                                        Optional<TValue<String>>::none()));
+        StackRoot<TValue<Function>> call(
+            thread, thread->make_object_value<Function>(
+                        TValue<CodeObject>::from_oop(test.code),
+                        Optional<TValue<String>>::none()));
         const KeywordCallInlineCache &cache =
             test.code->inline_caches.keyword_call_caches[0];
         for(Value receiver: {first, second, first})
@@ -12787,7 +12793,7 @@ TEST(Interpreter,
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Root<Value> receiver(
+    StackRoot<Value> receiver(
         context.thread(),
         context.run_file(
             L"def ping(): pass\nclass C:\n    def __bool__(self):\n"
@@ -13062,7 +13068,7 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
     ThreadState::ActivationScope activation(context.thread());
     for(bool answer: {false, true})
     {
-        Root<Value> receiver(
+        StackRoot<Value> receiver(
             context.thread(),
             context.run_file(
                 answer ? L"def ping(): pass\nclass C:\n    def "
@@ -13150,10 +13156,10 @@ TEST(Interpreter, sequence_ordering_resolvers_preserve_operand_order)
         {context.vm().list_class(), context.vm().tuple_class()})
     {
         bool is_list = cls == context.vm().list_class();
-        Root<Value> left(context.thread(),
-                         context.run_file(is_list ? L"[1]\n" : L"(1,)\n"));
-        Root<Value> right(context.thread(),
-                          context.run_file(is_list ? L"[2]\n" : L"(2,)\n"));
+        StackRoot<Value> left(context.thread(),
+                              context.run_file(is_list ? L"[1]\n" : L"(1,)\n"));
+        StackRoot<Value> right(
+            context.thread(), context.run_file(is_list ? L"[2]\n" : L"(2,)\n"));
         for(const wchar_t *name: {L"__lt__", L"__le__", L"__gt__", L"__ge__"})
         {
             SCOPED_TRACE(name);
@@ -13613,7 +13619,7 @@ TEST(Interpreter, cell_opcodes_box_and_update_slots)
     }
     builder.emit_return(0).value();
     auto code = TValue<CodeObject>::from_oop(builder.finalize().value());
-    Root<TValue<Function>> function(
+    StackRoot<TValue<Function>> function(
         thread, thread->make_object_value<Function>(
                     code, Optional<TValue<String>>::none()));
 
@@ -13660,15 +13666,15 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
             }
             uint32_t slot = scope->register_slot_index_for_write(
                 context.vm().get_or_create_interned_string_value(L"x"));
-            Root<TValue<Cell>> cell(
+            StackRoot<TValue<Cell>> cell(
                 thread, thread->make_object_value<Cell>(Value::not_present()));
-            Root<Optional<TValue<Tuple>>> closure(
+            StackRoot<Optional<TValue<Tuple>>> closure(
                 thread, Optional<TValue<Tuple>>::none());
             if(binding != Binding::OwnLocal)
             {
                 builder.set_n_freevars(1);
-                Root<TValue<Tuple>> cells(thread,
-                                          thread->make_object_value<Tuple>(1));
+                StackRoot<TValue<Tuple>> cells(
+                    thread, thread->make_object_value<Tuple>(1));
                 cells.extract()->initialize_item_unchecked(0, cell.raw_value());
                 closure = Optional<TValue<Tuple>>::some(cells.value());
             }
@@ -13693,7 +13699,7 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
             builder.emit_return(0).value();
             auto code =
                 TValue<CodeObject>::from_oop(builder.finalize().value());
-            Root<TValue<Function>> function(
+            StackRoot<TValue<Function>> function(
                 thread, thread->make_object_value<Function>(
                             code, Optional<TValue<String>>::none(),
                             Optional<TValue<Tuple>>::none(), closure.value()));
@@ -13746,15 +13752,16 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
     }
     builder.emit_return(0).value();
     CodeObject *code = builder.finalize().value();
-    Root<TValue<Tuple>> defaults(thread, thread->make_object_value<Tuple>(1));
+    StackRoot<TValue<Tuple>> defaults(thread,
+                                      thread->make_object_value<Tuple>(1));
     defaults.extract()->initialize_item_unchecked(0, Value::from_smi(91));
 
-    Root<Value> functions[] = {{thread, Value::None()},
-                               {thread, Value::None()}};
+    StackRoot<Value> functions[] = {{thread, Value::None()},
+                                    {thread, Value::None()}};
     for(int32_t index = 0; index < 2; ++index)
     {
-        Root<TValue<Tuple>> closure(thread,
-                                    thread->make_object_value<Tuple>(2));
+        StackRoot<TValue<Tuple>> closure(thread,
+                                         thread->make_object_value<Tuple>(2));
         for(int32_t cell_index = 0; cell_index < 2; ++cell_index)
         {
             auto cell = thread->make_object_value<Cell>(
@@ -13924,14 +13931,14 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         }
         builder.emit_return(0).value();
         CodeObject *target_code = builder.finalize().value();
-        Root<TValue<Tuple>> closure(thread,
-                                    thread->make_object_value<Tuple>(1));
+        StackRoot<TValue<Tuple>> closure(thread,
+                                         thread->make_object_value<Tuple>(1));
         auto cell = thread->make_object_value<Cell>(Value::from_smi(37));
         closure.extract()->initialize_item_unchecked(0, cell.raw_value());
-        Root<TValue<Tuple>> defaults(thread,
-                                     thread->make_object_value<Tuple>(1));
+        StackRoot<TValue<Tuple>> defaults(thread,
+                                          thread->make_object_value<Tuple>(1));
         defaults.extract()->initialize_item_unchecked(0, Value::from_smi(73));
-        Root<TValue<Function>> target(
+        StackRoot<TValue<Function>> target(
             thread, thread->make_object_value<Function>(
                         TValue<CodeObject>::from_oop(target_code),
                         Optional<TValue<String>>::none(),
