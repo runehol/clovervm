@@ -42,30 +42,28 @@ namespace cl::gc::test
             TestHeapAdapter adapter(heap, kind);
             TestObject *ordinary_copy = adapter.copy_object(young);
             TestObject *stable_copy = adapter.copy_object(promoted_source);
-            EXPECT_TRUE(adapter.is_collected(young));
+            EXPECT_TRUE(adapter.is_selected(young));
             EXPECT_TRUE(adapter.is_movable(young));
             EXPECT_EQ(kind == TestCollectionKind::Full,
-                      adapter.is_collected(old));
+                      adapter.is_selected(old));
             EXPECT_TRUE(adapter.is_movable(old));
             EXPECT_EQ(kind == TestCollectionKind::Full,
-                      adapter.is_collected(fixed));
+                      adapter.is_selected(fixed));
             EXPECT_FALSE(adapter.is_movable(fixed));
             // Full collections treat existing and newly copied NonMoving
-            // objects alike. Raw copying alone does not mark or scan either.
+            // objects alike. Raw copying alone does not mark either.
             EXPECT_EQ(TestGeneration::Old, ordinary_copy->generation);
             EXPECT_EQ(TestGeneration::Old, stable_copy->generation);
             for(TestObject *copy: {ordinary_copy, stable_copy})
             {
                 EXPECT_EQ(kind == TestCollectionKind::Full &&
                               copy == stable_copy,
-                          adapter.is_collected(copy));
+                          adapter.is_selected(copy));
                 EXPECT_FALSE(adapter.is_marked(copy));
-                EXPECT_EQ(0u, adapter.scan_count(copy));
             }
             EXPECT_TRUE(adapter.is_movable(ordinary_copy));
             EXPECT_FALSE(adapter.is_movable(stable_copy));
             EXPECT_FALSE(adapter.is_marked(fixed));
-            EXPECT_EQ(0u, adapter.scan_count(fixed));
         }
     }
 
@@ -80,16 +78,16 @@ namespace cl::gc::test
         old->preferred_destination = EvacuationDestination::Stable;
         for(TestObject *source: {young, old})
         {
-            EXPECT_TRUE(full.is_collected(source));
+            EXPECT_TRUE(full.is_selected(source));
             TestObject *copy = full.copy_object(source);
             full.install_forwarding(source, copy);
-            EXPECT_TRUE(full.is_collected(source));
+            EXPECT_TRUE(full.is_selected(source));
             EXPECT_TRUE(full.is_movable(source));
-            EXPECT_EQ(source == young, minor.is_collected(source));
+            EXPECT_EQ(source == young, minor.is_selected(source));
             EXPECT_TRUE(minor.is_movable(source));
             EXPECT_EQ(source == young, full.is_movable(copy));
-            EXPECT_EQ(source == old, full.is_collected(copy));
-            EXPECT_FALSE(minor.is_collected(copy));
+            EXPECT_EQ(source == old, full.is_selected(copy));
+            EXPECT_FALSE(minor.is_selected(copy));
         }
     }
 
@@ -114,13 +112,13 @@ namespace cl::gc::test
         EXPECT_EQ(source->weak_cells, copy->weak_cells);
         EXPECT_EQ(TestHeaderKind::Normal, copy->header.kind);
         EXPECT_EQ(TestStorage::OrdinaryDestination, copy->storage);
-        EXPECT_FALSE(adapter.is_collected(copy));
+        EXPECT_FALSE(adapter.is_selected(copy));
         EXPECT_TRUE(adapter.is_movable(copy));
         EXPECT_EQ(nullptr, adapter.forwarded_to(source));
         copy->strong_cells[0] = TestCell::immediate(99);
         EXPECT_EQ(TestCell::immediate(42), source->strong_cells[0]);
         adapter.install_forwarding(source, copy);
-        EXPECT_TRUE(adapter.is_collected(source));
+        EXPECT_TRUE(adapter.is_selected(source));
         EXPECT_TRUE(adapter.is_movable(source));
         EXPECT_EQ(copy, adapter.forwarded_to(source));
         TestCell root = TestCell::reference(source);
@@ -157,7 +155,7 @@ namespace cl::gc::test
         source->strong_cells = {TestCell::reference(child)};
         TestObject *stable = adapter.copy_object(source);
         EXPECT_EQ(TestStorage::StableDestination, stable->storage);
-        EXPECT_TRUE(adapter.is_collected(stable));
+        EXPECT_TRUE(adapter.is_selected(stable));
         EXPECT_FALSE(adapter.is_movable(stable));
         EXPECT_EQ(child, TestSlot(stable->strong_cells[0]).load_pointer());
         EXPECT_EQ(
@@ -165,7 +163,7 @@ namespace cl::gc::test
 
         TestObject *ordinary = adapter.copy_object(child);
         EXPECT_EQ(TestStorage::OrdinaryDestination, ordinary->storage);
-        EXPECT_FALSE(adapter.is_collected(ordinary));
+        EXPECT_FALSE(adapter.is_selected(ordinary));
         EXPECT_TRUE(adapter.is_movable(ordinary));
         EXPECT_EQ(1u,
                   heap.destination_chunk_count(EvacuationDestination::Stable));

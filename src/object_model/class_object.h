@@ -6,9 +6,8 @@
 #include "object_model/builtin_class_registry.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/instance.h"
+#include "object_model/member.h"
 #include "object_model/object.h"
-#include "object_model/owned.h"
-#include "object_model/refcount.h"
 #include "object_model/shape.h"
 #include "object_model/typed_value.h"
 #include "object_model/validity_cell.h"
@@ -233,6 +232,7 @@ namespace cl
             return create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow();
         }
         void invalidate_lookup_validity_cells();
+        void compact_attached_validity_cells();
         Function *current_constructor_thunk() const
         {
             return constructor_thunk.extract();
@@ -330,7 +330,9 @@ namespace cl
                instance_root_shape->get_inline_slot_capacity());
         (void)cls;
 
-        shape = incref(instance_root_shape);
+        // TODO(write-barrier): Remember an old object initialized with a young
+        // shape.
+        shape = instance_root_shape;
         if(!native_layout_has_inline_slots(native_layout_id) ||
            native_layout_id == NativeLayoutId::Instance)
         {

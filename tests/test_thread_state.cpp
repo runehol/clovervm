@@ -1,21 +1,27 @@
 #include "bytecode/code_object_builder.h"
+#include "memory/root.h"
 #include "test_helpers.h"
 
+#include "builtin_types/float.h"
 #include "builtin_types/list.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "import_system/module_global.h"
+#include "memory/safepoint_requests.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
-#include "object_model/owned.h"
-#include "object_model/refcount.h"
 #include "object_model/shape.h"
 #include "object_model/shape_key.h"
 #include "object_model/value_string.h"
+#include "object_model/vm_array.h"
+#include "object_model/vm_array_backing.h"
 #include "runtime/exception_object.h"
 
 #include <gtest/gtest.h>
+
+#include <thread>
+#include <type_traits>
 
 namespace cl
 {
@@ -77,128 +83,88 @@ namespace cl
         EXPECT_EQ(PendingExceptionKind::None, thread->pending_exception_kind());
     }
 
-    TEST(ThreadState, AllocationLeavesZeroRefcountObjectOutOfZct)
+    TEST(ThreadState, StableAllocationsOutliveTheirThread)
     {
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active_thread(thread);
-
-        size_t zct_size_before = thread->zero_count_table_size();
-        String *string = thread->make_object_raw<String>(L"zct");
-
-        EXPECT_EQ(0, string->refcount());
-        EXPECT_EQ(HeapLifecycleState::Normal, string->lifecycle_state());
-        EXPECT_EQ(zct_size_before, thread->zero_count_table_size());
-    }
-
-    TEST(ThreadState, ZeroRefcountEnqueueIsUnique)
-    {
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active_thread(thread);
-
-        size_t zct_size_before = thread->zero_count_table_size();
-        String *string = thread->make_object_raw<String>(L"zct");
-        thread->add_to_zero_count_table_if_needed(string);
-        ASSERT_EQ(zct_size_before + 1, thread->zero_count_table_size());
-
-        thread->add_to_zero_count_table_if_needed(string);
-
-        EXPECT_EQ(HeapLifecycleState::InZct, string->lifecycle_state());
-        EXPECT_EQ(zct_size_before + 1, thread->zero_count_table_size());
-    }
-
-    TEST(ThreadState, DecrefToZeroDoesNotDuplicateExistingZctEntry)
-    {
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active_thread(thread);
-
-        size_t zct_size_before = thread->zero_count_table_size();
-        String *string = thread->make_object_raw<String>(L"zct");
-        thread->add_to_zero_count_table_if_needed(string);
-        ASSERT_EQ(zct_size_before + 1, thread->zero_count_table_size());
-
-        incref_heap_ptr(string);
-        EXPECT_EQ(1, string->refcount());
-        decref_heap_ptr(string);
-
-        EXPECT_EQ(0, string->refcount());
-        EXPECT_EQ(HeapLifecycleState::InZct, string->lifecycle_state());
-        EXPECT_EQ(zct_size_before + 1, thread->zero_count_table_size());
-    }
-
-    TEST(ThreadState, AdoptReclamationStateMovesZctOwnership)
-    {
-        test::VmTestContext context;
-        ThreadState *parent = context.thread();
-        auto &registry = context.vm().slab_address_registry();
-        size_t parent_zct_size = parent->zero_count_table_size();
-        String *string;
-        SlabAllocator *slab;
-
+        static_assert(!std::is_constructible_v<ThreadState, VirtualMachine *>);
+        VirtualMachine vm;
+        ThreadState *parent = vm.get_default_thread();
+        ThreadState::ActivationScope active_parent(parent);
+        Float *first = parent->make_object_raw<Float>(1.0);
+        Float *second;
+        String *text;
+        RawArrayBacking *large;
+        Shape *shape;
         {
-            ThreadState child(&context.vm());
-            {
-                ThreadState::ActivationScope active_child(&child);
-                string = child.make_object_raw<String>(L"adopted-zct");
-                child.add_to_zero_count_table_if_needed(string);
-            }
-            slab = registry.find_slab_unlocked(string);
-            ASSERT_EQ(2u, slab->slab_pin_count());
-            ASSERT_TRUE(child.zero_count_table_contains_for_testing(string));
-
-            parent->adopt_reclamation_state_from(child);
-
-            EXPECT_EQ(0u, child.zero_count_table_size());
-            EXPECT_EQ(parent_zct_size + 1, parent->zero_count_table_size());
-            EXPECT_TRUE(parent->zero_count_table_contains_for_testing(string));
+            ThreadState *child = vm.make_new_thread();
+            ThreadState::ActivationScope active_child(child);
+            second = child->make_object_raw<Float>(2.0);
+            text = child->make_object_raw<String>(L"stable");
+            large = child->make_internal_raw<RawArrayBacking>(DefaultSlabSize);
+            large->bytes[DefaultSlabSize - 1] = 42;
+            shape = child->make_internal_raw<Shape>(
+                TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0, 0,
+                0, shape_flag(ShapeFlag::None), 0);
+            shape->derive_transition(
+                vm.get_or_create_interned_string_value(L"key"),
+                ShapeTransitionVerb::Add);
         }
+        vm.pop_thread_for_testing();
 
-        EXPECT_TRUE(registry.contains_address(string));
-        EXPECT_EQ(1u, slab->slab_pin_count());
-        EXPECT_TRUE(parent->zero_count_table_contains_for_testing(string));
+        auto &pool = vm.get_slab_pool();
+        HeapObject *objects[] = {first, second, text, large, shape};
+        for(auto *obj: objects)
+        {
+            ASSERT_TRUE(pool.contains_active_address_for_testing(obj));
+            EXPECT_TRUE(heap_ptr_is_collectible(obj));
+            EXPECT_TRUE(obj->is_non_moving());
+        }
+        EXPECT_NE(SlabAllocator::from_object(first),
+                  SlabAllocator::from_object(second));
+        auto *slab = SlabAllocator::from_object(large);
+        EXPECT_GT(slab->end() - slab->start(),
+                  static_cast<ptrdiff_t>(DefaultSlabSize));
+        EXPECT_EQ(0u, slab->stable_slot_index(reinterpret_cast<char *>(large)));
+        EXPECT_EQ(2.0, second->value());
+        EXPECT_STREQ(L"stable", text->data);
+        EXPECT_EQ(42, large->bytes[DefaultSlabSize - 1]);
+        EXPECT_EQ(1u, shape->transition_count());
     }
 
-    TEST(ThreadState, OwnedValueOverwriteEnqueuesReleasedObject)
+    TEST(ThreadState, StableAllocationStartsOldAndNonMoving)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        String *old_string = thread->make_object_raw<String>(L"old-owned");
-        String *new_string = thread->make_object_raw<String>(L"new-owned");
-        Owned<Value> owner(Value::from_oop(old_string));
-        Owned<Value> keep_new(Value::from_oop(new_string));
-        ASSERT_FALSE(thread->zero_count_table_contains_for_testing(old_string));
-        ASSERT_EQ(HeapLifecycleState::Normal, old_string->lifecycle_state());
 
-        owner = Value::from_oop(new_string);
-
-        EXPECT_EQ(0, old_string->refcount());
-        EXPECT_EQ(HeapLifecycleState::InZct, old_string->lifecycle_state());
-        EXPECT_TRUE(thread->zero_count_table_contains_for_testing(old_string));
-        EXPECT_FALSE(thread->zero_count_table_contains_for_testing(new_string));
+        String *string = thread->make_object_raw<String>(L"stable");
+        EXPECT_FALSE(string->is_forwarded());
+        EXPECT_TRUE(string->is_non_moving());
+        EXPECT_EQ(HeapGenerationState::Old, string->generation_state());
     }
 
-    TEST(ThreadState, MemberValueOverwriteEnqueuesReleasedObject)
+    TEST(ThreadState, ReplacingPropertyAndArraySlotsStoresNewValue)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        String *old_string = thread->make_object_raw<String>(L"old-member");
-        String *new_string = thread->make_object_raw<String>(L"new-member");
-        Member<Value> member(Value::from_oop(old_string));
-        Owned<Value> keep_new(Value::from_oop(new_string));
-        ASSERT_FALSE(thread->zero_count_table_contains_for_testing(old_string));
-        ASSERT_EQ(HeapLifecycleState::Normal, old_string->lifecycle_state());
+        auto name = context.vm().get_or_create_interned_string_value(L"attr");
+        auto *cls = thread->make_internal_raw<ClassObject>(
+            name, 0, context.vm().list_class(), NativeLayoutId::List);
+        auto *list = thread->make_internal_raw<List>(cls);
+        auto *property = thread->make_object_raw<String>(L"property");
+        auto *element = thread->make_object_raw<String>(L"element");
+        auto *replacement = thread->make_object_raw<String>(L"replacement");
+        Value value = Value::from_oop(replacement);
+        ASSERT_TRUE(
+            list->set_own_property(name, Value::from_oop(property)).value());
+        auto location = list->get_shape()->resolve_present_property(name);
+        ValueArray<Value> cells;
+        cells.push_back(Value::from_oop(element));
 
-        member = Value::from_oop(new_string);
-
-        EXPECT_EQ(0, old_string->refcount());
-        EXPECT_EQ(HeapLifecycleState::InZct, old_string->lifecycle_state());
-        EXPECT_TRUE(thread->zero_count_table_contains_for_testing(old_string));
-        EXPECT_FALSE(thread->zero_count_table_contains_for_testing(new_string));
-        member.release_ref();
+        list->write_storage_location(location, value);
+        cells.set(0, value);
+        EXPECT_EQ(value, list->read_storage_location(location));
+        EXPECT_EQ(value, cells[0]);
     }
 
     TEST(ThreadState, ExactContainerShapesAreCachedForBootstrapAndNewThreads)
@@ -206,8 +172,8 @@ namespace cl
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Owned<TValue<List>> list(thread->make_object_value<List>());
-        Owned<TValue<Tuple>> tuple(thread->make_object_value<Tuple>(0));
+        Root<TValue<List>> list(thread, thread->make_object_value<List>());
+        Root<TValue<Tuple>> tuple(thread, thread->make_object_value<Tuple>(0));
         EXPECT_EQ(list.extract()->get_shape(), thread->get_exact_list_shape());
         EXPECT_EQ(tuple.extract()->get_shape(),
                   thread->get_exact_tuple_shape());
@@ -220,6 +186,44 @@ namespace cl
                   child->get_exact_string_shape());
     }
 
+    TEST(SafepointRequests, BarePollAndCollectionCoalesceUntilCleared)
+    {
+        SafepointRequests requests;
+        EXPECT_FALSE(requests.pending());
+        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+
+        requests.request_poll_for_testing();
+        EXPECT_TRUE(requests.pending());
+        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+
+        requests.request(SafepointAction::Collection);
+        requests.request(SafepointAction::Collection);
+        requests.request_poll_for_testing();
+        EXPECT_TRUE(requests.pending());
+        EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+
+        requests.clear();
+        EXPECT_FALSE(requests.pending());
+        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+    }
+
+    TEST(SafepointRequests, InspectAfterRequestersHaveJoined)
+    {
+        SafepointRequests requests;
+        std::thread poll([&] { requests.request_poll_for_testing(); });
+        std::thread collect(
+            [&] { requests.request(SafepointAction::Collection); });
+        poll.join();
+        collect.join();
+
+        EXPECT_TRUE(requests.pending());
+        EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+        requests.clear();
+        requests.request_poll_for_testing();
+        EXPECT_TRUE(requests.pending());
+        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+    }
+
     TEST(ThreadState, SafepointRequestReadsVmFlag)
     {
         test::VmTestContext context;
@@ -230,11 +234,17 @@ namespace cl
         context.vm().clear_safepoint_request();
         EXPECT_FALSE(thread->safepoint_requested());
 
-        context.vm().request_safepoint();
+        context.vm().safepoint_requests().request_poll_for_testing();
         EXPECT_TRUE(thread->safepoint_requested());
 
         context.vm().clear_safepoint_request();
         EXPECT_FALSE(thread->safepoint_requested());
+
+        auto &requests = context.vm().safepoint_requests();
+        requests.request(SafepointAction::Collection);
+        EXPECT_TRUE(thread->safepoint_requested());
+        context.vm().clear_safepoint_request();
+        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
     }
 
     static CodeObject *make_return_42_test_code(test::VmTestContext &context)
@@ -258,12 +268,12 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
         CodeObject *code = make_return_42_test_code(context);
-        Owned<TValue<Function>> function(thread->make_object_value<Function>(
-            TValue<CodeObject>::from_oop(code),
-            Optional<TValue<String>>::none()));
+        Root<TValue<Function>> function(thread,
+                                        thread->make_object_value<Function>(
+                                            TValue<CodeObject>::from_oop(code),
+                                            Optional<TValue<String>>::none()));
         TargetSafepointRecorder recorder;
         begin_recording_target_safepoints(context, &recorder, code);
-        context.vm().request_safepoint();
 
         Value result = thread->call_clovervm_function(function.value());
 
@@ -284,7 +294,6 @@ namespace cl
             context.vm().clover_function_entry_adapter(0).value();
         TargetSafepointRecorder recorder;
         begin_recording_target_safepoints(context, &recorder, adapter);
-        context.vm().request_safepoint();
 
         Value result = thread->run_clovervm_code_object(code);
 
@@ -315,7 +324,6 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         context.vm().set_fire_every_safepoint_for_testing(true);
-        context.vm().request_safepoint();
         Value pair_value = context.run_file(L"class C:\n"
                                             L"    def __hash__(self):\n"
                                             L"        return 10 ** 100\n"
@@ -405,7 +413,6 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
         context.vm().set_fire_every_safepoint_for_testing(true);
-        context.vm().request_safepoint();
         Value pair_value = context.run_file(L"class Truthy:\n"
                                             L"    def __eq__(self, other):\n"
                                             L"        return 1\n"
@@ -415,8 +422,8 @@ namespace cl
                                             L"(Truthy(), Falsey())\n");
         ASSERT_FALSE(pair_value.is_exception_marker());
         ASSERT_TRUE(has_native_layout<Tuple>(pair_value));
-        Owned<TValue<Tuple>> pair_owner(
-            TValue<Tuple>::from_value_unchecked(pair_value));
+        Root<TValue<Tuple>> pair_owner(
+            thread, TValue<Tuple>::from_value_unchecked(pair_value));
         Tuple *pair = pair_owner.extract();
 
         Expected<bool> truthy =
@@ -475,10 +482,10 @@ namespace cl
         ThreadState::ActivationScope activation(thread);
         TValue<ClassObject> cls = TValue<ClassObject>::from_oop(
             thread->class_for_builtin_name(L"ValueError"));
-        Owned<TValue<Exception>> empty(
-            make_exception_object_no_args(thread, cls));
-        Owned<TValue<Exception>> explicit_empty(
-            make_exception_object_with_string(thread, cls, L""));
+        Root<TValue<Exception>> empty(
+            thread, make_exception_object_no_args(thread, cls));
+        Root<TValue<Exception>> explicit_empty(
+            thread, make_exception_object_with_string(thread, cls, L""));
         EXPECT_TRUE(empty.extract()->args.extract()->empty());
         ASSERT_EQ(1u, explicit_empty.extract()->args.extract()->size());
         EXPECT_STREQ(L"", explicit_empty.extract()
@@ -497,12 +504,12 @@ namespace cl
         ThreadState::ActivationScope activation(thread);
         TValue<ClassObject> cls = TValue<ClassObject>::from_oop(
             thread->class_for_builtin_name(L"ValueError"));
-        Owned<TValue<Tuple>> args(thread->make_object_value<Tuple>(2));
+        Root<TValue<Tuple>> args(thread, thread->make_object_value<Tuple>(2));
         args.extract()->initialize_item_unchecked(
             0, interned_string(L"bad").raw_value());
         args.extract()->initialize_item_unchecked(1, Value::from_smi(42));
-        Owned<TValue<Exception>> exception(
-            make_exception_object(thread, cls, args.value()));
+        Root<TValue<Exception>> exception(
+            thread, make_exception_object(thread, cls, args.value()));
         EXPECT_EQ(args.value(), exception.extract()->args.value());
         Value text = exception_args_to_string(thread, exception.value());
         ASSERT_FALSE(text.is_exception_marker());
@@ -511,7 +518,8 @@ namespace cl
         ASSERT_FALSE(representation.is_exception_marker());
         EXPECT_STREQ(L"ValueError('bad', 42)",
                      representation.get_ptr<String>()->data);
-        Owned<TValue<Exception>> single(
+        Root<TValue<Exception>> single(
+            thread,
             make_exception_object_with_arg(thread, cls, Value::from_smi(7)));
         ASSERT_EQ(1u, single.extract()->args.extract()->size());
         EXPECT_EQ(Value::from_smi(7),
@@ -529,11 +537,12 @@ namespace cl
         ThreadState::ActivationScope activation(thread);
         TValue<ClassObject> cls = TValue<ClassObject>::from_oop(
             thread->class_for_native_layout(NativeLayoutId::StopIteration));
-        Owned<TValue<Exception>> empty(
-            make_exception_object_no_args(thread, cls));
-        Owned<TValue<Exception>> none(
-            make_exception_object_with_arg(thread, cls, Value::None()));
-        Owned<TValue<Exception>> number(
+        Root<TValue<Exception>> empty(
+            thread, make_exception_object_no_args(thread, cls));
+        Root<TValue<Exception>> none(
+            thread, make_exception_object_with_arg(thread, cls, Value::None()));
+        Root<TValue<Exception>> number(
+            thread,
             make_exception_object_with_arg(thread, cls, Value::from_smi(42)));
         ASSERT_TRUE(has_native_layout<StopIterationObject>(empty.raw_value()));
         ASSERT_TRUE(has_native_layout<StopIterationObject>(none.raw_value()));

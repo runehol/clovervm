@@ -10,9 +10,9 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "builtin_types/unicode.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
-#include "object_model/owned.h"
 #include "object_model/typed_value.h"
 #include "runtime/os_error.h"
 #include "runtime/thread_state.h"
@@ -108,7 +108,7 @@ namespace cl
                     vm->get_or_create_interned_string_value(name)));
         }
 
-        std::optional<Owned<TValue<String>>>
+        std::optional<TValue<String>>
         decode_dict_string_key(clover_context *ctx, const char *key)
         {
             if(key == nullptr)
@@ -127,7 +127,7 @@ namespace cl
                     L"native extension dict key must be valid UTF-8");
                 return std::nullopt;
             }
-            return Owned<TValue<String>>(*string);
+            return string;
         }
 
         void initialize_item_outputs(clover_context *ctx, bool *found,
@@ -159,7 +159,8 @@ namespace cl
                 return clover_propagate_error(ctx);
             }
 
-            Owned<TValue<List>> result(ctx->thread->make_object_value<List>());
+            Root<TValue<List>> result(ctx->thread,
+                                      ctx->thread->make_object_value<List>());
             result.extract()->reserve(dict->size());
             for(Dict::EntryView entry: *dict)
             {
@@ -598,20 +599,19 @@ extern "C" CL_EXPORT clover_status clover_byteslike_with_readonly_data(
         return CLOVER_STATUS_ERROR;
     }
     // The caller's input handle is rooted throughout this synchronous call.
-    // Ownership also preserves lifetime under the current refcounting scheme.
     // No VM work or collection is permitted inside either borrow below.
     cl::Value payload = result.value();
     if(cl::has_native_layout<cl::Bytes>(payload))
     {
-        cl::Owned<cl::TValue<cl::Bytes>> owner(
-            cl::TValue<cl::Bytes>::from_value_assumed(payload));
+        cl::Root<cl::TValue<cl::Bytes>> owner(
+            ctx->thread, cl::TValue<cl::Bytes>::from_value_assumed(payload));
         auto bytes = cl::bytes_view(owner.value());
         callback(bytes.data(), bytes.size(), state);
     }
     else
     {
         cl::with_bytearray_writable_bytes(
-            cl::TValue<cl::ByteArray>::from_value_assumed(payload),
+            ctx->thread, cl::TValue<cl::ByteArray>::from_value_assumed(payload),
             [&](std::span<uint8_t> bytes) noexcept {
                 callback(bytes.data(), bytes.size(), state);
             });
@@ -908,41 +908,41 @@ extern "C" CL_EXPORT clover_status clover_dict_pop(clover_context *ctx,
 extern "C" CL_EXPORT clover_status clover_dict_contains_string(
     clover_context *ctx, clover_handle dict, const char *key, bool *out)
 {
-    std::optional<cl::Owned<cl::TValue<cl::String>>> string =
-        cl::decode_dict_string_key(ctx, key);
+    auto string = cl::decode_dict_string_key(ctx, key);
     if(!string.has_value())
     {
         return CLOVER_STATUS_ERROR;
     }
+    cl::Root<cl::TValue<cl::String>> name(ctx->thread, *string);
     return clover_dict_contains(
-        ctx, dict, cl::allocate_handle(ctx, string->raw_value()), out);
+        ctx, dict, cl::allocate_handle(ctx, name.raw_value()), out);
 }
 
 extern "C" CL_EXPORT clover_status
 clover_dict_set_item_string(clover_context *ctx, clover_handle dict,
                             const char *key, clover_handle value)
 {
-    std::optional<cl::Owned<cl::TValue<cl::String>>> string =
-        cl::decode_dict_string_key(ctx, key);
+    auto string = cl::decode_dict_string_key(ctx, key);
     if(!string.has_value())
     {
         return CLOVER_STATUS_ERROR;
     }
+    cl::Root<cl::TValue<cl::String>> name(ctx->thread, *string);
     return clover_dict_set_item(
-        ctx, dict, cl::allocate_handle(ctx, string->raw_value()), value);
+        ctx, dict, cl::allocate_handle(ctx, name.raw_value()), value);
 }
 
 extern "C" CL_EXPORT clover_status clover_dict_del_item_string(
     clover_context *ctx, clover_handle dict, const char *key)
 {
-    std::optional<cl::Owned<cl::TValue<cl::String>>> string =
-        cl::decode_dict_string_key(ctx, key);
+    auto string = cl::decode_dict_string_key(ctx, key);
     if(!string.has_value())
     {
         return CLOVER_STATUS_ERROR;
     }
+    cl::Root<cl::TValue<cl::String>> name(ctx->thread, *string);
     return clover_dict_del_item(ctx, dict,
-                                cl::allocate_handle(ctx, string->raw_value()));
+                                cl::allocate_handle(ctx, name.raw_value()));
 }
 
 extern "C" CL_EXPORT clover_status clover_dict_get_item_string(
@@ -950,14 +950,14 @@ extern "C" CL_EXPORT clover_status clover_dict_get_item_string(
     clover_handle *out_value)
 {
     cl::initialize_item_outputs(ctx, found, out_value);
-    std::optional<cl::Owned<cl::TValue<cl::String>>> string =
-        cl::decode_dict_string_key(ctx, key);
+    auto string = cl::decode_dict_string_key(ctx, key);
     if(!string.has_value())
     {
         return CLOVER_STATUS_ERROR;
     }
+    cl::Root<cl::TValue<cl::String>> name(ctx->thread, *string);
     return clover_dict_get_item(ctx, dict,
-                                cl::allocate_handle(ctx, string->raw_value()),
+                                cl::allocate_handle(ctx, name.raw_value()),
                                 found, out_value);
 }
 
@@ -966,14 +966,14 @@ clover_dict_pop_string(clover_context *ctx, clover_handle dict, const char *key,
                        bool *found, clover_handle *out_value)
 {
     cl::initialize_item_outputs(ctx, found, out_value);
-    std::optional<cl::Owned<cl::TValue<cl::String>>> string =
-        cl::decode_dict_string_key(ctx, key);
+    auto string = cl::decode_dict_string_key(ctx, key);
     if(!string.has_value())
     {
         return CLOVER_STATUS_ERROR;
     }
+    cl::Root<cl::TValue<cl::String>> name(ctx->thread, *string);
     return clover_dict_pop(ctx, dict,
-                           cl::allocate_handle(ctx, string->raw_value()), found,
+                           cl::allocate_handle(ctx, name.raw_value()), found,
                            out_value);
 }
 

@@ -15,10 +15,10 @@
 #include "builtin_types/tail_match.h"
 #include "builtin_types/tuple.h"
 #include "builtin_types/unicode.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
-#include "object_model/owned.h"
 #include "object_model/value_string.h"
 #include "runtime/exception_propagation.h"
 #include "runtime/thread_state.h"
@@ -137,8 +137,8 @@ namespace cl
                                      : value_to_str_string(obj);
             CL_PROPAGATE_EXCEPTION(converted);
         }
-        Owned<TValue<String>> text(
-            TValue<String>::from_value_assumed(converted));
+        Root<TValue<String>> text(
+            thread, TValue<String>::from_value_assumed(converted));
         return thread
             ->make_internal_value<String>(cls.extract(),
                                           string_view(text.value()))
@@ -170,7 +170,7 @@ namespace cl
         {
             return text;
         }
-        Owned<TValue<String>> source(text);
+        Root<TValue<String>> source(thread, text);
         TValue<SMI> count = source.extract()->count.value();
         TValue<String> result = thread->make_object_value<String>(count);
         if(count.extract() != 0)
@@ -808,7 +808,7 @@ namespace cl
             // No padding: the owning wrapper handles the subclass-to-base
             // copy directly, retaining and reacquiring the source across
             // allocation.
-            Owned<TValue<String>> owner(source);
+            Root<TValue<String>> owner(thread, source);
             TValue<String> result = thread->make_object_value<String>(
                 TValue<SMI>::from_smi(stored_length));
             if(length != 0)
@@ -827,7 +827,7 @@ namespace cl
 
         // Keep the source alive and reacquire its payload after allocation.
         // No Python callbacks or safepoints occur while payloads are borrowed.
-        Owned<TValue<String>> owner(source);
+        Root<TValue<String>> owner(thread, source);
         TValue<String> result = thread->make_object_value<String>(
             TValue<SMI>::from_smi(static_cast<int64_t>(plan->size)));
         write_padding(std::span<const cl_wchar>(owner.extract()->data, length),
@@ -905,11 +905,12 @@ namespace cl
                code_point == 0x3000;
     }
 
-    static Value split_whitespace(Value self, int64_t maxsplit, bool reverse)
+    static Value split_whitespace(ThreadState *thread, Value self,
+                                  int64_t maxsplit, bool reverse)
     {
         std::wstring_view view(self.get_ptr<String>()->data,
                                size_t(self.get_ptr<String>()->count.extract()));
-        Owned<TValue<List>> result(active_thread()->make_object_value<List>());
+        Root<TValue<List>> result(thread, thread->make_object_value<List>());
         std::vector<std::wstring_view> pieces;
         if(!reverse)
         {
@@ -981,11 +982,12 @@ namespace cl
         size_t size;
     };
 
-    static TValue<String> copy_str_split_piece(TValue<String> source,
+    static TValue<String> copy_str_split_piece(ThreadState *thread,
+                                               TValue<String> source,
                                                StrSplitPiece piece)
     {
-        // Both callers retain source throughout result construction.
-        auto result = active_thread()->make_object_value<String>(
+        // Callers root source throughout result construction.
+        auto result = thread->make_object_value<String>(
             TValue<SMI>::from_smi(static_cast<int64_t>(piece.size)));
         // Acquire payload pointers after allocation. Only offsets survive
         // the scan; no managed operation occurs during this copy.
@@ -1000,8 +1002,9 @@ namespace cl
     {
         CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"splitlines"));
         assert(keepends.is_bool());
-        Owned<TValue<String>> source(TValue<String>::from_value_assumed(self));
-        Owned<TValue<List>> result(thread->make_object_value<List>());
+        Root<TValue<String>> source(thread,
+                                    TValue<String>::from_value_assumed(self));
+        Root<TValue<List>> result(thread, thread->make_object_value<List>());
         size_t start = 0;
         while(auto piece = next_line<LineBoundaryKind::Unicode>(
                   std::span<const wchar_t>(
@@ -1017,8 +1020,9 @@ namespace cl
                 result.extract()->append(self);
             else
             {
-                Owned<TValue<String>> part(copy_str_split_piece(
-                    source.value(), {piece->start, piece->size}));
+                Root<TValue<String>> part(
+                    thread, copy_str_split_piece(thread, source.value(),
+                                                 {piece->start, piece->size}));
                 result.extract()->append(part.raw_value());
             }
             start = piece->next;
@@ -1031,7 +1035,8 @@ namespace cl
     {
         CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"expandtabs"));
         int32_t tabsize = CL_TRY(stored_tabsize(tabsize_value));
-        Owned<TValue<String>> source(TValue<String>::from_value_assumed(self));
+        Root<TValue<String>> source(thread,
+                                    TValue<String>::from_value_assumed(self));
         const size_t limit =
             std::min(size_t(value_smi_max),
                      (std::numeric_limits<size_t>::max() - sizeof(String)) /
@@ -1059,12 +1064,14 @@ namespace cl
         return result.raw_value();
     }
 
-    static Value split_explicit(Value self, Value sep_value, int64_t maxsplit,
+    static Value split_explicit(ThreadState *thread, Value self,
+                                Value sep_value, int64_t maxsplit,
                                 SearchDirection direction)
     {
-        Owned<TValue<String>> source(TValue<String>::from_value_assumed(self));
-        Owned<TValue<String>> separator(
-            TValue<String>::from_value_assumed(sep_value));
+        Root<TValue<String>> source(thread,
+                                    TValue<String>::from_value_assumed(self));
+        Root<TValue<String>> separator(
+            thread, TValue<String>::from_value_assumed(sep_value));
         absl::InlinedVector<StrSplitPiece, 8> pieces;
         {
             auto view = string_view(source.value());
@@ -1100,11 +1107,11 @@ namespace cl
         }
         if(direction == SearchDirection::Reverse)
             std::reverse(pieces.begin(), pieces.end());
-        Owned<TValue<List>> result(active_thread()->make_object_value<List>());
+        Root<TValue<List>> result(thread, thread->make_object_value<List>());
         for(auto piece: pieces)
         {
-            Owned<TValue<String>> part(
-                copy_str_split_piece(source.value(), piece));
+            Root<TValue<String>> part(
+                thread, copy_str_split_piece(thread, source.value(), piece));
             result.extract()->append(part.raw_value());
         }
         return result.raw_value();
@@ -1118,11 +1125,11 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_maxsplit(maxsplit_value, maxsplit));
         if(sep_value.is_none())
         {
-            return split_whitespace(self, maxsplit, false);
+            return split_whitespace(thread, self, maxsplit, false);
         }
         CL_PROPAGATE_EXCEPTION(
             require_string_argument(sep_value, L"split arg must be str"));
-        return split_explicit(self, sep_value, maxsplit,
+        return split_explicit(thread, self, sep_value, maxsplit,
                               SearchDirection::Forward);
     }
 
@@ -1134,22 +1141,23 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_maxsplit(maxsplit_value, maxsplit));
         if(sep_value.is_none())
         {
-            return split_whitespace(self, maxsplit, true);
+            return split_whitespace(thread, self, maxsplit, true);
         }
         CL_PROPAGATE_EXCEPTION(
             require_string_argument(sep_value, L"rsplit arg must be str"));
-        return split_explicit(self, sep_value, maxsplit,
+        return split_explicit(thread, self, sep_value, maxsplit,
                               SearchDirection::Reverse);
     }
 
-    static Value partition_string(Value self, Value sep_value,
-                                  SearchDirection direction)
+    static Value partition_string(ThreadState *thread, Value self,
+                                  Value sep_value, SearchDirection direction)
     {
         CL_PROPAGATE_EXCEPTION(
             require_string_argument(sep_value, L"separator must be str"));
-        Owned<TValue<String>> source(TValue<String>::from_value_assumed(self));
-        Owned<TValue<String>> separator(
-            TValue<String>::from_value_assumed(sep_value));
+        Root<TValue<String>> source(thread,
+                                    TValue<String>::from_value_assumed(self));
+        Root<TValue<String>> separator(
+            thread, TValue<String>::from_value_assumed(sep_value));
         size_t found;
         size_t source_size;
         size_t sep_size;
@@ -1165,31 +1173,33 @@ namespace cl
                         : SeparatorSearch<wchar_t>(sep, direction)
                               .find(view, 0, source_size);
         }
-        Owned<TValue<Tuple>> result(
-            active_thread()->make_object_value<Tuple>(3));
+        Root<TValue<Tuple>> result(thread, thread->make_object_value<Tuple>(3));
         if(found == std::wstring_view::npos)
         {
             size_t original = direction == SearchDirection::Forward ? 0 : 2;
             for(size_t index = 0; index < 3; ++index)
             {
-                Owned<TValue<String>> part(
+                Root<TValue<String>> part(
+                    thread,
                     index == original
                         ? source.value()
-                        : copy_str_split_piece(source.value(), {0, 0}));
+                        : copy_str_split_piece(thread, source.value(), {0, 0}));
                 result.extract()->initialize_item_unchecked(index,
                                                             part.raw_value());
             }
         }
         else
         {
-            Owned<TValue<String>> before(
-                copy_str_split_piece(source.value(), {0, found}));
+            Root<TValue<String>> before(
+                thread,
+                copy_str_split_piece(thread, source.value(), {0, found}));
             result.extract()->initialize_item_unchecked(0, before.raw_value());
             result.extract()->initialize_item_unchecked(1,
                                                         separator.raw_value());
-            Owned<TValue<String>> after(copy_str_split_piece(
-                source.value(),
-                {found + sep_size, source_size - found - sep_size}));
+            Root<TValue<String>> after(
+                thread, copy_str_split_piece(thread, source.value(),
+                                             {found + sep_size,
+                                              source_size - found - sep_size}));
             result.extract()->initialize_item_unchecked(2, after.raw_value());
         }
         return result.raw_value();
@@ -1199,14 +1209,16 @@ namespace cl
                                       Value sep_value)
     {
         CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"partition"));
-        return partition_string(self, sep_value, SearchDirection::Forward);
+        return partition_string(thread, self, sep_value,
+                                SearchDirection::Forward);
     }
 
     static Value native_str_rpartition(ThreadState *thread, Value self,
                                        Value sep_value)
     {
         CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"rpartition"));
-        return partition_string(self, sep_value, SearchDirection::Reverse);
+        return partition_string(thread, self, sep_value,
+                                SearchDirection::Reverse);
     }
 
     static Value native_str_replace(ThreadState *thread, Value self,
@@ -1858,32 +1870,33 @@ namespace cl
 
     void install_str_class_methods(VirtualMachine *vm)
     {
-        Owned<TValue<Tuple>> str_new_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        ThreadState *thread = vm->get_default_thread();
+        Root<TValue<Tuple>> str_new_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         str_new_defaults.extract()->initialize_item_unchecked(
             0, vm->get_or_create_interned_string_value(L"").raw_value());
-        Owned<TValue<Tuple>> str_padding_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> str_padding_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         str_padding_defaults.extract()->initialize_item_unchecked(
             0, vm->get_or_create_interned_string_value(L" ").raw_value());
-        Owned<TValue<Tuple>> str_strip_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> str_strip_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         str_strip_defaults.extract()->initialize_item_unchecked(0,
                                                                 Value::None());
-        Owned<TValue<Tuple>> str_start_end_defaults(
-            active_thread()->make_object_value<Tuple>(2));
+        Root<TValue<Tuple>> str_start_end_defaults(
+            thread, thread->make_object_value<Tuple>(2));
         str_start_end_defaults.extract()->initialize_item_unchecked(
             0, Value::None());
         str_start_end_defaults.extract()->initialize_item_unchecked(
             1, Value::None());
-        Owned<TValue<Tuple>> str_split_defaults(
-            active_thread()->make_object_value<Tuple>(2));
+        Root<TValue<Tuple>> str_split_defaults(
+            thread, thread->make_object_value<Tuple>(2));
         str_split_defaults.extract()->initialize_item_unchecked(0,
                                                                 Value::None());
         str_split_defaults.extract()->initialize_item_unchecked(
             1, Value::from_smi(-1));
-        Owned<TValue<Tuple>> str_replace_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> str_replace_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         str_replace_defaults.extract()->initialize_item_unchecked(
             0, Value::from_smi(-1));
         static constexpr const wchar_t *prefix_start_end_names[] = {
@@ -1900,8 +1913,8 @@ namespace cl
                                                                 L"maxsplit"};
         static constexpr const wchar_t *replace_names[] = {L"old", L"new",
                                                            L"count"};
-        Owned<TValue<Tuple>> tab_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> tab_defaults(thread,
+                                         thread->make_object_value<Tuple>(1));
         tab_defaults.extract()->initialize_item_unchecked(0,
                                                           Value::from_smi(8));
         static constexpr const wchar_t *tab_names[] = {L"tabsize"};

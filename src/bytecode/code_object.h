@@ -10,7 +10,7 @@
 #include "object_model/builtin_class_registry.h"
 #include "object_model/function_call_adaptation.h"
 #include "object_model/heap_ptr.h"
-#include "object_model/owned.h"
+#include "object_model/member.h"
 #include "object_model/shape_key.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -121,12 +121,6 @@ namespace cl
             keyword_bindable_names.copy_from(other.keyword_bindable_names);
             keyword_bindable_parameter_indexes.copy_from(
                 other.keyword_bindable_parameter_indexes);
-        }
-
-        void release_refs()
-        {
-            keyword_bindable_names.release_refs();
-            keyword_bindable_parameter_indexes.release_refs();
         }
     };
 
@@ -490,6 +484,7 @@ namespace cl
 
     struct InlineCacheTables
     {
+        template <typename Visitor> void visit_strong_slots(Visitor &&visitor);
         void clear();
 
         std::vector<AttributeReadInlineCache> attribute_read_caches;
@@ -597,7 +592,7 @@ namespace cl
         std::vector<uint8_t> code;
 
         std::vector<uint32_t> source_offsets;
-        std::vector<Owned<Value>> constant_table;
+        std::vector<Member<Value>> constant_table;
         InlineCacheTables inline_caches;
         std::vector<NativeFunctionTarget> native_function_targets;
         std::vector<ExceptionTableEntry> exception_table;
@@ -714,16 +709,12 @@ namespace cl
             return nullptr;
         }
 
-        static void release_managed_references(HeapObject *obj);
         static void destroy(HeapObject *obj);
         template <typename Visitor>
         void visit_custom_strong_slots(Visitor &&visitor);
-        static void visit_weak_reference_units(HeapObject *obj,
-                                               WeakUnitVisitor visitor);
 
-        CL_DECLARE_CUSTOM_RELEASE(CodeObject, release_managed_references);
+        CL_DECLARE_CUSTOM_STRONG_SLOTS(CodeObject);
         CL_DECLARE_NATIVE_DESTROY(CodeObject, destroy);
-        CL_DECLARE_VISIT_WEAK_UNITS(CodeObject, visit_weak_reference_units);
         CL_DECLARE_STATIC_OBJECT_SIZE(CodeObject);
     };
 

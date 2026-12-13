@@ -18,16 +18,11 @@ namespace cl
     }
 
     template <typename Source>
-    Owned<TValue<String>> string_value(ThreadState *thread, const Source &str)
+    TValue<String> string_value(ThreadState *thread, const Source &str)
     {
-        return Owned<TValue<String>>(thread->make_object_value<String>(str));
+        return thread->make_object_value<String>(str);
     }
 
-    template <typename Source>
-    Owned<TValue<String>> string_value(const Source &str)
-    {
-        return string_value(active_thread(), str);
-    }
 }  // namespace cl
 
 #endif  // CL_RUNTIME_HELPERS_H

@@ -11,20 +11,11 @@
 
 namespace cl
 {
-    void add_to_active_zero_count_table_if_needed(HeapObject *obj);
-
     enum class ValueStorageClass
     {
         Inline,
-        InternedPtr,
-        RefcountedPtr
-    };
-
-    enum class RefcountPolicy
-    {
-        Never,
-        Maybe,
-        Always
+        ImmortalPtr,
+        CollectiblePtr
     };
 
     class Value
@@ -159,10 +150,10 @@ namespace cl
             {
                 case 0:
                     return ValueStorageClass::Inline;
-                case value_interned_ptr_tag:
-                    return ValueStorageClass::InternedPtr;
-                case value_refcounted_ptr_tag:
-                    return ValueStorageClass::RefcountedPtr;
+                case value_immortal_ptr_tag:
+                    return ValueStorageClass::ImmortalPtr;
+                case value_collectible_ptr_tag:
+                    return ValueStorageClass::CollectiblePtr;
                 default:
                     __builtin_unreachable();
             }
@@ -175,14 +166,14 @@ namespace cl
 
         bool is_ptr() const { return (as.integer & value_ptr_mask) != 0; }
 
-        bool is_interned_ptr() const
+        bool is_immortal_ptr() const
         {
-            return storage_class() == ValueStorageClass::InternedPtr;
+            return storage_class() == ValueStorageClass::ImmortalPtr;
         }
 
-        bool is_refcounted_ptr() const
+        bool is_collectible_ptr() const
         {
-            return storage_class() == ValueStorageClass::RefcountedPtr;
+            return storage_class() == ValueStorageClass::CollectiblePtr;
         }
 
         int64_t get_smi() const
@@ -262,9 +253,8 @@ namespace cl
         __builtin_unreachable();
     }
 
-    ALWAYSINLINE HeapObject *
-    Object::write_existing_storage_location_returning_zero_ref(
-        StorageLocation location, Value value)
+    ALWAYSINLINE void Object::write_storage_location(StorageLocation location,
+                                                     Value value)
     {
         Value *slots = nullptr;
         switch(location.kind)
@@ -283,29 +273,9 @@ namespace cl
                 }
         }
 
-        Value old_value = slots[location.physical_idx];
-        if(value.is_refcounted_ptr())
-        {
-            ++value.as.ptr->refcount();
-        }
+        // TODO(write-barrier): For an old-to-young store, remember this
+        // object for inline slots or the OverflowSlots object for overflow.
         slots[location.physical_idx] = value;
-        if(old_value.is_refcounted_ptr() && --old_value.as.ptr->refcount() == 0)
-        {
-            return old_value.as.ptr;
-        }
-        return nullptr;
-    }
-
-    ALWAYSINLINE void
-    Object::write_existing_storage_location(StorageLocation location,
-                                            Value value)
-    {
-        HeapObject *zct_object =
-            write_existing_storage_location_returning_zero_ref(location, value);
-        if(unlikely(zct_object != nullptr))
-        {
-            add_to_active_zero_count_table_if_needed(zct_object);
-        }
     }
 }  // namespace cl
 #endif  // CL_OVERFLOW_SLOTS_H

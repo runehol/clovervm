@@ -42,8 +42,8 @@ The analysis universe contains the valid CloverVM tags:
 0x04  Boolean
 0x05  NotImplemented
 0x06  Ellipsis
-0x08  interned pointer
-0x10  refcounted pointer
+0x08  immortal pointer
+0x10  collectible pointer
 ```
 
 `True` and `False` share tag `0x04`; their value bit is not part of the tag
@@ -100,7 +100,7 @@ unknown:                      every valid tag
 ```
 
 This representation preserves facts that known-zero and known-one masks
-cannot. Interned and refcounted pointers merge to the set `{0x08, 0x10}` even
+cannot. Immortal and collectible pointers merge to the set `{0x08, 0x10}` even
 though neither pointer-tag bit is individually known to be one.
 
 The valid-tag universe is derived from the existing `Value` encoding constants,
@@ -124,13 +124,13 @@ constexpr uint32_t valid_tagged_value_set_bits =
     tagged_value_set_bit(value_boolean_tag) |
     tagged_value_set_bit(value_not_implemented) |
     tagged_value_set_bit(value_ellipsis) |
-    tagged_value_set_bit(value_interned_ptr_tag) |
-    tagged_value_set_bit(value_refcounted_ptr_tag);
+    tagged_value_set_bit(value_immortal_ptr_tag) |
+    tagged_value_set_bit(value_collectible_ptr_tag);
 ```
 
 The construction API reflects the sources of facts:
 
-- `pointer()` contains the interned and refcounted pointer tags;
+- `pointer()` contains the immortal and collectible pointer tags;
 - `from_inline_tag()` validates a concrete five-bit inline tag and selects its
   single bit;
 - `from_shape_key()` selects the concrete tag for an inline key and returns

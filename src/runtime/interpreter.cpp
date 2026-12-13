@@ -18,13 +18,13 @@
 #include "import_system/module_global.h"
 #include "jit/aarch64_jit_entry.h"
 #include "jit/jit_code_object.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/attr.h"
 #include "object_model/cell.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/instance.h"
-#include "object_model/refcount.h"
 #include "object_model/slot_dict.h"
 #include "object_model/static_method.h"
 #include "object_model/validity_cell.h"
@@ -116,8 +116,6 @@ namespace cl
 #define A_NOT_SMI() ((a.as.integer & value_not_smi_mask) != 0)
 #define A_OR_B_NOT_SMI()                                                       \
     (((a.as.integer | b.as.integer) & value_not_smi_mask) != 0)
-#define A_OR_B_REFCOUNTED_PTR()                                                \
-    (((a.as.integer | b.as.integer) & value_refcounted_ptr_tag) != 0)
 
     static int16_t read_int16_le(const uint8_t *p)
     {
@@ -690,9 +688,10 @@ namespace cl
         TValue<Tuple> bases = TValue<Tuple>::from_value_assumed(
             fp[body_code->encode_reg(ClassBodyBasesParameter)]);
 
-        Owned<TValue<ClassObject>> cls(CL_TRY(ClassObject::make(
-            thread, thread->get_machine()->type_class(), class_name,
-            kDefaultFactoryInlineSlotCount, bases)));
+        Root<TValue<ClassObject>> cls(
+            thread, CL_TRY(ClassObject::make(
+                        thread, thread->get_machine()->type_class(), class_name,
+                        kDefaultFactoryInlineSlotCount, bases)));
         Scope *local_scope = body_code->get_local_scope_ptr();
         for(uint32_t slot_idx = 0; slot_idx < local_scope->size(); ++slot_idx)
         {
@@ -1858,13 +1857,13 @@ namespace cl
         }
 
         // Keep the target and receiver alive through collector allocation.
-        Owned<TValue<Function>> function(
-            TValue<Function>::from_oop(cache.function));
+        Root<TValue<Function>> function(
+            thread, TValue<Function>::from_oop(cache.function));
         ExpandedCallMode mode = cache.mode;
         CodeObject *target_code = function.extract()->code_object.extract();
         Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp = target_code->interpreter_frame_pointer(caller_low);
-        Owned<Value> live_prefix(positional.prefix);
+        Root<Value> live_prefix(thread, positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
             new_fp[target_code->encode_reg(0)] = positional.tuple.raw_value();
@@ -2872,12 +2871,11 @@ namespace cl
         {
             return false;
         }
-        storage_owner->write_existing_storage_location(plan.storage_location(),
-                                                       value);
+        storage_owner->write_storage_location(plan.storage_location(), value);
         return true;
     }
 
-    static ALWAYSINLINE bool store_attr_add_own_property_inline_fast(
+    static ALWAYSINLINE void store_attr_add_own_property_inline_fast(
         Value receiver, const AttributeMutationPlan &plan, Value value)
     {
         assert(plan.is_add_own_property());
@@ -2887,10 +2885,9 @@ namespace cl
         Object *object = receiver.get_ptr<Object>();
         object->set_shape(plan.next_shape);
         object->write_empty_storage_location(plan.storage_location(), value);
-        return true;
     }
 
-    static ALWAYSINLINE bool delete_attr_delete_own_property_inline_fast(
+    static ALWAYSINLINE void delete_attr_delete_own_property_inline_fast(
         Value receiver, const AttributeMutationPlan &plan)
     {
         assert(plan.is_delete_own_property());
@@ -2900,7 +2897,6 @@ namespace cl
         object->set_shape(plan.next_shape);
         object->write_storage_location(plan.storage_location(),
                                        Value::not_present());
-        return true;
     }
 
     enum class AttributeReadMode : uint8_t
@@ -3386,12 +3382,8 @@ namespace cl
         COMPLETE();
     }
 
-// Keep the pair stores scalar and prevent replacement with a fill helper.
+// Prevent replacement of the slot stores with a fill helper.
 #pragma clang attribute push(__attribute__((no_builtin)), apply_to = function)
-#if defined(__aarch64__)
-#pragma clang attribute push(__attribute__((target("nosimd"))),                \
-                             apply_to = function)
-#endif
     static INTERP_CC Value op_enter(PARAMS)
     {
         START(3);
@@ -3414,9 +3406,6 @@ namespace cl
         }
         COMPLETE();
     }
-#if defined(__aarch64__)
-#pragma clang attribute pop
-#endif
 #pragma clang attribute pop
 
     static INTERP_CC Value op_copy_free_vars(PARAMS)
@@ -3514,16 +3503,6 @@ namespace cl
         return plan.storage_owner->read_storage_location(plan.storage_location);
     }
 
-    static ALWAYSINLINE HeapObject *
-    store_module_global_from_store_existing_plan_inline_fast(
-        const ModuleGlobalStoreExistingPlan &plan, Value value)
-    {
-        assert(plan.storage_owner != nullptr);
-        return plan.storage_owner
-            ->write_existing_storage_location_returning_zero_ref(
-                plan.storage_location(), value);
-    }
-
     NOINLINE static INTERP_CC Value op_lda_global_cache_miss(PARAMS)
     {
         START(3);
@@ -3601,13 +3580,8 @@ namespace cl
         {
             MUSTTAIL return op_sta_global_cache_miss(ARGS);
         }
-        HeapObject *zct_object =
-            store_module_global_from_store_existing_plan_inline_fast(
-                cache.store_existing, accumulator);
-        if(unlikely(zct_object != nullptr))
-        {
-            thread->add_to_zero_count_table_if_needed(zct_object);
-        }
+        store_module_global_from_store_existing_plan(cache.store_existing,
+                                                     accumulator);
         COMPLETE();
     }
 
@@ -5619,7 +5593,7 @@ namespace cl
         // Insertion may execute __hash__ or __eq__ and run reclamation. The
         // inputs are in the published caller frame, but the partial dictionary
         // is not in that frame or the accumulator yet.
-        Owned<TValue<Dict>> dict(thread->make_object_value<Dict>());
+        Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
         for(uint8_t idx = 0; idx < n_items; ++idx)
         {
             Value key = fp[int32_t(reg) - int32_t(idx) * 2];

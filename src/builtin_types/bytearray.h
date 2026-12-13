@@ -1,9 +1,9 @@
 #ifndef CL_BYTEARRAY_H
 #define CL_BYTEARRAY_H
 
+#include "memory/root.h"
 #include "object_model/builtin_class_registry.h"
 #include "object_model/object.h"
-#include "object_model/owned.h"
 #include "object_model/vm_array.h"
 #include <cstddef>
 #include <cstdint>
@@ -65,13 +65,14 @@ namespace cl
     // preserve the no-collection scope before this API can continue to be used.
     // Results/errno may be saved in scalar locals; translate them after return.
     template <typename Fn>
-    void with_bytearray_writable_bytes(TValue<ByteArray> value, Fn &&operation)
+    void with_bytearray_writable_bytes(ThreadState *thread,
+                                       TValue<ByteArray> value, Fn &&operation)
     {
         static_assert(
             std::is_nothrow_invocable_r_v<void, Fn, std::span<uint8_t>>);
         static_assert(
             std::is_same_v<std::invoke_result_t<Fn, std::span<uint8_t>>, void>);
-        Owned<TValue<ByteArray>> owner(value);
+        Root<TValue<ByteArray>> owner(thread, value);
         std::forward<Fn>(operation)(std::span<uint8_t>(
             owner.extract()->items.data(), owner.extract()->size()));
     }

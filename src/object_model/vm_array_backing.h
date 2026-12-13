@@ -3,7 +3,7 @@
 
 #include "memory/native_layout_declarations.h"
 #include "object_model/heap_object.h"
-#include "object_model/owned.h"
+#include "object_model/member.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "runtime/fatal.h"
@@ -97,12 +97,6 @@ namespace cl
             return static_cast<size_t>(value_cell_count_value.extract());
         }
 
-        void set_value_cell_count(size_t value_cell_count)
-        {
-            value_cell_count_value = TValue<SMI>::from_smi(static_cast<int64_t>(
-                detail::checked_vm_array_backing_count(value_cell_count)));
-        }
-
         static size_t allocation_size_for(size_t value_cell_count)
         {
             value_cell_count =
@@ -152,12 +146,6 @@ namespace cl
         size_t value_cell_count() const
         {
             return static_cast<size_t>(value_cell_count_value.extract());
-        }
-
-        void set_value_cell_count(size_t value_cell_count)
-        {
-            value_cell_count_value = TValue<SMI>::from_smi(static_cast<int64_t>(
-                detail::checked_vm_array_backing_count(value_cell_count)));
         }
 
         static size_t allocation_size_for(size_t value_cell_count)

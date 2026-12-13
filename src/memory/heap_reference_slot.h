@@ -17,7 +17,7 @@ namespace cl
 {
     // Borrowed view of one initialized reference-capable cell. Tagged Values
     // and raw heap pointers use the same pointer bits. Byte access also handles
-    // cells inside Member wrappers without invoking their ownership operations.
+    // cells inside Member wrappers.
     class HeapReferenceSlot
     {
     public:
@@ -35,8 +35,8 @@ namespace cl
             {
                 case 0:
                     return nullptr;
-                case value_refcounted_ptr_tag:
-                case value_interned_ptr_tag:
+                case value_collectible_ptr_tag:
+                case value_immortal_ptr_tag:
                     return std::bit_cast<HeapObject *>(bits);
             }
             assert(false && "invalid reference cell encoding");
@@ -44,8 +44,7 @@ namespace cl
         }
 
         // Collector-only relocation: preserves the logical reference and its
-        // storage class, without refcounting, barriers, allocation or
-        // safepoints.
+        // storage class without mutator barriers, allocation or safepoints.
         void rewrite_pointer(HeapObject *replacement) const
         {
             HeapObject *current = load_pointer();

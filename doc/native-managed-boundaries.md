@@ -229,7 +229,7 @@ must be protected by one of the mechanisms owned by that boundary:
 
 - a live slot in the published managed frame chain;
 - an explicit VM root region or managed handle slot;
-- an `Owned<...>` native owner where stable retained ownership is appropriate;
+- a stack `Root<T>` reloaded after each safepoint;
 - an opaque extension handle governed by the Clover C API.
 
 The choice must match the layer and lifetime. Short-lived VM-native helpers
@@ -323,8 +323,8 @@ safepoint-capable compiled native calls remain separate work.
   managed frame layout and call-window mechanics.
 - [Exception Transport And Protocols](exception-transport-and-protocols.md) owns
   managed unwinding and protocol-specific exception behavior.
-- [Refcounting and Reclamation](refcounting-and-reclamation.md) owns the current
-  root-scanning and lifetime model.
+- [Tracing and safepoints](architecture.md#tracing-and-safepoints) describes
+  root discovery and object lifetime.
 - [Clover C API](clover-c-api.md) owns the external extension API and opaque
   handle contract.
 - [Indirect Native Handles](indirect-native-handles.md) records the

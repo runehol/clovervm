@@ -4,37 +4,45 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Accepted |
-| Implementation | Partial. Frame-aware RC reclamation is wired. Copying and generational tracing run in isolated collectors and test harnesses. |
+| Implementation | The VM runs full tracing collections at stable addresses. Moving collections remain isolated. |
 | Scope | Incremental transition from deferred refcounting to tracing and moving collection, including scanning, rewriting, barriers, and a collector model for Lean proofs |
 | Owning layers | Memory manager owns collection; runtime layouts and root publication supply precise mutable references; mutator store paths own barriers |
-| Validated against | Safepoint tracing through `db3e0efd`. Upstream callback changes reviewed at the #200 merge, `c7625058` (2026-12-05). |
+| Validated against | Stable tracing through `2453651c` (2026-12-13) |
 | Supersedes | N/A |
 
 The target architecture is described in
 [Generational Copying GC Design Notes](generational-copying-gc.md). This plan
-stages that work through usable runtime states. Deferred refcounting remains
-authoritative while we introduce layout queries, scanners, mutable roots, and
-write barriers. Lifetime authority transfers to tracing at an explicit cutover
-before enabling nursery evacuation and bulk discard.
+starts production tracing with **full, non-generational, non-moving collections**.
+At each collection, trace the entire reachable graph from roots and sweep all
+collectible stable slabs. Every reachable owner is scanned, so this mode needs
+no generational write barriers or remembered sets. It still needs complete
+root coverage, weak repair and native teardown before storage reuse.
 
-The first groundwork is already present: `Instance` reports its full extent
+Tracing controls object lifetime in every build. The next runtime milestone is
+[full moving collection](#9-enable-full-moving-collection).
+Stage 9 keeps the full graph walk and evacuates all movable spaces. The
+[generational rollout](#10-introduce-generational-collection) adds barriers
+and remembered owners when minor collections begin skipping old owners.
+See [stable heap and weak repair gaps](gc-stable-heap-and-weak-repair-gaps.md)
+for the remaining lifetime checks and the history of the RC cache defect.
+
+`Instance` already reports its full extent
 from its current shape's inline capacity while retaining lazy initialization
-and an auxiliary initialized-slot count. Concrete construction helpers use
+and a property slot count for that prefix. Concrete construction helpers use
 `allocation_size_for(...)`; existing-object queries use
 `object_size_in_bytes(...)`. Those changes do not implement tracing or movement.
 
 ## Working Runtime Stages
 
-A checked item has passed its required verification. The checklist identifies
-work verified on upstream main or in isolated fixtures. **Stage 6 is active and
-remains open.** The
-[forward route](#current-stopping-point-and-forward-route) gives the dependency
+A checked item has passed its required verification. The checklist distinguishes
+production behavior from isolated fixtures. **Stage 6 is active and remains
+open.** The [forward route](#current-stopping-point-and-forward-route) gives the dependency
 order for the remaining work.
 
 ### Stage 1. Ordinary reference spans
 
 - [x] Resolve ordinary reference spans from native layout descriptors and use
-  them in RC reclamation. Verify lazy initialized prefixes and variable-size
+  them in tracing. Verify lazy initialized prefixes and variable-size
   layouts. [Stage details](#1-resolve-ordinary-reference-spans)
 
 ### Stage 2. Strong slot visitation and rewriting
@@ -49,7 +57,8 @@ order for the remaining work.
 - [x] Audit layout references and scan custom owned storage, including code,
   shapes and tagged compiled constants.
 - [x] Enumerate and repair individual weak units in tests, including shape
-  backlinks and coordinated inline-cache invalidation.
+  backlinks and the original isolated weak cache callbacks. Stage 8 replaces
+  the cache callbacks with strong scanning.
   [Stage details](#3-cover-custom-layouts-and-weak-references)
 
 ### Stage 4. Mutable roots and callback contracts
@@ -61,24 +70,27 @@ order for the remaining work.
 - [x] Land the three scoped callback fixes in #200 on main. Operator fallback
   and module registration reload their existing cells. C dictionary set and
   contains have tested managed paths.
+- [x] Migrate native stack-local owners to [Root<T>](../src/memory/root.h)
+  with an explicit thread. Keep scoped registrations for existing writable
+  cells across interpreter re-entry.
 - [ ] Audit root coverage for every execution path admitted to tracing
-  reclamation, including lifetimes currently protected by native RC owners.
+  reclamation, including borrowed references across callbacks.
 - [ ] Define and verify writable roots, reloads and address stability for
   native paths admitted to movement. Review compiled root publication and
   restoration before enabling compiled movement.
   [Stage details](#4-publish-mutable-roots)
 
-### Stage 5. Remembered coverage and barriers
+### Stage 5. Header and remembered-set groundwork
 
 - [x] Establish generation, mobility and forwarding representations. Test
   remembered-owner recording, deduplication, handoff and reset in isolation.
-- [ ] Define runtime owner lifetime, invalidation before RC reuse, thread
-  publication and full-collection retirement.
-- [ ] Record strong and weak stores across construction, members, backings,
-  bulk operations, caches and admitted generated code. Measure hot paths.
-  [Stage details](#5-introduce-barriers-alongside-refcounting)
+  [Stage details](#5-header-and-remembered-set-groundwork)
 
 ### Stage 6. Read-only tracing on the live heap
+
+The original verifier ran before RC reclamation. Stage 8 moved the marking
+checks to the tracing build. Observer-only polls mark stable slab scratch
+bitmaps and repair weak links while leaving allocation state unchanged.
 
 - [x] Trace a committed interpreter poll before RC. Verify suspended native
   initializer handles and interpreter frames, and exclude a detached
@@ -98,17 +110,17 @@ order for the remaining work.
   deleted. Verify both mark checks fail when canonical seeding is disabled.
   [Canonical root test](../tests/test_builtin_class_roots.cpp)
 - [x] Trace a committed poll requested by allocation pressure. Follow the
-  code object's strong constant, skip the weak cache guard and the unrooted
-  allocation, and verify both cells retain their original values.
+  code object's strong constant. In the RC fixture, skip the borrowed cache
+  guard and the unrooted allocation. Verify both cells retain their original
+  values.
   [Allocation-requested trace test](../tests/test_gc_mark_phase.cpp)
 - [x] Trace the initialized inline prefix of a partially initialized
   `Instance`. Check the live value after a deleted slot, the scan count and
   both extents. Verify that shortening the scan loses the live value's mark.
   [Instance trace test](../tests/test_gc_mark_phase.cpp)
 - [x] Trace a shape's class, latent descriptor name and strong successor at a
-  committed poll. Check that the weak predecessor stays unmarked and that
-  the backlink and forward transition retain their targets. Verify both mark
-  failure probes.
+  committed poll. A weak backlink alone leaves the predecessor unmarked.
+  The forward transition retains its target.
   [Shape transition trace test](../tests/test_gc_mark_phase.cpp)
 - [x] Trace a list after backing replacement. Verify the replacement's cell
   count and extents, mark both elements, and leave the retired backing
@@ -119,10 +131,11 @@ order for the remaining work.
   properties read back after each poll and that the retired backing remains
   unmarked. Suppressing overflow traversal loses the overflow value marks.
   [Instance overflow trace test](../tests/test_gc_mark_phase.cpp)
+- [ ] Audit the remaining layout coverage against the tracing cache contract.
+  Keep raw cache fields out of the RC verifier. Exercise their strong edges
+  in the stage 8 tracing build.
 - [ ] Complete the supported live-heap root and layout audits, including
   reachable-slot and extent checks where the layout contract requires them.
-- [ ] Compare remembered coverage against an exhaustive scan once the
-  corresponding store paths are wired.
   [Stage details](#6-exercise-tracing-without-reclaiming-through-it)
 
 ### Stage 7. Isolated evacuation and model coverage
@@ -131,33 +144,109 @@ order for the remaining work.
   disposal in synthetic and real-layout fixtures without live VM movement.
 - [x] Verify abstract strong closure and full and young evacuation with the
   Lean model and executable differential harness.
+- [x] Use `StableHeap` for non-moving copies. Verify weak repair before slot
+  reuse in [one slab](../tests/test_gc_real_layout_evacuation.cpp#L354) at
+  `96b08b60`.
+- [x] Enumerate dead allocated slots without publishing the sweep result.
+  [Allocator tests](../tests/test_heap.cpp#L283) passed alongside the full
+  Debug check (2,590 tests).
+- [x] Align ordinary and oversized slab mappings to 64 KiB.
+- [x] Recover the owning slab from a managed object start via a backpointer.
+- [x] Replace RC slab lookup with the backpointer and remove `SlabAddressRegistry`.
+- [x] Prepare selected stable heaps in [StableSpaces](../src/gc/stable_spaces.h).
+- [x] Store the scratch bitmap and collection participation flag inline on
+  each slab. Verify cleanup and reuse across collections.
+- [x] Mark and sweep across multiple slabs. Verify evacuation into existing
+  holes, newly acquired slabs and oversized mappings over successive collections.
+- [x] Verify [immortal owner repair](../tests/test_gc_real_layout_evacuation.cpp#L549)
+  and [native destruction before slot reuse](../tests/test_gc_real_layout_evacuation.cpp#L627)
+  for real shapes and code objects in isolation. Broader teardown cases remain
+  in the [retirement checklist](gc-stable-heap-and-weak-repair-gaps.md#8-finish-native-teardown-before-slot-reuse).
   [Stage details](#7-implement-evacuation-against-a-test-heap)
 
-### Stage 8. Non-moving tracing reclamation
+### Stage 8. Full non-generational tracing at stable addresses
 
-- [ ] Design the eligible-allocation walk, sweep, weak invalidation and
-  native teardown with stable addresses.
-- [ ] Establish one lifetime authority per startup mode. Verify cycles,
-  native liveness, teardown and repeated reuse before dropping RC protection
-  in tracing mode.
+- [x] Compare RC and tracing in separate builds during bring-up.
+- [x] Allocate collectible objects in `StableHeap` and
+  immortals in `BumpHeap`.
+- [x] Trace published VM and thread roots through reachable immortal and
+  stable owners. The [root coverage audit](#stage-6-read-only-tracing-on-the-live-heap)
+  remains open.
+- [x] Scan all eight inline-cache families [strongly](../src/bytecode/code_object_strong_slots.h)
+  from the first fill. Code objects expose no weak cache units.
+- [x] At committed safepoints with a test observer, finish deferred weak
+  repair after strong closure. Preserve a predecessor discovered later
+  through a strong transition, then clear the backlink when that path disappears.
+- [x] Share native destruction with VM shutdown and verify retirement before
+  slot reuse [across two isolated heaps](gc-stable-heap-and-weak-repair-gaps.md#8-finish-native-teardown-before-slot-reuse).
+- [x] At an explicit VM collection, retire dead objects across all heaps
+  before publishing free slots.
+- [x] **8g.1** Share a fixed allocation budget across stable heaps and verify
+  pressure-triggered collections with a test budget at committed polls.
+- [x] **8g.2** Enable automatic collection at the default 4 MiB budget in
+  tracing builds. Require an explicit safepoint action. Forced mode requests
+  collection on the first poll and re-arms it after each poll.
+- [x] Root test fixtures across managed re-entry and drop roots before
+  testing reclamation. Verify [cross-heap cycle reclamation, repeated slot
+  reuse and forced sweeps](../tests/test_gc_mark_phase.cpp).
+- [x] **8h** Verify [cache-only targets survive VM sweeps](../tests/test_gc_mark_phase.cpp#L616).
+  Each cache family retains a distinct validity cell. Invalidating the
+  function-call guard causes a miss. Clearing the caches makes all eight
+  cell slots and the function slot reusable after the next collection.
+- [x] **8i** Accept the [isolated retirement test](../tests/test_gc_real_layout_evacuation.cpp#L632)
+  as coverage for exactly-once destruction across sweep, slot reuse and
+  shutdown. VM collection and shutdown share the same sweep and destructor.
+- [x] Run the local Debug `check` target independently in both builds.
+  RC passed 2,640 tests. Tracing passed 2,622 with 38 skips.
+- [x] **8j.1** Make stable tracing unconditional and remove the build switch
+  and collector-specific test selection. The default Debug check passed
+  all 2,625 tests after retiring the 38 previously skipped cases.
+- [x] **8j.2** Delete the zero-count table (ZCT), deferred reclamation driver
+  and store paths that returned candidates for the ZCT.
+- [x] **8j.3** Remove direct retain and release calls outside ownership
+  wrappers. Mark managed stores and backing replacements for write barriers.
+- [x] **8j.4** Simplify ownership wrappers.
+- [x] **8j.4b** Remove `Owned` and `OwnedHeapPtr`. Use members in scanned
+  heap storage and explicit roots for locals that must survive collection.
+- [x] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
+- [x] Remove redundant count resets from both array reserve paths.
+- [x] **8j.6a** Remove the header refcount and lifecycle fields and obsolete count assertions.
+- [x] **8j.6b** Replace release descriptors with tracing metadata and native destruction.
+- [x] **8j.6c** Use a 32-bit header property slot count for the initialized
+  `Instance` prefix and the full `OverflowSlots` capacity. Verify growth from
+  32,768 to 65,536 slots and last-slot survival in Debug and Release.
+  At `2453651c`, 153 focused Debug and 141 focused Release tests passed.
+  The full regular Debug check passed all 2,609 tests and the CLI smoke test.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
 
-### Stage 9. Restricted production movement
+### Stage 9. Full moving collection
 
-- [ ] Agree on the first supported execution paths, movable layouts and
-  native address and export rules. Verify carriers and reloads for those paths.
-- [ ] Wire the production nursery, copying adapter and destination ownership.
-  Promote surviving nursery objects immediately.
-- [ ] Verify identity and surviving references through forced collections,
-  then retire and reuse source space.
-  [Stage details](#9-enable-restricted-production-movement)
+- [ ] Admit the first movable layouts and execution paths. Verify writable
+  roots, alias reloads, identity, hashing and raw-address contracts.
+- [ ] Audit in-progress JIT compilation for safepoints and replace the
+  general pinning assumption in `CompilationSession::retain_and_pin_value()`.
+  See the compiler root audit in [stage 9](#9-enable-full-moving-collection).
+- [ ] Route admitted allocations to a moving heap. At every collection,
+  evacuate all moving sources, mark all reachable stable objects and scan
+  reachable immortals. Keep the full graph walk free of generational barriers.
+- [ ] Finish weak repair and native retirement before source reuse. Verify
+  repeated forced movement with poisoned or released source storage.
+  [Stage details](#9-enable-full-moving-collection)
 
-### Stage 10. Broader coverage and transition cleanup
+### Stage 10. Generational collection
+
+- [ ] Define remembered-owner publication, thread handoff and retirement
+  across full collections. Test dead, surviving and forwarded owners together.
+- [ ] Wire strong and weak old-to-young stores. Compare coverage against an
+  exhaustive scan before enabling minor collections.
+- [ ] Introduce a nursery and immediate promotion. Verify successive minors
+  against the full collector and measure store costs, pauses and retention.
+  [Stage details](#10-introduce-generational-collection)
+
+### Stage 11. Broader coverage and transition cleanup
 
 - [ ] Widen layout and execution coverage after each admission audit.
-- [ ] Retire RC/ZCT state and RC-specific backing retirement once the supported
-  runtime modes no longer depend on them.
-  [Stage details](#10-expand-coverage-and-retire-transitional-machinery)
+  [Stage details](#11-expand-coverage-and-retire-transitional-machinery)
 
 ## Collector Boundary
 
@@ -175,15 +264,16 @@ CloverVM adapter
     read and write forwarding state
 
 Collector algorithm
-    evacuate roots and remembered references
-    drain one copying work queue for ordinary and stable destinations
-    resolve settled weak units early; finish deferred units after strong closure
-    complete collection
+    full stable collection: mark from roots to strong closure
+    full moving collection: evacuate all moving spaces and mark stable survivors
+    later minor collection: evacuate from roots and remembered owners
+    finish deferred weak repair after strong closure
+    retire dead allocations before publishing reusable storage
 
 Mutator integration
     allocation policy
     ownership operations
-    write barriers
+    generational write barriers from stage 10
     safepoints and root publication
 ```
 
@@ -211,12 +301,9 @@ allocated extent, and copy its copy extent; then prepare destination state,
 publish forwarding, and repair traced references. The existing per-layout
 checklist covers self/interior pointers and other address-dependent state.
 
-Current RC-backed member wrappers temporarily prevent the C++20 implicit-lifetime
-guarantee for some copied records. This limitation is explicitly accepted for
-the memcpy implementation, not permission to break RC ownership. Replace those
-representations and enforce compile-time trivial-copyability checks for admitted
-movable records at the RC-wrapper cutover, rather than building a temporary
-relocation-constructor system.
+Before admitting a movable record, verify its C++ lifetime and trivial
+copyability, then check variable tails and any address-dependent state.
+The member wrappers now store references directly.
 
 Completed preparatory slices include **5a: generic byte copying tested on exact
 Float** and **5b: dynamic extents and copied-reference repair**. **5c: admission
@@ -224,18 +311,18 @@ and real-adapter readiness** is partially implemented, as detailed in the
 [copying-adapter sequence](gc-copying-adapter-readiness.md#follow-up-slices-proposed-for-review).
 These labels are local to that investigation, not implementation-plan stage
 numbers. Byte-copy fixtures leave sources unchanged. Separate raw-space
-evacuation fixtures exercise forwarding without enrolling objects in RC
-ownership; both kinds of fixture remain test-owned and unpublished.
-The classification-only part of 5c now has `gc::EvacuationSpaces`: a snapshot
+evacuation fixtures exercise forwarding. Both kinds of fixture remain test-owned and unpublished.
+The classification-only part of 5c now has `gc::EvacuationSources`: a snapshot
 of selected BumpHeap slabs backed by a private page table, with
 forwarding-safe generation and NonMoving checks. It distinguishes fresh
 destinations from selected sources without
-object enumeration or per-allocation bookkeeping. This does not wire evacuation
-into CloverHeapAdapter or implement full-collection stable-object liveness.
+object enumeration or per-allocation bookkeeping. The isolated collector uses
+[`CloverHeapAdapter`](../src/gc/clover_heap_adapter.h) for real objects in
+both young and full tests. Participating stable slabs supply the sweep marks.
 The isolated test heap separately distinguishes collection participation
-(`is_collected`) from mode-independent movability (`is_movable`), and existing
+(`is_selected`) from mode-independent movability (`is_movable`), and existing
 NonMoving objects from fresh destinations.
-The isolated Evacuation phase consumes both predicates, marks canonical copies
+The isolated `TracingCollector` consumes both predicates, marks canonical copies
 and existing NonMoving objects in a single work queue, and resolves weak targets
 through forwarding or marks. This does not supply runtime immortal policy,
 stable sweeping, or ownership transfer.
@@ -249,12 +336,11 @@ Test-only real-layout integration now composes the collector with actual
 OverflowSlots headers, reference slots, mapping containment, destination copying,
 and forwarding. It covers young/full routing, explicit remembered slots, mixed
 cycles, external weak roots, and retained graph validity after raw input storage
-is released. These fixtures never register objects with RC or activate runtime
-collection; see the
+is released. See the
 [integration test boundary](gc-copying-adapter-readiness.md#real-layout-evacuation-integration-tests).
-Production movement depends on verified roots and remembered coverage,
-tracing lifetime authority, and runtime space ownership. The first read-only
-tracing diagnostic uses the landed frame walker.
+Production movement depends on writable roots, alias reloads and runtime
+space ownership. Minor collections also need remembered coverage. The marking diagnostic
+uses the same frame walker as the VM collector.
 
 ## Current Stopping Point and Forward Route
 
@@ -262,49 +348,46 @@ tracing diagnostic uses the landed frame walker.
 callee-owned interpreter frames. [#199](https://github.com/runehol/clovervm/pull/199)
 linked those initialized frames across native calls and re-entry, unified
 publication, and switched RC reclamation to the frame walker. At a committed
-poll, the production visitor reads each root cell into an address set for
-zero-count protection. The first integration gap is at that visitor. A tracing
-driver needs the cells and the complete set of roots before it can trace or
-repair an edge.
+poll, the collector visits the published cells directly. Only tests build
+[identity snapshots](../tests/thread_roots.h) for inspection. Production
+tracing still requires complete root coverage. Movement additionally needs
+writable aliases and reloads after repair.
 
-The safepoint trace uses scratch marks and existing layout scanners. A test
-observer sees the marks before RC runs. The stage 6 checklist records the
-completed fixtures and remaining checks. The verifier can exercise existing
-native roots without changing any native API entry points.
+The safepoint trace uses stable slab scratch bitmaps
+and existing layout scanners. A test observer sees the marks and repaired
+weak links before retirement. Allocation pressure and explicit requests
+both schedule the `Collection` action. A bare poll leaves the budget and
+allocation bitmaps intact. The stage 6
+checklist records the completed fixtures and remaining checks. The verifier
+can exercise existing native roots without changing any native API entry points.
 
 ### Subsequent review slices
 
-1. **Expand read-only safepoint coverage first (stage 6).** Add focused
+1. **Keep the stage 6 verifier open.** Preserve the focused
    reachability fixtures for scoped native cells, pending exceptions, VM
    persistent cells and canonical immortal roots. Keep expected live
    targets independent of the visitor and include a known unreachable
-   graph. Exercise ordinary and forced committed polls while RC remains
-   authoritative. Record coverage gaps exposed by the fixtures.
-2. **Complete the live-heap verifier and remembered comparison (stages 5
-   and 6).** Audit root declarations and layout coverage for the supported
-   paths. Settle remembered-owner invalidation before RC reuse and
-   retirement at full collection. Compare recorded owners against an
-   exhaustive scan of strong and weak edges as each store family is wired.
-3. **Transfer lifetime authority with stable addresses (stage 8).** Establish
-   tracing sweep, weak invalidation and native teardown in an explicit
-   startup mode. Supply explicit liveness roots for any native code
-   admitted to that mode before removing its RC protection.
-4. **Review native API relocation for the first moving configuration
-   (stages 4 and 9).** Select the native paths the configuration will
-   support. Audit native owners, raw and interior aliases, handle-cell
-   stability and borrowed backing addresses. Review how resumed native code
-   reloads rewritten cells before it touches movable storage. Verify this
-   contract on one callback path before extending it to more APIs.
-5. **Wire an audited nursery (stage 9).** Review initial layout and
-   execution-path admission, runtime space ownership and destination
-   publication, and source retirement. Use immediate promotion for the
-   first minor collector.
-6. **Expand and simplify (stage 10).** Review compiled execution, broader
+   graph. Exercise ordinary and forced committed polls in the tracing
+   build. Record coverage gaps exposed by the fixtures.
+2. **Complete root and layout audits (stages 4 and 6).** Check native
+   liveness, slot coverage and required extents for admitted paths. Use
+   stage 7 fixtures to check retirement ordering independently.
+3. **Validate full stable tracing (stage 8).** Trace from committed roots,
+   finish weak repair and sweep all collectible heaps. Establish tracing
+   as the sole lifetime authority. This is the current runtime.
+4. **Enable full movement (stages 4 and 9).** Audit handles, borrowed
+   addresses and alias reloads for admitted paths. Verify one callback path
+   before extending the contract. Exercise repeated evacuation and retirement
+   while tracing the entire reachable graph.
+5. **Introduce generations (stage 10).** Verify strong and weak remembered
+   coverage and owner retirement. Then enable nursery allocation, immediate
+   promotion and minor collections.
+6. **Expand and simplify (stage 11).** Review compiled execution, broader
    layout and native API admission, and transitional cleanup separately.
 
 Liveness and address stability have different gates. A stage 6 fixture can
-expose a missing native root while RC keeps the object alive. A stage 8 mode
-must close that liveness gap for each admitted path before tracing reclaims
+expose a missing native root before sweeping is enabled. The stage 8 tracing
+build must close that liveness gap for each admitted path before tracing reclaims
 the object. Rewriting roots and reloading native aliases become mandatory
 when that path is allowed to hold references to movable objects. The
 accepted sequence keeps tracing lifetime authority ahead of production
@@ -316,26 +399,11 @@ An open item closes after its implementation and required verification.
 
 ### 1. Resolve Ordinary Reference Spans
 
-Extract the static, SMI-counted, and auxiliary-counted span interpretation from
-`ReclamationContext::reclaim_object()`. The query resolves the span's starting
-offset and count. Reclamation consumes that result and retains its current
-clear-and-release behavior.
-
-Keep custom deallocation separate: it cannot be used to enumerate references.
-An unsupported custom layout must not be represented as an empty ordinary
-span. This first slice does not require introducing the entire unified
-descriptor table or all future callbacks.
-
-This extracts ordinary span resolution from the current release machinery;
-`ReleaseKind` does not become the future scanning classification. A custom
-deallocator says how current reclamation handles the layout, not whether it
-has references or can support scanning and rewriting.
-
-Implemented by `OrdinaryReferenceSpan` and
 `resolve_ordinary_reference_span(object, descriptor)` in
-`src/memory/native_layout_descriptor.h`, consumed by reclamation. A supported
-empty span has a zero count; `std::nullopt` explicitly means custom handling is
-required. The result describes one contiguous in-object span and does not
+[`native_layout_descriptor.h`](../src/memory/native_layout_descriptor.h)
+resolves static, SMI-counted and property-counted spans. A supported
+empty span has a zero count. `std::nullopt` means custom scanning is required.
+The result describes one contiguous in-object span and does not
 enumerate external storage or disjoint spans.
 
 Completion: existing reclamation behavior passes unchanged, with focused
@@ -349,9 +417,8 @@ Account explicitly for tagged `Value` cells and raw heap-pointer fields rather
 than assuming all C++ storage can safely be accessed as `Value &`.
 
 A collector rewrite changes the address of an existing logical reference. It
-preserves the required encoding and performs no incref, decref, mutator write
-barrier, allocation, or safepoint. Ordinary mutator assignments retain their
-ownership behavior.
+preserves the required encoding and performs no mutator write barrier,
+allocation or safepoint.
 
 Implemented by the borrowed `HeapReferenceSlot` view in
 `src/memory/heap_reference_slot.h` and the templated
@@ -362,34 +429,23 @@ span resolver. The walker visits every initialized cell in the supplied span.
 in the same pointer storage class.
 
 Tagged references and raw heap pointers currently share their pointer bits,
-including the address bits identifying refcounted or interned storage. The
+including the address bits identifying collectible or immortal storage. The
 view uses byte copies to access a cell, including storage inside `Member`
 wrappers, without treating every field as a `Value &` or invoking assignment
 operators. Slot storage must remain valid throughout the visit. Custom scanners
 can reuse the view for individual external or disjoint cells in stage 3.
 
-Tests perform simulated replacements and restore owned references before
-ordinary refcount teardown. This stage does not relocate VM objects or connect
-the primitives to a production collector.
-
-Completion: tests rewrite references between controlled test objects, preserve
-immediates and nulls, leave refcounts and ZCT membership unchanged, and never
-visit unused inline storage. No VM objects move yet.
+Tests simulate replacements between controlled objects and restore
+the original references afterward. They preserve immediates and nulls
+and never visit unused inline storage.
 
 ### 3. Cover Custom Layouts and Weak References
 
 Implement this stage in bounded slices:
 
-- **3a: separate managed-reference release from native destruction.** Replace
-  the combined custom deallocator with independent `custom_release` and
-  `destroy` callbacks. Reclamation releases ordinary or custom references,
-  invokes optional native destruction, then retires the allocation. Empty
-  owning C++ containers during release so destruction cannot release managed
-  references a second time. Direct `Member` fields retain their existing
-  explicit-release behavior. No scanners, weak processing, movement, or
-  ownership-wrapper conversion are part of this slice. This slice is
-  implemented for `CodeObject`, `Shape`, and `JitCodeObject`; direct phase tests
-  check that native destruction does not release managed ownership again.
+- **3a: separate managed-reference release from native destruction.** Stage 3
+  split these callbacks. Stage 8j.6b removes the release callback and keeps
+  native destruction directly on the layout descriptor.
 - **3b: enumerate and rewrite strong references**, including external owned
   storage in the three custom layouts. The header-defined
   `visit_strong_reference_slots(object, visitor)` takes a concrete callable
@@ -397,53 +453,37 @@ Implement this stage in bounded slices:
   custom slots. For custom slots, dispatch once on the native layout ID using
   the existing registry and pass the same callable into the typed scanner.
   The descriptor derives custom-scan availability from the registered type.
-  Release, destruction, and weak repair retain their existing dispatch.
+  Destruction and weak repair retain their own dispatch.
   The `CodeObject` scanner visits the native constant table and owned
   expanded-call keyword names directly. Its VM array wrappers
   expose their backing handles, whose elements are scanned separately through
   the backing objects. Shape exposes class, all descriptor names (including
   latent descriptors), and owned transition names and successors. JitCodeObject
-  exposes only its tagged pool prefix. Leave raw weak-cache references and
-  `Shape::previous_shape` for 3c. Visits do not recurse, allocate managed
-  objects, safepoint, execute Python, mutate container structure, or alter
-  refcounts/ZCT state. No production collector or reclamation changes belong
-  to this slice. This slice is implemented; regression tests exercise ordinary
+  exposes only its tagged pool prefix. Active inline-cache fields now participate in strong
+  scanning. `Shape::previous_shape` remains weak. Visits cannot recurse,
+  allocate managed objects, safepoint, execute Python or mutate container
+  structure. The regression tests exercise ordinary
   lazy spans, custom enumeration, repeated aliases, external backing-handle
   rewriting, latent descriptor names, and tagged-only JIT pool rewriting.
 - **3c: audit remaining layouts and implement weak processing**, keeping
-  coherent cache repair separate from strong tracing. Use a non-owning
-  `WeakResolver` returning Resolved/Pending/Dead and an optional descriptor
+  the original isolated cache experiment separate from the stage 8 policy.
+  Use a non-owning `WeakResolver` returning Resolved/Pending/Dead and an optional descriptor
   `visit_weak_units` callback behind
   `visit_weak_reference_units(object, visitor)`. The initial owner-wide,
   late-only interface has been replaced by per-unit enumeration and callbacks.
   Early repair preserves unresolved references; after strong closure the
   resolver reports an unforwarded source as dead, without marking or
   dereferencing dead inputs. Shape exposes its back-link as one unit.
-  CodeObject exposes each IC entry as a unit and repairs all raw cache
-  references, respecting shape-key sentinels and active union arms, or resets
-  an entire entry if a target dies. Include keyword-call caches in full cache
-  clearing. Successful repairs are RC-neutral; resetting an expanded-call
-  entry releases its strongly owned keyword-name plan through normal ownership
-  rules. Those names have already participated in strong closure. Use fake
-  liveness/forwarding maps with physically live objects in tests, restoring
-  successful substitutions before RC teardown. Audit each registered layout's
-  strong, weak and native-only storage without changing production reclamation
-  or adding Python weakref objects. The callbacks and fake-liveness tests are
-  implemented. The exhaustive
+  The earlier weak-cache experiment was superseded by strong tracing
+  of managed cache fields in stage 8. The
   [Native Layout Reference Audit](native-layout-reference-audit.md) records
   ownership, weak fields, native-only state, and unresolved relocation
-  prerequisites. Old-backing count zeroing is RC-only bookkeeping scheduled
-  for post-cutover removal, not a tracing/copying prerequisite.
+  prerequisites.
 
 Audit every native layout, including references in C++ containers, backing
 records, compiled code, and caches. Separate strong-slot enumeration, weak
-processing, managed-reference release, and native destruction. Existing custom
-deallocators are evidence to inspect, not a complete inventory of tracing needs.
-
-The current custom layouts are `CodeObject`, `Shape`, and `JitCodeObject`.
-All three must support complete strong-reference scanning and rewriting,
-separate weak processing where applicable, managed-reference release while
-refcounting remains, and independent native destruction. `JitCodeObject`'s
+processing and native destruction. `CodeObject`, `Shape` and `JitCodeObject`
+each provide custom strong scanning and native destruction. `JitCodeObject`'s
 tagged constant-pool slots are included even though they live outside its own
 allocation.
 
@@ -457,10 +497,10 @@ Use the unified layout design in
 [Native Layout Descriptors](native-layout-descriptors.md) as the target. Migrate
 its queries and consumers in bounded slices. Report object extent, copy
 extent, and strong slots separately; retain the shape-derived `Instance`
-capacity and auxiliary initialized prefix.
+capacity and initialized prefix.
 
 The first unification step is implemented: `native_layout_descriptor_for(id)`
-returns one static record containing the existing release and object-size parts.
+returns one static record containing reference, size and destruction metadata.
 Reclamation, scanning, and size-query consumers use it; the separate tables and
 lookup APIs are removed. `NativeLayoutInfo` adds non-optional
 `allocated_size` and `copy_size`, plus an optional ordinary strong span with a
@@ -470,21 +510,20 @@ reserved but are excluded from the copy prefix. Custom scanners stay separate.
 This query does not enable movement, and the compact formula migration remains
 subsequent work.
 
-Weak processing happens after strong closure. Repair or clear coherent cache
-entries as a unit. Objects in stable storage still expose outgoing references
-to movable objects. Resource-owning layouts need a deliberate destruction and
+Deferred weak repair follows strong closure. The stage 3 cache callbacks
+are historical groundwork. Stage 8 makes cache entries strong. Objects in
+stable storage still expose outgoing references to movable objects. Resource-owning layouts need a deliberate destruction and
 placement contract before they can enter a moving space.
 
 Completion: a per-layout audit identifies every reference category, and tests
 exercise custom enumeration and weak repair/clearing without performing a real
-collection. No layout is considered fully traceable merely because it has a
-release descriptor.
+collection. A native destructor alone says nothing about tracing coverage.
 
 ### 4. Publish Mutable Roots
 
 Replace address-only root discovery with enumeration of the storage that owns
-each live reference. The current `ReclamationRootSet` loses those locations,
-even though the production walker now reads from actual writable cells.
+each live reference. The VM walker visits writable cells directly. Tests that
+only inspect identities can use `collect_thread_roots`.
 
 Split the audit and implementation by source:
 
@@ -494,7 +533,6 @@ Split the audit and implementation by source:
 - CloverVM native handles and C++ references live across safepoints;
 - JIT mainline, transition, side-exit, and compiled-constant state.
 
-`Owned<T>` currently retains a value; it does not register an updateable root.
 Define how native code roots and reloads live references across safepoints.
 Interior addresses and borrowed references require explicit lifetime rules.
 For the same logical root stored in multiple places, update every place that
@@ -502,7 +540,7 @@ execution can subsequently read.
 
 Completion: root visitors can perform controlled rewrite tests, and resumed
 execution reads the rewritten locations. No potentially movable reference
-survives solely through conservative discovery or a positive refcount.
+depends on conservative discovery.
 
 #### 4a. Scoped Native Root Cells
 
@@ -515,31 +553,28 @@ must outlive registration; the cell must remain writable and address-stable.
 Enumeration cannot mutate the chain, allocate managed objects, or reenter.
 
 Callers must reload the registered cell after safepoints rather than retaining
-an extracted raw pointer. Existing `Owned<T>` ownership remains independent;
-registration does not automatically apply to all owners. Production RC reclamation now reads these cells alongside the managed frame
-walker. Test scope cleanup, aliases, per-thread isolation,
-controlled RC-neutral rewrites, and zero-count liveness across reclamation.
+an extracted raw pointer. Use `Root<T>` for stack locals that must survive collection.
+The collector visits registered cells
+alongside managed frames. Test scope cleanup, aliases, per-thread isolation,
+controlled rewrites and liveness across collection.
 
 #### Root Slices
 
 - **4b.1: Thread persistent roots.**
   `ThreadState::visit_persistent_root_slots(visitor)` enumerates the
   native-layout class array, five exact-shape caches, and both initialized
-  pending-exception cells. Visit all physical aliases without RC operations.
-  The method is non-const because it exposes writable member cells; current
-  reclamation takes a mutable thread reference and consumes these cells through
-  the same read-only adapter as scoped native roots. Do not treat ZCT entries,
-  native pointers, mixed JIT storage, or saved interpreter state as persistent
+  pending-exception cells. Visit all physical aliases.
+  The collector receives writable cells directly. Exclude native pointers,
+  mixed JIT storage and saved interpreter state from these persistent
   roots. Verify coverage, getter-visible rewrites with restored substitutions,
   unchanged ownership, and reclamation visibility.
 - **4b.2: VM persistent fields.** Enumerate builtin identities, helper
   functions, modules, shapes, and entry adapters through the non-const
   `VirtualMachine::visit_persistent_root_slots(visitor)`. Include the
   actual `OperatorStep::dunder_name` cells, not native table-storage pointers.
-  Visit initialized null/inline cells and every alias without RC operations.
-  Assemble thread and VM roots once in `VirtualMachine::run_heap_reclamation`;
-  the memory-layer `run_heap_reclamation(threads, roots)` consumes that explicit
-  root set. Keep intern tables, pointer-keyed maps, and JIT execution internals
+  Visit initialized null/inline cells and every alias.
+  Feed thread and VM root cells directly to the collector in
+  `VirtualMachine::run_tracing_collection()`. Keep intern tables, pointer-keyed maps, and JIT execution internals
   out of this slice. Audit managed VM fields against the visitor for
   completeness. Tests check cache presence/reuse, restored getter-visible
   rewrites, untouched dispatch metadata, and production reclamation liveness.
@@ -559,12 +594,11 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   Skip the interned-string table: interned strings have no unique movable
   children, and their non-moving shape/class are accessible from the VM.
   No string/map relocation, rehashing, heap-wide walk, or new lifetime policy.
-  Expose the builtin-class root walk and test-only graph traversal; do not add
-  a production tracer or change current RC reclamation. Verify canonical roots
+  The VM seeds the collector with builtin classes. Verify canonical roots
   survive public builtin rebinding/deletion, traversal handles cycles and
   reaches child objects, and restored child-cell rewrites leave class/name
   identities and map lookups unchanged. Nursery collections use remembered
-  owners; initialization and mutation barriers remain in stage 5.
+  owners; initialization and mutation barriers belong to stage 10.
 - **4c: Published interpreter state (implemented).**
   `ThreadState::visit_published_root_slots(visitor)` visits the
   active code and the accumulator saved in `PublishedFrameState` as writable
@@ -613,8 +647,8 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
   - **4d.5: Unify frame publication and use it for reclamation (verified).**
     Native transitions and committed safepoints update the same
     `PublishedFrameState`. On return to native, the adapter or initializer
-    republishes the enclosing FP and code from its frame link. Refcount
-    reclamation starts the frame walker from each thread's publication and
+    republishes the enclosing FP and code from its frame link. Tracing
+    starts the frame walker from each thread's publication and
     composes frame slots with published, registered native, and thread and
     VM persistent roots. Before the switch, both scans agreed on protection
     decisions for all zero-count candidates checked by the regular Debug
@@ -629,8 +663,8 @@ controlled RC-neutral rewrites, and zero-count liveness across reclamation.
     frame return. Measure retention before requiring per-PC liveness.
 - **4e: Native roots and relocation.** During stage 6, check reachability
   through the published native frames, handle chains and scoped cells. An
-  `Owned<T>` local retains its target under RC. A tracing-authoritative mode
-  needs a declared root for that lifetime on every native path it admits.
+  explicit `Root<T>` publishes a writable cell. Native callers reload
+  through the root after re-entry.
   Record other native alias gaps for the movement review.
    PR #200 closed three scoped callback paths:
    - **Operator fallback.** After the walk, dispatch reloads operands from
@@ -677,31 +711,20 @@ ordinary tiering off. AArch64 dispatch can still enter a published code object,
 so verify the mode at compiled publication and entry boundaries, including
 explicit publication and standalone entry.
 
-### 5. Introduce Barriers Alongside Refcounting
+### 5. Header and Remembered-Set Groundwork
 
-Add generation and remembered state without removing refcount, lifecycle, or
-native-layout state. Keep the total header eight bytes: state byte, 8-bit native
-ID, 16-bit aux count, and 32-bit RC. The implemented state encoding uses bits
-0--1 for generation, bit 2 for per-object NonMoving, bits 3--4 as the pointer-tag
-forwarding discriminator (zero normally), bit 5 spare, and bits 6--7 for normal
-RC lifecycle. Preserve normal fields through accessor-based updates. The accepted
-eight-byte transition and final eight-byte
-target are specified in [GC Object Header](gc-object-header.md). Implement the
-transition's byte-state/encoded-pointer representation without enabling production
-forwarding, since a forwarding store destroys RC too. Migrate to the wider
-final native-ID/aux fields only in an explicit later layout cutover. Generation
-is retained in the source forwarding word. Audit moved RC/native-ID/aux offsets and
-measure performance even though total header size is unchanged.
+The eight-byte header holds a state byte, 8-bit native ID, two reserved bytes
+and a 32-bit property slot count. Bits 0–1 encode generation, bit 2 NonMoving and
+bits 3–4 distinguish forwarding pointers. Bits 5–7 are spare in normal
+headers. Forwarding preserves the source generation. Widening the native ID remains a separate layout change in the
+[GC Object Header](gc-object-header.md) design.
 
 The representation is implemented with standalone `HeapHeader` storage contained
 by `HeapObject`. Pointer-tag detection, target decoding (`~0x03`), one-way
-NonMoving accessors/delegates, and encoding tests are implemented. Initial
-construction policy is implemented: callers supply an explicit
-`InitialMobilityPolicy` template argument through the heap APIs to shared
-construction. Debug checks storage agreement; Release has no runtime policy
-lookup or branch. Construction sets the bit before valid-object publication for
-interned storage and layouts declaring `native_destroy`. Ordinary managed layouts remain
-movable; stack construction and raw collector copies are outside that path.
+NonMoving accessors/delegates, and encoding tests are implemented. The VM sets
+NonMoving before publication for both immortal and stable objects. Shared
+construction accepts no placement policy. Stack construction and raw
+collector copies are outside that path.
 Keep every accessor fully inline and header forwarding
 reads/writes within HeapHeader. Do not add per-layout relocation constructors.
 
@@ -714,12 +737,6 @@ is in place. These header slices do not enable promotion, production forwarding,
 nursery routing, or barriers. The detailed slices and verification are in
 [the header contract](gc-object-header.md#code-migration-slices).
 
-Introduce object-level remembered sets and barrier entry points following the
-GC design's hot-path lessons. Cover ordinary members, raw pointer stores,
-backing arrays, bulk copies, runtime caches, and relevant generated stores.
-Distinguish construction into young storage from construction into old or
-stable storage. Retain current incref/decref behavior throughout.
-
 The standalone remembered-set primitive is implemented with reusable
 4 KiB linked blocks and header-based deduplication. Its post-store recording and
 minor-reset contract are exercised on test-owned headers and through real-layout
@@ -731,47 +748,30 @@ strong slots and visits its exact weak repair units. It then drains strong
 closure and finishes deferred weak repair before resetting the set. Weak-only
 edges require recording, but they confer no liveness.
 
-No runtime stores or ThreadState buffers are wired. Review publication,
-owner invalidation before RC frees or reuses storage, and retirement at a full
-collection. Keep enumerated cache unit storage valid through late repair,
-including when a unit reset releases an owned payload.
+Runtime stores and thread buffers are deferred to stage 10.
 The standalone `adopt_from(RememberedSet &&)` handoff splices active
 blocks in constant time, preserving entry addresses and header membership.
 Sealed counts allow partial intermediate blocks. The receiver keeps its active
 prefix and takes the entire source chain; the source becomes empty and receives
 the receiver's displaced spare cache. Boundary/cache-exchange/destruction tests, resealing
 after refill, and repeated real-layout minor collections exercise the transfer.
-ThreadState adoption is not wired, and this does not provide RC invalidation or
-full-collection cleanup.
-
-Provide a non-moving test configuration with young and old classifications so
-the barrier is exercised before a nursery exists. Compare remembered coverage
-with an exhaustive scan of both edge kinds. Include class and shape stores,
-cache installation and reset, handle-chunk writes, and generated stores when
-compiled execution is admitted. Remembered membership must never retain an unsafe
-address after refcount reclamation or storage reuse; define cleanup or
-invalidation before enabling these sets in the running VM.
-
-Completion: all old-to-young edges are covered after mutation, including bulk
-and construction paths. Immediate stores avoid irrelevant work. Measure the
-cost of changed hot store paths while checking the existing runtime still works.
+This establishes the isolated data structure and test protocol. The first
+production tracer scans all reachable owners on each collection.
 
 ### 6. Exercise Tracing Without Reclaiming Through It
 
-Run a tracing verifier over the real non-moving heap using the new roots and
-scanners. Verify before RC reclaims inspected storage. The current VM completes
-the poll synchronously for a single mutator. Concurrent mutators require a
-separate quiescence and publication review.
+Run the verifier at a committed safepoint in the tracing build. The VM
+completes the poll synchronously for a single mutator. Concurrent mutators
+require a separate quiescence and publication review.
 
-Start with independently identified live and unreachable objects at
-committed polls. Compare strong reachability for each root source while
-addresses and RC ownership stay stable. A positive refcount alone adds no
-root. An unreachable cycle can therefore remain allocated under RC while
-absent from the trace.
+Compare independently identified live and unreachable objects for each
+root source. Inspect marks before ending slab participation. An unreachable
+cycle should remain allocated and unmarked. Repeat the poll after removing
+a root to check that the new trace starts with fresh marks.
 
 Broaden the verifier through root and layout audits, reachable-slot and
-extent checks where required, and the remembered-set comparison. Native
-reload and handle-placement changes are scheduled with movement readiness.
+extent checks where required. Schedule native reload and handle-placement
+changes with movement readiness.
 The verifier may expose native liveness gaps that must close earlier for
 a supported tracing-authoritative configuration.
 
@@ -796,7 +796,8 @@ walk or Cheney/slab scan cursor is required. Collector-only allocation during
 enumeration must preserve visited storage and must not reenter the mutator/GC.
 Destination and work-queue allocation failure are fatal; there is no rollback,
 recoverable allocation result, or resumption of a partially rewritten heap.
-Removing current allocation bitmaps remains separate allocator integration work.
+Moving storage uses plain bump allocation. Tracked and stable slabs retain
+their role-specific bitmaps.
 
 Implement in bounded slices: test-heap single-object copy/forwarding primitives,
 shared copying traversal, isolated weak units/source disposal, then CloverVM
@@ -804,102 +805,247 @@ weak-unit enumeration. The [weak repair unit design](gc-weak-repair-units.md)
 defines early resolution, exact-unit deferral, and coordinated entry/payload
 invalidation. The [generational weak collector](../proofs/gc/young-weak.md)
 exercises owner-based weak coverage in the isolated collector and the model.
-Production store wiring remains in stage 5. Concrete boundaries and the
-first-slice review are in the
+Production store wiring belongs to stage 10. See the
 [adapter design](gc-collector-heap-adapter.md#evacuation-implementation-stages).
 Production copying-adapter readiness follows separately; these slices do not
 change production object-header layouts, frame roots, barriers, or lifetime
 authority.
 
+The [single-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L354)
+establishes the order of weak repair and slot reuse. The allocator can now
+enumerate dead slots before publishing the completed free bitmap. The
+[multi-slab fixture](../tests/test_gc_real_layout_evacuation.cpp#L445)
+exercises the following steps. The first three changed the shared
+allocator and the former RC path. Stage 8 also uses stable marking and sweep
+for explicit and allocation-triggered VM collections.
+
+1. **Align slab mappings.** Use `DefaultSlabSize` (64 KiB) as the power-of-two
+   base alignment, independent of mapping length. Use the alignment mask
+   with `mach_vm_map` on macOS. On Linux, overmap and trim whole pages at
+   both ends. On Windows, use the system reservation granularity when it
+   suffices or request alignment with `VirtualAlloc2`. Preserve logical
+   allocation bounds. Verify alignment, last-byte access and release for
+   ordinary and irregular oversized lengths.
+2. **Store the slab backpointer.** Reserve the first pointer-sized word of
+   the mapping for the owning `SlabAllocator *`. The existing 8- and 16-byte
+   tag offsets leave room. Mask off the low address bits of a known
+   slab-backed object start and load the pointer. Every ordinary object
+   starts in the first 64 KiB. A dedicated oversized mapping has just one
+   object at the initial offset. This lookup cannot validate arbitrary
+   addresses or interior pointers. Test both offsets, the last ordinary
+   slot, oversized objects and reuse across slab roles.
+3. **Remove the live slab registry.** Use the backpointer in
+   `ReclamationContext::finish_reclaim_object()` while the tracked object
+   still occupies its slot. Preserve bitmap clearing, pins and deferred
+   slab release. Remove `SlabAddressRegistry`, registration on allocation
+   and return, and the VM and heap plumbing. Verify reclamation on older
+   and dedicated slabs. Tests that check released addresses must observe
+   pool state without reading retired mappings. Keep the separate
+   `EvacuationSources` index for moving-source selection.
+4. **Select stable slabs at collection start.** `StableSpaces` retains
+   the participating heap pointers and visits each existing slab once.
+   `stable_begin_collection()` initializes the slab's inline scratch bitmap
+   with every valid slot free and sets its participation flag. The installed
+   bitmap still governs allocation. Marking can follow the backpointer
+   and reach the scratch word directly. On destruction, `StableSpaces`
+   revisits the heaps and ends any remaining participation. Ending a
+   collection clears only the flag. Scratch bits are invalid until the next
+   preparation.
+5. **Mark and sweep.** Clear the scratch free bit for each live selected
+   slot. A copy into an existing hole consumes the installed free bit too.
+   Slabs acquired during evacuation do not participate. Their installed
+   bits already describe all new allocations. Enqueue and scan every fresh
+   copy exactly once, including copies in these new slabs. After strong
+   closure and weak repair, walk the participating heaps again. Retire dead
+   slots before publishing completed bitmaps or returning empty slabs.
+   Preserve occupancy on new slabs. End participation before deinitializing
+   or returning a slab to the pool. Assert that no pooled slab participates.
+   Collect again with roots removed to verify that the new slabs now
+   participate normally.
+
 Completion: the isolated algorithm preserves the test heap's reachable graph,
 and the Lean model and executable comparisons described below cover its state
-transitions. Production lifetime authority remains refcounting.
+transitions. Completion also requires stable fixtures to verify retirement
+and reuse independently of the abstract model.
 
 ### 8. Transfer Lifetime Authority to Tracing
 
-Establish tracing reclamation with stable addresses first, then make tracing
-authoritative at an explicit mode boundary. Review the non-moving reclamation
-policy, weak processing, destruction order, and treatment of cycles before this
-stage is implemented. This supplies the reclamation path needed by stable
-allocations. Sweep needs the full valid allocation population, including
-inactive slabs and large allocations. The RC allocation-epoch list only
-provides recent allocation candidates. Keep immortal roots alive and scan
-their outgoing references. Clear or repair weak units before destroying their
-targets or reusing storage. Define native teardown separately from releasing
-outgoing managed references.
+**8j.1. Single collector.** The temporary build switch allowed side-by-side
+verification during bring-up. All targets now use stable tracing.
 
-Do not combine nursery bulk discard with active deferred-refcount reclamation
-without a separate ownership design. A dead nursery object can retain an old object.
-Bulk discard would leak that count. RC release can enqueue raw nursery
-addresses, and forwarding overwrites the source RC and lifecycle fields.
-The selected staging transfers lifetime authority before production
-evacuation.
+**Allocation.** Ordinary collectible objects use stable size classes or
+dedicated oversized mappings. The VM owns each thread's stable heap and
+keeps it in the collection inventory after thread exit. Immortals use the
+VM's bump heap. Reachable code objects trace active cache fields strongly.
 
-Refcount fields may remain temporarily, but refcount operations and ZCT actions
-must have defined behavior in tracing mode. Root registration and tracing must
-replace their lifetime guarantees before those guarantees are disabled. Verify native liveness in the
-supported mode while addresses stay stable. Address repair and reload are
-separate admission checks for movement.
+**8g. Allocation pressure.** The tracing build uses a [fixed VM budget](generational-copying-gc.md#stable-heap-allocation-pressure)
+of 4 MiB. Charge capacity on slab acquisition. At the next committed poll
+after exhaustion, collect and reset the budget. A bare poll preserves the
+remaining budget. Tests can force the first collection and re-arm the
+collection action after each poll independently of allocation pressure.
+Observer tests can explicitly request a poll without collection through
+`request_poll_for_testing()`.
 
-Completion: tracing reclaims the non-moving heap, including cycles, with correct
-weak handling and native teardown. Exactly one mechanism controls reclamation
-in each runtime mode. Exercise root-only objects, cycles, weak invalidation,
-exactly-once native teardown, shutdown and repeated slab reuse. Keep the RC
-mode available at startup during bring-up.
+**8g.2 verification.** The tracing Debug check passed with 2,621 tests
+and 38 skips. All 136 focused RC tests passed. Eight expensive forced
+replays run under `check-all`. Seven completed in tracing during bring-up.
+The slice-ordering replay was stopped after 41 minutes without a verdict.
 
-### 9. Enable Restricted Production Movement
+**Later tuning.** Compare the fixed budget with the MemBalancer square-root
+rule from [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455).
+Measure collection duration and allocation throughput, including workloads
+that reuse many slots. Compare peak memory and total GC time on the same
+workloads. Adaptive tuning can wait until after stage 8.
 
-Connect nursery allocation and the isolated evacuation algorithm to the runtime
-adapter. The memory manager owns the nursery, old and stable destinations, and
-allocation cursors. Begin with explicitly admitted layouts and use immediate
-promotion. Keep other allocations stable while tracing their outgoing edges.
-Freeze the nursery mappings and invalidate borrowed allocation cursors before
-using them as collection inputs.
+Every collection is a stop-the-world full collection. No generation selection,
+forwarding, remembered-owner buffers or generational write barriers are needed.
 
-Admission requires complete slots, verified copy extents and object lifetime,
+1. **Mark.** Prepare all collectible slabs, including full and oversized
+   slabs. Seed
+   the complete root set, including canonical builtin classes. Follow strong
+   edges through reachable immortal owners without sweeping their storage.
+   Scan active `CodeObject` cache references strongly under the
+   [tracing cache contract](generational-copying-gc.md#inline-cache-references).
+   Preserve lookup validity checks.
+2. **Repair.** Visit weak units on reachable owners. Finish deferred repair
+   after strong closure. Clear dead shape predecessors before destroying
+   targets. Full traversal finds these units without a store log.
+3. **Retire and publish.** Destroy dead constructed objects across all
+   participating heaps before publishing any completed bitmap or returning
+   empty slabs. Keep native destruction separate from managed-edge release.
+
+**Verification.** Run the shared and tracing suites in the default Debug build.
+Exercise root-only objects, unreachable cycles, cache replacement, weak-only targets, native teardown, repeated reuse
+and shutdown. Require native liveness for each supported path even though
+addresses stay stable. Test normal allocation pressure and forced polls with
+no remembered records.
+
+**8j.2. Deferred reclamation removal.** Ordinary overwrites and deletions
+use the same inline storage write. New properties still initialize the
+instance slot prefix. Tests that need reclamation request a collection and
+enter a committed safepoint. Thread exit leaves the stable heap with the VM.
+
+**8j.4. Wrapper cleanup.** The [member wrappers](typed-handles-and-expected.md#ownership)
+store values and pointers directly. Both [array reserve paths](../src/object_model/vm_array.h)
+replace the backing edge without modifying the old backing’s scan extent. Only explicit root registration or
+traversal from a live owner makes these references visible to tracing.
+
+**8j.6a. Header cleanup.** Retire the reference count and lifecycle state.
+Immortal storage uses its existing pointer tag.
+
+**8j.6b. Descriptor cleanup.** `ReferenceDescriptor` supplies strong span
+metadata, custom scanner availability and weak-unit enumeration. Stable
+retirement invokes `NativeLayoutDescriptor::destroy` when present, without
+clearing managed edges.
+
+**8j.6c. Property storage.** The header holds the initialized inline prefix
+for `Instance` and the sole capacity field for `OverflowSlots`. Both use
+`DynamicPropertyCountSpan`. Physical indices remain signed with -1 for missing
+locations. Inline capacity is bounded by `INT32_MAX`. Tuple and array
+backings keep SMI counts. Read source capacity before forwarding and use
+the destination afterward.
+
+**Before movement.** Verify that no queued address or obsolete cleanup can
+act on evacuated storage. Header repacking is independent of this gate.
+
+### 9. Enable Full Moving Collection
+
+**First moving policy.** Keep the stage 8 stop-the-world full traversal.
+Restrict which layouts can move and which execution paths can run. Every
+collection covers every moving heap and every collectible stable heap.
+There is no nursery, age-based promotion, remembered set or generational
+write barrier. Every reachable owner is scanned on each collection.
+
+**Admission.** Require complete slots, verified copy extents and object lifetime,
 forwarding-safe metadata, and an audit of identity, hash and raw-address use.
-Keep code and other objects with unresolved address dependencies outside the
-nursery. The existing Float NaN hash is location-independent. Keep the separate
+Keep code and other objects with unresolved address dependencies stable.
+The existing Float NaN hash is location-independent. Keep the separate
 `id()` and pointer-keyed identity policies explicit. Check `is` and existing-key
-lookup across movement. A raw export must keep the actual exposed allocation
+lookup across repeated movement. A raw export must keep the exposed allocation
 alive and address-stable and prevent invalidating resize for the export lifetime.
-The Clover UTF-8 copy-out API needs no such borrow. Settle the copy-lifetime
-contract for each admitted layout before enabling copying in this mode.
+The Clover UTF-8 copy-out API needs no such borrow.
 
-Before admitting native execution that can hold nursery references, close
+Before admitting native execution that can hold movable references, close
 the relocation and reload gates in stage 4e. Keep handle cells and retained
-raw exports address-stable, and verify native continuations can consume
-rewritten roots across re-entry.
+raw exports address-stable. Verify that native continuations consume rewritten
+roots across re-entry. Guard unsupported engines. Compiled movement has its
+own publication and recovery gate.
 
-The production path will repair roots and remembered owners, drain the copying
-queue, and finish weak repair while source mappings are still valid. Check that
-surviving roots, strong slots and weak units contain no source references, then
-retire the input mappings and install fresh mutator cursors. Exercise repeated
-collection with source poisoning or release and address reuse. Verify identity,
-sharing, cycles, admitted native paths, and guards on unsupported engines.
-Compiled movement has its own publication and recovery gate.
+**JIT compiler roots.** Determine whether collection can run during compilation.
+This question applies even to non-moving tracing. If compilation excludes
+safepoints, document and verify that invariant through publication. Revisit
+it before introducing a compiler safepoint.
 
-Verify startup selection, nursery pressure and poll behavior, shutdown, pauses
-and retention before enablement. After forwarding begins, failed collector
-allocation is fatal under the accepted protocol.
+The [compilation session](../src/jit/compilation_session.h) assumed general
+pinning. Keeping a copy in `retained_values_` neither registers a root nor
+updates copies held elsewhere. If compilation can safepoint, inventory all
+live managed references in compiler state, including IR constants, temporary
+values and pending constant pools. Expose writable roots and reload aliases
+after collection. Replace the pinning helper accordingly. Force collection
+mid-compilation and verify that the resulting code uses the surviving,
+rewritten references. Audit compiled execution separately.
 
-### 10. Expand Coverage and Retire Transitional Machinery
+**Collection and retirement.**
 
-Expand nursery admission by audited layout family. Remove refcount operations,
-ZCT processing, and obsolete lifecycle state after tracing has replaced their
-contracts. Repack the header in a later slice rather than coupling that cleanup
-to first movement.
+1. Route admitted allocations to moving bump storage. At a committed poll,
+   freeze all moving inputs, invalidate borrowed allocation cursors and
+   prepare all stable heaps for sweep. The memory manager owns the fresh
+   moving destination and the stable destination.
+2. Seed the same roots as stage 8. Copy each live moving object once, install
+   forwarding and rewrite incoming slots. Scan copies, marked stable objects
+   and reachable immortals to closure, including references back into moving
+   storage. A movable survivor can move again at the next full collection.
+3. Finish weak repair while source mappings are valid. Verify that surviving
+   roots, strong slots and weak units contain no source references. Complete
+   native teardown of dead objects without destroying transferred resources
+   on forwarded sources. Publish reusable stable slots, retire source mappings
+   and install fresh mutator cursors before resuming execution.
 
-Purge RC-specific array-backing retirement once tracing is authoritative and no
-supported RC reclamation path needs it. In particular, remove the
-`set_value_cell_count(0)` writes to old backings in `ValueArray::reserve()` and
-`HeapPtrArray::reserve()`. The front array exclusively owns its backing: growth
-copies live elements into a new backing and replaces that reference; the old
-backing then becomes unreachable garbage. Do not clear its stale references or
-normalize its element count for tracing, which does not scan unreachable
-backings. Retain the current zeroing while RC remains active to prevent double
-release. This cleanup does not remove layout/count metadata needed to
-scan or copy the live backing safely.
+Force successive full collections with source poisoning or release and address
+reuse. Check sharing, cycles, weak-only targets, identity, native re-entry and
+shutdown. Verify pressure and poll behavior, pauses and retention. After
+forwarding begins, failed collector allocation is fatal under the accepted
+protocol.
+
+### 10. Introduce Generational Collection
+
+Keep the stage 9 full collector as the reference for checking partial
+collections. Introduce young and old allocation roles for movable objects.
+Decide the old generation's full-collection movement policy separately.
+
+**Generational prerequisites.** A minor collection skips most old objects.
+Before enabling it, establish how the collector finds every incoming edge
+from outside the nursery.
+
+- Wire owner recording for strong and weak stores into old, stable and
+  immortal owners. Cover construction, ordinary members, raw pointers,
+  backings, bulk copies, class and shape updates, handles, cache writes and
+  admitted generated stores. Cache references are strong. A store to
+  `Shape::previous_shape` records its owner without retaining the target.
+- Define thread publication and handoff. Compare remembered coverage with
+  an exhaustive scan of both edge kinds using test generations before
+  enabling nursery allocation. Exercise overwritten stores, weak-only
+  targets and surviving aliases across successive minors. Measure hot paths.
+- A full collection in this mode can destroy or forward a recorded owner.
+  Discard obsolete entries and reset surviving membership safely before
+  storage reuse. Never run the minor reset on invalid or forwarded owners.
+  Verify recording after reuse. See [gaps 5 and 6](gc-stable-heap-and-weak-repair-gaps.md#5-cover-weak-stores-during-minor-collection).
+
+**Minor collections.** Once remembered coverage is verified, route new
+movable allocations to the nursery. Freeze nursery inputs and retire their
+allocation cursors. Trace from roots and remembered owners. Promote every
+survivor immediately to old or stable storage and scan its outgoing edges.
+Finish weak repair before reclaiming the nursery. Skip stable sweep on minors.
+
+Exercise successive minors interleaved with full collections. Compare
+reachable values, identity, sharing and repaired slots with equivalent full
+collection runs. Account for retention by unswept owners when comparing weak
+targets. Verify nursery pressure, pauses and retention before enablement.
+
+### 11. Expand Coverage and Retire Transitional Machinery
+
+Expand nursery admission by audited layout family. Stage 8 removed the
+header reference count, lifecycle state and deferred reclamation driver.
 
 Capacity shrinking, more precise remembered entries, barrier specialization,
 and further allocation optimizations follow measured needs. The documented
@@ -940,7 +1086,7 @@ and exact deferred late visits. It proves non-retention, stable early resolution
 unique visits, late completion, all-live payload preservation, coordinated reset
 when any target dies, and retained weak-reference disposal safety. The concrete
 callback has two nullable guards and a tagged weak payload, with all three
-references weak. Arbitrary callback policy, RC/native cleanup and storage-lifetime
+references weak. Arbitrary callback policy, native cleanup and storage-lifetime
 enforcement are not proved.
 
 The [generational strong slice](../proofs/gc/young-strong.md) adds full/young

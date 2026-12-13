@@ -1,12 +1,14 @@
-#ifndef CL_GC_EVACUATION_H
-#define CL_GC_EVACUATION_H
+#ifndef CL_GC_TRACING_COLLECTOR_H
+#define CL_GC_TRACING_COLLECTOR_H
 
+#include "gc/collection_observer.h"
 #include "gc/weak_repair.h"
 
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <utility>
 
 namespace cl::gc
 {
@@ -14,8 +16,7 @@ namespace cl::gc
     // supplies roots and remembered owners,
     // excludes mutator activity/safepoints, and keeps source storage alive.
     // Slot decoding, placement and copying belong to the adapter.
-    // Only collected inputs are discovered. Mark/enqueue canonical copies or
-    // existing non-moving objects, never forwarded source headers.
+    // Only the first copy of a source schedules its destination for scanning.
     // finish() closes strong
     // tracing and repairs deferred weak units before source reclamation by the
     // caller. All supplied weak units must have unique, non-overlapping repair
@@ -23,17 +24,21 @@ namespace cl::gc
     // null copies use the adapter's failure handler; escaping native exceptions
     // terminate at noexcept entry points. No C++ exception handling is
     // required.
-    template <typename Heap> class Evacuation
+    template <typename Heap, typename Observer = NoObserver>
+    class TracingCollector
     {
         using Object = typename Heap::Object;
         using Slot = typename Heap::Slot;
         using WeakUnit = typename Heap::WeakUnit;
 
     public:
-        explicit Evacuation(Heap &heap) noexcept : heap_(heap) {}
+        explicit TracingCollector(Heap &heap, Observer observer = {}) noexcept
+            : heap_(heap), observer_(std::move(observer))
+        {
+        }
 
-        Evacuation(const Evacuation &) = delete;
-        Evacuation &operator=(const Evacuation &) = delete;
+        TracingCollector(const TracingCollector &) = delete;
+        TracingCollector &operator=(const TracingCollector &) = delete;
 
         void add_root(Slot slot) noexcept
         {
@@ -41,16 +46,12 @@ namespace cl::gc
             discover_slot(slot);
         }
 
-        // Borrowed owner outside this collection. Scan both kinds of fields
-        // without marking, enqueueing or moving the owner itself.
+        // Scan both kinds of fields without marking or moving the owner.
         void add_remembered_owner(Object *owner) noexcept
         {
             assert(phase_ == Phase::Tracing);
-            assert(owner != nullptr && !heap_.is_collected(owner));
-            heap_.visit_strong_slots(owner,
-                                     [&](Slot slot) { discover_slot(slot); });
-            heap_.visit_weak_units(owner,
-                                   [&](WeakUnit unit) { repair_early(unit); });
+            assert(owner != nullptr && !heap_.is_selected(owner));
+            scan(owner);
         }
 
         void drain() noexcept
@@ -60,10 +61,7 @@ namespace cl::gc
             {
                 Object *object = pending_.front();
                 pending_.pop_front();
-                heap_.visit_strong_slots(
-                    object, [&](Slot slot) { discover_slot(slot); });
-                heap_.visit_weak_units(
-                    object, [&](WeakUnit unit) { repair_early(unit); });
+                scan(object);
             }
         }
 
@@ -109,7 +107,7 @@ namespace cl::gc
         WeakResolution<Object> resolve_weak(Object *target, WeakPhase phase)
         {
             assert(target != nullptr);
-            if(!heap_.is_collected(target))
+            if(!heap_.is_selected(target))
             {
                 return WeakResolution<Object>::resolved(target);
             }
@@ -120,7 +118,7 @@ namespace cl::gc
                     return WeakResolution<Object>::resolved(destination);
                 }
             }
-            else if(heap_.is_marked(target))
+            else if(heap_.is_alive(target))
             {
                 return WeakResolution<Object>::resolved(target);
             }
@@ -138,6 +136,15 @@ namespace cl::gc
             }
         }
 
+        void scan(Object *owner)
+        {
+            observer_.on_scan(owner);
+            heap_.visit_strong_slots(owner,
+                                     [&](Slot slot) { discover_slot(slot); });
+            heap_.visit_weak_units(owner,
+                                   [&](WeakUnit unit) { repair_early(unit); });
+        }
+
         void enqueue_once(Object *object)
         {
             if(heap_.try_mark(object))
@@ -149,7 +156,7 @@ namespace cl::gc
         void discover_slot(Slot slot)
         {
             Object *object = slot.load_pointer();
-            if(object == nullptr || !heap_.is_collected(object))
+            if(object == nullptr || !heap_.is_selected(object))
             {
                 return;
             }
@@ -163,9 +170,11 @@ namespace cl::gc
                     {
                         heap_.allocation_failure();
                     }
+                    observer_.on_copy(object, destination);
                     heap_.install_forwarding(object, destination);
+                    heap_.mark_copy(destination);
+                    pending_.push_back(destination);
                 }
-                enqueue_once(destination);
                 slot.rewrite_pointer(destination);
                 return;
             }
@@ -173,10 +182,11 @@ namespace cl::gc
         }
 
         Heap &heap_;
+        [[no_unique_address]] Observer observer_;
         std::deque<Object *> pending_;
         std::deque<WeakUnit> weak_pending_;
         Phase phase_ = Phase::Tracing;
     };
 }  // namespace cl::gc
 
-#endif  // CL_GC_EVACUATION_H
+#endif  // CL_GC_TRACING_COLLECTOR_H

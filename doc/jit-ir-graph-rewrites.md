@@ -474,11 +474,10 @@ consistently.
 `RewriteContext` also exposes
 `retain_and_pin_value()`. A transformation calls it immediately when creating a
 managed value, or before introducing an existing pointer constant that has not
-already been registered with this compilation session. The operation appends an
-`Owned<Value>` to the session's monotonic retained-value vector and returns the
-same typed handle. It is separate from instruction construction: the rewriter
-does not scan new instructions for constants, and unused retained values remain
-owned until session teardown.
+already been registered with this compilation session. The operation records a
+plain `Value` copy until session teardown and returns the same typed handle.
+It provides no rooting or pinning. The rewriter does not scan new instructions
+for constants.
 
 `Original` passes the instruction from the published graph to the callback.
 This is the appropriate view for DCE and other analysis-driven passes.

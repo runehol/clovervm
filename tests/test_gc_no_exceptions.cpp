@@ -1,4 +1,4 @@
-#include "gc/evacuation.h"
+#include "gc/tracing_collector.h"
 
 #include <cstdlib>
 
@@ -21,10 +21,11 @@ namespace cl::gc::test
             void rewrite_pointer(Object *) const {}
         };
 
-        bool is_collected(Object *) const { return false; }
+        bool is_selected(Object *) const { return false; }
+        void mark_copy(Object *) {}
         bool is_movable(Object *) const { return false; }
         bool try_mark(Object *) { return false; }
-        bool is_marked(Object *) const { return false; }
+        bool is_alive(Object *) const { return false; }
         Object *forwarded_to(Object *) const { return nullptr; }
         Object *copy_object(Object *) { return nullptr; }
         void install_forwarding(Object *, Object *) {}
@@ -41,4 +42,4 @@ namespace cl::gc::test
     };
 }  // namespace cl::gc::test
 
-template class cl::gc::Evacuation<cl::gc::test::NoExceptionsHeap>;
+template class cl::gc::TracingCollector<cl::gc::test::NoExceptionsHeap>;

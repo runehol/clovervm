@@ -18,17 +18,19 @@
 #include "jit/location_assignments.h"
 #include "jit/machine_address_internal.h"
 #include "jit/register_allocator.h"
-#include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/root.h"
 #include "object_model/cell.h"
 #include "object_model/function.h"
 #include "object_model/validity_cell.h"
 #include "runtime/runtime_helpers.h"
 #include "test_helpers.h"
+#include "thread_roots.h"
 
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cassert>
 #include <cstddef>
@@ -104,8 +106,7 @@ namespace cl::jit
             EXPECT_EQ(fp, scan_record.frame_pointer);
             EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset),
                       scan_record.resume_pc);
-            ReclamationRootSet roots;
-            collect_reclamation_roots_from_thread(roots, *thread);
+            auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(observation->target.as.ptr));
         }
 
@@ -153,9 +154,13 @@ namespace cl::jit
         {
             ASSERT_EQ(compiled.managed_frame_spill_extent(), 0u);
             AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
+            // This single-threaded stub raises a bare poll with one byte store.
+            static_assert(sizeof(std::atomic<bool>) == 1);
+            static_assert(std::atomic<bool>::is_always_lock_free);
+            auto &requests = thread.get_machine()->safepoint_requests();
             assembler.mov(XRegister(16),
                           reinterpret_cast<uintptr_t>(
-                              thread.get_machine()->safepoint_requested_ptr()));
+                              requests.pending_address_for_testing()));
             assembler.mov(WRegister(17), uint32_t{1});
             constexpr uint32_t StoreSafepointByte =
                 0x39000211;  // strb w17, [x16]
@@ -293,8 +298,6 @@ namespace cl::jit
             }
 
             ThreadState *thread() { return context_.thread(); }
-
-            void request_safepoint() { context_.vm().request_safepoint(); }
 
         private:
             TValue<Function> function(const wchar_t *name) const
@@ -532,12 +535,12 @@ def delete_equality():
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
-        Owned<TValue<Float>> lhs(
-            context.thread()->make_object_value<Float>(2.5));
-        Owned<TValue<Float>> equal_rhs(
-            context.thread()->make_object_value<Float>(2.5));
-        Owned<TValue<Float>> unequal_rhs(
-            context.thread()->make_object_value<Float>(3.5));
+        Root<TValue<Float>> lhs(
+            context.thread(), context.thread()->make_object_value<Float>(2.5));
+        Root<TValue<Float>> equal_rhs(
+            context.thread(), context.thread()->make_object_value<Float>(2.5));
+        Root<TValue<Float>> unequal_rhs(
+            context.thread(), context.thread()->make_object_value<Float>(3.5));
 
         CompilationSession session{test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::Machine);
@@ -700,7 +703,7 @@ def delete_equality():
             Value result;
             result.as.integer = static_cast<int64_t>(
                 execute_published_jit(code, {}, context.thread()));
-            Owned<Value> owned_result(result);
+            Root<Value> owned_result(context.thread(), result);
             ASSERT_TRUE(has_native_layout<Float>(owned_result.raw_value()));
             EXPECT_EQ(bits,
                       std::bit_cast<uint64_t>(
@@ -1573,11 +1576,10 @@ def augmented_immediate(a):
                                Value::from_smi(3)));
         EXPECT_EQ(Value::from_smi(22),
                   fixture.call(L"augmented_immediate", Value::from_smi(19)));
-        Owned<Value> operand(fixture.call(L"make_operand"));
+        Root<Value> operand(fixture.thread(), fixture.call(L"make_operand"));
         ASSERT_FALSE(operand.value().is_exception_marker());
         fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
             true);
-        fixture.request_safepoint();
         EXPECT_EQ(
             Value::from_smi(103),
             fixture.call(L"augmented", operand.value(), Value::from_smi(3)));
@@ -1612,7 +1614,6 @@ def augmented_immediate(a):
 
         fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
             true);
-        fixture.request_safepoint();
         fixture.thread()->set_trace_interpreter_instructions(true);
         testing::internal::CaptureStderr();
         Value result = fixture.call(L"caller");
@@ -1644,8 +1645,10 @@ def caller(): return target(42) + wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
         CodeObject *target = fixture.code_object(L"target");
         auto code = compile_jit_code(*thread, *target);
         ASSERT_TRUE(code);
-        OwnedHeapPtr<JitCodeObject> compiled(code.value());
-        auto *entry = compiled.extract();
+        JitCodeObject *compiled(code.value());
+        ScopedRoot compiled_root(*fixture.thread(),
+                                 HeapReferenceSlot(&compiled));
+        auto *entry = compiled;
         // Exercise the entry guard independently of allocator heuristics.
         target->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
             entry->code(), entry->interpreter_tail_entry_thunk(),
@@ -1741,7 +1744,6 @@ second_read = second[0]
             observation.reader =
                 module->get_own_property(interned_string(name));
             observation.observed = false;
-            fixture.request_safepoint();
             EXPECT_EQ(expected, fixture.call(name));
             EXPECT_TRUE(observation.observed);
             EXPECT_FALSE(fixture.thread()->has_pending_exception());
@@ -1775,7 +1777,6 @@ def run(): return reduce(subtract, [10, 2, 3])
         ASSERT_TRUE(fixture.jit_compile(L"run"));
         fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
             true);
-        fixture.request_safepoint();
         EXPECT_EQ(Value::from_smi(5), fixture.call(L"run"));
     }
 
@@ -1824,9 +1825,11 @@ def run(): return reduce(subtract, [10, 2, 3])
             CodeObject *code = fixture.code_object(name);
             auto result = compile_jit_code(*fixture.thread(), *code);
             ASSERT_TRUE(result);
-            OwnedHeapPtr<JitCodeObject> compiled(result.value());
+            JitCodeObject *compiled(result.value());
+            ScopedRoot compiled_root(*fixture.thread(),
+                                     HeapReferenceSlot(&compiled));
             publish_with_safepoint_on_compiled_entry(*fixture.thread(), *code,
-                                                     *compiled.extract());
+                                                     *compiled);
             Value function =
                 code->get_defining_module().extract()->get_own_property(
                     interned_string(name));
@@ -1887,24 +1890,24 @@ def run(): return reduce(subtract, [10, 2, 3])
             },
             &observation);
 
-        std::vector<Owned<TValue<Function>>> functions;
-        for(int64_t captured: {13, 73})
-        {
+        auto make_function = [&](int64_t captured) {
             auto cell =
                 thread->make_object_value<Cell>(Value::from_smi(captured));
-            Owned<TValue<Tuple>> closure(thread->make_object_value<Tuple>(1));
+            Root<TValue<Tuple>> closure(context.thread(),
+                                        thread->make_object_value<Tuple>(1));
             closure.extract()->initialize_item_unchecked(0, cell.raw_value());
-            functions.emplace_back(thread->make_object_value<Function>(
+            return thread->make_object_value<Function>(
                 TValue<CodeObject>::from_oop(code),
                 Optional<TValue<String>>::none(),
                 Optional<TValue<Tuple>>::none(),
-                Optional<TValue<Tuple>>::some(closure.value())));
-        }
+                Optional<TValue<Tuple>>::some(closure.value()));
+        };
+        std::array<Root<TValue<Function>>, 2> functions{
+            {{thread, make_function(13)}, {thread, make_function(73)}}};
         for(size_t index = 0; index < functions.size(); ++index)
         {
             observation.expected = functions[index].raw_value();
             observation.observed = false;
-            context.vm().request_safepoint();
             EXPECT_EQ(Value::from_smi(index == 0 ? 13 : 73),
                       thread->call_clovervm_function(functions[index].value()));
             EXPECT_TRUE(observation.observed);
@@ -1944,9 +1947,10 @@ def run(fail):
         CodeObject *target = fixture.code_object(L"target");
         auto result = compile_jit_code(*thread, *target);
         ASSERT_TRUE(result);
-        OwnedHeapPtr<JitCodeObject> compiled(result.value());
-        publish_with_safepoint_on_compiled_entry(*thread, *target,
-                                                 *compiled.extract());
+        JitCodeObject *compiled(result.value());
+        ScopedRoot compiled_root(*fixture.thread(),
+                                 HeapReferenceSlot(&compiled));
+        publish_with_safepoint_on_compiled_entry(*thread, *target, *compiled);
 
         struct Observation
         {
@@ -1998,10 +2002,8 @@ def run(fail):
                         interned_string(L"held"));
                 ASSERT_GE(held_reg, 0);
                 Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
-                ASSERT_TRUE(held.is_refcounted_ptr());
-                EXPECT_EQ(0u, held.as.ptr->refcount());
-                ReclamationRootSet roots;
-                collect_reclamation_roots_from_thread(roots, *current_thread);
+                ASSERT_TRUE(held.is_collectible_ptr());
+                auto roots = cl::test::collect_thread_roots(*current_thread);
                 EXPECT_TRUE(roots.contains(held.as.ptr));
 
                 bool saw_caller = false;
@@ -2071,7 +2073,6 @@ def probe():
         for(int attempt = 0; attempt < 2; ++attempt)
         {
             observation.observed = false;
-            fixture.request_safepoint();
             EXPECT_EQ(Value::True(), fixture.call(L"probe"));
             EXPECT_TRUE(observation.observed);
         }
@@ -2090,16 +2091,17 @@ def probe():
         CodeObject *identity = fixture.code_object(L"identity");
         auto compilation = compile_jit_code(*thread, *identity);
         ASSERT_TRUE(compilation);
-        OwnedHeapPtr<JitCodeObject> compiled(compilation.value());
-        publish_with_safepoint_on_compiled_entry(*thread, *identity,
-                                                 *compiled.extract());
+        JitCodeObject *compiled(compilation.value());
+        ScopedRoot compiled_root(*fixture.thread(),
+                                 HeapReferenceSlot(&compiled));
+        publish_with_safepoint_on_compiled_entry(*thread, *identity, *compiled);
 
         TValue<String> target =
             thread->make_object_value<String>(L"JIT return value");
         void *target_address = target.raw_value().as.ptr;
         VirtualMachine *vm = thread->get_machine();
-        auto &registry = vm->slab_address_registry();
-        ASSERT_TRUE(registry.contains_address(target_address));
+        auto &pool = vm->get_slab_pool();
+        ASSERT_TRUE(pool.contains_active_address_for_testing(target_address));
         JitReturnSafepointObservation observation{
             fixture.code_object(L"caller"), target.raw_value()};
         vm->set_safepoint_callback_for_testing(observe_jit_return_safepoint,
@@ -2114,7 +2116,7 @@ def probe():
 
         EXPECT_EQ(target.raw_value(), result);
         EXPECT_TRUE(observation.observed);
-        EXPECT_TRUE(registry.contains_address(target_address));
+        EXPECT_TRUE(pool.contains_active_address_for_testing(target_address));
         EXPECT_NE(std::string::npos, trace.find(">>> enter caller\n"));
         EXPECT_EQ(std::string::npos, trace.find(">>> enter identity\n"));
     }
@@ -2204,7 +2206,6 @@ contains_impl(container, 7)
                 observation.target =
                     needle == 7 ? Value::True() : Value::False();
                 observation.observed = false;
-                fixture.request_safepoint();
                 EXPECT_EQ(observation.target,
                           fixture.call(L"probe", Value::from_smi(needle)));
                 EXPECT_FALSE(fixture.thread()->has_pending_exception());
@@ -2653,17 +2654,18 @@ def replace_equal():
             L"add", JitCompilerOptions{&arithmetic_observer}));
         EXPECT_EQ(0u, arithmetic_observer.trusted_handler_call_count);
 
-        Owned<TValue<Float>> one(
-            fixture.thread()->make_object_value<Float>(1.0));
-        Owned<TValue<Float>> two(
-            fixture.thread()->make_object_value<Float>(2.0));
+        Root<TValue<Float>> one(
+            fixture.thread(), fixture.thread()->make_object_value<Float>(1.0));
+        Root<TValue<Float>> two(
+            fixture.thread(), fixture.thread()->make_object_value<Float>(2.0));
         EXPECT_EQ(Value::False(),
                   fixture.call(L"equal", one.value().raw_value(),
                                two.value().raw_value()));
         EXPECT_EQ(Value::True(), fixture.call(L"equal", one.value().raw_value(),
                                               one.value().raw_value()));
-        Owned<Value> sum(fixture.call(L"add", one.value().raw_value(),
-                                      two.value().raw_value()));
+        Root<Value> sum(fixture.thread(),
+                        fixture.call(L"add", one.value().raw_value(),
+                                     two.value().raw_value()));
         ASSERT_TRUE(has_native_layout<Float>(sum.raw_value()));
         EXPECT_DOUBLE_EQ(3.0, sum.raw_value().get_ptr<Float>()->value());
         EXPECT_EQ(Value::True(), fixture.call(L"equal", Value::from_smi(7),
@@ -2716,9 +2718,10 @@ def replace_equal():
         EXPECT_EQ(0u, positive_observer.trusted_handler_call_count);
         EXPECT_EQ(0u, positive_observer.neg_f64_count);
 
-        Owned<TValue<Float>> operand(
-            fixture.thread()->make_object_value<Float>(2.5));
-        Owned<Value> negated(
+        Root<TValue<Float>> operand(
+            fixture.thread(), fixture.thread()->make_object_value<Float>(2.5));
+        Root<Value> negated(
+            fixture.thread(),
             fixture.call(L"negate", operand.value().raw_value()));
         ASSERT_TRUE(has_native_layout<Float>(negated.raw_value()));
         EXPECT_DOUBLE_EQ(-2.5, negated.raw_value().get_ptr<Float>()->value());
@@ -2776,10 +2779,10 @@ def replace_equal():
                                L"        sink = flag is True\n"
                                L"    return x is y\n");
 
-        Owned<TValue<Float>> lhs(
-            fixture.thread()->make_object_value<Float>(2.5));
-        Owned<TValue<Float>> rhs(
-            fixture.thread()->make_object_value<Float>(1.25));
+        Root<TValue<Float>> lhs(
+            fixture.thread(), fixture.thread()->make_object_value<Float>(2.5));
+        Root<TValue<Float>> rhs(
+            fixture.thread(), fixture.thread()->make_object_value<Float>(1.25));
         Value lhs_value = lhs.value().raw_value();
         Value rhs_value = rhs.value().raw_value();
 
@@ -2821,8 +2824,10 @@ def replace_equal():
         EXPECT_EQ(Value::from_smi(42), fixture.call(L"add", Value::from_smi(19),
                                                     Value::from_smi(23)));
 
-        Owned<TValue<String>> lhs(string_value(L"hello "));
-        Owned<TValue<String>> rhs(string_value(L"world"));
+        Root<TValue<String>> lhs(fixture.thread(),
+                                 string_value(fixture.thread(), L"hello "));
+        Root<TValue<String>> rhs(fixture.thread(),
+                                 string_value(fixture.thread(), L"world"));
         Value result = fixture.call(L"add", lhs.value().raw_value(),
                                     rhs.value().raw_value());
 
@@ -3187,10 +3192,10 @@ def replace_equal():
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
-        Owned<TValue<Float>> lhs(
-            context.thread()->make_object_value<Float>(2.5));
-        Owned<TValue<Float>> rhs(
-            context.thread()->make_object_value<Float>(3.25));
+        Root<TValue<Float>> lhs(
+            context.thread(), context.thread()->make_object_value<Float>(2.5));
+        Root<TValue<Float>> rhs(
+            context.thread(), context.thread()->make_object_value<Float>(3.25));
         CodeObject *code_object = context.compile_file(L"pass\n");
         code_object->function_signature.n_parameters = 2;
         CompilationSession session{test::compiler_thread()};
@@ -3236,7 +3241,7 @@ def replace_equal():
             {static_cast<uint64_t>(lhs.raw_value().as.integer),
              static_cast<uint64_t>(rhs.raw_value().as.integer)},
             context.thread()));
-        Owned<Value> owned_result(boxed_result);
+        Root<Value> owned_result(context.thread(), boxed_result);
 
         ASSERT_TRUE(has_native_layout<Float>(owned_result.raw_value()));
         EXPECT_DOUBLE_EQ(6.5,
@@ -3402,7 +3407,7 @@ def replace_equal():
         Value result;
         result.as.integer = static_cast<int64_t>(
             execute_published_jit(code, {}, context.thread()));
-        Owned<Value> owned_result(result);
+        Root<Value> owned_result(context.thread(), result);
         ASSERT_TRUE(has_native_layout<Float>(owned_result.raw_value()));
         EXPECT_EQ(NegativeZeroBits,
                   std::bit_cast<uint64_t>(

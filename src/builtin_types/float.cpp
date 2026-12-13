@@ -1,4 +1,5 @@
 #include "builtin_types/float.h"
+#include "memory/root.h"
 
 #include "builtin_types/bytes.h"
 #include "builtin_types/hash.h"
@@ -559,7 +560,8 @@ namespace cl
                 L"TypeError",
                 L"float.as_integer_ratio expects a float receiver");
         }
-        Owned<TValue<Float>> receiver(TValue<Float>::from_value_assumed(self));
+        Root<TValue<Float>> receiver(thread,
+                                     TValue<Float>::from_value_assumed(self));
         double value = receiver.extract()->value();
         if(std::isnan(value))
         {
@@ -595,9 +597,10 @@ namespace cl
             }
         }
 
-        Owned<Value> numerator(
-            CL_TRY(int_value_from_int64(thread, significand)));
-        Owned<Value> denominator(CL_TRY(int_value_from_uint64(thread, 1)));
+        Root<Value> numerator(
+            thread, CL_TRY(int_value_from_int64(thread, significand)));
+        Root<Value> denominator(thread,
+                                CL_TRY(int_value_from_uint64(thread, 1)));
         SmiViewStorage storage;
         // The reduced significand fits an SMI. Only stack-backed digit views
         // enter allocating helpers; no borrowed heap digits survive allocation.
@@ -1654,8 +1657,9 @@ namespace cl
 
     void install_float_class_methods(VirtualMachine *vm)
     {
-        Owned<TValue<Tuple>> defaults(
-            vm->get_default_thread()->make_object_value<Tuple>(1));
+        ThreadState *thread = vm->get_default_thread();
+        Root<TValue<Tuple>> defaults(
+            thread, vm->get_default_thread()->make_object_value<Tuple>(1));
         defaults.extract()->initialize_item_unchecked(0, Value::from_smi(0));
         BuiltinIntrinsicMethod methods[] = {
             with_defaults(builtin_intrinsic_method(
@@ -1801,12 +1805,13 @@ namespace cl
 
     void install_float_python_methods(VirtualMachine *vm, ModuleObject *module)
     {
+        ThreadState *thread = vm->get_default_thread();
         Value function =
             module->get_own_property(interned_string(L"_clover_float_fromhex"));
         if(!has_native_layout<Function>(function))
             fatal("missing float.fromhex Python method");
-        Owned<TValue<ClassMethod>> method(
-            active_thread()->make_object_value<ClassMethod>(function));
+        Root<TValue<ClassMethod>> method(
+            thread, thread->make_object_value<ClassMethod>(function));
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);

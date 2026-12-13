@@ -1,14 +1,12 @@
 #include "object_model/overflow_slots.h"
-#include "object_model/refcount.h"
 
 namespace cl
 {
     OverflowSlots::OverflowSlots(uint32_t _size, uint32_t _capacity)
-        : HeapObject(native_layout, native_aux_count_for_capacity(_capacity)),
-          size(_size), capacity(_capacity)
+        : HeapObject(native_layout, _capacity), size(_size)
     {
-        assert(size <= capacity);
-        for(uint32_t slot_idx = 0; slot_idx < capacity; ++slot_idx)
+        assert(size <= get_capacity());
+        for(uint32_t slot_idx = 0; slot_idx < get_capacity(); ++slot_idx)
         {
             slots[slot_idx] = Value::not_present();
         }
@@ -16,10 +14,10 @@ namespace cl
 
     void OverflowSlots::set(uint32_t slot_idx, Value value)
     {
-        assert(slot_idx < capacity);
-        Value old_value = slots[slot_idx];
-        slots[slot_idx] = incref(value);
-        decref(old_value);
+        assert(slot_idx < get_capacity());
+        // TODO(write-barrier): Remember this OverflowSlots object on
+        // an old-to-young store.
+        slots[slot_idx] = value;
     }
 
 }  // namespace cl

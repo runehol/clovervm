@@ -1,12 +1,12 @@
 #include "builtin_types/list.h"
 #include "bytecode/bytecode.h"
 #include "gc/clover_heap_adapter.h"
-#include "memory/heap_reclamation.h"
 #include "memory/scoped_root.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
 #include "test_helpers.h"
+#include "thread_roots.h"
 
 #include <gtest/gtest.h>
 
@@ -61,12 +61,8 @@ TEST(PersistentRoots, CoversClassArrayShapesAndInitializedExceptionCellsOnly)
     EXPECT_EQ(nullptr, expected[static_cast<size_t>(NativeLayoutId::Invalid)]);
     EXPECT_EQ(nullptr, expected[static_cast<size_t>(NativeLayoutId::TestOnly)]);
 
-    // None of these belong to the persistent-member visitor: the ZCT is not
-    // a strong root, and scoped roots / interpreter publication are separate.
-    ValidityCell *garbage = thread.make_internal_raw<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable);
-    thread.add_to_zero_count_table_if_needed(garbage);
-    Owned<TValue<String>> native(thread.make_object_value<String>(L"native"));
+    // Scoped roots and interpreter publication are visited separately.
+    TValue<String> native(thread.make_object_value<String>(L"native"));
     ScopedRoot root(thread, HeapReferenceSlot(&native));
     PublishedFrameState record =
         PublishedFrameState::idle(thread.clover_frame_sentinel());
@@ -84,7 +80,7 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
     ThreadState::ActivationScope activation(&thread);
     std::vector<HeapObject *> originals = persistent_roots(thread);
     auto shapes = cached_shapes(thread);
-    OwnedHeapPtr<Shape> replacement_shape(
+    Shape *replacement_shape(
         shapes.back()->clone_with_flags(shapes.back()->flags()));
     auto replacement_for = [&](HeapObject *original) -> HeapObject * {
         if(original->native_layout_id() == NativeLayoutId::ClassObject)
@@ -94,19 +90,12 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
                        : context.vm().object_class();
         }
         EXPECT_EQ(NativeLayoutId::Shape, original->native_layout_id());
-        if(heap_ptr_is_refcounted(original))
+        if(heap_ptr_is_collectible(original))
         {
-            return replacement_shape.get();
+            return replacement_shape;
         }
         return original == shapes[0] ? shapes[1] : shapes[0];
     };
-    std::vector<int32_t> refcounts;
-    for(HeapObject *original: originals)
-    {
-        refcounts.push_back(original == nullptr ? 0 : original->refcount());
-    }
-    int32_t replacement_refs = replacement_shape.get()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(HeapObject *original = slot.load_pointer())
         {
@@ -127,16 +116,6 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
     {
         EXPECT_EQ(replacement_for(shapes[idx]), rewritten_shapes[idx]);
     }
-    for(size_t idx = 0; idx < originals.size(); ++idx)
-    {
-        if(originals[idx] != nullptr)
-        {
-            EXPECT_EQ(refcounts[idx], originals[idx]->refcount());
-        }
-    }
-    EXPECT_EQ(replacement_refs, replacement_shape.get()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
-
     // No dispatch or collection while caches describe unrelated replacement
     // objects. Restore each physical cell, preserving its original aliasing.
     size_t index = 0;
@@ -157,15 +136,12 @@ TEST(PersistentRoots, PendingExceptionObjectRewriteIsGetterVisibleAndRCNeutral)
     ThreadState::ActivationScope activation(&thread);
     ASSERT_TRUE(thread.set_pending_builtin_exception_none(L"TypeError")
                     .is_exception_marker());
-    Owned<TValue<Exception>> original(thread.pending_exception_object());
+    TValue<Exception> original(thread.pending_exception_object());
     ASSERT_TRUE(thread.set_pending_builtin_exception_none(L"ValueError")
                     .is_exception_marker());
-    Owned<TValue<Exception>> replacement(thread.pending_exception_object());
-    ASSERT_TRUE(thread.set_pending_exception_object(original.value())
-                    .is_exception_marker());
-    int32_t original_refs = original.extract()->refcount();
-    int32_t replacement_refs = replacement.extract()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
+    TValue<Exception> replacement(thread.pending_exception_object());
+    ASSERT_TRUE(
+        thread.set_pending_exception_object(original).is_exception_marker());
     size_t rewrites = 0;
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original.extract())
@@ -178,11 +154,7 @@ TEST(PersistentRoots, PendingExceptionObjectRewriteIsGetterVisibleAndRCNeutral)
     EXPECT_EQ(PendingExceptionKind::Object, thread.pending_exception_kind());
     EXPECT_EQ(replacement.extract(),
               thread.pending_exception_object().extract());
-    EXPECT_EQ(original_refs, original.extract()->refcount());
-    EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, thread);
+    auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
     EXPECT_FALSE(roots.contains(original.extract()));
 
@@ -205,13 +177,10 @@ TEST(PersistentRoots, PendingStopIterationVisitsPointerAndInlinePayloads)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
-    Owned<TValue<String>> original(thread.make_object_value<String>(L"old"));
-    Owned<TValue<String>> replacement(thread.make_object_value<String>(L"new"));
+    TValue<String> original(thread.make_object_value<String>(L"old"));
+    TValue<String> replacement(thread.make_object_value<String>(L"new"));
     ASSERT_TRUE(thread.set_pending_stop_iteration_value(original.raw_value())
                     .is_exception_marker());
-    int32_t original_refs = original.extract()->refcount();
-    int32_t replacement_refs = replacement.extract()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
     size_t rewrites = 0;
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original.extract())
@@ -224,11 +193,7 @@ TEST(PersistentRoots, PendingStopIterationVisitsPointerAndInlinePayloads)
     EXPECT_EQ(PendingExceptionKind::StopIteration,
               thread.pending_exception_kind());
     EXPECT_EQ(replacement.raw_value(), thread.pending_stop_iteration_value());
-    EXPECT_EQ(original_refs, original.extract()->refcount());
-    EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, thread);
+    auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
     EXPECT_FALSE(roots.contains(original.extract()));
     thread.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
@@ -289,7 +254,7 @@ run()
         Value original = Value::not_present();
         Value payload = Value::not_present();
         bool selector_poll = false;
-        unsigned traces = 0;
+        unsigned selector_polls = 0;
     } observation{thread,
                   vm.get_or_create_interned_string_value(L"choose_type"),
                   expected_kind};
@@ -329,7 +294,7 @@ run()
             if(!obs.selector_poll)
                 return;
 
-            ++obs.traces;
+            ++obs.selector_polls;
             ASSERT_EQ(obs.expected_kind, obs.thread.pending_exception_kind());
             EXPECT_TRUE(marks.is_marked(obs.payload.as.ptr));
             if(obs.expected_kind == PendingExceptionKind::Object)
@@ -348,12 +313,11 @@ run()
         &observation);
 
     vm.set_fire_every_safepoint_for_testing(true);
-    vm.request_safepoint();
     Value caught = thread.run_clovervm_code_object(program);
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
     vm.set_safepoint_callback_for_testing(nullptr, nullptr);
 
-    ASSERT_EQ(1u, observation.traces);
+    ASSERT_EQ(1u, observation.selector_polls);
     ASSERT_FALSE(caught.is_exception_marker());
     EXPECT_FALSE(thread.has_pending_exception());
     if(expected_kind == PendingExceptionKind::Object)
@@ -381,26 +345,4 @@ TEST(PersistentRoots, SafepointTraceMarksCompactStopIterationPayload)
 {
     check_safepoint_trace_of_pending_exception(
         PendingExceptionKind::StopIteration);
-}
-
-TEST(PersistentRoots, CachedShapeKeepsZeroCountObjectAliveUntilCacheIsRestored)
-{
-    test::VmTestContext context;
-    ThreadState &thread = *context.thread();
-    ThreadState::ActivationScope activation(&thread);
-    Shape *original = thread.get_exact_dict_general_shape();
-    Shape *cached = original->clone_with_flags(original->flags());
-    thread.add_to_zero_count_table_if_needed(cached);
-    ASSERT_EQ(0, cached->refcount());
-    thread.cache_exact_dict_shapes(thread.get_exact_dict_string_key_shape(),
-                                   cached);
-    context.vm().run_heap_reclamation();
-    EXPECT_EQ(0, cached->refcount());
-    EXPECT_TRUE(thread.zero_count_table_contains_for_testing(cached));
-    EXPECT_EQ(cached, thread.get_exact_dict_general_shape());
-
-    thread.cache_exact_dict_shapes(thread.get_exact_dict_string_key_shape(),
-                                   original);
-    context.vm().run_heap_reclamation();
-    EXPECT_FALSE(thread.zero_count_table_contains_for_testing(cached));
 }

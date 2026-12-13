@@ -19,7 +19,8 @@ namespace cl
     class StableHeap
     {
     public:
-        explicit StableHeap(SlabPool &pool);
+        explicit StableHeap(SlabPool &pool,
+                            AllocationPressure *pressure = nullptr);
         ~StableHeap();
 
         StableHeap(const StableHeap &) = delete;
@@ -40,9 +41,10 @@ namespace cl
 
         void visit_slabs(
             absl::FunctionRef<void(const SlabAllocator &)> visitor) const;
-        // Completed bitmaps remain valid through the copy. The provider must
-        // not throw or re-enter the heap.
-        void apply_sweep(FreeBitmapForSlab free_bitmap_for);
+        void
+        visit_mutable_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
+        // Publish participating slabs after all dead slots have been retired.
+        void apply_sweep();
 
     private:
         static constexpr size_t MinStride = value_ptr_granularity;
@@ -57,6 +59,7 @@ namespace cl
         NOINLINE char *allocate_oversized(size_t allocated_bytes);
 
         SlabPool &pool;
+        AllocationPressure *pressure;
         std::array<StableSizeClass, ClassCount> classes;
         std::vector<SlabAllocator *> oversized_slabs;
     };

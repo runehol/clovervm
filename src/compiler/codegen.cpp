@@ -3887,14 +3887,14 @@ namespace cl
             CL_TRY(code_obj->emit_lda_none(0));
             CL_TRY(code_obj->emit_return(0));
             CodeObject *result = CL_TRY(code_obj->finalize());
-            return Expected<CodeObject *>::ok(incref(result));
+            return Expected<CodeObject *>::ok(result);
         }
         if(av.children[body_idx].empty())
         {
             CL_TRY(code_obj->emit_lda_none(0));
             CL_TRY(code_obj->emit_return(0));
             CodeObject *result = CL_TRY(code_obj->finalize());
-            return Expected<CodeObject *>::ok(incref(result));
+            return Expected<CodeObject *>::ok(result);
         }
 
         if(result_mode == ModuleResultMode::Interactive)
@@ -3911,7 +3911,7 @@ namespace cl
                     CL_TRY(code_obj->emit_return(
                         av.source_offsets[statement_children[0]]));
                     CodeObject *result = CL_TRY(code_obj->finalize());
-                    return Expected<CodeObject *>::ok(incref(result));
+                    return Expected<CodeObject *>::ok(result);
                 }
             }
 
@@ -3919,13 +3919,13 @@ namespace cl
             CL_TRY(code_obj->emit_lda_none(0));
             CL_TRY(code_obj->emit_return(0));
             CodeObject *result = CL_TRY(code_obj->finalize());
-            return Expected<CodeObject *>::ok(incref(result));
+            return Expected<CodeObject *>::ok(result);
         }
 
         CL_TRY(codegen_node(body_idx));
         CL_TRY(code_obj->emit_return(0));
         CodeObject *result = CL_TRY(code_obj->finalize());
-        return Expected<CodeObject *>::ok(incref(result));
+        return Expected<CodeObject *>::ok(result);
     }
 
     bool has_varargs_parameter(const AstVector &av, AstChildren param_children)

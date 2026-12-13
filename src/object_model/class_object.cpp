@@ -3,6 +3,7 @@
 #include "builtin_types/property.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/constructor_thunk.h"
 #include "object_model/function.h"
@@ -389,9 +390,11 @@ namespace cl
                       TValue<Tuple> bases, ShapeFlags class_shape_flags,
                       ShapeFlags instance_shape_flags)
     {
-        Owned<TValue<ClassObject>> cls(thread->make_internal_value<ClassObject>(
-            BootstrapObjectTag{}, name, instance_inline_slot_count, nullptr,
-            NativeLayoutId::Instance, class_shape_flags, instance_shape_flags));
+        Root<TValue<ClassObject>> cls(
+            thread, thread->make_internal_value<ClassObject>(
+                        BootstrapObjectTag{}, name, instance_inline_slot_count,
+                        nullptr, NativeLayoutId::Instance, class_shape_flags,
+                        instance_shape_flags));
         cls.extract()->install_bootstrap_class(metaclass);
         CL_TRY(validate_bases(bases));
         cls.extract()->bases = bases.raw_value();
@@ -413,14 +416,14 @@ namespace cl
             ShapeFlags permission_flags = immutable_shape_flags();
             ShapeFlags flags =
                 (source->flags() & ~permission_flags) | instance_shape_flags;
-            OwnedHeapPtr<Shape> root(Shape::make_root_with_descriptors(
+            Shape *root = Shape::make_root_with_descriptors(
                 cls.value(), descriptors.data(), descriptors.size(),
                 source->get_next_slot_index(), source->present_count(),
-                storage.inline_slot_capacity, flags));
+                storage.inline_slot_capacity, flags);
             cls.extract()->instance_native_layout_id_ = storage.layout;
             cls.extract()->instance_inline_slot_count =
                 storage.inline_slot_capacity;
-            cls.extract()->instance_root_shape = root.get();
+            cls.extract()->instance_root_shape = root;
         }
         return Expected<TValue<ClassObject>>::ok(cls.value());
     }
@@ -770,6 +773,23 @@ namespace cl
         }
 
         attached_cells.push_back(cell);
+    }
+
+    void ClassObject::compact_attached_validity_cells()
+    {
+        auto &cells = attached_mro_shape_and_contents_validity_cells;
+        size_t dst = 0;
+        for(size_t src = 0; src < cells.size(); ++src)
+        {
+            ValidityCell *cell = cells[src];
+            if(!cell->is_valid())
+                continue;
+            if(dst != src)
+                cells.set(dst, cell);
+            ++dst;
+        }
+        if(dst != cells.size())
+            cells.resize(dst);
     }
 
     void ClassObject::invalidate_lookup_validity_cells()

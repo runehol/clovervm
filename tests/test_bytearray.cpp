@@ -2,6 +2,8 @@
 #include "builtin_types/bytes.h"
 #include "memory/heap_constants.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
+#include "memory/scoped_root.h"
 #include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -17,22 +19,21 @@ using namespace cl;
 
 TEST(ByteArray, LayoutTracesOwnerBackingAndIterator)
 {
-    const auto &release =
-        native_layout_descriptor_for(NativeLayoutId::ByteArray).release;
-    EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
-    EXPECT_EQ(Object::native_static_release_count() +
+    const auto &references =
+        native_layout_descriptor_for(NativeLayoutId::ByteArray).references;
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+    EXPECT_EQ(Object::native_static_reference_count() +
                   RawArray<uint8_t>::embedded_value_count,
-              release.static_release_count);
-    EXPECT_EQ(nullptr, release.custom_release);
+              references.static_reference_count);
     EXPECT_EQ(sizeof(ByteArray),
               native_layout_descriptor_for(NativeLayoutId::ByteArray)
                   .object_size.static_size_in_bytes);
-    EXPECT_EQ(Object::native_static_release_count() + 2,
+    EXPECT_EQ(Object::native_static_reference_count() + 2,
               native_layout_descriptor_for(NativeLayoutId::ByteArrayIterator)
-                  .release.static_release_count);
-    EXPECT_EQ(ReleaseKind::StaticSpan,
+                  .references.static_reference_count);
+    EXPECT_EQ(ReferenceKind::StaticSpan,
               native_layout_descriptor_for(NativeLayoutId::RawArrayBacking)
-                  .release.kind);
+                  .references.kind);
 }
 
 TEST(HeavyByteArray, SemanticsAndCallbacksSurviveEverySafepointReclamation)
@@ -60,7 +61,6 @@ TEST(HeavyByteArray, SemanticsAndCallbacksSurviveEverySafepointReclamation)
         std::wstring wide(source.begin(), source.end());
         test::VmTestContext context;
         context.vm().set_fire_every_safepoint_for_testing(true);
-        context.vm().request_safepoint();
         EXPECT_FALSE(context.run_file(wide.c_str()).is_exception_marker());
     }
 }
@@ -74,7 +74,6 @@ TEST(HeavyBinaryStrip, SemanticsSurviveEverySafepointReclamation)
     std::wstring wide(source.begin(), source.end());
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_FALSE(context.run_file(wide.c_str()).is_exception_marker());
 }
 
@@ -84,21 +83,21 @@ TEST(ByteArray, SynchronousWritableBorrowPreservesLengthAndUnwrittenSuffix)
     ThreadState::ActivationScope activation(context.thread());
     Value result = context.run_file(L"bytearray(5)\n");
     ASSERT_FALSE(result.is_exception_marker());
-    Owned<TValue<ByteArray>> owner(
-        TValue<ByteArray>::from_value_assumed(result));
-    context.vm().run_heap_reclamation();
+    Root<TValue<ByteArray>> owner(
+        context.thread(), TValue<ByteArray>::from_value_assumed(result));
     int descriptors[2];
     ASSERT_EQ(0, pipe(descriptors));
     ASSERT_EQ(2, write(descriptors[1], "AB", 2));
     FileResult read{};
     // Pending collection is deliberately left pending throughout the native
     // borrow; neither the borrow nor platform read enters a safepoint.
-    context.vm().request_safepoint();
-    with_bytearray_writable_bytes(
-        owner.value(), [&](std::span<uint8_t> bytes) noexcept {
-            read =
-                platform_file_read(descriptors[0], bytes.data(), bytes.size());
-        });
+    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
+    with_bytearray_writable_bytes(context.thread(), owner.value(),
+                                  [&](std::span<uint8_t> bytes) noexcept {
+                                      read = platform_file_read(descriptors[0],
+                                                                bytes.data(),
+                                                                bytes.size());
+                                  });
     EXPECT_EQ(0, read.error);
     EXPECT_EQ(2, read.value);
     EXPECT_EQ(5, owner.extract()->size());
@@ -106,14 +105,16 @@ TEST(ByteArray, SynchronousWritableBorrowPreservesLengthAndUnwrittenSuffix)
     EXPECT_TRUE(std::equal(owner.extract()->view().begin(),
                            owner.extract()->view().end(), std::begin(expected),
                            std::end(expected)));
-    context.vm().run_heap_reclamation();
+    ASSERT_TRUE(context.thread()->safepoint_requested());
+    ASSERT_FALSE(context.run_file(L"pass\n").is_exception_marker());
+    EXPECT_FALSE(context.thread()->safepoint_requested());
     EXPECT_EQ('A', owner.extract()->view()[0]);
     EXPECT_EQ(0, close(descriptors[0]));
     EXPECT_EQ(0, close(descriptors[1]));
     owner.extract()->items.clear();
     bool entered = false;
     with_bytearray_writable_bytes(
-        owner.value(),
+        context.thread(), owner.value(),
         [&](std::span<uint8_t> bytes) noexcept { entered = bytes.empty(); });
     EXPECT_TRUE(entered);
 }
@@ -123,45 +124,51 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<ByteArray>> source(thread->make_object_value<ByteArray>());
-    // Give a one-item source a dedicated large backing so its release can be
-    // observed independently of unrelated objects in ordinary allocation slabs.
-    source.extract()->items.resize(2 * LargeAllocationSize);
-    source.extract()->items.resize(1);
-    source.extract()->items[0] = 7;
-    const void *backing_address = source.extract()->view().data();
-    Owned<TValue<ByteArrayIterator>> iterator(
-        thread->make_object_value<ByteArrayIterator>(source.value()));
     auto next_name =
         context.vm().get_or_create_interned_string_value(L"__next__");
-    EXPECT_EQ(2, source.extract()->refcount());
-    context.vm().request_safepoint();
-    EXPECT_EQ(Value::from_smi(7),
-              thread->call_clovervm_method(iterator.raw_value(), next_name));
-    // Returning the last item is not yet exhaustion.
-    EXPECT_EQ(2, source.extract()->refcount());
-    ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
-                    .is_exception_marker());
-    ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
-    EXPECT_EQ(
-        thread->class_for_native_layout(NativeLayoutId::StopIteration),
-        thread->class_of_value(thread->pending_exception_object().raw_value()));
-    thread->clear_pending_exception();
-    EXPECT_EQ(1, source.extract()->refcount());
-    source.extract()->items.push_back(9);
-    ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
-                    .is_exception_marker());
-    thread->clear_pending_exception();
-    EXPECT_EQ(1, source.extract()->refcount());
-    source = thread->make_object_value<ByteArray>();
+    const void *backing_address;
+    Root<Value> iterator(thread, Value::None());
+    {
+        Root<TValue<ByteArray>> source(thread,
+                                       thread->make_object_value<ByteArray>());
+        // Give a one-item source a dedicated large backing so its release can
+        // be observed independently of unrelated objects in ordinary allocation
+        // slabs.
+        source.extract()->items.resize(2 * LargeAllocationSize);
+        source.extract()->items.resize(1);
+        source.extract()->items[0] = 7;
+        backing_address = source.extract()->view().data();
+        iterator = thread->make_object_value<ByteArrayIterator>(source.value())
+                       .raw_value();
+        context.vm().safepoint_requests().request(
+            cl::SafepointAction::Collection);
+        EXPECT_EQ(Value::from_smi(7), thread->call_clovervm_method(
+                                          iterator.raw_value(), next_name));
+        // Returning the last item is not yet exhaustion.
+        ASSERT_TRUE(
+            thread->call_clovervm_method(iterator.raw_value(), next_name)
+                .is_exception_marker());
+        ASSERT_EQ(PendingExceptionKind::Object,
+                  thread->pending_exception_kind());
+        EXPECT_EQ(
+            thread->class_for_native_layout(NativeLayoutId::StopIteration),
+            thread->class_of_value(
+                thread->pending_exception_object().raw_value()));
+        thread->clear_pending_exception();
+        source.extract()->items.push_back(9);
+        ASSERT_TRUE(
+            thread->call_clovervm_method(iterator.raw_value(), next_name)
+                .is_exception_marker());
+        thread->clear_pending_exception();
+    }
     ASSERT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
-    context.vm().run_heap_reclamation();
-    context.vm().run_heap_reclamation();
-    EXPECT_FALSE(
-        context.vm().slab_address_registry().contains_address(backing_address));
+    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());
     thread->clear_pending_exception();
+    EXPECT_FALSE(
+        context.vm().get_slab_pool().contains_active_address_for_testing(
+            backing_address));
 }
 
 TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
@@ -173,12 +180,13 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Owned<TValue<ByteArray>> target(thread->make_object_value<ByteArray>());
+        Root<TValue<ByteArray>> target(thread,
+                                       thread->make_object_value<ByteArray>());
         target.extract()->items.reserve(64);
         target.extract()->items.resize(2);
         target.extract()->items[0] = 'A';
         target.extract()->items[1] = 'B';
-        Owned<Value> source(target.raw_value());
+        Root<Value> source(thread, target.raw_value());
         const uint8_t payload[] = {'C', 'D'};
         if(kind == 0 || kind == 3)
             source = thread
@@ -207,8 +215,7 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->view().data();
         auto &heap = context.vm().get_slab_pool();
-        uint64_t objects_before =
-            heap.count_valid_objects_in_tracked_bump_slabs_slow();
+        size_t slots_before = heap.stable_allocated_slots_for_testing();
         size_t immortal_bytes_before =
             context.vm().immortal_bytes_reserved_for_testing();
         size_t safepoints = 0;
@@ -223,8 +230,7 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
         ASSERT_EQ(Value::None(), result);
         EXPECT_EQ(0u, safepoints);
-        EXPECT_EQ(objects_before,
-                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
+        EXPECT_EQ(slots_before, heap.stable_allocated_slots_for_testing());
         EXPECT_EQ(immortal_bytes_before,
                   context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->view().data());
@@ -240,6 +246,40 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
     }
 }
 
+TEST(ByteArray, SliceAssignmentRootsIndexAcrossIterableCollection)
+{
+    test::VmTestContext context;
+    bool saw_slice = false;
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+           uint32_t, const PublishedFrameState &) {
+            if(!thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                HeapObject *object = slot.load_pointer();
+                if(object &&
+                   object->native_layout_id() == NativeLayoutId::Slice)
+                    *static_cast<bool *>(opaque) = true;
+            });
+        },
+        &saw_slice);
+    Value result = context.run_file(LR"(
+target = bytearray(b'abc')
+class Items:
+    def __iter__(self):
+        target.append(100)
+        scratch = bytearray(128 * 1024)
+        return iter([88])
+target[-2:] = Items()
+target == bytearray(b'abX')
+)");
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_EQ(Value::True(), result);
+    EXPECT_TRUE(saw_slice);
+}
+
 TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
 {
     for(bool from_bytes: {false, true})
@@ -252,16 +292,18 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
                              L"    target[key] = value\n"
                              L"assign\n");
         ASSERT_TRUE(has_native_layout<Function>(function_value));
-        Owned<TValue<Function>> function(
-            TValue<Function>::from_value_assumed(function_value));
-        Owned<Value> key(context.run_file(L"slice(1, 1)\n"));
+        Root<TValue<Function>> function(
+            thread, TValue<Function>::from_value_assumed(function_value));
+        Root<Value> key(thread, context.run_file(L"slice(1, 1)\n"));
         ASSERT_FALSE(key.value().is_exception_marker());
-        Owned<TValue<ByteArray>> target(thread->make_object_value<ByteArray>());
+        Root<TValue<ByteArray>> target(thread,
+                                       thread->make_object_value<ByteArray>());
         target.extract()->items.reserve(64);
         target.extract()->items.resize(2);
         target.extract()->items[0] = 'A';
         target.extract()->items[1] = 'B';
-        Owned<Value> source(
+        Root<Value> source(
+            thread,
             context.run_file(from_bytes ? L"b'CD'\n" : L"bytearray(b'CD')\n"));
         ASSERT_FALSE(source.value().is_exception_marker());
         ASSERT_EQ(Value::None(), thread->call_clovervm_function(
@@ -284,15 +326,13 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->items.data();
         auto &heap = context.vm().get_slab_pool();
-        auto objects_before =
-            heap.count_valid_objects_in_tracked_bump_slabs_slow();
+        auto slots_before = heap.stable_allocated_slots_for_testing();
         size_t immortal_bytes_before =
             context.vm().immortal_bytes_reserved_for_testing();
         ASSERT_EQ(Value::None(), thread->call_clovervm_function(
                                      function.value(), target.raw_value(),
                                      key.value(), source.value()));
-        EXPECT_EQ(objects_before,
-                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
+        EXPECT_EQ(slots_before, heap.stable_allocated_slots_for_testing());
         EXPECT_EQ(immortal_bytes_before,
                   context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->items.data());
@@ -314,7 +354,8 @@ TEST(ByteArray, ItemOperatorsCacheSmiAndSliceHandlers)
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Owned<TValue<Function>> function(
+        Root<TValue<Function>> function(
+            thread,
             TValue<Function>::from_value_assumed(context.run_file(body)));
         bool set = std::wstring(body).find(L"a[k] =") != std::wstring::npos;
         bool scalar_set =
@@ -325,10 +366,11 @@ TEST(ByteArray, ItemOperatorsCacheSmiAndSliceHandlers)
             if((scalar_set && key_source[0] != L'0') ||
                (set && !scalar_set && key_source[0] == L'0'))
                 continue;
-            Owned<Value> key(context.run_file(key_source));
+            Root<Value> key(thread, context.run_file(key_source));
             for(int repeat = 0; repeat < 2; ++repeat)
             {
-                Owned<Value> target(context.run_file(L"bytearray(b'CD')\n"));
+                Root<Value> target(thread,
+                                   context.run_file(L"bytearray(b'CD')\n"));
                 ASSERT_FALSE(thread
                                  ->call_clovervm_function(function.value(),
                                                           target.value(),
@@ -351,7 +393,6 @@ TEST(ByteArray, ConstructionAndBasicMutationSurviveCollection)
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = context.run_file(L"assert len(bytearray()) == 0\n"
                                     L"assert len(bytearray(3)) == 3\n"
                                     L"a = bytearray([65, 66, 67])\n"
@@ -372,7 +413,6 @@ TEST(ByteArray, IterationRepresentationAndImmutableCopiesSurviveCollection)
 {
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_FALSE(context
                      .run_file(L"a = bytearray(b'AB')\n"
                                L"assert repr(a) == \"bytearray(b'AB')\"\n"
@@ -400,14 +440,17 @@ TEST(ByteArray, AllComparisonCachesAndReflectedHandlersPreserveOrdering)
         std::wstring source = L"def compare(left, right):\n    return left ";
         source += operators[op];
         source += L" right\ncompare\n";
-        Owned<TValue<Function>> function(TValue<Function>::from_value_assumed(
-            context.run_file(source.c_str())));
+        Root<TValue<Function>> function(thread,
+                                        TValue<Function>::from_value_assumed(
+                                            context.run_file(source.c_str())));
         for(int kind = 0; kind < 3; ++kind)
         {
             SCOPED_TRACE(kind);
-            Owned<Value> left(context.run_file(
-                kind == 2 ? L"b'ab'\n" : L"bytearray(b'ab')\n"));
-            Owned<Value> right(
+            Root<Value> left(
+                thread, context.run_file(kind == 2 ? L"b'ab'\n"
+                                                   : L"bytearray(b'ab')\n"));
+            Root<Value> right(
+                thread,
                 context.run_file(kind == 1 ? L"b'b'\n" : L"bytearray(b'b')\n"));
             for(int repeat = 0; repeat < 2; ++repeat)
             {
@@ -468,7 +511,8 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        Owned<TValue<ByteArray>> target(thread->make_object_value<ByteArray>());
+        Root<TValue<ByteArray>> target(thread,
+                                       thread->make_object_value<ByteArray>());
         target.extract()->items.reserve(64);
         auto name = context.vm().get_or_create_interned_string_value(
             operation == 0   ? L"pop"
@@ -498,8 +542,7 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         reset();
         context.vm().clear_safepoint_request();
         auto &heap = context.vm().get_slab_pool();
-        uint64_t objects_before =
-            heap.count_valid_objects_in_tracked_bump_slabs_slow();
+        size_t slots_before = heap.stable_allocated_slots_for_testing();
         size_t immortal_bytes_before =
             context.vm().immortal_bytes_reserved_for_testing();
         const void *backing = target.extract()->view().data();
@@ -516,8 +559,7 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         EXPECT_EQ(operation == 0 ? Value::from_smi('C') : Value::None(),
                   result);
         EXPECT_EQ(0u, safepoints);
-        EXPECT_EQ(objects_before,
-                  heap.count_valid_objects_in_tracked_bump_slabs_slow());
+        EXPECT_EQ(slots_before, heap.stable_allocated_slots_for_testing());
         EXPECT_EQ(immortal_bytes_before,
                   context.vm().immortal_bytes_reserved_for_testing());
         EXPECT_EQ(backing, target.extract()->view().data());

@@ -10,7 +10,6 @@
 #include "object_model/function.h"
 #include "object_model/native_function.h"
 #include "object_model/overflow_slots.h"
-#include "object_model/refcount.h"
 #include "object_model/shape.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -334,8 +333,8 @@ namespace cl
         assert(old_shape == nullptr ||
                !old_shape->has_flag(ShapeFlag::IsImmutable) ||
                old_shape == new_shape);
-        shape = incref(new_shape);
-        decref(old_shape);
+        // TODO(write-barrier): Remember an old object acquiring a young shape.
+        shape = new_shape;
         ensure_storage_for_shape(new_shape);
 
         if(old_shape != nullptr && old_shape != new_shape &&
@@ -490,31 +489,6 @@ namespace cl
         return delete_attr_from_plan(Value::from_oop(this), descriptor.plan);
     }
 
-    void Object::write_storage_location(StorageLocation location, Value value)
-    {
-        switch(location.kind)
-        {
-            case StorageKind::Inline:
-                {
-                    Value *slots = inline_slot_base();
-                    Value old_value = slots[location.physical_idx];
-                    slots[location.physical_idx] = incref(value);
-                    decref(old_value);
-                    return;
-                }
-            case StorageKind::Overflow:
-                {
-                    OverflowSlots *overflow_slots = get_overflow_slots();
-                    assert(overflow_slots != nullptr);
-                    assert(uint32_t(location.physical_idx) <
-                           overflow_slots->get_size());
-                    overflow_slots->set(location.physical_idx, value);
-                    return;
-                }
-        }
-        __builtin_unreachable();
-    }
-
     void Object::write_empty_storage_location(StorageLocation location,
                                               Value value)
     {
@@ -527,18 +501,16 @@ namespace cl
                         static_cast<uint32_t>(location.physical_idx);
                     if(native_layout_id() == NativeLayoutId::Instance)
                     {
-                        uint16_t initialized_slot_count =
-                            native_layout_aux_count_value();
+                        uint32_t initialized_slot_count = property_slot_count();
                         if(physical_idx >= initialized_slot_count)
                         {
-                            assert(physical_idx < UINT16_MAX);
+                            assert(physical_idx < INT32_MAX);
                             for(uint32_t slot_idx = initialized_slot_count;
                                 slot_idx < physical_idx; ++slot_idx)
                             {
                                 slots[slot_idx] = Value::not_present();
                             }
-                            set_native_layout_aux_count(
-                                static_cast<uint16_t>(physical_idx + 1));
+                            set_property_slot_count(physical_idx + 1);
                         }
                         else
                         {
@@ -549,7 +521,9 @@ namespace cl
                     {
                         assert(slots[physical_idx].is_not_present());
                     }
-                    slots[physical_idx] = incref(value);
+                    // TODO(write-barrier): Remember this object if it is old
+                    // and the new inline property points into the nursery.
+                    slots[physical_idx] = value;
                     return;
                 }
             case StorageKind::Overflow:
@@ -619,6 +593,8 @@ namespace cl
             }
         }
 
+        // TODO(write-barrier): Remember this object if its new OverflowSlots
+        // are young and it is old.
         overflow_storage = new_overflow_slots;
         return new_overflow_slots;
     }

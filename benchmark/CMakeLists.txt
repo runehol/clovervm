@@ -35,12 +35,12 @@ add_executable(bench_clovervm
     setitem_user.cpp
     global_add_delete.cpp
     global_read.cpp
-    global_refcounted_write.cpp
+    global_collectible_write.cpp
     global_write.cpp
     instance_attribute_add_after_construction.cpp
     instance_attribute_add_member.cpp
     instance_attribute_read.cpp
-    instance_attribute_refcounted_write.cpp
+    instance_attribute_collectible_write.cpp
     instance_attribute_write.cpp
     float_constructor.cpp
     int_constructor_int.cpp

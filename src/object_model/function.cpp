@@ -2,6 +2,7 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/string_builder.h"
+#include "memory/root.h"
 #include "object_model/attribute_descriptor.h"
 #include "object_model/bound_method.h"
 #include "object_model/cell.h"
@@ -123,8 +124,9 @@ namespace cl
 
     void install_function_class_methods(VirtualMachine *vm)
     {
-        Owned<TValue<Tuple>> defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        ThreadState *thread = vm->get_default_thread();
+        Root<TValue<Tuple>> defaults(thread,
+                                     thread->make_object_value<Tuple>(1));
         defaults.extract()->initialize_item_unchecked(0, Value::None());
         const BuiltinIntrinsicMethod methods[] = {
             with_defaults(builtin_intrinsic_method(

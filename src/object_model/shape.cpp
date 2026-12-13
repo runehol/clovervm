@@ -1,7 +1,6 @@
 #include "object_model/shape.h"
 #include "builtin_types/str.h"
 #include "object_model/class_object.h"
-#include "object_model/refcount.h"
 #include "runtime/fatal.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -50,22 +49,6 @@ namespace cl
         Shape *shape = static_cast<Shape *>(obj);
         visitor(
             WeakRepairUnit::bind<repair_shape_backlink>(shape->previous_shape));
-    }
-
-    void Shape::release_managed_references(HeapObject *obj)
-    {
-        assert(obj->native_layout_id() == native_layout);
-        Shape *shape = static_cast<Shape *>(obj);
-
-        shape->transitions.clear();
-
-        shape->class_value.release_ref();
-        for(uint32_t idx = 0; idx < shape->property_count_; ++idx)
-        {
-            Value name = shape->descriptor_names[idx];
-            shape->descriptor_names[idx] = Value::not_present();
-            decref(name);
-        }
     }
 
     void Shape::destroy(HeapObject *obj)
@@ -149,8 +132,10 @@ namespace cl
         for(uint32_t descriptor_idx = 0; descriptor_idx < descriptor_count;
             ++descriptor_idx)
         {
+            // TODO(write-barrier): Remember an old shape receiving a young
+            // name.
             descriptor_names[descriptor_idx] =
-                incref(descriptors[descriptor_idx].name.raw_value());
+                descriptors[descriptor_idx].name.raw_value();
             descriptor_infos()[descriptor_idx] =
                 descriptors[descriptor_idx].info;
         }
@@ -308,14 +293,16 @@ namespace cl
         for(uint32_t property_idx = 0; property_idx < present_count_;
             ++property_idx)
         {
+            // TODO(write-barrier): Remember an old shape receiving a young
+            // name.
             next_shape->descriptor_names[property_idx] =
-                incref(get_property_name(property_idx).raw_value());
+                get_property_name(property_idx).raw_value();
             next_shape->descriptor_infos()[property_idx] =
                 get_descriptor_info(property_idx);
             ++next_property_idx;
         }
-        next_shape->descriptor_names[next_property_idx] =
-            incref(name.raw_value());
+        // TODO(write-barrier): Remember an old shape receiving a young name.
+        next_shape->descriptor_names[next_property_idx] = name.raw_value();
         next_shape->descriptor_infos()[next_property_idx] = inserted_info;
         ++next_property_idx;
         for(uint32_t property_idx = present_count_;
@@ -326,14 +313,17 @@ namespace cl
                 continue;
             }
 
+            // TODO(write-barrier): Remember an old shape receiving a young
+            // name.
             next_shape->descriptor_names[next_property_idx] =
-                incref(get_property_name(property_idx).raw_value());
+                get_property_name(property_idx).raw_value();
             next_shape->descriptor_infos()[next_property_idx] =
                 get_descriptor_info(property_idx);
             ++next_property_idx;
         }
-        if(get_class()->instance_native_layout_id() ==
-               NativeLayoutId::Instance &&
+        NativeLayoutId layout = get_class()->instance_native_layout_id();
+        if((layout == NativeLayoutId::Instance ||
+            layout == NativeLayoutId::ModuleObject) &&
            !descriptor.is_latent() &&
            descriptor_flags == descriptor_flag(DescriptorFlag::None))
         {
@@ -366,8 +356,10 @@ namespace cl
                 continue;
             }
 
+            // TODO(write-barrier): Remember an old shape receiving a young
+            // name.
             next_shape->descriptor_names[next_property_idx] =
-                incref(get_property_name(property_idx).raw_value());
+                get_property_name(property_idx).raw_value();
             next_shape->descriptor_infos()[next_property_idx] =
                 get_descriptor_info(property_idx);
             ++next_property_idx;
@@ -375,16 +367,19 @@ namespace cl
         for(uint32_t property_idx = present_count_;
             property_idx < property_count_; ++property_idx)
         {
+            // TODO(write-barrier): Remember an old shape receiving a young
+            // name.
             next_shape->descriptor_names[next_property_idx] =
-                incref(get_property_name(property_idx).raw_value());
+                get_property_name(property_idx).raw_value();
             next_shape->descriptor_infos()[next_property_idx] =
                 get_descriptor_info(property_idx);
             ++next_property_idx;
         }
         if(keep_latent)
         {
-            next_shape->descriptor_names[next_property_idx] =
-                incref(name.raw_value());
+            // TODO(write-barrier): Remember an old shape receiving a young
+            // name.
+            next_shape->descriptor_names[next_property_idx] = name.raw_value();
             next_shape->descriptor_infos()[next_property_idx] = descriptor.info;
             ++next_property_idx;
         }
@@ -401,8 +396,10 @@ namespace cl
         for(uint32_t property_idx = 0; property_idx < property_count_;
             ++property_idx)
         {
+            // TODO(write-barrier): Remember an old shape receiving a young
+            // name.
             cloned_shape->descriptor_names[property_idx] =
-                incref(get_property_name(property_idx).raw_value());
+                get_property_name(property_idx).raw_value();
             cloned_shape->descriptor_infos()[property_idx] =
                 get_descriptor_info(property_idx);
         }
@@ -418,8 +415,10 @@ namespace cl
         for(uint32_t property_idx = 0; property_idx < property_count_;
             ++property_idx)
         {
+            // TODO(write-barrier): Remember an old shape receiving a young
+            // name.
             cloned_shape->descriptor_names[property_idx] =
-                incref(get_property_name(property_idx).raw_value());
+                get_property_name(property_idx).raw_value();
             cloned_shape->descriptor_infos()[property_idx] =
                 get_descriptor_info(property_idx);
         }

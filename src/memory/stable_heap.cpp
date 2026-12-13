@@ -1,5 +1,6 @@
 #include "memory/stable_heap.h"
 
+#include "memory/allocation_pressure.h"
 #include "memory/slab_pool.h"
 #include "runtime/fatal.h"
 
@@ -26,11 +27,12 @@ namespace cl
         }
     }  // namespace
 
-    StableHeap::StableHeap(SlabPool &pool)
-        : pool(pool),
-          classes([&pool]<size_t... Index>(std::index_sequence<Index...>) {
+    StableHeap::StableHeap(SlabPool &pool, AllocationPressure *pressure)
+        : pool(pool), pressure(pressure),
+          classes([&pool,
+                   pressure]<size_t... Index>(std::index_sequence<Index...>) {
               return std::array<StableSizeClass, ClassCount>{
-                  StableSizeClass(pool, MinStride << Index)...};
+                  StableSizeClass(pool, MinStride << Index, pressure)...};
           }(std::make_index_sequence<ClassCount>{}))
     {
     }
@@ -40,13 +42,15 @@ namespace cl
     char *StableHeap::allocate_oversized(size_t allocated_bytes)
     {
         size_t stride = checked_round_up(allocated_bytes, MinStride);
-        size_t extent = checked_add(stride, value_refcounted_ptr_tag);
+        size_t extent = checked_add(stride, value_collectible_ptr_tag);
         size_t mapping_size = checked_round_up(extent, SlabLookupGranuleSize);
-        // Lookup-granule padding is smaller than the stride. mmap handles
+        // Lookup-granule padding is smaller than the stride. The OS handles
         // host-page padding outside these logical slot bounds.
         SlabAllocator *slab = pool.acquire_slab(mapping_size);
-        slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag, stride);
+        slab->initialize(SlabMode::Stable, value_collectible_ptr_tag, stride);
         oversized_slabs.push_back(slab);
+        if(pressure)
+            pressure->account(slab->size());
         return slab->stable_allocate();
     }
 
@@ -63,15 +67,31 @@ namespace cl
         }
     }
 
-    void StableHeap::apply_sweep(FreeBitmapForSlab free_bitmap_for)
+    void StableHeap::visit_mutable_slabs(
+        absl::FunctionRef<void(SlabAllocator &)> visitor)
     {
         for(StableSizeClass &size_class: classes)
         {
-            size_class.apply_sweep(free_bitmap_for);
+            size_class.visit_mutable_slabs(visitor);
+        }
+        for(SlabAllocator *slab: oversized_slabs)
+        {
+            visitor(*slab);
+        }
+    }
+
+    void StableHeap::apply_sweep()
+    {
+        for(StableSizeClass &size_class: classes)
+        {
+            size_class.apply_sweep();
         }
         std::erase_if(oversized_slabs, [&](SlabAllocator *slab) {
-            auto occupancy =
-                slab->stable_apply_sweep(free_bitmap_for(*slab).get());
+            if(!slab->is_participating_in_collection())
+            {
+                return false;
+            }
+            auto occupancy = slab->stable_apply_sweep();
             assert(occupancy != StableSlabOccupancy::Partial);
             if(occupancy == StableSlabOccupancy::Empty)
             {

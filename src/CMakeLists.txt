@@ -1,5 +1,11 @@
 find_package(Threads)
 
+if(APPLE)
+    set(CL_VIRTUAL_MEMORY_SOURCE platform/virtual_memory_mach.cpp)
+elseif(UNIX)
+    set(CL_VIRTUAL_MEMORY_SOURCE platform/virtual_memory_posix.cpp)
+endif()
+
 if(UNIX)
     set(CL_FILE_IO_PLATFORM_SOURCE platform/file_io_posix.cpp)
 else()
@@ -27,21 +33,26 @@ configure_file(
     @ONLY)
 
 add_library(libclovervm_objects OBJECT
-    gc/strong_closure.h
+    gc/strong_marker.h
     gc/remembered_set.cpp
     gc/remembered_set.h
-    gc/evacuation.h
+    gc/collection_observer.h
+    gc/tracing_collector.h
     gc/weak_repair.h
     gc/clover_heap_adapter.h
     gc/evacuation_destinations.cpp
     gc/evacuation_destinations.h
-    gc/evacuation_spaces.cpp
-    gc/evacuation_spaces.h
+    gc/evacuation_sources.cpp
+    gc/evacuation_sources.h
+    gc/stable_spaces.cpp
+    gc/stable_spaces.h
     codecs/codec.cpp
     codecs/codec.h
     codecs/incremental_codec.cpp
     codecs/incremental_codec.h
     ${CL_FILE_IO_PLATFORM_SOURCE}
+    ${CL_VIRTUAL_MEMORY_SOURCE}
+    platform/virtual_memory.h
     object_model/attr.cpp
     object_model/attr.h
     object_model/attribute_cache.h
@@ -62,6 +73,7 @@ add_library(libclovervm_objects OBJECT
     bytecode/code_object.cpp
     bytecode/code_object.h
     bytecode/code_object_strong_slots.h
+    bytecode/inline_cache_slots.h
     bytecode/code_object_builder.cpp
     bytecode/code_object_builder.h
     bytecode/code_object_print.h
@@ -280,9 +292,8 @@ add_library(libclovervm_objects OBJECT
     cli/repl.h
     runtime/method_call.h
     runtime/runtime_helpers.h
-    memory/heap_reclamation.cpp
-    memory/heap_reclamation.h
     memory/managed_frame_roots.h
+    memory/root.h
     memory/scoped_root.h
     object_model/shape.cpp
     object_model/shape.h
@@ -341,9 +352,7 @@ add_library(libclovervm_objects OBJECT
     object_model/object.h
     object_model/overflow_slots.cpp
     object_model/overflow_slots.h
-    object_model/owned.h
-    object_model/refcount.cpp
-    object_model/refcount.h
+    object_model/member.h
     runtime/operator_dispatch.h
     runtime/operator_walk.cpp
     runtime/operator_walk.h
@@ -352,11 +361,11 @@ add_library(libclovervm_objects OBJECT
     compiler/scope.cpp
     compiler/scope.h
     object_model/shape_descriptor.h
-    memory/slab_address_registry.cpp
-    memory/slab_address_registry.h
+    memory/safepoint_requests.h
     memory/slab_allocator.cpp
     memory/slab_allocator.h
     memory/slab_bitmap.h
+    memory/allocation_pressure.h
     memory/stable_heap.cpp
     memory/stable_heap.h
     memory/stable_size_class.cpp
@@ -369,8 +378,6 @@ add_library(libclovervm_objects OBJECT
     api/clover_entry.h
     builtin_types/str.cpp
     builtin_types/str.h
-    memory/thread_local_heap.cpp
-    memory/thread_local_heap.h
     runtime/thread_state.cpp
     runtime/thread_state.h
     object_model/typed_value.cpp

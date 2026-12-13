@@ -63,22 +63,6 @@ namespace cl::gc::test::differential
             std::vector<AllocationRecord> records_;
             absl::flat_hash_map<TestObject *, format::AllocationId> ids_;
         };
-        class RecordingAdapter : public TestHeapAdapter
-        {
-        public:
-            RecordingAdapter(TestHeap &heap, AllocationRegistry &allocations,
-                             Collection collection)
-                : TestHeapAdapter(heap, collection == Collection::Full
-                                            ? TestCollectionKind::Full
-                                            : TestCollectionKind::YoungOnly),
-                  allocations_(allocations)
-            {
-            }
-            TestObject *copy_object(TestObject *source);
-
-        private:
-            AllocationRegistry &allocations_;
-        };
 
         using NativeWeak = std::variant<TestCell, TestWeakEntry>;
         class NativeHeap
@@ -97,7 +81,8 @@ namespace cl::gc::test::differential
             {
                 return allocations_.object(id);
             }
-            RecordingAdapter &adapter() { return adapter_; }
+            TestHeapAdapter &adapter() { return adapter_; }
+            const ScanCounts &scans() const { return scans_; }
             std::span<TestCell> roots() { return roots_; }
             std::span<NativeWeak> external_weak() { return external_weak_; }
 
@@ -122,7 +107,8 @@ namespace cl::gc::test::differential
             TestHeap heap_;
             AllocationRegistry allocations_;
             Collection collection_;
-            RecordingAdapter adapter_;
+            TestHeapAdapter adapter_;
+            ScanCounts scans_;
             std::vector<TestCell> roots_;
             std::vector<NativeWeak> external_weak_;
             Phase phase_ = Phase::Fresh;

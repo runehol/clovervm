@@ -1,5 +1,6 @@
 #include "memory/stable_size_class.h"
 
+#include "memory/allocation_pressure.h"
 #include "memory/slab_pool.h"
 #include "object_model/value_tags.h"
 
@@ -7,8 +8,9 @@
 
 namespace cl
 {
-    StableSizeClass::StableSizeClass(SlabPool &pool, size_t stride)
-        : pool(pool), stride(stride)
+    StableSizeClass::StableSizeClass(SlabPool &pool, size_t stride,
+                                     AllocationPressure *pressure)
+        : pool(pool), pressure(pressure), stride(stride)
     {
         assert(stride != 0 && stride % value_ptr_granularity == 0);
     }
@@ -20,10 +22,12 @@ namespace cl
         if(available_slabs.empty())
         {
             SlabAllocator *slab = pool.acquire_slab();
-            slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag,
+            slab->initialize(SlabMode::Stable, value_collectible_ptr_tag,
                              stride);
             slabs.push_back(slab);
             current_slab = slab;
+            if(pressure)
+                pressure->account(slab->size());
         }
         else
         {
@@ -44,14 +48,31 @@ namespace cl
         }
     }
 
-    void StableSizeClass::apply_sweep(FreeBitmapForSlab free_bitmap_for)
+    void StableSizeClass::visit_mutable_slabs(
+        absl::FunctionRef<void(SlabAllocator &)> visitor)
+    {
+        for(SlabAllocator *slab: slabs)
+        {
+            visitor(*slab);
+        }
+    }
+
+    void StableSizeClass::apply_sweep()
     {
         available_slabs.reserve(slabs.size());
         available_slabs.clear();
-        current_slab = nullptr;
+        // A slab acquired during tracing still has its original cursor.
+        // All other new slabs filled before we switched away from them.
+        if(current_slab && current_slab->is_participating_in_collection())
+        {
+            current_slab = nullptr;
+        }
         std::erase_if(slabs, [&](SlabAllocator *slab) {
-            auto occupancy =
-                slab->stable_apply_sweep(free_bitmap_for(*slab).get());
+            if(!slab->is_participating_in_collection())
+            {
+                return false;
+            }
+            auto occupancy = slab->stable_apply_sweep();
             if(occupancy == StableSlabOccupancy::Partial)
             {
                 available_slabs.push_back(slab);

@@ -1054,38 +1054,16 @@ rewrite transaction are not supported.
 Managed constants remain `ValueConstant` attributes on Core `Const`
 instructions. Their physical instruction word is an index into the
 compilation-owned value-attribute pool; this is distinct from the emitted
-machine-code constant pool. The compilation session retains every pointer
-constant embedded in a graph. Graph construction calls `retain_and_pin_value()`
-when it encounters an existing constant. A transformation creating a managed
-constant calls the same operation immediately; the rewrite context exposes it
-directly. Each call appends an `Owned<Value>` entry to the monotonic session
-vector. Core neither constructs nor observes machine-code pool indices.
+machine-code constant pool. Graph construction and rewriting call
+`retain_and_pin_value()` for pointer constants, including newly folded values.
+The session records each `Value` until teardown. These copies provide neither
+rooting nor pinning. Core never needs machine-code pool indices.
 
-Instruction allocation pools attributes but does not acquire managed ownership.
-Cloning an existing pointer constant into another session registers it with
-that destination session before construction. Removed instructions do not
-release retained constants early; the retain stays in place until session
-teardown. In the current collector the ownership retain is also the compilation
-pin. A future moving collector can scan and rewrite the typed attribute pools.
-
-Compiler allocation uses native compilation arenas and buffers. Managed
-allocation may cross an allocation limit and request a future safepoint, but it
-does not synchronously stop the allocating thread or run reclamation.
-Compilation does not acknowledge safepoints mid-phase, so reclamation waits for
-the compilation to finish. A constant folder may therefore create a managed
-value and immediately retain it in the session before publishing it to later
-compiler work. Any semantic validity dependencies created by folding remain a
-separate obligation.
-
-Emission submits only surviving constants to `MachineCodeEmitter`, which owns
-them while assigning and deduplicating final pool entries. Successful code
-publication creates the heap `JitCodeObject`, initializes its pool, and retains
-those pool slots before releasing session-retained constants. The compilation
-session must therefore remain alive until `JitCodeObject` creation is complete.
-Failed compilation releases the emitter-owned values and session retains with
-the rest of the compilation session. A future phase-boundary safepoint scheme
-must make every direct managed compiler reference relocatable or explicitly
-pinned before acknowledging the request.
+Compiler allocation may request a future safepoint. Keep compilation free of
+safepoints through publication until the [compiler root audit](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
+covers every live reference. After publication the collector visits the
+tagged pool prefix through the heap `JitCodeObject`. Failed compilation
+discards the temporary session and emitter storage.
 
 ### Immutable instruction semantics, mutable graphs, and analysis state
 

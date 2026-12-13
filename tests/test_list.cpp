@@ -2,7 +2,9 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "compiler/codegen.h"
-#include "object_model/owned.h"
+#include "memory/root.h"
+#include "memory/scoped_root.h"
+#include "object_model/instance.h"
 #include "object_model/typed_value.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
@@ -19,7 +21,8 @@ namespace
     {
         auto name = context.vm().get_or_create_interned_string_value(
             L"<container-conversion-test>");
-        Owned<TValue<ModuleObject>> module(
+        Root<TValue<ModuleObject>> module(
+            context.thread(),
             TValue<ModuleObject>::from_oop(context.make_test_module_object(
                 name, context.vm().global_builtins_module().raw_value())));
         auto compiled = context.thread()->compile_in_module(
@@ -109,7 +112,6 @@ TEST(List, ReserveTransfersBackingElementOwnership)
     list->reserve(8);
 
     EXPECT_EQ(Value::from_oop(item), list->item_unchecked(0));
-    EXPECT_EQ(1, item->refcount());
 }
 
 TEST(List, CheckedIndexingSupportsNegativeIndices)
@@ -127,29 +129,6 @@ TEST(List, CheckedIndexingSupportsNegativeIndices)
 
     EXPECT_EQ(Value::None(), list->set_item(-1, Value::from_smi(99)));
     EXPECT_EQ(Value::from_smi(99), list->get_item(2));
-}
-
-TEST(List, SetItemUncheckedEnqueuesOverwrittenObject)
-{
-    test::VmTestContext context;
-    ThreadState *thread = context.thread();
-    ThreadState::ActivationScope activation_scope(thread);
-    List *list = thread->make_object_raw<List>();
-    String *old_string = make_string(context, L"old-list");
-    String *new_string = make_string(context, L"new-list");
-    Owned<Value> keep_list(Value::from_oop(list));
-    Owned<Value> keep_new(Value::from_oop(new_string));
-    list->append(Value::from_oop(old_string));
-    ASSERT_FALSE(thread->zero_count_table_contains_for_testing(old_string));
-    ASSERT_EQ(HeapLifecycleState::Normal, old_string->lifecycle_state());
-
-    list->set_item_unchecked(0, Value::from_oop(new_string));
-
-    EXPECT_EQ(Value::from_oop(new_string), list->item_unchecked(0));
-    EXPECT_EQ(0, old_string->refcount());
-    EXPECT_EQ(HeapLifecycleState::InZct, old_string->lifecycle_state());
-    EXPECT_TRUE(thread->zero_count_table_contains_for_testing(old_string));
-    EXPECT_FALSE(thread->zero_count_table_contains_for_testing(new_string));
 }
 
 TEST(List, CheckedInsertClampsToPythonListSemantics)
@@ -220,21 +199,18 @@ TEST(List, ToTupleRetainsElementsAndPreservesSource)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<List>> source(thread->make_object_value<List>());
-    Owned<TValue<List>> element(thread->make_object_value<List>());
+    Root<TValue<List>> source(thread, thread->make_object_value<List>());
+    Root<TValue<List>> element(thread, thread->make_object_value<List>());
     source.extract()->append(element.raw_value());
     source.extract()->append(Value::from_smi(42));
-    int32_t refs_before = element.extract()->refcount();
-    Owned<TValue<Tuple>> tuple(source.extract()->to_tuple(thread));
-    EXPECT_EQ(refs_before + 1, element.extract()->refcount());
+    Root<TValue<Tuple>> tuple(thread, source.extract()->to_tuple(thread));
     ASSERT_EQ(2u, tuple.extract()->size());
     EXPECT_EQ(element.raw_value(), tuple.extract()->item_unchecked(0));
     EXPECT_EQ(Value::from_smi(42), tuple.extract()->item_unchecked(1));
     EXPECT_EQ(2u, source.extract()->size());
     source.extract()->clear();
     EXPECT_EQ(element.raw_value(), tuple.extract()->item_unchecked(0));
-    EXPECT_EQ(refs_before, element.extract()->refcount());
-    Owned<TValue<Tuple>> empty(source.extract()->to_tuple(thread));
+    Root<TValue<Tuple>> empty(thread, source.extract()->to_tuple(thread));
     EXPECT_TRUE(empty.extract()->empty());
     EXPECT_EQ(context.vm().tuple_class(),
               empty.extract()->get_shape()->get_class());
@@ -247,9 +223,9 @@ TEST(List, TrustedBuilderPrimitivesPreserveAliasesAndEvaluationOrder)
     ThreadState::ActivationScope activation(thread);
     auto name = context.vm().get_or_create_interned_string_value(
         L"<list-builder-test>");
-    Owned<TValue<ModuleObject>> module(
-        TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value())));
+    Root<TValue<ModuleObject>> module(
+        thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
+                    name, context.vm().global_builtins_module().raw_value())));
     auto compiled =
         thread->compile_in_module(LR"(
 events = []
@@ -343,9 +319,9 @@ TEST(ExactContainerConversion, SubclassesUseIteratorOverrides)
     ThreadState::ActivationScope activation(thread);
     auto name = context.vm().get_or_create_interned_string_value(
         L"<conversion-subclasses>");
-    Owned<TValue<ModuleObject>> module(
-        TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value())));
+    Root<TValue<ModuleObject>> module(
+        thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
+                    name, context.vm().global_builtins_module().raw_value())));
     auto classes =
         thread->compile_in_module(LR"(
 events = []
@@ -369,10 +345,11 @@ class T(tuple):
                 context.vm().get_or_create_interned_string_value(text))
             .get_ptr<ClassObject>();
     };
-    Owned<TValue<List>> list(thread->make_internal_value<List>(cls(L"L")));
+    Root<TValue<List>> list(thread,
+                            thread->make_internal_value<List>(cls(L"L")));
     list.extract()->append(Value::from_smi(1));
-    Owned<TValue<Tuple>> tuple(
-        thread->make_internal_value<Tuple>(cls(L"T"), 1));
+    Root<TValue<Tuple>> tuple(thread,
+                              thread->make_internal_value<Tuple>(cls(L"T"), 1));
     tuple.extract()->initialize_item_unchecked(0, Value::from_smi(2));
     ASSERT_TRUE(module.extract()
                     ->set_own_property(
@@ -614,7 +591,56 @@ assert len(builder) == 3 and builder[2] == 7
                context.thread()->pending_exception_object()));
 }
 
-TEST(List, SortRetainsDetachedStorageAndKeysAcrossReclamation)
+TEST(List, SortRootsDetachedStorageWhenKeyCollectsAndRaises)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    CodeObject *code = context.compile_file(LR"(
+source = [3, 1, 2]
+failure = RuntimeError('key failed')
+def key(item):
+    assert source == []
+    scratch = bytearray(128 * 1024)
+    raise failure
+try:
+    source.sort(key=key)
+except RuntimeError as caught:
+    assert caught is failure
+else:
+    raise AssertionError
+assert source == [3, 1, 2]
+)");
+    ASSERT_NE(nullptr, code);
+    bool saw_detached_root = false;
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+           uint32_t, const PublishedFrameState &) {
+            if(!thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                HeapObject *object = slot.load_pointer();
+                if(!object ||
+                   object->native_layout_id() != NativeLayoutId::List)
+                    return;
+                auto *list = static_cast<List *>(object);
+                if(list->size() == 3 &&
+                   list->item_unchecked(0) == Value::from_smi(3) &&
+                   list->item_unchecked(1) == Value::from_smi(1) &&
+                   list->item_unchecked(2) == Value::from_smi(2))
+                    *static_cast<bool *>(opaque) = true;
+            });
+        },
+        &saw_detached_root);
+    Value result = thread->run_clovervm_code_object(code);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_FALSE(result.is_exception_marker());
+    EXPECT_TRUE(saw_detached_root);
+}
+
+TEST(HeavyList, SortRetainsDetachedStorageAndKeysAcrossReclamation)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
@@ -727,16 +753,15 @@ for reverse in (False, True):
         assert source[i].text == 'payload-' + str(expected)
 )");
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
 }
 
-TEST(List, SortReleasesTemporaryKeyOwnership)
+TEST(List, SortKeysSurviveCollectionAfterSuccessAndFailure)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Owned<Value> keys(context.run_file(LR"(
+    Root<Value> keys(context.thread(), context.run_file(LR"(
 keys = []
 class Key:
     def __init__(self, value):
@@ -765,14 +790,12 @@ assert values == [3, 1, 2]
 keys
 )"));
     ASSERT_TRUE(has_native_layout<List>(keys.value()));
-    // Stack-only temporaries are discovered by the bitmap scan. Drain their
-    // newly enqueued child backings in the following reclamation epoch.
-    context.vm().run_heap_reclamation();
-    context.vm().run_heap_reclamation();
+    ASSERT_TRUE(context.collect_at_safepoint());
     List *observed = keys.value().get_ptr<List>();
     ASSERT_EQ(5u, observed->size());
     for(size_t index = 0; index < observed->size(); ++index)
-        EXPECT_EQ(1, observed->item_unchecked(index).get_ptr()->refcount());
+        EXPECT_TRUE(
+            has_native_layout<Instance>(observed->item_unchecked(index)));
 }
 
 TEST(List, SortAcceptsCallableInstanceKeys)

@@ -6,9 +6,11 @@
 #include <vector>
 
 #include "jit/transition_executor.h"
+#include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
-#include "memory/thread_local_heap.h"
-#include "object_model/owned.h"
+#include "memory/safepoint_requests.h"
+#include "memory/stable_heap.h"
+#include "object_model/member.h"
 #include "object_model/shape.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -35,15 +37,7 @@ namespace cl
     class VirtualMachine;
     class CodeObject;
     class ThreadState;
-    class ReclamationRootSet;
     class ScopedRoot;
-
-    void process_thread_reclamation_epoch(ThreadState &thread,
-                                          const ReclamationRootSet &roots);
-#ifndef NDEBUG
-    void validate_zero_count_tables_for_reclamation(
-        const std::vector<std::unique_ptr<ThreadState>> &threads);
-#endif
 
     enum class PendingExceptionKind
     {
@@ -130,7 +124,8 @@ namespace cl
             ThreadState *previous_thread;
         };
 
-        ThreadState(VirtualMachine *_machine);
+        ThreadState(const ThreadState &) = delete;
+        ThreadState &operator=(const ThreadState &) = delete;
 
         // Synchronous visit of registered native cells. No chain mutation,
         // managed allocation, safepoints, or reentry during enumeration.
@@ -154,15 +149,6 @@ namespace cl
         {
             exact_dict_string_key_shape_ = string_key_shape;
             exact_dict_general_shape_ = general_shape;
-        }
-        static void add_to_active_zero_count_table_if_needed(HeapObject *obj);
-        void add_to_zero_count_table_if_needed(HeapObject *obj);
-        void adopt_reclamation_state_from(ThreadState &child);
-        size_t zero_count_table_size() const { return zero_count_table.size(); }
-        bool zero_count_table_contains_for_testing(HeapObject *obj) const;
-        void switch_to_new_heap_slabs()
-        {
-            refcounted_heap.switch_to_new_slabs();
         }
 
         [[nodiscard]] Value run_clovervm_code_object(CodeObject *obj);
@@ -247,13 +233,9 @@ namespace cl
         {
             return stack.data() + stack.size();
         }
-        // Enter polls from an AArch64 handler compiled without SIMD.
-#if defined(__clang__) && defined(__aarch64__)
-        __attribute__((target("nosimd")))
-#endif
         ALWAYSINLINE bool safepoint_requested() const
         {
-            return *safepoint_requested_ptr;
+            return safepoint_requests_->pending();
         }
         void publish_safepoint(const PublishedFrameState &record);
         Value handle_safepoint(Value accumulator, Value *fp, const uint8_t *pc,
@@ -334,8 +316,10 @@ namespace cl
         {
             static_assert(std::is_base_of_v<HeapObject, T>);
             static_assert(HasNativeObjectSize<T>::value);
-            return refcounted_heap.make<T, InitialMobilityPolicy::Movable>(
-                std::forward<Args>(args)...);
+            T *obj =
+                construct_object<T>(*stable_heap_, std::forward<Args>(args)...);
+            obj->make_non_moving();
+            return obj;
         }
 
         template <typename T, typename... Args>
@@ -470,7 +454,9 @@ namespace cl
         call_value_with_positional_arguments(Value callable, uint32_t n_args,
                                              ArgumentAt argument_at);
         friend class ScopedRoot;
+        friend class VirtualMachine;
 
+        // Every live thread must be in the VM's root inventory.
         ThreadState(VirtualMachine *_machine, jit::CodeCache *_code_cache);
 
         [[nodiscard]] Value
@@ -482,20 +468,12 @@ namespace cl
                                                            uint32_t n_args);
         NOINLINE Shape *shape_of_inline_value(Value value) const;
 
-        friend void
-        process_thread_reclamation_epoch(ThreadState &thread,
-                                         const ReclamationRootSet &roots);
-#ifndef NDEBUG
-        friend void validate_zero_count_tables_for_reclamation(
-            const std::vector<std::unique_ptr<ThreadState>> &threads);
-#endif
-
         jit::TransitionExecutionContext transition_execution_context_;
         VirtualMachine *machine;
         jit::CodeCache *code_cache_;
-        bool *safepoint_requested_ptr;
+        SafepointRequests *safepoint_requests_;
 
-        ThreadLocalHeap refcounted_heap;
+        StableHeap *stable_heap_;
         std::array<ClassObject *, static_cast<size_t>(NativeLayoutId::Count)>
             class_for_native_layouts = {};
         Shape *exact_string_shape_ = nullptr;
@@ -505,7 +483,6 @@ namespace cl
         Shape *exact_dict_general_shape_ = nullptr;
 
         std::vector<Value> stack;
-        std::vector<HeapObject *> zero_count_table;
         PendingException pending_exception;
         // Current at a native boundary or a committed safepoint.
         PublishedFrameState published_frame_;

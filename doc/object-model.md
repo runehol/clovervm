@@ -680,9 +680,9 @@ attribute order; an implementation may compact or drop latent
 descriptors for non-fixed names as long as observable lookup and
 `__dict__` behavior remain correct.
 
-When a fresh, unflagged attribute is added to an ordinary instance Shape,
-its new Shape records the inverse delete transition in its transition
-table. That entry uses the weak predecessor link as its target.
+When a fresh, unflagged attribute is added to an ordinary instance or
+module, its new Shape records the inverse delete transition in its
+transition table. That entry uses the weak predecessor link as its target.
 
 ### Deletion
 
@@ -1052,12 +1052,10 @@ relative to the receiver; they must not rely on a raw pointer to a slot,
 because overflow or extra-slot storage may be reallocated during
 unrelated mutations.
 
-The lookup validity cell itself is not reached through the receiver
-object and must therefore be kept alive separately. In a refcounting
-runtime, this is done by having inline caches (and class objects, only
-when they're still valid) hold references to the cell. Lookup validity
-cells do not themselves hold references to the classes they protect,
-which avoids introducing reference cycles.
+The receiver alone does not keep a lookup validity cell alive. A reachable
+code object traces the guard in each active inline cache strongly, even
+after invalidation. The cell has no outgoing reference to the classes it
+protects.
 
 ## Testing Direction
 

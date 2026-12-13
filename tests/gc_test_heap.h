@@ -407,7 +407,7 @@ namespace cl::gc::test
         {
         }
 
-        bool is_collected(Object *object) const
+        bool is_selected(Object *object) const
         {
             switch(object->storage)
             {
@@ -439,13 +439,13 @@ namespace cl::gc::test
 
         Object *copy_object(Object *source)
         {
-            assert(is_collected(source) && is_movable(source));
+            assert(is_selected(source) && is_movable(source));
             return heap_.copy_object(source);
         }
 
         Object *forwarded_to(Object *source) const
         {
-            assert(is_collected(source) && is_movable(source));
+            assert(is_selected(source) && is_movable(source));
             return source->header.kind == TestHeaderKind::Forwarded
                        ? source->header.target
                        : nullptr;
@@ -453,7 +453,7 @@ namespace cl::gc::test
 
         void install_forwarding(Object *source, Object *destination)
         {
-            assert(is_collected(source) && is_movable(source));
+            assert(is_selected(source) && is_movable(source));
             assert(source->header.kind == TestHeaderKind::Normal);
             assert(destination != nullptr && destination != source);
             assert(destination->storage == TestStorage::OrdinaryDestination ||
@@ -468,11 +468,20 @@ namespace cl::gc::test
             TestHeap::allocation_failure();
         }
 
+        // The differential snapshot records a mark on every copy.
+        void mark_copy(Object *object)
+        {
+            [[maybe_unused]] bool first = try_mark(object);
+            assert(first);
+        }
+
         bool try_mark(Object *object)
         {
             assert(object != nullptr);
             return marked_.insert(object).second;
         }
+
+        bool is_alive(Object *object) const { return is_marked(object); }
 
         bool is_marked(Object *object) const
         {
@@ -482,7 +491,6 @@ namespace cl::gc::test
         template <typename Visitor>
         void visit_strong_slots(Object *object, Visitor &&visitor)
         {
-            ++scan_counts_[object];
             for(TestCell &cell: object->strong_cells)
             {
                 std::invoke(visitor, Slot(cell));
@@ -492,7 +500,6 @@ namespace cl::gc::test
         template <typename Visitor>
         void visit_weak_units(Object *object, Visitor &&visitor)
         {
-            ++weak_scan_counts_[object];
             for(TestCell &cell: object->weak_cells)
             {
                 std::invoke(visitor,
@@ -505,24 +512,20 @@ namespace cl::gc::test
             }
         }
 
-        size_t weak_scan_count(Object *object) const
-        {
-            auto count = weak_scan_counts_.find(object);
-            return count == weak_scan_counts_.end() ? 0 : count->second;
-        }
-
-        size_t scan_count(Object *object) const
-        {
-            auto count = scan_counts_.find(object);
-            return count == scan_counts_.end() ? 0 : count->second;
-        }
-
     private:
         TestHeap &heap_;
         TestCollectionKind collection_kind_;
         absl::flat_hash_set<Object *> marked_;
-        absl::flat_hash_map<Object *, size_t> scan_counts_;
-        absl::flat_hash_map<Object *, size_t> weak_scan_counts_;
+    };
+
+    using ScanCounts = absl::flat_hash_map<TestObject *, size_t>;
+
+    struct ScanObserver
+    {
+        ScanCounts &counts;
+
+        void on_scan(TestObject *object) const { ++counts[object]; }
+        void on_copy(TestObject *, TestObject *) const {}
     };
 }  // namespace cl::gc::test
 

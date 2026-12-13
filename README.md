@@ -9,7 +9,7 @@ and standard library are incomplete, and CPython compatibility is not guaranteed
 - V8-inspired register/accumulator bytecode.
 - Tagged values keep small integers, booleans, and `None` allocation-free.
 - Shape-based object layouts and inline caches for dynamic operations.
-- Deferred refcounting and an optional AArch64 baseline JIT.
+- Full non-moving tracing GC and an optional AArch64 baseline JIT.
 
 See the [architecture map](doc/architecture.md),
 [calling convention](doc/callee-owned-frame-convention.md),
@@ -42,16 +42,20 @@ forced reclamation. Small, focused lifetime and safepoint regressions stay in
 the regular suite. Use the `Heavy` suite prefix for new broad stress replays,
 including parameterized fixture classes.
 
-CTest labels expose the same two modes:
+CTest can also select the heavy tests separately.
 
 ```sh
 ctest --test-dir build-debug -L '^regular$' --output-on-failure
 ctest --test-dir build-debug -L '^full$' --output-on-failure
+ctest --test-dir build-debug -L '^full$' -LE '^regular$' --output-on-failure
 ```
 
 Regular tests carry both labels; broad stress replays carry only `full`.
 Unfiltered CTest and direct `test_clovervm` execution also run the full suite.
-CI runs full once in every build configuration.
+Pull requests and pushes to `main` run the regular suite in Debug and Release
+with Clang and GCC. The [heavy reclamation workflow](.github/workflows/heavy-tests.yml)
+runs only the heavy tests with Clang Release at 02:17 UTC nightly and can
+also be started manually from GitHub Actions.
 
 For a release build:
 

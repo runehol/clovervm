@@ -1,7 +1,7 @@
 #ifndef CL_AST_H
 #define CL_AST_H
 
-#include "object_model/owned.h"
+#include "object_model/member.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include <absl/container/inlined_vector.h>

@@ -1,4 +1,4 @@
-#include "gc/evacuation.h"
+#include "gc/tracing_collector.h"
 #include "gc/weak_repair.h"
 #include "gc_test_heap.h"
 
@@ -27,8 +27,7 @@ namespace cl::gc::test
             return value == nullptr ? nullptr : *value;
         }
 
-        TestObject *copy_root(Evacuation<TestHeapAdapter> &collection,
-                              TestObject *source)
+        TestObject *copy_root(auto &collection, TestObject *source)
         {
             TestCell root = TestCell::reference(source);
             collection.add_root(TestSlot(root));
@@ -141,7 +140,8 @@ namespace cl::gc::test
             const auto original_external = external;
             const auto original_owner_cells = owner->weak_cells;
             TestHeapAdapter adapter(heap, TestCollectionKind::Full);
-            Evacuation<TestHeapAdapter> collection(adapter);
+            ScanCounts scans;
+            TracingCollector collection(adapter, ScanObserver{scans});
             for(TestCell &cell: external)
             {
                 collection.add_weak_root(
@@ -161,7 +161,7 @@ namespace cl::gc::test
             ASSERT_NE(nullptr, live_copy);
             EXPECT_FALSE(adapter.is_marked(dead));
             EXPECT_EQ(nullptr, adapter.forwarded_to(dead));
-            EXPECT_EQ(0u, adapter.scan_count(dead));
+            EXPECT_EQ(0u, scans[dead]);
             collection.finish();
             auto expected = original_external;
             expected[5] = TestCell::reference(live_copy);
@@ -189,7 +189,8 @@ namespace cl::gc::test
         source->weak_entries = {
             TestWeakEntry::active(stable, stable, TestCell::immediate(17)),
             TestWeakEntry::active(target, stable, TestCell::reference(target))};
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        TracingCollector collection(adapter, ScanObserver{scans});
         TestCell stable_root = TestCell::reference(stable);
         collection.add_root(TestSlot(stable_root));
         TestObject *copy = copy_root(collection, source);
@@ -207,7 +208,7 @@ namespace cl::gc::test
             EXPECT_EQ(1u, entry.repair_count);
             EXPECT_EQ(0u, entry.reset_count);
         }
-        EXPECT_EQ(1u, adapter.weak_scan_count(copy));
+        EXPECT_EQ(1u, scans[copy]);
         // Source units are never repaired; only final destination units are.
         EXPECT_EQ(0u, source->weak_entries[0].repair_count);
         EXPECT_EQ(target, source->weak_entries[1].guards[0]);
@@ -224,7 +225,8 @@ namespace cl::gc::test
         child->strong_cells = {TestCell::reference(later)};
         source->weak_entries = {
             TestWeakEntry::active(later, child, TestCell::reference(child))};
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        TracingCollector collection(adapter, ScanObserver{scans});
         TestObject *copy = copy_root(collection, source);
         collection.drain();
         TestWeakEntry &entry = copy->weak_entries[0];
@@ -237,7 +239,7 @@ namespace cl::gc::test
         EXPECT_EQ(adapter.forwarded_to(later), entry.guards[0]);
         EXPECT_EQ(2u, entry.repair_count);
         EXPECT_EQ(0u, entry.reset_count);
-        EXPECT_EQ(1u, adapter.weak_scan_count(copy));
+        EXPECT_EQ(1u, scans[copy]);
     }
 
     TEST(GCWeakRepair, WeakOnlyNonMovingCyclesAreClearedOnlyInFullMode)
@@ -252,7 +254,8 @@ namespace cl::gc::test
             second->strong_cells = {TestCell::reference(first)};
             TestCell weak = TestCell::reference(first);
             TestHeapAdapter adapter(heap, kind);
-            Evacuation<TestHeapAdapter> collection(adapter);
+            ScanCounts scans;
+            TracingCollector collection(adapter, ScanObserver{scans});
             collection.add_weak_root(Unit::bind<repair_test_weak_field>(weak));
             EXPECT_EQ(TestCell::reference(first), weak);
             EXPECT_FALSE(adapter.is_marked(first));
@@ -262,8 +265,8 @@ namespace cl::gc::test
                       weak);
             EXPECT_FALSE(adapter.is_marked(first));
             EXPECT_FALSE(adapter.is_marked(second));
-            EXPECT_EQ(0u, adapter.scan_count(first));
-            EXPECT_EQ(0u, adapter.scan_count(second));
+            EXPECT_EQ(0u, scans[first]);
+            EXPECT_EQ(0u, scans[second]);
             EXPECT_EQ(0u, heap.destination_object_count(
                               EvacuationDestination::Ordinary));
         }
@@ -278,7 +281,8 @@ namespace cl::gc::test
         TestWeakEntry late =
             TestWeakEntry::active(owner, owner, TestCell::immediate(7));
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        TracingCollector collection(adapter, ScanObserver{scans});
         collection.add_weak_root(Unit::bind<repair_test_weak_entry>(late));
         EXPECT_EQ(1u, late.repair_count);
         EXPECT_FALSE(adapter.is_marked(owner));
@@ -293,7 +297,7 @@ namespace cl::gc::test
         EXPECT_EQ(1u, early.repair_count);
         EXPECT_EQ(0u, late.reset_count);
         EXPECT_EQ(owner, late.guards[0]);
-        EXPECT_EQ(1u, adapter.scan_count(owner));
+        EXPECT_EQ(1u, scans[owner]);
         EXPECT_EQ(adapter.forwarded_to(child), pointer(owner->strong_cells[0]));
     }
 
@@ -311,7 +315,8 @@ namespace cl::gc::test
         owner->weak_entries = {
             TestWeakEntry::active(owner, dead, TestCell::immediate(7))};
         TestHeapAdapter adapter(heap, TestCollectionKind::YoungOnly);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        TracingCollector collection(adapter, ScanObserver{scans});
         collection.add_remembered_owner(owner);
         collection.finish();
         EXPECT_FALSE(adapter.is_marked(owner));
@@ -322,7 +327,7 @@ namespace cl::gc::test
                   owner->weak_cells[0]);
         EXPECT_EQ(TestCell::reference(nullptr), owner->weak_cells[1]);
         EXPECT_EQ(1u, owner->weak_entries[0].reset_count);
-        EXPECT_EQ(1u, adapter.weak_scan_count(owner));
+        EXPECT_EQ(1u, scans[owner]);
     }
 
     TEST(GCWeakRepair, NonMovingOwnersRepairCoordinatedUnitsInPlace)
@@ -338,7 +343,8 @@ namespace cl::gc::test
             TestWeakEntry::active(live, dead, TestCell::reference(child)),
             TestWeakEntry::active(live, live, TestCell::reference(child))};
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        TracingCollector collection(adapter, ScanObserver{scans});
         TestCell root = TestCell::reference(owner);
         collection.add_root(TestSlot(root));
         collection.drain();
@@ -349,7 +355,7 @@ namespace cl::gc::test
         EXPECT_EQ(TestHeaderKind::Normal, owner->header.kind);
         EXPECT_TRUE(adapter.is_marked(live));
         EXPECT_FALSE(adapter.is_marked(dead));
-        EXPECT_EQ(1u, adapter.weak_scan_count(owner));
+        EXPECT_EQ(1u, scans[owner]);
         EXPECT_EQ(2u, owner->weak_entries[0].repair_count);
         EXPECT_EQ(1u, owner->weak_entries[0].reset_count);
         EXPECT_EQ(nullptr, owner->weak_entries[0].guards[0]);
@@ -377,7 +383,8 @@ namespace cl::gc::test
                                   TestCell::reference(dead_payload)),
             TestWeakEntry::active(stable, stable,
                                   TestCell::reference(nullptr))};
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        TracingCollector collection(adapter, ScanObserver{scans});
         TestCell stable_root = TestCell::reference(stable);
         collection.add_root(TestSlot(stable_root));
         TestObject *copy = copy_root(collection, source);
@@ -400,7 +407,7 @@ namespace cl::gc::test
         }
         EXPECT_EQ(nullptr, adapter.forwarded_to(dead_guard));
         EXPECT_EQ(nullptr, adapter.forwarded_to(dead_payload));
-        EXPECT_EQ(1u, adapter.weak_scan_count(copy));
+        EXPECT_EQ(1u, scans[copy]);
         EXPECT_EQ(
             1u, heap.destination_object_count(EvacuationDestination::Ordinary));
     }
@@ -414,7 +421,7 @@ namespace cl::gc::test
         TestCell weak_root = TestCell::reference(target);
         TestCell weak_dead = TestCell::reference(dead);
         TestCell weak_null = TestCell::reference(nullptr);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        TracingCollector<TestHeapAdapter> collection(adapter);
         collection.add_weak_root(Unit::bind<repair_test_weak_field>(weak_root));
         collection.add_weak_root(Unit::bind<repair_test_weak_field>(weak_dead));
         collection.add_weak_root(Unit::bind<repair_test_weak_field>(weak_null));
@@ -434,7 +441,7 @@ namespace cl::gc::test
         TestObject *dead = heap.make_object();
         TestWeakEntry entry =
             TestWeakEntry::active(nullptr, dead, TestCell::reference(dead));
-        Evacuation<TestHeapAdapter> collection(adapter);
+        TracingCollector<TestHeapAdapter> collection(adapter);
         collection.add_weak_root(Unit::bind<repair_test_weak_entry>(entry));
         EXPECT_EQ(1u, entry.reset_count);
         EXPECT_EQ(nullptr, entry.guards[1]);
@@ -458,7 +465,8 @@ namespace cl::gc::test
             source->weak_entries.push_back(TestWeakEntry::active(
                 target, branch, TestCell::immediate(idx)));
         }
-        Evacuation<TestHeapAdapter> collection(adapter);
+        ScanCounts scans;
+        TracingCollector collection(adapter, ScanObserver{scans});
         TestObject *copy = copy_root(collection, source);
         collection.drain();
         for(size_t idx = 0; idx < copy->weak_entries.size(); ++idx)
@@ -480,7 +488,7 @@ namespace cl::gc::test
         }
         EXPECT_EQ(514u, heap.destination_chunk_count(
                             EvacuationDestination::Ordinary));
-        EXPECT_EQ(1u, adapter.weak_scan_count(copy));
+        EXPECT_EQ(1u, scans[copy]);
     }
 
     TEST(GCWeakRepair, ExternalOldOwnerNeedsOnlyItsExactRememberedUnit)
@@ -492,7 +500,7 @@ namespace cl::gc::test
         std::array entries = {
             TestWeakEntry::active(target, target, TestCell::immediate(1)),
             TestWeakEntry::active(dead, dead, TestCell::immediate(2))};
-        Evacuation<TestHeapAdapter> collection(adapter);
+        TracingCollector<TestHeapAdapter> collection(adapter);
         collection.add_weak_root(
             Unit::bind<repair_test_weak_entry>(entries[1]));
         collection.finish();
@@ -550,7 +558,7 @@ namespace cl::gc::test
             TestWeakEntry::active(child, backing, TestCell::reference(child))};
         child->preferred_destination = EvacuationDestination::Stable;
         TestCell weak_root = TestCell::reference(dead);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        TracingCollector<TestHeapAdapter> collection(adapter);
         collection.add_weak_root(Unit::bind<repair_test_weak_field>(weak_root));
         TestObject *copy = copy_root(collection, owner);
         collection.finish();
@@ -577,7 +585,7 @@ namespace cl::gc::test
         TestHeap heap;
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
         TestObject *root = nullptr;
-        Evacuation<TestHeapAdapter> collection(adapter);
+        TracingCollector<TestHeapAdapter> collection(adapter);
         // Test-only native exceptions must terminate at the noexcept boundary,
         // not escape to a caller. The standard library's diagnostic varies.
         EXPECT_DEATH(collection.add_weak_root(Unit::bind<throw_early>(root)),
@@ -593,7 +601,7 @@ namespace cl::gc::test
     {
         TestHeap heap;
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
-        Evacuation<TestHeapAdapter> collection(adapter);
+        TracingCollector<TestHeapAdapter> collection(adapter);
         collection.finish();
         TestCell root = TestCell::reference(nullptr);
         TestCell weak = TestCell::reference(nullptr);

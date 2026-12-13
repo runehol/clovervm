@@ -4,7 +4,7 @@
 #include "memory/native_layout_declarations.h"
 #include "object_model/heap_object.h"
 #include "object_model/heap_ptr.h"
-#include "object_model/owned.h"
+#include "object_model/member.h"
 #include "object_model/shape_descriptor.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -120,11 +120,11 @@ namespace cl
             }
 
         private:
-            Owned<TValue<String>> name;
+            Member<TValue<String>> name;
             ShapeTransitionVerb verb;
             DescriptorFlags descriptor_flags;
             // A null target denotes an inverse delete using the weak backlink.
-            OwnedHeapPtr<Shape> next_shape;
+            MemberHeapPtr<Shape> next_shape;
         };
 
         Shape(TValue<ClassObject> class_value, Shape *previous_shape,
@@ -275,7 +275,6 @@ namespace cl
         Value descriptor_names[1];
 
     public:
-        static void release_managed_references(HeapObject *obj);
         static void destroy(HeapObject *obj);
         template <typename Visitor>
         void visit_custom_strong_slots(Visitor &&visitor)
@@ -297,7 +296,7 @@ namespace cl
         static void visit_weak_reference_units(HeapObject *obj,
                                                WeakUnitVisitor visitor);
 
-        CL_DECLARE_CUSTOM_RELEASE(Shape, release_managed_references);
+        CL_DECLARE_CUSTOM_STRONG_SLOTS(Shape);
         CL_DECLARE_NATIVE_DESTROY(Shape, destroy);
         CL_DECLARE_VISIT_WEAK_UNITS(Shape, visit_weak_reference_units);
         CL_DECLARE_CUSTOM_OBJECT_SIZE(Shape, Shape::object_size_in_bytes);

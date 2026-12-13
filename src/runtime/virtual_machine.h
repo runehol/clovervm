@@ -19,13 +19,13 @@
 #include "builtin_types/intern_store.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
+#include "memory/allocation_pressure.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
-#include "memory/slab_address_registry.h"
+#include "memory/safepoint_requests.h"
 #include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/heap_ptr.h"
-#include "object_model/owned.h"
 #include "object_model/shape_key.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -42,7 +42,8 @@ namespace cl
     namespace gc
     {
         class CloverHeapAdapter;
-    }
+        class StableSpaces;
+    }  // namespace gc
 
     class ThreadState;
     class BumpHeap;
@@ -71,12 +72,15 @@ namespace cl
         ThreadState *get_default_thread() { return threads[0].get(); }
 
         ThreadState *make_new_thread();
+        // Retire the most recent child after its roots and activation unwind.
+        // Its stable heap remains part of the VM's sweep inventory.
+        void pop_thread_for_testing();
+
         // Fixed managed-reference fields only; native containers and thread
         // roots are enumerated separately. The callable receives writable
         // slots synchronously.
         template <typename Visitor>
         void visit_persistent_root_slots(Visitor &&visitor);
-        void run_heap_reclamation();
 
         template <TrustedHandlerFunction Target>
         void register_trusted_handler(Target target,
@@ -93,12 +97,13 @@ namespace cl
         std::optional<TrustedHandlerMetadata>
         trusted_handler_metadata(TrustedHandlerTarget target) const;
 
-        bool *safepoint_requested_ptr() { return &safepoint_requested_; }
-        void request_safepoint() { safepoint_requested_ = true; }
-        void clear_safepoint_request() { safepoint_requested_ = false; }
+        SafepointRequests &safepoint_requests() { return safepoint_requests_; }
+        void clear_safepoint_request() { safepoint_requests_.clear(); }
         void set_fire_every_safepoint_for_testing(bool enabled)
         {
             fire_every_safepoint_for_testing_ = enabled;
+            if(enabled)
+                safepoint_requests_.request(SafepointAction::Collection);
         }
         bool fire_every_safepoint_for_testing() const
         {
@@ -112,6 +117,12 @@ namespace cl
             safepoint_callback_context_for_testing_ = context;
         }
 
+        gc::StableSpaces stable_spaces_for_testing() const;
+        void set_allocation_budget_for_testing(size_t bytes)
+        {
+            allocation_pressure_.set_budget(bytes);
+        }
+
         // The observer borrows the marks until it returns. It must not mutate
         // the managed heap, allocate managed objects, or reenter the VM.
         void set_safepoint_trace_observer_for_testing(
@@ -122,7 +133,6 @@ namespace cl
         }
 
         SlabPool &get_slab_pool() { return slab_pool; }
-        SlabAddressRegistry &slab_address_registry() { return slab_registry; }
         size_t immortal_bytes_reserved_for_testing();
 
         template <typename Source>
@@ -242,7 +252,7 @@ namespace cl
         }
         Shape *exact_dict_general_shape() const
         {
-            return exact_dict_general_shape_.get();
+            return exact_dict_general_shape_;
         }
         ClassObject *slotdict_class() const
         {
@@ -413,9 +423,8 @@ namespace cl
             size_t size = allocation_size_for<T>(std::forward<Args>(args)...);
             char *memory = allocate_immortal(size);
             T *object =
-                construct_object_at<T, InitialMobilityPolicy::NonMoving>(
-                    memory, std::forward<Args>(args)...);
-            object->refcount() = -1;
+                construct_object_at<T>(memory, std::forward<Args>(args)...);
+            object->make_non_moving();
             return object;
         }
 
@@ -448,6 +457,10 @@ namespace cl
         friend class ThreadState;
 
         jit::CodeCache *make_code_cache();
+        StableHeap *make_stable_heap();
+        std::vector<StableHeap *> stable_heap_inventory() const;
+        void retire_stable_objects();
+        void run_tracing_collection();
 
         void register_trusted_handler_metadata(TrustedHandlerTarget target,
                                                TrustedHandlerMetadata metadata);
@@ -468,7 +481,6 @@ namespace cl
             }
         }
         void complete_safepoint();
-        void trace_safepoint_for_testing();
 
         void install_native_layout_mappings(
             const BuiltinClassDefinition &definition);
@@ -484,11 +496,14 @@ namespace cl
         // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.
         std::vector<std::unique_ptr<jit::CodeCache>> jit_code_caches;
-        // The registry and slab pool outlive the allocators that use them.
-        SlabAddressRegistry slab_registry;
+        // The slab pool outlives the allocators that use it.
         SlabPool slab_pool;
+        SafepointRequests safepoint_requests_;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
+        AllocationPressure allocation_pressure_{safepoint_requests_};
+        // Thread exit leaves its allocations available to future sweeps.
+        std::vector<std::unique_ptr<StableHeap>> stable_heaps;
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;
         // Populated only during builtin registration; immutable afterward.
@@ -519,7 +534,7 @@ namespace cl
         Shape *str_instance_root_shape_ = nullptr;
         Shape *exact_dict_string_key_shape_ = nullptr;
         // Unlike the string-key root, this clone has no owning class edge.
-        OwnedHeapPtr<Shape> exact_dict_general_shape_;
+        Shape *exact_dict_general_shape_ = nullptr;
         Shape *slice_step_none_shape_ = nullptr;
         Shape *slice_general_shape_ = nullptr;
         std::array<ClassObject *, NativeLayoutCount> class_for_native_layouts =
@@ -527,37 +542,32 @@ namespace cl
         std::array<CodeObject *, MaxCloverFunctionEntryAdapterArgs + 1>
             clover_function_entry_adapters = {};
         CodeObject *native_module_initializer_layout_ = nullptr;
-        Owned<Value> range_builtin;
-        Owned<Optional<TValue<Dict>>> os_error_errno_map_{
+        Value range_builtin;
+        Optional<TValue<Dict>> os_error_errno_map_{
             Optional<TValue<Dict>>::none()};
-        Owned<Optional<TValue<Function>>> hash_value_helper_function_;
-        Owned<Optional<TValue<Function>>> test_equal_helper_function_;
-        std::array<Owned<Optional<TValue<Function>>>, 4>
-            ordering_helper_functions_;
-        Owned<Optional<TValue<Function>>> enumerate_call_function_;
-        Owned<Optional<TValue<Function>>> iterable_to_exact_tuple_function_;
-        Owned<Optional<TValue<Function>>> iterable_to_exact_list_function_;
+        Optional<TValue<Function>> hash_value_helper_function_;
+        Optional<TValue<Function>> test_equal_helper_function_;
+        std::array<Optional<TValue<Function>>, 4> ordering_helper_functions_;
+        Optional<TValue<Function>> enumerate_call_function_;
+        Optional<TValue<Function>> iterable_to_exact_tuple_function_;
+        Optional<TValue<Function>> iterable_to_exact_list_function_;
         // TODO: Group bootstrap helper handles in a dedicated holder if this
         // collection keeps growing, rather than adding unrelated VM fields.
-        Owned<Optional<TValue<Function>>> bytearray_snapshot_function_;
-        Owned<Optional<TValue<Function>>>
-            dict_insert_if_absent_known_hash_function_;
-        Owned<Optional<TValue<Function>>> call_keyword_error_function_;
-        Owned<Optional<TValue<Function>>> call_keyword_merge_function_;
-        Owned<Optional<TValue<Function>>> call_keyword_mapping_function_;
-        Owned<Optional<TValue<Function>>> call_keyword_add_function_;
-        Owned<Optional<TValue<Function>>> list_extend_function_;
-        Owned<Optional<TValue<Function>>> membership_iter_fallback_function_;
-        Owned<Optional<TValue<Function>>>
-            membership_acquired_iterator_function_;
-        Owned<Optional<TValue<Function>>>
-            membership_sequence_fallback_function_;
+        Optional<TValue<Function>> bytearray_snapshot_function_;
+        Optional<TValue<Function>> dict_insert_if_absent_known_hash_function_;
+        Optional<TValue<Function>> call_keyword_error_function_;
+        Optional<TValue<Function>> call_keyword_merge_function_;
+        Optional<TValue<Function>> call_keyword_mapping_function_;
+        Optional<TValue<Function>> call_keyword_add_function_;
+        Optional<TValue<Function>> list_extend_function_;
+        Optional<TValue<Function>> membership_iter_fallback_function_;
+        Optional<TValue<Function>> membership_acquired_iterator_function_;
+        Optional<TValue<Function>> membership_sequence_fallback_function_;
         ModuleObject *global_builtins_module_ = nullptr;
         ModuleObject *builtin_implementation_module_ = nullptr;
         ModuleObject *sys_module_ = nullptr;
         Dict *imported_modules_ = nullptr;
         std::unique_ptr<NativeLibraryHandleCache> native_library_handles_;
-        bool safepoint_requested_ = false;
         bool fire_every_safepoint_for_testing_ = false;
         SafepointCallbackForTesting safepoint_callback_for_testing_ = nullptr;
         void *safepoint_callback_context_for_testing_ = nullptr;

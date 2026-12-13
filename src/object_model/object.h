@@ -72,14 +72,10 @@ namespace cl
         set_own_property(TValue<String> name, Value value);
         bool delete_own_property(TValue<String> name);
         Value read_storage_location(StorageLocation location) const;
-        HeapObject *write_existing_storage_location_returning_zero_ref(
-            StorageLocation location, Value value);
-        void write_existing_storage_location(StorageLocation location,
-                                             Value value);
         // Writes a storage location whose previous logical value is known to
         // be absent. Instance inline writes may initialize slots up to and
         // including this location; existing-value overwrites and deletes must
-        // use write_storage_location instead so the old value is released.
+        // use write_storage_location instead.
         void write_empty_storage_location(StorageLocation location,
                                           Value value);
         void write_storage_location(StorageLocation location, Value value);

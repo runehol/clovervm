@@ -431,13 +431,11 @@ program-order emission, the backend submits each surviving pooled constant to
 `MachineCodeEmitter::add_value_to_constant_pool()`. The emitter deduplicates
 identical raw `Value` bit patterns and returns an opaque `ConstantPoolEntry` for
 the final dense slot; first submission determines the deterministic slot order.
-Its `Owned<Value>` entries keep the submitted values alive until the finalized
-code unit assumes durable ownership. Publication creates a heap `JitCodeObject`
-that retains the initialized tagged prefix and releases it through its
-native-layout custom deallocator. Bytes after that prefix are not traced. The
-compilation session's own `Owned<Value>` vector keeps pointer-valued constants
-alive and pinned while they remain direct references in Core, and the session
-must remain alive until that `JitCodeObject` ownership step is complete.
+The emitter and compilation session store plain `Value` copies. They
+provide no GC roots or pins. Keep compilation free of safepoints until
+publication exposes the initialized tagged pool prefix to tracing through
+`JitCodeObject`. Bytes after that prefix are untraced. The session
+must outlive publication.
 
 The code cache treats the pool as opaque bytes and places it at the alignment
 requested by the emitter. The current emitter requests `alignof(Value)`,

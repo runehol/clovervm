@@ -428,7 +428,7 @@ constructor lookup validity dependency where applicable, adapter mode, and a
 ```cpp
 struct ExpandedCallCachedPlan {
     uint32_t positional_count;
-    std::vector<Owned<TValue<String>>> keyword_names;
+    std::vector<Member<TValue<String>>> keyword_names;
     ExpandedCallBindingPlan plan;
 };
 ```
@@ -446,10 +446,10 @@ validate a local plan and construct the cache entry that retains the keyword
 names before applying the plan to callee slots. The call-entry shape check
 covers both cases.
 
-Replacement, cache clearing, and CodeObject destruction release the native entry
-and its names. IC copies deep-copy entries because `BytecodeDecoder` snapshots
-the tables; moves transfer ownership. Retained names follow the same native
-`Owned`-container pattern as `CodeObject::constant_table`.
+Replacement, cache clearing and CodeObject destruction discard the native
+entry. IC copies deep-copy entries because `BytecodeDecoder` snapshots the
+tables. Moves transfer ownership. The CodeObject visitor traces the keyword
+names alongside `CodeObject::constant_table`.
 
 ## Methods, constructors, and runtime boundaries
 

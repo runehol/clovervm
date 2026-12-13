@@ -146,15 +146,15 @@ behavior, not Python-visible attributes directly.
 
 ## Runtime Layout Metadata
 
-Heap-object release and opaque size queries are described by native-layout
+Reference scanning, native destruction and opaque size queries are described by native-layout
 descriptors keyed by `NativeLayoutId`. The old packed heap-layout header is gone.
 
-Release descriptors describe one of:
+Reference descriptors support the following forms.
 
-- an empty or fixed contiguous owned-`Value` span
+- an empty or fixed contiguous `Value` span
 - a dynamic span counted from an SMI field
-- a dynamic span counted from `HeapObject`'s auxiliary count
-- a custom deallocator
+- a dynamic span counted from `HeapObject`'s property slot count
+- a custom strong-slot scanner
 
 Object-size descriptors provide the cold
 `object_size_in_bytes(const HeapObject *)` query. Allocation itself remains
@@ -320,7 +320,7 @@ reflection, and `NotImplemented` handling. Sorting does not add a separate
 lexicographic comparator or general callable dispatcher.
 
 List owns temporary sort state. It swaps its ValueArray into a temporary
-`Owned<TValue<List>>`, leaving the receiver empty during key and comparison
+`Root<TValue<List>>`, leaving the receiver empty during key and comparison
 callbacks. C++ enters the Python helper once with that exact detached List, the
 key callable, and the normalized reverse flag. The helper's frame roots keys,
 evaluated once in original order, along with its permutation temporaries. The

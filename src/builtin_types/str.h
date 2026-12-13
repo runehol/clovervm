@@ -2,8 +2,8 @@
 #define CL_STRING_H
 
 #include "object_model/builtin_class_registry.h"
+#include "object_model/member.h"
 #include "object_model/object.h"
-#include "object_model/owned.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include <assert.h>
@@ -251,7 +251,7 @@ namespace cl
 
             // if both are interned, that's good enough
             if((a.raw_value().as.integer & b.raw_value().as.integer) &
-               value_interned_ptr_tag)
+               value_immortal_ptr_tag)
             {
                 return false;
             }

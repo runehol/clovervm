@@ -1,10 +1,10 @@
 #include "jit/constant_folding.h"
+#include "memory/root.h"
 
 #include "builtin_types/float.h"
 #include "import_system/module_global.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
-#include "object_model/owned.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
@@ -22,9 +22,9 @@ namespace cl::jit
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
         constexpr uint64_t input_bits = 0x4004000000000000;
-        Owned<TValue<Float>> floating(
-            context.thread()->make_object_value<Float>(
-                std::bit_cast<double>(input_bits)));
+        Root<TValue<Float>> floating(context.thread(),
+                                     context.thread()->make_object_value<Float>(
+                                         std::bit_cast<double>(input_bits)));
 
         CompilationSession session{*context.thread()};
         GraphBuilder builder(session, IRLevel::Core);
@@ -109,7 +109,8 @@ namespace cl::jit
         Value declared =
             load_module_global(classes->get_defining_module().extract(), name);
         ASSERT_TRUE(has_native_layout<ClassObject>(declared));
-        Owned<TValue<ClassObject>> subclass_class(
+        Root<TValue<ClassObject>> subclass_class(
+            context.thread(),
             TValue<ClassObject>::from_value_assumed(declared));
         EXPECT_EQ(NativeLayoutId::Float,
                   subclass_class.extract()->instance_native_layout_id());
@@ -117,9 +118,9 @@ namespace cl::jit
             0u, subclass_class.extract()->get_instance_inline_slot_capacity());
         ASSERT_TRUE(is_subclass_of(subclass_class.extract(),
                                    context.vm().float_class()));
-        Owned<TValue<Float>> subclass(
-            context.thread()->make_internal_value<Float>(
-                subclass_class.extract(), 1.5));
+        Root<TValue<Float>> subclass(
+            context.thread(), context.thread()->make_internal_value<Float>(
+                                  subclass_class.extract(), 1.5));
         ASSERT_NE(context.vm().float_class()->get_instance_root_shape(),
                   subclass.raw_value().get_ptr<Object>()->get_shape());
 
@@ -150,10 +151,10 @@ namespace cl::jit
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
-        Owned<TValue<Float>> first(
-            context.thread()->make_object_value<Float>(1.5));
-        Owned<TValue<Float>> second(
-            context.thread()->make_object_value<Float>(1.5));
+        Root<TValue<Float>> first(
+            context.thread(), context.thread()->make_object_value<Float>(1.5));
+        Root<TValue<Float>> second(
+            context.thread(), context.thread()->make_object_value<Float>(1.5));
         ASSERT_NE(first.raw_value(), second.raw_value());
 
         for(bool same_identity: {false, true})

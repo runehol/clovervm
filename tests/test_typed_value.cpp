@@ -1,5 +1,6 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/typed_value.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
@@ -116,8 +117,8 @@ TEST(StringPredicates, ExactStringAcceptsAllocatedAndInternedStrings)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Owned<TValue<String>> allocated(
-        context.thread()->make_object_value<String>(L"text"));
+    Root<TValue<String>> allocated(
+        context.thread(), context.thread()->make_object_value<String>(L"text"));
     EXPECT_TRUE(is_exact_string(context.thread(), allocated.raw_value()));
     EXPECT_TRUE(is_exact_string(
         context.thread(),
@@ -131,7 +132,7 @@ TEST(StringPredicates, ExactStringRejectsSubclassesWithStringStorage)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Owned<Value> result(context.run_file(LR"(
+    Root<Value> result(context.thread(), context.run_file(LR"(
 class S(str): pass
 class T(S): pass
 s = S("text")
@@ -154,8 +155,8 @@ TEST(StringPredicates, ExactStringShapeIsCachedOnNewThreads)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Owned<TValue<String>> value(
-        context.thread()->make_object_value<String>(L"text"));
+    Root<TValue<String>> value(
+        context.thread(), context.thread()->make_object_value<String>(L"text"));
     ThreadState *thread = context.vm().make_new_thread();
     EXPECT_EQ(context.thread()->get_exact_string_shape(),
               thread->get_exact_string_shape());
@@ -167,8 +168,9 @@ TEST(StringPredicates, ExactStringRejectsNonStrings)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    Owned<Value> result(context.run_file(L"(None, True, False, 0, 1, 2**100, "
-                                         L"1.25, b'text', [], {}, (), str)\n"));
+    Root<Value> result(context.thread(),
+                       context.run_file(L"(None, True, False, 0, 1, 2**100, "
+                                        L"1.25, b'text', [], {}, (), str)\n"));
     ASSERT_FALSE(result.value().is_exception_marker());
     ASSERT_TRUE(has_native_layout<Tuple>(result.value()));
     Tuple *values = result.value().get_ptr<Tuple>();

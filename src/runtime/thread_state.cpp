@@ -7,7 +7,7 @@
 #include "compiler/compilation_unit.h"
 #include "compiler/parser.h"
 #include "compiler/tokenizer.h"
-#include "memory/heap_reclamation.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -81,19 +81,11 @@ namespace cl
             encode_frame_payload_ptr(static_cast<const uint8_t *>(nullptr));
     }
 
-    ThreadState::ThreadState(VirtualMachine *_machine)
-        : ThreadState(_machine, _machine->make_code_cache())
-    {
-    }
-
     ThreadState::ThreadState(VirtualMachine *_machine,
                              jit::CodeCache *_code_cache)
         : machine(_machine), code_cache_(_code_cache),
-          safepoint_requested_ptr(machine->safepoint_requested_ptr()),
-          refcounted_heap(
-              &machine->get_slab_pool(), &machine->slab_address_registry(),
-              value_refcounted_ptr_tag, machine->safepoint_requested_ptr()),
-          stack(1024 * 1024)
+          safepoint_requests_(&machine->safepoint_requests()),
+          stable_heap_(machine->make_stable_heap()), stack(1024 * 1024)
     {
         assert(code_cache_ != nullptr);
         Value *sentinel_fp = compute_clover_frame_sentinel(stack);
@@ -174,9 +166,10 @@ namespace cl
     Value ThreadState::run_clovervm_code_object(CodeObject *obj)
     {
         ActivationScope activation_scope(this);
-        Owned<TValue<Function>> function(this->make_object_value<Function>(
-            TValue<CodeObject>::from_oop(obj),
-            Optional<TValue<String>>::none()));
+        Root<TValue<Function>> function(this,
+                                        this->make_object_value<Function>(
+                                            TValue<CodeObject>::from_oop(obj),
+                                            Optional<TValue<String>>::none()));
         return call_clovervm_function_with_args(function.value(), nullptr, 0);
     }
 
@@ -543,57 +536,6 @@ namespace cl
                                            ? ModuleResultMode::Interactive
                                            : ModuleResultMode::File;
         return codegen_module_in_module(av, module, language_mode, result_mode);
-    }
-
-    void ThreadState::add_to_active_zero_count_table_if_needed(HeapObject *obj)
-    {
-        ThreadState *ts = ThreadState::get_active();
-        ts->add_to_zero_count_table_if_needed(obj);
-    }
-
-    void ThreadState::add_to_zero_count_table_if_needed(HeapObject *obj)
-    {
-        assert(obj != nullptr);
-        assert((reinterpret_cast<uintptr_t>(obj) & value_ptr_mask) ==
-               value_refcounted_ptr_tag);
-        assert(obj->lifecycle_state() != HeapLifecycleState::Reclaiming);
-        assert(obj->lifecycle_state() != HeapLifecycleState::Dead);
-        if(obj->lifecycle_state() == HeapLifecycleState::InZct)
-        {
-            return;
-        }
-
-        assert(obj->lifecycle_state() == HeapLifecycleState::Normal);
-        assert(obj->refcount() == 0);
-        obj->set_lifecycle_state(HeapLifecycleState::InZct);
-        zero_count_table.push_back(obj);
-    }
-
-    void ThreadState::adopt_reclamation_state_from(ThreadState &child)
-    {
-        assert(this != &child);
-        assert(machine == child.machine);
-#ifndef NDEBUG
-        for(HeapObject *obj: child.zero_count_table)
-        {
-            assert(std::find(zero_count_table.begin(), zero_count_table.end(),
-                             obj) == zero_count_table.end());
-        }
-#endif
-
-        zero_count_table.insert(
-            zero_count_table.end(),
-            std::make_move_iterator(child.zero_count_table.begin()),
-            std::make_move_iterator(child.zero_count_table.end()));
-        child.zero_count_table.clear();
-        refcounted_heap.adopt_epoch_state_from(child.refcounted_heap);
-    }
-
-    bool
-    ThreadState::zero_count_table_contains_for_testing(HeapObject *obj) const
-    {
-        return std::find(zero_count_table.begin(), zero_count_table.end(),
-                         obj) != zero_count_table.end();
     }
 
 }  // namespace cl

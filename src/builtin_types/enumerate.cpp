@@ -2,6 +2,7 @@
 #include "builtin_types/int.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
@@ -85,7 +86,7 @@ namespace cl
         // The source callback has returned. Re-read the shared counter now so
         // a nested next(self) gets the earlier index. Retain the old index
         // across replacement of the Member edge and any bigint allocation.
-        Owned<Value> index(iterator.extract()->next_index.value());
+        Root<Value> index(thread, iterator.extract()->next_index.value());
         Value incremented;
         if(index.raw_value().is_smi() &&
            index.raw_value().get_smi() < value_smi_max)

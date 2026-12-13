@@ -2,7 +2,7 @@
 #define CL_JIT_MACHINE_CODE_EMITTER_H
 
 #include "jit/code_cache.h"
-#include "object_model/owned.h"
+#include "object_model/value.h"
 
 #include <bit>
 #include <cassert>
@@ -401,7 +401,7 @@ namespace cl::jit
             assert(reinterpret_cast<uintptr_t>(pool) % alignof(Value) == 0);
             for(size_t index = 0; index < values_.size(); ++index)
             {
-                pool[index] = values_[index].value();
+                pool[index] = values_[index];
             }
             if(!untagged_data_.empty())
             {
@@ -412,7 +412,7 @@ namespace cl::jit
 
         std::vector<Fragment> fragments_;
         std::vector<std::optional<size_t>> label_bindings_;
-        std::vector<Owned<Value>> values_;
+        std::vector<Value> values_;
         std::unordered_map<uint64_t, size_t> value_indices_by_raw_value_;
         std::vector<std::byte> untagged_data_;
         size_t maximum_pool_span_;

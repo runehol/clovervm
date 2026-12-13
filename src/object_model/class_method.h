@@ -2,8 +2,8 @@
 #define CL_CLASS_METHOD_H
 
 #include "object_model/builtin_class_registry.h"
+#include "object_model/member.h"
 #include "object_model/object.h"
-#include "object_model/owned.h"
 
 namespace cl
 {

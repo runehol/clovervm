@@ -1,6 +1,7 @@
 #include "builtin_types/dict.h"
 #include "builtin_types/float.h"
 #include "gc/clover_heap_adapter.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/function.h"
 #include "object_model/shape.h"
@@ -38,7 +39,7 @@ namespace
     {
         // These VM field/backing-array cells stay address-stable throughout
         // each test. Save only changed cells and restore them directly, without
-        // depending on enumeration order. Restore before managed execution/RC.
+        // depending on enumeration order. Restore before managed execution.
         for(const auto &[slot, original]: originals)
             slot.rewrite_pointer(original);
     }
@@ -99,14 +100,11 @@ TEST(VMPersistentRoots, CachedHelperRewritesAreGetterVisibleAndRCNeutral)
     {
         auto candidate =
             std::find_if(helpers.begin(), helpers.end(), [&](Function *other) {
-                return other != source && heap_ptr_is_interned(other) ==
-                                              heap_ptr_is_interned(source);
+                return other != source && heap_ptr_is_immortal(other) ==
+                                              heap_ptr_is_immortal(source);
             });
         ASSERT_NE(helpers.end(), candidate);
         Function *replacement = *candidate;
-        int32_t source_refs = source->refcount();
-        int32_t replacement_refs = replacement->refcount();
-        size_t zct_size = thread.zero_count_table_size();
         SavedRoots originals;
         // A single source/replacement pair makes the rewrite idempotent even
         // if a cell is visited again through a different view.
@@ -121,9 +119,6 @@ TEST(VMPersistentRoots, CachedHelperRewritesAreGetterVisibleAndRCNeutral)
         for(size_t index = 0; index < helpers.size(); ++index)
             EXPECT_EQ(helpers[index] == source ? replacement : helpers[index],
                       observed[index]);
-        EXPECT_EQ(source_refs, source->refcount());
-        EXPECT_EQ(replacement_refs, replacement->refcount());
-        EXPECT_EQ(zct_size, thread.zero_count_table_size());
         restore_vm_roots(originals);
         EXPECT_EQ(helpers, helper_functions(vm));
     }
@@ -139,14 +134,9 @@ TEST(VMPersistentRoots, RewritesVMAliasesWithoutTouchingThreadCachesOrMaps)
     ClassObject *replacement_class = vm.float_class();
     auto name = original_class->get_name();
     Shape *original_shape = vm.exact_dict_general_shape();
-    OwnedHeapPtr<Shape> replacement_shape(
+    Shape *replacement_shape(
         original_shape->clone_with_flags(original_shape->flags()));
     SavedRoots originals;
-    int32_t class_refs = original_class->refcount();
-    int32_t replacement_class_refs = replacement_class->refcount();
-    int32_t shape_refs = original_shape->refcount();
-    int32_t replacement_shape_refs = replacement_shape.get()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
     vm.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original_class)
         {
@@ -156,22 +146,17 @@ TEST(VMPersistentRoots, RewritesVMAliasesWithoutTouchingThreadCachesOrMaps)
         else if(slot.load_pointer() == original_shape)
         {
             originals.emplace_back(slot, original_shape);
-            slot.rewrite_pointer(replacement_shape.get());
+            slot.rewrite_pointer(replacement_shape);
         }
     });
     EXPECT_EQ(replacement_class, vm.int_class());
     EXPECT_EQ(replacement_class,
               vm.class_for_native_layout(NativeLayoutId::BigInt));
-    EXPECT_EQ(replacement_shape.get(), vm.exact_dict_general_shape());
+    EXPECT_EQ(replacement_shape, vm.exact_dict_general_shape());
     EXPECT_EQ(original_class,
               thread.class_for_native_layout(NativeLayoutId::BigInt));
     EXPECT_EQ(original_shape, thread.get_exact_dict_general_shape());
     EXPECT_EQ(original_class, vm.builtin_class_by_name(name));
-    EXPECT_EQ(class_refs, original_class->refcount());
-    EXPECT_EQ(replacement_class_refs, replacement_class->refcount());
-    EXPECT_EQ(shape_refs, original_shape->refcount());
-    EXPECT_EQ(replacement_shape_refs, replacement_shape.get()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
     restore_vm_roots(originals);
     EXPECT_EQ(original_class, vm.int_class());
     EXPECT_EQ(original_class,
@@ -235,38 +220,6 @@ TEST(VMPersistentRoots, DispatchNameRewritesPreserveNativePointersAndScalars)
     restore_vm_roots(originals);
 }
 
-TEST(VMPersistentRoots, ReclamationCombinesVMAndThreadRoots)
-{
-    test::VmTestContext context;
-    VirtualMachine &vm = context.vm();
-    ThreadState &thread = *context.thread();
-    ThreadState::ActivationScope activation(&thread);
-    ModuleObject *original = vm.global_builtins_module().extract();
-    auto name = vm.get_or_create_interned_string_value(L"rooted-builtins");
-    ModuleObject *module =
-        context.make_test_module_object(name, Value::from_oop(original));
-    ValidityCell *native = thread.make_internal_raw<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable);
-    thread.add_to_zero_count_table_if_needed(module);
-    thread.add_to_zero_count_table_if_needed(native);
-    ASSERT_EQ(0, module->refcount());
-    ASSERT_EQ(0, native->refcount());
-    vm.set_global_builtins_module(module);
-    {
-        ScopedRoot root(thread, HeapReferenceSlot(&native));
-        vm.run_heap_reclamation();
-        EXPECT_EQ(0, module->refcount());
-        EXPECT_EQ(0, native->refcount());
-        EXPECT_TRUE(thread.zero_count_table_contains_for_testing(module));
-        EXPECT_TRUE(thread.zero_count_table_contains_for_testing(native));
-        EXPECT_EQ(module, vm.global_builtins_module().extract());
-    }
-    vm.set_global_builtins_module(original);
-    vm.run_heap_reclamation();
-    EXPECT_FALSE(thread.zero_count_table_contains_for_testing(module));
-    EXPECT_FALSE(thread.zero_count_table_contains_for_testing(native));
-}
-
 TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
 {
     test::VmTestContext context;
@@ -277,7 +230,8 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     // Compile and cache the entry adapter before installing the test module.
     CodeObject *code = context.compile_file(L"42\n");
     ASSERT_NE(nullptr, code);
-    Owned<TValue<CodeObject>> program(TValue<CodeObject>::from_oop(code));
+    Root<TValue<CodeObject>> program(&thread,
+                                     TValue<CodeObject>::from_oop(code));
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
 
     ModuleObject *original = vm.global_builtins_module().extract();
@@ -289,7 +243,6 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     auto stored = module->set_own_property(attribute, child);
     ASSERT_FALSE(stored.has_exception());
     ASSERT_TRUE(stored.value());
-    ASSERT_EQ(0, module->refcount());
 
     struct TraceExpectation
     {
@@ -298,7 +251,7 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
         bool installed;
         unsigned polls = 0;
     };
-    auto check_at_poll = [&](bool installed) {
+    auto check_at_poll = [&]([[maybe_unused]] bool installed) {
         TraceExpectation expected{module, child.as.ptr, installed};
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &marks) {
@@ -309,21 +262,18 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
                 EXPECT_EQ(state.installed, marks.is_marked(state.child));
             },
             &expected);
-        vm.request_safepoint();
+        vm.safepoint_requests().request_poll_for_testing();
         Value result = thread.run_clovervm_code_object(program.extract());
-        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_EQ(Value::from_smi(42), result);
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_GT(expected.polls, 0u);
     };
 
     vm.set_global_builtins_module(module);
     check_at_poll(true);
-    bool survived = thread.zero_count_table_contains_for_testing(module);
     EXPECT_EQ(module, vm.global_builtins_module().extract());
-    if(survived)
-        EXPECT_EQ(child, module->get_own_property(attribute));
+    EXPECT_EQ(child, module->get_own_property(attribute));
 
     vm.set_global_builtins_module(original);
-    ASSERT_TRUE(survived);
     check_at_poll(false);
 }

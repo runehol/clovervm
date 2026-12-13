@@ -414,11 +414,9 @@ JitCodeObject
 ```
 
 The emitter currently places a contiguous tagged `Value` segment first in the
-opaque pool and records its element count. Construction retains that prefix,
-and the native-layout custom deallocator releases it. Bytes after the prefix
-are not scanned. `JitCodeObject` exposes the prefix as `std::span<Value>` for a
-future moving collector to trace and rewrite without decoding instruction
-bytes.
+opaque pool and records its element count. `JitCodeObject` exposes the prefix
+as `std::span<Value>` so the collector can trace and rewrite those slots
+without decoding instructions. Bytes after the prefix are unscanned.
 
 `CodeObject` embeds a nullable `MemberHeapPtr<JitCodeObject>`. Compilation fully
 constructs the heap object after physical code-cache publication and then
@@ -426,12 +424,12 @@ installs it with `publish_jit_code()`. Initial installation is one-time and
 currently non-atomic; generated code is not replaced or retired during
 bring-up.
 
-The compilation session's monotonic `Owned<Value>` vector keeps direct managed
-constants alive and pinned while they remain in non-scannable compiler data.
-The session must outlive creation of the heap `JitCodeObject`. Successful
-publication initializes the pool and establishes its retained references before
-session teardown; abandoning compilation destroys the temporary session and
-emitter ownership domains without installing anything.
+The compilation session and emitter hold plain copies of managed values.
+Keep compilation free of safepoints through publication until the
+[compiler root audit](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
+is complete. The session must outlive creation of the heap `JitCodeObject`,
+whose tagged pool prefix is traced. Abandoning compilation discards the
+temporary storage without installing anything.
 
 ## Publication and concurrency invariants
 

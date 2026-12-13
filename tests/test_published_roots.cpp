@@ -1,10 +1,10 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object_builder.h"
-#include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/root.h"
 #include "memory/scoped_root.h"
-#include "object_model/owned.h"
 #include "test_helpers.h"
+#include "thread_roots.h"
 
 #include <gtest/gtest.h>
 
@@ -48,9 +48,6 @@ namespace
             return;
         }
         Float *original = accumulator.get_ptr<Float>();
-        int32_t original_refs = original->refcount();
-        int32_t replacement_refs = state.replacement->refcount();
-        size_t zct_size = thread->zero_count_table_size();
         auto rewrite = [&](HeapReferenceSlot slot) {
             if(slot.load_pointer() == original)
             {
@@ -61,9 +58,6 @@ namespace
         thread->visit_published_root_slots(rewrite);
         EXPECT_EQ(Value::from_oop(state.replacement),
                   record.accumulator_or_not_present);
-        EXPECT_EQ(original_refs, original->refcount());
-        EXPECT_EQ(replacement_refs, state.replacement->refcount());
-        EXPECT_EQ(zct_size, thread->zero_count_table_size());
         state.rewrote = true;
     }
 }  // namespace
@@ -103,8 +97,8 @@ TEST(PublishedRoots, FrameVisitorRewritesAliasedCellsAndSkipsPadding)
     thread.link_native_entry_frame(fp);
     layout->clear_interpreter_parameter_padding(fp);
     fp[-2] = Value::not_present();
-    Owned<TValue<Float>> original(thread.make_object_value<Float>(1));
-    Owned<TValue<Float>> replacement(thread.make_object_value<Float>(2));
+    TValue<Float> original(thread.make_object_value<Float>(1));
+    TValue<Float> replacement(thread.make_object_value<Float>(2));
     Value &parameter = fp[layout->encode_reg(0)];
     parameter = original.raw_value();
     fp[-1] = original.raw_value();
@@ -138,24 +132,22 @@ TEST(PublishedRoots, RewritesAccumulatorWithoutChangingFrontierOrCode)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
-    Owned<TValue<Float>> original(thread.make_object_value<Float>(1));
-    Owned<TValue<Float>> replacement(thread.make_object_value<Float>(2));
-    Owned<Value> code(Value::from_oop(context.compile_file(L"pass\n")));
+    TValue<Float> original(thread.make_object_value<Float>(1));
+    TValue<Float> replacement(thread.make_object_value<Float>(2));
+    Value code(Value::from_oop(context.compile_file(L"pass\n")));
     PublishedFrameState record =
         PublishedFrameState::idle(thread.clover_frame_sentinel());
     record.accumulator_or_not_present = original.raw_value();
-    record.active_code_object_or_not_present = code.value();
+    record.active_code_object_or_not_present = code;
     thread.publish_safepoint(record);
 
     rewrite_published(thread, original.extract(), replacement.extract());
     EXPECT_EQ(replacement.raw_value(),
               thread.published_frame().accumulator_or_not_present);
-    EXPECT_EQ(code.value(),
-              thread.published_frame().active_code_object_or_not_present);
-    ReclamationRootSet roots;
-    collect_reclamation_roots_from_thread(roots, thread);
+    EXPECT_EQ(code, thread.published_frame().active_code_object_or_not_present);
+    auto roots = cl::test::collect_thread_roots(thread);
     EXPECT_TRUE(roots.contains(replacement.extract()));
-    EXPECT_TRUE(roots.contains(code.value().get_ptr<CodeObject>()));
+    EXPECT_TRUE(roots.contains(code.get_ptr<CodeObject>()));
     EXPECT_FALSE(roots.contains(original.extract()));
 
     for(Value immediate:
@@ -178,14 +170,14 @@ TEST(PublishedRoots, InterpreterResumesWithRewrittenAccumulator)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
-    Owned<TValue<Float>> replacement(thread.make_object_value<Float>(83.5));
+    Root<TValue<Float>> replacement(&thread,
+                                    thread.make_object_value<Float>(83.5));
     CodeObject *code =
         context.compile_file(L"def value():\n    return 37.25\nvalue()\n");
     AccumulatorRewrite state{replacement.extract()};
     context.vm().set_safepoint_callback_for_testing(rewrite_at_safepoint,
                                                     &state);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     Value result = thread.run_clovervm_code_object(code);
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
 

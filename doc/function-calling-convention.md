@@ -311,8 +311,8 @@ calling convention used to bring up the JIT.
   conventions.
 - [Exception Transport And Protocols](exception-transport-and-protocols.md) owns
   managed unwinding and exception-marker adaptation.
-- [Refcounting and Reclamation](refcounting-and-reclamation.md) owns live-stack
-  publication and root scanning.
+- [Tracing and safepoints](architecture.md#tracing-and-safepoints) describes
+  root discovery and object lifetime.
 - [JIT Compiler and IR](jit-compiler-and-ir.md) owns compiled entry, return, and
   deoptimization requirements built on this frame contract.
 - [AArch64 JIT Calling Convention](aarch64-jit-calling-convention.md) defines

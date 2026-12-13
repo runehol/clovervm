@@ -5,6 +5,7 @@
 #include "builtin_types/module_spec_object.h"
 #include "builtin_types/str.h"
 #include "import_system/import_system.h"
+#include "memory/scoped_root.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
 #include <filesystem>
@@ -1383,6 +1384,58 @@ TEST(ImportSystem, FromImportStarUsesAll)
                                     L"    hidden = 1\n"
                                     L"_private * 10 + hidden\n");
     EXPECT_EQ(Value::from_smi(111), actual);
+}
+
+TEST(ImportSystem, FromImportStarRootsYieldedNamesAcrossCollection)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    TemporaryImportRoot root;
+    root.write_file(L"mod.py", R"(
+class Names:
+    def __iter__(self):
+        self.index = 0
+        return self
+    def __next__(self):
+        self.index += 1
+        if self.index == 1:
+            return 'public' + str(self.index)
+        scratch = bytearray(128 * 1024)
+        raise StopIteration
+__all__ = Names()
+public1 = 42
+)");
+    List *path = make_sys_path(context);
+    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    replace_sys_path(context, path);
+
+    bool saw_names = false;
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+           uint32_t, const PublishedFrameState &) {
+            if(!thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                HeapObject *object = slot.load_pointer();
+                if(!object ||
+                   object->native_layout_id() != NativeLayoutId::List)
+                    return;
+                auto *list = static_cast<List *>(object);
+                if(list->size() != 1)
+                    return;
+                Value name = list->item_unchecked(0);
+                if(has_native_layout<String>(name) &&
+                   value_as_wstring(name) == L"public1")
+                    *static_cast<bool *>(opaque) = true;
+            });
+        },
+        &saw_names);
+    Value actual = context.run_file(L"from mod import *\npublic1\n");
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_TRUE(saw_names);
+    EXPECT_EQ(Value::from_smi(42), actual);
 }
 
 TEST(ImportSystem, FromImportStarMissingAllNameRaisesAttributeError)

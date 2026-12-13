@@ -1,6 +1,7 @@
 #include "gc/clover_heap_adapter.h"
 #include "import_system/module_global.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "test_helpers.h"
 
@@ -61,7 +62,7 @@ TEST(BuiltinClassRoots, CanonicalRootsSurvivePublicRebindingAndDeletion)
     EXPECT_EQ(1, std::count(original.begin(), original.end(), canonical));
     for(ClassObject *cls: original)
     {
-        EXPECT_TRUE(heap_ptr_is_interned(cls));
+        EXPECT_TRUE(heap_ptr_is_immortal(cls));
         EXPECT_EQ(cls, vm.builtin_class_by_name(cls->get_name()));
     }
     ModuleObject *builtins = vm.global_builtins_module().extract();
@@ -81,17 +82,18 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
     ThreadState::ActivationScope activation(&thread);
     CodeObject *code = context.compile_file(L"42\n");
     ASSERT_NE(nullptr, code);
-    Owned<TValue<CodeObject>> program(TValue<CodeObject>::from_oop(code));
+    Root<TValue<CodeObject>> program(&thread,
+                                     TValue<CodeObject>::from_oop(code));
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
 
     auto name = vm.get_or_create_interned_string_value(L"ResourceWarning");
     ClassObject *canonical = vm.builtin_class_by_name(name);
     Value mro = canonical->get_mro_value();
-    ASSERT_TRUE(heap_ptr_is_interned(canonical));
+    ASSERT_TRUE(heap_ptr_is_immortal(canonical));
     ASSERT_TRUE(canonical->is_non_moving());
-    ASSERT_TRUE(mro.is_refcounted_ptr());
+    ASSERT_TRUE(mro.is_collectible_ptr());
     Tuple *unrelated = vm.make_immortal_object_raw<Tuple>(0);
-    ASSERT_TRUE(heap_ptr_is_interned(unrelated));
+    ASSERT_TRUE(heap_ptr_is_immortal(unrelated));
 
     ModuleObject *builtins = vm.global_builtins_module().extract();
     ASSERT_EQ(Value::from_oop(canonical), builtins->get_own_property(name));
@@ -115,7 +117,7 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
             EXPECT_FALSE(marks.is_marked(state.unrelated));
         },
         &observed);
-    vm.request_safepoint();
+    vm.safepoint_requests().request_poll_for_testing();
     Value result = thread.run_clovervm_code_object(program.extract());
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
@@ -150,18 +152,15 @@ TEST(BuiltinClassRoots, RewritesChildCellsWithoutMovingClassOrChangingMap)
     ThreadState::ActivationScope activation(&thread);
     auto name = vm.get_or_create_interned_string_value(L"TypeError");
     ClassObject *cls = vm.builtin_class_by_name(name);
-    Owned<TValue<Tuple>> original(
+    TValue<Tuple> original(
         TValue<Tuple>::from_value_assumed(cls->get_mro_value()));
-    ASSERT_TRUE(original.raw_value().is_refcounted_ptr());
-    Owned<TValue<Tuple>> replacement(
+    ASSERT_TRUE(original.raw_value().is_collectible_ptr());
+    TValue<Tuple> replacement(
         thread.make_object_value<Tuple>(original.extract()->size()));
     for(size_t index = 0; index < original.extract()->size(); ++index)
         replacement.extract()->initialize_item_unchecked(
             index, original.extract()->item_unchecked(index));
     auto roots = builtin_roots(vm);
-    int32_t original_refs = original.extract()->refcount();
-    int32_t replacement_refs = replacement.extract()->refcount();
-    size_t zct_size = thread.zero_count_table_size();
     size_t rewrites = 0;
     auto visited = trace_builtin_roots(vm, [&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == original.extract())
@@ -176,12 +175,8 @@ TEST(BuiltinClassRoots, RewritesChildCellsWithoutMovingClassOrChangingMap)
     EXPECT_EQ(cls, vm.builtin_class_by_name(name));
     EXPECT_EQ(name, cls->get_name());
     EXPECT_EQ(roots, builtin_roots(vm));
-    EXPECT_EQ(original_refs, original.extract()->refcount());
-    EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
-    EXPECT_EQ(zct_size, thread.zero_count_table_size());
 
-    // Simulated relocation between live tuples: restore ownership before RC
-    // cleanup or any managed execution can observe the substituted address.
+    // Restore the original tuple before managed execution resumes.
     trace_builtin_roots(vm, [&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == replacement.extract())
             slot.rewrite_pointer(original.extract());

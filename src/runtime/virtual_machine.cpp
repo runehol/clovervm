@@ -1,4 +1,5 @@
 #include "runtime/virtual_machine.h"
+#include "memory/root.h"
 
 #include "api/clover_entry.h"
 #include "api/extension_handle.h"
@@ -36,13 +37,13 @@
 #include "compiler/codegen.h"
 #include "compiler/parser.h"
 #include "gc/clover_heap_adapter.h"
-#include "gc/strong_closure.h"
+#include "gc/stable_spaces.h"
+#include "gc/tracing_collector.h"
 #include "import_system/import_system.h"
 #include "import_system/module_global.h"
 #include "import_system/native_extension_loader_internal.h"
 #include "jit/code_cache.h"
 #include "memory/bump_heap.h"
-#include "memory/heap_reclamation.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/scoped_root.h"
 #include "object_model/bound_method.h"
@@ -213,7 +214,8 @@ namespace cl
         else
         {
             ThreadState *thread = vm->get_default_thread();
-            Owned<TValue<List>> arguments(thread->make_object_value<List>());
+            Root<TValue<List>> arguments(thread,
+                                         thread->make_object_value<List>());
             arguments.extract()->reserve(argv.size());
             for(const std::wstring &argument: argv)
             {
@@ -519,6 +521,7 @@ namespace cl
                     vm->builtin_implementation_module_ = nullptr;
                     vm->sys_module_ = nullptr;
                     vm->imported_modules_ = nullptr;
+                    vm->retire_stable_objects();
                 }
             }
         } bootstrap_cleanup{this};
@@ -527,7 +530,6 @@ namespace cl
         ThreadState *default_thread = make_new_thread();
         ThreadState::ActivationScope activation_scope(default_thread);
         initialize_builtins(argv);
-        default_thread->switch_to_new_heap_slabs();
         bootstrap_cleanup.armed = false;
     }
 
@@ -537,7 +539,7 @@ namespace cl
         if(immortal_allocator == nullptr)
         {
             immortal_allocator =
-                std::make_unique<BumpHeap>(slab_pool, value_interned_ptr_tag);
+                std::make_unique<BumpHeap>(slab_pool, value_immortal_ptr_tag);
         }
         return immortal_allocator->allocate(n_bytes);
     }
@@ -576,6 +578,7 @@ namespace cl
             builtin_implementation_module_ = nullptr;
             sys_module_ = nullptr;
             imported_modules_ = nullptr;
+            retire_stable_objects();
         }
     }
 
@@ -620,27 +623,57 @@ namespace cl
         return result;
     }
 
+    StableHeap *VirtualMachine::make_stable_heap()
+    {
+        return stable_heaps
+            .emplace_back(
+                std::make_unique<StableHeap>(slab_pool, &allocation_pressure_))
+            .get();
+    }
+
+    std::vector<StableHeap *> VirtualMachine::stable_heap_inventory() const
+    {
+        std::vector<StableHeap *> heaps;
+        heaps.reserve(stable_heaps.size());
+        for(const auto &heap: stable_heaps)
+            heaps.push_back(heap.get());
+        return heaps;
+    }
+
+    void VirtualMachine::retire_stable_objects()
+    {
+        // No survivors at shutdown. Only invoke native destruction.
+        gc::StableSpaces spaces(stable_heap_inventory());
+        spaces.sweep(gc::destroy_stable_object);
+    }
+
     ThreadState *VirtualMachine::make_new_thread()
     {
-        return threads.emplace_back(std::make_unique<ThreadState>(this)).get();
+        auto thread = std::unique_ptr<ThreadState>(
+            new ThreadState(this, make_code_cache()));
+        return threads.emplace_back(std::move(thread)).get();
     }
 
-    void VirtualMachine::run_heap_reclamation()
+    void VirtualMachine::pop_thread_for_testing()
     {
-        ReclamationRootSet roots =
-            collect_reclamation_roots_from_threads(threads);
-        visit_persistent_root_slots([&roots](HeapReferenceSlot slot) {
-            roots.add_if_refcounted(slot.load_pointer());
-        });
-        cl::run_heap_reclamation(threads, roots);
+        assert(threads.size() > 1);
+        assert(threads.back().get() != ThreadState::get_active_or_null());
+        assert(threads.back()->native_roots_ == nullptr);
+        threads.pop_back();
     }
 
-    void VirtualMachine::trace_safepoint_for_testing()
+    gc::StableSpaces VirtualMachine::stable_spaces_for_testing() const
     {
-        gc::CloverHeapAdapter adapter;
-        gc::StrongClosure trace(adapter);
-        auto add_root = [&trace](HeapReferenceSlot slot) {
-            trace.add_root(slot);
+        return gc::StableSpaces(stable_heap_inventory());
+    }
+
+    void VirtualMachine::run_tracing_collection()
+    {
+        gc::StableSpaces selected(stable_heap_inventory());
+        gc::CloverHeapAdapter adapter(&selected);
+        gc::TracingCollector collector(adapter);
+        auto add_root = [&collector](HeapReferenceSlot slot) {
+            collector.add_root(slot);
         };
         for(const auto &thread: threads)
         {
@@ -651,22 +684,29 @@ namespace cl
             thread->visit_persistent_root_slots(add_root);
         }
         visit_persistent_root_slots(add_root);
+        // Canonical classes are immortal, so a temporary root cell suffices.
         for_each_builtin_class(
-            [&trace](ClassObject *cls) { trace.add_root_object(cls); });
-        trace.drain();
-        safepoint_trace_observer_for_testing_(
-            safepoint_trace_context_for_testing_, adapter);
+            [&](ClassObject *cls) { add_root(HeapReferenceSlot(&cls)); });
+        collector.finish();
+        if(safepoint_trace_observer_for_testing_ != nullptr)
+            safepoint_trace_observer_for_testing_(
+                safepoint_trace_context_for_testing_, adapter);
+        if(safepoint_requests_.requested(SafepointAction::Collection))
+        {
+            selected.sweep(gc::destroy_stable_object);
+            allocation_pressure_.reset();
+        }
     }
 
     void VirtualMachine::complete_safepoint()
     {
-        if(safepoint_trace_observer_for_testing_ != nullptr)
-            trace_safepoint_for_testing();
-        run_heap_reclamation();
+        if(safepoint_requests_.requested(SafepointAction::Collection) ||
+           safepoint_trace_observer_for_testing_ != nullptr)
+            run_tracing_collection();
         clear_safepoint_request();
         if(fire_every_safepoint_for_testing())
         {
-            request_safepoint();
+            safepoint_requests_.request(SafepointAction::Collection);
         }
     }
 
@@ -1968,99 +2008,99 @@ namespace cl
 
     TValue<Function> VirtualMachine::enumerate_call_function() const
     {
-        assert(enumerate_call_function_.value().has_value());
-        return enumerate_call_function_.value().value();
+        assert(enumerate_call_function_.has_value());
+        return enumerate_call_function_.value();
     }
 
     TValue<Function> VirtualMachine::iterable_to_exact_tuple_function() const
     {
-        assert(iterable_to_exact_tuple_function_.value().has_value());
-        return iterable_to_exact_tuple_function_.value().value();
+        assert(iterable_to_exact_tuple_function_.has_value());
+        return iterable_to_exact_tuple_function_.value();
     }
 
     TValue<Function> VirtualMachine::bytearray_snapshot_function() const
     {
-        assert(bytearray_snapshot_function_.value().has_value());
-        return bytearray_snapshot_function_.value().value();
+        assert(bytearray_snapshot_function_.has_value());
+        return bytearray_snapshot_function_.value();
     }
 
     TValue<Function> VirtualMachine::iterable_to_exact_list_function() const
     {
-        assert(iterable_to_exact_list_function_.value().has_value());
-        return iterable_to_exact_list_function_.value().value();
+        assert(iterable_to_exact_list_function_.has_value());
+        return iterable_to_exact_list_function_.value();
     }
 
     TValue<Function>
     VirtualMachine::dict_insert_if_absent_known_hash_function() const
     {
-        assert(dict_insert_if_absent_known_hash_function_.value().has_value());
-        return dict_insert_if_absent_known_hash_function_.value().value();
+        assert(dict_insert_if_absent_known_hash_function_.has_value());
+        return dict_insert_if_absent_known_hash_function_.value();
     }
 
     TValue<Function> VirtualMachine::call_keyword_error_function() const
     {
-        assert(call_keyword_error_function_.value().has_value());
-        return call_keyword_error_function_.value().value();
+        assert(call_keyword_error_function_.has_value());
+        return call_keyword_error_function_.value();
     }
 
     TValue<Function> VirtualMachine::call_keyword_mapping_function() const
     {
-        assert(call_keyword_mapping_function_.value().has_value());
-        return call_keyword_mapping_function_.value().value();
+        assert(call_keyword_mapping_function_.has_value());
+        return call_keyword_mapping_function_.value();
     }
 
     TValue<Function> VirtualMachine::call_keyword_merge_function() const
     {
-        assert(call_keyword_merge_function_.value().has_value());
-        return call_keyword_merge_function_.value().value();
+        assert(call_keyword_merge_function_.has_value());
+        return call_keyword_merge_function_.value();
     }
 
     TValue<Function> VirtualMachine::call_keyword_add_function() const
     {
-        assert(call_keyword_add_function_.value().has_value());
-        return call_keyword_add_function_.value().value();
+        assert(call_keyword_add_function_.has_value());
+        return call_keyword_add_function_.value();
     }
 
     TValue<Function> VirtualMachine::list_extend_function() const
     {
-        assert(list_extend_function_.value().has_value());
-        return list_extend_function_.value().value();
+        assert(list_extend_function_.has_value());
+        return list_extend_function_.value();
     }
 
     TValue<Function> VirtualMachine::membership_iter_fallback_function() const
     {
-        assert(membership_iter_fallback_function_.value().has_value());
-        return membership_iter_fallback_function_.value().value();
+        assert(membership_iter_fallback_function_.has_value());
+        return membership_iter_fallback_function_.value();
     }
 
     TValue<Function>
     VirtualMachine::membership_acquired_iterator_function() const
     {
-        assert(membership_acquired_iterator_function_.value().has_value());
-        return membership_acquired_iterator_function_.value().value();
+        assert(membership_acquired_iterator_function_.has_value());
+        return membership_acquired_iterator_function_.value();
     }
 
     Expected<TValue<Dict>> VirtualMachine::os_error_errno_map()
     {
-        if(!os_error_errno_map_.value().has_value())
+        if(!os_error_errno_map_.has_value())
         {
             TValue<Dict> mapping =
                 CL_TRY(make_os_error_errno_map(active_thread()));
             os_error_errno_map_ = Optional<TValue<Dict>>::some(mapping);
         }
-        return Expected<TValue<Dict>>::ok(os_error_errno_map_.value().value());
+        return Expected<TValue<Dict>>::ok(os_error_errno_map_.value());
     }
 
     TValue<Function> VirtualMachine::hash_value_helper_function() const
     {
-        assert(hash_value_helper_function_.value().has_value());
-        return hash_value_helper_function_.value().value();
+        assert(hash_value_helper_function_.has_value());
+        return hash_value_helper_function_.value();
     }
 
     TValue<Function> VirtualMachine::test_equal_helper_function() const
     {
-        assert(test_equal_helper_function_.value().has_value());
-        return test_equal_helper_function_.value().value();
+        assert(test_equal_helper_function_.has_value());
+        return test_equal_helper_function_.value();
     }
 
     TValue<Function>
@@ -2084,15 +2124,15 @@ namespace cl
             default:
                 fatal("invalid ordering helper operation");
         }
-        assert(ordering_helper_functions_[index].value().has_value());
-        return ordering_helper_functions_[index].value().value();
+        assert(ordering_helper_functions_[index].has_value());
+        return ordering_helper_functions_[index].value();
     }
 
     TValue<Function>
     VirtualMachine::membership_sequence_fallback_function() const
     {
-        assert(membership_sequence_fallback_function_.value().has_value());
-        return membership_sequence_fallback_function_.value().value();
+        assert(membership_sequence_fallback_function_.has_value());
+        return membership_sequence_fallback_function_.value();
     }
 
 }  // namespace cl

@@ -31,7 +31,7 @@ namespace cl
 
     struct CallTargetGuard
     {
-        // Weak identity of a callable object or an internal Shape.
+        // Identity of a callable object or an internal Shape.
         HeapObject *identity = nullptr;
         ValidityCell *validity_cell = nullptr;
         CallTargetGuardKind kind = CallTargetGuardKind::Empty;

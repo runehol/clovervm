@@ -10,12 +10,12 @@ namespace cl
 {
 #define CL_OFFSETOF(type, member) offsetof(type, member)
 
-    enum class ReleaseKind : uint8_t
+    enum class ReferenceKind : uint8_t
     {
-        CustomRelease,
+        Custom,
         StaticSpan,
         DynamicSmiSpan,
-        DynamicAuxSpan,
+        DynamicPropertyCountSpan,
     };
 
     enum class ObjectSizeKind : uint8_t
@@ -29,14 +29,14 @@ namespace cl
                                               uint32_t capacity);
 
 #define CL_DECLARE_EMPTY_VALUE_SPAN(type)                                      \
-    static constexpr ReleaseKind native_release_kind =                         \
-        ReleaseKind::StaticSpan;                                               \
+    static constexpr ReferenceKind native_reference_kind =                     \
+        ReferenceKind::StaticSpan;                                             \
     static constexpr uint64_t native_value_offset_in_words() { return 0; }     \
-    static constexpr uint64_t native_static_release_count() { return 0; }
+    static constexpr uint64_t native_static_reference_count() { return 0; }
 
 #define CL_DECLARE_STATIC_VALUE_SPAN(type, first_value_member, count_expr)     \
-    static constexpr ReleaseKind native_release_kind =                         \
-        ReleaseKind::StaticSpan;                                               \
+    static constexpr ReferenceKind native_reference_kind =                     \
+        ReferenceKind::StaticSpan;                                             \
     static constexpr uint64_t native_value_offset_in_words()                   \
     {                                                                          \
         static_assert(                                                         \
@@ -44,30 +44,31 @@ namespace cl
             "Native value span must start on a word boundary");                \
         return CL_OFFSETOF(type, first_value_member) / sizeof(uint64_t);       \
     }                                                                          \
-    static constexpr uint64_t native_static_release_count()                    \
+    static constexpr uint64_t native_static_reference_count()                  \
     {                                                                          \
         return count_expr;                                                     \
     }
 
 #define CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(type, base_type, own_count_expr)  \
-    static_assert(base_type::native_release_kind == ReleaseKind::StaticSpan,   \
+    static_assert(base_type::native_reference_kind ==                          \
+                      ReferenceKind::StaticSpan,                               \
                   "Static inherited native value spans require a static "      \
                   "base span");                                                \
-    static constexpr ReleaseKind native_release_kind =                         \
-        ReleaseKind::StaticSpan;                                               \
+    static constexpr ReferenceKind native_reference_kind =                     \
+        ReferenceKind::StaticSpan;                                             \
     static constexpr uint64_t native_value_offset_in_words()                   \
     {                                                                          \
         return base_type::native_value_offset_in_words();                      \
     }                                                                          \
-    static constexpr uint64_t native_static_release_count()                    \
+    static constexpr uint64_t native_static_reference_count()                  \
     {                                                                          \
-        return base_type::native_static_release_count() + own_count_expr;      \
+        return base_type::native_static_reference_count() + own_count_expr;    \
     }
 
 #define CL_DECLARE_DYNAMIC_SMI_VALUE_SPAN(                                     \
-    type, count_member, first_value_member, additional_release_count_expr)     \
-    static constexpr ReleaseKind native_release_kind =                         \
-        ReleaseKind::DynamicSmiSpan;                                           \
+    type, count_member, first_value_member, additional_reference_count_expr)   \
+    static constexpr ReferenceKind native_reference_kind =                     \
+        ReferenceKind::DynamicSmiSpan;                                         \
     static constexpr uint32_t native_value_count_offset_in_words()             \
     {                                                                          \
         static_assert(CL_OFFSETOF(type, count_member) % sizeof(uint64_t) == 0, \
@@ -81,18 +82,19 @@ namespace cl
             "Native value span must start on a word boundary");                \
         return CL_OFFSETOF(type, first_value_member) / sizeof(uint64_t);       \
     }                                                                          \
-    static constexpr uint64_t native_additional_release_count()                \
+    static constexpr uint64_t native_additional_reference_count()              \
     {                                                                          \
-        return additional_release_count_expr;                                  \
+        return additional_reference_count_expr;                                \
     }
 
 #define CL_DECLARE_DYNAMIC_SMI_VALUE_SPAN_EXTENDS(                             \
-    type, base_type, count_member, own_additional_release_count_expr)          \
-    static_assert(base_type::native_release_kind == ReleaseKind::StaticSpan,   \
+    type, base_type, count_member, own_additional_reference_count_expr)        \
+    static_assert(base_type::native_reference_kind ==                          \
+                      ReferenceKind::StaticSpan,                               \
                   "Dynamic inherited native value spans require a static "     \
                   "base span");                                                \
-    static constexpr ReleaseKind native_release_kind =                         \
-        ReleaseKind::DynamicSmiSpan;                                           \
+    static constexpr ReferenceKind native_reference_kind =                     \
+        ReferenceKind::DynamicSmiSpan;                                         \
     static constexpr uint32_t native_value_count_offset_in_words()             \
     {                                                                          \
         static_assert(CL_OFFSETOF(type, count_member) % sizeof(uint64_t) == 0, \
@@ -103,16 +105,16 @@ namespace cl
     {                                                                          \
         return base_type::native_value_offset_in_words();                      \
     }                                                                          \
-    static constexpr uint64_t native_additional_release_count()                \
+    static constexpr uint64_t native_additional_reference_count()              \
     {                                                                          \
-        return base_type::native_static_release_count() +                      \
-               own_additional_release_count_expr;                              \
+        return base_type::native_static_reference_count() +                    \
+               own_additional_reference_count_expr;                            \
     }
 
-#define CL_DECLARE_DYNAMIC_AUX_VALUE_SPAN(type, first_value_member,            \
-                                          additional_release_count_expr)       \
-    static constexpr ReleaseKind native_release_kind =                         \
-        ReleaseKind::DynamicAuxSpan;                                           \
+#define CL_DECLARE_DYNAMIC_PROPERTY_COUNT_VALUE_SPAN(                          \
+    type, first_value_member, additional_reference_count_expr)                 \
+    static constexpr ReferenceKind native_reference_kind =                     \
+        ReferenceKind::DynamicPropertyCountSpan;                               \
     static constexpr uint64_t native_value_offset_in_words()                   \
     {                                                                          \
         static_assert(                                                         \
@@ -120,32 +122,32 @@ namespace cl
             "Native value span must start on a word boundary");                \
         return CL_OFFSETOF(type, first_value_member) / sizeof(uint64_t);       \
     }                                                                          \
-    static constexpr uint64_t native_additional_release_count()                \
+    static constexpr uint64_t native_additional_reference_count()              \
     {                                                                          \
-        return additional_release_count_expr;                                  \
+        return additional_reference_count_expr;                                \
     }
 
-#define CL_DECLARE_DYNAMIC_AUX_VALUE_SPAN_EXTENDS(                             \
-    type, base_type, own_additional_release_count_expr)                        \
-    static_assert(base_type::native_release_kind == ReleaseKind::StaticSpan,   \
+#define CL_DECLARE_DYNAMIC_PROPERTY_COUNT_VALUE_SPAN_EXTENDS(                  \
+    type, base_type, own_additional_reference_count_expr)                      \
+    static_assert(base_type::native_reference_kind ==                          \
+                      ReferenceKind::StaticSpan,                               \
                   "Dynamic inherited native value spans require a static "     \
                   "base span");                                                \
-    static constexpr ReleaseKind native_release_kind =                         \
-        ReleaseKind::DynamicAuxSpan;                                           \
+    static constexpr ReferenceKind native_reference_kind =                     \
+        ReferenceKind::DynamicPropertyCountSpan;                               \
     static constexpr uint64_t native_value_offset_in_words()                   \
     {                                                                          \
         return base_type::native_value_offset_in_words();                      \
     }                                                                          \
-    static constexpr uint64_t native_additional_release_count()                \
+    static constexpr uint64_t native_additional_reference_count()              \
     {                                                                          \
-        return base_type::native_static_release_count() +                      \
-               own_additional_release_count_expr;                              \
+        return base_type::native_static_reference_count() +                    \
+               own_additional_reference_count_expr;                            \
     }
 
-#define CL_DECLARE_CUSTOM_RELEASE(type, function)                              \
-    static constexpr ReleaseKind native_release_kind =                         \
-        ReleaseKind::CustomRelease;                                            \
-    static constexpr auto native_custom_release = function;
+#define CL_DECLARE_CUSTOM_STRONG_SLOTS(type)                                   \
+    static constexpr ReferenceKind native_reference_kind =                     \
+        ReferenceKind::Custom;
 
 #define CL_DECLARE_NATIVE_DESTROY(type, function)                              \
     static constexpr auto native_destroy = function;

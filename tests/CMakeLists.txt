@@ -17,9 +17,10 @@ target_sources(test_clovervm PRIVATE
 	test_gc_mark_phase.cpp
 	test_gc_remembered_set.cpp
 	test_gc_evacuation_destinations.cpp
-	test_gc_evacuation_spaces.cpp
+	test_gc_evacuation_sources.cpp
+	test_gc_stable_spaces.cpp
 	test_gc_evacuation_primitives.cpp
-	test_gc_evacuation.cpp
+	test_gc_tracing_collector.cpp
 	test_gc_real_layout_evacuation.cpp
 	test_gc_no_exceptions.cpp
 	test_gc_weak_repair.cpp
@@ -103,7 +104,7 @@ target_sources(test_clovervm PRIVATE
 	test_heap_reclamation.cpp
 	test_thread_state.cpp
 	test_trusted_handler.cpp
-	test_owned.cpp
+	test_member.cpp
 	test_typed_value.cpp
 	test_unicode.cpp
 	test_tuple.cpp

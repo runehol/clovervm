@@ -6,6 +6,7 @@
 #include "builtin_types/bytearray.h"
 #include "builtin_types/line_tab.h"
 #include "builtin_types/padding.h"
+#include "memory/root.h"
 
 #include "builtin_types/hash.h"
 #include "builtin_types/int.h"
@@ -52,7 +53,8 @@ namespace cl
     {
         CL_PROPAGATE_EXCEPTION(
             require_bytes_receiver(self, binary_case_name<Mode>()));
-        Owned<TValue<Bytes>> source(TValue<Bytes>::from_value_assumed(self));
+        Root<TValue<Bytes>> source(thread,
+                                   TValue<Bytes>::from_value_assumed(self));
         const auto count = source.extract()->count.value();
         if(count.extract() == 0 &&
            thread->class_of_value(self) == thread->get_machine()->bytes_class())
@@ -903,11 +905,12 @@ namespace cl
         return {reinterpret_cast<const char *>(view.data()), view.size()};
     }
 
-    static TValue<Bytes> copy_bytes_piece(TValue<Bytes> source,
+    static TValue<Bytes> copy_bytes_piece(ThreadState *thread,
+                                          TValue<Bytes> source,
                                           BinarySplitPiece piece)
     {
-        Owned<TValue<Bytes>> owner(source);
-        auto result = active_thread()->make_object_value<Bytes>(
+        Root<TValue<Bytes>> owner(thread, source);
+        auto result = thread->make_object_value<Bytes>(
             TValue<SMI>::from_smi(static_cast<int64_t>(piece.size)));
         // Acquire the payload after allocation, and finish copying before any
         // further allocation or managed operation.
@@ -920,8 +923,8 @@ namespace cl
     }
 
     template <StripMode Mode>
-    [[nodiscard]] static Value native_bytes_strip(ThreadState *, Value self,
-                                                  Value chars)
+    [[nodiscard]] static Value native_bytes_strip(ThreadState *thread,
+                                                  Value self, Value chars)
     {
         constexpr const wchar_t *method = Mode == StripMode::Both   ? L"strip"
                                           : Mode == StripMode::Left ? L"lstrip"
@@ -930,11 +933,12 @@ namespace cl
         if(!chars.is_none() && !has_native_layout<Bytes>(chars) &&
            !has_native_layout<ByteArray>(chars))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"strip chars must be bytes or bytearray");
         }
-        Owned<TValue<Bytes>> source(TValue<Bytes>::from_value_assumed(self));
-        Owned<Value> chars_owner(chars);
+        Root<TValue<Bytes>> source(thread,
+                                   TValue<Bytes>::from_value_assumed(self));
+        Root<Value> chars_owner(thread, chars);
         StripRange range;
         {
             std::optional<std::string_view> charset;
@@ -946,11 +950,12 @@ namespace cl
         if(range.start == 0 &&
            range.size == size_t(source.extract()->count.extract()) &&
            source.extract()->get_shape()->get_class() ==
-               active_thread()->get_machine()->bytes_class())
+               thread->get_machine()->bytes_class())
         {
             return source.raw_value();
         }
-        return copy_bytes_piece(source.value(), {range.start, range.size})
+        return copy_bytes_piece(thread, source.value(),
+                                {range.start, range.size})
             .raw_value();
     }
 
@@ -959,7 +964,7 @@ namespace cl
                                          TValue<Bytes> source, int64_t width,
                                          uint8_t fill)
     {
-        Owned<TValue<Bytes>> owner(source);
+        Root<TValue<Bytes>> owner(thread, source);
         size_t length = static_cast<size_t>(owner.extract()->count.extract());
         const size_t limit =
             std::min(size_t(value_smi_max),
@@ -1031,8 +1036,9 @@ namespace cl
     {
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"splitlines"));
         assert(keepends.is_bool());
-        Owned<TValue<Bytes>> source(TValue<Bytes>::from_value_assumed(self));
-        Owned<TValue<List>> result(thread->make_object_value<List>());
+        Root<TValue<Bytes>> source(thread,
+                                   TValue<Bytes>::from_value_assumed(self));
+        Root<TValue<List>> result(thread, thread->make_object_value<List>());
         size_t start = 0;
         while(auto piece = next_line<LineBoundaryKind::Binary>(
                   bytes_view(source.value()), start,
@@ -1046,8 +1052,9 @@ namespace cl
                 result.extract()->append(self);
             else
             {
-                Owned<TValue<Bytes>> part(copy_bytes_piece(
-                    source.value(), {piece->start, piece->size}));
+                Root<TValue<Bytes>> part(
+                    thread, copy_bytes_piece(thread, source.value(),
+                                             {piece->start, piece->size}));
                 result.extract()->append(part.raw_value());
             }
             start = piece->next;
@@ -1088,7 +1095,8 @@ namespace cl
     {
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"expandtabs"));
         int32_t tabsize = CL_TRY(stored_tabsize(tabsize_value));
-        Owned<TValue<Bytes>> source(TValue<Bytes>::from_value_assumed(self));
+        Root<TValue<Bytes>> source(thread,
+                                   TValue<Bytes>::from_value_assumed(self));
         const size_t limit =
             std::min(size_t(value_smi_max),
                      (std::numeric_limits<size_t>::max() - sizeof(Bytes)) /
@@ -1116,16 +1124,17 @@ namespace cl
         return result.raw_value();
     }
 
-    static Value split_bytes(Value self, Value separator, Value limit,
-                             SearchDirection direction)
+    static Value split_bytes(ThreadState *thread, Value self, Value separator,
+                             Value limit, SearchDirection direction)
     {
         int64_t maxsplit = CL_TRY(binary_maxsplit(limit));
         if(!separator.is_none())
         {
             CL_PROPAGATE_EXCEPTION(require_bytes_separator(separator));
         }
-        Owned<TValue<Bytes>> source(TValue<Bytes>::from_value_assumed(self));
-        Owned<Value> separator_owner(separator);
+        Root<TValue<Bytes>> source(thread,
+                                   TValue<Bytes>::from_value_assumed(self));
+        Root<Value> separator_owner(thread, separator);
         std::vector<BinarySplitPiece> pieces;
         {
             std::optional<std::string_view> sep;
@@ -1133,53 +1142,55 @@ namespace cl
             {
                 sep = bytes_split_view(separator_owner.value());
                 if(sep->empty())
-                    return active_thread()
-                        ->set_pending_builtin_exception_string(
-                            L"ValueError", L"empty separator");
+                    return thread->set_pending_builtin_exception_string(
+                        L"ValueError", L"empty separator");
             }
             pieces = scan_binary_split(bytes_split_view(source.raw_value()),
                                        sep, maxsplit, direction);
         }
-        Owned<TValue<List>> result(active_thread()->make_object_value<List>());
+        Root<TValue<List>> result(thread, thread->make_object_value<List>());
         for(auto piece: pieces)
         {
             if(piece.start == 0 &&
                piece.size == size_t(source.extract()->count.extract()) &&
                source.extract()->get_shape()->get_class() ==
-                   active_thread()->get_machine()->bytes_class())
+                   thread->get_machine()->bytes_class())
             {
                 result.extract()->append(source.raw_value());
             }
             else
             {
-                Owned<TValue<Bytes>> part(
-                    copy_bytes_piece(source.value(), piece));
+                Root<TValue<Bytes>> part(
+                    thread, copy_bytes_piece(thread, source.value(), piece));
                 result.extract()->append(part.raw_value());
             }
         }
         return result.raw_value();
     }
 
-    static Value native_bytes_split(ThreadState *, Value self, Value separator,
-                                    Value maxsplit)
+    static Value native_bytes_split(ThreadState *thread, Value self,
+                                    Value separator, Value maxsplit)
     {
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"split"));
-        return split_bytes(self, separator, maxsplit, SearchDirection::Forward);
+        return split_bytes(thread, self, separator, maxsplit,
+                           SearchDirection::Forward);
     }
 
-    static Value native_bytes_rsplit(ThreadState *, Value self, Value separator,
-                                     Value maxsplit)
+    static Value native_bytes_rsplit(ThreadState *thread, Value self,
+                                     Value separator, Value maxsplit)
     {
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"rsplit"));
-        return split_bytes(self, separator, maxsplit, SearchDirection::Reverse);
+        return split_bytes(thread, self, separator, maxsplit,
+                           SearchDirection::Reverse);
     }
 
-    static Value partition_bytes(Value self, Value separator,
-                                 SearchDirection direction)
+    static Value partition_bytes(ThreadState *thread, Value self,
+                                 Value separator, SearchDirection direction)
     {
         CL_PROPAGATE_EXCEPTION(require_bytes_separator(separator));
-        Owned<TValue<Bytes>> source(TValue<Bytes>::from_value_assumed(self));
-        Owned<Value> separator_owner(separator);
+        Root<TValue<Bytes>> source(thread,
+                                   TValue<Bytes>::from_value_assumed(self));
+        Root<Value> separator_owner(thread, separator);
         size_t found;
         size_t sep_size;
         size_t source_size;
@@ -1187,7 +1198,7 @@ namespace cl
             auto view = bytes_split_view(source.raw_value());
             auto sep = bytes_split_view(separator_owner.value());
             if(sep.empty())
-                return active_thread()->set_pending_builtin_exception_string(
+                return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"empty separator");
             source_size = view.size();
             sep_size = sep.size();
@@ -1196,8 +1207,7 @@ namespace cl
                         : SeparatorSearch<char>(sep, direction)
                               .find(view, 0, source_size);
         }
-        Owned<TValue<Tuple>> result(
-            active_thread()->make_object_value<Tuple>(3));
+        Root<TValue<Tuple>> result(thread, thread->make_object_value<Tuple>(3));
         if(found == std::string_view::npos)
         {
             size_t original = direction == SearchDirection::Forward ? 0 : 2;
@@ -1208,37 +1218,40 @@ namespace cl
                         idx, source.raw_value());
                 else
                     result.extract()->initialize_item_unchecked(
-                        idx,
-                        copy_bytes_piece(source.value(), {0, 0}).raw_value());
+                        idx, copy_bytes_piece(thread, source.value(), {0, 0})
+                                 .raw_value());
             }
         }
         else
         {
             result.extract()->initialize_item_unchecked(
-                0, copy_bytes_piece(source.value(), {0, found}).raw_value());
+                0, copy_bytes_piece(thread, source.value(), {0, found})
+                       .raw_value());
             result.extract()->initialize_item_unchecked(
                 1, separator_owner.value());
             result.extract()->initialize_item_unchecked(
                 2, copy_bytes_piece(
-                       source.value(),
+                       thread, source.value(),
                        {found + sep_size, source_size - found - sep_size})
                        .raw_value());
         }
         return result.raw_value();
     }
 
-    static Value native_bytes_partition(ThreadState *, Value self,
+    static Value native_bytes_partition(ThreadState *thread, Value self,
                                         Value separator)
     {
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"partition"));
-        return partition_bytes(self, separator, SearchDirection::Forward);
+        return partition_bytes(thread, self, separator,
+                               SearchDirection::Forward);
     }
 
-    static Value native_bytes_rpartition(ThreadState *, Value self,
+    static Value native_bytes_rpartition(ThreadState *thread, Value self,
                                          Value separator)
     {
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"rpartition"));
-        return partition_bytes(self, separator, SearchDirection::Reverse);
+        return partition_bytes(thread, self, separator,
+                               SearchDirection::Reverse);
     }
 
     static Value native_bytes_replace(ThreadState *thread, Value self,
@@ -1855,24 +1868,25 @@ namespace cl
 
     void install_bytes_class_methods(VirtualMachine *vm)
     {
-        Owned<TValue<Tuple>> bytes_new_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        ThreadState *thread = vm->get_default_thread();
+        Root<TValue<Tuple>> bytes_new_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         bytes_new_defaults.extract()->initialize_item_unchecked(
             0, active_thread()
                    ->make_object_value<Bytes>(std::span<const uint8_t>{})
                    .raw_value());
-        Owned<TValue<Tuple>> bytes_start_end_defaults(
-            active_thread()->make_object_value<Tuple>(2));
+        Root<TValue<Tuple>> bytes_start_end_defaults(
+            thread, thread->make_object_value<Tuple>(2));
         bytes_start_end_defaults.extract()->initialize_item_unchecked(
             0, Value::None());
         bytes_start_end_defaults.extract()->initialize_item_unchecked(
             1, Value::None());
-        Owned<TValue<Tuple>> bytes_replace_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> bytes_replace_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         bytes_replace_defaults.extract()->initialize_item_unchecked(
             0, Value::from_smi(-1));
-        Owned<TValue<Tuple>> bytes_split_defaults(
-            active_thread()->make_object_value<Tuple>(2));
+        Root<TValue<Tuple>> bytes_split_defaults(
+            thread, thread->make_object_value<Tuple>(2));
         bytes_split_defaults.extract()->initialize_item_unchecked(
             0, Value::None());
         bytes_split_defaults.extract()->initialize_item_unchecked(
@@ -1888,18 +1902,18 @@ namespace cl
         static constexpr const wchar_t *suffix_names[] = {L"suffix"};
         static constexpr const wchar_t *replace_names[] = {L"old", L"new",
                                                            L"count"};
-        Owned<TValue<Tuple>> strip_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> strip_defaults(thread,
+                                           thread->make_object_value<Tuple>(1));
         strip_defaults.extract()->initialize_item_unchecked(0, Value::None());
-        Owned<TValue<Tuple>> tab_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> tab_defaults(thread,
+                                         thread->make_object_value<Tuple>(1));
         tab_defaults.extract()->initialize_item_unchecked(0,
                                                           Value::from_smi(8));
         static constexpr const wchar_t *tab_names[] = {L"tabsize"};
-        Owned<TValue<Tuple>> padding_defaults(
-            active_thread()->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> padding_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         TValue<Bytes> space =
-            active_thread()->make_object_value<Bytes>(TValue<SMI>::from_smi(1));
+            thread->make_object_value<Bytes>(TValue<SMI>::from_smi(1));
         space.extract()->data[0] = ' ';
         padding_defaults.extract()->initialize_item_unchecked(
             0, space.raw_value());

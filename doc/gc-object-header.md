@@ -4,23 +4,24 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Eight-byte NonMoving/pointer-tag header protocol and initial construction policy implemented; production forwarding and final RC-free layout remain pending |
+| Implementation | Eight-byte header with a 32-bit property slot count. Production forwarding and wider native layout IDs remain pending. |
 | Scope | Eight-byte transitional and final headers, byte-sized GC state, and destructive forwarding |
 | Owning layers | Object model owns header access; memory owns construction/placement; GC owns forwarding publication |
-| Validated against | Construction-policy working tree based on `8bdeffcc` (2026-11-01); earlier encoding validation recorded below |
+| Validated against | Stage 8j.6c header, descriptor and overflow tests (2026-12-13) |
 | Supersedes | Earlier sixteen-byte transition, unmodified-pointer forwarding, and explicit bit-2 forwarding discriminator |
 
 ## Final Eight-Byte Layout
 
-After tracing becomes lifetime authority and RC/lifecycle bookkeeping can be
-removed, the normal header occupies exactly eight bytes:
+The [current header](#current-eight-byte-layout) already uses a 32-bit
+property slot count. The following target layout widens the native layout ID
+in a separate future change.
 
 | Offset | Bytes | Field |
 |---:|---:|---|
 | 0 | 1 | `uint8_t gc_state` |
 | 1 | 1 | Reserved; potentially future locking state |
 | 2 | 2 | 16-bit native-layout ID |
-| 4 | 4 | 32-bit auxiliary count |
+| 4 | 4 | 32-bit property slot count |
 
 The header word is eight-byte aligned. The intended normal representation is:
 
@@ -31,18 +32,16 @@ struct alignas(uintptr_t) NormalGcHeader
     uint8_t gc_state;
     uint8_t reserved;
     uint16_t native_layout;
-    uint32_t aux_count;
+    uint32_t property_slot_count;
 };
 ```
 
 `gc_state` is an actual byte field, not a C++ bitfield or an accessor that must
 load a 64-bit word and extract generation bits. Frequent normal-state generation
-checks use a byte load and low-two-bit mask, in both header forms. The native-layout and aux
-fields have their own 16-/32-bit widths; widening their current implementation
-types and limits is a migration step, not something already implemented.
+checks use a byte load and low-two-bit mask, in both header forms. Only the native layout ID still needs widening.
 
 The reserved byte initially has no locking semantics and is initialized to zero.
-No spare bits are reclaimed from the native-layout or aux fields to encode GC
+No spare bits are reclaimed from the native-layout or property count fields to encode GC
 state. GC state is explicit metadata, not inferred generation from addresses.
 
 ## Byte Encoding And Forwarding
@@ -71,8 +70,7 @@ The state byte uses the following normal representation:
 bits 0--1: generation (Young = 1, Old = 2, OldRemembered = 3)
 bit 2:     NonMoving (0 = movable, 1 = permanently non-moving)
 bits 3--4: zero in normal headers; pointer-tag discriminator in forwarded words
-bit 5:     spare, initially zero
-bits 6--7: RC lifecycle during the transition; otherwise reserved
+bits 5--7: spare, initially zero
 ```
 
 Forwarding is recognized independently of generation:
@@ -92,7 +90,7 @@ invalid in either form. Zero-filled storage is not a valid normal header.
 
 A forwarded header contains an encoded, non-null target plus the source's
 generation. Only a movable source may be forwarded. Publishing forwarding
-preserves only source generation, never spare bits or RC lifecycle:
+preserves only source generation, discarding spare bits.
 
 ```cpp
 uintptr_t encoded = reinterpret_cast<uintptr_t>(target)
@@ -103,7 +101,7 @@ std::memcpy(this, &encoded, sizeof(encoded));
 Reading uses `memcpy` into `uintptr_t`, clears only bits 0--1, and converts back to
 `HeapObject *`. All other pointer bits survive exactly, including address tags
 `0x10` and `0x08` and address bits 6--7. On a forwarded header those upper byte
-bits belong to the address, not RC lifecycle. The accessor must not clear them.
+bits belong to the address. The accessor must not clear them.
 There is no inactive-union access or pointer-typed alias of normal fields.
 
 Because a valid target has `0x04` clear, the forwarded source naturally reports
@@ -114,16 +112,14 @@ Resolve forwarding before asking about the current logical object's placement.
 ## Per-Object NonMoving State
 
 NonMoving is independent of generation, remembered state, native layout,
-immutability, and the pointer value's address tag. An ordinary managed pointer
-does not change to the interned tag merely because its allocation becomes stable.
+immutability, and the pointer value's address tag. A collectible pointer keeps
+its `0x10` offset when copied to stable storage. Immortals use `0x08`.
 Non-moving objects still participate in tracing, weak liveness, and barriers.
 
-Layout/storage policy supplies the initial value. Initial non-moving categories
-include stable PyObject proxies, extension-owned C objects, CodeObjects, Shapes
-whose addresses are used by JIT comparisons, and existing custom-destruction or
-immortal/stable categories such as JitCodeObject. C API representation details
-remain owned by the wrapper design; this does not prepend HeapHeader to
-extension-controlled bodies or alter PyObject_HEAD.
+The VM sets NonMoving on every collectible object in stable storage and
+on immortal objects. Later, the moving allocator will admit only audited
+layouts. The C API wrapper design owns the representation of
+extension-controlled bodies.
 
 The state is per allocation, not just per layout: a movable string or backing
 may later need stable placement for a raw buffer export. Promotion is one-way.
@@ -134,13 +130,12 @@ source's bit in place does not stabilize it or make nursery disposal safe.
 
 Full pinning support, including pin bits/counts, is deferred until the
 reference-mapping work is in place. No pin representation or incoming-reference
-index is selected by this change. Slab reclamation pins remain a separate
-existing mechanism.
+index is selected by this change.
 
 ## Destructive Forwarding Contract
 
 Forwarding replaces the complete normal header. The source's native-layout ID,
-aux count, refcount, lifecycle, and reserved byte are no longer available there.
+property slot count and reserved bytes are no longer available there.
 The source generation remains readable and is not changed to the destination's
 generation. No setter mutates a forwarded source header.
 
@@ -148,7 +143,7 @@ The publication order is:
 
 1. Read the source's layout, allocation/copy extents, and any other required
    normal-header state before replacing it.
-2. Construct the complete destination state, preserving native-layout ID, aux
+2. Construct the complete destination state, preserving native-layout ID, property slot
    count, and any transferable header state. Set the destination's normal
    generation and NonMoving state according to collection/destination policy.
    Evacuation handles one object at a time; overflow storage is discovered
@@ -162,7 +157,7 @@ generation and the old source's movable state are the exceptions. Initially
 Shapes are non-moving, so shape-derived extent queries do not need to follow a
 forwarded Shape. Revisit that contract only if Shape movement is later admitted.
 A direct query on a forwarded source cannot blindly
-interpret pointer bytes as a native-layout ID or aux count.
+interpret pointer bytes as a native-layout ID or property slot count.
 
 Source selection and weak resolution can read the source generation directly
 before or after forwarding. For example, a Young source forwarded to an Old
@@ -177,15 +172,13 @@ Forwarding-target access asserts that the header is forwarded. A separate
 nullable target coexisting with normal metadata is not the representation.
 Returning to normal requires initializing a normal header.
 
-## Eight-Byte RC Transition
+## Current Eight-Byte Layout
 
 The representation lives in a standalone
 [`HeapHeader`](../src/object_model/heap_header.h).
 [`HeapObject`](../src/object_model/heap_object.h) contains one private header
 and delegates its object-facing API to it. Every accessor/delegate is defined
-inline. RC callers use `refcount()` rather than a public data member; generation,
-lifecycle, native layout, and aux count are likewise accessed through methods.
-Normal-only accessors assert that the header is not forwarded; generation and
+inline. Normal-only accessors assert that the header is not forwarded; generation and
 the old allocation's NonMoving reads are the exceptions. A normal-only
 `make_non_moving()` operation is idempotent and only sets the flag; there is no
 operation to clear it on a live allocation.
@@ -197,60 +190,24 @@ Size/alignment/offset assertions belong to the header representation, and tests
 exercise it independently plus verify that object-level forwarding leaves
 derived payload bytes untouched.
 
-Keep RC until tracing replaces its lifetime contract, but retain the current
-eight-byte total size rather than adding a second word:
-
-| Offset | Bytes | Transitional field |
+| Offset | Bytes | Current field |
 |---:|---:|---|
-| 0 | 1 | `uint8_t gc_state`: generation, NonMoving, and RC lifecycle |
-| 1 | 1 | Current 8-bit native-layout ID |
-| 2 | 2 | Current 16-bit auxiliary count |
-| 4 | 4 | `int32_t refcount` |
+| 0 | 1 | GC state with generation, NonMoving and spare bits |
+| 1 | 1 | 8-bit native-layout ID |
+| 2 | 2 | Reserved, initialized to zero |
+| 4 | 4 | Unsigned 32-bit property slot count |
 
-The header is eight-byte aligned. RC moves from offset zero to four; native ID
-moves from five to one, and aux count from six to two. Payload offsets must be
-audited rather than assumed to move: Float remains 32 bytes with a 32-byte
-allocator stride, unlike the superseded sixteen-byte transition.
+`Instance` counts the initialized inline prefix. `OverflowSlots` initializes
+every cell and uses this count as its sole capacity. Its logical size remains
+separate. Other production layouts leave the field zero.
 
-The existing lifecycle state remains necessary. Pack it into the state byte:
+The header is eight-byte aligned. Constructors initialize the generation to
+Old and clear the remaining state bits. Generation updates preserve NonMoving
+and the spare bits. The VM identifies immortal storage by its pointer tag.
+Forwarding overwrites all eight bytes.
 
-```text
-bits 0--1: generation (Young = 1, Old = 2, OldRemembered = 3)
-bit 2:     NonMoving
-bits 3--4: zero (normal); pointer tag (forwarded)
-bit 5:     spare, initially zero
-bits 6--7: RC lifecycle (Normal = 0, InZct = 1, Reclaiming = 2, Dead = 3)
-```
-
-Generation access loads the actual byte and masks its low two bits. Lifecycle
-access loads the same byte and extracts bits 6--7. Updating either normal-state
-component preserves the other, NonMoving, and the spare bit; normal pointer-tag
-bits stay zero. Constructors initialize Old/Normal, native metadata, and zero RC;
-construction policy sets NonMoving before publication where required. Lifecycle
-users migrate to accessors; no RC transition or reclamation state is discarded.
-
-A forwarding pointer would overwrite all eight bytes, including RC and native
-metadata. **This slice does not permit production forwarding of RC objects.**
-RC lifecycle is not preserved after forwarding: reclamation and forwarding
-must not operate on the same source concurrently or without an explicit
-transition protocol. Encoding tests may use disposable synthetic headers, but
-no RC reclamation path may observe a header whose refcount has become pointer
-bits. This is not a claim that RC and copying cannot coexist: such a transition
-would need to preserve RC
-in the destination and retarget, skip, or follow forwarded sources in ZCT,
-epoch, and reclamation bookkeeping before RC reads. Precise mutator-root repair
-alone does not establish that protocol. It remains a separate activation gate;
-this header slice does not change the accepted tracing-cutover staging.
-The first slice changes header representation, not allocator policy, barriers,
-nursery allocation, marking storage, or collector activation.
-
-When RC and lifecycle bookkeeping can be removed, repack to the final layout
-above: the freed four bytes fund the wider native-layout ID, wider aux count,
-and reserved byte. Widening still requires auditing declarations, accessors,
-count limits, and layout formulas together.
-
-Before/after Release measurements, representative layout/stride checks,
-descriptor tests, RC load/store audits, and JIT offset checks remain required.
+Widening the layout ID requires a separate audit of
+layout declarations, accessors, count limits, size formulas and JIT offsets.
 
 ## Future Lock State
 
@@ -273,27 +230,20 @@ stop-the-world collection contract.
    field offsets and the eight-byte total size. Existing constructor defaults
    may leave NonMoving clear during this preparatory slice; no collector may
    use it for production admission before construction initialization lands.
-2. **Construction initialization (implemented).** `construct_object<T, policy>()`
-   takes an explicit `InitialMobilityPolicy` enum as a non-type template argument,
-   with no default. ThreadState supplies Movable; VM immortal helpers and string
-   interning factories supply NonMoving. Both heap construction APIs forward
-   this template argument without templating the heap classes or adding fields.
-   Debug assertions check agreement with the backing heap's storage policy;
-   Release construction performs no runtime policy lookup or branch.
-   Construction does not infer policy from the allocated object's address.
-   A compile-time `native_destroy` declaration overrides Movable: CodeObject,
-   Shape, and JitCodeObject are always marked NonMoving. Initialization happens
-   after successful construction and before valid-object bitmap publication.
-   Ordinary objects retain the ability to become non-moving on a later stable
-   promotion. No per-layout relocation constructors are added. Raw allocation,
-   stack construction, and collector byte copies do not use this publication
-   path. Native proxy/extension allocation remains subject to its separate
+2. **Construction initialization (implemented).** The allocation path owns
+   mobility. Shared `construct_object<T>()` and `construct_object_at<T>()`
+   initialize the requested layout and leave placement to the caller.
+   `ThreadState::make_internal_raw<T>()` sets NonMoving after successful
+   construction in the stable heap.
+   The VM reserves immortal storage under its mutex, constructs outside the
+   lock, then sets NonMoving before returning.
+   Raw allocation, stack construction, and collector byte copies do not use
+   this publication path. Native proxy/extension allocation remains subject to its separate
    C API representation review.
-
-Neither slice implements promotion, pinning, nursery routing, or production
-forwarding of RC-owned records. Reference-mapping and tracing-lifetime gates
-remain in force. Compare Release accessor code and focused before/after
-construction/refcount/reclamation measurements for the implementation.
+3. **Header cleanup (8j.6a).** Remove the RC lifecycle and count accessors.
+   Reserve bits 5–7 and the high four bytes without changing object offsets.
+4. **Property storage (8j.6c).** Reserve bytes 2–3 and use bytes 4–7 for
+   `property_slot_count_`. Moving admission remains a separate stage.
 
 ## Implementation Checks
 
@@ -304,20 +254,18 @@ construction/refcount/reclamation measurements for the implementation.
 - Round-trip valid tagged targets across all higher low-byte address patterns.
   Bare aligned stack addresses are not necessarily valid VM target encodings.
   Verify exact pointer recovery after masking only bits 0--1 and preservation of
-  source generation regardless of source lifecycle/spare bits.
-- Verify constructors produce Old/Normal, and generation zero is rejected.
+  source generation regardless of source spare bits.
+- Verify constructors produce Old, and generation zero is rejected.
 - Verify a Young source forwarding to an Old destination still reports Young.
 - Verify movable-to-NonMoving destination forwarding: source remains movable,
   destination reports NonMoving, and the target pointer is recovered exactly.
 - Reject forwarding a NonMoving source. Verify idempotent one-way marking,
-  generation/lifecycle preservation, and reserved normal pointer-tag bits.
+  generation preservation, and reserved normal pointer-tag bits.
 - Verify normal-only accessors and setters reject forwarded headers.
 - For the final cutover, prove that layout inspection, source selection, and
   weak repair do not read overwritten normal metadata.
-- Test all generation/lifecycle combinations and preservation in both setter
-  directions; verify RC accesses now use offset four.
-- Keep header representation changes separate from movement activation,
-  relocation admission, and RC retirement.
+- Test every generation update with spare bits set. Check that the reserved
+  field starts at zero and that forwarding replaces the complete header.
 
 ## NonMoving Protocol Validation
 

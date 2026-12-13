@@ -1,9 +1,9 @@
 #include "jit/core_ir_optimization.h"
+#include "memory/root.h"
 
 #include "builtin_types/float.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
-#include "object_model/owned.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
@@ -20,9 +20,9 @@ namespace cl::jit
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
         constexpr uint64_t input_bits = 0x4004000000000000;
-        Owned<TValue<Float>> floating(
-            context.thread()->make_object_value<Float>(
-                std::bit_cast<double>(input_bits)));
+        Root<TValue<Float>> floating(context.thread(),
+                                     context.thread()->make_object_value<Float>(
+                                         std::bit_cast<double>(input_bits)));
         CompilationSession session{*context.thread()};
         GraphBuilder builder(session, IRLevel::Core);
         Block *entry = builder.emplace_block();

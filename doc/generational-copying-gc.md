@@ -4,30 +4,36 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial groundwork and isolated collector implemented; production tracing and movement disabled |
+| Implementation | The VM runs full tracing collections at stable addresses. Moving collections remain isolated. |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Groundwork through `19cc5f8e` (2026-11-01); remaining policy choices are proposals |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
-This document sketches an alternative garbage-collection direction for CloverVM:
-a generational collector that copies ordinary VM objects and handles native
-boundaries through updateable roots and a separate permanently non-moving heap.
+CloverVM introduces movement before generations. The
+[implementation plan](generational-copying-gc-implementation-plan.md)
+separates the two changes so full traversal can verify relocation before
+minor collections start relying on store barriers.
 
-The [implementation plan](generational-copying-gc-implementation-plan.md)
-stages scanning, mutable roots, and write barriers alongside deferred
-refcounting, followed by the tracing lifetime cutover and production movement.
-It also defines the boundary for an isolated collector algorithm and Lean model.
+| Stage | Collection scope | How incoming references are found |
+|---|---|---|
+| 8. Stable tracing | Mark and sweep all collectible stable heaps | Trace the entire reachable graph from roots |
+| 9. Full movement | Evacuate every moving heap and sweep all collectible stable heaps | Trace the same graph and rewrite every surviving reference to a moved object |
+| 10. Generations | Add nursery-only collections with immediate promotion | Scan roots and remembered owners on minors, retain full traversal for full collections |
+| 11. Expansion | Admit more layouts and execution paths | Verify each new source of references and remove transitional machinery |
+
+Tracing governs object lifetime in every build. The VM sweeps stable heaps.
+Moving collections currently run only in isolated fixtures.
+
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
 
 This design supersedes the earlier non-moving generational mark-sweep direction.
 The implemented groundwork includes layout/slot queries, partial mutable roots,
 the transitional header, raw copying storage, an isolated strong/weak collector,
-and a standalone strong remembered set with consuming handoff. Deferred
-refcounting still controls runtime lifetime; no production nursery or evacuation
-is enabled. See the implementation plan for the current stopping point and
-remaining integration gates.
+and a standalone remembered-owner set with consuming handoff. Production
+evacuation remains disabled. See the implementation plan for the remaining
+integration gates.
 
 The target design allows ordinary VM objects to move, so it is incompatible with a collector
 strategy that preserves raw addresses for all managed objects. Raw-address
@@ -66,22 +72,34 @@ relocation remains a separate option with unresolved old-generation repair.
 
 ## Collector Model
 
-The collector assumed by this proposal is generational, moving, and
-stop-the-world. It is not concurrent or incremental in the initial design.
-
-During a collection, mutator threads and native extension execution are stopped
-at safepoints. The collector may copy movable VM objects, update roots, repair
-managed heap references, and trace non-moving participants before mutators
-resume.
+Collections stop mutators and native extension execution at safepoints.
+Every full collection follows strong references from all roots through
+reachable stable and immortal owners. Immortal storage survives regardless
+of reachability. Finish weak repair and native teardown before storage reuse.
 
 ## Heap Spaces and Movement Policy
 
-The first policy should be a stop-the-world generational collector:
+### Full movement before generations
 
-- young generation for newly allocated movable objects;
-- old generation for objects that survive a minor collection;
-- a separate permanently non-moving stable heap for extension-owned objects
-  and objects or backing storage that must expose stable raw addresses.
+In [stage 9](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection),
+admitted objects start in moving bump storage. Freeze all moving source slabs
+at the safepoint. Copy live objects into disjoint destination storage and
+rewrite roots and heap slots. The destination becomes moving input at the
+next collection. Objects requiring permanent address stability use the stable
+heap. Sweep it at every collection. Keep immortal allocations in their own
+bump heap and scan reachable immortal owners without evacuating them.
+
+The first moving collector can find a stable-to-moving edge by scanning the
+reachable stable owner. It can do the same for immortal owners and for weak
+units that need repair. No generation test selects a subset of heaps to scan,
+so this policy needs no generational store barriers or remembered records.
+
+### Generational policy
+
+Stage 10 introduces a nursery for new movable allocations and an ordinary
+old generation for survivors. Minor collections can skip old owners only
+after [remembered coverage](#generational-barriers-and-minor-collection)
+is verified. Full collections remain the reference for verifying relocation.
 
 The stable heap is separate from the ordinary old generation. Objects may be
 allocated there directly or promoted there before raw-address exposure. Stable
@@ -95,22 +113,63 @@ Stable placement is permanent for the allocation, including after its last expor
 released; stable objects remain collectible and participate in tracing and
 remembered-set policy.
 
-Major collections may collect young, ordinary old, and stable objects. The
-ordinary old-generation policy remains open: old objects may move during major
-collection, or the old generation may use a non-moving policy. Stable-heap
-objects never move under either choice. The exact reclamation policy for stable
-participants remains to be specified. Native handles remain updateable. Raw
-addresses exposed beyond a relocation-exclusion scope require stable storage.
+The old-generation movement policy remains open. Stable objects keep their
+addresses. Full collections reclaim dead stable objects by sweeping slots.
+A minor collection skips stable sweep and relies on remembered owners for
+references into the nursery. Native handles remain updateable. Raw addresses
+exposed beyond a relocation-exclusion scope require stable storage.
+
+### Stable sweep
+
+The isolated implementation separates moving source selection from stable
+sweep participation. [EvacuationSources](../src/gc/evacuation_sources.cpp)
+indexes the selected moving mappings. [StableSpaces](../src/gc/stable_spaces.h)
+prepares the existing slabs of each selected stable heap. The NonMoving bit
+alone cannot select a slab for sweeping because immortals also carry it.
+
+| Destination of a stable copy during full evacuation | Allocation | First visit | This sweep |
+|---|---|---|---|
+| Hole in a participating slab | Clear the installed free bit | Clear the scratch free bit and enqueue | Publish scratch bits after retirement |
+| Slab acquired during evacuation | Clear the installed free bit | Enqueue on first copy | Preserve installed bits and cursor |
+
+Both paths scan outgoing edges once. No slab acquisition callback is needed.
+An immortal owner also needs its outgoing edges traced and repaired, even
+though its storage is never swept. The [isolated fixture](../tests/test_gc_real_layout_evacuation.cpp#L549)
+follows a strong root through an immortal cycle. Full evacuation records
+visited immortal owners in a collection-local set. Young evacuation scans
+only the explicitly supplied remembered owners outside its selection.
+
+Finish deferred weak repair after strong closure. Retire every allocated,
+unmarked stable object across all participating heaps before publishing any
+free slots. See the [heap design](gc-heap.md#stable-heap) for the bitmap
+protocol. The first tracing build uses this sweep without copying.
+
+### Stable heap allocation pressure
+
+The tracing build gives each VM a [4 MiB budget](../src/memory/allocation_pressure.h)
+for capacity acquired by its stable heaps between full collections.
+Charge regular slabs on acquisition from
+the pool, including cached slabs, and oversized mappings at their mapping
+size. Reusing a slot in an existing slab costs no budget. Exhaustion requests
+`Collection` at the next committed safepoint. Reset the budget after sweep.
+
+For later tuning, Kirisame, Shenoy and Panchekha propose a square-root rule
+in [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455)
+(2022, sections 4–5). Their model gives extra allocation headroom above
+live memory of `sqrt(L * g / (c * s))`, where `L` is live bytes, `g` is
+allocation throughput, `s` is collection throughput and `c` controls the
+memory versus CPU tradeoff. The model estimates collection time as `L / s`.
+We could measure that duration directly. Estimating `g` needs separate
+attention because allocations into existing holes consume no new capacity.
 
 ## Object and Storage Categories
 
 ### Movable VM Objects
 
-These are ordinary Clover/Python objects used by the interpreter and managed
-code. They start in the moving nursery and normally survive into the ordinary
-old generation, whose movement policy remains open. A stop-the-world
-young-generation collection copies nursery survivors and updates managed
-references before execution resumes.
+Ordinary Clover/Python objects become movable by audited layout family.
+Under full movement, survivors can move on every collection. Once generations
+are introduced, new movable objects start in the nursery and normally survive
+into the ordinary old generation, whose movement policy remains open.
 
 Interpreter and VM-internal code may use direct managed object references while
 the object is protected by ordinary managed-root rules. A direct address exposed
@@ -130,45 +189,42 @@ stable `PyObject *` wrappers, as specified in the separate wrapper design.
 ## Copying Collection Shape
 
 The ordinary managed heap should be designed around evacuation: live objects in
-the collected generation are copied to new storage, and every root or heap slot
+the selected moving spaces are copied to new storage, and every root or heap slot
 that referenced the old address is rewritten to the new address before
 execution resumes.
 
-A collection has three broad phases:
+A moving collection has three broad phases.
 
-1. Stop mutators at safepoints and publish all VM-controlled roots.
-2. Evacuate reachable movable objects from the collected generation.
-3. Rewrite roots, handle slots, and heap references to point at copied objects.
+1. Stop mutators, publish roots and freeze the moving inputs. Prepare any
+   stable slabs selected for sweep.
+2. Trace to strong closure, copying selected moving objects and repairing
+   incoming strong slots as they are encountered.
+3. Finish deferred weak repair. Complete retirement before reusing storage
+   or resuming mutators.
 
-The evacuation algorithm uses one explicit double-ended work queue. Roots and
-remembered references copy their collected targets into destination storage,
+The evacuation algorithm uses one explicit double-ended work queue. Full
+collections start from roots. Minor collections also seed remembered owners.
+Strong edges copy their selected moving targets into destination storage,
 install source forwarding, and enqueue every newly copied object. Pop each
 object before scanning its strong slots, copying/forwarding children and
 repairing references as they are visited. A later encounter with a forwarded
 source only repairs the incoming slot; it does not copy or enqueue again.
 
-Layout code also enumerates weak-containing objects/embedded structs as
-[weak repair units](gc-weak-repair-units.md). Resolve uncollected or already
-forwarded targets immediately; remember only exact units with unresolved
-collected targets, not whole owners. After strong closure, repair surviving
-targets or invalidate the unit, including its payload and owned resources.
-Never discover strong liveness through a weak reference. Old/stable units that
-are not scanned by copying still require separate weak-remembered coverage.
+Layout code enumerates [weak repair units](gc-weak-repair-units.md) during
+scanning. Resolve uncollected, forwarded or already marked stationary targets
+immediately. Defer only unresolved units until strong closure. Weak edges
+never establish liveness. In stage 10 a single remembered-owner set covers
+strong and weak stores from old, stable and immortal owners to young targets.
 
-Ordinary old-generation destinations and direct stable promotions enter the
-same queue. Stable placement never exempts a copied object from scanning.
-Continue until the queue is empty after processing the active object. Only
-then is strong evacuation closure complete; finish weak/reference repair before
-reclaiming the nursery or resuming mutators. In particular, a nursery child
-reachable only through a newly stable object must be copied and its incoming
-slot repaired too.
+Moving and stable destinations enter the same queue. Stable placement never
+exempts a copied object from scanning. A moving child reachable only through
+a newly stable object must also be copied and its incoming slot repaired.
+Drain the queue and finish scanning the active object before completing
+weak repair. Keep source storage valid throughout repair.
 
-This is worklist copying, not a Cheney allocation-frontier scan. Scanning does
-not require walking slabs, finding arbitrary object starts, or using the current
-valid-object bitmap. Removing bitmap work from young allocation is an eventual
-allocator goal, not an instruction to remove bookkeeping still needed by
-current RC reclamation or stable storage. The queue holds pending objects, not
-processed objects; a wide live graph can still create a large pending frontier.
+The work queue drives scanning independently of slab order. Bump allocation
+needs no occupancy bits. Stable sweep uses its own bitmaps. A wide live graph can create a large pending
+frontier even though processed objects leave the queue.
 
 Destination storage grows by acquiring slabs without relocating earlier copies.
 Each object is copied and forwarded independently. Overflow storage is reached
@@ -213,14 +269,12 @@ copy byte extents plus an optional contiguous strong owned `Value` span. Raw
 backings copy their full byte extent without scanning their payload as pointers;
 lazy instances copy only their initialized prefix. Custom scanners remain
 separate from an absent or empty ordinary span. Those ordinary strong
-slots are traced and rewritten in one pass and, while deferred refcounting
-remains, released as the same ownership set. Weak references are enumerated
-separately after strong closure; an ordinary weak object still retains its
-strong `shape` slot.
+slots support tracing and in-place repair. Weak units are enumerated
+separately during scanning. Deferred repair follows strong closure. An
+ordinary weak object still retains its strong `shape` slot.
 
 `Instance` retains lazy inline-slot initialization. Its allocated-size query
-uses the current shape's inline capacity, while the existing auxiliary
-header count continues to describe only the initialized inline prefix.
+uses the current shape's inline capacity, while the header property slot count continues to describe only the initialized inline prefix.
 Shape-derived queries require forwarding-safe metadata access before
 ordinary slot repair; see the layout document's
 [extent source contract](native-layout-descriptors.md#extent-source-invariant).
@@ -240,31 +294,12 @@ The GC-specific object state needed for ordinary copied objects is much smaller:
 - per-object NonMoving state, orthogonal to generation;
 - forwarding target when the object has been evacuated.
 
-The current eight-byte header is occupied by deferred-refcount and native-layout
-state. Collector migration must not remove that state before its replacement is
-working. The transition keeps eight bytes by retaining narrow native-layout/aux
-fields and packing generation, NonMoving, and RC lifecycle into one byte, alongside the
-four-byte refcount. Once tracing is lifetime authority and the ZCT is retired,
-RC and lifecycle can be removed and the final header repacked with wider fields.
-
-The accepted layout and encoding are specified in
-[GC Object Header](gc-object-header.md): an eight-byte RC transition and a final
-eight-byte header with byte-sized GC state, a reserved byte, a 16-bit native
-layout ID, and a 32-bit aux count. The final header is destructively replaced by
-an encoded forwarding pointer that preserves source generation in bits 0--1.
-In the implemented transitional encoding, bit 2 is NonMoving; pointer-tag bits
-`0x18` identify forwarding and must be zero in normal headers. Bit 5 is spare and
-normal-state RC lifecycle occupies bits 6--7. Shared heap construction takes an
-explicit compile-time `InitialMobilityPolicy`: interned storage and layouts
-declaring `native_destroy` become NonMoving before publication; ordinary managed
-layouts remain movable. Bare header construction leaves NonMoving clear.
-Current production allocations still initialize as Old/Normal.
-Generation reads use a byte load and low-two-bit mask in either header form.
-Forwarding-target reads clear only bits 0--1, preserving every address bit above
-them. Forwarding overwrites RC and lifecycle, so this header slice does not
-enable production forwarding. Any future overlap
-with RC requires a separate forwarding-aware reclamation/metadata protocol;
-the accepted staging still transfers lifetime authority before evacuation.
+The [eight-byte header](gc-object-header.md) has one byte of GC state, one
+byte of native layout ID, two reserved bytes and a 32-bit property slot count.
+Forwarding replaces the entire header with the destination address and the
+source generation in bits 0–1. Bit 2 indicates NonMoving in a normal header.
+Pointer tags in bits 3–4 identify forwarding. Bits 5–7 are spare in normal
+headers. The VM marks stable and immortal allocations NonMoving.
 
 The GC state must represent generation/remembered state and any state required
 by the eventual old-generation and stable-heap collection policies. Allocation
@@ -297,7 +332,7 @@ awaiting or undergoing scanning are grey; completed objects are black. The same
 rule applies to ordinary and stable destinations. Popping a queue entry starts
 its scan; it is not complete until all of its strong slots have been processed.
 
-The first implementation should use object-level generation state in the header:
+The generational policy uses the existing object-level generation state:
 
 ```cpp
 enum class HeapGenerationState : uint8_t {
@@ -319,7 +354,29 @@ object-level barrier fact; a forwarded source retains its pre-copy generation.
 Layout inspection, source selection, and weak repair must follow the
 [destructive-forwarding contract](gc-object-header.md#destructive-forwarding-contract).
 
+## Inline cache references
+
+**Decision for tracing reclamation, 2026-12-12.** Every active managed
+reference in a populated inline cache is a strong outgoing edge of its
+`CodeObject`. Visit each writable cell during strong scanning, including
+pointer-valued shape keys, guards, targets and active plan fields in all eight
+[cache families](native-layout-reference-audit.md#codeobject-cache-fields).
+Skip inactive union arms, immediate keys, sentinels and native pointers.
+Visit already owned keyword names once. Movement rewrites these same cells.
+Generational barriers record the code object on strong stores to young targets.
+
+A live cache can retain a class or function graph until replacement or clearing.
+Unreachable cycles are collectible. A retained invalid validity cell must still
+cause a cache miss. Semantic invalidation remains independent of reclamation.
+`Shape::previous_shape` stays weak and uses the generic repair protocol.
+
+This contract applies from the first cache fill. It closes the former
+[RC lifetime defect](gc-stable-heap-and-weak-repair-gaps.md#1-deferred-rc-validity-cell-defect).
+
 ## Generational Barriers and Minor Collection
+
+These requirements start with the [stage 10 generational rollout](generational-copying-gc-implementation-plan.md#10-introduce-generational-collection).
+They also govern full collections once the runtime holds remembered records.
 
 Young collections evacuate live young objects and update references from roots
 and remembered old objects. They must not scan the entire old generation.
@@ -342,7 +399,7 @@ Input mappings stay alive until strong closure and weak repair complete, and
 until collection-scoped containment indexes are no longer used. The detailed
 [routing and lifetime contract](gc-copying-adapter-readiness.md#collection-routing-and-space-lifetime)
 does not select an old-generation movement policy or permit source discard
-while RC still owns lifetime.
+before all references have been repaired.
 
 Minor collection should evacuate the full young generation reachable from roots
 and remembered old objects. Promoted objects should normally end the collection
@@ -431,16 +488,15 @@ counts: they are ignored until overwritten when a block is sealed again.
 
 Tests preserve entry-cell addresses through handoff and verify spare-chain exchange,
 append after a partial splice, reset/refill/resealing, and collection after source
-destruction. ThreadState wiring, concurrent access, RC owner invalidation, and
-full-collection retirement remain separate work.
+destruction. The component has only been exercised with test-owned objects,
+including real-layout evacuation tests. Runtime stores and thread buffers
+remain unwired.
 
-This component is currently exercised only with test-owned objects, including
-real-layout evacuation tests. It does not wire runtime stores or ThreadState
-buffers. Entries are borrowed: RC reclamation/address reuse needs an explicit
-invalidation/removal protocol before runtime activation. Shared-object header
-publication still requires synchronization at integration. A full collection
-that moves or sweeps old owners needs a separate remembered-entry retirement
-protocol; it must not call the minor reset on invalid or forwarded owners.
+Before enabling minor collection, define thread publication and handoff for
+these borrowed pointers. During a full collection, discard obsolete records
+and reset surviving membership before reusing owner storage. The minor reset
+requires valid, unforwarded owners. Verify dead stable, surviving stable and
+forwarded owners together.
 
 This object-level remembered policy is intentionally coarse. Large backing
 stores, module globals, or other high-churn structures can later receive more
@@ -882,16 +938,16 @@ The hot implementation should not force every caller through one generic helper.
 Different stores know different facts, and the barrier API should expose those
 facts so irrelevant checks disappear from common paths:
 
-- a `Value` store should reject non-refcounted immediates before computing the
+- a `Value` store should skip immediates and immortal targets before computing the
   owner or checking generation state;
-- a caller that already proved the child is refcounted should use a
-  known-refcounted entry point and skip repeated tag/pointer validation;
+- a caller that already proved the child is collectible should use a
+  known-collectible entry point and skip repeated tag/pointer validation;
 - a caller that already has `ThreadState *` should pass it to the barrier;
 - a caller without `ThreadState *` may lazily call `active_thread()`, but only
   after proving that the store really needs to record an old-to-young edge;
 - `ValueArray<Value>` should use a single-cell fast path;
 - composite value arrays, such as dictionary entries, should scan their value
-  cells, compute the backing owner only if at least one cell is refcounted, and
+  cells, compute the backing owner only if at least one cell is collectible, and
   then reuse the same owner for all remembered checks.
 
 This matters for dense container writes. A list item benchmark that writes only
@@ -925,9 +981,9 @@ can scan only the recorded module slots, update copied young targets, and clear
 the slot bit when the slot no longer contains a young reference. This keeps
 module global churn from forcing every minor GC to rescan all module storage.
 
-That refinement should not be part of the first collector. The initial collector
-should remember whole module objects or use a dirty-module list, and it should
-not make modules permanent roots or scan all modules on every minor collection.
+The first generational collector should remember whole module objects or
+use a dirty-module list. Avoid making modules permanent roots or scanning
+all modules on every minor collection.
 More precise module-slot entries should wait until profiling shows module
 scanning is a material minor-GC cost.
 
@@ -950,4 +1006,3 @@ scanning is a material minor-GC cost.
   directly in stable storage rather than promote on first exposure?
 - What major-collection policy applies to the ordinary old generation, including
   whether it moves?
-- What non-moving reclamation policy applies to stable participants?

@@ -16,11 +16,10 @@
 #include "compiler/source_text.h"
 #include "import_system/module_finder.h"
 #include "import_system/native_extension_loader.h"
-#include "memory/scoped_root.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
-#include "object_model/owned.h"
 #include "object_model/slot_dict.h"
 #include "runtime/exception_object.h"
 #include "runtime/exception_propagation.h"
@@ -231,7 +230,8 @@ namespace cl
         {
             if(spec.is_package)
             {
-                Owned<TValue<List>> path(thread->make_object_value<List>());
+                Root<TValue<List>> path(thread,
+                                        thread->make_object_value<List>());
                 for(const std::wstring &location:
                     spec.submodule_search_locations)
                 {
@@ -249,7 +249,8 @@ namespace cl
                 return Value::None();
             }
 
-            Owned<TValue<List>> locations(thread->make_object_value<List>());
+            Root<TValue<List>> locations(thread,
+                                         thread->make_object_value<List>());
             for(const std::wstring &location: spec.submodule_search_locations)
             {
                 locations.extract()->append(
@@ -289,49 +290,51 @@ namespace cl
             return Value::None();
         }
 
-        Owned<TValue<ModuleLoaderObject>>
-        make_module_loader(ThreadState *thread, const ModuleSpec &spec)
+        TValue<ModuleLoaderObject> make_module_loader(ThreadState *thread,
+                                                      const ModuleSpec &spec)
         {
             Value name = spec.kind == ModuleSpecKind::Builtin
                              ? Value::None()
                              : interned_string(thread, spec.name).raw_value();
-            return Owned<TValue<ModuleLoaderObject>>(
-                thread->make_object_value<ModuleLoaderObject>(
-                    interned_string(thread, loader_kind_for_spec(spec))
-                        .raw_value(),
-                    name, loader_path_for_spec(thread, spec)));
+            return thread->make_object_value<ModuleLoaderObject>(
+                interned_string(thread, loader_kind_for_spec(spec)).raw_value(),
+                name, loader_path_for_spec(thread, spec));
         }
 
-        Owned<TValue<ModuleSpecObject>>
-        make_module_spec_object(ThreadState *thread, const ModuleSpec &spec,
-                                Value loader, Value search_locations)
+        TValue<ModuleSpecObject> make_module_spec_object(ThreadState *thread,
+                                                         const ModuleSpec &spec,
+                                                         Value loader,
+                                                         Value search_locations)
         {
-            return Owned<TValue<ModuleSpecObject>>(
-                thread->make_object_value<ModuleSpecObject>(
-                    interned_string(thread, spec.name).raw_value(), loader,
-                    interned_string(thread, spec.origin).raw_value(),
-                    search_locations,
-                    spec.kind == ModuleSpecKind::Source ? Value::True()
-                                                        : Value::False(),
-                    interned_string(thread, parent_name_for_spec(spec))
-                        .raw_value()));
+            return thread->make_object_value<ModuleSpecObject>(
+                interned_string(thread, spec.name).raw_value(), loader,
+                interned_string(thread, spec.origin).raw_value(),
+                search_locations,
+                spec.kind == ModuleSpecKind::Source ? Value::True()
+                                                    : Value::False(),
+                interned_string(thread, parent_name_for_spec(spec))
+                    .raw_value());
         }
 
-        Owned<TValue<ModuleObject>>
-        create_module_from_spec(ThreadState *thread, const ModuleSpec &spec,
-                                TValue<String> name)
+        TValue<ModuleObject> create_module_from_spec(ThreadState *thread,
+                                                     const ModuleSpec &spec,
+                                                     TValue<String> name)
         {
             const std::wstring package_name =
                 spec.is_package ? spec.name : parent_module_name(spec.name);
-            Owned<Value> search_locations(make_search_locations(thread, spec));
-            Owned<TValue<ModuleLoaderObject>> loader(
-                make_module_loader(thread, spec));
-            Owned<TValue<ModuleSpecObject>> spec_object(make_module_spec_object(
-                thread, spec, loader.raw_value(), search_locations.value()));
+            Root<Value> search_locations(thread,
+                                         make_search_locations(thread, spec));
+            Root<TValue<ModuleLoaderObject>> loader(
+                thread, make_module_loader(thread, spec));
+            Root<TValue<ModuleSpecObject>> spec_object(
+                thread,
+                make_module_spec_object(thread, spec, loader.raw_value(),
+                                        search_locations.value()));
             Value file = spec.kind == ModuleSpecKind::Namespace
                              ? Value::not_present()
                              : interned_string(thread, spec.origin).raw_value();
-            Owned<TValue<ModuleObject>> module(
+            Root<TValue<ModuleObject>> module(
+                thread,
                 TValue<ModuleObject>::from_oop(thread->make_module_object(
                     name,
                     thread->get_machine()->global_builtins_module().raw_value(),
@@ -339,7 +342,7 @@ namespace cl
                     interned_string(thread, package_name).raw_value(),
                     loader.raw_value(), spec_object.raw_value(), file)));
             install_package_import_metadata(thread, module.extract(), spec);
-            return module;
+            return module.value();
         }
 
         Value load_builtin_module(ThreadState *thread, const ModuleSpec &spec,
@@ -358,8 +361,8 @@ namespace cl
             }
             else if(spec.name == L"_random")
             {
-                Owned<TValue<ModuleObject>> random(
-                    create_module_from_spec(thread, spec, name));
+                Root<TValue<ModuleObject>> random(
+                    thread, create_module_from_spec(thread, spec, name));
                 (void)random.extract()->delete_own_property(
                     interned_string(thread, L"__file__"));
                 CL_PROPAGATE_EXCEPTION(
@@ -370,8 +373,8 @@ namespace cl
             }
             else if(spec.name == L"_io")
             {
-                Owned<TValue<ModuleObject>> io(
-                    create_module_from_spec(thread, spec, name));
+                Root<TValue<ModuleObject>> io(
+                    thread, create_module_from_spec(thread, spec, name));
                 // Builtins have an origin, but no filesystem __file__.
                 (void)io.extract()->delete_own_property(
                     interned_string(thread, L"__file__"));
@@ -410,11 +413,11 @@ namespace cl
                         L"UnsupportedOperation"))));
                 auto decode = builtin_intrinsic_method(
                     L"_decode_utf8_stream_chunk", decode_utf8_stream_chunk);
-                Owned<TValue<Function>> decode_function(
-                    CL_TRY(make_intrinsic_function(
-                        machine, decode,
-                        NativeFunctionMetadata::for_builtin_module(
-                            *io.extract()))));
+                Root<TValue<Function>> decode_function(
+                    thread, CL_TRY(make_intrinsic_function(
+                                machine, decode,
+                                NativeFunctionMetadata::for_builtin_module(
+                                    *io.extract()))));
                 CL_TRY(io.extract()->set_own_property(
                     interned_string(thread, decode.name),
                     decode_function.raw_value()));
@@ -508,8 +511,8 @@ namespace cl
                                  const wchar_t *embedded_source = nullptr)
         {
             Dict *modules = thread->get_machine()->imported_modules().extract();
-            Owned<TValue<ModuleObject>> module(
-                create_module_from_spec(thread, spec, name));
+            Root<TValue<ModuleObject>> module(
+                thread, create_module_from_spec(thread, spec, name));
             CL_TRY(modules->set_item_for_str(thread, name, module.raw_value()));
             return exec_source_module(thread, spec, name, module.extract(),
                                       embedded_source);
@@ -519,8 +522,8 @@ namespace cl
                                     TValue<String> name)
         {
             Dict *modules = thread->get_machine()->imported_modules().extract();
-            Owned<TValue<ModuleObject>> module(
-                create_module_from_spec(thread, spec, name));
+            Root<TValue<ModuleObject>> module(
+                thread, create_module_from_spec(thread, spec, name));
             CL_TRY(modules->set_item_for_str(thread, name, module.raw_value()));
             return module.raw_value();
         }
@@ -530,9 +533,8 @@ namespace cl
                                            TValue<String> name)
         {
             Dict *modules = thread->get_machine()->imported_modules().extract();
-            Owned<TValue<ModuleObject>> module(
-                create_module_from_spec(thread, spec, name));
-            ScopedRoot module_root(*thread, HeapReferenceSlot(&module));
+            Root<TValue<ModuleObject>> module(
+                thread, create_module_from_spec(thread, spec, name));
             CL_TRY(modules->set_item_for_str(thread, name, module.raw_value()));
 
             Value result =
@@ -650,9 +652,10 @@ namespace cl
                 TValue<String>::from_value_assumed(package_name));
             child_name += L".";
             child_name += string_to_wstring(name);
-            Owned<Value> child(load_module_from_path(
-                thread, child_name, string_to_wstring(name),
-                package_path.get_ptr<List>()));
+            Root<Value> child(
+                thread, load_module_from_path(thread, child_name,
+                                              string_to_wstring(name),
+                                              package_path.get_ptr<List>()));
             if(child.value().is_exception_marker() ||
                child.value().is_not_present())
             {
@@ -710,8 +713,9 @@ namespace cl
 
         List *top_path = sys_path(thread);
         std::wstring current_name = components[0];
-        Owned<Value> current(load_module_from_path(thread, current_name,
-                                                   components[0], top_path));
+        Root<Value> current(thread,
+                            load_module_from_path(thread, current_name,
+                                                  components[0], top_path));
         if(current.value().is_not_present())
         {
             return set_module_not_found(thread, current_name);
@@ -727,16 +731,17 @@ namespace cl
             std::wstring parent_name = current_name;
             current_name += L".";
             current_name += components[component_idx];
-            Owned<Value> path(package_path(thread, current.value(),
-                                           current_name, parent_name));
+            Root<Value> path(thread, package_path(thread, current.value(),
+                                                  current_name, parent_name));
             if(path.value().is_exception_marker())
             {
                 return path.value();
             }
 
-            Owned<Value> child(load_module_from_path(
-                thread, current_name, components[component_idx],
-                path.value().get_ptr<List>()));
+            Root<Value> child(
+                thread, load_module_from_path(thread, current_name,
+                                              components[component_idx],
+                                              path.value().get_ptr<List>()));
             if(child.value().is_not_present())
             {
                 return set_module_not_found(thread, current_name);
@@ -763,8 +768,8 @@ namespace cl
                                 int64_t level)
     {
         ModuleObject *module = code_object->get_defining_module().extract();
-        Owned<Value> import_hook(
-            import_hook_from_module_builtins(thread, module));
+        Root<Value> import_hook(
+            thread, import_hook_from_module_builtins(thread, module));
         if(import_hook.value().is_exception_marker())
         {
             return import_hook.value();
@@ -775,10 +780,10 @@ namespace cl
                 L"TypeError", L"object is not callable");
         }
 
-        Owned<Value> globals(
-            thread->make_object_value<SlotDict>(module).raw_value());
-        Owned<Value> locals(globals.value());
-        Owned<Value> owned_fromlist(fromlist);
+        Root<Value> globals(
+            thread, thread->make_object_value<SlotDict>(module).raw_value());
+        Root<Value> locals(thread, globals.value());
+        Root<Value> owned_fromlist(thread, fromlist);
         Value result = thread->call_clovervm_function(
             TValue<Function>::from_value_assumed(import_hook.value()),
             name.raw_value(), globals.value(), locals.value(),
@@ -811,16 +816,18 @@ namespace cl
                 L"from-import-* object has no __dict__ and no __all__");
         }
 
-        Owned<TValue<ModuleObject>> source(
-            TValue<ModuleObject>::from_value_assumed(module));
-        Owned<TValue<ModuleObject>> target(code_object->get_defining_module());
-        std::vector<Owned<TValue<String>>> names;
+        Root<TValue<ModuleObject>> source(
+            thread, TValue<ModuleObject>::from_value_assumed(module));
+        Root<TValue<ModuleObject>> target(thread,
+                                          code_object->get_defining_module());
+        Root<TValue<List>> names(thread, thread->make_object_value<List>());
         TValue<String> dunder_all = interned_string(thread, L"__all__");
         Value all = source.extract()->get_own_property(dunder_all);
         if(!all.is_not_present())
         {
-            Owned<Value> iterator(thread->call_clovervm_method(
-                all, interned_string(thread, L"__iter__")));
+            Root<Value> iterator(
+                thread, thread->call_clovervm_method(
+                            all, interned_string(thread, L"__iter__")));
             if(iterator.value().is_exception_marker())
             {
                 return iterator.value();
@@ -830,8 +837,10 @@ namespace cl
                 module_name_for_message(source.raw_value());
             while(true)
             {
-                Owned<Value> item(thread->call_clovervm_method(
-                    iterator.value(), interned_string(thread, L"__next__")));
+                Root<Value> item(thread,
+                                 thread->call_clovervm_method(
+                                     iterator.value(),
+                                     interned_string(thread, L"__next__")));
                 if(item.value().is_exception_marker())
                 {
                     if(pending_exception_is_stop_iteration(thread))
@@ -845,13 +854,16 @@ namespace cl
                 {
                     return set_bad_all_item(thread, module_name, item.value());
                 }
-                names.emplace_back(
-                    TValue<String>::from_value_assumed(item.value()));
+                names.extract()->append(item.value());
             }
 
-            for(const Owned<TValue<String>> &name: names)
+            for(size_t i = 0; i < names.extract()->size(); ++i)
             {
-                Owned<Value> imported(
+                Root<TValue<String>> name(
+                    thread, TValue<String>::from_value_assumed(
+                                names.extract()->item_unchecked(i)));
+                Root<Value> imported(
+                    thread,
                     load_package_child(thread, source.extract(), name.value()));
                 if(imported.value().is_not_present())
                 {
@@ -873,26 +885,28 @@ namespace cl
             return Value::None();
         }
 
-        Owned<TValue<SlotDict>> source_dict(
-            thread->make_object_value<SlotDict>(source.extract()));
+        Root<TValue<SlotDict>> source_dict(
+            thread, thread->make_object_value<SlotDict>(source.extract()));
         for(SlotDict::EntryView entry: *source_dict.extract())
         {
             assert(has_native_layout<String>(entry.key));
             TValue<String> name = TValue<String>::from_value_assumed(entry.key);
             if(!string_starts_with_underscore(name))
             {
-                names.emplace_back(name);
+                names.extract()->append(name.raw_value());
             }
         }
 
-        for(const Owned<TValue<String>> &name: names)
+        for(size_t i = 0; i < names.extract()->size(); ++i)
         {
-            Value value = source.extract()->get_own_property(name.value());
+            TValue<String> name = TValue<String>::from_value_assumed(
+                names.extract()->item_unchecked(i));
+            Value value = source.extract()->get_own_property(name);
             if(value.is_not_present())
             {
                 continue;
             }
-            if(!CL_TRY(target.extract()->set_own_property(name.value(), value)))
+            if(!CL_TRY(target.extract()->set_own_property(name, value)))
             {
                 return thread->set_pending_builtin_exception_string(
                     L"TypeError",

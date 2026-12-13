@@ -1,5 +1,6 @@
 #include "builtin_types/dict_view.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/native_function.h"
 #include "runtime/exception_propagation.h"
@@ -192,9 +193,9 @@ namespace cl
                 L"dict_itemiterator.__next__ expects a dict_itemiterator "
                 L"receiver"));
         Dict::EntryView entry = CL_TRY(next_entry(thread, iterator));
-        Owned<Value> key(entry.key);
-        Owned<Value> value(entry.value);
-        TValue<Tuple> item = make_object_value<Tuple>(2);
+        Root<Value> key(thread, entry.key);
+        Root<Value> value(thread, entry.value);
+        TValue<Tuple> item = thread->make_object_value<Tuple>(2);
         item.extract()->initialize_item_unchecked(0, key.value());
         item.extract()->initialize_item_unchecked(1, value.value());
         return item.raw_value();

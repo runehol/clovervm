@@ -2,6 +2,7 @@
 #include "builtin_types/str.h"
 #include "bytecode/code_object_builder.h"
 #include "import_system/module_global.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
@@ -273,6 +274,49 @@ TEST(ModuleGlobal, DeleteExistingModuleSlotIsUncacheable)
     EXPECT_TRUE(delete_module_global_from_plan(module, descriptor.plan));
 
     EXPECT_TRUE(module->get_own_property(global_name).is_not_present());
+}
+
+TEST(ModuleGlobal, UndoLastAddReusesShapeAndSlotWithoutReorderingGlobals)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation_scope(context.thread());
+    auto &vm = context.vm();
+    auto *module = context.make_test_module_object(
+        vm.get_or_create_interned_string_value(L"module"),
+        vm.global_builtins_module().raw_value());
+    auto a = vm.get_or_create_interned_string_value(L"a");
+    auto b = vm.get_or_create_interned_string_value(L"b");
+    ASSERT_TRUE(store_module_global(module, a, Value::from_smi(1)));
+    Shape *with_a = module->get_shape();
+    ASSERT_TRUE(store_module_global(module, b, Value::from_smi(2)));
+    Shape *with_ab = module->get_shape();
+    StorageLocation slot = with_ab->resolve_present_property(b);
+    ASSERT_TRUE(slot.is_found());
+
+    for(int i = 0; i < 3; ++i)
+    {
+        auto *before_delete =
+            module->get_or_create_module_globals_validity_cell();
+        ASSERT_TRUE(delete_module_global(module, b));
+        EXPECT_FALSE(before_delete->is_valid());
+        ASSERT_EQ(with_a, module->get_shape());
+        EXPECT_TRUE(module->read_storage_location(slot).is_not_present());
+
+        auto *before_add = module->get_or_create_module_globals_validity_cell();
+        ASSERT_TRUE(store_module_global(module, b, Value::from_smi(i)));
+        EXPECT_FALSE(before_add->is_valid());
+        ASSERT_EQ(with_ab, module->get_shape());
+        EXPECT_EQ(Value::from_smi(i), module->read_storage_location(slot));
+    }
+
+    // Removing an earlier name must still append it on reinsertion.
+    ASSERT_TRUE(delete_module_global(module, a));
+    ASSERT_TRUE(store_module_global(module, a, Value::from_smi(3)));
+    Shape *with_ba = module->get_shape();
+    EXPECT_LT(with_ba->lookup_descriptor_index(b),
+              with_ba->lookup_descriptor_index(a));
+    EXPECT_EQ(Value::from_smi(2), load_module_global(module, b));
+    EXPECT_EQ(Value::from_smi(3), load_module_global(module, a));
 }
 
 TEST(ModuleGlobal, DeleteMissingModuleSlotIsNotFound)
@@ -669,9 +713,9 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
     ModuleObject *second_builtins = context.make_test_module_object(
         second_builtins_name,
         context.vm().global_builtins_module().raw_value());
-    Owned<TValue<ModuleObject>> second_builtins_owner(
-        TValue<ModuleObject>::from_oop(second_builtins));
-    context.vm().request_safepoint();
+    Root<TValue<ModuleObject>> second_builtins_owner(
+        context.thread(), TValue<ModuleObject>::from_oop(second_builtins));
+    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
     ASSERT_TRUE(
         first_builtins->set_own_property(global_name, Value::from_smi(1))
             .value());

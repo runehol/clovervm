@@ -1,5 +1,6 @@
 #include "builtin_types/bytes.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
 #include "object_model/function.h"
 #include "test_helpers.h"
 #include <fstream>
@@ -7,7 +8,7 @@
 
 using namespace cl;
 
-TEST(BytesIterator, SemanticsSurviveEverySafepointReclamation)
+TEST(HeavyBytesIterator, SemanticsSurviveEverySafepointReclamation)
 {
     std::ifstream input("tests/python/bytes_iteration.py");
     ASSERT_TRUE(input);
@@ -15,7 +16,6 @@ TEST(BytesIterator, SemanticsSurviveEverySafepointReclamation)
     std::wstring wide(source.begin(), source.end());
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     EXPECT_FALSE(context.run_file(wide.c_str()).is_exception_marker());
 }
 
@@ -25,21 +25,18 @@ TEST(BytesIterator, DescriptorAndSourceSlotAreCompleteAndRewritable)
     auto thread = context.thread();
     ThreadState::ActivationScope activation(thread);
     const uint8_t payload[] = {255};
-    Owned<TValue<Bytes>> source(
+    TValue<Bytes> source(thread->make_object_value<Bytes>(std::span(payload)));
+    TValue<Bytes> replacement(
         thread->make_object_value<Bytes>(std::span(payload)));
-    Owned<TValue<Bytes>> replacement(
-        thread->make_object_value<Bytes>(std::span(payload)));
-    Owned<TValue<BytesIterator>> iterator(
-        thread->make_object_value<BytesIterator>(source.value()));
-    const auto &release =
-        native_layout_descriptor_for(NativeLayoutId::BytesIterator).release;
-    EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
-    EXPECT_EQ(Object::native_static_release_count() + 2,
-              release.static_release_count);
+    TValue<BytesIterator> iterator(
+        thread->make_object_value<BytesIterator>(source));
+    const auto &references =
+        native_layout_descriptor_for(NativeLayoutId::BytesIterator).references;
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+    EXPECT_EQ(Object::native_static_reference_count() + 2,
+              references.static_reference_count);
     EXPECT_EQ(sizeof(BytesIterator), object_size_in_bytes(iterator.extract()));
-    EXPECT_FALSE(release.has_custom_strong_slots);
-    int32_t source_refs = source.extract()->refcount();
-    int32_t replacement_refs = replacement.extract()->refcount();
+    EXPECT_FALSE(references.has_custom_strong_slots);
     size_t source_slots = 0;
     visit_strong_reference_slots(
         iterator.extract(), [&](HeapReferenceSlot slot) {
@@ -50,11 +47,8 @@ TEST(BytesIterator, DescriptorAndSourceSlotAreCompleteAndRewritable)
             }
         });
     EXPECT_EQ(1u, source_slots);
-    EXPECT_EQ(replacement.value(), iterator.extract()->source.value().value());
-    EXPECT_EQ(source_refs, source.extract()->refcount());
-    EXPECT_EQ(replacement_refs, replacement.extract()->refcount());
-    // Collector slot rewriting deliberately bypasses RC; restore before RAII
-    // release.
+    EXPECT_EQ(replacement, iterator.extract()->source.value().value());
+    // Restore the original iterator source after simulated relocation.
     visit_strong_reference_slots(
         iterator.extract(), [&](HeapReferenceSlot slot) {
             if(slot.load_pointer() == replacement.extract())
@@ -69,21 +63,17 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
     ThreadState::ActivationScope activation(thread);
     const uint8_t payload[] = {255};
     auto source = thread->make_object_value<Bytes>(std::span(payload));
-    Owned<TValue<BytesIterator>> iterator(
-        thread->make_object_value<BytesIterator>(source));
-    EXPECT_EQ(1, source.extract()->refcount());
-    context.vm().run_heap_reclamation();
-    EXPECT_EQ(1, source.extract()->refcount());
+    Root<TValue<BytesIterator>> iterator(
+        thread, thread->make_object_value<BytesIterator>(source));
+    ASSERT_TRUE(context.collect_at_safepoint());
     auto next_name =
         context.vm().get_or_create_interned_string_value(L"__next__");
     EXPECT_EQ(Value::from_smi(255),
               thread->call_clovervm_method(iterator.raw_value(), next_name));
     EXPECT_TRUE(iterator.extract()->source.value());
     {
-        // Keep a separate owner while inspecting the reference count after
-        // the iterator releases its edge; exception transport may safepoint.
-        Owned<TValue<Bytes>> observer(source);
-        EXPECT_EQ(2, source.extract()->refcount());
+        // Exception transport may safepoint after the iterator drops its edge.
+        Root<TValue<Bytes>> observer(thread, source);
         ASSERT_TRUE(
             thread->call_clovervm_method(iterator.raw_value(), next_name)
                 .is_exception_marker());
@@ -93,9 +83,8 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
                 thread->pending_exception_object().raw_value()));
         thread->clear_pending_exception();
         EXPECT_FALSE(iterator.extract()->source.value());
-        EXPECT_EQ(1, source.extract()->refcount());
     }
-    context.vm().run_heap_reclamation();
+    ASSERT_TRUE(context.collect_at_safepoint());
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());
     thread->clear_pending_exception();

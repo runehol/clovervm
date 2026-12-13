@@ -1,4 +1,5 @@
 #include "jit/core_bytecode_translator.h"
+#include "memory/root.h"
 
 #include "bytecode/code_object_builder.h"
 #include "jit/compilation_session.h"
@@ -1635,7 +1636,8 @@ namespace cl::jit
     TEST(JitCoreBytecodeTranslator, PopulatedTruthinessCacheExitsAtMainOpcode)
     {
         TranslatorFixture fixture;
-        Owned<Value> value(fixture.context.run_file(L"1.0"));
+        Root<Value> value(fixture.context.thread(),
+                          fixture.context.run_file(L"1.0"));
         uint8_t constant =
             fixture.code_builder.allocate_constant(value.value()).value();
         fixture.code_builder.emit_lda_constant(0, constant).value();

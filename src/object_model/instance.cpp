@@ -11,7 +11,7 @@ namespace cl
     Instance::Instance(ClassObject *_cls)
         : InlineSlotObject(_cls, native_layout)
     {
-        assert(inline_slot_count_for_class(_cls) <= UINT16_MAX);
+        assert(inline_slot_count_for_class(_cls) <= INT32_MAX);
         (void)_cls;
     }
 

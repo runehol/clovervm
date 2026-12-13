@@ -1,6 +1,7 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
 #include "object_model/function.h"
 #include "object_model/typed_value.h"
 #include "runtime/exception_object.h"
@@ -96,7 +97,7 @@ TEST(Tuple, SubclassConstructionRetainsPayloadAndReleasesFailedBuilder)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<Value> functions(context.run_file(LR"PY(
+    Root<Value> functions(thread, context.run_file(LR"PY(
 class T(tuple):
     pass
 class Broken:
@@ -123,38 +124,32 @@ def fail(source):
     TValue<Function> fail =
         TValue<Function>::from_value_assumed(pair->item_unchecked(1));
 
-    Owned<TValue<String>> child(
-        thread->make_object_value<String>(L"owned payload"));
-    Owned<Value> result(Value::None());
+    Root<TValue<String>> child(
+        thread, thread->make_object_value<String>(L"owned payload"));
+    Root<Value> result(thread, Value::None());
     {
-        Owned<TValue<Tuple>> source(thread->make_object_value<Tuple>(1));
+        Root<TValue<Tuple>> source(thread, thread->make_object_value<Tuple>(1));
         source.extract()->initialize_item_unchecked(0, child.raw_value());
-        context.vm().request_safepoint();
+        context.vm().safepoint_requests().request(
+            cl::SafepointAction::Collection);
         result = thread->call_clovervm_function(build, source.raw_value());
         ASSERT_TRUE(has_native_layout<Tuple>(result.value()));
         Tuple *tuple = native_cast<Tuple>(result.value());
         EXPECT_NE(context.vm().tuple_class(), tuple->get_shape()->get_class());
         EXPECT_EQ(Tuple::allocation_size_for(1), object_size_in_bytes(tuple));
         EXPECT_EQ(child.raw_value(), tuple->item_unchecked(0));
-        EXPECT_EQ(3, child.extract()->refcount());
 
         EXPECT_TRUE(thread->call_clovervm_function(fail, source.raw_value())
                         .is_exception_marker());
         thread->clear_pending_exception();
         ASSERT_EQ(thread->clover_frame_sentinel(),
                   thread->clover_frame_frontier());
-        // The epoch scan can enqueue a builder's backing storage after the
-        // zero-count-table phase; the following pass releases that storage.
-        context.vm().run_heap_reclamation();
-        context.vm().run_heap_reclamation();
-        EXPECT_EQ(3, child.extract()->refcount());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_EQ(child.raw_value(), source.extract()->item_unchecked(0));
     }
-    // Dropping an Owned handle enqueues its tuple; reclamation releases items.
-    context.vm().run_heap_reclamation();
-    EXPECT_EQ(2, child.extract()->refcount());
-    result = Value::None();
-    context.vm().run_heap_reclamation();
-    EXPECT_EQ(1, child.extract()->refcount());
+    ASSERT_TRUE(context.collect_at_safepoint());
+    EXPECT_EQ(child.raw_value(),
+              native_cast<Tuple>(result.value())->item_unchecked(0));
 }
 
 TEST(Tuple, EmptyTupleHasNoItems)

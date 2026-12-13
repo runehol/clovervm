@@ -135,13 +135,13 @@ namespace cl
         [[nodiscard]] Value keys();
         [[nodiscard]] Value values();
         [[nodiscard]] Value items();
-        [[nodiscard]] Value popitem();
+        [[nodiscard]] Value popitem(ThreadState *thread);
         [[nodiscard]] Expected<void> update_from_dict(ThreadState *thread,
                                                       const Dict *other);
-        [[nodiscard]] static Value from_tuple_keys(const Tuple *keys,
-                                                   Value value);
-        [[nodiscard]] static Value from_list_keys(const List *keys,
-                                                  Value value);
+        [[nodiscard]] static Value
+        from_tuple_keys(ThreadState *thread, const Tuple *keys, Value value);
+        [[nodiscard]] static Value
+        from_list_keys(ThreadState *thread, const List *keys, Value value);
 
         // Raw string-keyed storage operations. These are only for VM-owned
         // dictionaries whose shape and contents are known string-keyed, or for

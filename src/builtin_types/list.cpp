@@ -5,6 +5,7 @@
 #include "builtin_types/slice.h"
 #include "builtin_types/string_builder.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
@@ -107,18 +108,20 @@ namespace cl
     }
 
     template <OrderingOp Operation>
-    static Value list_order(ThreadState *thread, TValue<List> left,
-                            TValue<List> right)
+    static Value list_order(ThreadState *thread, TValue<List> left_value,
+                            TValue<List> right_value)
     {
         // Keep containers and elements alive across arbitrary Python callbacks.
-        Owned<TValue<List>> left_owner(left);
-        Owned<TValue<List>> right_owner(right);
+        Root<TValue<List>> left(thread, left_value);
+        Root<TValue<List>> right(thread, right_value);
         size_t index = 0;
         for(; index < left.extract()->size() && index < right.extract()->size();
             ++index)
         {
-            Owned<Value> left_item(left.extract()->item_unchecked(index));
-            Owned<Value> right_item(right.extract()->item_unchecked(index));
+            Root<Value> left_item(thread,
+                                  left.extract()->item_unchecked(index));
+            Root<Value> right_item(thread,
+                                   right.extract()->item_unchecked(index));
             if(left_item.value() == right_item.value())
                 continue;
             if(!CL_TRY(
@@ -134,8 +137,8 @@ namespace cl
         }
         // Equality may have replaced items or resized a list. Reload only after
         // checking current bounds; never retain a backing-storage reference.
-        Owned<Value> left_item(left.extract()->item_unchecked(index));
-        Owned<Value> right_item(right.extract()->item_unchecked(index));
+        Root<Value> left_item(thread, left.extract()->item_unchecked(index));
+        Root<Value> right_item(thread, right.extract()->item_unchecked(index));
         return thread->call_clovervm_function(
             thread->get_machine()->ordering_helper_function(Operation),
             left_item.value(), right_item.value());
@@ -483,8 +486,9 @@ namespace cl
 
     void install_list_class_methods(VirtualMachine *vm)
     {
-        Owned<TValue<Tuple>> pop_defaults(
-            list_default_single(vm, Value::from_smi(-1)));
+        ThreadState *thread = vm->get_default_thread();
+        Root<TValue<Tuple>> pop_defaults(
+            thread, list_default_single(vm, Value::from_smi(-1)));
         BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__str__", native_list_repr,
                                      L"Return str(self)."),
@@ -658,24 +662,25 @@ namespace cl
     Value List::sort(ThreadState *thread, Value key,
                      TValue<Function> sort_items, bool reverse)
     {
-        Owned<TValue<List>> self(TValue<List>::from_oop(this));
-        Owned<Value> key_owner(key);
-        Owned<TValue<Function>> sort_items_owner(sort_items);
-        Owned<TValue<List>> original(thread->make_object_value<List>());
-        items.swap(original.extract()->items);
-        bool enclosing_mutated = sort_mutated_;
-        sort_mutated_ = false;
+        Root<TValue<List>> self(thread, TValue<List>::from_oop(this));
+        Root<Value> key_owner(thread, key);
+        Root<TValue<Function>> sort_items_owner(thread, sort_items);
+        Root<TValue<List>> original(thread, thread->make_object_value<List>());
+        self.extract()->items.swap(original.extract()->items);
+        bool enclosing_mutated = self.extract()->sort_mutated_;
+        self.extract()->sort_mutated_ = false;
 
         // Enter Python once for the whole generic algorithm. Its frame roots
-        // keys and permutation temporaries; List retains the detached backing.
+        // keys and permutation temporaries; the original root keeps the
+        // detached backing alive.
         Value result = thread->call_clovervm_function(
-            sort_items, original.raw_value(), key,
+            sort_items_owner.value(), original.raw_value(), key_owner.value(),
             reverse ? Value::True() : Value::False());
-        bool mutated = sort_mutated_;
+        bool mutated = self.extract()->sort_mutated_;
         // Callback-created contents are discarded, with their backing left in
-        // the temporary owned list for ordinary deferred reclamation.
-        items.swap(original.extract()->items);
-        sort_mutated_ = enclosing_mutated || mutated;
+        // the temporary list until the next collection.
+        self.extract()->items.swap(original.extract()->items);
+        self.extract()->sort_mutated_ = enclosing_mutated || mutated;
         if(result.is_exception_marker())
             return result;
         if(mutated)

@@ -57,12 +57,11 @@ TEST(FileIO, SharedLayoutHasFivePythonSlotsAndNoCleanupHook)
     EXPECT_EQ(sizeof(RawIOBaseObject), CL_OFFSETOF(FileIOObject, name));
     EXPECT_EQ(sizeof(InlineSlotObject) + 5 * sizeof(Value),
               CL_OFFSETOF(FileIOObject, fd));
-    const auto &release =
-        native_layout_descriptor_for(NativeLayoutId::FileIO).release;
-    EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
-    EXPECT_EQ(InlineSlotObject::native_static_release_count() + 5,
-              release.static_release_count);
-    EXPECT_EQ(nullptr, release.custom_release);
+    const auto &references =
+        native_layout_descriptor_for(NativeLayoutId::FileIO).references;
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+    EXPECT_EQ(InlineSlotObject::native_static_reference_count() + 5,
+              references.static_reference_count);
     EXPECT_EQ(sizeof(FileIOObject),
               native_layout_descriptor_for(NativeLayoutId::FileIO)
                   .object_size.static_size_in_bytes);
@@ -80,12 +79,12 @@ TEST(IOBase, NativePrefixMetadataAndMostDerivedStorage)
     for(auto layout: {NativeLayoutId::IOBase, NativeLayoutId::RawIOBase,
                       NativeLayoutId::BufferedIOBase})
     {
-        const auto &release = native_layout_descriptor_for(layout).release;
+        const auto &references =
+            native_layout_descriptor_for(layout).references;
         EXPECT_TRUE(native_layout_has_inline_slots(layout));
-        EXPECT_EQ(ReleaseKind::StaticSpan, release.kind);
-        EXPECT_EQ(InlineSlotObject::native_static_release_count() + 1,
-                  release.static_release_count);
-        EXPECT_EQ(nullptr, release.custom_release);
+        EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+        EXPECT_EQ(InlineSlotObject::native_static_reference_count() + 1,
+                  references.static_reference_count);
         EXPECT_TRUE(native_inline_slot_capacity_is_valid(layout, 1));
         EXPECT_FALSE(native_inline_slot_capacity_is_valid(layout, 2));
     }
@@ -133,7 +132,7 @@ TEST(FileIO, SubclassDescriptorOwnershipAndAbandonment)
                   run(context, L"io.f = io.Derived(" +
                                    std::to_wstring(abandoned.fd) +
                                    L")\nio.f = None\n"));
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_GE(fcntl(abandoned.fd, F_GETFD), 0);
     }
     EXPECT_GE(fcntl(abandoned.fd, F_GETFD), 0);
@@ -340,7 +339,7 @@ TEST(FileIO, AbandonmentDoesNotCloseAtReclamationOrVMTeardown)
         EXPECT_EQ(Value::None(), run(context, L"import io\nio.f = io.FileIO(" +
                                                   std::to_wstring(fd.fd) +
                                                   L")\nio.f = None\n"));
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_GE(fcntl(fd.fd, F_GETFD), 0);
         // Also leave a reachable owning stream for the VM teardown case.
         EXPECT_EQ(Value::None(),
@@ -421,7 +420,6 @@ TEST(FileIO, ReadIntoPreservesShortResultsAndBorrowedStorage)
     ASSERT_EQ(0, fcntl(reader.fd, F_SETFL, O_NONBLOCK));
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_EQ(Value::None(),
               run(context, L"io.reader = io.FileIO(" +
                                std::to_wstring(reader.fd) +
@@ -437,7 +435,6 @@ TEST(FileIO, ReadIntoPreservesShortResultsAndBorrowedStorage)
                   L"assert len(io.buffer) == 5 and io.buffer == b'ABXXX'\n"
                   L"assert io.reader.readinto(io.buffer) is None\n"
                   L"assert io.buffer == b'ABXXX'\nNone\n"));
-    context.vm().run_heap_reclamation();
     EXPECT_EQ(Value::None(), run(context, L"io.buffer.extend(b'YZ')\nassert "
                                           L"io.buffer == b'ABXXXYZ'\nNone\n"));
     ASSERT_EQ(0, close(writer.release()));
@@ -480,7 +477,6 @@ TEST(FileIO, ReadAllReturnsAvailablePipeDataOrNoneBeforeEOF)
     ASSERT_EQ(0, fcntl(reader.fd, F_SETFL, O_NONBLOCK));
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_EQ(Value::None(),
               run(context, L"io.reader = io.FileIO(" +
                                std::to_wstring(reader.fd) +
@@ -512,7 +508,6 @@ TEST(BufferedReader, NonblockingPipeAndExplicitClose)
     ASSERT_EQ(0, fcntl(reader.fd, F_SETFL, O_NONBLOCK));
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_EQ(
         Value::None(),
         run(context,
@@ -555,7 +550,7 @@ TEST(BufferedReader, AbandonmentDoesNotCloseOwnedDescriptor)
                                    std::to_wstring(descriptor.fd) +
                                    L"))\n"
                                    L"del io.reader\nNone\n"));
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_GE(fcntl(descriptor.fd, F_GETFD), 0);
     }
     EXPECT_GE(fcntl(descriptor.fd, F_GETFD), 0);
@@ -580,7 +575,6 @@ TEST(BufferedWriter, NonblockingPipePreservesAcceptedSuffix)
     ASSERT_TRUE(errno == EAGAIN || errno == EWOULDBLOCK);
     test::VmTestContext context;
     context.vm().set_fire_every_safepoint_for_testing(true);
-    context.vm().request_safepoint();
     ASSERT_EQ(Value::None(),
               run(context,
                   L"io.raw = io.FileIO(" + std::to_wstring(writer.fd) +
@@ -624,7 +618,7 @@ TEST(BufferedWriter, AbandonmentDoesNotFlushOrCloseOwnedDescriptor)
                                    L", 'wb'), 4)\n"
                                    L"assert io.writer.write(b'ab') == 2\n"
                                    L"del io.writer\nNone\n"));
-        context.vm().run_heap_reclamation();
+        ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_GE(fcntl(descriptor.fd, F_GETFD), 0);
         EXPECT_EQ(0, lseek(descriptor.fd, 0, SEEK_CUR));
     }

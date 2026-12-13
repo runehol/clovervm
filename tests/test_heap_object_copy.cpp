@@ -65,7 +65,6 @@ namespace
             std::memcpy(originals.back().data(), source,
                         originals.back().size());
         }
-        size_t zct_size = thread->zero_count_table_size();
         for(auto [source, copy]: copies)
         {
             (void)source;
@@ -89,7 +88,6 @@ namespace
                                      originals[idx].size()));
             ++idx;
         }
-        EXPECT_EQ(zct_size, thread->zero_count_table_size());
     }
 }  // namespace
 
@@ -98,7 +96,7 @@ TEST(HeapObjectCopy, PreservesExactFloatBitsAndHeaderWithoutChangingSource)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     SlabPool pool;
-    BumpHeap destination(pool, value_refcounted_ptr_tag);
+    BumpHeap destination(pool, value_collectible_ptr_tag);
     for(uint64_t bits:
         {uint64_t{0}, uint64_t{0x8000000000000000},
          uint64_t{0x3ff8000000000000}, uint64_t{0xbfe3333333333333},
@@ -107,16 +105,15 @@ TEST(HeapObjectCopy, PreservesExactFloatBitsAndHeaderWithoutChangingSource)
          uint64_t{0xfff8000000000123}})
     {
         SCOPED_TRACE(bits);
-        Owned<TValue<Float>> source(context.thread()->make_object_value<Float>(
+        TValue<Float> source(context.thread()->make_object_value<Float>(
             std::bit_cast<double>(bits)));
         std::array<std::byte, sizeof(Float)> before;
         std::memcpy(before.data(), source.extract(), before.size());
 
-        // This is a borrowed byte copy, never an additional RC owner.
         Float *copy = static_cast<Float *>(
             copy_object_bytes(&destination, source.extract()));
         EXPECT_NE(source.extract(), copy);
-        EXPECT_EQ(value_refcounted_ptr_tag,
+        EXPECT_EQ(value_collectible_ptr_tag,
                   reinterpret_cast<uintptr_t>(copy) & value_tag_mask);
         EXPECT_EQ(bits, std::bit_cast<uint64_t>(copy->value()));
         EXPECT_EQ(source.extract()->get_shape(), copy->get_shape());
@@ -132,20 +129,16 @@ TEST(HeapObjectCopy, CopiesMemberPointersWithoutRetainingOrReleasingThem)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Owned<TValue<Float>> source(
-        context.thread()->make_object_value<Float>(2.5));
+    TValue<Float> source(context.thread()->make_object_value<Float>(2.5));
     OverflowSlots *overflow =
         context.thread()->make_internal_raw<OverflowSlots>(0u, 2u);
     // Exercise the inherited member's retaining-copy hazard without requiring
     // an attribute mutation on an immutable Float. Slot lookup is not involved.
     source.extract()->overflow_storage = overflow;
-    int32_t source_refs = source.extract()->refcount();
-    int32_t overflow_refs = overflow->refcount();
     Shape *shape = source.extract()->get_shape();
-    int32_t shape_refs = shape->refcount();
     {
         SlabPool pool;
-        BumpHeap destination(pool, value_refcounted_ptr_tag);
+        BumpHeap destination(pool, value_collectible_ptr_tag);
         Float *first = static_cast<Float *>(
             copy_object_bytes(&destination, source.extract()));
         Float *second = static_cast<Float *>(
@@ -154,14 +147,8 @@ TEST(HeapObjectCopy, CopiesMemberPointersWithoutRetainingOrReleasingThem)
         EXPECT_EQ(overflow, first->overflow_storage.get());
         EXPECT_EQ(overflow, second->overflow_storage.get());
         EXPECT_EQ(shape, first->get_shape());
-        EXPECT_EQ(source_refs, source.extract()->refcount());
-        EXPECT_EQ(overflow_refs, overflow->refcount());
-        EXPECT_EQ(shape_refs, shape->refcount());
     }
     // Discarding raw destination storage must not destroy copied members.
-    EXPECT_EQ(source_refs, source.extract()->refcount());
-    EXPECT_EQ(overflow_refs, overflow->refcount());
-    EXPECT_EQ(shape_refs, shape->refcount());
     EXPECT_EQ(2.5, source.extract()->value());
 }
 
@@ -169,14 +156,13 @@ TEST(HeapObjectCopy, CopiesSurviveDestinationSlabGrowth)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Owned<TValue<Float>> source(
-        context.thread()->make_object_value<Float>(1.5));
+    TValue<Float> source(context.thread()->make_object_value<Float>(1.5));
     SlabPool pool;
-    BumpHeap destination(pool, value_refcounted_ptr_tag);
+    BumpHeap destination(pool, value_collectible_ptr_tag);
     Float *first =
         static_cast<Float *>(copy_object_bytes(&destination, source.extract()));
     // More than two slabs of Float copies, without constructing VM sources in
-    // the loop or registering any destination with RC reclamation.
+    // the loop.
     for(size_t idx = 0; idx < 2 * DefaultSlabSize / sizeof(Float); ++idx)
     {
         Float *copy = static_cast<Float *>(
@@ -193,19 +179,17 @@ TEST(HeapObjectCopy, CopiesEmptyAndNonemptyTuples)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Owned<TValue<Float>> child(context.thread()->make_object_value<Float>(3.5));
+    TValue<Float> child(context.thread()->make_object_value<Float>(3.5));
     for(size_t count: {size_t{0}, size_t{1}, size_t{5}})
     {
         SCOPED_TRACE(count);
-        Owned<TValue<Tuple>> source(
-            context.thread()->make_object_value<Tuple>(count));
+        TValue<Tuple> source(context.thread()->make_object_value<Tuple>(count));
         for(size_t idx = 0; idx < count; ++idx)
         {
             source.extract()->initialize_item_unchecked(idx, child.raw_value());
         }
-        int32_t child_refs = child.extract()->refcount();
         SlabPool pool;
-        BumpHeap destination(pool, value_refcounted_ptr_tag);
+        BumpHeap destination(pool, value_collectible_ptr_tag);
         size_t allocated = Tuple::allocation_size_for(count);
         Tuple *copy = static_cast<Tuple *>(
             expect_dynamic_copy(&destination, source.extract(), allocated,
@@ -215,7 +199,6 @@ TEST(HeapObjectCopy, CopiesEmptyAndNonemptyTuples)
         {
             EXPECT_EQ(child.raw_value(), copy->item_unchecked(idx));
         }
-        EXPECT_EQ(child_refs, child.extract()->refcount());
     }
 }
 
@@ -226,17 +209,17 @@ TEST(HeapObjectCopy, CopiesOverflowCapacityNotJustLogicalSize)
     for(uint32_t capacity: {0u, 1u, 5u})
     {
         SCOPED_TRACE(capacity);
-        OwnedHeapPtr<OverflowSlots> source(
+        OverflowSlots *source(
             context.thread()->make_internal_raw<OverflowSlots>(0u, capacity));
         if(capacity != 0)
         {
             source->set(capacity - 1, Value::from_smi(42));
         }
         SlabPool pool;
-        BumpHeap destination(pool, value_refcounted_ptr_tag);
+        BumpHeap destination(pool, value_collectible_ptr_tag);
         size_t allocated = OverflowSlots::allocation_size_for(capacity);
         OverflowSlots *copy = static_cast<OverflowSlots *>(expect_dynamic_copy(
-            &destination, source.get(), allocated,
+            &destination, source, allocated,
             allocated - (capacity == 0 ? sizeof(Value) : 0)));
         EXPECT_EQ(0u, copy->get_size());
         EXPECT_EQ(capacity, copy->get_capacity());
@@ -257,8 +240,7 @@ TEST(HeapObjectCopy, ReservesInstanceCapacityButCopiesOnlyInitializedPrefix)
         context.vm().get_or_create_interned_string_value(L"CopyInstance");
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
         name, 7, context.vm().object_class(), NativeLayoutId::Instance);
-    OwnedHeapPtr<Instance> source(
-        context.thread()->make_internal_raw<Instance>(cls));
+    Instance *source(context.thread()->make_internal_raw<Instance>(cls));
     // The source's reserved tail is deliberately never initialized or read.
     for(uint16_t initialized: {uint16_t{0}, uint16_t{1}, uint16_t{2}})
     {
@@ -272,14 +254,14 @@ TEST(HeapObjectCopy, ReservesInstanceCapacityButCopiesOnlyInitializedPrefix)
                 source->set_own_property(attr, Value::from_smi(initialized))
                     .value());
         }
-        ASSERT_EQ(initialized, source->native_layout_aux_count_value());
+        ASSERT_EQ(initialized, source->property_slot_count());
         SlabPool pool;
-        BumpHeap destination(pool, value_refcounted_ptr_tag);
+        BumpHeap destination(pool, value_collectible_ptr_tag);
         Instance *copy = static_cast<Instance *>(expect_dynamic_copy(
-            &destination, source.get(), Instance::allocation_size_for(7u),
+            &destination, source, Instance::allocation_size_for(7u),
             sizeof(Instance) + initialized * sizeof(Value)));
         EXPECT_EQ(7u, copy->get_shape()->get_inline_slot_capacity());
-        EXPECT_EQ(initialized, copy->native_layout_aux_count_value());
+        EXPECT_EQ(initialized, copy->property_slot_count());
         for(uint16_t idx = 0; idx < initialized; ++idx)
         {
             EXPECT_EQ(Value::from_smi(idx + 1), copy->inline_slot_base()[idx]);
@@ -291,29 +273,27 @@ TEST(HeapObjectCopy, CopiesLiveValueArrayBackings)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Owned<TValue<Float>> child(context.thread()->make_object_value<Float>(2.5));
+    TValue<Float> child(context.thread()->make_object_value<Float>(2.5));
     for(size_t count: {size_t{0}, size_t{1}, size_t{5}})
     {
         SCOPED_TRACE(count);
-        OwnedHeapPtr<ValueArrayBacking> source(
+        ValueArrayBacking *source(
             context.thread()->make_internal_raw<ValueArrayBacking>(count));
         for(size_t idx = 0; idx < count; ++idx)
         {
-            source->elements[idx] = incref(child.raw_value());
+            source->elements[idx] = child.raw_value();
         }
-        int32_t child_refs = child.extract()->refcount();
         SlabPool pool;
-        BumpHeap destination(pool, value_refcounted_ptr_tag);
+        BumpHeap destination(pool, value_collectible_ptr_tag);
         size_t allocated = ValueArrayBacking::allocation_size_for(count);
         ValueArrayBacking *copy = static_cast<ValueArrayBacking *>(
-            expect_dynamic_copy(&destination, source.get(), allocated,
+            expect_dynamic_copy(&destination, source, allocated,
                                 allocated - (count == 0 ? sizeof(Value) : 0)));
         EXPECT_EQ(count, copy->value_cell_count());
         for(size_t idx = 0; idx < count; ++idx)
         {
             EXPECT_EQ(child.raw_value(), copy->elements[idx]);
         }
-        EXPECT_EQ(child_refs, child.extract()->refcount());
     }
 }
 
@@ -321,31 +301,28 @@ TEST(HeapObjectCopy, CopiesLiveHeapPointerArrayBackings)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Owned<TValue<Float>> child(context.thread()->make_object_value<Float>(2.5));
+    TValue<Float> child(context.thread()->make_object_value<Float>(2.5));
     for(size_t count: {size_t{0}, size_t{1}, size_t{5}})
     {
         SCOPED_TRACE(count);
-        OwnedHeapPtr<HeapPtrArrayBacking> source(
+        HeapPtrArrayBacking *source(
             context.thread()->make_internal_raw<HeapPtrArrayBacking>(count));
         for(size_t idx = 0; idx < count; ++idx)
         {
-            incref_heap_ptr(child.extract());
             source->elements[idx] = child.extract();
         }
-        int32_t child_refs = child.extract()->refcount();
         SlabPool pool;
-        BumpHeap destination(pool, value_refcounted_ptr_tag);
+        BumpHeap destination(pool, value_collectible_ptr_tag);
         size_t allocated = HeapPtrArrayBacking::allocation_size_for(count);
         HeapPtrArrayBacking *copy =
             static_cast<HeapPtrArrayBacking *>(expect_dynamic_copy(
-                &destination, source.get(), allocated,
+                &destination, source, allocated,
                 allocated - (count == 0 ? sizeof(HeapObject *) : 0)));
         EXPECT_EQ(count, copy->value_cell_count());
         for(size_t idx = 0; idx < count; ++idx)
         {
             EXPECT_EQ(child.extract(), copy->elements[idx]);
         }
-        EXPECT_EQ(child_refs, child.extract()->refcount());
     }
 }
 
@@ -356,18 +333,17 @@ TEST(HeapObjectCopy, CopiesCompleteRawBackingExtent)
     for(size_t count: {size_t{0}, size_t{1}, size_t{129}})
     {
         SCOPED_TRACE(count);
-        OwnedHeapPtr<RawArrayBacking> source(
+        RawArrayBacking *source(
             context.thread()->make_internal_raw<RawArrayBacking>(count));
         for(size_t idx = 0; idx < count; ++idx)
         {
             source->bytes[idx] = static_cast<uint8_t>(idx ^ 0xa5);
         }
         SlabPool pool;
-        BumpHeap destination(pool, value_refcounted_ptr_tag);
+        BumpHeap destination(pool, value_collectible_ptr_tag);
         size_t allocated = RawArrayBacking::allocation_size_for(count);
-        RawArrayBacking *copy =
-            static_cast<RawArrayBacking *>(expect_dynamic_copy(
-                &destination, source.get(), allocated, allocated));
+        RawArrayBacking *copy = static_cast<RawArrayBacking *>(
+            expect_dynamic_copy(&destination, source, allocated, allocated));
         EXPECT_EQ(count, copy->storage_size_in_bytes());
         for(size_t idx = 0; idx < count; ++idx)
         {
@@ -381,8 +357,8 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Owned<TValue<Float>> child(thread->make_object_value<Float>(4.5));
-    Owned<TValue<Tuple>> tuple(thread->make_object_value<Tuple>(5u));
+    TValue<Float> child(thread->make_object_value<Float>(4.5));
+    TValue<Tuple> tuple(thread->make_object_value<Tuple>(5u));
     TValue<String> interned =
         context.vm().get_or_create_interned_string_value(L"unmoved");
     std::array<Value, 5> values = {child.raw_value(), child.raw_value(),
@@ -392,26 +368,23 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
     {
         tuple.extract()->initialize_item_unchecked(idx, values[idx]);
     }
-    OwnedHeapPtr<HeapPtrArrayBacking> pointers(
+    HeapPtrArrayBacking *pointers(
         thread->make_internal_raw<HeapPtrArrayBacking>(3u));
     pointers->elements[0] = child.extract();
     pointers->elements[1] = child.extract();
     pointers->elements[2] = nullptr;
-    incref_heap_ptr(child.extract());
-    incref_heap_ptr(child.extract());
-    int32_t child_refs = child.extract()->refcount();
 
     SlabPool pool;
-    BumpHeap destination(pool, value_refcounted_ptr_tag);
+    BumpHeap destination(pool, value_collectible_ptr_tag);
     Float *new_child =
         static_cast<Float *>(copy_object_bytes(&destination, child.extract()));
     Tuple *new_tuple =
         static_cast<Tuple *>(copy_object_bytes(&destination, tuple.extract()));
     HeapPtrArrayBacking *new_pointers = static_cast<HeapPtrArrayBacking *>(
-        copy_object_bytes(&destination, pointers.get()));
+        copy_object_bytes(&destination, pointers));
     repair_copies(thread, {{child.extract(), new_child},
                            {tuple.extract(), new_tuple},
-                           {pointers.get(), new_pointers}});
+                           {pointers, new_pointers}});
 
     EXPECT_EQ(Value::from_oop(new_child), new_tuple->item_unchecked(0));
     EXPECT_EQ(Value::from_oop(new_child), new_tuple->item_unchecked(1));
@@ -425,7 +398,6 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
     EXPECT_EQ(tuple.extract()->get_shape(), new_tuple->get_shape());
     EXPECT_EQ(child.extract()->get_shape(), new_child->get_shape());
     EXPECT_EQ(4.5, new_child->value());
-    EXPECT_EQ(child_refs, child.extract()->refcount());
 }
 
 TEST(HeapObjectCopy, RepairsInlineSelfReferenceWithoutScanningLazyTail)
@@ -439,22 +411,21 @@ TEST(HeapObjectCopy, RepairsInlineSelfReferenceWithoutScanningLazyTail)
         context.vm().get_or_create_interned_string_value(L"self");
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
         name, 7, context.vm().object_class(), NativeLayoutId::Instance);
-    OwnedHeapPtr<Instance> source(thread->make_internal_raw<Instance>(cls));
+    Instance *source(thread->make_internal_raw<Instance>(cls));
     ASSERT_TRUE(
-        source->set_own_property(attr, Value::from_oop(source.get())).value());
-    ASSERT_EQ(1u, source->native_layout_aux_count_value());
+        source->set_own_property(attr, Value::from_oop(source)).value());
+    ASSERT_EQ(1u, source->property_slot_count());
 
     SlabPool pool;
-    BumpHeap destination(pool, value_refcounted_ptr_tag);
+    BumpHeap destination(pool, value_collectible_ptr_tag);
     Instance *copy =
-        static_cast<Instance *>(copy_object_bytes(&destination, source.get()));
-    repair_copies(thread, {{source.get(), copy}});
+        static_cast<Instance *>(copy_object_bytes(&destination, source));
+    repair_copies(thread, {{source, copy}});
     EXPECT_EQ(Value::from_oop(copy), copy->get_own_property(attr));
     EXPECT_EQ(source->get_shape(), copy->get_shape());
-    EXPECT_EQ(1u, copy->native_layout_aux_count_value());
+    EXPECT_EQ(1u, copy->property_slot_count());
 
-    // The copied graph is raw storage. Break the original RC cycle using a
-    // normal store; never release members of the byte copy.
+    // Break the original cycle through a normal property store.
     ASSERT_TRUE(source->set_own_property(attr, Value::None()).value());
 }
 
@@ -469,21 +440,18 @@ TEST(HeapObjectCopy, RepairsCycleBetweenTwoCopiedInstances)
         context.vm().get_or_create_interned_string_value(L"next");
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
         name, 1, context.vm().object_class(), NativeLayoutId::Instance);
-    OwnedHeapPtr<Instance> first(thread->make_internal_raw<Instance>(cls));
-    OwnedHeapPtr<Instance> second(thread->make_internal_raw<Instance>(cls));
-    ASSERT_TRUE(
-        first->set_own_property(attr, Value::from_oop(second.get())).value());
-    ASSERT_TRUE(
-        second->set_own_property(attr, Value::from_oop(first.get())).value());
+    Instance *first(thread->make_internal_raw<Instance>(cls));
+    Instance *second(thread->make_internal_raw<Instance>(cls));
+    ASSERT_TRUE(first->set_own_property(attr, Value::from_oop(second)).value());
+    ASSERT_TRUE(second->set_own_property(attr, Value::from_oop(first)).value());
 
     SlabPool pool;
-    BumpHeap destination(pool, value_refcounted_ptr_tag);
+    BumpHeap destination(pool, value_collectible_ptr_tag);
     Instance *new_first =
-        static_cast<Instance *>(copy_object_bytes(&destination, first.get()));
+        static_cast<Instance *>(copy_object_bytes(&destination, first));
     Instance *new_second =
-        static_cast<Instance *>(copy_object_bytes(&destination, second.get()));
-    repair_copies(thread,
-                  {{first.get(), new_first}, {second.get(), new_second}});
+        static_cast<Instance *>(copy_object_bytes(&destination, second));
+    repair_copies(thread, {{first, new_first}, {second, new_second}});
     EXPECT_EQ(Value::from_oop(new_second), new_first->get_own_property(attr));
     EXPECT_EQ(Value::from_oop(new_first), new_second->get_own_property(attr));
     EXPECT_EQ(first->get_shape(), new_first->get_shape());
@@ -506,20 +474,18 @@ TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
     TValue<String> b = context.vm().get_or_create_interned_string_value(L"b");
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
         name, 0, context.vm().object_class(), NativeLayoutId::Instance);
-    OwnedHeapPtr<Instance> owner(thread->make_internal_raw<Instance>(cls));
-    Owned<TValue<Float>> child(thread->make_object_value<Float>(6.5));
+    Instance *owner(thread->make_internal_raw<Instance>(cls));
+    TValue<Float> child(thread->make_object_value<Float>(6.5));
     ASSERT_TRUE(owner->set_own_property(a, child.raw_value()).value());
     ASSERT_TRUE(owner->set_own_property(b, child.raw_value()).value());
-    ASSERT_TRUE(
-        owner->set_own_property(self, Value::from_oop(owner.get())).value());
+    ASSERT_TRUE(owner->set_own_property(self, Value::from_oop(owner)).value());
     OverflowSlots *backing = owner->overflow_storage.get();
     ASSERT_NE(nullptr, backing);
-    int32_t child_refs = child.extract()->refcount();
 
     SlabPool pool;
-    BumpHeap destination(pool, value_refcounted_ptr_tag);
+    BumpHeap destination(pool, value_collectible_ptr_tag);
     Instance *new_owner =
-        static_cast<Instance *>(copy_object_bytes(&destination, owner.get()));
+        static_cast<Instance *>(copy_object_bytes(&destination, owner));
     OverflowSlots *new_backing =
         static_cast<OverflowSlots *>(copy_object_bytes(&destination, backing));
     Float *new_child =
@@ -527,7 +493,7 @@ TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
     // Visit the backing first: repair uses the complete mapping, not discovery
     // order or mutation of source headers.
     repair_copies(thread, {{backing, new_backing},
-                           {owner.get(), new_owner},
+                           {owner, new_owner},
                            {child.extract(), new_child}});
     EXPECT_EQ(new_backing, new_owner->overflow_storage.get());
     EXPECT_EQ(Value::from_oop(new_child), new_owner->get_own_property(a));
@@ -535,7 +501,6 @@ TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
     EXPECT_EQ(Value::from_oop(new_owner), new_owner->get_own_property(self));
     EXPECT_EQ(owner->get_shape(), new_owner->get_shape());
     EXPECT_EQ(6.5, new_child->value());
-    EXPECT_EQ(child_refs, child.extract()->refcount());
 
     ASSERT_TRUE(owner->set_own_property(self, Value::None()).value());
 }

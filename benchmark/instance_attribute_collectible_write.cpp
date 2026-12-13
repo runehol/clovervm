@@ -14,7 +14,7 @@ namespace benchmark_cpp
         };
     }  // namespace
 
-    int64_t instance_attribute_refcounted_write_run(int64_t n)
+    int64_t instance_attribute_collectible_write_run(int64_t n)
     {
         Holder obj;
         Box a;
@@ -30,5 +30,5 @@ namespace benchmark_cpp
         return acc;
     }
 
-    int64_t instance_attribute_refcounted_write_items(int64_t n) { return n; }
+    int64_t instance_attribute_collectible_write_items(int64_t n) { return n; }
 }  // namespace benchmark_cpp

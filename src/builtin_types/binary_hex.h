@@ -4,6 +4,7 @@
 #include "builtin_types/bytearray.h"
 #include "builtin_types/bytes.h"
 #include "builtin_types/str.h"
+#include "memory/root.h"
 #include "runtime/thread_state.h"
 #include <algorithm>
 #include <cstdint>
@@ -55,7 +56,7 @@ namespace cl
         // Widen before negation so the minimum C int is representable.
         const size_t width =
             group < 0 ? size_t(-int64_t(group)) : size_t(group);
-        Owned<TValue<Binary>> source(receiver);
+        Root<TValue<Binary>> source(thread, receiver);
         const size_t size = view(source.value()).size();
         const size_t separators = width && size ? (size - 1) / width : 0;
         constexpr size_t limit =

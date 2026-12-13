@@ -4,15 +4,21 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Isolated collector and CloverVM layout/cache unit enumeration implemented; production copying and weak remembered-set integration remain deferred |
+| Implementation | Shape predecessors use weak repair. Inline caches use strong slots. Production copying and weak remembered sets remain deferred. |
 | Scope | Enumerated weak repair units, early resolution, exact-unit deferral, and coordinated payload invalidation |
 | Owning layers | Layout/cache code enumerates units and owns reset semantics; the generic collector owns resolution phase and deferred scheduling |
-| Validated against | CloverVM unit-enumeration working tree based on `649dca5b` (2026-10-31); earlier isolated verification recorded below |
+| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | Whole-owner deferral and the late-only owner-wide weak repair hooks |
 
 This is the weak-repair part of the
 [isolated collector/heap-adapter design](gc-collector-heap-adapter.md).
 It does not implement production weak-root or remembered-unit coverage.
+
+The [tracing cache decision](generational-copying-gc.md#inline-cache-references)
+supersedes weak repair for inline caches in both the VM and the isolated
+collector. Cache examples below illustrate the former protocol. Keep the
+generic resolver, exact-unit deferral and coordinated reset semantics.
+`Shape::previous_shape` remains a concrete weak unit in the tracing build.
 
 The separate [Lean weak-unit model](../proofs/gc/weak-repair.md) proves the
 full-selection resolver/scheduling protocol and a representative multi-field
@@ -23,17 +29,18 @@ coverage. The runtime contracts below are not discharged merely by that model.
 A weak repair unit is an addressable object, embedded struct, or standalone
 field containing one or more weak references with coordinated invalidation
 semantics. Layout code enumerates units directly; they need not be reached by
-following heap pointers. Adjacent IC entries are distinct units. Do not defer
-the entire `CodeObject` merely because one entry has an unresolved target.
+following heap pointers. Defer only the unit with an unresolved target.
 
 Most targets outside the collected space need no late work. During the object's
 scan, resolve each unit as far as possible:
 
 | Target | Early resolver | Late resolver after strong closure |
 |---|---|---|
-| Outside collected source space | Resolved to the same address | Resolved to the same address |
-| Collected source with forwarding | Resolved to its destination | Resolved to its destination |
-| Collected source without forwarding | Pending; leave untouched | Dead |
+| Outside the collection | Resolved to the same address | Resolved to the same address |
+| Collected movable source with forwarding | Resolved to its destination | Resolved to its destination |
+| Collected movable source without forwarding | Pending, leave untouched | Dead |
+| Collected stationary target already marked | Resolved to the same address | Resolved to the same address |
+| Collected stationary target initially unmarked | Pending, leave untouched | Preserve if marked by closure, otherwise dead |
 
 An old target is preserved because a young collection does not reclaim its
 storage, not because every old object is a root. Neither resolver marks or
@@ -92,8 +99,8 @@ invalidation belongs inside that callback, not a second stored callback.
 
 ### Enumeration and Exact-Unit Deferral
 
-The adapter exposes `visit_weak_units(object, visitor)`. For a `CodeObject`, its
-layout implementation visits individual entries in each cache table, for example:
+The adapter exposes `visit_weak_units(object, visitor)`. The former cache
+implementation illustrated per-entry enumeration as follows.
 
 ```cpp
 for(auto &entry: code.inline_caches.attribute_read_caches)
@@ -116,7 +123,7 @@ queue contains only unresolved units, though a pathological workload may defer
 every unit. Its allocation failure follows the same fatal policy as other
 collector allocation.
 
-In the isolated implementation, `Evacuation::drain()` scans strong slots and
+In the isolated implementation, `TracingCollector::drain()` scans strong slots and
 enumerates weak units in destination objects. `add_weak_root()` accepts explicit
 weak roots or exact units supplied by an external provider. `finish()` drains
 remaining strong work, seals tracing, and runs late repair on the deferred
@@ -148,29 +155,14 @@ owner-wide repair hook without growing the descriptor. Layouts without weak
 units do not invoke the visitor. `CloverHeapAdapter::visit_weak_units()` delegates
 to this common entry point; it still has no production copying operations.
 
-Shape enumerates one unit for its `previous_shape` field. CodeObject enumerates
-one unit per entry in all eight cache tables. Enumeration neither repairs nor
-changes ownership; the callback inspects every active weak field without
-short-circuiting Pending. Dead dominates Pending and resets the whole entry.
-Inline/invalid shape keys, null pointers, immediate tagged values, inactive
-payload arms, and native handler pointers never reach the resolver. A pending
-shape key retains its exact bits until a later repair.
+`Shape` enumerates one unit for its `previous_shape` field. The
+[layout tests](../tests/test_weak_reference_processing.cpp) verify deferral
+without mutation and check that populated code objects expose no weak units.
+The [strong slot visitor](../src/bytecode/code_object_strong_slots.h) scans
+active managed fields in all eight cache families. Cache invalidation,
+replacement and clearing still control the lifetime of native payloads.
 
-Callbacks use the entries' default-reset assignment to clear guards and payload
-together. Keyword-call reset frees its native register map; expanded-call reset
-releases its owned keyword-name plan. Successful pointer repair itself is
-RC-neutral and preserves storage class through `HeapReferenceSlot`. The caller
-must install an active thread when reset can enqueue zero-count objects, and
-must exclude reclamation, Python execution, safepoints, and table resizing.
-Resetting one entry does not invalidate another entry's repair-unit address.
-
-Existing fake-relocation tests now enumerate units and invoke their callbacks
-with a late resolver; there is no second runtime owner-wide repair path.
-Additional tests cover exact entry addresses, independent active-field counts
-across every cache family, partial repair with one adjacent deferred entry,
-pending/dead precedence, owned-plan release, and Shape backlink deferral.
-Real object movement and automatic weak remembered-unit discovery are not
-enabled or implied by this migration.
+### Historical verification before the tracing cutover
 
 CloverVM migration working-tree verification on 2026-10-31, based on
 `649dca5b`: all 92 focused layout/weak/collector tests passed. Full Debug
@@ -194,8 +186,8 @@ itself is not fault-injected.
 
 ### IC Repair and Payload Invalidation
 
-For an attribute-read IC, guards and active payload references belong to one
-unit. A schematic callback using the current entry's fields is:
+This historical example groups attribute-read guards and payload references
+in one weak unit. The current collector traces those fields strongly.
 
 ```cpp
 WeakRepairResult repair_attribute_read_ic(
@@ -244,11 +236,16 @@ owner destruction. Resetting one unit must not invalidate another queued unit;
 if weak substructures share a destruction boundary, enumerate the enclosing
 repair unit instead of overlapping independently scheduled subunits.
 
-Explicit weak roots can be enumerated as units by their root provider and use
-the same early/late protocol. Uncollected old/stable owners still require
-weak-remembered coverage of relevant exact units during minor collection; they
-are not necessarily encountered by strong copying. Strong-edge remembered sets
-alone do not cover weak-only young references. Unit registration must be updated
-or removed before storage moves, resizes, or is reclaimed, and must not itself
-keep an otherwise dead owner alive. This runtime/barrier/lifetime integration
-is a separate readiness boundary, not supplied by the copying template.
+Explicit weak roots can be enumerated as units by their root provider.
+The first tracing build visits weak units on all reachable owners.
+After strong closure, complete deferred repair before native teardown. The
+[stable sweep](../src/gc/stable_spaces.h) retires dead slots across all
+participating heaps before publishing any completed free bitmap. A weak
+alias must never observe an unrelated object in a reused slot.
+
+Only the later nursery rollout can skip old owners.
+The [young collection protocol](../proofs/gc/young-weak.md) records an old
+owner for either a strong or a weak store to a young target. Visiting that
+owner enumerates its strong cells and exact weak units. A weak-only edge
+triggers inspection without retaining the target. Keep borrowed owner records
+valid until retirement. Runtime barriers and owner lifetime remain open.
