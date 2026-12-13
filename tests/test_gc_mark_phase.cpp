@@ -6,7 +6,6 @@
 #include "builtin_types/str.h"
 #include "gc/clover_heap_adapter.h"
 #include "gc/evacuation_sources.h"
-#include "gc/stable_spaces.h"
 #include "memory/heap_constants.h"
 #include "memory/heap_construction.h"
 #include "memory/native_layout_descriptor.h"
@@ -221,7 +220,16 @@ TEST(GCMarkPhase, GeneratedGraphsMatchIndependentOracle)
     }
 }
 
-TEST(GCCloverHeapAdapter, OrdinaryCellsAreMarkedWithoutOwnershipChanges)
+// Inspect the source only while the trace observer still has both heaps.
+static cl::HeapObject *survivor(const cl::gc::CloverHeapAdapter &marks,
+                                cl::HeapObject *source)
+{
+    if(auto *copy = marks.forwarded_to(source))
+        return copy;
+    return marks.is_marked(source) ? source : nullptr;
+}
+
+TEST(GCCloverHeapAdapter, OverflowSlotsRetainAliasesFromDepartedThread)
 {
     cl::test::VmTestContext context;
     cl::ThreadState *thread = context.thread();
@@ -234,37 +242,24 @@ TEST(GCCloverHeapAdapter, OrdinaryCellsAreMarkedWithoutOwnershipChanges)
         child = other->make_object_raw<cl::Float>(3.0);
     }
     context.vm().pop_thread_for_testing();
-    cl::OverflowSlots *parent(
-        thread->make_internal_raw<cl::OverflowSlots>(3, 3));
-    cl::OverflowSlots *disconnected(
-        thread->make_internal_raw<cl::OverflowSlots>(0, 0));
-    parent->set(0, cl::Value::from_oop(child));
-    parent->set(1, cl::Value::from_oop(child));
-    parent->set(2, cl::Value::from_smi(42));
-    cl::HeapObject *parent_root = parent;
-    std::array roots = {cl::Value::None(), cl::Value::not_present(),
-                        cl::Value::from_smi(3)};
-    auto original_roots = roots;
+    cl::StackHeapRoot<cl::OverflowSlots> parent(
+        thread, thread->make_internal_raw<cl::OverflowSlots>(3, 3));
+    auto *disconnected = thread->make_internal_raw<cl::OverflowSlots>(0, 0);
+    parent.get()->set(0, cl::Value::from_oop(child));
+    parent.get()->set(1, cl::Value::from_oop(child));
+    parent.get()->set(2, cl::Value::from_smi(42));
 
-    auto selected = context.vm().stable_spaces_for_testing();
-    cl::gc::CloverHeapAdapter adapter(&selected);
-    cl::gc::StrongMarker mark(adapter);
-    mark.add_root(cl::HeapReferenceSlot(&parent_root));
-    for(cl::Value &root: roots)
-    {
-        mark.add_root(cl::HeapReferenceSlot(&root));
-    }
-    mark.drain();
+    cl::HeapObject *live_child = nullptr;
+    ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+        EXPECT_EQ(nullptr, survivor(marks, disconnected));
+        live_child = survivor(marks, child);
+    }));
 
-    EXPECT_TRUE(adapter.is_marked(parent));
-    EXPECT_TRUE(adapter.is_marked(child));
-    EXPECT_FALSE(adapter.is_marked(disconnected));
-    EXPECT_FALSE(adapter.is_marked(nullptr));
-    EXPECT_EQ(original_roots, roots);
-    EXPECT_EQ(parent, parent_root);
-    EXPECT_EQ(cl::Value::from_oop(child), parent->get(0));
-    EXPECT_EQ(cl::Value::from_oop(child), parent->get(1));
-    EXPECT_EQ(cl::Value::from_smi(42), parent->get(2));
+    ASSERT_NE(nullptr, live_child);
+    ASSERT_EQ(live_child, parent.get()->get(0).as.ptr);
+    EXPECT_EQ(parent.get()->get(0), parent.get()->get(1));
+    EXPECT_EQ(3.0, parent.get()->get(0).get_ptr<cl::Float>()->value());
+    EXPECT_EQ(cl::Value::from_smi(42), parent.get()->get(2));
 }
 
 TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
@@ -286,35 +281,35 @@ TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
     auto &expanded = caches.expanded_call_caches.back();
     expanded.binding_plan = std::make_unique<cl::ExpandedCallCachedPlan>();
     expanded.binding_plan->keyword_names.emplace_back(keyword);
-    cl::Value root = cl::Value::from_oop(code);
+    cl::StackHeapRoot<cl::CodeObject> root(thread, code);
+    cl::HeapObject *target = nullptr;
+    cl::HeapObject *name = nullptr;
+    cl::HeapObject *live_constant = nullptr;
+    ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+        target = survivor(marks, cache_only.extract());
+        name = survivor(marks, keyword.extract());
+        live_constant = survivor(marks, constant.extract());
+    }));
 
-    {
-        auto selected = context.vm().stable_spaces_for_testing();
-        cl::gc::CloverHeapAdapter adapter(&selected);
-        cl::gc::StrongMarker mark(adapter);
-        mark.add_root(cl::HeapReferenceSlot(&root));
-        mark.drain();
+    ASSERT_NE(nullptr, target);
+    ASSERT_NE(nullptr, name);
+    ASSERT_NE(nullptr, live_constant);
+    auto &live_caches = root.get()->inline_caches;
+    auto &plan = live_caches.expanded_call_caches.back().binding_plan;
+    EXPECT_EQ(target, live_caches.function_call_caches.back().guard.identity);
+    EXPECT_EQ(name, plan->keyword_names[0].value().extract());
+    ASSERT_EQ(live_constant, root.get()->constant_table.back().value().as.ptr);
 
-        EXPECT_TRUE(adapter.is_marked(code));
-        EXPECT_TRUE(adapter.is_marked(constant.extract()));
-        EXPECT_TRUE(adapter.is_marked(keyword.extract()));
-        EXPECT_TRUE(adapter.is_marked(cache_only.extract()));
-    }
-    EXPECT_EQ(cl::Value::from_oop(code), root);
-    EXPECT_EQ(constant.raw_value(), code->constant_table.back().value());
-    EXPECT_EQ(keyword, expanded.binding_plan->keyword_names[0].value());
-    EXPECT_EQ(cache_only.extract(),
-              caches.function_call_caches.back().guard.identity);
-
-    caches.clear();
-    auto selected = context.vm().stable_spaces_for_testing();
-    cl::gc::CloverHeapAdapter cleared(&selected);
-    cl::gc::StrongMarker remark(cleared);
-    remark.add_root(cl::HeapReferenceSlot(&root));
-    remark.drain();
-    EXPECT_TRUE(cleared.is_marked(constant.extract()));
-    EXPECT_FALSE(cleared.is_marked(cache_only.extract()));
-    EXPECT_FALSE(cleared.is_marked(keyword.extract()));
+    live_caches.clear();
+    ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+        EXPECT_EQ(nullptr, survivor(marks, target));
+        EXPECT_EQ(nullptr, survivor(marks, name));
+        live_constant = survivor(marks, live_constant);
+    }));
+    ASSERT_NE(nullptr, live_constant);
+    auto retained = root.get()->constant_table.back().value();
+    ASSERT_EQ(live_constant, retained.as.ptr);
+    EXPECT_EQ(5.0, retained.get_ptr<cl::Float>()->value());
 }
 
 TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)

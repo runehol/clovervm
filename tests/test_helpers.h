@@ -74,6 +74,27 @@ namespace cl::test
                        SafepointAction::Collection);
         }
 
+        // Source addresses are valid only through the first pre-sweep
+        // observation.
+        template <typename Observer> bool collect_at_safepoint(Observer observe)
+        {
+            struct State
+            {
+                Observer &observe;
+                unsigned calls = 0;
+            } state{observe};
+            vm_.set_safepoint_trace_observer_for_testing(
+                [](void *opaque, const gc::CloverHeapAdapter &marks) {
+                    auto &state = *static_cast<State *>(opaque);
+                    if(++state.calls == 1)
+                        state.observe(marks);
+                },
+                &state);
+            bool collected = collect_at_safepoint();
+            vm_.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+            return collected && state.calls == 1;
+        }
+
         Value run_file(const wchar_t *source)
         {
             Expected<CodeObject *> code =

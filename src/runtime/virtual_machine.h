@@ -44,7 +44,6 @@ namespace cl
     namespace gc
     {
         class CloverHeapAdapter;
-        class StableSpaces;
     }  // namespace gc
 
     class ThreadState;
@@ -118,7 +117,6 @@ namespace cl
             safepoint_callback_context_for_testing_ = context;
         }
 
-        gc::StableSpaces stable_spaces_for_testing() const;
         void set_allocation_budget_for_testing(size_t bytes)
         {
             allocation_pressure_.set_budget(bytes);

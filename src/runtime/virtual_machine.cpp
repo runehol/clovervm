@@ -672,11 +672,6 @@ namespace cl
         threads.pop_back();
     }
 
-    gc::StableSpaces VirtualMachine::stable_spaces_for_testing() const
-    {
-        return gc::StableSpaces(stable_heap_inventory());
-    }
-
     void VirtualMachine::trace_roots(gc::CloverHeapAdapter &adapter)
     {
         gc::TracingCollector collector(adapter);
