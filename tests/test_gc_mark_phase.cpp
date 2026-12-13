@@ -498,7 +498,12 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
     };
     auto &young = thread.young_heap_for_testing();
     auto *local = make_young(young, 1.25);
-    cl::ScopedRoot local_root(thread, cl::HeapReferenceSlot(&local));
+    cl::RegisteredBorrowedHeapRoot<cl::Float> local_root(&thread, &local);
+    cl::BorrowedHeap<cl::Float> local_view(&local);
+    cl::StackHeapRoot<cl::Float> local_copy(&thread, local);
+    cl::Value alias = cl::Value::from_oop(local);
+    cl::RegisteredBorrowedRoot<> alias_root(&thread, &alias);
+    cl::Borrowed<> alias_view(&alias);
     auto *list = thread.make_object_raw<cl::List>();
     cl::ScopedRoot list_root(thread, cl::HeapReferenceSlot(&list));
     list->append(cl::Value::from_oop(local));
@@ -506,6 +511,8 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
     auto *other = make_young(departed, 2.5);
     cl::StackRoot<cl::TValue<cl::Float>> other_root(
         &thread, cl::TValue<cl::Float>::from_oop(other));
+    cl::RegisteredRoot<> other_value(&thread, other_root.raw_value());
+    cl::RegisteredHeapRoot<cl::Float> other_heap(&thread, other);
     auto *dedicated = departed.allocate(cl::DefaultSlabSize);
     vm.pop_thread_for_testing();
 
@@ -523,6 +530,13 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
         ASSERT_NE(other_before, other_root.extract());
         ASSERT_TRUE(old.contains(local));
         ASSERT_TRUE(old.contains(other_root.extract()));
+        EXPECT_EQ(local, local_root.get());
+        EXPECT_EQ(local, local_view.get());
+        EXPECT_EQ(local, local_copy.get());
+        EXPECT_EQ(cl::Value::from_oop(local), alias_root.value());
+        EXPECT_EQ(cl::Value::from_oop(local), alias_view.value());
+        EXPECT_EQ(other_root.raw_value(), other_value.value());
+        EXPECT_EQ(other_root.extract(), other_heap.get());
         EXPECT_EQ(1.25, local->value());
         EXPECT_EQ(2.5, other_root.extract()->value());
         EXPECT_EQ(cl::Value::from_oop(local), list->item_unchecked(0));

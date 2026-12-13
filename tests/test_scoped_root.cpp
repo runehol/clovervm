@@ -28,13 +28,63 @@ static_assert(!std::is_copy_assignable_v<ScopedRoot>);
 static_assert(!std::is_move_constructible_v<ScopedRoot>);
 static_assert(!std::is_move_assignable_v<ScopedRoot>);
 static_assert(!std::is_constructible_v<StackRoot<Value>, Value>);
-static_assert(!std::is_copy_constructible_v<StackRoot<Value>>);
-static_assert(!std::is_copy_assignable_v<StackRoot<Value>>);
-static_assert(!std::is_move_constructible_v<StackRoot<Value>>);
-static_assert(!std::is_move_assignable_v<StackRoot<Value>>);
 
 namespace
 {
+    template <typename T>
+    concept FixedRegistration =
+        !std::is_copy_constructible_v<T> && !std::is_move_constructible_v<T> &&
+        !std::is_copy_assignable_v<T> && !std::is_move_assignable_v<T>;
+
+    template <typename T>
+    concept CopyableView =
+        std::is_copy_constructible_v<T> && !std::is_copy_assignable_v<T> &&
+        !std::is_move_assignable_v<T>;
+
+    template <typename T>
+    concept Extractable = requires(const T &root) { root.extract(); };
+
+    template <typename T, typename Initial>
+    concept DirectAllocation = requires(ThreadState *thread, Initial initial) {
+        new T(thread, initial);
+    };
+
+    template <template <typename...> class Wrapper, typename... Args>
+    concept AcceptsTypes = requires { typename Wrapper<Args...>; };
+
+    static_assert(!AcceptsTypes<Root, Value> &&
+                  !AcceptsTypes<HeapRoot, HeapObject>);
+    static_assert(!AcceptsTypes<root_detail::RegisteredBorrowedStorage> &&
+                  !AcceptsTypes<root_detail::UnregisteredBorrowedStorage>);
+    static_assert(!AcceptsTypes<StackRoot, Float *> &&
+                  !AcceptsTypes<StackHeapRoot, Value>);
+
+    static_assert(FixedRegistration<StackRoot<>> &&
+                  FixedRegistration<StackHeapRoot<>>);
+    static_assert(FixedRegistration<RegisteredRoot<>> &&
+                  FixedRegistration<RegisteredHeapRoot<>>);
+    static_assert(FixedRegistration<RegisteredBorrowedRoot<>> &&
+                  FixedRegistration<RegisteredBorrowedHeapRoot<>>);
+    static_assert(CopyableView<Borrowed<>> && CopyableView<BorrowedHeap<>>);
+    static_assert(!Extractable<StackRoot<>> &&
+                  Extractable<StackRoot<TValue<Float>>>);
+    static_assert(!DirectAllocation<StackRoot<>, Value> &&
+                  DirectAllocation<RegisteredRoot<>, Value>);
+    static_assert(!DirectAllocation<StackHeapRoot<>, HeapObject *> &&
+                  DirectAllocation<RegisteredHeapRoot<>, HeapObject *>);
+    static_assert(!std::is_constructible_v<StackRoot<>, ThreadState *>);
+    static_assert(!std::is_constructible_v<Borrowed<>, ThreadState *, Value *>);
+    static_assert(!std::is_constructible_v<BorrowedHeap<>, Float **>);
+    static_assert(
+        !std::is_constructible_v<RegisteredBorrowedRoot<TValue<Float>>,
+                                 ThreadState *, Value *>);
+    static_assert(!std::is_constructible_v<RegisteredBorrowedHeapRoot<Float>,
+                                           ThreadState *, std::nullptr_t>);
+    static_assert(sizeof(StackRoot<>) == sizeof(root_detail::StackOwned));
+    static_assert(sizeof(RegisteredHeapRoot<>) ==
+                  sizeof(root_detail::RegisteredOwned));
+    static_assert(sizeof(BorrowedHeap<>) == sizeof(HeapObject *));
+
     std::vector<HeapObject *> native_roots(const ThreadState &thread)
     {
         std::vector<HeapObject *> roots;
@@ -88,13 +138,14 @@ TEST(RootPolicy, MixedStackSlotsAndLegacyRoots)
             EXPECT_EQ(
                 (std::vector<HeapObject *>{first.extract(), second.extract()}),
                 native_roots(*thread));
-            StackRoot<Value> legacy(thread, first.raw_value());
+            Value external = first.raw_value();
+            ScopedRoot legacy(*thread, HeapReferenceSlot(&external));
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 if(slot.load_pointer() == first.extract())
                     slot.rewrite_pointer(second.extract());
             });
             EXPECT_EQ(second.extract(), heap.heap_slot());
-            EXPECT_EQ(second.raw_value(), legacy.value());
+            EXPECT_EQ(second.raw_value(), external);
         }
         EXPECT_EQ((std::vector<HeapObject *>{second.extract()}),
                   native_roots(*thread));
@@ -202,6 +253,73 @@ TEST(RootPolicy, RejectsOutOfOrderPopAndOutstandingRegistrations)
     context.vm().pop_thread_for_testing();
 }
 #endif
+
+TEST(Root, BorrowedCopiesWriteThroughWithoutRegistering)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto first = thread->make_object_value<Float>(1);
+    auto second = thread->make_object_value<Float>(2);
+    auto cell = first;
+    Borrowed<TValue<Float>> view(&cell);
+    auto copy = view;
+    copy = second;
+    EXPECT_EQ(second, cell);
+    EXPECT_EQ(second, *view);
+    EXPECT_EQ(second.extract(), view.extract());
+    Float *pointer = nullptr;
+    BorrowedHeap<Float> heap(&pointer);
+    auto heap_copy = heap;
+    heap_copy = first.extract();
+    EXPECT_EQ(first.extract(), pointer);
+    EXPECT_EQ(first.extract(), heap.get());
+    EXPECT_TRUE(native_roots(*thread).empty());
+}
+
+TEST(Root, RegisteredAliasesAndValueConversions)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto first = thread->make_object_value<Float>(1);
+    auto second = thread->make_object_value<Float>(2);
+    RegisteredRoot<TValue<Float>> owned(thread, first);
+    RegisteredBorrowedRoot<TValue<Float>> external(thread, &first);
+    RegisteredBorrowedRoot<TValue<Float>> alias(thread, &first);
+    EXPECT_EQ(2u, native_roots(*thread).size());
+    external = second;
+    TValue<Float> converted = alias;
+    EXPECT_EQ(second, converted);
+    EXPECT_NE(*owned, alias);
+    owned = converted;
+    EXPECT_EQ(owned, alias);
+    StackRoot<Optional<TValue<Float>>> optional(thread);
+    EXPECT_TRUE(optional.value().is_none());
+    optional = Optional<TValue<Float>>::some(converted);
+    EXPECT_EQ(second, optional.value().value());
+}
+
+TEST(Root, HeapPointerConversionsAndNullAssignment)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto *object = thread->make_object_raw<Float>(3.5);
+    StackHeapRoot<Float> stack(thread);
+    EXPECT_EQ(stack, nullptr);
+    stack = object;
+    HeapPtr<Float> ptr = stack;
+    RegisteredHeapRoot<Float> registered(thread, ptr);
+    EXPECT_TRUE(registered);
+    EXPECT_NE(registered, nullptr);
+    EXPECT_EQ(3.5, registered->value());
+    EXPECT_EQ(object, registered.extract());
+    registered = nullptr;
+    EXPECT_FALSE(registered);
+    registered = ptr;
+    EXPECT_EQ(object, registered.get());
+    StackHeapRoot<> generic(thread, nullptr);
+    generic = object;
+    EXPECT_EQ(object, generic.get());
+}
 
 TEST(Root, TypedAssignmentAndDestruction)
 {

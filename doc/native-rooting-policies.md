@@ -35,7 +35,8 @@ Only these eight convenience aliases have default template arguments.
 The policy types and their storage helpers have no template defaults.
 Both typing wrappers require explicit type and policy arguments. This rule
 concerns template arguments, independently of constructor overloads.
-Each wrapper contains one policy object. The type layer controls construction, assignment and access.
+Each wrapper contains one policy object. The type layer controls
+construction, assignment and access.
 The three rooting policies take an explicit `ThreadState *` and register the
 cell for their lifetime.
 
@@ -44,28 +45,32 @@ template <typename T, typename Policy> class Root;
 template <typename T, typename Policy> class HeapRoot;
 
 template <typename T = Value>
-using StackRoot = Root<T, StackOwned>;
+using StackRoot = Root<T, root_detail::StackOwned>;
 
 template <typename T = Value>
-using RegisteredRoot = Root<T, RegisteredOwned>;
+using RegisteredRoot = Root<T, root_detail::RegisteredOwned>;
 
 template <typename T = Value>
-using RegisteredBorrowedRoot = Root<T, RegisteredBorrowed>;
+using RegisteredBorrowedRoot =
+    Root<T, root_detail::RegisteredBorrowedStorage<T>>;
 
 template <typename T = Value>
-using Borrowed = Root<T, UnregisteredBorrowed>;
+using Borrowed =
+    Root<T, root_detail::UnregisteredBorrowedStorage<T>>;
 
 template <typename T = HeapObject>
-using StackHeapRoot = HeapRoot<T, StackOwned>;
+using StackHeapRoot = HeapRoot<T, root_detail::StackOwned>;
 
 template <typename T = HeapObject>
-using RegisteredHeapRoot = HeapRoot<T, RegisteredOwned>;
+using RegisteredHeapRoot = HeapRoot<T, root_detail::RegisteredOwned>;
 
 template <typename T = HeapObject>
-using RegisteredBorrowedHeapRoot = HeapRoot<T, RegisteredBorrowed>;
+using RegisteredBorrowedHeapRoot =
+    HeapRoot<T, root_detail::RegisteredBorrowedStorage<T *>>;
 
 template <typename T = HeapObject>
-using BorrowedHeap = HeapRoot<T, UnregisteredBorrowed>;
+using BorrowedHeap =
+    HeapRoot<T, root_detail::UnregisteredBorrowedStorage<T *>>;
 ```
 
 | Policy | Cell | Registration lifetime | Thread inventory |
@@ -148,7 +153,8 @@ Owned constructors take the thread first. Mirror Member's default
 initialization only for default-constructible `T` other than `Value`.
 Owned heap roots can start null or accept `nullptr`, `T *` or `HeapPtr<T>`.
 Borrowing always requires a real slot address, even for a null referent.
-Keep the existing prohibition on direct `new` and `new[]` for stack roots.
+An empty private base, `root_detail::RootAllocation<Policy>`, deletes direct
+`new` and `new[]` only for stack roots. The storage policy remains a member.
 Conversions and extraction yield snapshots with no registration of their own.
 
 ### Borrowed cell types and lifetimes
@@ -171,10 +177,17 @@ after re-entry before using the object.
 
 ### Pure borrowing
 
-`Borrowed` takes only the slot address. It stores no thread pointer, performs
-no registration or removal and never changes a registration count. It is a
-one-word typed view. Reads observe the current cell contents and assignment
-writes through to that cell. It is independent of stack order.
+`Borrowed` and `BorrowedHeap` store only the slot address. Copy construction
+creates another view of that cell without registering it. Same-type copy
+assignment is deleted to prevent accidental rebinding. Assign a value or
+pointer to update the original cell.
+
+```cpp
+Borrowed<> view(&value);
+auto copy = view;            // Both views address the same cell.
+copy = Value::None();        // Updates value.
+// copy = view;              // Rejected.
+```
 
 In the example above, `code_alias` registers the variable `jit_code`.
 `code_view` observes a collector rewrite of that same variable. Destroying
@@ -278,13 +291,12 @@ and GC visitation erase the slot address.
 
 ### Stack
 
-[Today's Root](../src/memory/root.h) embeds a Value and a
-[ScopedRoot](../src/memory/scoped_root.h) pointing back to that Value.
-The [new stack node](../src/memory/root_policy.h) contains the cell itself.
+Both [stack aliases](../src/memory/root.h) contain a
+[stack node](../src/memory/root_policy.h) with an inline cell.
 Push by saving the thread's head and installing the node. Pop by asserting
 that the node is the head and restoring its predecessor.
-All stack roots on a thread share one LIFO order
-across both type families. There is no borrowed stack policy.
+StackRoot and StackHeapRoot share one LIFO order per thread. The legacy
+[ScopedRoot](../src/memory/scoped_root.h) chain remains separate until step 4.
 
 ### Arbitrary removal
 
@@ -342,10 +354,8 @@ one-word cells. It does not permit arbitrary C++ union type punning.
 ## Implementation plan
 
 Work in dependency order. Check off a step only after its checks pass.
-Steps 3 and 4 form one buildable change because the current one-argument
-`Root<T>` and the proposed two-argument wrapper share a name. Keep the
-existing API intact through step 2. No temporary default policy or
-compatibility alias is needed.
+Steps 3a, 3b and 4 each build independently. Keep the mechanical rename
+separate from the storage change so the latter can be reviewed in isolation.
 
 ### 1. Establish the storage and access contracts
 
@@ -380,20 +390,39 @@ and thread tests and all 2,622 tests run by `ninja -C build-debug all check`.
 An optimized AArch64 probe of mixed stack registration showed only loads
 and stores for push and pop, with no allocation or map calls.
 
-### 3. Introduce the wrappers and migrate owned roots together
+### 3a. Rename owned roots mechanically
 
-**Scope decision before steps 3 and 4.** Obtain explicit approval for the
-[interpreter](../src/runtime/interpreter.cpp) call sites, including the
-owned-root renames. Follow the [runtime instructions](../src/runtime/AGENTS.md).
-Steps 1 and 2 can be verified independently of that decision.
+- [x] Add a temporary `StackRoot<T = Value>` alias for the existing `Root<T>`.
+  Replace every one-argument use in sources and tests, including the four
+  [interpreter](../src/runtime/interpreter.cpp) declarations. Preserve all
+  template arguments, construction order and reload sites. Verify that
+  reversing the rename and formatting restores the original callers, then
+  run `ninja -C build-debug all check`.
 
-- [ ] Implement the two typing wrappers and all eight aliases. Replace every
-  one-argument `Root<T>` use in sources and tests with `StackRoot<T>`.
-  Preserve the explicit thread, construction order and reload sites.
+Step 3a landed in `5247c30d`. Reversing the 652 replacements and formatting
+restored all 61 caller files exactly. All 2,622 regular Debug tests passed.
+
+### 3b. Implement the typed wrappers
+
+Keep the implementation in [root.h](../src/memory/root.h). Each wrapper
+stores one policy by value. Constrain its constructors to the chosen policy.
+Owned value roots store `value.raw_value()` and reconstruct `T` on read.
+Borrowed roots access a real `T` or `T *` cell directly. Keep the public
+aliases above as the call-site boundary. No new thread or collector state
+is needed. Leave ScopedRoot and its visitor intact through this step.
+
+Preserve copy-list initialization of stack root arrays in
+[interpreter tests](../tests/test_interpreter.cpp) and the optional typed
+roots in [expanded calls](../src/runtime/expanded_call.cpp). Check that
+copy construction preserves the borrowed address, same-type assignment is
+rejected and assigning a value through either view updates the same cell.
+
+- [x] Implement the two typing wrappers and all eight aliases. Replace the
+  temporary alias with `StackRoot<T> = Root<T, root_detail::StackOwned>`.
   Verify all eight alias defaults and explicit specializations, the absence
   of defaults below the alias layer, constructor constraints, conversions,
   assignment, extraction and the copy/move restrictions on registrations.
-- [ ] Extend the [repeated movement test](../tests/test_gc_mark_phase.cpp)
+- [x] Extend the [repeated movement test](../tests/test_gc_mark_phase.cpp)
   with owned value and heap roots plus borrowed variables. Force two moves
   of test objects. Check rewritten aliases, including a pure view over an
   independently registered variable. Verify an unregistered view alone
@@ -401,7 +430,14 @@ Steps 1 and 2 can be verified independently of that decision.
   [JIT code object](../tests/test_jit_code_object.cpp) through HeapRoot
   without admitting its layout for movement.
 
+Step 3b verification passed 73 focused tests and all 2,626 regular Debug
+tests. An optimized AArch64 probe checked the default type and size of each
+alias and confirmed that stack registration remained allocation-free.
+
 ### 4. Replace external slot registrations and retire ScopedRoot
+
+Obtain separate approval for interpreter changes beyond the step 3a
+renames. Follow the [runtime instructions](../src/runtime/AGENTS.md).
 
 - [ ] Classify every ScopedRoot use by the cell read after re-entry. Start
   with [call targets](../src/runtime/call_target.cpp) and
@@ -410,9 +446,19 @@ Steps 1 and 2 can be verified independently of that decision.
   borrowing where the original cell must be repaired and native map
   allocation is acceptable. Use a pure view only when an independent
   scanner already covers that exact cell.
-- [ ] Trace the interpreter callback frame, accumulator, code pointer and
-  operand array through nested calls. An owned copy alone leaves the
-  original variable stale. Verify resumed reads and any required write-back
+- [ ] In [run_generic_operator_step](../src/runtime/operator_walk.cpp),
+  replace the temporary operand array with three named `StackRoot<>` locals
+  in original operand order. Pass each by `const StackRoot<> &` to
+  [invoke_operator_candidate_slow](../src/runtime/interpreter.h). Select
+  the receiver by operand order and read the arguments from the roots after
+  descriptor binding. Copy all three repaired values back before handling
+  the call outcome, including binding failure and `NotImplemented` retries.
+  Keep this work inside the generic step so trusted handlers and direct
+  function dispatch incur no additional rooting. Verify
+  `inplace_operator_retry_reloads_operands_after_reentry` and cover reflected
+  arguments and the third operand across binding.
+- [ ] Trace the interpreter callback frame, accumulator and code pointer
+  through nested calls. Verify resumed reads and any required write-back
   with [interpreter rewrite tests](../tests/test_interpreter.cpp). Preserve
   committed state, dispatch shape and allocation-free paths. Stop for a
   design decision if a path needs in-place repair and cannot allocate.

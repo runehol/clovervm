@@ -1,4 +1,5 @@
 #include "bytecode/code_object.h"
+#include "gc/clover_heap_adapter.h"
 #include "jit/code_cache.h"
 #include "jit/jit_code_object.h"
 #include "jit/jit_config.h"
@@ -77,6 +78,39 @@ namespace cl::jit
         ASSERT_EQ(JitCodeObject::destroy, descriptor.destroy);
         descriptor.destroy(jit_code);
         EXPECT_EQ(child.raw_value(), published.tagged_values()[0]);
+    }
+
+    TEST(JitCodeObject, StackHeapRootKeepsUnpublishedCodeAndConstantsAlive)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope activation(thread);
+        auto child = thread->make_object_value<String>(L"pool");
+        auto published =
+            publish_test_code(thread->code_cache(), child.raw_value());
+        StackHeapRoot<JitCodeObject> root(
+            thread,
+            thread->make_internal_raw<JitCodeObject>(
+                published.code(), test_interpreter_tail_entry_thunk(),
+                published.constant_pool(), published.tagged_value_count(),
+                published.encoded_code_size(), 0));
+        struct Observation
+        {
+            JitCodeObject *code;
+            String *constant;
+            bool visited = false;
+        } state{root.get(), child.extract()};
+        context.vm().set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &marks) {
+                auto &observation = *static_cast<Observation *>(opaque);
+                observation.visited = true;
+                EXPECT_TRUE(marks.is_marked(observation.code));
+                EXPECT_TRUE(marks.is_marked(observation.constant));
+            },
+            &state);
+        EXPECT_TRUE(context.collect_at_safepoint());
+        context.vm().set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_TRUE(state.visited);
     }
 
     TEST(JitCodeObject, IsPublishedIntoCodeObjectSeparately)
