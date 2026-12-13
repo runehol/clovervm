@@ -6,6 +6,7 @@
 #include "builtin_types/str.h"
 #include "import_system/import_system.h"
 #include "memory/native_root_slots.h"
+#include "memory/root.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
 #include <filesystem>
@@ -319,6 +320,98 @@ TEST(ImportSystem, ImportModuleAbsoluteReturnsExistingSysModulesValue)
               import_module_absolute(context.thread(), name));
 }
 
+TEST(ImportSystem, SysModulesHitComparesOnceBeforeAndAfterExecution)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    TemporaryImportRoot root;
+    root.write_file(L"single_probe.py", R"(
+import sys
+class Key:
+    def __hash__(self):
+        return hash('single_probe')
+    def __eq__(self, other):
+        calls.append(other)
+        return other == 'single_probe'
+calls = []
+del sys.modules['single_probe']
+sys.modules[Key()] = calls
+)");
+    List *path = make_sys_path(context);
+    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    replace_sys_path(context, path);
+
+    StackRoot<TValue<String>> name(context.thread(),
+                                   module_name(context, L"single_probe"));
+    Value loaded = import_module_absolute(context.thread(), name.value());
+    ASSERT_TRUE(has_native_layout<List>(loaded));
+    StackRoot<TValue<List>> calls(context.thread(),
+                                  TValue<List>::from_value_assumed(loaded));
+    ASSERT_EQ(1u, calls.extract()->size());
+    EXPECT_EQ(name.raw_value(), calls.extract()->item_unchecked(0));
+    Value cached = import_module_absolute(context.thread(), name.value());
+    EXPECT_EQ(calls.raw_value(), cached);
+    ASSERT_EQ(2u, calls.extract()->size());
+    EXPECT_EQ(name.raw_value(), calls.extract()->item_unchecked(1));
+}
+
+TEST(ImportSystem, SysModulesLookupReloadsSearchPathAfterEquality)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    TemporaryImportRoot root;
+    root.write_file(L"relocated.py", "answer = 42\n");
+    ASSERT_EQ(Value::True(), context.run_file(LR"(
+import sys
+class Collision:
+    def __hash__(self):
+        return hash('relocated')
+    def __eq__(self, other):
+        scratch = bytearray(128 * 1024)
+        return False
+sys.modules[Collision()] = None
+True
+)"));
+    List *empty = make_sys_path(context);
+    replace_sys_path(context, empty);
+    StackHeapRoot<List> replacement(thread, make_sys_path(context));
+    replacement->append(
+        module_name(context, root.path.wstring().c_str()).raw_value());
+    struct Rewrite
+    {
+        List *original;
+        StackHeapRoot<List> &replacement;
+        bool done = false;
+    } state{empty, replacement};
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+           uint32_t, const PublishedFrameState &) {
+            auto &state = *static_cast<Rewrite *>(opaque);
+            if(state.done ||
+               !thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                if(slot.load_pointer() == state.original)
+                {
+                    slot.rewrite_pointer(state.replacement.get());
+                    state.done = true;
+                }
+            });
+        },
+        &state);
+    Value imported =
+        import_module_absolute(thread, module_name(context, L"relocated"));
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    ASSERT_TRUE(state.done);
+    ASSERT_TRUE(has_native_layout<ModuleObject>(imported));
+    EXPECT_EQ(
+        Value::from_smi(42),
+        module_attr(context, imported.get_ptr<ModuleObject>(), L"answer"));
+}
+
 TEST(ImportSystem, ImportModuleAbsoluteRaisesWhenSysModulesValueIsNone)
 {
     test::VmTestContext context;
@@ -355,6 +448,28 @@ TEST(ImportSystem, ImportModuleAbsoluteReturnsSysModulesReplacementAfterExec)
     Value imported = import_module_absolute(context.thread(), name);
     EXPECT_EQ(Value::from_smi(42), imported);
     EXPECT_EQ(Value::from_smi(42), sys_modules_get(context, name));
+}
+
+TEST(ImportSystem, RemovedSysModulesEntryAfterExecutionRaisesImportError)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    TemporaryImportRoot root;
+    root.write_file(L"removed.py", "import sys\ndel sys.modules['removed']\n");
+    List *path = make_sys_path(context);
+    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    replace_sys_path(context, path);
+
+    Value result =
+        import_module_absolute(thread, module_name(context, L"removed"));
+    ASSERT_TRUE(result.is_exception_marker());
+    ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
+    auto exception = thread->pending_exception_object();
+    EXPECT_EQ(thread->class_for_builtin_name(L"ImportError"),
+              exception.extract()->get_shape()->get_class());
+    EXPECT_EQ(L"loader removed module from sys.modules during import",
+              value_as_wstring(test::native_exception_message(exception)));
 }
 
 TEST(ImportSystem, ImportModuleAbsoluteInstallsPackagePath)
