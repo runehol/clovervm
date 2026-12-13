@@ -4,6 +4,7 @@
 #include "runtime/thread_state.h"
 
 #include <cassert>
+#include <concepts>
 #include <cstddef>
 #include <type_traits>
 
@@ -104,6 +105,17 @@ namespace cl::root_detail
         {
             assert(address != nullptr);
         }
+        // A pure value view can also address the Value subobject of a typed
+        // external slot. An owning root already stores a Value directly.
+        template <typename T>
+        explicit UnregisteredBorrowedStorage(T *address)
+        requires(std::same_as<Slot, Value> && IsValueLikeConcept<T> &&
+                 !std::same_as<T, Value>)
+        {
+            assert(address != nullptr);
+            address_ = &address->value_;
+        }
+
         Slot &value_slot()
         requires(!std::is_pointer_v<Slot>)
         {

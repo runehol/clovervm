@@ -26,6 +26,7 @@ namespace cl
             void *operator new(size_t) = delete;
             void *operator new[](size_t) = delete;
         };
+        using ValueView = UnregisteredBorrowedStorage<Value>;
     }  // namespace root_detail
 
     // Registered cells must stay at a fixed address. Only a pure view can
@@ -61,15 +62,22 @@ namespace cl
         }
 
         explicit Root(std::same_as<T *> auto address)
-        requires std::same_as<Policy,
-                              root_detail::UnregisteredBorrowedStorage<T>>
+        requires std::same_as<Policy, root_detail::ValueView>
             : policy_(address)
         {
         }
 
+        [[nodiscard]] Root<T, root_detail::ValueView> borrow() &
+        requires(!std::same_as<Policy, root_detail::ValueView>)
+        {
+            return Root<T, root_detail::ValueView>(
+                root_detail::ValueView(&policy_.value_slot()));
+        }
+
         Root &operator=(T value)
         {
-            if constexpr(root_detail::Owned<Policy>)
+            if constexpr(root_detail::Owned<Policy> ||
+                         std::same_as<Policy, root_detail::ValueView>)
                 policy_.value_slot() = value.raw_value();
             else
                 policy_.value_slot() = value;
@@ -80,7 +88,8 @@ namespace cl
 
         T value() const
         {
-            if constexpr(root_detail::Owned<Policy>)
+            if constexpr(root_detail::Owned<Policy> ||
+                         std::same_as<Policy, root_detail::ValueView>)
                 return T::from_value_unchecked(policy_.value_slot());
             else
                 return policy_.value_slot();
@@ -95,6 +104,16 @@ namespace cl
         }
 
     private:
+        friend class Root<T, root_detail::StackOwned>;
+        friend class Root<T, root_detail::RegisteredOwned>;
+        friend class Root<T, root_detail::RegisteredBorrowedStorage<T>>;
+
+        explicit Root(root_detail::ValueView view)
+        requires std::same_as<Policy, root_detail::ValueView>
+            : policy_(view)
+        {
+        }
+
         Policy policy_;
     };
 
@@ -172,7 +191,7 @@ namespace cl
         Root<T, root_detail::RegisteredBorrowedStorage<T>>;
 
     template <typename T = Value>
-    using Borrowed = Root<T, root_detail::UnregisteredBorrowedStorage<T>>;
+    using Borrowed = Root<T, root_detail::ValueView>;
 
     template <typename T = HeapObject>
     using StackHeapRoot = HeapRoot<T, root_detail::StackOwned>;

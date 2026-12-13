@@ -7,7 +7,7 @@
 | Implementation | Implemented |
 | Scope | Thread-local C++ roots for tagged values and VM heap pointers |
 | Owning layers | Memory defines typed access and registration lifetimes. ThreadState owns the root inventories. GC visits writable slots. |
-| Validated against | `3537f790` (2026-12-13) |
+| Validated against | `23374973` plus the `Root::borrow()` tests (2026-12-13) |
 | Supersedes | N/A |
 
 A native root makes a writable cell visible to the collector. The collector
@@ -86,11 +86,16 @@ the view. Across a safepoint, an independent root or scanner must cover
 the viewed pointer stale.
 
 ```cpp
-RegisteredBorrowedRoot<> registration(thread, &value);
-Borrowed<> view(&value);
-auto copy = view;          // Both views address the same cell.
-copy = Value::None();      // Updates value through the view.
+StackRoot<> owner(thread, value);
+Borrowed<> view = owner.borrow();
+auto copy = view;         // Both views address the same cell.
+copy = Value::None();     // Updates owner through the view.
 ```
+
+Call `root.borrow()` on a mutable stack, registered or registered-borrowed
+value root to get a `Borrowed<T>` with the same type. Keep the root alive
+through the last use of the view. A temporary root cannot lend its slot.
+Use `Borrowed<> view(&value)` for an independently owned external cell.
 
 Copy construction preserves the address. Same-type copy assignment is
 deleted to prevent accidental rebinding. Assigning a value or pointer
@@ -146,8 +151,10 @@ uses only the matching internal accessor, `value_slot()` or `heap_slot()`.
 Value wrappers store `raw_value()` and reconstruct `T` on read. Heap
 wrappers store a base pointer and recover the declared subtype on read.
 
-Borrowed storage preserves the caller's exact type. A `TValue<U>` cell
-requires a `TValue<U> *`. A pointer variable of type `U *` requires a
+The public constructor requires the exact external type, e.g. `TValue<U> *`
+for a `TValue<U>` cell. A pure value view stores the address of the actual
+`Value` inside that cell or the owning root. It reconstructs `T` on reads
+and writes through the same address. A pointer variable of type `U *` requires a
 `U **`. Never reinterpret a derived pointer variable as `HeapObject **`.
 
 ## What the collector sees

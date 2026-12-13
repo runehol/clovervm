@@ -60,6 +60,15 @@ namespace
                   FixedRegistration<RegisteredHeapRoot<>>);
     static_assert(FixedRegistration<RegisteredBorrowedRoot<>> &&
                   FixedRegistration<RegisteredBorrowedHeapRoot<>>);
+    template <typename T>
+    concept CanBorrow = requires(T &&root) { std::forward<T>(root).borrow(); };
+
+    static_assert(CanBorrow<StackRoot<> &>);
+    static_assert(!CanBorrow<StackRoot<>> && !CanBorrow<const StackRoot<> &>);
+    static_assert(!CanBorrow<RegisteredRoot<>> &&
+                  !CanBorrow<RegisteredBorrowedRoot<>>);
+    static_assert(!std::is_constructible_v<Borrowed<TValue<Float>>, Value *>);
+    static_assert(sizeof(Borrowed<TValue<Float>>) == sizeof(Value *));
     static_assert(CopyableView<Borrowed<>> && CopyableView<BorrowedHeap<>>);
     static_assert(!Extractable<StackRoot<>> &&
                   Extractable<StackRoot<TValue<Float>>>);
@@ -269,6 +278,66 @@ TEST(Root, BorrowedCopiesWriteThroughWithoutRegistering)
     EXPECT_EQ(first.extract(), pointer);
     EXPECT_EQ(first.extract(), heap.get());
     EXPECT_TRUE(native_roots(*thread).empty());
+}
+
+TEST(Root, BorrowFollowsTheOriginalSlotAcrossRewrites)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto first = thread->make_object_value<Float>(1);
+    auto second = thread->make_object_value<Float>(2);
+    auto check = [&](auto &root) {
+        auto view = root.borrow();
+        static_assert(std::same_as<decltype(view), Borrowed<TValue<Float>>>);
+        view = second;
+        EXPECT_EQ(second, root.value());
+        size_t visits = 0;
+        thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+            EXPECT_EQ(second.extract(), slot.load_pointer());
+            slot.rewrite_pointer(first.extract());
+            ++visits;
+        });
+        EXPECT_EQ(1u, visits);
+        EXPECT_EQ(first, view.value());
+    };
+    {
+        StackRoot<TValue<Float>> root(thread, first);
+        check(root);
+    }
+    {
+        RegisteredRoot<TValue<Float>> root(thread, first);
+        check(root);
+    }
+    {
+        auto cell = first;
+        RegisteredBorrowedRoot<TValue<Float>> root(thread, &cell);
+        check(root);
+        root.borrow() = second;
+        EXPECT_EQ(second, cell);
+    }
+    StackRoot<> value(thread, Value::None());
+    Borrowed<> view = value.borrow();
+    value = Value::from_smi(42);
+    EXPECT_EQ(value.value(), view.value());
+}
+
+TEST(Root, BorrowsExternalOptionalAndExpectedValueCells)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto first = thread->make_object_value<Float>(1);
+    using MaybeFloat = Optional<TValue<Float>>;
+    auto cell = MaybeFloat::none();
+    RegisteredBorrowedRoot<MaybeFloat> root(thread, &cell);
+    auto view = root.borrow();
+    view = MaybeFloat::some(first);
+    EXPECT_EQ(first, cell.value());
+    cell = MaybeFloat::none();
+    EXPECT_TRUE(view.value().is_none());
+
+    auto result = Expected<TValue<Float>>::ok(first);
+    Borrowed<Expected<TValue<Float>>> result_view(&result);
+    EXPECT_EQ(first, result_view.value().value());
 }
 
 TEST(Root, RegisteredAliasesAndValueConversions)
