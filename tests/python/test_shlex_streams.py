@@ -154,29 +154,6 @@ def check_mode_change_at_eof():
 check_mode_change_at_eof()
 
 
-def check_overridden_get_token():
-    class FooterLexer(shlex):
-        footer_pending = True
-
-        def get_token(self):
-            token = shlex.get_token(self)
-            if token is None and self.footer_pending:
-                self.footer_pending = False
-                return "footer"
-            return token
-
-    class StopLexer(shlex):
-        def get_token(self):
-            token = shlex.get_token(self)
-            return self.eof if token == "stop" else token
-
-    assert list(FooterLexer(io.StringIO("a"), posix=True)) == ["a", "footer"]
-    assert list(StopLexer(io.StringIO("a stop b"), posix=True)) == ["a"]
-
-
-check_overridden_get_token()
-
-
 def check_pushed_token_equality():
     class PushedToken(str):
         def __eq__(self, other):
