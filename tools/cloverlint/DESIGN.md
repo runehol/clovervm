@@ -128,7 +128,6 @@ class SafepointAnalysis
 public:
     explicit SafepointAnalysis(const CallGraph &graph);
     bool may_safepoint(FunctionId function) const;
-    bool preserves_freshness(FunctionId function, ParameterSlot parameter) const;
     std::vector<CallEdge> explain(FunctionId function) const;
 };
 ```
@@ -151,83 +150,33 @@ Dict::find_entry_index_for_general_lookup
 Only the final function is configured. Equality, hashing and dictionary
 operations must acquire their effects through ordinary call edges.
 
-### Function effects and freshness across calls
+### Trusted writebacks
 
-The collection pass lowers reachable blocks in functions with managed
-outputs to a transfer program. Local indices identify snapshots, field
-initializers and call results. A call records the callee ID, the source
-of each input and the storage bound to each writable parameter. The
-program survives the translation unit without retaining any Clang nodes.
+A safepointing call invalidates every live snapshot by default. A small
+table in [stale_value_analysis.cpp](stale_value_analysis.cpp) identifies
+interpreter operations that keep particular slots valid across re-entry.
+The call still reaches a safepoint. Its arguments, other locals and copies
+of the preserved slots are checked normally. An already stale input stays
+stale.
 
-After computing safepoint reachability, solve two more fixed points.
-Revisit callers when a callee summary changes. Merge all definitions of a
-function across translation units.
+For example, `with_interpreter_reentry` roots `code_object` and
+`accumulator` and reloads both after the callback. The operator walk
+instead passes two references inside `OperatorCallbackFrame`. Its
+implementation updates the corresponding fields in `OperatorWalkCallbacks`.
+Only the named slots are trusted. The two positional specializations of
+`enter_generic_call` preserve only `code_object` for this analysis.
 
-1. Accumulate possible writes and escapes for each writable parameter
-   and direct field. A reference retained by a constructor or returned
-   to the caller can outlive a call. An opaque writable argument can be
-   written or retained. An escaped slot cannot support a freshness proof.
-2. Start with unknown results. Propagate each function's input dependencies
-   forward until its block inputs stabilize. An empty dependency set
-   denotes a fresh value. A copy inherits its source's dependencies, a
-   root reload clears them, and a join unions them. An unknown source
-   makes the joined value unknown. Export output and result dependencies
-   at the exit, including pending-exception returns.
+Contracts match qualified names, arity and the names and types of the
+preserved parameters or fields. A slot must resolve to a single binding
+in that contract. Review the normal and exceptional returns before adding
+an entry. Changes to a listed function's implementation require checking
+its contract again. CloverLint does not verify these promises.
 
-A reference or pointer to a record aliases storage. Returning its address
-exposes the record's tracked fields even though the pointer expression is
-a temporary. The analysis treats an escaping alias as a possible later
-write, including after a reload.
-
-A by-value argument has its own storage. Copy the input at its evaluation
-point in the CFG. A later assignment to the source cannot change that copy.
-Clang selects one argument order. For unordered arguments, withhold a
-freshness proof if a sibling can write the source or reach a safepoint.
-Use the converged callee effects for sibling calls. Braced constructor
-arguments use their specified left-to-right order.
-
-At call entry, substitute dependencies from the captured values and live
-bindings together. A safepoint invalidates ordinary snapshots. A write replaces the
-destination with the substituted value even when the callee cannot
-safepoint. Multiple writable bindings to one slot are ambiguous. For
-opaque by-value Value results, retain the safepoint-free prefix rule.
-
-The diagnostic pass keeps write effects separate from safepoint edges.
-A helper copying a stale input to a destination transfers the original
-safepoint witness. Direct managed fields of a record returned by value
-use the diagnostic pass's convention that a newly produced record is
-valid at call completion. Nested record contents are outside the model.
-
-### Aggregate writeback
-
-A summary path starts at an explicit parameter or the implicit receiver.
-It may select one direct field. Both passes resolve these paths to the same
-caller storage. For example, a method assigning `tagged = v` through a
-`Value &tagged` member writes the caller's original slot, even when the
-method is const. A const wrapper protects ordinary contained fields.
-Mutable fields and writable referents can still change.
-
-Local record references follow their initializer. A trivial copy preserves
-reference bindings and gives value fields independent storage. Replacing a
-record invalidates the affected field facts. A trivial assignment used as
-a statement discards its returned reference. When its result is consumed,
-account for a possible escape. Whole-record escapes use the same field
-resolver as individual reads and writes.
-
-Both passes save the evaluated field initializer in a temporary until
-the declaration consumes it. A later write to the source leaves the
-temporary intact. A safepoint can invalidate it independently. At exit,
-each output must derive from the same input or a fresh replacement,
-subject to the accumulated call requirements.
-
-A storage location is a variable or one of its fields. An unmodeled
-writable binding to a record blocks freshness proofs for all of its
-fields, including writes through reference members. A binding to a field
-affects only that field. Locals, aggregate members, mutable captures and
-pointer bindings share this rule. Value copies have independent storage.
-Direct reference members whose writes resolve to a known slot retain
-their precise binding. Nested writeback and indirect
-calls are outside the writeback model.
+Interprocedural analysis stops at safepoint reachability. An unlisted
+helper that repairs its arguments can cause extra warnings. A helper that
+copies a stale value without reaching a safepoint can leave a subsequent
+use of the destination undiagnosed. Local assignments and reloads still
+use the CFG.
 
 ### Pass 2 — Reference validity
 
@@ -245,6 +194,10 @@ Follow the [native rooting contract](../../doc/native-rooting-policies.md).
 | Raw pointers to `cl::HeapObject` and subclasses, including const pointees | Potentially movable snapshots |
 | Pointers and references into managed objects or array backing storage | Addresses that may become stale at a safepoint |
 | `Member<T>` | Later coverage of fields whose access depends on a valid owner |
+
+Direct calls to the inline `cl::Value` factories `from_smi`, `True`, `False`,
+`None`, `NotImplemented`, `Ellipsis` and `not_present` produce non-moving
+arguments. Their subexpressions still participate in safepoint checks.
 
 Start with valid parameters. A potentially safepointing call invalidates
 existing movable snapshots on paths that continue after the call. Evaluate

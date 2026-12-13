@@ -558,6 +558,8 @@ void mixed_paths(bool failed, Value value)
     use(value);  // expect: managed value 'value'
 }
 
+// Unlisted calls invalidate snapshots even when their bodies reload the
+// outputs.
 void maybe_reload(bool slow, Value &value);
 void reload_value(Value &value)
 {
@@ -572,8 +574,8 @@ void forwarded(Value value, bool slow)
 {
     auto copy = value;
     wrapper(value, slow);
-    use(value);
-    use(copy);  // expect: managed value 'copy'
+    use(value);  // expect: managed value 'value'
+    use(copy);   // expect: managed value 'copy'
 }
 
 void reload_pair(Dict *&code, Value &acc)
@@ -588,8 +590,8 @@ void reload_pair(Dict *&code, Value &acc)
 void pair_caller(Dict *code, Value acc)
 {
     reload_pair(code, acc);
-    code->size();
-    use(acc);
+    code->size();  // expect: heap pointer 'code'
+    use(acc);      // expect: managed value 'acc'
 }
 
 void partial(Dict *&code, Value &acc, bool failed)
@@ -606,8 +608,8 @@ void partial(Dict *&code, Value &acc, bool failed)
 void partial_caller(Dict *code, Value acc, bool failed)
 {
     partial(code, acc, failed);
-    code->size();
-    use(acc);  // expect: managed value 'acc'
+    code->size();  // expect: heap pointer 'code'
+    use(acc);      // expect: managed value 'acc'
 }
 
 void late_call(Value &value)
@@ -660,13 +662,13 @@ void read_before_reload(Value &value)
 void loop_reload(Value &value, bool more)
 {
     while(more)
-        read_before_reload(value);
+        read_before_reload(value);  // expect: managed value 'value'
 }
 
 void loop_caller(Value value, bool more)
 {
     loop_reload(value, more);
-    use(value);
+    use(value);  // expect: managed value 'value'
 }
 
 struct Reenter
@@ -719,7 +721,7 @@ void construct_repair(Value &value) { Repair repair(value); }
 void repaired_caller(Value value)
 {
     construct_repair(value);
-    use(value);
+    use(value);  // expect: managed value 'value'
 }
 
 void unevaluated()
@@ -905,24 +907,24 @@ void copy_then_write_back(OutputReferences out, bool skip_tagged)
 {
     CallbackStorage storage{out.pointer, out.tagged};
     call_through_pointer(&storage);
-    out.pointer = storage.pointer;
+    out.pointer = storage.pointer;  // expect: managed field 'storage.pointer'
     if(!skip_tagged)
-        out.tagged = storage.tagged;
+        out.tagged = storage.tagged;  // expect: managed field 'storage.tagged'
 }
 
 void both_outputs(Value value, Dict *ptr)
 {
     CallbackStorage storage{ptr, value};
     call_through_pointer(&storage);
-    use(storage.tagged);
-    storage.pointer->size();
+    use(storage.tagged);      // expect: managed field 'storage.tagged'
+    storage.pointer->size();  // expect: managed field 'storage.pointer'
 }
 
 void partial_output(Value value, Dict *ptr, bool skip)
 {
     copy_then_write_back({value, ptr}, skip);
-    ptr->size();
-    use(value);  // expect: managed value 'value'
+    ptr->size();  // expect: heap pointer 'ptr'
+    use(value);   // expect: managed value 'value'
 }
 
 struct ValueOutput
@@ -989,7 +991,7 @@ void write_output(Value &acc, bool hit)
 void use_output(Value acc, bool hit)
 {
     write_output(acc, hit);
-    use(acc);
+    use(acc);  // expect: managed value 'acc'
 }
 
 void write_stale_output(Value &acc)
@@ -1088,7 +1090,7 @@ void write_unaliased_copy(Value &out)
 void use_unaliased_copy(Value out)
 {
     write_unaliased_copy(out);
-    use(out);
+    use(out);  // expect: managed value 'out'
 }
 
 struct WritebackRecord
@@ -1126,7 +1128,7 @@ void writeback_after_earlier_initializer(Value &out)
 void use_writeback_after_earlier_initializer(Value out)
 {
     writeback_after_earlier_initializer(out);
-    use(out);
+    use(out);  // expect: managed value 'out'
 }
 
 struct NestedWritebackReference
@@ -1169,7 +1171,7 @@ void writeback_after_unrelated_nested_alias(Value &out)
 void use_writeback_after_unrelated_nested_alias(Value out)
 {
     writeback_after_unrelated_nested_alias(out);
-    use(out);
+    use(out);  // expect: managed value 'out'
 }
 
 void write_through_capture(Value &out)
@@ -1223,10 +1225,10 @@ void capture_outputs(Value implicit, Value init, Value private_copy, Value read)
     use(init);  // expect: managed value 'init'
     private_copy = fresh();
     write_private_capture(private_copy);
-    use(private_copy);
+    use(private_copy);  // expect: managed value 'private_copy'
     read = fresh();
     read_reference_capture(read);
-    use(read);
+    use(read);  // expect: managed value 'read'
 }
 
 void overwrite_after_field_copy(Value &out)
@@ -1262,7 +1264,7 @@ void use_field_outputs(Value after, Value before, Value branched, bool first)
     use(after);  // expect: managed value 'after'
     before = fresh();
     overwrite_before_field_copy(before);
-    use(before);
+    use(before);  // expect: managed value 'before'
     branched = fresh();
     overwrite_on_branches(branched, first);
     use(branched);  // expect: managed value 'branched'
@@ -1298,7 +1300,7 @@ void safe_loop_writeback(Value &out, int count)
 void use_safe_loop_writeback(Value out, int count)
 {
     safe_loop_writeback(out, count);
-    use(out);
+    use(out);  // expect: managed value 'out'
 }
 
 struct RecordReference
@@ -1400,7 +1402,7 @@ void independent_storage(Value &out)
 void check_independent_storage(Value out)
 {
     independent_storage(out);
-    use(out);
+    use(out);  // expect: managed value 'out'
 }
 
 void overwrite_value(Value &dst, Value src) { dst = src; }
@@ -1413,7 +1415,7 @@ void write_stale_argument(Value &out)
     call_python();
     copy = root.value();
     overwrite_value(copy, out);  // expect: managed value 'out'
-    out = copy;                  // expect: managed value 'copy'
+    out = copy;
 }
 
 void use_stale_argument(Value out)
@@ -1429,7 +1431,7 @@ void forwarded_write(Value &out)
     call_python();
     copy = root.value();
     forward_overwrite(copy, out);  // expect: managed value 'out'
-    out = copy;                    // expect: managed value 'copy'
+    out = copy;
 }
 
 void use_forwarded_write(Value out)
@@ -1450,7 +1452,7 @@ void conditional_write(Value &out, bool write)
     call_python();
     Value copy = root.value();
     maybe_write(copy, out, write);  // expect: managed value 'out'
-    out = copy;                     // expect: managed value 'copy'
+    out = copy;
 }
 
 void use_conditional_write(Value out, bool write)
@@ -1504,7 +1506,7 @@ void safe_writes(Value &out)
 void use_safe_writes(Value out)
 {
     safe_writes(out);
-    use(out);
+    use(out);  // expect: managed value 'out'
 }
 
 void unknown_writer(Value &dst);
@@ -1643,7 +1645,7 @@ void use_reverse_snapshot(Value b)
 void use_disjoint_snapshot(Value c)
 {
     disjoint_arguments(c);
-    use(c);
+    use(c);  // expect: managed value 'c'
 }
 
 int reload_argument(Value &dst, StackRoot<Value> &root)
@@ -1683,7 +1685,7 @@ void unescaped_record(Value &out)
 void use_unescaped_record(Value out)
 {
     unescaped_record(out);
-    use(out);
+    use(out);  // expect: managed value 'out'
 }
 
 // Braced arguments have a specified order. The second argument is copied
@@ -1761,7 +1763,7 @@ void receiver_write(Value &out)
     call_python();
     copy = root.value();
     refs.overwrite(out);  // expect: managed value 'out'
-    out = copy;           // expect: managed value 'copy'
+    out = copy;
 }
 
 void const_receiver_write(Value &out)
@@ -1773,7 +1775,7 @@ void const_receiver_write(Value &out)
     call_python();
     copy = root.value();
     alias.forward(out);  // expect: managed value 'out'
-    out = copy;          // expect: managed value 'copy'
+    out = copy;
 }
 
 void explicit_view_write(Value &out)
@@ -1784,7 +1786,7 @@ void explicit_view_write(Value &out)
     call_python();
     copy = root.value();
     overwrite_view(refs, out);  // expect: managed value 'out'
-    out = copy;                 // expect: managed value 'copy'
+    out = copy;
 }
 
 void check_view_writes(Value out)
@@ -1816,8 +1818,8 @@ void mutable_field_write(Value &out)
     const auto &view = fields;
     call_python();
     fields.writable = root.value();
-    view.overwrite(out);    // expect: managed value 'out'
-    out = fields.writable;  // expect: managed field 'fields.writable'
+    view.overwrite(out);  // expect: managed value 'out'
+    out = fields.writable;
 }
 
 void inspect_view(Value &out)
@@ -1849,9 +1851,9 @@ void check_view_controls(Value out)
     use(out);  // expect: managed value 'out'
     out = fresh();
     inspect_view(out);
-    use(out);
-    independent_field(out);
-    use(out);
+    use(out);                // expect: managed value 'out'
+    independent_field(out);  // expect: managed value 'out'
+    use(out);                // expect: managed value 'out'
 }
 
 void replace_through_view(Value &out)
@@ -1919,5 +1921,136 @@ void check_record_aliases(Value out)
     use(out);  // expect: managed value 'out'
     out = fresh();
     discard_assignment(out);
-    use(out);
+    use(out);  // expect: managed value 'out'
+}
+
+namespace cl
+{
+    struct CodeObject : Object
+    {
+    };
+    enum class Bytecode
+    {
+        CallPositional,
+        CallMethodPositional,
+        CallKeyword
+    };
+
+    template <Bytecode Op>
+    void enter_generic_call(Value &accumulator, int, int, int, int,
+                            CodeObject *&code_object)
+    {
+        call_python();
+    }
+
+    void resolve_call_with_reentry(int, int, int, CodeObject *&code_object,
+                                   Value &accumulator, Value)
+    {
+        call_python();
+    }
+    void resolve_call_with_reentry(Value &accumulator) { call_python(); }
+
+    struct OperatorCallbackFrame
+    {
+        CodeObject *&code;
+        Value &accumulator;
+    };
+    void walk_operator_table(int, int, int, int, int, int, int,
+                             OperatorCallbackFrame frame)
+    {
+        call_python();
+    }
+    struct OperatorWalkCallbacks
+    {
+        CodeObject *code;
+        Value accumulator;
+        Value other;
+    };
+    void walk_operator_table_impl(int, int, int, int, int, int, int,
+                                  OperatorWalkCallbacks *callbacks)
+    {
+        call_python();
+    }
+    void run_generic_operator_step(int, int, int, int, int, int,
+                                   Value &operand0, Value &operand1,
+                                   Value &operand2)
+    {
+        call_python();
+    }
+}  // namespace cl
+
+void preserved_frame(CodeObject *code, Value acc, Value other)
+{
+    resolve_call_with_reentry(0, 0, 0, code, acc, other);
+    code->size();
+    use(acc);
+    use(other);  // expect: managed value 'other'
+    walk_operator_table(0, 0, 0, 0, 0, 0, 0, {code, acc});
+    code->size();
+    use(acc);
+    resolve_call_with_reentry(acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void preserved_fields(CodeObject *code, Value acc)
+{
+    OperatorWalkCallbacks slots{code, acc, acc};
+    walk_operator_table_impl(0, 0, 0, 0, 0, 0, 0, &slots);
+    slots.code->size();
+    use(slots.accumulator);
+    use(slots.other);  // expect: managed field 'slots.other'
+    use(acc);          // expect: managed value 'acc'
+}
+
+void specific_instantiations(CodeObject *code, Value acc)
+{
+    enter_generic_call<Bytecode::CallPositional>(acc, 0, 0, 0, 0, code);
+    code->size();
+    use(acc);  // expect: managed value 'acc'
+    acc = fresh();
+    enter_generic_call<Bytecode::CallMethodPositional>(acc, 0, 0, 0, 0, code);
+    code->size();
+    acc = fresh();
+    enter_generic_call<Bytecode::CallKeyword>(acc, 0, 0, 0, 0, code);
+    code->size();  // expect: heap pointer 'code'
+}
+
+void repeated_binding(Value a, Value b)
+{
+    run_generic_operator_step(0, 0, 0, 0, 0, 0, a, b, a);
+    use(a);  // expect: managed value 'a'
+    use(b);
+}
+
+void already_stale(CodeObject *code, Value acc)
+{
+    call_python();
+    resolve_call_with_reentry(0, 0, 0, code,  // expect: heap pointer 'code'
+                              acc,            // expect: managed value 'acc'
+                              fresh());
+    use(acc);  // expect: managed value 'acc'
+}
+
+namespace cl
+{
+    void resolve_call_with_reentry(int, int, int, int, Value accumulator, int)
+    {
+        call_python();
+    }
+}  // namespace cl
+
+void copy_is_not_a_binding(Value original)
+{
+    resolve_call_with_reentry(0, 0, 0, 0, original, 0);
+    use(original);  // expect: managed value 'original'
+}
+
+void distinct_operands(Value a, Value b, Value c)
+{
+    Value copy = a;
+    run_generic_operator_step(0, 0, 0, 0, 0, 0, a, b, c);
+    use(a);
+    use(b);
+    use(c);
+    use(copy);  // expect: managed value 'copy'
 }

@@ -43,8 +43,6 @@ namespace cloverlint
         std::unique_ptr<clang::CFG> cfg;
         llvm::SetVector<const clang::CFGBlock *> reachable;
         llvm::DenseMap<const clang::Expr *, FunctionId> calls;
-        // Writes can transfer an existing witness without being a safepoint.
-        llvm::DenseMap<const clang::Expr *, FunctionId> writers;
 
     private:
         llvm::DenseSet<const clang::Stmt *> unevaluated_;

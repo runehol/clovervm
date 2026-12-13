@@ -30,8 +30,17 @@ CrossUnit::CrossUnit(double) {}
 
 namespace cl
 {
+    struct Float;
     struct Value
     {
+        static Value from_smi(int);
+        static Value True();
+        static Value False();
+        static Value None();
+        static Value NotImplemented();
+        static Value Ellipsis();
+        static Value not_present();
+        static Value from_oop(Float *);
         void consume(int);
         bool operator==(Value) const;
     };

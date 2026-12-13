@@ -248,9 +248,7 @@ namespace cloverlint
                             if(auto site = call_site(stmt))
                                 record(fn, caller, flow, *site);
 
-                if constexpr(std::is_same_v<Pass, Collect>)
-                    collect_effects(fn, *caller, flow, pass_.graph);
-                else if constexpr(std::is_same_v<Pass, Check>)
+                if constexpr(std::is_same_v<Pass, Check>)
                     if(!flow.calls.empty())
                         check_function(fn, flow, pass_.graph, pass_.analysis);
             }
@@ -294,14 +292,7 @@ namespace cloverlint
                         return;
                     if constexpr(std::is_same_v<Pass, Check>)
                     {
-                        const auto &effects = pass_.analysis.effects(*id);
-                        for(const auto &[param, effect]: effects.parameters)
-                            if(effect.may_write)
-                            {
-                                flow.writers.try_emplace(site.expr, *id);
-                                break;
-                            }
-                        if(!effects.may_safepoint)
+                        if(!pass_.analysis.may_safepoint(*id))
                             return;
                     }
                     if(flow.calls.try_emplace(site.expr, *id).second)
