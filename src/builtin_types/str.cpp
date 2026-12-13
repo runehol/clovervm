@@ -131,11 +131,16 @@ namespace cl
         {
             converted = obj;
         }
+        else if(obj.is_smi())
+        {
+            converted = smi_to_str_string(thread, obj);
+        }
         else
         {
-            converted = obj.is_smi() ? smi_to_str_string(thread, obj)
-                                     : value_to_str_string(obj);
+            StackRoot<TValue<ClassObject>> retained_cls(thread, cls);
+            converted = value_to_str_string(obj);
             CL_PROPAGATE_EXCEPTION(converted);
+            cls = retained_cls.value();
         }
         StackRoot<TValue<String>> text(
             thread, TValue<String>::from_value_assumed(converted));

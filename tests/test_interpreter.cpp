@@ -9301,6 +9301,59 @@ assert Plain(Reentrant()) == "123"
     ASSERT_FALSE(result.is_exception_marker());
 }
 
+TEST(Interpreter, str_subclass_reloads_class_after_conversion)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    Value data = context.run_file(LR"(
+class Original(str): pass
+class Replacement(str): pass
+class Source:
+    def __str__(self):
+        return "converted"
+def build():
+    return str.__new__(Original, Source())
+(Original, Replacement, build)
+)");
+    ASSERT_TRUE(has_native_layout<Tuple>(data));
+    StackRoot<TValue<Tuple>> inputs(thread,
+                                    TValue<Tuple>::from_value_assumed(data));
+    struct Rewrite
+    {
+        Borrowed<TValue<Tuple>> inputs;
+        TValue<String> callback;
+        bool done = false;
+    } rewrite{inputs.borrow(), interned_string(L"__str__")};
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
+           uint32_t offset, const PublishedFrameState &) {
+            auto &state = *static_cast<Rewrite *>(opaque);
+            if(state.done || code->name.value() != state.callback ||
+               offset != bytecode_length(Bytecode::Enter))
+                return;
+            Tuple *cells = state.inputs.extract();
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                if(slot.load_pointer() == cells->item_unchecked(0).as.ptr)
+                {
+                    slot.rewrite_pointer(cells->item_unchecked(1).as.ptr);
+                    state.done = true;
+                }
+            });
+        },
+        &rewrite);
+    Value result =
+        thread->call_clovervm_function(TValue<Function>::from_value_assumed(
+            inputs.extract()->item_unchecked(2)));
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    context.vm().set_fire_every_safepoint_for_testing(false);
+    ASSERT_TRUE(rewrite.done);
+    ASSERT_TRUE(has_native_layout<String>(result));
+    EXPECT_EQ(inputs.extract()->item_unchecked(1).get_ptr<ClassObject>(),
+              result.get_ptr<String>()->get_shape()->get_class());
+}
+
 TEST(Interpreter, str_new_errors_invalidation_and_combined_boundary)
 {
     expect_python_error(L"str.__new__(int, 4)\n", L"TypeError",
