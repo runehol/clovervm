@@ -1,7 +1,9 @@
 #include "builtin_types/float.h"
 #include "builtin_types/list.h"
 #include "gc/clover_heap_adapter.h"
+#include "memory/native_root_slots.h"
 #include "memory/root.h"
+#include "memory/root_policy.h"
 #include "memory/scoped_root.h"
 #include "memory/slab_allocator.h"
 #include "memory/slab_pool.h"
@@ -11,9 +13,12 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace cl;
@@ -38,7 +43,165 @@ namespace
         });
         return roots;
     }
+
+    using root_detail::RegisteredBorrowedStorage;
+    using root_detail::RegisteredOwned;
+    using root_detail::StackOwned;
+    using root_detail::UnregisteredBorrowedStorage;
+
+    static_assert(sizeof(root_detail::Cell) == sizeof(uint64_t));
+    static_assert(sizeof(StackOwned) == 3 * sizeof(void *));
+    static_assert(sizeof(RegisteredOwned) == 2 * sizeof(void *));
+    static_assert(sizeof(RegisteredBorrowedStorage<Value>) ==
+                  2 * sizeof(void *));
+    static_assert(sizeof(UnregisteredBorrowedStorage<Float *>) ==
+                  sizeof(void *));
+    static_assert(std::is_same_v<
+                  decltype(std::declval<RegisteredBorrowedStorage<Float *> &>()
+                               .heap_slot()),
+                  Float *&>);
+    static_assert(
+        !std::is_constructible_v<RegisteredBorrowedStorage<HeapObject *>,
+                                 ThreadState *, Float **>);
+    static_assert(!std::is_constructible_v<
+                  UnregisteredBorrowedStorage<TValue<Float>>, Value *>);
+    static_assert(!std::is_move_constructible_v<StackOwned>);
+    static_assert(!std::is_move_constructible_v<RegisteredOwned>);
+    static_assert(
+        !std::is_move_constructible_v<RegisteredBorrowedStorage<Value>>);
 }  // namespace
+
+TEST(RootPolicy, MixedStackSlotsAndLegacyRoots)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto first = thread->make_object_value<Float>(1);
+    auto second = thread->make_object_value<Float>(2);
+    {
+        StackOwned value(thread, Value::from_smi(42));
+        EXPECT_EQ(Value::from_smi(42), value.value_slot());
+        value.value_slot() = second.raw_value();
+        {
+            StackOwned heap(thread, nullptr);
+            EXPECT_EQ(nullptr, heap.heap_slot());
+            heap.heap_slot() = first.extract();
+            EXPECT_EQ(
+                (std::vector<HeapObject *>{first.extract(), second.extract()}),
+                native_roots(*thread));
+            Root<Value> legacy(thread, first.raw_value());
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                if(slot.load_pointer() == first.extract())
+                    slot.rewrite_pointer(second.extract());
+            });
+            EXPECT_EQ(second.extract(), heap.heap_slot());
+            EXPECT_EQ(second.raw_value(), legacy.value());
+        }
+        EXPECT_EQ((std::vector<HeapObject *>{second.extract()}),
+                  native_roots(*thread));
+    }
+    EXPECT_TRUE(native_roots(*thread).empty());
+}
+
+TEST(RootPolicy, RegistrationCountsFollowTheCell)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto first = thread->make_object_value<Float>(1);
+    auto second = thread->make_object_value<Float>(2);
+    Float *slot = first.extract();
+    UnregisteredBorrowedStorage<Float *> view(&slot);
+    EXPECT_TRUE(native_roots(*thread).empty());
+    {
+        std::optional<RegisteredBorrowedStorage<Float *>> outer(std::in_place,
+                                                                thread, &slot);
+        view.heap_slot() = second.extract();
+        RegisteredBorrowedStorage<Float *> inner(thread, &slot);
+        EXPECT_EQ((std::vector<HeapObject *>{second.extract()}),
+                  native_roots(*thread));
+        outer.reset();
+        EXPECT_EQ(1u, native_roots(*thread).size());
+        thread->visit_native_root_slots([&](HeapReferenceSlot ref) {
+            ref.rewrite_pointer(first.extract());
+        });
+        EXPECT_EQ(first.extract(), inner.heap_slot());
+        EXPECT_EQ(first.extract(), view.heap_slot());
+    }
+    EXPECT_TRUE(native_roots(*thread).empty());
+}
+
+TEST(RootPolicy, IndependentSlotsSurviveMapGrowthAndArbitraryRemoval)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto first = thread->make_object_value<Float>(1);
+    auto second = thread->make_object_value<Float>(2);
+    std::optional<RegisteredOwned> owner(std::in_place, thread, Value::None());
+    owner->value_slot() = first.raw_value();
+    RegisteredOwned heap(thread, nullptr);
+    heap.heap_slot() = first.extract();
+    std::array<std::optional<RegisteredOwned>, 128> more;
+    for(auto &root: more)
+        root.emplace(thread, first.raw_value());
+    EXPECT_EQ(more.size() + 2, native_roots(*thread).size());
+    thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+        ASSERT_EQ(first.extract(), slot.load_pointer());
+        slot.rewrite_pointer(second.extract());
+    });
+    EXPECT_EQ(second.raw_value(), owner->value_slot());
+    EXPECT_EQ(second.extract(), heap.heap_slot());
+    owner.reset();
+    for(auto &root: more)
+    {
+        EXPECT_EQ(second.raw_value(), root->value_slot());
+        root.reset();
+    }
+    EXPECT_EQ((std::vector<HeapObject *>{second.extract()}),
+              native_roots(*thread));
+}
+
+TEST(RootPolicy, TypedValueBorrowingAndPerThreadInventories)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto *other = context.vm().make_new_thread();
+    auto value = thread->make_object_value<Float>(1);
+    auto replacement = thread->make_object_value<Float>(2);
+    RegisteredBorrowedStorage<TValue<Float>> registration(thread, &value);
+    {
+        UnregisteredBorrowedStorage<TValue<Float>> view(&value);
+        view.value_slot() = replacement;
+        EXPECT_EQ(replacement, registration.value_slot());
+        EXPECT_TRUE(native_roots(*other).empty());
+        RegisteredOwned other_root(other, Value::None());
+        StackOwned other_stack(other, nullptr);
+        EXPECT_EQ(2u, native_roots(*other).size());
+        EXPECT_EQ((std::vector<HeapObject *>{replacement.extract()}),
+                  native_roots(*thread));
+    }
+    context.vm().pop_thread_for_testing();
+    EXPECT_EQ(1u, native_roots(*thread).size());
+}
+
+#ifndef NDEBUG
+TEST(RootPolicy, RejectsOutOfOrderPopAndOutstandingRegistrations)
+{
+    test::VmTestContext context;
+    auto *thread = context.vm().make_new_thread();
+    {
+        std::optional<StackOwned> outer(std::in_place, thread, Value::None());
+        StackOwned inner(thread, nullptr);
+        EXPECT_DEATH(outer.reset(), "stack_roots_");
+        EXPECT_DEATH(context.vm().pop_thread_for_testing(),
+                     "native_roots_empty");
+    }
+    {
+        RegisteredOwned registered(thread, nullptr);
+        EXPECT_DEATH(context.vm().pop_thread_for_testing(),
+                     "native_roots_empty");
+    }
+    context.vm().pop_thread_for_testing();
+}
+#endif
 
 TEST(Root, TypedAssignmentAndDestruction)
 {

@@ -39,16 +39,6 @@ namespace cl
 
         friend class ThreadState;
     };
-
-    template <typename Visitor>
-    void ThreadState::visit_native_root_slots(Visitor &&visitor) const
-    {
-        for(const ScopedRoot *root = native_roots_; root != nullptr;
-            root = root->previous_)
-        {
-            visitor(root->slot_);
-        }
-    }
 }  // namespace cl
 
 #endif  // CL_SCOPED_ROOT_H

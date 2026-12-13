@@ -21,6 +21,7 @@
 #include "import_system/module_global.h"
 #include "memory/heap_constants.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/native_root_slots.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/attr.h"

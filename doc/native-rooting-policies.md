@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Not started |
+| Implementation | Partial |
 | Scope | Thread-local C++ roots for tagged values and VM heap pointers |
 | Owning layers | Memory owns typed access and registration lifetimes. ThreadState owns the root inventories. GC visits writable slots. |
-| Validated against | `be0726c0` (2026-12-13) for the current implementation |
+| Validated against | `be0726c0` (2026-12-13) for the pre-migration API |
 | Supersedes | N/A |
 
 A native root keeps the current contents of a writable cell reachable across
@@ -280,15 +280,18 @@ and GC visitation erase the slot address.
 
 [Today's Root](../src/memory/root.h) embeds a Value and a
 [ScopedRoot](../src/memory/scoped_root.h) pointing back to that Value.
-The proposed stack node contains the cell itself. Push by saving the thread's
-head and installing the node. Pop by asserting that the node is the head and
-restoring its predecessor. All stack roots on a thread share one LIFO order
+The [new stack node](../src/memory/root_policy.h) contains the cell itself.
+Push by saving the thread's head and installing the node. Pop by asserting
+that the node is the head and restoring its predecessor.
+All stack roots on a thread share one LIFO order
 across both type families. There is no borrowed stack policy.
 
 ### Arbitrary removal
 
-Each thread owns one hash map from writable cell address to registration
-count. The owned form derives the key from `&cell_`. The borrowed form uses
+The last data member of ThreadState is an inline hash map from writable
+cell address to registration count. The JIT transition context remains at
+offset zero and the standard-layout assertion remains in force.
+The owned form derives the key from `&cell_`. The borrowed form uses
 the supplied address. Neither stores an iterator into the map.
 
 1. Register by inserting a count of one or incrementing the existing count.
@@ -311,10 +314,12 @@ an owned cell. Arbitrary removal does not extend the lifetime of its storage.
 
 Keep [ThreadState's native visitor](../src/runtime/thread_state.h) as the
 single entry point for [VM root enumeration](../src/runtime/virtual_machine.cpp).
-The proposed walk constructs a temporary slot for each address.
+During migration the [visitor](../src/memory/native_root_slots.h) still walks
+the legacy ScopedRoot chain. It then constructs a temporary slot for each
+new stack node and each registered address.
 
 ```cpp
-for (auto *node = native_roots_; node; node = node->previous_)
+for (auto *node = stack_roots_; node; node = node->previous_)
     visitor(HeapReferenceSlot(&node->cell_));
 for (const auto &[address, count] : registered_roots_)
     visitor(HeapReferenceSlot(address));
@@ -344,31 +349,36 @@ compatibility alias is needed.
 
 ### 1. Establish the storage and access contracts
 
-- [ ] Define the one-word union and the two non-templated owning layouts.
+- [x] Define the one-word union and the two non-templated owning layouts.
   Define typed borrowed storage for value cells and pointer variables.
   Keep the intrusive node independent of the wrapper type. Test the two
   active-member paths separately, including an inline value changing to a
   pointer and a null heap pointer becoming non-null.
-- [ ] Check size and member order at compile time on 64-bit targets. Expect
+- [x] Check size and member order at compile time on 64-bit targets. Expect
   one word for the cell and pure view, two for each registered form and
   three for the stack node. Verify that a derived pointer variable stays
   typed through write-through access. Reject incompatible slot addresses.
 
 ### 2. Connect registration to the thread
 
-- [ ] Add the intrusive stack head and counted address map to
+- [x] Add the intrusive stack head and counted address map to
   [ThreadState](../src/runtime/thread_state.h). Implement registration in
   policy constructors and removal in destructors. During migration keep
   enumerating the existing ScopedRoot chain until its last caller is gone.
   Check all inventories at thread teardown and in
   [pop_thread_for_testing](../src/runtime/virtual_machine.cpp).
-- [ ] Exercise [native root enumeration](../tests/test_scoped_root.cpp)
+- [x] Exercise [native root enumeration](../tests/test_scoped_root.cpp)
   with mixed stack types, LIFO violations, out-of-order map removal,
   duplicate registrations, two addresses holding the same object, map
   growth and separate threads. Verify one visit per map key, a surviving
   registration after the first removal and no visit after the last.
   Confirm stack push and pop perform no allocation and pure views never
   change either inventory.
+
+Verification for steps 1 and 2 (2026-12-13) passed all 50 focused root
+and thread tests and all 2,622 tests run by `ninja -C build-debug all check`.
+An optimized AArch64 probe of mixed stack registration showed only loads
+and stores for push and pop, with no allocation or map calls.
 
 ### 3. Introduce the wrappers and migrate owned roots together
 

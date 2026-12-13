@@ -1,7 +1,9 @@
 #ifndef CL_THREAD_STATE_H
 #define CL_THREAD_STATE_H
 
+#include <absl/container/flat_hash_map.h>
 #include <array>
+#include <cstddef>
 #include <memory>
 #include <vector>
 
@@ -40,6 +42,12 @@ namespace cl
     class CodeObject;
     class ThreadState;
     class ScopedRoot;
+    namespace root_detail
+    {
+        class StackOwned;
+        class RegisteredOwned;
+        template <typename Slot> class RegisteredBorrowedStorage;
+    }  // namespace root_detail
 
     enum class PendingExceptionKind
     {
@@ -126,11 +134,13 @@ namespace cl
             ThreadState *previous_thread;
         };
 
+        ~ThreadState();
         ThreadState(const ThreadState &) = delete;
         ThreadState &operator=(const ThreadState &) = delete;
 
         // Synchronous visit of registered native cells. No chain mutation,
         // managed allocation, safepoints, or reentry during enumeration.
+        // Defined in memory/native_root_slots.h.
         template <typename Visitor>
         void visit_native_root_slots(Visitor &&visitor) const;
 
@@ -466,8 +476,19 @@ namespace cl
         [[nodiscard]] Value
         call_value_with_positional_arguments(Value callable, uint32_t n_args,
                                              ArgumentAt argument_at);
-        friend class ScopedRoot;
         friend class VirtualMachine;
+        friend class ScopedRoot;
+        friend class root_detail::StackOwned;
+        friend class root_detail::RegisteredOwned;
+        template <typename Slot>
+        friend class root_detail::RegisteredBorrowedStorage;
+
+        void register_root(void *address);
+        void unregister_root(void *address);
+        bool native_roots_empty() const
+        {
+            return !native_roots_ && !stack_roots_ && registered_roots_.empty();
+        }
 
         // Every live thread must be in the VM's root inventory.
         ThreadState(VirtualMachine *_machine, jit::CodeCache *_code_cache);
@@ -505,6 +526,9 @@ namespace cl
         Value *trace_interpreter_frame_ptr_ = nullptr;
         // Permanent root frame for this thread's Clover frame chain.
         Value *clover_frame_sentinel_ptr = nullptr;
+
+        root_detail::StackOwned *stack_roots_ = nullptr;
+        absl::flat_hash_map<void *, size_t> registered_roots_;
 
         static thread_local ThreadState *current_thread;
     };

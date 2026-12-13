@@ -12,6 +12,7 @@
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "runtime/exception_object.h"
+#include "runtime/fatal.h"
 #include "runtime/interpreter.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/virtual_machine.h"
@@ -19,6 +20,7 @@
 #include <bit>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -94,6 +96,25 @@ namespace cl
         initialize_clover_frame_sentinel(sentinel_fp);
         published_frame_ = PublishedFrameState::idle(sentinel_fp);
         refresh_class_for_native_layout_cache();
+    }
+
+    ThreadState::~ThreadState() { assert(native_roots_empty()); }
+
+    void ThreadState::register_root(void *address)
+    {
+        assert(address != nullptr);
+        size_t &count = registered_roots_[address];
+        if(count == std::numeric_limits<size_t>::max())
+            fatal("native root registration count overflow");
+        ++count;
+    }
+
+    void ThreadState::unregister_root(void *address)
+    {
+        auto it = registered_roots_.find(address);
+        assert(it != registered_roots_.end() && it->second > 0);
+        if(--it->second == 0)
+            registered_roots_.erase(it);
     }
 
     void ThreadState::refresh_class_for_native_layout_cache()

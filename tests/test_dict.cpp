@@ -6,6 +6,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_print.h"
 #include "compiler/codegen.h"
+#include "memory/native_root_slots.h"
 #include "memory/root.h"
 #include "memory/slab_pool.h"
 #include "object_model/function.h"
