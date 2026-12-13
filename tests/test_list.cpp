@@ -6,6 +6,7 @@
 #include "memory/root.h"
 #include "object_model/instance.h"
 #include "object_model/typed_value.h"
+#include "object_model/value_string.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -59,6 +60,64 @@ namespace
             cl::test::native_exception_message(exception).extract()->data);
     }
 }  // namespace
+
+TEST(SequenceRepr, ReloadsReceiverAfterElementCallback)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    Value data = context.run_file(LR"(
+class Element:
+    def __repr__(self):
+        scratch = bytearray(128 * 1024)
+        return 'E'
+e = Element()
+([e], [e, 2], (e, 1), (e, 2), slice(e, 1, 1), slice(e, 2, 3))
+)");
+    ASSERT_TRUE(has_native_layout<Tuple>(data));
+    StackRoot<TValue<Tuple>> inputs(thread,
+                                    TValue<Tuple>::from_value_assumed(data));
+    struct Rewrite
+    {
+        Borrowed<TValue<Tuple>> inputs;
+        size_t index;
+        bool done = false;
+        static void run(void *opaque, ThreadState *thread, Value, Value *,
+                        CodeObject *, uint32_t, const PublishedFrameState &)
+        {
+            auto &state = *static_cast<Rewrite *>(opaque);
+            if(state.done ||
+               !thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            Tuple *cells = state.inputs.extract();
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                if(slot.load_pointer() ==
+                   cells->item_unchecked(state.index).get_ptr<Object>())
+                {
+                    slot.rewrite_pointer(cells->item_unchecked(state.index + 1)
+                                             .get_ptr<Object>());
+                    state.done = true;
+                }
+            });
+        }
+    };
+    auto check = [&](size_t index, const wchar_t *expected) {
+        Rewrite rewrite{inputs.borrow(), index};
+        context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+        context.vm().set_safepoint_callback_for_testing(Rewrite::run, &rewrite);
+        Value result =
+            value_to_repr_string(inputs.extract()->item_unchecked(index));
+        context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+        ASSERT_TRUE(rewrite.done);
+        ASSERT_TRUE(has_native_layout<String>(result));
+        EXPECT_STREQ(expected, string_as_wchar_t(
+                                   TValue<String>::from_value_assumed(result)));
+    };
+    check(0, L"[E, 2]");
+    check(2, L"(E, 2)");
+    check(4, L"slice(E, 2, 3)");
+}
 
 TEST(List, UncheckedOperationsSupportAppendSetInsertAndErase)
 {
