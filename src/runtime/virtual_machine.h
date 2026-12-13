@@ -463,6 +463,7 @@ namespace cl
         StableHeap *make_stable_heap();
         std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();
+        void trace_roots(gc::CloverHeapAdapter &adapter);
         void run_tracing_collection();
 
         void register_trusted_handler_metadata(TrustedHandlerTarget target,

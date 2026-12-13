@@ -228,14 +228,14 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   Keep every layout stable until evacuation and retirement are ready.
 - [x] **9b.1** Count slab charges atomically across threads sharing a VM.
   Reset the counter while mutators are quiescent.
-- [ ] Admit the first movable layouts and execution paths. Verify writable
+- [x] **9c** Evacuate all young heaps and the current old heap at full VM
+  collections. Verify repeated movement with test objects while production
+  layouts remain stable.
+- [ ] **9d** Admit the first movable layouts and execution paths. Verify writable
   roots, alias reloads, identity, hashing and raw-address contracts.
 - [ ] Audit in-progress JIT compilation for safepoints and replace the
   general pinning assumption in `CompilationSession::retain_and_pin_value()`.
   See the compiler root audit in [stage 9](#9-enable-full-moving-collection).
-- [ ] Route admitted allocations to a moving heap. At every collection,
-  evacuate all moving sources, mark all reachable stable objects and scan
-  reachable immortals. Keep the full graph walk free of generational barriers.
 - [ ] Finish weak repair and native retirement before source reuse. Verify
   repeated forced movement with poisoned or released source storage.
   [Stage details](#9-enable-full-moving-collection)

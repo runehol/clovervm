@@ -164,8 +164,7 @@ namespace cl::gc
             assert(!object->is_forwarded());
             // Drop stale dependencies before tracing the backing array.
             // Inline caches trace their own guards independently.
-            if(!evacuation_ &&
-               object->native_layout_id() == NativeLayoutId::ClassObject)
+            if(object->native_layout_id() == NativeLayoutId::ClassObject)
                 static_cast<ClassObject *>(object)
                     ->compact_attached_validity_cells();
             cl::visit_strong_reference_slots(object,

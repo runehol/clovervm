@@ -269,13 +269,14 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
                 }
             },
             &expected);
-        vm.safepoint_requests().request_poll_for_testing();
+        vm.safepoint_requests().request(cl::SafepointAction::Collection);
         Value result = thread.run_clovervm_code_object(program.extract());
         EXPECT_EQ(Value::from_smi(42), result);
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_GT(expected.polls, 0u);
-        EXPECT_FALSE(SlabAllocator::from_object(expected.list)
-                         ->is_participating_in_collection());
+        if(expected.registered)
+            EXPECT_FALSE(SlabAllocator::from_object(expected.list)
+                             ->is_participating_in_collection());
     };
 
     {

@@ -320,8 +320,10 @@ namespace cl
             static_assert(HasNativeObjectSize<T>::value);
             if constexpr(LayoutMobility<T>::value == Mobility::Movable)
             {
-                return construct_object<T>(*young_heap_,
-                                           std::forward<Args>(args)...);
+                T *obj = construct_object<T>(*young_heap_,
+                                             std::forward<Args>(args)...);
+                obj->set_generation_state(HeapGenerationState::Young);
+                return obj;
             }
             else
             {

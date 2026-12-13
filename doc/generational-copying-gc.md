@@ -22,18 +22,19 @@ minor collections start relying on store barriers.
 | 10. Generations | Add nursery-only collections with immediate promotion | Scan roots and remembered owners on minors, retain full traversal for full collections |
 | 11. Expansion | Admit more layouts and execution paths | Verify each new source of references and remove transitional machinery |
 
-Tracing governs object lifetime in every build. The VM sweeps stable heaps.
-Moving collections currently run only in isolated fixtures.
+Tracing governs object lifetime in every build. Full VM collections evacuate
+young and old heaps and sweep stable heaps. All production layouts still
+allocate on stable or immortal storage. Tests construct movable objects
+directly to exercise promotion and repeated movement at VM safepoints.
 
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
 
 This design supersedes the earlier non-moving generational mark-sweep direction.
 The implemented groundwork includes layout/slot queries, partial mutable roots,
-the transitional header, raw copying storage, an isolated strong/weak collector,
-and a standalone remembered-owner set with consuming handoff. Production
-evacuation remains disabled. See the implementation plan for the remaining
-integration gates.
+the transitional header, raw copying storage, strong tracing and weak repair,
+and a standalone remembered-owner set with consuming handoff. See the
+implementation plan for the remaining layout and execution admission gates.
 
 The target design allows ordinary VM objects to move, so it is incompatible with a collector
 strategy that preserves raw addresses for all managed objects. Raw-address
