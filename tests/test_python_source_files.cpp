@@ -630,9 +630,7 @@ TEST(HeavyPythonSourceFiles,
          "tests/python/itertools_combinatorial.py"})
     {
         SCOPED_TRACE(path);
-        // The ordinary source runner executes the complete workload.
-        std::wstring source =
-            L"_clovervm_short_gc_test = True\n" + read_source_file(path);
+        std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
         context.vm().set_fire_every_safepoint_for_testing(true);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker())
@@ -758,9 +756,7 @@ TEST(HeavyTextCodecReclamation, OneShotConversionAndErrors)
          "tests/python/text_codec_boundaries.py"})
     {
         SCOPED_TRACE(path);
-        // The ordinary source runner executes the complete workload.
-        std::wstring source =
-            L"_clovervm_short_gc_test = True\n" + read_source_file(path);
+        std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
         context.vm().set_fire_every_safepoint_for_testing(true);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());

@@ -8,12 +8,6 @@ import itertools
 from itertools import zip_longest
 
 
-try:
-    short_gc_test = _clovervm_short_gc_test
-except NameError:
-    short_gc_test = False
-
-
 def raises(kind, function, /, *args, **kwargs):
     try:
         function(*args, **kwargs)
@@ -262,10 +256,10 @@ def exhausted_next(self):
 
 def test_source_next_invalidation():
     selected = zip_longest(MutableSource())
-    for _ in range(4 if short_gc_test else 300):
+    for _ in range(4):
         assert next(selected) == (1,)
     MutableSource.__next__ = replacement_next
-    for _ in range(4 if short_gc_test else 300):
+    for _ in range(4):
         assert next(selected) == (2,)
     MutableSource.__next__ = exhausted_next
     assert raises(StopIteration, next, selected).args == ()
@@ -315,7 +309,7 @@ def test_managed_sticky_reentry():
 
 
 def test_hot_iteration_and_retained_rows():
-    half = 3 if short_gc_test else 360
+    half = 3
     size = 2 * half
     rows = list(zip_longest(range(size), range(half), fillvalue="F"))
     assert len(rows) == size

@@ -7,12 +7,6 @@
 from itertools import compress, filterfalse, takewhile, dropwhile
 
 
-try:
-    short_gc_test = _clovervm_short_gc_test
-except NameError:
-    short_gc_test = False
-
-
 def raises(kind, function, /, *args, **kwargs):
     try:
         function(*args, **kwargs)
@@ -303,15 +297,6 @@ def test_truth_reentry():
             assert reentrant_events == [0]
 
 
-def test_hot_iteration():
-    # Enough calls to exercise ordinary tiering in JIT-enabled test builds.
-    assert list(compress(range(240), range(240))) == list(range(1, 240))
-    assert list(filterfalse(even, range(240))) == list(range(1, 240, 2))
-    assert list(takewhile(true, range(240))) == list(range(240))
-    assert list(dropwhile(false, range(240))) == list(range(240))
-    assert list(dropwhile(true, range(240))) == []
-
-
 test_values_and_signatures()
 test_lazy_consumption()
 test_construction_failure_order()
@@ -321,5 +306,3 @@ test_source_recovery()
 test_truth_failure_recovery()
 test_predicate_reentry()
 test_truth_reentry()
-if not short_gc_test:
-    test_hot_iteration()

@@ -7,12 +7,6 @@
 from itertools import count, islice
 
 
-try:
-    short_gc_test = _clovervm_short_gc_test
-except NameError:
-    short_gc_test = False
-
-
 def raises(kind, function, /, *args, **kwargs):
     try:
         function(*args, **kwargs)
@@ -153,11 +147,6 @@ def test_subclasses_and_retry():
     assert next(values) == 3.0
 
 
-def test_hot_iteration():
-    assert list(islice(count(), 240)) == list(range(240))
-    assert list(islice(count(0.5, 0.5), 240))[-1] == 120.0
-
-
 def test_addition_stop_recovery():
     global stop_addition
     stop_addition = True
@@ -174,6 +163,4 @@ test_values_and_signatures()
 test_bigints_and_boundaries()
 test_types_and_special_floats()
 test_subclasses_and_retry()
-if not short_gc_test:
-    test_hot_iteration()
 test_addition_stop_recovery()

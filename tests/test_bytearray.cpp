@@ -47,20 +47,17 @@ TEST(HeavyByteArray, SemanticsAndCallbacksSurviveEverySafepointReclamation)
                            "tests/python/builtin_bytearray_limits.py",
                            "tests/python/builtin_bytearray_methods.py",
                            "tests/python/builtin_bytearray_methods_limits.py",
-                           "tests/python/builtin_bytearray_search.py",
                            "tests/python/builtin_bytearray_search_limits.py",
-                           "tests/python/builtin_bytearray_split.py",
                            "tests/python/builtin_bytearray_split_limits.py",
-                           "tests/python/binary_split_search.py"})
+                           "tests/python/forced_reclamation/"
+                           "bytearray_search_and_split.py"})
     {
         SCOPED_TRACE(path);
         std::ifstream input(path);
         ASSERT_TRUE(input);
         std::string source((std::istreambuf_iterator<char>(input)),
                            std::istreambuf_iterator<char>());
-        // The ordinary source runner executes the complete matrices.
-        std::wstring wide = L"_clovervm_short_gc_test = True\n" +
-                            std::wstring(source.begin(), source.end());
+        std::wstring wide(source.begin(), source.end());
         test::VmTestContext context;
         context.vm().set_fire_every_safepoint_for_testing(true);
         EXPECT_FALSE(context.run_file(wide.c_str()).is_exception_marker());

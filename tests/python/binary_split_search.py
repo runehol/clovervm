@@ -2,12 +2,6 @@
 # directions, preprocessing reuse, overlap selection, and exact result policies.
 
 # Construct repeated fixtures using the existing bytearray operations.
-try:
-    short_gc_test = _clovervm_short_gc_test
-except NameError:
-    short_gc_test = False
-
-
 def repeat_binary(data, count):
     result = bytearray()
     block = bytearray(data)
@@ -21,10 +15,7 @@ def repeat_binary(data, count):
 
 
 def check_long_separators():
-    widths = (2, 3, 4, 5, 8, 9, 16, 17, 31, 32, 33, 64, 65, 127, 128)
-    if short_gc_test:
-        widths = (2, 16, 17, 128)
-    for width in widths:
+    for width in (2, 3, 4, 5, 8, 9, 16, 17, 31, 32, 33, 64, 65, 127, 128):
         for separator in (repeat_binary(b'a', width), (repeat_binary(b'ab', width))[:width],
                           repeat_binary(b'a', width - 1) + b'b',
                           b'b' + repeat_binary(b'a', width - 1),
