@@ -284,13 +284,14 @@ static Value load_global_from_module_for_test(CodeObject *code_object,
 static Value make_test_function(test::VmTestContext &test_context,
                                 const wchar_t *name, const wchar_t *source)
 {
-    CodeObject *code_object = test_context.compile_file(source);
-    (void)test_context.thread()->run_clovervm_code_object(code_object);
+    StackHeapRoot<CodeObject> code_object(test_context.thread(),
+                                          test_context.compile_file(source));
+    (void)test_context.thread()->run_clovervm_code_object(code_object.get());
 
     TValue<String> name_value(
         test_context.vm().get_or_create_interned_string_value(name));
     Value function_value =
-        load_global_from_module_for_test(code_object, name_value);
+        load_global_from_module_for_test(code_object.get(), name_value);
     assert(function_value.is_ptr());
     assert(function_value.get_ptr<Object>()->native_layout_id() ==
            NativeLayoutId::Function);
@@ -6040,55 +6041,64 @@ TEST(Interpreter, cached_class_chain_attribute_read_observes_mro_mutations)
     TValue<String> value_name(
         test_context.vm().get_or_create_interned_string_value(L"value"));
 
-    ClassObject *base = test_context.thread()->make_internal_raw<ClassObject>(
-        base_name, 4, test_context.vm().object_class(),
-        NativeLayoutId::Instance);
-    ClassObject *mid = test_context.thread()->make_internal_raw<ClassObject>(
-        mid_name, 4, base, NativeLayoutId::Instance);
-    ClassObject *leaf = test_context.thread()->make_internal_raw<ClassObject>(
-        leaf_name, 4, mid, NativeLayoutId::Instance);
-    Instance *obj = test_context.thread()->make_internal_raw<Instance>(leaf);
+    StackHeapRoot<ClassObject> base{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            base_name, 4, test_context.vm().object_class(),
+            NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> mid{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            mid_name, 4, base.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> leaf{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            leaf_name, 4, mid.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<Instance> obj{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<Instance>(leaf.get())};
 
     ASSERT_TRUE(base->set_own_property(value_name, Value::from_smi(1)).value());
 
-    CodeObject *read_code = test_context.compile_file(L"obj.value\n");
-    store_global_to_module_for_test(test_context, read_code, L"obj",
-                                    Value::from_oop(obj));
+    StackHeapRoot<CodeObject> read_code{
+        test_context.thread(), test_context.compile_file(L"obj.value\n")};
+    store_global_to_module_for_test(test_context, read_code.get(), L"obj",
+                                    Value::from_oop(obj.get()));
 
     EXPECT_EQ(Value::from_smi(1),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(base->set_own_property(value_name, Value::from_smi(2)).value());
     EXPECT_EQ(Value::from_smi(2),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(mid->set_own_property(value_name, Value::from_smi(3)).value());
     EXPECT_EQ(Value::from_smi(3),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(leaf->set_own_property(value_name, Value::from_smi(4)).value());
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(obj->set_own_property(value_name, Value::from_smi(5)).value());
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(base->set_own_property(value_name, Value::from_smi(6)).value());
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(obj->delete_own_property(value_name));
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(leaf->delete_own_property(value_name));
     EXPECT_EQ(Value::from_smi(3),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(mid->delete_own_property(value_name));
     EXPECT_EQ(Value::from_smi(6),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 }
 
 TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
@@ -6105,76 +6115,92 @@ TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
 
-    ClassObject *base = test_context.thread()->make_internal_raw<ClassObject>(
-        base_name, 4, test_context.vm().object_class(),
-        NativeLayoutId::Instance);
-    ClassObject *mid = test_context.thread()->make_internal_raw<ClassObject>(
-        mid_name, 4, base, NativeLayoutId::Instance);
-    ClassObject *leaf = test_context.thread()->make_internal_raw<ClassObject>(
-        leaf_name, 4, mid, NativeLayoutId::Instance);
-    Instance *obj = test_context.thread()->make_internal_raw<Instance>(leaf);
-    StackRoot<TValue<Instance>> obj_owner(test_context.thread(),
-                                          TValue<Instance>::from_oop(obj));
+    StackHeapRoot<ClassObject> base{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            base_name, 4, test_context.vm().object_class(),
+            NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> mid{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            mid_name, 4, base.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> leaf{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            leaf_name, 4, mid.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<Instance> obj{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<Instance>(leaf.get())};
 
     test_context.vm().safepoint_requests().request(
         cl::SafepointAction::Collection);
 
-    Value base_method_1 = make_test_function(test_context, L"base_method_1",
-                                             L"def base_method_1(self):\n"
-                                             L"    return 1\n");
-    Value base_method_2 = make_test_function(test_context, L"base_method_2",
-                                             L"def base_method_2(self):\n"
-                                             L"    return 2\n");
-    Value mid_method = make_test_function(test_context, L"mid_method",
-                                          L"def mid_method(self):\n"
-                                          L"    return 3\n");
-    Value leaf_method = make_test_function(test_context, L"leaf_method",
-                                           L"def leaf_method(self):\n"
-                                           L"    return 4\n");
-    Value own_method = make_test_function(test_context, L"own_method",
-                                          L"def own_method():\n"
-                                          L"    return 5\n");
+    StackRoot<> base_method_1(test_context.thread(),
+                              make_test_function(test_context, L"base_method_1",
+                                                 L"def base_method_1(self):\n"
+                                                 L"    return 1\n"));
+    StackRoot<> base_method_2(test_context.thread(),
+                              make_test_function(test_context, L"base_method_2",
+                                                 L"def base_method_2(self):\n"
+                                                 L"    return 2\n"));
+    StackRoot<> mid_method(test_context.thread(),
+                           make_test_function(test_context, L"mid_method",
+                                              L"def mid_method(self):\n"
+                                              L"    return 3\n"));
+    StackRoot<> leaf_method(test_context.thread(),
+                            make_test_function(test_context, L"leaf_method",
+                                               L"def leaf_method(self):\n"
+                                               L"    return 4\n"));
+    StackRoot<> own_method(test_context.thread(),
+                           make_test_function(test_context, L"own_method",
+                                              L"def own_method():\n"
+                                              L"    return 5\n"));
 
-    ASSERT_TRUE(base->set_own_property(method_name, base_method_1).value());
+    ASSERT_TRUE(
+        base->set_own_property(method_name, base_method_1.value()).value());
 
-    CodeObject *call_code = test_context.compile_file(L"obj.method()\n");
-    store_global_to_module_for_test(test_context, call_code, L"obj",
-                                    Value::from_oop(obj));
+    StackHeapRoot<CodeObject> call_code{
+        test_context.thread(), test_context.compile_file(L"obj.method()\n")};
+    store_global_to_module_for_test(test_context, call_code.get(), L"obj",
+                                    Value::from_oop(obj.get()));
 
     EXPECT_EQ(Value::from_smi(1),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
-    EXPECT_TRUE(base->set_own_property(method_name, base_method_2).value());
+    EXPECT_TRUE(
+        base->set_own_property(method_name, base_method_2.value()).value());
     EXPECT_EQ(Value::from_smi(2),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
-    EXPECT_TRUE(mid->set_own_property(method_name, mid_method).value());
+    EXPECT_TRUE(mid->set_own_property(method_name, mid_method.value()).value());
     EXPECT_EQ(Value::from_smi(3),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
-    EXPECT_TRUE(leaf->set_own_property(method_name, leaf_method).value());
+    EXPECT_TRUE(
+        leaf->set_own_property(method_name, leaf_method.value()).value());
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
-    EXPECT_TRUE(obj->set_own_property(method_name, own_method).value());
+    EXPECT_TRUE(obj->set_own_property(method_name, own_method.value()).value());
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
-    EXPECT_TRUE(base->set_own_property(method_name, base_method_1).value());
+    EXPECT_TRUE(
+        base->set_own_property(method_name, base_method_1.value()).value());
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
     EXPECT_TRUE(obj->delete_own_property(method_name));
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
     EXPECT_TRUE(leaf->delete_own_property(method_name));
     EXPECT_EQ(Value::from_smi(3),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
     EXPECT_TRUE(mid->delete_own_property(method_name));
     EXPECT_EQ(Value::from_smi(1),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 }
 
 TEST(Interpreter, cached_attribute_stores_invalidate_class_chain_reads)
@@ -6191,91 +6217,103 @@ TEST(Interpreter, cached_attribute_stores_invalidate_class_chain_reads)
     TValue<String> value_name(
         test_context.vm().get_or_create_interned_string_value(L"value"));
 
-    ClassObject *base = test_context.thread()->make_internal_raw<ClassObject>(
-        base_name, 4, test_context.vm().object_class(),
-        NativeLayoutId::Instance);
-    ClassObject *mid = test_context.thread()->make_internal_raw<ClassObject>(
-        mid_name, 4, base, NativeLayoutId::Instance);
-    ClassObject *leaf = test_context.thread()->make_internal_raw<ClassObject>(
-        leaf_name, 4, mid, NativeLayoutId::Instance);
-    Instance *obj = test_context.thread()->make_internal_raw<Instance>(leaf);
+    StackHeapRoot<ClassObject> base{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            base_name, 4, test_context.vm().object_class(),
+            NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> mid{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            mid_name, 4, base.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> leaf{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            leaf_name, 4, mid.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<Instance> obj{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<Instance>(leaf.get())};
 
     ASSERT_TRUE(base->set_own_property(value_name, Value::from_smi(1)).value());
 
-    CodeObject *read_code = test_context.compile_file(L"obj.value\n");
-    store_global_to_module_for_test(test_context, read_code, L"obj",
-                                    Value::from_oop(obj));
+    StackHeapRoot<CodeObject> read_code{
+        test_context.thread(), test_context.compile_file(L"obj.value\n")};
+    store_global_to_module_for_test(test_context, read_code.get(), L"obj",
+                                    Value::from_oop(obj.get()));
     EXPECT_EQ(Value::from_smi(1),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
-    CodeObject *base_store_code =
+    StackHeapRoot<CodeObject> base_store_code{
+        test_context.thread(),
         test_context.compile_file(L"Base.value = new_value\n"
-                                  L"obj.value\n");
-    store_global_to_module_for_test(test_context, base_store_code, L"Base",
-                                    Value::from_oop(base));
-    store_global_to_module_for_test(test_context, base_store_code, L"obj",
-                                    Value::from_oop(obj));
+                                  L"obj.value\n")};
+    store_global_to_module_for_test(test_context, base_store_code.get(),
+                                    L"Base", Value::from_oop(base.get()));
+    store_global_to_module_for_test(test_context, base_store_code.get(), L"obj",
+                                    Value::from_oop(obj.get()));
 
-    store_global_to_module_for_test(test_context, base_store_code, L"new_value",
-                                    Value::from_smi(2));
+    store_global_to_module_for_test(test_context, base_store_code.get(),
+                                    L"new_value", Value::from_smi(2));
+    EXPECT_EQ(
+        Value::from_smi(2),
+        test_context.thread()->run_clovervm_code_object(base_store_code.get()));
     EXPECT_EQ(Value::from_smi(2),
-              test_context.thread()->run_clovervm_code_object(base_store_code));
-    EXPECT_EQ(Value::from_smi(2),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     CodeObject *mid_store_code =
         test_context.compile_file(L"Mid.value = new_value\n"
                                   L"obj.value\n");
     store_global_to_module_for_test(test_context, mid_store_code, L"Mid",
-                                    Value::from_oop(mid));
+                                    Value::from_oop(mid.get()));
     store_global_to_module_for_test(test_context, mid_store_code, L"obj",
-                                    Value::from_oop(obj));
+                                    Value::from_oop(obj.get()));
 
     store_global_to_module_for_test(test_context, mid_store_code, L"new_value",
                                     Value::from_smi(3));
     EXPECT_EQ(Value::from_smi(3),
               test_context.thread()->run_clovervm_code_object(mid_store_code));
     EXPECT_EQ(Value::from_smi(3),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     CodeObject *leaf_store_code =
         test_context.compile_file(L"Leaf.value = new_value\n"
                                   L"obj.value\n");
     store_global_to_module_for_test(test_context, leaf_store_code, L"Leaf",
-                                    Value::from_oop(leaf));
+                                    Value::from_oop(leaf.get()));
     store_global_to_module_for_test(test_context, leaf_store_code, L"obj",
-                                    Value::from_oop(obj));
+                                    Value::from_oop(obj.get()));
 
     store_global_to_module_for_test(test_context, leaf_store_code, L"new_value",
                                     Value::from_smi(4));
     EXPECT_EQ(Value::from_smi(4),
               test_context.thread()->run_clovervm_code_object(leaf_store_code));
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     CodeObject *self_store_code =
         test_context.compile_file(L"obj.value = new_value\n"
                                   L"obj.value\n");
     store_global_to_module_for_test(test_context, self_store_code, L"obj",
-                                    Value::from_oop(obj));
+                                    Value::from_oop(obj.get()));
 
     store_global_to_module_for_test(test_context, self_store_code, L"new_value",
                                     Value::from_smi(5));
     EXPECT_EQ(Value::from_smi(5),
               test_context.thread()->run_clovervm_code_object(self_store_code));
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
-    store_global_to_module_for_test(test_context, base_store_code, L"new_value",
-                                    Value::from_smi(6));
+    store_global_to_module_for_test(test_context, base_store_code.get(),
+                                    L"new_value", Value::from_smi(6));
+    EXPECT_EQ(
+        Value::from_smi(5),
+        test_context.thread()->run_clovervm_code_object(base_store_code.get()));
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(base_store_code));
-    EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(obj->delete_own_property(value_name));
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 }
 
 TEST(Interpreter, class_definition_rejects_non_class_base)
