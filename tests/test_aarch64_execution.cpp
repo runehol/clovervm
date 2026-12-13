@@ -2779,35 +2779,35 @@ def replace_equal():
             fixture.thread(), fixture.thread()->make_object_value<Float>(2.5));
         StackRoot<TValue<Float>> rhs(
             fixture.thread(), fixture.thread()->make_object_value<Float>(1.25));
-        Value lhs_value = lhs.value().raw_value();
-        Value rhs_value = rhs.value().raw_value();
 
-        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs_value,
-                                               rhs_value, Value::True()));
-        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs_value,
-                                               rhs_value, Value::False()));
-        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs_value, rhs_value,
-                                              Value::True()));
-        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs_value, rhs_value,
-                                              Value::False()));
+        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs.raw_value(),
+                                               rhs.raw_value(), Value::True()));
+        EXPECT_EQ(Value::False(),
+                  fixture.call(L"distinct", lhs.raw_value(), rhs.raw_value(),
+                               Value::False()));
+        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
+                                              rhs.raw_value(), Value::True()));
+        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
+                                              rhs.raw_value(), Value::False()));
 
         Observer distinct_observer;
         ASSERT_TRUE(fixture.jit_compile(
             L"distinct", JitCompilerOptions{&distinct_observer}));
         EXPECT_EQ(2u, distinct_observer.converted_parameter_count);
-        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs_value,
-                                               rhs_value, Value::True()));
-        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs_value,
-                                               rhs_value, Value::False()));
+        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs.raw_value(),
+                                               rhs.raw_value(), Value::True()));
+        EXPECT_EQ(Value::False(),
+                  fixture.call(L"distinct", lhs.raw_value(), rhs.raw_value(),
+                               Value::False()));
 
         Observer aliased_observer;
         ASSERT_TRUE(fixture.jit_compile(L"aliased",
                                         JitCompilerOptions{&aliased_observer}));
         EXPECT_EQ(0u, aliased_observer.converted_parameter_count);
-        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs_value, rhs_value,
-                                              Value::True()));
-        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs_value, rhs_value,
-                                              Value::False()));
+        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
+                                              rhs.raw_value(), Value::True()));
+        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
+                                              rhs.raw_value(), Value::False()));
     }
 
     TEST(AArch64Execution, ResumesInterpreterForStringAdditionSideExit)
