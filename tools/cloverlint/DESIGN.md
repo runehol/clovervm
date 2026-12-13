@@ -200,10 +200,19 @@ valid at call completion. Nested record contents are outside the model.
 
 ### Aggregate writeback
 
-Freshness summaries identify a parameter or one of its direct fields by
-parameter number and field index. A reference field initialized from a
-known slot aliases that slot. A value field has its own state. Direct
-calls can bind the fields of a known record passed by address or reference.
+A summary path starts at an explicit parameter or the implicit receiver.
+It may select one direct field. Both passes resolve these paths to the same
+caller storage. For example, a method assigning `tagged = v` through a
+`Value &tagged` member writes the caller's original slot, even when the
+method is const. A const wrapper protects ordinary contained fields.
+Mutable fields and writable referents can still change.
+
+Local record references follow their initializer. A trivial copy preserves
+reference bindings and gives value fields independent storage. Replacing a
+record invalidates the affected field facts. A trivial assignment used as
+a statement discards its returned reference. When its result is consumed,
+account for a possible escape. Whole-record escapes use the same field
+resolver as individual reads and writes.
 
 Both passes save the evaluated field initializer in a temporary until
 the declaration consumes it. A later write to the source leaves the

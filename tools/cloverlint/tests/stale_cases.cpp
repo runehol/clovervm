@@ -1352,7 +1352,7 @@ void write_via_record_local(Value &out)
     call_python();
     copy.tagged = root.value();
     alias.tagged = out;  // expect: managed value 'out'
-    out = copy.tagged;
+    out = copy.tagged;   // expect: managed field 'copy.tagged'
 }
 
 void check_record_writers(Value out)
@@ -1728,4 +1728,196 @@ void inline_values(Float *ptr)
     consume(Value::from_oop(ptr), call_python());        // expect: argument
     consume(call_python(), OtherFactory::None());        // expect: argument
     consume(produce(), Value::from_smi(call_python()));  // expect: argument
+}
+
+struct RefView
+{
+    Value &tagged;
+    void overwrite(Value v) { tagged = v; }
+    void overwrite_const(Value v) const { tagged = v; }
+    void forward(Value v) const { overwrite_const(v); }
+    void observe() const { use(tagged); }
+};
+
+void overwrite_view(const RefView &view, Value v) { view.tagged = v; }
+
+void const_view_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    const RefView &alias = refs;
+    call_python();
+    copy = root.value();
+    alias.tagged = out;  // expect: managed value 'out'
+    out = copy;          // expect: managed value 'copy'
+}
+
+void receiver_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    call_python();
+    copy = root.value();
+    refs.overwrite(out);  // expect: managed value 'out'
+    out = copy;           // expect: managed value 'copy'
+}
+
+void const_receiver_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    const RefView &alias = refs;
+    call_python();
+    copy = root.value();
+    alias.forward(out);  // expect: managed value 'out'
+    out = copy;          // expect: managed value 'copy'
+}
+
+void explicit_view_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    call_python();
+    copy = root.value();
+    overwrite_view(refs, out);  // expect: managed value 'out'
+    out = copy;                 // expect: managed value 'copy'
+}
+
+void check_view_writes(Value out)
+{
+    const_view_write(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    receiver_write(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    const_receiver_write(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    explicit_view_write(out);
+    use(out);  // expect: managed value 'out'
+}
+
+struct ConstFields
+{
+    Value stable;
+    mutable Value writable;
+    void overwrite(Value v) const { writable = v; }
+};
+
+void mutable_field_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    ConstFields fields{out, out};
+    const auto &view = fields;
+    call_python();
+    fields.writable = root.value();
+    view.overwrite(out);    // expect: managed value 'out'
+    out = fields.writable;  // expect: managed field 'fields.writable'
+}
+
+void inspect_view(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    const auto &alias = refs;
+    call_python();
+    copy = root.value();
+    alias.observe();
+    out = copy;
+}
+
+void independent_field(Value &out)
+{
+    StackRoot<Value> root(out);
+    ConstFields fields{out, out};
+    const auto &view = fields;
+    call_python();
+    fields.stable = root.value();
+    view.overwrite(out);  // expect: managed value 'out'
+    out = fields.stable;
+}
+
+void check_view_controls(Value out)
+{
+    mutable_field_write(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    inspect_view(out);
+    use(out);
+    independent_field(out);
+    use(out);
+}
+
+void replace_through_view(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord record{out, 0};
+    WritebackRecord &alias = record;
+    WritebackRecord stale{out, 0};
+    call_python();
+    record.tagged = root.value();
+    alias = stale;
+    out = record.tagged;
+}
+
+const RefView &forward_view(const RefView &ref)
+{
+    const auto &alias = ref;
+    return alias;
+}
+
+void returned_view(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    const auto &alias = forward_view(refs);
+    call_python();
+    copy = root.value();
+    alias.tagged = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void discard_assignment(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord record{out, 0};
+    WritebackRecord other{out, 0};
+    record = other;
+    call_python();
+    record.tagged = root.value();
+    out = record.tagged;
+}
+
+void retain_assignment(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord record{out, 0};
+    WritebackRecord other{out, 0};
+    auto &alias = (record = other);
+    call_python();
+    record.tagged = root.value();
+    alias.tagged = out;  // expect: managed value 'out'
+    out = record.tagged;
+}
+
+void check_record_aliases(Value out)
+{
+    replace_through_view(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    returned_view(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    retain_assignment(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    discard_assignment(out);
+    use(out);
 }

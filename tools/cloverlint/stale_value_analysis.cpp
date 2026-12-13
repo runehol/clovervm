@@ -7,6 +7,7 @@
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/ASTLambda.h>
 #include <clang/AST/ExprCXX.h>
+#include <clang/AST/ParentMap.h>
 #include <clang/Analysis/Analyses/ExprMutationAnalyzer.h>
 #include <clang/Analysis/CFG.h>
 #include <clang/Basic/SourceManager.h>
@@ -336,8 +337,6 @@ namespace cloverlint
         {
             if(type->isPointerType() || type->isLValueReferenceType())
                 type = type->getPointeeType();
-            if(type.isConstQualified())
-                return nullptr;
             auto *record = type->getAsCXXRecordDecl();
             if(!record || !(record = record->getDefinition()) ||
                !record->isAggregate() || record->isUnion() ||
@@ -350,7 +349,10 @@ namespace cloverlint
         {
             if(writable_snapshot_reference(field.getType()))
                 return true;
+            // Const applies to contained storage, never to a referent.
             return (owner->isPointerType() || owner->isLValueReferenceType()) &&
+                   (!owner->getPointeeType().isConstQualified() ||
+                    field.isMutable()) &&
                    !field.getType().isConstQualified() &&
                    classify(field.getType()) == ReferenceKind::Snapshot;
         }
@@ -401,16 +403,30 @@ namespace cloverlint
                op &&
                (op->getOpcode() == UO_AddrOf || op->getOpcode() == UO_Deref))
                 record = op->getSubExpr();
+            // A null owner denotes this function's implicit object.
+            if(llvm::isa_and_nonnull<CXXThisExpr>(record) &&
+               direct_record(record->getType()) == field->getParent())
+                return Slot{nullptr, field};
             auto *var = local(record);
             auto *type = var ? direct_record(var->getType()) : nullptr;
             if(!var || !var->hasLocalStorage() || !type ||
                type->getCanonicalDecl() !=
                    field->getParent()->getCanonicalDecl())
                 return std::nullopt;
-            if((var->getType()->isPointerType() ||
-                var->getType()->isReferenceType()) &&
-               !llvm::isa<ParmVarDecl>(var))
-                return std::nullopt;
+            if(!llvm::isa<ParmVarDecl>(var))
+            {
+                if(var->getType()->isReferenceType())
+                {
+                    // References to external records own the field facts
+                    // seeded at declaration. Local aliases share their owner.
+                    if(local(var->getInit()) ||
+                       writable_snapshot_reference(field->getType()))
+                        return record_slot(var->getInit(), field, depth + 1);
+                    return Slot{var, field};
+                }
+                if(var->getType()->isPointerType())
+                    return std::nullopt;
+            }
             if(writable_snapshot_reference(field->getType()) &&
                !llvm::isa<ParmVarDecl>(var))
             {
@@ -451,36 +467,88 @@ namespace cloverlint
                        : 0;
         }
 
-        // Require a unique binding. Multiple arguments may alias the same
-        // slot, in which case a summary for just one of them is insufficient.
+        // Use the same formal storage paths for summaries and call sites.
+        // Explicit-object methods already expose the receiver as an argument.
+        template <typename Visit>
+        void for_parameters(const FunctionDecl &fn, Visit visit)
+        {
+            if(auto *method = llvm::dyn_cast<CXXMethodDecl>(&fn);
+               method && method->isImplicitObjectMemberFunction() &&
+               !llvm::isa<CXXConstructorDecl, CXXDestructorDecl>(method) &&
+               direct_record(method->getThisType()))
+                visit(ParameterSlot::receiver(), method->getThisType(),
+                      nullptr);
+            for(unsigned i = 0; i < fn.getNumParams(); ++i)
+            {
+                auto *param = fn.getParamDecl(i);
+                visit(ParameterSlot{i}, param->getType(), param);
+            }
+        }
+
+        const Expr *argument(const CallSite &site, ParameterSlot key)
+        {
+            if(key.kind == ParameterSlot::Kind::Receiver)
+            {
+                if(auto *call = llvm::dyn_cast<CXXMemberCallExpr>(site.expr))
+                    return call->getImplicitObjectArgument();
+                if(argument_offset(site) && !site.args.empty())
+                    return site.args.front();
+                return nullptr;
+            }
+            auto i = key.parameter + argument_offset(site);
+            return i < site.args.size() ? site.args[i] : nullptr;
+        }
+
+        template <typename Visit>
+        void for_outputs(ParameterSlot key, QualType type, Visit visit)
+        {
+            if(writable_snapshot_reference(type))
+                visit(key, nullptr);
+            if(auto *record = direct_record(type))
+                for(auto *field: record->fields())
+                    if(writable_field(type, *field))
+                        visit(key.member(field->getFieldIndex()), field);
+        }
+
+        std::optional<Slot> resolve_storage(const Expr *arg,
+                                            const FieldDecl *field)
+        {
+            return field ? record_slot(arg, field, 0) : resolved_slot(arg);
+        }
+
+        // Whole-record operations must reach the same storage as individual
+        // member accesses, including through local references and *this.
+        template <typename Visit>
+        void for_record_storage(const Expr *source, Visit visit)
+        {
+            if(auto *record = direct_record(source->getType()))
+                for(auto *field: record->fields())
+                    if(classify(field->getType()) == ReferenceKind::Snapshot ||
+                       writable_snapshot_reference(field->getType()))
+                        if(auto slot = resolve_storage(source, field))
+                            visit(*slot);
+        }
+
+        // Multiple writable paths to the same storage are ambiguous.
         std::optional<ParameterSlot> forwarded_parameter(const CallSite &site,
                                                          Slot slot)
         {
-            unsigned offset = argument_offset(site);
             std::optional<ParameterSlot> result;
-            for(unsigned i = 0; i < site.callee->getNumParams() &&
-                                i + offset < site.args.size();
-                ++i)
-            {
-                auto *param = site.callee->getParamDecl(i);
-                auto *arg = site.args[i + offset];
-                if(snapshot_reference(param) && resolved_slot(arg) == slot)
-                {
-                    if(result)
-                        return std::nullopt;
-                    result = ParameterSlot{i};
-                }
-                if(const auto *record = direct_record(param->getType()))
-                    for(auto *field: record->fields())
-                        if(writable_field(param->getType(), *field) &&
-                           record_slot(arg, field, 0) == slot)
-                        {
-                            if(result)
-                                return std::nullopt;
-                            result = ParameterSlot{i, field->getFieldIndex()};
-                        }
-            }
-            return result;
+            bool ambiguous = false;
+            for_parameters(*site.callee, [&](ParameterSlot key, QualType type,
+                                             const VarDecl *) {
+                if(auto *arg = argument(site, key))
+                    for_outputs(
+                        key, type,
+                        [&](ParameterSlot path, const FieldDecl *field) {
+                            if(resolve_storage(arg, field) == slot)
+                            {
+                                ambiguous |= result.has_value();
+                                result = path;
+                            }
+                        });
+            });
+            return ambiguous ? std::nullopt : result;
         }
 
         // No origin means native storage. A present origin uses the same
@@ -684,8 +752,24 @@ namespace cloverlint
             {
                 if(!binding->isReferenceType() && !binding->isPointerType())
                     return;
-                if(binding->getPointeeType().isConstQualified())
+                if(auto *choice = llvm::dyn_cast_or_null<ConditionalOperator>(
+                       copy_source(unwrap_initializer(source))))
+                {
+                    bind(choice->getTrueExpr(), binding);
+                    bind(choice->getFalseExpr(), binding);
                     return;
+                }
+                if(binding->getPointeeType().isConstQualified())
+                {
+                    // Even an opaque const view may expose writable referents
+                    // and mutable fields. Ordinary value fields stay private.
+                    for_outputs(
+                        0, binding, [&](ParameterSlot, const FieldDecl *field) {
+                            if(auto slot = resolve_storage(source, field))
+                                storage_.insert(*slot);
+                        });
+                    return;
+                }
                 bind(source, binding->isReferenceType() ? Access::Reference
                                                         : Access::Pointer);
             }
@@ -716,18 +800,8 @@ namespace cloverlint
                 if(access == Access::Address &&
                    !source->getType()->isPointerType())
                     return;
-                auto *owner = local(source);
-                if(!owner || !owner->hasLocalStorage())
-                    return;
-                auto *record = direct_record(owner->getType());
-                if(!record)
-                    return;
-                storage_.insert({owner, nullptr});
-                // A reference member can also write outside its owner.
-                for(auto *field: record->fields())
-                    if(writable_snapshot_reference(field->getType()))
-                        if(auto target = record_slot(source, field, 0))
-                            storage_.insert(*target);
+                for_record_storage(source,
+                                   [&](Slot slot) { storage_.insert(slot); });
             }
         };
 
@@ -802,6 +876,19 @@ namespace cloverlint
                         for(auto *d: decl->decls())
                             if(auto *var = llvm::dyn_cast<VarDecl>(d))
                             {
+                                // A direct record reference has a stable
+                                // binding followed by record_slot on every
+                                // access.
+                                if(var->getType()->isLValueReferenceType() &&
+                                   classify(
+                                       var->getType().getNonReferenceType()) ==
+                                       ReferenceKind::Untracked &&
+                                   direct_record(var->getType()) &&
+                                   local(var->getInit()) &&
+                                   direct_record(
+                                       local(var->getInit())->getType()) ==
+                                       direct_record(var->getType()))
+                                    continue;
                                 result.bind(var->getInit(), var->getType());
                             }
                     if(auto *op = llvm::dyn_cast<UnaryOperator>(stmt))
@@ -1015,11 +1102,9 @@ namespace cloverlint
                     source = op->getSubExpr();
                 if(auto slot = resolved_slot(source))
                     program_.escapes.insert(allocate(slots_, *slot));
-                if(auto *owner = local(source);
-                   owner && direct_record(owner->getType()))
-                    for(auto [slot, index]: slots_)
-                        if(slot.first == owner && slot.second)
-                            program_.escapes.insert(index);
+                for_record_storage(source, [&](Slot slot) {
+                    program_.escapes.insert(allocate(slots_, slot));
+                });
             }
 
             bool returns_alias_ = false;
@@ -1072,41 +1157,50 @@ namespace cloverlint
                 }
             }
 
-            void prepare_call(const CallSite &site)
+            std::optional<ParentMap> parents_;
+
+            void prepare_call(const CallSite &site, const FunctionDecl &fn)
             {
+                // Trivial copies preserve reference bindings without invoking
+                // a writer. The destination's fields resolve via its
+                // initializer.
+                if(auto *ctor =
+                       llvm::dyn_cast_or_null<CXXConstructorDecl>(site.callee);
+                   ctor && ctor->isCopyOrMoveConstructor() && ctor->isTrivial())
+                    return;
+                // A trivial assignment writes the destination (lowered in
+                // collect) and returns it by reference. Only a consumed
+                // result can expose that alias outside the assignment.
+                if(auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(site.expr);
+                   op && op->getOperator() == OO_Equal && site.callee &&
+                   site.callee->isTrivial())
+                {
+                    if(!parents_)
+                        parents_.emplace(fn.getBody());
+                    if(parents_->hasParent(op) && !parents_->isConsumedExpr(op))
+                        return;
+                }
                 EffectCall call;
                 if(auto it = flow_.calls.find(site.expr);
                    it != flow_.calls.end())
                     call.callee = it->second;
                 if(site.callee && site.callee->isNoReturn())
                     return;
-                const FunctionProtoType *prototype = nullptr;
-                if(!site.callee)
-                    if(auto *expr = llvm::dyn_cast<CallExpr>(site.expr))
-                        if(auto *ptr = expr->getCallee()
-                                           ->getType()
-                                           ->getAs<PointerType>())
-                            prototype = ptr->getPointeeType()
-                                            ->getAs<FunctionProtoType>();
-                const unsigned count = site.callee ? site.callee->getNumParams()
-                                       : prototype ? prototype->getNumParams()
-                                                   : 0;
-                unsigned offset = argument_offset(site);
-                for(unsigned i = 0; i < count && i + offset < site.args.size();
-                    ++i)
-                {
-                    auto type = site.callee
-                                    ? site.callee->getParamDecl(i)->getType()
-                                    : prototype->getParamType(i);
-                    auto *arg = site.args[i + offset];
-                    auto bind = [&](ParameterSlot param,
-                                    std::optional<Slot> slot) {
-                        if(!slot)
-                            return;
-                        auto index = allocate(slots_, *slot);
-                        call.bindings.emplace(param, index);
-                        call.inputs.emplace(param, index);
-                    };
+                auto prepare = [&](ParameterSlot key, QualType type,
+                                   const VarDecl *) {
+                    auto *arg = argument(site, key);
+                    if(!arg)
+                        return;
+                    for_outputs(
+                        key, type,
+                        [&](ParameterSlot path, const FieldDecl *field) {
+                            if(auto slot = resolve_storage(arg, field))
+                            {
+                                auto index = allocate(slots_, *slot);
+                                call.bindings.emplace(path, index);
+                                call.inputs.emplace(path, index);
+                            }
+                        });
                     auto input = [&](ParameterSlot key, const Expr *value,
                                      std::optional<StorageId> field =
                                          std::nullopt) {
@@ -1122,35 +1216,39 @@ namespace cloverlint
                             {target, field, arg, site});
                         call.inputs.emplace(key, target);
                     };
-                    if(writable_snapshot_reference(type))
-                        bind(i, resolved_slot(arg));
-                    else if(classify(type.getNonReferenceType()) ==
-                            ReferenceKind::Snapshot)
-                        input(i, arg);
-                    auto *record = direct_record(type);
-                    if(!record)
-                        record = direct_record(
-                            type.getNonReferenceType().getUnqualifiedType());
-                    if(record)
+                    if(key.kind == ParameterSlot::Kind::Argument &&
+                       !writable_snapshot_reference(type) &&
+                       classify(type.getNonReferenceType()) ==
+                           ReferenceKind::Snapshot)
+                        input(key, arg);
+                    if(auto *record = direct_record(type))
                         for(auto *field: record->fields())
                         {
-                            ParameterSlot key{i, field->getFieldIndex()};
-                            if(writable_field(type, *field) &&
-                               direct_record(type))
-                                bind(key, record_slot(arg, field, 0));
                             if(classify(field->getType()) !=
                                ReferenceKind::Snapshot)
                                 continue;
-                            if(auto *var = local(arg))
-                                input(key, arg,
-                                      allocate(slots_, Slot{var, field}));
+                            auto path = key.member(field->getFieldIndex());
+                            if(call.inputs.contains(path))
+                                continue;
+                            if(auto slot = resolve_storage(arg, field))
+                                input(path, arg, allocate(slots_, *slot));
                             else if(auto init = field_initializer(
                                         semantic_initializers(arg), *field))
-                                input(key, init->value);
+                                input(path, init->value);
                             else if(llvm::isa<MemberExpr>(copy_source(arg)))
-                                input(key, arg, EffectProgram::prefix);
+                                input(path, arg, EffectProgram::prefix);
                         }
-                }
+                };
+                if(site.callee)
+                    for_parameters(*site.callee, prepare);
+                else if(auto *expr = llvm::dyn_cast<CallExpr>(site.expr))
+                    if(auto *ptr =
+                           expr->getCallee()->getType()->getAs<PointerType>())
+                        if(auto *prototype = ptr->getPointeeType()
+                                                 ->getAs<FunctionProtoType>())
+                            for(unsigned i = 0; i < prototype->getNumParams();
+                                ++i)
+                                prepare(i, prototype->getParamType(i), nullptr);
                 if(value_call_result(site.expr) && !root_reload(site.expr))
                     call.result = allocate(results_, site.expr);
                 if(!call.callee && call.bindings.empty() && !call.result)
@@ -1191,13 +1289,11 @@ namespace cloverlint
                     if(auto *deref = llvm::dyn_cast<UnaryOperator>(target);
                        deref && deref->getOpcode() == UO_Deref)
                         target = deref->getSubExpr();
-                    if(auto *owner = local(target);
-                       owner && direct_record(owner->getType()))
-                        for(auto [slot, index]: slots_)
-                            if(slot.first == owner && slot.second)
-                                block.operations.push_back(
-                                    {EffectOperation::Copy, index,
-                                     EffectProgram::unknown});
+                    for_record_storage(target, [&](Slot slot) {
+                        block.operations.push_back({EffectOperation::Copy,
+                                                    allocate(slots_, slot),
+                                                    EffectProgram::unknown});
+                    });
                 }
                 if(auto *expr = llvm::dyn_cast<Expr>(stmt))
                     capture_arguments(block, expr);
@@ -1220,24 +1316,20 @@ namespace cloverlint
             {
                 for(auto [slot, param]: outputs)
                     program_.outputs.emplace(param, allocate(slots_, slot));
-                for(unsigned i = 0; i < fn.getNumParams(); ++i)
-                {
-                    auto *param = fn.getParamDecl(i);
-                    if(classify(param->getType().getNonReferenceType()) ==
-                       ReferenceKind::Snapshot)
+                for_parameters(fn, [&](ParameterSlot key, QualType type,
+                                       const VarDecl *param) {
+                    if(param && classify(type.getNonReferenceType()) ==
+                                    ReferenceKind::Snapshot)
                         program_.inputs.emplace(
-                            i, allocate(slots_, Slot{param, nullptr}));
-                    auto type = param->getType()
-                                    .getNonReferenceType()
-                                    .getUnqualifiedType();
+                            key, allocate(slots_, Slot{param, nullptr}));
                     if(auto *record = direct_record(type))
                         for(auto *field: record->fields())
                             if(classify(field->getType()) ==
                                ReferenceKind::Snapshot)
                                 program_.inputs.emplace(
-                                    ParameterSlot{i, field->getFieldIndex()},
+                                    key.member(field->getFieldIndex()),
                                     allocate(slots_, Slot{param, field}));
-                }
+                });
                 if(classify(fn.getReturnType()) == ReferenceKind::Snapshot &&
                    !fn.getReturnType()->isReferenceType())
                     program_.result = program_.size++;
@@ -1249,7 +1341,7 @@ namespace cloverlint
                     for(const auto &element: *block)
                         if(auto *stmt = flow_.statement(element))
                             if(auto site = call_site(stmt))
-                                prepare_call(*site);
+                                prepare_call(*site, fn);
                 program_.entry = flow_.cfg->getEntry().getBlockID();
                 program_.exit = flow_.cfg->getExit().getBlockID();
                 program_.blocks.resize(flow_.cfg->getNumBlockIDs());
@@ -1376,23 +1468,22 @@ namespace cloverlint
             void transfer_writes(const CallSite &site, FunctionId id,
                                  State &state)
             {
-                auto offset = argument_offset(site);
-                auto argument = [&](ParameterSlot param) {
-                    return site.args[param.parameter + offset];
-                };
                 auto location =
                     [&](ParameterSlot param) -> std::optional<Slot> {
-                    auto *arg = argument(param);
+                    auto *arg = argument(site, param);
+                    if(!arg)
+                        return std::nullopt;
                     if(!param.field)
                         return resolved_slot(arg);
-                    auto type =
-                        site.callee->getParamDecl(param.parameter)->getType();
-                    auto *record = direct_record(
-                        type.getNonReferenceType().getUnqualifiedType());
-                    if(record)
+                    auto type = param.kind == ParameterSlot::Kind::Receiver
+                                    ? llvm::cast<CXXMethodDecl>(site.callee)
+                                          ->getThisType()
+                                    : site.callee->getParamDecl(param.parameter)
+                                          ->getType();
+                    if(auto *record = direct_record(type))
                         for(auto *field: record->fields())
                             if(field->getFieldIndex() == *param.field)
-                                return record_slot(arg, field, 0);
+                                return resolve_storage(arg, field);
                     return std::nullopt;
                 };
                 const auto &effects = analysis_.effects(id);
@@ -1400,7 +1491,7 @@ namespace cloverlint
                 for(const auto &[param, effect]: effects.parameters)
                 {
                     if(!effect.may_write || effect.may_escape ||
-                       param.parameter + offset >= site.args.size())
+                       !argument(site, param))
                         continue;
                     auto target = location(param);
                     const auto &value = effects.outputs.at(param);
@@ -1409,14 +1500,14 @@ namespace cloverlint
                     const Expr *cause = nullptr;
                     for(auto input: value.dependencies)
                     {
-                        if(input.parameter + offset >= site.args.size())
+                        if(!argument(site, input))
                             continue;
                         if(auto slot = location(input))
                             cause = slot->second
                                         ? state.fields.lookup(*slot)
                                         : state.locals.lookup(slot->first);
                         else
-                            cause = witness(state, argument(input));
+                            cause = witness(state, argument(site, input));
                         if(cause)
                             break;
                     }
@@ -1543,11 +1634,15 @@ namespace cloverlint
                     }
                     if(auto op = assignment(stmt))
                     {
-                        if(auto slot = field_slot(op->target))
+                        auto slot = resolved_slot(op->target);
+                        if(!slot)
+                            slot = field_slot(op->target);
+                        if(slot && slot->first && slot->second)
                             store_field(state, *slot, op->source);
                         else
-                            store_snapshot(state, local(op->target),
-                                           op->source);
+                            store_snapshot(
+                                state, slot ? slot->first : local(op->target),
+                                op->source);
                     }
                 }
             }
@@ -1641,23 +1736,13 @@ namespace cloverlint
                          const FunctionCFG &flow, CallGraph &graph)
     {
         std::vector<std::pair<Slot, ParameterSlot>> outputs;
-        auto collect = [&](unsigned parameter, const VarDecl *var,
-                           const FieldDecl *field) {
-            ParameterSlot key{parameter};
-            if(field)
-                key.field = field->getFieldIndex();
-            outputs.emplace_back(Slot{var, field}, key);
-        };
-        for(unsigned i = 0; i < function.getNumParams(); ++i)
-        {
-            auto *param = function.getParamDecl(i);
-            if(snapshot_reference(param))
-                collect(i, param, nullptr);
-            if(const auto *record = direct_record(param->getType()))
-                for(auto *field: record->fields())
-                    if(writable_field(param->getType(), *field))
-                        collect(i, param, field);
-        }
+        for_parameters(function, [&](ParameterSlot key, QualType type,
+                                     const VarDecl *var) {
+            for_outputs(key, type,
+                        [&](ParameterSlot path, const FieldDecl *field) {
+                            outputs.emplace_back(Slot{var, field}, path);
+                        });
+        });
         if(!outputs.empty() ||
            classify(function.getReturnType()) == ReferenceKind::Snapshot)
             EffectBuilder(flow, graph.program(id)).run(function, outputs);

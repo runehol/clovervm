@@ -32,6 +32,12 @@ namespace cloverlint
 
     struct ParameterSlot
     {
+        enum class Kind
+        {
+            Argument,
+            Receiver
+        };
+        Kind kind = Kind::Argument;
         unsigned parameter;
         std::optional<unsigned> field = std::nullopt;
 
@@ -39,6 +45,18 @@ namespace cloverlint
                       std::optional<unsigned> field = std::nullopt)
             : parameter(parameter), field(field)
         {
+        }
+        static ParameterSlot receiver()
+        {
+            ParameterSlot slot{0};
+            slot.kind = Kind::Receiver;
+            return slot;
+        }
+        ParameterSlot member(unsigned index) const
+        {
+            auto slot = *this;
+            slot.field = index;
+            return slot;
         }
         auto operator<=>(const ParameterSlot &) const = default;
     };
