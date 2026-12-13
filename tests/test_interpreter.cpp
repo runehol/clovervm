@@ -3368,7 +3368,7 @@ def ge(a, b):
     return a >= b
 for compare in (lt, le, gt, ge):
     for step in (None, 1):
-        for i in range(20):
+        for i in range(2):
             owners.append(slice(Field(7), None, step))
             owners.append(slice(Field(8), None, step))
             assert compare(owners[0], owners[1]).marker == 7

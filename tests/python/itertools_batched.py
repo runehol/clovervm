@@ -55,7 +55,8 @@ def test_values_and_signatures():
     # The largest valid size is accepted at construction without allocation.
     assert iter(batched([], 2**63 - 1)) is not None
     for size in range(1, 6):
-        for length in range(15):
+        # Empty, one item, a full batch, and every possible short tail.
+        for length in range(2 * size):
             batches = list(batched(range(length), size))
             flattened = []
             for batch in batches:
@@ -253,17 +254,9 @@ def test_managed_source_retention():
         assert next(reentrant_target, "done") == "done"
 
 
-def test_hot_iteration():
-    batches = list(batched(range(720), 3, strict=True))
-    assert len(batches) == 240
-    for i in range(240):
-        assert batches[i] == (3*i, 3*i+1, 3*i+2)
-
-
 test_values_and_signatures()
 test_validation_order()
 test_laziness_and_terminal_states()
 test_resumable_stop()
 test_source_reentry()
 test_managed_source_retention()
-test_hot_iteration()

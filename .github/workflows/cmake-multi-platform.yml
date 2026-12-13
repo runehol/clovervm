@@ -59,11 +59,14 @@ jobs:
     - name: Build
       run: cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }} --parallel 2
 
-    - name: Test regular suite
+    - name: Test
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
-      # Execute tests defined by the CMake configuration. Note that --build-config is needed because the default Windows generator is a multi-config generator (Visual Studio generator).
-      # See https://cmake.org/cmake/help/latest/manual/ctest.1.html for more detail
-      run: ctest --build-config ${{ matrix.build_type }} -L '^regular$' --no-tests=error --output-on-failure
+      # The full label includes both regular and Heavy tests.
+      env:
+        TEST_LABEL: ${{ matrix.build_type == 'Release' && '^full$' || '^regular$' }}
+      run: >
+        ctest --build-config ${{ matrix.build_type }} -L "$TEST_LABEL"
+        --no-tests=error --output-on-failure
 
   gcc:
     runs-on: ubuntu-latest
@@ -102,6 +105,10 @@ jobs:
     - name: Build
       run: cmake --build build
 
-    - name: Test regular suite
+    - name: Test
       working-directory: build
-      run: ctest --build-config ${{ matrix.build_type }} -L '^regular$' --no-tests=error --output-on-failure
+      env:
+        TEST_LABEL: ${{ matrix.build_type == 'Release' && '^full$' || '^regular$' }}
+      run: >
+        ctest --build-config ${{ matrix.build_type }} -L "$TEST_LABEL"
+        --no-tests=error --output-on-failure

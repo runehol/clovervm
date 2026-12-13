@@ -47,11 +47,10 @@ TEST(HeavyByteArray, SemanticsAndCallbacksSurviveEverySafepointReclamation)
                            "tests/python/builtin_bytearray_limits.py",
                            "tests/python/builtin_bytearray_methods.py",
                            "tests/python/builtin_bytearray_methods_limits.py",
-                           "tests/python/builtin_bytearray_search.py",
                            "tests/python/builtin_bytearray_search_limits.py",
-                           "tests/python/builtin_bytearray_split.py",
                            "tests/python/builtin_bytearray_split_limits.py",
-                           "tests/python/binary_split_search.py"})
+                           "tests/python/forced_reclamation/"
+                           "bytearray_search_and_split.py"})
     {
         SCOPED_TRACE(path);
         std::ifstream input(path);

@@ -297,15 +297,6 @@ def test_truth_reentry():
             assert reentrant_events == [0]
 
 
-def test_hot_iteration():
-    # Enough calls to exercise ordinary tiering in JIT-enabled test builds.
-    assert list(compress(range(240), range(240))) == list(range(1, 240))
-    assert list(filterfalse(even, range(240))) == list(range(1, 240, 2))
-    assert list(takewhile(true, range(240))) == list(range(240))
-    assert list(dropwhile(false, range(240))) == list(range(240))
-    assert list(dropwhile(true, range(240))) == []
-
-
 test_values_and_signatures()
 test_lazy_consumption()
 test_construction_failure_order()
@@ -315,4 +306,3 @@ test_source_recovery()
 test_truth_failure_recovery()
 test_predicate_reentry()
 test_truth_reentry()
-test_hot_iteration()

@@ -1,9 +1,15 @@
 # Bounded conversion must preserve characters and absolute diagnostic offsets.
 def repeat(text, count):
-    parts = []
-    for i in range(count):
-        parts.append(text)
-    return ''.join(parts)
+    # Keep the codec boundaries without an append for each character.
+    result = ''
+    while count:
+        if count % 2:
+            result = result + text
+        count = count // 2
+        if count:
+            text = text + text
+    return result
+
 
 for prefix in (4093, 4094, 4095, 4096, 4097, 8191):
     text = repeat('a', prefix) + '\U0001f600\u20ac\0end'

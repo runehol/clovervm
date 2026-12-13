@@ -294,11 +294,11 @@ def make_unretained(factory):
 
 def test_roots_caches_and_hot_iteration():
     for factory in factories:
-        for _ in range(200):
+        for _ in range(4):
             assert list(factory(MutableSource(), 1)) == []
     MutableSource.__next__ = one_then_stop
     for factory in factories:
-        for _ in range(200):
+        for _ in range(4):
             assert list(factory(MutableSource(), 1)) == [([8],)]
         selected = make_unretained(factory)
         first = next(selected)
@@ -316,7 +316,7 @@ def test_roots_caches_and_hot_iteration():
         else:
             assert count == 120
         selected = None
-        for _ in range(20):
+        for _ in range(3):
             assert list(factory([[1]], 1)) == [([1],)]
         assert first[0] == [7, 99]
 

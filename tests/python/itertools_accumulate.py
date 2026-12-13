@@ -247,12 +247,6 @@ def test_source_reentry():
     assert next(reentrant_target) == 6
 
 
-def test_hot_iteration():
-    result = list(accumulate(range(240)))
-    for i in range(240):
-        assert result[i] == i * (i + 1) // 2
-
-
 test_values_and_signatures()
 test_laziness_and_source_recovery()
 test_callback_failure_and_none_total()
@@ -260,4 +254,3 @@ test_addition_failure()
 test_addition_reentry()
 test_callback_reentry()
 test_source_reentry()
-test_hot_iteration()

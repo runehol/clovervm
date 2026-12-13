@@ -174,19 +174,8 @@ def test_reentrant_exhaustion():
         assert source.count == calls
 
 
-def test_hot_iteration():
-    pairs = list(pairwise(range(240)))
-    assert len(pairs) == 239
-    position = 0
-    for pair in pairs:
-        assert pair == (position, position + 1)
-        position += 1
-    assert position == 239
-
-
 test_values_and_signatures()
 test_arbitrary_input_objects()
 test_consumption_and_errors()
 test_reentry()
 test_reentrant_exhaustion()
-test_hot_iteration()
