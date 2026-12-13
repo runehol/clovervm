@@ -1,6 +1,7 @@
 #ifndef CL_DICT_H
 #define CL_DICT_H
 
+#include "memory/root.h"
 #include "object_model/builtin_class_registry.h"
 #include "object_model/object.h"
 #include "object_model/typed_value.h"
@@ -107,6 +108,39 @@ namespace cl
         setdefault_with_presence(ThreadState *thread, Value key,
                                  Value default_value);
 
+        // The caller keeps each borrowed cell rooted through hash and equality
+        // callbacks.
+        [[nodiscard]] static Expected<Value>
+        get_item(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                 Borrowed<> key);
+        [[nodiscard]] static Expected<ItemResult>
+        get_item_if_present(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                            Borrowed<> key);
+        [[nodiscard]] static Expected<Value>
+        get_item_or_default(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                            Borrowed<> key, Borrowed<> default_value);
+        [[nodiscard]] static Expected<void>
+        set_item(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                 Borrowed<> key, Borrowed<> value);
+        [[nodiscard]] static Expected<void>
+        del_item(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                 Borrowed<> key);
+        [[nodiscard]] static Expected<bool>
+        contains(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                 Borrowed<> key);
+        [[nodiscard]] static Expected<Value>
+        pop(ThreadState *thread, Borrowed<TValue<Dict>> self, Borrowed<> key);
+        [[nodiscard]] static Expected<ItemResult>
+        pop_item_if_present(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                            Borrowed<> key);
+        [[nodiscard]] static Expected<Value>
+        setdefault(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                   Borrowed<> key, Borrowed<> default_value);
+        [[nodiscard]] static Expected<SetDefaultResult>
+        setdefault_with_presence(ThreadState *thread,
+                                 Borrowed<TValue<Dict>> self, Borrowed<> key,
+                                 Borrowed<> default_value);
+
         [[nodiscard]] Expected<Value> get_item_for_str(ThreadState *thread,
                                                        TValue<String> key);
         [[nodiscard]] Expected<void>
@@ -137,11 +171,20 @@ namespace cl
         [[nodiscard]] Value items();
         [[nodiscard]] Value popitem(ThreadState *thread);
         [[nodiscard]] Expected<void> update_from_dict(ThreadState *thread,
-                                                      const Dict *other);
-        [[nodiscard]] static Value
-        from_tuple_keys(ThreadState *thread, const Tuple *keys, Value value);
-        [[nodiscard]] static Value
-        from_list_keys(ThreadState *thread, const List *keys, Value value);
+                                                      Dict *other);
+        [[nodiscard]] static Expected<void>
+        update_from_dict(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                         Borrowed<TValue<Dict>> source);
+        [[nodiscard]] static Value from_tuple_keys(ThreadState *thread,
+                                                   Tuple *keys, Value value);
+        [[nodiscard]] static Value from_tuple_keys(ThreadState *thread,
+                                                   Borrowed<TValue<Tuple>> keys,
+                                                   Borrowed<> value);
+        [[nodiscard]] static Value from_list_keys(ThreadState *thread,
+                                                  List *keys, Value value);
+        [[nodiscard]] static Value from_list_keys(ThreadState *thread,
+                                                  Borrowed<TValue<List>> keys,
+                                                  Borrowed<> value);
 
         // Raw string-keyed storage operations. These are only for VM-owned
         // dictionaries whose shape and contents are known string-keyed, or for
@@ -285,31 +328,31 @@ namespace cl
             return entry.valid() && entry.key == candidate_key;
         }
 
-        [[nodiscard]] Expected<size_t>
-        find_entry_slot_for_general_insert(ThreadState *thread, Value key,
+        [[nodiscard]] static Expected<size_t>
+        find_entry_slot_for_general_insert(ThreadState *thread,
+                                           Borrowed<TValue<Dict>> self,
+                                           Borrowed<> borrowed_key,
                                            TValue<SMI> hash_smi);
-        [[nodiscard]] Expected<int32_t>
-        find_entry_index_for_general_lookup(ThreadState *thread, Value key,
+        [[nodiscard]] static Expected<int32_t>
+        find_entry_index_for_general_lookup(ThreadState *thread,
+                                            Borrowed<TValue<Dict>> self,
+                                            Borrowed<> borrowed_key,
                                             TValue<SMI> hash_smi);
-        [[nodiscard]] Expected<int64_t>
-        find_entry_slot_for_general_lookup(ThreadState *thread, Value key,
+        [[nodiscard]] static Expected<int64_t>
+        find_entry_slot_for_general_lookup(ThreadState *thread,
+                                           Borrowed<TValue<Dict>> self,
+                                           Borrowed<> borrowed_key,
                                            TValue<SMI> hash_smi);
-        [[nodiscard]] Expected<ItemResult>
-        general_get_item_if_present(ThreadState *thread, Value key);
-        [[nodiscard]] Expected<void>
-        set_item_with_known_hash(ThreadState *thread, Value key, Value value,
-                                 TValue<SMI> hash);
-        [[nodiscard]] Expected<void> general_set_item(ThreadState *thread,
-                                                      Value key, Value value);
-        [[nodiscard]] Expected<void> general_del_item(ThreadState *thread,
-                                                      Value key);
-        [[nodiscard]] Expected<bool> general_contains(ThreadState *thread,
-                                                      Value key);
-        [[nodiscard]] Expected<ItemResult>
-        general_pop_item_if_present(ThreadState *thread, Value key);
-        [[nodiscard]] Expected<SetDefaultResult>
-        general_setdefault_with_presence(ThreadState *thread, Value key,
-                                         Value default_value);
+
+        [[nodiscard]] static Expected<void>
+        insert_with_known_hash(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                               Borrowed<> key, Borrowed<> value,
+                               TValue<SMI> hash);
+        ItemResult string_keyed_get_if_present(TValue<String> key) const;
+        ItemResult string_keyed_pop_if_present(ThreadState *thread,
+                                               TValue<String> key);
+        SetDefaultResult string_keyed_setdefault(TValue<String> key,
+                                                 Value default_value);
         void promote_to_general_shape(ThreadState *thread);
         void maybe_promote_to_general_shape(ThreadState *thread);
         void grow();

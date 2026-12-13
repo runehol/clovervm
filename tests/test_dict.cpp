@@ -1063,6 +1063,73 @@ d
     EXPECT_EQ(Value::from_smi(2), entry.value);
 }
 
+TEST(Dict, BorrowedProbesReloadReceiverAndFloatKeyAfterEquality)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    // Both tables have the same first candidate. After equality, only the
+    // rewritten receiver and NaN identity together can find 42.
+    Value result = context.run_file(LR"(
+original = float('nan')
+replacement = float('nan')
+class First:
+    def __hash__(self):
+        return hash(original)
+    def __eq__(self, other):
+        scratch = bytearray(128 * 1024)
+        return False
+first = First()
+({first: 0, original: 1}, {first: 0, replacement: 42}, replacement, original)
+)");
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    StackRoot<TValue<Tuple>> inputs(thread,
+                                    TValue<Tuple>::from_value_assumed(result));
+    struct Rewrite
+    {
+        Borrowed<TValue<Tuple>> inputs;
+        Borrowed<TValue<Dict>> self;
+        Borrowed<> key;
+        bool done = false;
+
+        static void run(void *opaque, ThreadState *thread, Value, Value *,
+                        CodeObject *, uint32_t, const PublishedFrameState &)
+        {
+            auto &state = *static_cast<Rewrite *>(opaque);
+            if(state.done ||
+               !thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            state.self = TValue<Dict>::from_value_assumed(
+                state.inputs.extract()->item_unchecked(1));
+            state.key = state.inputs.extract()->item_unchecked(2);
+            state.done = true;
+        }
+    };
+    auto check = [&](auto operation) {
+        StackRoot<> receiver(thread, inputs.extract()->item_unchecked(0));
+        auto self =
+            Borrowed<TValue<Dict>>::from_value_assumed(receiver.borrow());
+        StackRoot<> key(thread, inputs.extract()->item_unchecked(3));
+        ASSERT_NE(key.value(), inputs.extract()->item_unchecked(2));
+        Rewrite rewrite{inputs.borrow(), self, key.borrow()};
+        context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+        context.vm().set_safepoint_callback_for_testing(Rewrite::run, &rewrite);
+        auto item = operation(self, key.borrow());
+        context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+        ASSERT_TRUE(rewrite.done);
+        ASSERT_FALSE(item.has_exception());
+        EXPECT_EQ(Value::from_smi(42), item.value());
+    };
+    check(
+        [&](auto self, auto key) { return Dict::get_item(thread, self, key); });
+    StackRoot<> fallback(thread, Value::from_smi(99));
+    check([&](auto self, auto key) {
+        return Dict::setdefault(thread, self, key, fallback.borrow());
+    });
+    check([&](auto self, auto key) { return Dict::pop(thread, self, key); });
+}
+
 TEST(Dict, SemanticApiSetItemPropagatesEqualityExceptionAfterPromotion)
 {
     test::VmTestContext context;
@@ -1929,6 +1996,125 @@ TEST(Dict, SemanticApiUpdateReusesStoredSourceHashes)
     EXPECT_FALSE(thread->has_pending_exception());
 }
 
+namespace
+{
+    // Model relocation of two caller-owned cells on the first collection.
+    // The tuple holds both original operands followed by their replacements.
+    struct BulkOperands
+    {
+        StackRoot<TValue<Tuple>> inputs;
+        StackRoot<> first;
+        StackRoot<> second;
+        bool rewritten = false;
+
+        BulkOperands(ThreadState *thread, Value data)
+            : inputs(thread, TValue<Tuple>::from_value_assumed(data)),
+              first(thread, inputs.extract()->item_unchecked(0)),
+              second(thread, inputs.extract()->item_unchecked(1))
+        {
+        }
+
+        static void rewrite(void *opaque, ThreadState *thread, Value, Value *,
+                            CodeObject *, uint32_t, const PublishedFrameState &)
+        {
+            auto &state = *static_cast<BulkOperands *>(opaque);
+            if(state.rewritten ||
+               !thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            state.first = state.inputs.extract()->item_unchecked(2);
+            state.second = state.inputs.extract()->item_unchecked(3);
+            state.rewritten = true;
+        }
+    };
+}  // namespace
+
+TEST(Dict, BorrowedUpdateReloadsBothDictsAfterSourceEntryRemoval)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    Value data = context.run_file(LR"(
+class Stored:
+    def __hash__(self):
+        return 7
+    def __eq__(self, other):
+        source.clear()
+        scratch = bytearray(128 * 1024)
+        return False
+stored = Stored()
+source = {7.0: [42]}
+({stored: 0}, source, {stored: 0}, {1: 0, 2: 99})
+)");
+    ASSERT_TRUE(has_native_layout<Tuple>(data));
+    BulkOperands cells(thread, data);
+    auto dst = Borrowed<TValue<Dict>>::from_value_assumed(cells.first.borrow());
+    auto src =
+        Borrowed<TValue<Dict>>::from_value_assumed(cells.second.borrow());
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(BulkOperands::rewrite,
+                                                    &cells);
+    auto result = Dict::update_from_dict(thread, dst, src);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    ASSERT_TRUE(result.has_value());
+    ASSERT_TRUE(cells.rewritten);
+    EXPECT_TRUE(
+        cells.inputs.extract()->item_unchecked(1).get_ptr<Dict>()->empty());
+    ASSERT_EQ(3u, dst.extract()->size());
+    Dict::EntryView entry{};
+    ASSERT_TRUE(dst.extract()->entry_at(1, entry));
+    ASSERT_TRUE(has_native_layout<List>(entry.value));
+    EXPECT_EQ(Value::from_smi(42),
+              entry.value.get_ptr<List>()->item_unchecked(0));
+    ASSERT_TRUE(dst.extract()->entry_at(2, entry));
+    EXPECT_EQ(Value::from_smi(2), entry.key);
+    EXPECT_EQ(Value::from_smi(99), entry.value);
+}
+
+TEST(Dict, BorrowedFromKeysReloadsSequenceAndFillAfterHash)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    Value data = context.run_file(LR"(
+class Key:
+    def __hash__(self):
+        scratch = bytearray(128 * 1024)
+        return 7
+key = Key()
+(((key,), 1, (key, 2), 42), ([key], 1, [key, 2], 42))
+)");
+    ASSERT_TRUE(has_native_layout<Tuple>(data));
+    StackRoot<TValue<Tuple>> cases(thread,
+                                   TValue<Tuple>::from_value_assumed(data));
+    auto check = [&](size_t index, auto from_keys) {
+        BulkOperands cells(thread, cases.extract()->item_unchecked(index));
+        context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+        context.vm().set_safepoint_callback_for_testing(BulkOperands::rewrite,
+                                                        &cells);
+        Value result = from_keys(cells.first.borrow(), cells.second.borrow());
+        context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+        ASSERT_TRUE(cells.rewritten);
+        ASSERT_TRUE(has_native_layout<Dict>(result));
+        auto *dict = result.get_ptr<Dict>();
+        ASSERT_EQ(2u, dict->size());
+        Dict::EntryView entry{};
+        ASSERT_TRUE(dict->entry_at(0, entry));
+        EXPECT_EQ(Value::from_smi(42), entry.value);
+        ASSERT_TRUE(dict->entry_at(1, entry));
+        EXPECT_EQ(Value::from_smi(2), entry.key);
+        EXPECT_EQ(Value::from_smi(42), entry.value);
+    };
+    check(0, [&](Borrowed<> keys, Borrowed<> fill) {
+        return Dict::from_tuple_keys(
+            thread, Borrowed<TValue<Tuple>>::from_value_assumed(keys), fill);
+    });
+    check(1, [&](Borrowed<> keys, Borrowed<> fill) {
+        return Dict::from_list_keys(
+            thread, Borrowed<TValue<List>>::from_value_assumed(keys), fill);
+    });
+}
+
 TEST(Dict, FromTupleKeysPromotesForNonStringKeys)
 {
     test::VmTestContext context;
@@ -2038,6 +2224,19 @@ TEST(Dict, PublicFromkeysPropagatesHashFailure)
     EXPECT_TRUE(result.is_exception_marker());
     expect_pending_exception(context.thread(), L"TypeError",
                              L"__hash__ method should return an integer");
+}
+
+TEST(Dict, FromListKeysObservesAppendDuringHash)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::from_smi(42), context.run_file(LR"(
+class Key:
+    def __hash__(self):
+        keys.append('added')
+        return 7
+keys = [Key()]
+dict.fromkeys(keys, 42)['added']
+)"));
 }
 
 TEST(Dict, ExactBuiltinDictShapesAreCached)

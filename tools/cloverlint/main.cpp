@@ -1,0 +1,121 @@
+#include "call_graph.h"
+#include "collect_calls.h"
+#include "safepoint_analysis.h"
+
+#include <clang/Tooling/ArgumentsAdjusters.h>
+#include <clang/Tooling/JSONCompilationDatabase.h>
+#include <clang/Tooling/Tooling.h>
+#include <llvm/Support/CommandLine.h>
+#include <llvm/Support/raw_ostream.h>
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <unordered_set>
+
+int main(int argc, const char **argv)
+{
+    namespace cli = llvm::cl;
+    namespace tooling = clang::tooling;
+    cli::OptionCategory category("CloverLint options");
+    cli::opt<std::string> build_dir(
+        "p", cli::Required, cli::cat(category),
+        cli::desc("Directory containing compile_commands.json"));
+    cli::list<std::string> sources(cli::Positional, cli::cat(category),
+                                   cli::desc("[source files...]"));
+    cli::opt<bool> indirect(
+        "indirect-calls", cli::cat(category),
+        cli::desc("Inventory indirect calls outside interpreter dispatch"));
+    cli::opt<std::string> explain(
+        "explain", cli::cat(category),
+        cli::desc("Show shortest paths for a qualified function name"));
+    cli::HideUnrelatedOptions(category);
+    cli::ParseCommandLineOptions(argc, argv, "CloverLint safepoint analysis\n");
+
+    if(indirect && !explain.empty())
+    {
+        llvm::errs() << "clover-lint: --indirect-calls and --explain are "
+                        "mutually exclusive\n";
+        return 1;
+    }
+
+    // Require the requested database. Guessing flags could hide missing inputs.
+    auto path =
+        std::filesystem::path(build_dir.getValue()) / "compile_commands.json";
+    std::string error;
+    auto database = tooling::JSONCompilationDatabase::loadFromFile(
+        path.string(), error, tooling::JSONCommandLineSyntax::AutoDetect);
+    if(!database)
+    {
+        llvm::errs() << "clover-lint: " << path.string() << ": " << error
+                     << '\n';
+        return 1;
+    }
+
+    auto files = database->getAllFiles();
+    std::unordered_set<std::string> filter;
+    for(const auto &source: sources)
+    {
+        auto file =
+            std::filesystem::absolute(source).lexically_normal().string();
+        if(database->getCompileCommands(file).empty())
+        {
+            llvm::errs() << "clover-lint: no compile command for " << file
+                         << '\n';
+            return 1;
+        }
+        filter.insert(std::filesystem::weakly_canonical(file).string());
+    }
+    if(files.empty())
+    {
+        llvm::errs() << "clover-lint: empty compilation database\n";
+        return 1;
+    }
+    auto resource_dir = tooling::getInsertArgumentAdjuster(
+        "-resource-dir=" CLOVERLINT_RESOURCE_DIR,
+        tooling::ArgumentInsertPosition::END);
+    if(indirect && !filter.empty())
+        files.assign(filter.begin(), filter.end());
+    tooling::ClangTool tool(*database, files);
+    tool.appendArgumentsAdjuster(resource_dir);
+    if(indirect)
+        return cloverlint::inventory_indirect_calls(tool);
+
+    cloverlint::CallGraph graph;
+    std::optional<cloverlint::SavedASTs> asts;
+    if(explain.empty())
+    {
+        asts.emplace();
+        if(!asts->valid())
+            return 1;
+    }
+    if(int status =
+           asts ? cloverlint::collect_indexed_calls(tool, graph, *asts, filter)
+                : cloverlint::collect_calls(tool, graph))
+        return status;
+    cloverlint::SafepointAnalysis analysis(graph);
+    for(cloverlint::FunctionId id = 0; id < graph.size(); ++id)
+    {
+        if(!analysis.may_safepoint(id) ||
+           (!explain.empty() && graph.name(id) != explain.getValue()))
+            continue;
+        auto path = analysis.explain(id);
+        if(path.empty() ||
+           (!filter.empty() && !filter.contains(path.front().location.file)))
+            continue;
+        llvm::outs() << graph.name(id) << " may reach a safepoint\n";
+        if(!explain.empty())
+        {
+            for(const auto &edge: path)
+            {
+                auto &loc = edge.location;
+                llvm::outs()
+                    << "  " << loc.file << ':' << loc.line << ':' << loc.column
+                    << " -> " << graph.name(edge.callee) << '\n';
+            }
+        }
+    }
+    if(!explain.empty())
+        return 0;
+    return cloverlint::check_saved_asts(*asts, graph, analysis);
+}

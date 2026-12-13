@@ -39,6 +39,48 @@ namespace cl
     public:
         using semantic_type = typename T::semantic_type;
 
+    private:
+        using ValueBorrow = Root<Value, root_detail::ValueView>;
+        static constexpr bool typed_borrow =
+            std::same_as<Policy, root_detail::ValueView> &&
+            std::same_as<T, TValue<semantic_type>>;
+
+    public:
+        // Validate the current value once, then keep the original cell.
+        // All aliases must preserve its type for the lifetime of the view.
+        [[nodiscard]] static Expected<Root, false>
+        from_value_checked(ValueBorrow value)
+        requires typed_borrow
+        {
+            if(T::from_value_checked(value.value()).has_exception())
+                return Expected<Root>::propagate_exception();
+            return Expected<Root>::ok(from_value_unchecked(value));
+        }
+
+        [[nodiscard]] static Expected<Root, false>
+        from_value_or_raise(ValueBorrow value, const wchar_t *type_name,
+                            const wchar_t *message)
+        requires typed_borrow
+        {
+            if(T::from_value_or_raise(value.value(), type_name, message)
+                   .has_exception())
+                return Expected<Root>::propagate_exception();
+            return Expected<Root>::ok(from_value_unchecked(value));
+        }
+
+        static Root from_value_assumed(ValueBorrow value)
+        requires typed_borrow
+        {
+            (void)T::from_value_assumed(value.value());
+            return from_value_unchecked(value);
+        }
+
+        static Root from_value_unchecked(ValueBorrow value)
+        requires typed_borrow
+        {
+            return Root(value.policy_);
+        }
+
         Root(const Root &) = default;
         Root &operator=(const Root &) = delete;
 
@@ -104,9 +146,10 @@ namespace cl
         }
 
     private:
-        friend class Root<T, root_detail::StackOwned>;
-        friend class Root<T, root_detail::RegisteredOwned>;
-        friend class Root<T, root_detail::RegisteredBorrowedStorage<T>>;
+        template <typename U, typename P>
+        requires(IsValueLikeConcept<U> && HasRawValueConcept<U> &&
+                 HasSemanticTypeConcept<U>)
+        friend class Root;
 
         explicit Root(root_detail::ValueView view)
         requires std::same_as<Policy, root_detail::ValueView>

@@ -1,0 +1,816 @@
+// dispatch(int) reaches cl::run_interpreter in another translation unit.
+void dispatch(int);
+
+namespace cl
+{
+    struct SMI;
+    struct Float
+    {
+        void consume(int);
+    };
+
+    struct Value
+    {
+        void consume(int);
+        bool operator==(Value) const;
+    };
+    template <typename T> struct TValue
+    {
+    };
+    struct StackOwned;
+    struct View;
+    template <typename T, typename Policy> struct Root
+    {
+        Root(T);
+        T value() const;
+        Value raw_value() const;
+        Float *extract() const;
+        Root<T, View> borrow();
+    };
+    template <typename T> using StackRoot = Root<T, StackOwned>;
+    template <typename T> using Borrowed = Root<T, View>;
+}  // namespace cl
+
+using namespace cl;
+
+int call_python()
+{
+    dispatch(1);
+    return 1;
+}
+
+void use(Value);
+void use(TValue<Float>);
+void use(TValue<SMI>);
+void consume(Value, int);
+void consume(int, Value);
+void consume(Borrowed<Value>, int);
+void consume(TValue<SMI>, int);
+void consume(int, int);
+Value produce();
+Value fresh_result()
+{
+    call_python();
+    return produce();
+}
+
+void siblings(StackRoot<Value> &root)
+{
+    consume(root.value(), call_python());          // expect: argument
+    consume(call_python(), root.value());          // expect: argument
+    consume(produce(), call_python());             // expect: argument
+    consume(root.raw_value(), 1 + call_python());  // expect: argument
+    consume(root.borrow(), call_python());
+    consume(fresh_result(), 1);
+    consume(1, call_python());
+    const int result = call_python();
+    consume(root.value(), result);
+}
+
+void receivers(StackRoot<TValue<Float>> &root)
+{
+    root.extract()->consume(call_python());  // expect: receiver
+    produce().consume(call_python());        // expect: receiver
+    int result = call_python();
+    root.extract()->consume(result);
+    produce().consume(result);
+}
+
+void snapshots(Value arg, TValue<Float> typed, TValue<SMI> immediate,
+               StackRoot<Value> &root)
+{
+    auto before = root.value();
+    use(arg);
+    call_python();
+    use(arg);    // expect: managed value 'arg'
+    use(typed);  // expect: managed value 'typed'
+    use(immediate);
+    consume(immediate, call_python());
+    use(before);            // expect: managed value 'before'
+    Value copied = before;  // expect: managed value 'before'
+    use(copied);            // expect: managed value 'copied'
+    before = root.value();
+    use(before);
+    use(root.raw_value());
+}
+
+void branches(Value key, bool condition, Borrowed<Value> root)
+{
+    if(condition)
+        call_python();
+    use(key);  // expect: managed value 'key'
+    if(condition)
+        key = root.value();
+    else
+        key = produce();
+    use(key);
+}
+
+void early_exit(Value key, bool condition)
+{
+    if(condition)
+    {
+        call_python();
+        return;
+    }
+    use(key);
+}
+
+#define TRY_CALL(expr)                                                         \
+    ({                                                                         \
+        int result = (expr);                                                   \
+        if(!result)                                                            \
+            return;                                                            \
+        result;                                                                \
+    })
+void retry(Borrowed<Value> key, bool restart)
+{
+    Value saved = key.value();
+    for(;;)
+    {
+        use(saved);  // expect: managed value 'saved'
+        TRY_CALL(call_python());
+        if(restart)
+            continue;
+        break;
+    }
+}
+
+void probe(Borrowed<Value> key, bool more)
+{
+    while(more)
+    {
+        Value candidate = produce();
+        if(candidate == key.value())
+            return;
+        TRY_CALL(call_python());
+        use(key.value());
+    }
+}
+
+void caller(StackRoot<Value> &key)
+{
+    probe(key.borrow(), true);
+    use(key.value());
+}
+
+namespace cl
+{
+    struct HeapObject
+    {
+        int count;
+        int size() const;
+    };
+    struct Object : HeapObject
+    {
+    };
+    template <typename T, typename Policy> struct HeapRoot
+    {
+        HeapRoot(T *);
+        T *get() const;
+    };
+    template <typename T> using StackHeapRoot = HeapRoot<T, StackOwned>;
+
+    void pass(Object *, int);
+    void pass(int, Object *);
+    struct Dict : Object
+    {
+        static int shared;
+        static void helper();
+        void accept(int);
+
+        void probe(bool compare)
+        {
+            StackHeapRoot<Dict> self(this);
+            size();
+            int local = count;
+            if(compare)
+                call_python();
+            helper();
+            shared = local;
+            self.get()->size();
+            size();   // expect: 'this' implicitly calling method 'size'
+            count++;  // expect: 'this' implicitly accessing member 'count'
+            this->count = local;  // expect: 'this'
+            pass(this, local);    // expect: 'this'
+        }
+
+        void retry(bool more) const
+        {
+            while(more)
+            {
+                size();  // expect: 'this' implicitly calling method 'size'
+                call_python();
+            }
+        }
+
+        int early_exit(bool stop)
+        {
+            if(stop)
+                return call_python();
+            return count;
+        }
+
+        void copies()
+        {
+            auto *self = this;
+            call_python();
+            self->size();                // expect: heap pointer 'self'
+            const Object *other = this;  // expect: 'this'
+            other->size();               // expect: heap pointer 'other'
+        }
+
+        void implicit_receiver()
+        {
+            accept(call_python());  // expect: receiver
+        }
+        void explicit_receiver()
+        {
+            this->accept(call_python());  // expect: receiver
+        }
+        void dereferenced_receiver()
+        {
+            (*this).accept(call_python());  // expect: receiver
+        }
+        void first()
+        {
+            pass(this, call_python());  // expect: argument
+        }
+        void second()
+        {
+            pass(call_python(), this);  // expect: 'this'
+        }
+    };
+
+    struct ThreadState
+    {
+        int count;
+        void helper();
+        void run()
+        {
+            call_python();
+            count++;
+            helper();
+        }
+    };
+}  // namespace cl
+
+using DictView = HeapRoot<Dict, View>;
+
+void pointers(Dict *dict, const HeapObject *base, DictView root,
+              ThreadState *thread, int *native)
+{
+    auto *saved = root.get();
+    call_python();
+    thread->helper();
+    ++*native;
+    base->size();                // expect: heap pointer 'base'
+    dict->size();                // expect: heap pointer 'dict'
+    dict = saved;                // expect: heap pointer 'saved'
+    dict->size();                // expect: heap pointer 'dict'
+    const Object *copy = saved;  // expect: heap pointer 'saved'
+    copy->size();                // expect: heap pointer 'copy'
+    dict = root.get();
+    dict->size();
+    root.get()->size();
+}
+
+void reload(Dict *dict, DictView root, bool condition)
+{
+    call_python();
+    if(condition)
+        dict = root.get();
+    dict->size();  // expect: heap pointer 'dict'
+    if(condition)
+        dict = root.get();
+    else
+        dict = nullptr;
+    if(dict)
+        dict->size();
+}
+
+void retry_pointer(DictView root, bool more)
+{
+    auto *saved = root.get();
+    while(more)
+    {
+        saved->size();  // expect: heap pointer 'saved'
+        auto *current = root.get();
+        current->size();
+        call_python();
+    }
+}
+
+Dict *produce_dict();
+void pointer_arguments(Dict *dict)
+{
+    pass(dict, call_python());            // expect: argument
+    pass(call_python(), produce_dict());  // expect: argument
+    pass(nullptr, call_python());
+}
+
+void pointer_receiver(Dict *dict)
+{
+    dict->accept(call_python());  // expect: receiver
+}
+
+void dereferenced_pointer(Dict *dict)
+{
+    (*dict).accept(call_python());  // expect: receiver
+}
+
+void reset_pointer(Dict *dict, DictView root)
+{
+    Dict *empty = nullptr;
+    dict = nullptr;
+    call_python();
+    pass(empty, 1);
+    pass(dict, 1);
+    dict = root.get();
+    call_python();
+    dict->size();  // expect: heap pointer 'dict'
+}
+
+namespace cl
+{
+    template <typename T> struct RawArray
+    {
+        T &operator[](int);
+        T *data();
+        T *begin();
+    };
+    template <typename T> struct ValueArray
+    {
+        const T operator[](int) const;
+        const T *data() const;
+    };
+    struct Entry
+    {
+        int index;
+        Value value;
+        void accept(int);
+    };
+    struct Table : Object
+    {
+        Entry field;
+        RawArray<int> slots;
+        ValueArray<Entry> entries;
+        int embedded[3];
+
+        void fields()
+        {
+            auto &member = field.value;
+            auto *ptr = &field.index;
+            auto &element = embedded[1];
+            call_python();
+            member = produce();  // expect: interior reference 'member'
+            use(member);         // expect: interior reference 'member'
+            *ptr = 3;            // expect: interior pointer 'ptr'
+            element++;           // expect: interior reference 'element'
+        }
+    };
+}  // namespace cl
+
+void interior(Table *table)
+{
+    auto *slot = &table->slots[0];
+    auto *copy = slot;
+    int &ref = *copy;
+    int &alias = ref;
+    auto &field = table->field;
+    int scalar = table->slots[1];
+    const auto &temporary = table->entries[0];
+    auto entry = table->entries[0];
+    const auto &backing = table->entries.data()[0];
+    call_python();
+    *slot = scalar;             // expect: interior pointer 'slot'
+    ++*copy;                    // expect: interior pointer 'copy'
+    alias = 1;                  // expect: interior reference 'alias'
+    field.accept(1);            // expect: interior reference 'field'
+    consume(backing.index, 1);  // expect: interior reference 'backing'
+    consume(temporary.index, entry.index);
+}
+
+void rebind(RawArray<int> &slots, bool condition)
+{
+    int local = 0;
+    auto *p = slots.data() + 1;
+    auto *q = slots.begin();
+    call_python();
+    if(condition)
+        p = &local;
+    *p = 1;  // expect: interior pointer 'p'
+    q = slots.data();
+    *q = 1;
+    p = &local;
+    call_python();
+    *p = 1;
+}
+
+void take(int *, int);
+void take(int, const int &);
+void interior_arguments(Table *table)
+{
+    take(&table->slots[0], call_python());  // expect: argument
+}
+void ref_argument(RawArray<int> &array)
+{
+    take(call_python(), array[0]);  // expect: argument
+}
+void interior_receiver(Table *table)
+{
+    table->field.accept(call_python());  // expect: receiver
+}
+void native_and_copy(ThreadState *thread, RawArray<int> &array)
+{
+    auto &native = thread->count;
+    consume(array[0], call_python());
+    native++;
+}
+
+void interior_loop(Table &owner, bool more)
+{
+    auto &index = owner.field.index;
+    while(more)
+    {
+        ++index;  // expect: interior reference 'index'
+        call_python();
+    }
+}
+
+void interior_reload(HeapRoot<Table, View> root)
+{
+    auto *index = &root.get()->field.index;
+    call_python();
+    auto *alias = index;  // expect: interior pointer 'index'
+    index = &root.get()->field.index;
+    ++*index;
+    ++*alias;  // expect: interior pointer 'alias'
+}
+
+struct ProbeEntry
+{
+    Value key;
+    Value value;
+    TValue<SMI> hash;
+    Dict *owner;
+    int count;
+};
+
+ProbeEntry read_entry();
+
+void field_reloads(ProbeEntry entry, Borrowed<Value> root, DictView live)
+{
+    call_python();
+    use(entry.key);    // expect: managed field 'entry.key'
+    use(entry.value);  // expect: managed field 'entry.value'
+    use(entry.hash);
+    entry.count++;
+    entry.owner->size();  // expect: managed field 'entry.owner'
+    entry.owner = live.get();
+    entry.owner->size();
+    entry.key = root.value();
+    use(entry.key);
+    use(entry.value);  // expect: managed field 'entry.value'
+    ProbeEntry copy = entry;
+    use(copy.key);
+    use(copy.value);  // expect: managed field 'copy.value'
+    copy.value = root.value();
+    use(copy.value);
+    use(entry.value);  // expect: managed field 'entry.value'
+    copy = entry;
+    use(copy.value);  // expect: managed field 'copy.value'
+    copy = read_entry();
+    use(copy.value);
+}
+
+void field_sources(Borrowed<Value> root)
+{
+    auto a = read_entry();
+    call_python();
+    Value stale = a.value;  // expect: managed field 'a.value'
+    use(stale);             // expect: managed value 'stale'
+    auto b = read_entry();
+    b.key = a.value;  // expect: managed field 'a.value'
+    use(b.key);       // expect: managed field 'b.key'
+    b.value = stale;  // expect: managed value 'stale'
+    use(b.value);     // expect: managed field 'b.value'
+    ProbeEntry init{
+        root.value(), a.key, {}, nullptr, 0};  // expect: managed field
+    use(init.key);
+    use(init.value);  // expect: managed field 'init.value'
+    call_python();
+    pass(init.owner, 1);
+}
+
+void field_paths(ValueArray<ProbeEntry> &entries, Borrowed<Value> root,
+                 bool more)
+{
+    auto saved = entries[0];
+    while(more)
+    {
+        use(saved.value);  // expect: managed field 'saved.value'
+        auto fresh = entries[1];
+        use(fresh.key);
+        call_python();
+    }
+    if(more)
+        saved.key = root.value();
+    use(saved.key);  // expect: managed field 'saved.key'
+    if(more)
+        saved.value = root.value();
+    else
+        saved.value = produce();
+    use(saved.value);
+}
+
+[[noreturn]] void fatal_error(Value detail)
+{
+    call_python();
+    use(detail);  // expect: managed value 'detail'
+    __builtin_trap();
+}
+
+void check_result(bool failed, Value detail)
+{
+    if(failed)
+        fatal_error(detail);
+}
+
+void fatal_path_only(bool failed, Value value)
+{
+    check_result(failed, value);
+    use(value);
+}
+
+void mixed_paths(bool failed, Value value)
+{
+    check_result(failed, value);
+    call_python();
+    use(value);  // expect: managed value 'value'
+}
+
+void maybe_reload(bool slow, Value &value);
+void reload_value(Value &value)
+{
+    StackRoot<Value> root(value);
+    call_python();
+    value = root.value();
+}
+
+void wrapper(Value &value, bool slow) { maybe_reload(slow, value); }
+
+void forwarded(Value value, bool slow)
+{
+    auto copy = value;
+    wrapper(value, slow);
+    use(value);
+    use(copy);  // expect: managed value 'copy'
+}
+
+void reload_pair(Dict *&code, Value &acc)
+{
+    StackHeapRoot<Dict> live(code);
+    StackRoot<Value> root(acc);
+    call_python();
+    code = live.get();
+    acc = root.value();
+}
+
+void pair_caller(Dict *code, Value acc)
+{
+    reload_pair(code, acc);
+    code->size();
+    use(acc);
+}
+
+void partial(Dict *&code, Value &acc, bool failed)
+{
+    StackHeapRoot<Dict> live(code);
+    StackRoot<Value> root(acc);
+    call_python();
+    code = live.get();
+    if(failed)
+        return;
+    acc = root.value();
+}
+
+void partial_caller(Dict *code, Value acc, bool failed)
+{
+    partial(code, acc, failed);
+    code->size();
+    use(acc);  // expect: managed value 'acc'
+}
+
+void late_call(Value &value)
+{
+    reload_value(value);
+    call_python();
+}
+
+void late_caller(Value value)
+{
+    late_call(value);
+    use(value);  // expect: managed value 'value'
+}
+
+void stale_input(Value value)
+{
+    call_python();
+    wrapper(value, false);  // expect: managed value 'value'
+    use(value);             // expect: managed value 'value'
+}
+
+void stale_copy(Value &value)
+{
+    auto saved = value;
+    call_python();
+    value = saved;  // expect: managed value 'saved'
+}
+
+void copy_caller(Value value)
+{
+    stale_copy(value);
+    use(value);  // expect: managed value 'value'
+}
+
+void interior_argument(Table *table)
+{
+    auto &field = table->field.value;
+    reload_value(field);
+    use(field);  // expect: interior reference 'field'
+}
+
+void read_before_reload(Value &value)
+{
+    StackRoot<Value> root(value);
+    call_python();
+    use(value);  // expect: managed value 'value'
+    value = root.value();
+}
+
+void loop_reload(Value &value, bool more)
+{
+    while(more)
+        read_before_reload(value);
+}
+
+void loop_caller(Value value, bool more)
+{
+    loop_reload(value, more);
+    use(value);
+}
+
+struct Reenter
+{
+    Reenter() { call_python(); }
+};
+
+void construct(Value value)
+{
+    Reenter r;
+    use(value);  // expect: managed value 'value'
+}
+
+struct Initializing
+{
+    int member;
+    Initializing(Value value) : member(call_python())
+    {
+        use(value);  // expect: managed value 'value'
+    }
+};
+
+void construct_initializer(Value value)
+{
+    Initializing object(value);
+    use(value);  // expect: managed value 'value'
+}
+
+struct Pair
+{
+    Pair(Value, Reenter);
+    Pair(Reenter, Value);
+};
+
+void nested_construction()
+{
+    Pair a(produce(), Reenter{});  // expect: argument
+    Pair b(Reenter{}, produce());  // expect: argument
+    Pair c{produce(), Reenter{}};  // expect: argument
+    Pair d{Reenter{}, produce()};
+}
+
+struct Repair
+{
+    Repair(Value &value) { reload_value(value); }
+};
+
+void construct_repair(Value &value) { Repair repair(value); }
+
+void repaired_caller(Value value)
+{
+    construct_repair(value);
+    use(value);
+}
+
+void unevaluated()
+{
+    (void)sizeof(call_python());
+    (void) noexcept(call_python());
+    using T = decltype(call_python());
+    (void)sizeof(Reenter{});
+}
+
+void safe_caller(Value value)
+{
+    unevaluated();
+    use(value);
+}
+
+void evaluated_and_unevaluated(Value value)
+{
+    (void) noexcept(Reenter{});
+    use(value);
+    call_python();
+    (void) noexcept(use(value));
+}
+
+struct Unrepaired
+{
+    Unrepaired(Value &) { call_python(); }
+};
+
+void construct_unrepaired(Value &value) { Unrepaired object(value); }
+
+void unrepaired_caller(Value value)
+{
+    construct_unrepaired(value);
+    use(value);  // expect: managed value 'value'
+}
+
+// The index must identify the defining declaration and the instantiated body.
+void indexed_overload(Value value);
+void indexed_overload(int) {}
+
+void indexed_overload(Value value)
+{
+    call_python();
+    use(value);  // expect: managed value 'value'
+}
+
+template <class T> void indexed_template(T value)
+{
+    call_python();
+    use(value);  // expect: managed value 'value'
+}
+
+void indexed_nested_definitions(Value value)
+{
+    indexed_template(value);
+    [](Value nested) {
+        call_python();
+        use(nested);  // expect: managed value 'nested'
+    }(produce());
+}
+
+struct AggregateInit
+{
+    Value before;
+    int count;
+    Value after;
+};
+
+struct AggregateDefaultInit
+{
+    Value key;
+    int count = call_python();
+};
+
+void aggregate_initializer_order(Borrowed<Value> root)
+{
+    AggregateInit entry{root.value(), call_python(), root.value()};
+    use(entry.before);  // expect: managed field 'entry.before'
+    use(entry.after);
+    entry.before = root.value();
+    use(entry.before);
+
+    AggregateInit designated{
+        .before = root.value(), .count = call_python(), .after = root.value()};
+    use(designated.before);  // expect: managed field 'designated.before'
+    use(designated.after);
+
+    AggregateDefaultInit implicit{root.value()};
+    use(implicit.key);  // expect: managed field 'implicit.key'
+}
+
+void aggregate_initializer_controls(Borrowed<Value> root)
+{
+    AggregateInit no_call{root.value(), 0, root.value()};
+    use(no_call.before);
+    AggregateInit unevaluated{root.value(), sizeof(call_python()),
+                              root.value()};
+    use(unevaluated.before);
+    AggregateInit call_in_field{fresh_result(), 0, root.value()};
+    use(call_in_field.before);
+}

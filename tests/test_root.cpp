@@ -70,6 +70,11 @@ namespace
     static_assert(!std::is_constructible_v<Borrowed<TValue<Float>>, Value *>);
     static_assert(sizeof(Borrowed<TValue<Float>>) == sizeof(Value *));
     static_assert(CopyableView<Borrowed<>> && CopyableView<BorrowedHeap<>>);
+    using FloatView = Borrowed<TValue<Float>>;
+    static_assert(std::is_assignable_v<FloatView &, TValue<Float>>);
+    static_assert(!std::is_assignable_v<FloatView &, Value>);
+    static_assert(!std::is_assignable_v<FloatView &, TValue<SMI>>);
+    static_assert(!IsValueLikeConcept<FloatView>);
     static_assert(!Extractable<StackRoot<>> &&
                   Extractable<StackRoot<TValue<Float>>>);
     static_assert(!DirectAllocation<StackRoot<>, Value> &&
@@ -319,6 +324,38 @@ TEST(Root, BorrowFollowsTheOriginalSlotAcrossRewrites)
     Borrowed<> view = value.borrow();
     value = Value::from_smi(42);
     EXPECT_EQ(value.value(), view.value());
+}
+
+TEST(Root, NarrowedBorrowsShareTheOriginalRootAcrossRewrites)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto first = thread->make_object_value<Float>(1);
+    auto second = thread->make_object_value<Float>(2);
+    StackRoot<> owner(thread, first.raw_value());
+    auto view = owner.borrow();
+    auto checked = FloatView::from_value_checked(view);
+    auto custom =
+        FloatView::from_value_or_raise(view, L"TypeError", L"expected float");
+    ASSERT_TRUE(checked.has_value());
+    ASSERT_TRUE(custom.has_value());
+    auto assumed = FloatView::from_value_assumed(view);
+    auto unchecked = FloatView::from_value_unchecked(view);
+
+    assumed = second;
+    EXPECT_EQ(second.raw_value(), owner.value());
+    EXPECT_EQ(second, checked.value().value());
+    size_t visits = 0;
+    thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+        EXPECT_EQ(second.extract(), slot.load_pointer());
+        slot.rewrite_pointer(first.extract());
+        ++visits;
+    });
+    EXPECT_EQ(1u, visits);
+    EXPECT_EQ(first, checked.value().value());
+    EXPECT_EQ(first, custom.value().value());
+    EXPECT_EQ(first, assumed.value());
+    EXPECT_EQ(first, unchecked.value());
 }
 
 TEST(Root, BorrowsExternalOptionalAndExpectedValueCells)

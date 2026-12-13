@@ -83,6 +83,24 @@ and contents are proven to satisfy that invariant. Python-visible dictionaries,
 including `sys.modules`, must use semantic operations because user code can
 promote them with arbitrary keys.
 
+## Native dictionary operations
+
+Callers that already own [rooted cells](native-rooting-policies.md#pure-borrowing)
+can pass views directly to the static overloads in [Dict](../src/builtin_types/dict.h).
+
+```cpp
+auto item = CL_TRY(Dict::get_item_if_present(thread, dict.borrow(), key.borrow()));
+```
+
+The member overloads accept snapshots and establish roots for the general
+path. Both interfaces keep the exact-string fast path. The general probes
+load the receiver and search key once on entry and reuse those snapshots
+across collisions and tombstones. They reload both cells after each
+`test_equal` call, before validating the entry or continuing the probe.
+Each comparison also roots its candidate locally because equality can remove
+it from the dictionary. After equality, the probe checks the table generation,
+slot and candidate identity before using the result.
+
 ## Hash Normalization
 
 Dictionary entries store canonical SMI hashes. Public `hash()`, exact builtin
@@ -236,6 +254,14 @@ later pairs.
 Each contributed pair goes through semantic insertion. Updates from an exact
 dict may reuse a source entry's canonical stored hash, but target probing and
 equality remain semantic.
+
+Native `update_from_dict` borrows both dictionaries and roots the current
+key and value before probing the destination, since equality can remove
+the source entry. Tuple and list `fromkeys` borrow the sequence and fill
+value and root each key before general insertion. Both loops reuse local
+snapshots until a callback is possible, then reload and continue by index.
+The list loop checks the current size on each iteration. Exact-string
+inserts into string-keyed dictionaries need no per-entry roots.
 
 Exact builtin `dict(...)` construction is implemented by a private
 Python-backed `__new__`. It applies positional input before keyword arguments.

@@ -1876,48 +1876,105 @@ namespace cl
         return result.raw_value();
     }
 
-    Expected<void> Dict::update_from_dict(ThreadState *thread,
-                                          const Dict *other)
+    static bool can_use_string_keyed_dict(ThreadState *thread, const Dict *dict,
+                                          Value key)
     {
-        for(size_t idx = 0; idx < other->entries.size(); ++idx)
+        return is_exact_dict_string_key_shape(thread, dict) &&
+               is_exact_string(thread, key);
+    }
+
+    Expected<void> Dict::update_from_dict(ThreadState *thread, Dict *other)
+    {
+        StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
+        StackRoot<TValue<Dict>> source(thread, TValue<Dict>::from_oop(other));
+        return update_from_dict(thread, self.borrow(), source.borrow());
+    }
+
+    Expected<void> Dict::update_from_dict(ThreadState *thread,
+                                          Borrowed<TValue<Dict>> self,
+                                          Borrowed<TValue<Dict>> source)
+    {
+        Dict *dst = self.extract();
+        const Dict *src = source.extract();
+        for(size_t idx = 0; idx < src->entries.size(); ++idx)
         {
-            Entry entry = other->entries[idx];
+            Entry entry = src->entries[idx];
             if(!entry.valid())
+                continue;
+            entry.key.assert_not_vm_sentinel();
+            entry.value.assert_not_vm_sentinel();
+            if(can_use_string_keyed_dict(thread, dst, entry.key))
             {
+                dst->string_keyed_insert(
+                    TValue<String>::from_value_unchecked(entry.key),
+                    entry.value);
                 continue;
             }
-            CL_TRY(set_item_with_known_hash(thread, entry.key, entry.value,
-                                            entry.hash));
+            dst->maybe_promote_to_general_shape(thread);
+            // Equality can remove this pair from the source.
+            StackRoot<> key(thread, entry.key);
+            StackRoot<> value(thread, entry.value);
+            CL_TRY(insert_with_known_hash(thread, self, key.borrow(),
+                                          value.borrow(), entry.hash));
+            src = source.extract();
+            dst = self.extract();
         }
         return Expected<void>::ok();
     }
 
-    Value Dict::from_tuple_keys(ThreadState *thread, const Tuple *keys,
-                                Value value)
+    template <typename Sequence>
+    static Value from_sequence_keys(ThreadState *thread,
+                                    Borrowed<TValue<Sequence>> keys,
+                                    Borrowed<> value)
     {
         StackRoot<TValue<Dict>> result(thread,
                                        thread->make_object_value<Dict>());
-        StackRoot<Value> live_value(thread, value);
-        for(size_t idx = 0; idx < keys->size(); ++idx)
+        const Sequence *src = keys.extract();
+        Dict *dst = result.extract();
+        Value fill = value.value();
+        for(size_t idx = 0; idx < src->size(); ++idx)
         {
-            CL_TRY(result.extract()->set_item(thread, keys->item_unchecked(idx),
-                                              live_value.value()));
+            Value key = src->item_unchecked(idx);
+            if(can_use_string_keyed_dict(thread, dst, key))
+            {
+                dst->string_keyed_insert(
+                    TValue<String>::from_value_unchecked(key), fill);
+                continue;
+            }
+            StackRoot<> live_key(thread, key);
+            CL_TRY(Dict::set_item(thread, result.borrow(), live_key.borrow(),
+                                  value));
+            src = keys.extract();
+            dst = result.extract();
+            fill = value.value();
         }
         return result.raw_value();
     }
 
-    Value Dict::from_list_keys(ThreadState *thread, const List *keys,
-                               Value value)
+    Value Dict::from_tuple_keys(ThreadState *thread, Tuple *keys, Value value)
     {
-        StackRoot<TValue<Dict>> result(thread,
-                                       thread->make_object_value<Dict>());
-        StackRoot<Value> live_value(thread, value);
-        for(size_t idx = 0; idx < keys->size(); ++idx)
-        {
-            CL_TRY(result.extract()->set_item(thread, keys->item_unchecked(idx),
-                                              live_value.value()));
-        }
-        return result.raw_value();
+        StackRoot<TValue<Tuple>> source(thread, TValue<Tuple>::from_oop(keys));
+        StackRoot<> fill(thread, value);
+        return from_tuple_keys(thread, source.borrow(), fill.borrow());
+    }
+
+    Value Dict::from_tuple_keys(ThreadState *thread,
+                                Borrowed<TValue<Tuple>> keys, Borrowed<> value)
+    {
+        return from_sequence_keys(thread, keys, value);
+    }
+
+    Value Dict::from_list_keys(ThreadState *thread, List *keys, Value value)
+    {
+        StackRoot<TValue<List>> source(thread, TValue<List>::from_oop(keys));
+        StackRoot<> fill(thread, value);
+        return from_list_keys(thread, source.borrow(), fill.borrow());
+    }
+
+    Value Dict::from_list_keys(ThreadState *thread, Borrowed<TValue<List>> keys,
+                               Borrowed<> value)
+    {
+        return from_sequence_keys(thread, keys, value);
     }
 
     Dict::Iterator::Iterator(const Dict *dict, size_t idx)
@@ -1984,119 +2041,120 @@ namespace cl
 
     Expected<Value> Dict::get_item(ThreadState *thread, Value key)
     {
-        StackRoot<Value> live_key(thread, key);
-        ItemResult result =
-            CL_TRY(get_item_if_present(thread, live_key.value()));
-        if(!result.found)
+        if(can_use_string_keyed_dict(thread, this, key))
         {
+            auto str = TValue<String>::from_value_unchecked(key);
+            ItemResult result = string_keyed_get_if_present(str);
+            if(result.found)
+                return Expected<Value>::ok(result.value);
             return Expected<Value>::from_value_unchecked(
-                dict_missing_key_error(thread, live_key.value()));
+                dict_missing_key_error(thread, key));
         }
-        return Expected<Value>::ok(result.value);
+        StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
+        StackRoot<> live_key(thread, key);
+        return get_item(thread, self.borrow(), live_key.borrow());
     }
 
     Expected<Dict::ItemResult> Dict::get_item_if_present(ThreadState *thread,
                                                          Value key)
     {
-        if(is_exact_dict_string_key_shape(thread, this) &&
-           is_exact_string(thread, key))
+        if(can_use_string_keyed_dict(thread, this, key))
         {
-            int32_t idx =
-                *find_entry(TValue<String>::from_value_unchecked(key));
-            if(idx >= 0)
-            {
-                return Expected<ItemResult>::ok(
-                    ItemResult{entries[idx].value, true});
-            }
-            return Expected<ItemResult>::ok(ItemResult{Value::None(), false});
+            auto str = TValue<String>::from_value_unchecked(key);
+            return Expected<ItemResult>::ok(string_keyed_get_if_present(str));
         }
-        maybe_promote_to_general_shape(thread);
-        return general_get_item_if_present(thread, key);
+        StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
+        StackRoot<> live_key(thread, key);
+        return get_item_if_present(thread, self.borrow(), live_key.borrow());
     }
 
     Expected<Value> Dict::get_item_or_default(ThreadState *thread, Value key,
                                               Value default_value)
     {
         default_value.assert_not_vm_sentinel();
-        StackRoot<Value> live_default(thread, default_value);
-        ItemResult result = CL_TRY(get_item_if_present(thread, key));
-        return Expected<Value>::ok(result.found ? result.value
-                                                : live_default.value());
+        if(can_use_string_keyed_dict(thread, this, key))
+        {
+            auto str = TValue<String>::from_value_unchecked(key);
+            ItemResult result = string_keyed_get_if_present(str);
+            return Expected<Value>::ok(result.found ? result.value
+                                                    : default_value);
+        }
+        StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
+        StackRoot<> live_key(thread, key);
+        StackRoot<> live_default(thread, default_value);
+        return get_item_or_default(thread, self.borrow(), live_key.borrow(),
+                                   live_default.borrow());
     }
 
     Expected<void> Dict::set_item(ThreadState *thread, Value key, Value value)
     {
-        if(is_exact_dict_string_key_shape(thread, this) &&
-           is_exact_string(thread, key))
+        if(can_use_string_keyed_dict(thread, this, key))
         {
-            return set_item_for_str(
-                thread, TValue<String>::from_value_unchecked(key), value);
+            auto str = TValue<String>::from_value_unchecked(key);
+            string_keyed_insert(str, value);
+            return Expected<void>::ok();
         }
-        maybe_promote_to_general_shape(thread);
-        return general_set_item(thread, key, value);
+        StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
+        StackRoot<> live_key(thread, key);
+        StackRoot<> live_value(thread, value);
+        return set_item(thread, self.borrow(), live_key.borrow(),
+                        live_value.borrow());
     }
 
     Expected<void> Dict::del_item(ThreadState *thread, Value key)
     {
-        if(is_exact_dict_string_key_shape(thread, this) &&
-           is_exact_string(thread, key))
+        if(can_use_string_keyed_dict(thread, this, key))
         {
-            return del_item_for_str(thread,
-                                    TValue<String>::from_value_unchecked(key));
+            auto str = TValue<String>::from_value_unchecked(key);
+            if(string_keyed_delete(str).is_exception_marker())
+                return Expected<void>::propagate_exception();
+            return Expected<void>::ok();
         }
-        maybe_promote_to_general_shape(thread);
-        return general_del_item(thread, key);
+        StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
+        StackRoot<> live_key(thread, key);
+        return del_item(thread, self.borrow(), live_key.borrow());
     }
 
     Expected<bool> Dict::contains(ThreadState *thread, Value key)
     {
-        if(is_exact_dict_string_key_shape(thread, this) &&
-           is_exact_string(thread, key))
+        if(can_use_string_keyed_dict(thread, this, key))
         {
-            return contains_for_str(thread,
-                                    TValue<String>::from_value_unchecked(key));
+            auto str = TValue<String>::from_value_unchecked(key);
+            return Expected<bool>::ok(string_keyed_contains(str));
         }
-        maybe_promote_to_general_shape(thread);
-        return general_contains(thread, key);
+        StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
+        StackRoot<> live_key(thread, key);
+        return contains(thread, self.borrow(), live_key.borrow());
     }
 
     Expected<Value> Dict::pop(ThreadState *thread, Value key)
     {
-        StackRoot<Value> live_key(thread, key);
-        ItemResult result =
-            CL_TRY(pop_item_if_present(thread, live_key.value()));
-        if(!result.found)
+        if(can_use_string_keyed_dict(thread, this, key))
         {
+            auto str = TValue<String>::from_value_unchecked(key);
+            ItemResult result = string_keyed_pop_if_present(thread, str);
+            if(result.found)
+                return Expected<Value>::ok(result.value);
             return Expected<Value>::from_value_unchecked(
-                dict_missing_key_error(thread, live_key.value()));
+                dict_missing_key_error(thread, key));
         }
-        return Expected<Value>::ok(result.value);
+        StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
+        StackRoot<> live_key(thread, key);
+        return pop(thread, self.borrow(), live_key.borrow());
     }
 
     Expected<Dict::ItemResult> Dict::pop_item_if_present(ThreadState *thread,
                                                          Value key)
     {
-        if(is_exact_dict_string_key_shape(thread, this) &&
-           is_exact_string(thread, key))
+        if(can_use_string_keyed_dict(thread, this, key))
         {
-            int32_t *entry =
-                find_entry(TValue<String>::from_value_unchecked(key));
-            int32_t idx = *entry;
-            if(idx < 0)
-            {
-                return Expected<ItemResult>::ok(
-                    ItemResult{Value::None(), false});
-            }
-
-            StackRoot<Value> result(thread, entries[idx].value);
-            entries.set(idx, Entry(Value::not_present(), Value::None(),
-                                   TValue<SMI>::from_smi(0)));
-            *entry = tombstone;
-            --n_valid_entries;
-            return Expected<ItemResult>::ok(ItemResult{result.value(), true});
+            auto str = TValue<String>::from_value_unchecked(key);
+            return Expected<ItemResult>::ok(
+                string_keyed_pop_if_present(thread, str));
         }
-        maybe_promote_to_general_shape(thread);
-        return general_pop_item_if_present(thread, key);
+        StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
+        StackRoot<> live_key(thread, key);
+        return pop_item_if_present(thread, self.borrow(), live_key.borrow());
     }
 
     Expected<Value> Dict::setdefault(ThreadState *thread, Value key,
@@ -2111,101 +2169,86 @@ namespace cl
     Dict::setdefault_with_presence(ThreadState *thread, Value key,
                                    Value default_value)
     {
-        if(is_exact_dict_string_key_shape(thread, this) &&
-           is_exact_string(thread, key))
+        if(can_use_string_keyed_dict(thread, this, key))
         {
-            TValue<String> string_key =
-                TValue<String>::from_value_unchecked(key);
-            int32_t idx = *find_entry(string_key);
-            if(idx >= 0)
-            {
-                return Expected<SetDefaultResult>::ok(
-                    SetDefaultResult{entries[idx].value, true});
-            }
-            string_keyed_insert(string_key, default_value);
+            auto str = TValue<String>::from_value_unchecked(key);
             return Expected<SetDefaultResult>::ok(
-                SetDefaultResult{default_value, false});
+                string_keyed_setdefault(str, default_value));
         }
-        maybe_promote_to_general_shape(thread);
-        return general_setdefault_with_presence(thread, key, default_value);
+        StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
+        StackRoot<> live_key(thread, key);
+        StackRoot<> live_default(thread, default_value);
+        return setdefault_with_presence(
+            thread, self.borrow(), live_key.borrow(), live_default.borrow());
     }
 
     Expected<Value> Dict::get_item_for_str(ThreadState *thread,
                                            TValue<String> key)
     {
-        StackRoot<TValue<String>> live_key(thread, key);
-        ItemResult result =
-            CL_TRY(get_item_if_present(thread, live_key.raw_value()));
-        if(!result.found)
-        {
-            return Expected<Value>::from_value_unchecked(
-                dict_missing_key_error(thread, live_key.raw_value()));
-        }
-        return Expected<Value>::ok(result.value);
+        return get_item(thread, key.raw_value());
     }
 
     Expected<void> Dict::set_item_for_str(ThreadState *thread,
                                           TValue<String> key, Value value)
     {
-        if(is_exact_dict_string_key_shape(thread, this) &&
-           is_exact_string(thread, key.raw_value()))
-        {
-            string_keyed_insert(key, value);
-            return Expected<void>::ok();
-        }
-        maybe_promote_to_general_shape(thread);
-        return general_set_item(thread, key.raw_value(), value);
+        return set_item(thread, key.raw_value(), value);
     }
 
     Expected<void> Dict::del_item_for_str(ThreadState *thread,
                                           TValue<String> key)
     {
-        if(is_exact_dict_string_key_shape(thread, this) &&
-           is_exact_string(thread, key.raw_value()))
-        {
-            Value result = string_keyed_delete(key);
-            if(result.is_exception_marker())
-            {
-                return Expected<void>::propagate_exception();
-            }
-            return Expected<void>::ok();
-        }
-        maybe_promote_to_general_shape(thread);
-        return general_del_item(thread, key.raw_value());
+        return del_item(thread, key.raw_value());
     }
 
     Expected<bool> Dict::contains_for_str(ThreadState *thread,
                                           TValue<String> key)
     {
-        if(is_exact_dict_string_key_shape(thread, this) &&
-           is_exact_string(thread, key.raw_value()))
-        {
-            return Expected<bool>::ok(string_keyed_contains(key));
-        }
-        maybe_promote_to_general_shape(thread);
-        return general_contains(thread, key.raw_value());
+        return contains(thread, key.raw_value());
     }
 
     Expected<Value> Dict::pop_for_str(ThreadState *thread, TValue<String> key)
     {
-        StackRoot<TValue<String>> live_key(thread, key);
-        ItemResult result =
-            CL_TRY(pop_item_if_present(thread, live_key.raw_value()));
-        if(!result.found)
-        {
-            return Expected<Value>::from_value_unchecked(
-                dict_missing_key_error(thread, live_key.raw_value()));
-        }
-        return Expected<Value>::ok(result.value);
+        return pop(thread, key.raw_value());
     }
 
     Expected<Value> Dict::setdefault_for_str(ThreadState *thread,
                                              TValue<String> key,
                                              Value default_value)
     {
-        SetDefaultResult result = CL_TRY(
-            setdefault_with_presence(thread, key.raw_value(), default_value));
-        return Expected<Value>::ok(result.value);
+        return setdefault(thread, key.raw_value(), default_value);
+    }
+
+    Dict::ItemResult Dict::string_keyed_get_if_present(TValue<String> key) const
+    {
+        int32_t idx = *find_entry(key);
+        if(idx < 0)
+            return {Value::None(), false};
+        return {entries[idx].value, true};
+    }
+
+    Dict::ItemResult Dict::string_keyed_pop_if_present(ThreadState *thread,
+                                                       TValue<String> key)
+    {
+        int32_t *entry = find_entry(key);
+        int32_t idx = *entry;
+        if(idx < 0)
+            return {Value::None(), false};
+        StackRoot<> result(thread, entries[idx].value);
+        entries.set(idx, Entry(Value::not_present(), Value::None(),
+                               TValue<SMI>::from_smi(0)));
+        *entry = tombstone;
+        --n_valid_entries;
+        return {result.value(), true};
+    }
+
+    Dict::SetDefaultResult Dict::string_keyed_setdefault(TValue<String> key,
+                                                         Value default_value)
+    {
+        int32_t idx = *find_entry(key);
+        if(idx >= 0)
+            return {entries[idx].value, true};
+        string_keyed_insert(key, default_value);
+        return {default_value, false};
     }
 
     void Dict::promote_to_general_shape(ThreadState *thread)
@@ -2223,41 +2266,43 @@ namespace cl
         }
     }
 
-    Expected<size_t>
-    Dict::find_entry_slot_for_general_insert(ThreadState *thread, Value key,
-                                             TValue<SMI> hash_smi)
+    Expected<size_t> Dict::find_entry_slot_for_general_insert(
+        ThreadState *thread, Borrowed<TValue<Dict>> self,
+        Borrowed<> borrowed_key, TValue<SMI> hash_smi)
     {
+        Dict *dict = self.extract();
+        Value key = borrowed_key.value();
         while(true)
         {
-            Probe probe = probe_start(hash_smi);
+            Probe probe = dict->probe_start(hash_smi);
 
             while(true)
             {
-                int32_t entry_status = hash_table[probe.hash_idx];
+                int32_t entry_status = dict->hash_table[probe.hash_idx];
                 if(entry_status == not_present)
                 {
-                    if(needs_resize_for_insert())
+                    if(dict->needs_resize_for_insert())
                     {
                         // Absence is proved. Rehash without repeating equality
                         // callbacks, which may themselves mutate the
                         // dictionary.
-                        grow();
-                        probe = probe_start(hash_smi);
-                        while(hash_table[probe.hash_idx] != not_present)
+                        dict->grow();
+                        probe = dict->probe_start(hash_smi);
+                        while(dict->hash_table[probe.hash_idx] != not_present)
                         {
-                            probe_advance(probe);
+                            dict->probe_advance(probe);
                         }
                     }
-                    return Expected<size_t>::ok(probe_write_slot(probe));
+                    return Expected<size_t>::ok(dict->probe_write_slot(probe));
                 }
                 if(entry_status == tombstone)
                 {
-                    probe_record_tombstone(probe, entry_status);
-                    probe_advance(probe);
+                    dict->probe_record_tombstone(probe, entry_status);
+                    dict->probe_advance(probe);
                     continue;
                 }
 
-                Entry entry = entries[entry_status];
+                Entry entry = dict->entries[entry_status];
                 if(entry.hash == hash_smi)
                 {
                     if(entry.key == key)
@@ -2266,17 +2311,18 @@ namespace cl
                     }
 
                     StackRoot<Value> candidate_key(thread, entry.key);
-                    bool equal =
-                        CL_TRY(thread->test_equal(candidate_key.value(), key));
-                    if(!entry_still_matches(probe.table_generation,
-                                            probe.hash_idx, entry_status,
-                                            candidate_key.value()))
+                    bool equal = CL_TRY(thread->test_equal(entry.key, key));
+                    dict = self.extract();
+                    key = borrowed_key.value();
+                    if(!dict->entry_still_matches(probe.table_generation,
+                                                  probe.hash_idx, entry_status,
+                                                  candidate_key.value()))
                     {
                         break;
                     }
-                    if(!probe_recorded_tombstone_still_available(probe))
+                    if(!dict->probe_recorded_tombstone_still_available(probe))
                     {
-                        probe_clear_recorded_tombstone(probe);
+                        dict->probe_clear_recorded_tombstone(probe);
                     }
                     if(equal)
                     {
@@ -2284,33 +2330,35 @@ namespace cl
                     }
                 }
 
-                probe_advance(probe);
+                dict->probe_advance(probe);
             }
         }
     }
 
-    Expected<int32_t>
-    Dict::find_entry_index_for_general_lookup(ThreadState *thread, Value key,
-                                              TValue<SMI> hash_smi)
+    Expected<int32_t> Dict::find_entry_index_for_general_lookup(
+        ThreadState *thread, Borrowed<TValue<Dict>> self,
+        Borrowed<> borrowed_key, TValue<SMI> hash_smi)
     {
+        Dict *dict = self.extract();
+        Value key = borrowed_key.value();
         while(true)
         {
-            Probe probe = probe_start(hash_smi);
+            Probe probe = dict->probe_start(hash_smi);
 
             while(true)
             {
-                int32_t entry_status = hash_table[probe.hash_idx];
+                int32_t entry_status = dict->hash_table[probe.hash_idx];
                 if(entry_status == not_present)
                 {
                     return Expected<int32_t>::ok(not_present);
                 }
                 if(entry_status == tombstone)
                 {
-                    probe_advance(probe);
+                    dict->probe_advance(probe);
                     continue;
                 }
 
-                Entry entry = entries[entry_status];
+                Entry entry = dict->entries[entry_status];
                 if(entry.hash == hash_smi)
                 {
                     if(entry.key == key)
@@ -2319,11 +2367,12 @@ namespace cl
                     }
 
                     StackRoot<Value> candidate_key(thread, entry.key);
-                    bool equal =
-                        CL_TRY(thread->test_equal(candidate_key.value(), key));
-                    if(!entry_still_matches(probe.table_generation,
-                                            probe.hash_idx, entry_status,
-                                            candidate_key.value()))
+                    bool equal = CL_TRY(thread->test_equal(entry.key, key));
+                    dict = self.extract();
+                    key = borrowed_key.value();
+                    if(!dict->entry_still_matches(probe.table_generation,
+                                                  probe.hash_idx, entry_status,
+                                                  candidate_key.value()))
                     {
                         break;
                     }
@@ -2333,33 +2382,35 @@ namespace cl
                     }
                 }
 
-                probe_advance(probe);
+                dict->probe_advance(probe);
             }
         }
     }
 
-    Expected<int64_t>
-    Dict::find_entry_slot_for_general_lookup(ThreadState *thread, Value key,
-                                             TValue<SMI> hash_smi)
+    Expected<int64_t> Dict::find_entry_slot_for_general_lookup(
+        ThreadState *thread, Borrowed<TValue<Dict>> self,
+        Borrowed<> borrowed_key, TValue<SMI> hash_smi)
     {
+        Dict *dict = self.extract();
+        Value key = borrowed_key.value();
         while(true)
         {
-            Probe probe = probe_start(hash_smi);
+            Probe probe = dict->probe_start(hash_smi);
 
             while(true)
             {
-                int32_t entry_status = hash_table[probe.hash_idx];
+                int32_t entry_status = dict->hash_table[probe.hash_idx];
                 if(entry_status == not_present)
                 {
                     return Expected<int64_t>::ok(-1);
                 }
                 if(entry_status == tombstone)
                 {
-                    probe_advance(probe);
+                    dict->probe_advance(probe);
                     continue;
                 }
 
-                Entry entry = entries[entry_status];
+                Entry entry = dict->entries[entry_status];
                 if(entry.hash == hash_smi)
                 {
                     if(entry.key == key)
@@ -2369,11 +2420,12 @@ namespace cl
                     }
 
                     StackRoot<Value> candidate_key(thread, entry.key);
-                    bool equal =
-                        CL_TRY(thread->test_equal(candidate_key.value(), key));
-                    if(!entry_still_matches(probe.table_generation,
-                                            probe.hash_idx, entry_status,
-                                            candidate_key.value()))
+                    bool equal = CL_TRY(thread->test_equal(entry.key, key));
+                    dict = self.extract();
+                    key = borrowed_key.value();
+                    if(!dict->entry_still_matches(probe.table_generation,
+                                                  probe.hash_idx, entry_status,
+                                                  candidate_key.value()))
                     {
                         break;
                     }
@@ -2384,166 +2436,240 @@ namespace cl
                     }
                 }
 
-                probe_advance(probe);
+                dict->probe_advance(probe);
             }
         }
     }
 
-    Expected<Dict::ItemResult>
-    Dict::general_get_item_if_present(ThreadState *thread, Value key)
+    Expected<Value> Dict::get_item(ThreadState *thread,
+                                   Borrowed<TValue<Dict>> self, Borrowed<> key)
     {
-        key.assert_not_vm_sentinel();
+        ItemResult result = CL_TRY(get_item_if_present(thread, self, key));
+        if(!result.found)
+        {
+            return Expected<Value>::from_value_unchecked(
+                dict_missing_key_error(thread, key.value()));
+        }
+        return Expected<Value>::ok(result.value);
+    }
 
-        StackRoot<Value> live_key(thread, key);
-        TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
-        int32_t idx = CL_TRY(find_entry_index_for_general_lookup(
-            thread, live_key.value(), hash));
+    Expected<Dict::ItemResult>
+    Dict::get_item_if_present(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                              Borrowed<> key)
+    {
+        Dict *dict = self.extract();
+        Value key_value = key.value();
+        if(can_use_string_keyed_dict(thread, dict, key_value))
+        {
+            auto str = TValue<String>::from_value_unchecked(key_value);
+            return Expected<ItemResult>::ok(
+                dict->string_keyed_get_if_present(str));
+        }
+        dict->maybe_promote_to_general_shape(thread);
+        key_value.assert_not_vm_sentinel();
+
+        TValue<SMI> hash = CL_TRY(thread->hash_value(key_value));
+        int32_t idx = CL_TRY(
+            find_entry_index_for_general_lookup(thread, self, key, hash));
         if(idx < 0)
         {
             return Expected<ItemResult>::ok(ItemResult{Value::None(), false});
         }
-        return Expected<ItemResult>::ok(ItemResult{entries[idx].value, true});
+        return Expected<ItemResult>::ok(
+            ItemResult{self.extract()->entries[idx].value, true});
     }
 
-    Expected<void> Dict::set_item_with_known_hash(ThreadState *thread,
-                                                  Value key, Value value,
-                                                  TValue<SMI> hash)
+    Expected<Value> Dict::get_item_or_default(ThreadState *thread,
+                                              Borrowed<TValue<Dict>> self,
+                                              Borrowed<> key,
+                                              Borrowed<> default_value)
     {
-        key.assert_not_vm_sentinel();
-        value.assert_not_vm_sentinel();
-
-        if(is_exact_dict_string_key_shape(thread, this))
-        {
-            if(is_exact_string(thread, key))
-            {
-                string_keyed_insert(TValue<String>::from_value_unchecked(key),
-                                    value);
-                return Expected<void>::ok();
-            }
-            promote_to_general_shape(thread);
-        }
-
-        StackRoot<Value> live_key(thread, key);
-        StackRoot<Value> live_value(thread, value);
-        size_t entry_slot = CL_TRY(
-            find_entry_slot_for_general_insert(thread, live_key.value(), hash));
-        int32_t idx = hash_table[entry_slot];
-        if(idx < 0)
-        {
-            write_new_at_slot(entry_slot, hash, live_key.value(),
-                              live_value.value());
-        }
-        else
-        {
-            write_existing(idx, live_value.value());
-        }
-
-        return Expected<void>::ok();
+        default_value.value().assert_not_vm_sentinel();
+        ItemResult result = CL_TRY(get_item_if_present(thread, self, key));
+        return Expected<Value>::ok(result.found ? result.value
+                                                : default_value.value());
     }
 
-    Expected<void> Dict::general_set_item(ThreadState *thread, Value key,
-                                          Value value)
+    Expected<void> Dict::set_item(ThreadState *thread,
+                                  Borrowed<TValue<Dict>> self, Borrowed<> key,
+                                  Borrowed<> value)
     {
-        key.assert_not_vm_sentinel();
-        value.assert_not_vm_sentinel();
-
-        StackRoot<Value> live_key(thread, key);
-        StackRoot<Value> live_value(thread, value);
-        TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
-
-        size_t entry_slot = CL_TRY(
-            find_entry_slot_for_general_insert(thread, live_key.value(), hash));
-        int32_t idx = hash_table[entry_slot];
-        if(idx < 0)
+        Dict *dict = self.extract();
+        Value key_value = key.value();
+        if(can_use_string_keyed_dict(thread, dict, key_value))
         {
-            write_new_at_slot(entry_slot, hash, live_key.value(),
-                              live_value.value());
+            auto str = TValue<String>::from_value_unchecked(key_value);
+            dict->string_keyed_insert(str, value.value());
+            return Expected<void>::ok();
         }
-        else
-        {
-            write_existing(idx, live_value.value());
-        }
+        dict->maybe_promote_to_general_shape(thread);
+        key_value.assert_not_vm_sentinel();
+        value.value().assert_not_vm_sentinel();
 
-        return Expected<void>::ok();
+        TValue<SMI> hash = CL_TRY(thread->hash_value(key_value));
+
+        return insert_with_known_hash(thread, self, key, value, hash);
     }
 
-    Expected<void> Dict::general_del_item(ThreadState *thread, Value key)
+    Expected<void> Dict::del_item(ThreadState *thread,
+                                  Borrowed<TValue<Dict>> self, Borrowed<> key)
     {
-        key.assert_not_vm_sentinel();
+        Dict *dict = self.extract();
+        Value key_value = key.value();
+        if(can_use_string_keyed_dict(thread, dict, key_value))
+        {
+            auto str = TValue<String>::from_value_unchecked(key_value);
+            if(dict->string_keyed_delete(str).is_exception_marker())
+                return Expected<void>::propagate_exception();
+            return Expected<void>::ok();
+        }
+        dict->maybe_promote_to_general_shape(thread);
+        key_value.assert_not_vm_sentinel();
 
-        StackRoot<Value> live_key(thread, key);
-        TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
-        int64_t entry_slot = CL_TRY(
-            find_entry_slot_for_general_lookup(thread, live_key.value(), hash));
+        TValue<SMI> hash = CL_TRY(thread->hash_value(key_value));
+        int64_t entry_slot =
+            CL_TRY(find_entry_slot_for_general_lookup(thread, self, key, hash));
         if(entry_slot < 0)
         {
-            (void)dict_missing_key_error(thread, live_key.value());
+            (void)dict_missing_key_error(thread, key.value());
             return Expected<void>::propagate_exception();
         }
 
-        int32_t idx = hash_table[static_cast<size_t>(entry_slot)];
+        dict = self.extract();
+        int32_t idx = dict->hash_table[static_cast<size_t>(entry_slot)];
         assert(idx >= 0);
         (void)idx;
-        delete_entry_at_slot(static_cast<size_t>(entry_slot));
+        dict->delete_entry_at_slot(static_cast<size_t>(entry_slot));
         return Expected<void>::ok();
     }
 
-    Expected<bool> Dict::general_contains(ThreadState *thread, Value key)
+    Expected<bool> Dict::contains(ThreadState *thread,
+                                  Borrowed<TValue<Dict>> self, Borrowed<> key)
     {
-        key.assert_not_vm_sentinel();
+        Dict *dict = self.extract();
+        Value key_value = key.value();
+        if(can_use_string_keyed_dict(thread, dict, key_value))
+        {
+            auto str = TValue<String>::from_value_unchecked(key_value);
+            return Expected<bool>::ok(dict->string_keyed_contains(str));
+        }
+        dict->maybe_promote_to_general_shape(thread);
+        key_value.assert_not_vm_sentinel();
 
-        StackRoot<Value> live_key(thread, key);
-        TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
-        int32_t idx = CL_TRY(find_entry_index_for_general_lookup(
-            thread, live_key.value(), hash));
+        TValue<SMI> hash = CL_TRY(thread->hash_value(key_value));
+        int32_t idx = CL_TRY(
+            find_entry_index_for_general_lookup(thread, self, key, hash));
         return Expected<bool>::ok(idx >= 0);
     }
 
-    Expected<Dict::ItemResult>
-    Dict::general_pop_item_if_present(ThreadState *thread, Value key)
+    Expected<Value> Dict::pop(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                              Borrowed<> key)
     {
-        key.assert_not_vm_sentinel();
+        ItemResult result = CL_TRY(pop_item_if_present(thread, self, key));
+        if(!result.found)
+        {
+            return Expected<Value>::from_value_unchecked(
+                dict_missing_key_error(thread, key.value()));
+        }
+        return Expected<Value>::ok(result.value);
+    }
 
-        StackRoot<Value> live_key(thread, key);
-        TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
-        int64_t entry_slot = CL_TRY(
-            find_entry_slot_for_general_lookup(thread, live_key.value(), hash));
+    Expected<Dict::ItemResult>
+    Dict::pop_item_if_present(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                              Borrowed<> key)
+    {
+        Dict *dict = self.extract();
+        Value key_value = key.value();
+        if(can_use_string_keyed_dict(thread, dict, key_value))
+        {
+            auto str = TValue<String>::from_value_unchecked(key_value);
+            return Expected<ItemResult>::ok(
+                dict->string_keyed_pop_if_present(thread, str));
+        }
+        dict->maybe_promote_to_general_shape(thread);
+        key_value.assert_not_vm_sentinel();
+
+        TValue<SMI> hash = CL_TRY(thread->hash_value(key_value));
+        int64_t entry_slot =
+            CL_TRY(find_entry_slot_for_general_lookup(thread, self, key, hash));
         if(entry_slot < 0)
         {
             return Expected<ItemResult>::ok(ItemResult{Value::None(), false});
         }
 
-        int32_t idx = hash_table[static_cast<size_t>(entry_slot)];
+        dict = self.extract();
+        int32_t idx = dict->hash_table[static_cast<size_t>(entry_slot)];
         assert(idx >= 0);
-        StackRoot<Value> result(thread, entries[idx].value);
-        delete_entry_at_slot(static_cast<size_t>(entry_slot));
+        StackRoot<Value> result(thread, dict->entries[idx].value);
+        dict->delete_entry_at_slot(static_cast<size_t>(entry_slot));
         return Expected<ItemResult>::ok(ItemResult{result.value(), true});
     }
 
-    Expected<Dict::SetDefaultResult>
-    Dict::general_setdefault_with_presence(ThreadState *thread, Value key,
-                                           Value default_value)
+    Expected<Value> Dict::setdefault(ThreadState *thread,
+                                     Borrowed<TValue<Dict>> self,
+                                     Borrowed<> key, Borrowed<> default_value)
     {
-        key.assert_not_vm_sentinel();
-        default_value.assert_not_vm_sentinel();
+        SetDefaultResult result =
+            CL_TRY(setdefault_with_presence(thread, self, key, default_value));
+        return Expected<Value>::ok(result.value);
+    }
 
-        StackRoot<Value> live_key(thread, key);
-        StackRoot<Value> live_default(thread, default_value);
-        TValue<SMI> hash = CL_TRY(thread->hash_value(live_key.value()));
+    Expected<Dict::SetDefaultResult>
+    Dict::setdefault_with_presence(ThreadState *thread,
+                                   Borrowed<TValue<Dict>> self, Borrowed<> key,
+                                   Borrowed<> default_value)
+    {
+        Dict *dict = self.extract();
+        Value key_value = key.value();
+        if(can_use_string_keyed_dict(thread, dict, key_value))
+        {
+            auto str = TValue<String>::from_value_unchecked(key_value);
+            return Expected<SetDefaultResult>::ok(
+                dict->string_keyed_setdefault(str, default_value.value()));
+        }
+        dict->maybe_promote_to_general_shape(thread);
+        key_value.assert_not_vm_sentinel();
+        default_value.value().assert_not_vm_sentinel();
 
-        size_t entry_slot = CL_TRY(
-            find_entry_slot_for_general_insert(thread, live_key.value(), hash));
-        int32_t slot_value = hash_table[entry_slot];
+        TValue<SMI> hash = CL_TRY(thread->hash_value(key_value));
+
+        size_t entry_slot =
+            CL_TRY(find_entry_slot_for_general_insert(thread, self, key, hash));
+        dict = self.extract();
+        int32_t slot_value = dict->hash_table[entry_slot];
         if(slot_value >= 0)
         {
             return Expected<SetDefaultResult>::ok(
-                SetDefaultResult{entries[slot_value].value, true});
+                SetDefaultResult{dict->entries[slot_value].value, true});
         }
 
-        write_new_at_slot(entry_slot, hash, live_key.value(),
-                          live_default.value());
+        Value fallback = default_value.value();
+        dict->write_new_at_slot(entry_slot, hash, key.value(), fallback);
         return Expected<SetDefaultResult>::ok(
-            SetDefaultResult{live_default.value(), false});
+            SetDefaultResult{fallback, false});
+    }
+
+    Expected<void> Dict::insert_with_known_hash(ThreadState *thread,
+                                                Borrowed<TValue<Dict>> self,
+                                                Borrowed<> key,
+                                                Borrowed<> value,
+                                                TValue<SMI> hash)
+    {
+        size_t entry_slot =
+            CL_TRY(find_entry_slot_for_general_insert(thread, self, key, hash));
+        Dict *dict = self.extract();
+        int32_t idx = dict->hash_table[entry_slot];
+        if(idx < 0)
+        {
+            dict->write_new_at_slot(entry_slot, hash, key.value(),
+                                    value.value());
+        }
+        else
+        {
+            dict->write_existing(idx, value.value());
+        }
+
+        return Expected<void>::ok();
     }
 
     const int32_t *Dict::find_entry(TValue<String> key) const

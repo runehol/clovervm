@@ -1,0 +1,12 @@
+[
+  {
+    "directory": "@CMAKE_CURRENT_SOURCE_DIR@",
+    "file": "@CMAKE_CURRENT_SOURCE_DIR@/stale_cases.cpp",
+    "arguments": ["@CMAKE_CXX_COMPILER@", "-std=c++20", "-c", "stale_cases.cpp"]
+  },
+  {
+    "directory": "@CMAKE_CURRENT_SOURCE_DIR@",
+    "file": "@CMAKE_CURRENT_SOURCE_DIR@/entry.cpp",
+    "arguments": ["@CMAKE_CXX_COMPILER@", "-std=c++20", "@seed_flag@", "-c", "entry.cpp"]
+  }
+]

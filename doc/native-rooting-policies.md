@@ -101,6 +101,19 @@ Copy construction preserves the address. Same-type copy assignment is
 deleted to prevent accidental rebinding. Assigning a value or pointer
 updates the cell. A view adds no registration and cannot keep one alive.
 
+Narrow a `Borrowed<>` using the same factories as `TValue<T>`.
+
+```cpp
+auto dict = CL_TRY(Borrowed<TValue<Dict>>::from_value_checked(view));
+```
+
+`from_value_checked` and `from_value_or_raise` validate the current value.
+`from_value_assumed` asserts the type in Debug builds and
+`from_value_unchecked` relies on the caller's proof. All four preserve the
+original cell, so the typed view follows collector rewrites. Writes through
+the typed view require a `TValue<Dict>` in this example. The owner and all
+other aliases must preserve that type until the last typed view is done.
+
 ### Borrowing a C API handle
 
 In the [extension layer](../src/api/extension_handle.h), use a live view
