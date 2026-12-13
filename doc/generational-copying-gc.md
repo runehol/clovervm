@@ -40,13 +40,14 @@ strategy that preserves raw addresses for all managed objects. Raw-address
 exposure beyond a relocation-exclusion scope instead requires permanent
 placement in the non-moving heap.
 
-The collector goal is a stop-the-world generational copying runtime:
+The target collector uses stop-the-world generational copying.
 
-- normal VM objects start in a moving nursery and are promoted on survival;
-- the movement policy for the ordinary old generation remains open;
-- a separate permanently non-moving heap holds extension-owned objects and
-  objects or backing storage whose raw addresses must be exposed;
-- roots and heap references are updated after object movement.
+- Mutators allocate movable objects in per-thread young heaps.
+- The collector copies movable survivors into one VM-wide old heap.
+- Full collections evacuate the old heap along with every young heap.
+- A separate permanently non-moving heap holds extension-owned objects and
+  objects or backing storage whose raw addresses must be exposed.
+- Roots and heap references are updated after object movement.
 
 Native API support follows from that collector choice:
 
@@ -79,27 +80,63 @@ of reachability. Finish weak repair and native teardown before storage reuse.
 
 ## Heap Spaces and Movement Policy
 
+### Heap ownership and allocation
+
+The VM owns the heaps and their shared slab pool. Each thread borrows a
+young heap for new movable objects and a stable heap for allocations that
+require a fixed address. The collector alone allocates into the old heap.
+A survivor can outlive its allocating thread, so its destination is
+independent of which thread allocated it.
+
+```text
+VirtualMachine
+├── young_heaps     BumpHeap per thread    ← movable allocations
+├── stable_heaps    StableHeap per thread  ← stable allocations
+├── old_heap        one shared BumpHeap    ← collector copies only
+└── immortal heap   one shared BumpHeap    ← immortal allocations
+```
+
+Thread exit removes the thread's roots. The VM keeps its heaps in the
+collection inventory so references from other threads and VM roots still
+reach their objects. A full collection temporarily holds two old heaps.
+The current one is a frozen source while the collector fills its replacement.
+
+| Collection | Frozen moving sources | Destination for movable survivors | Stable heaps |
+|---|---|---|---|
+| Stage 9 full | All young heaps and the current old heap | Fresh old heap | Mark and sweep |
+| Stage 10 minor | All young heaps | Append to the current old heap | Skip sweep |
+| Stage 10 full | All young heaps and the current old heap | Fresh old heap | Mark and sweep |
+
 ### Full movement before generations
 
-In [stage 9](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection),
-admitted objects start in moving bump storage. Freeze all moving source slabs
-at the safepoint. Copy live objects into disjoint destination storage and
-rewrite roots and heap slots. The destination becomes moving input at the
-next collection. Objects requiring permanent address stability use the stable
-heap. Sweep it at every collection. Keep immortal allocations in their own
-bump heap and scan reachable immortal owners without evacuating them.
+[Stage 9](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
+uses young and old to name allocation roles. Every collection is full.
 
-The first moving collector can find a stable-to-moving edge by scanning the
-reachable stable owner. It can do the same for immortal owners and for weak
-units that need repair. No generation test selects a subset of heaps to scan,
-so this policy needs no generational store barriers or remembered records.
+1. At the committed safepoint, freeze every young heap and the current old
+   heap. Build the source index from their slabs. Keep the fresh old heap
+   outside the index.
+2. Trace from roots. Copy each live movable object once, install forwarding
+   and rewrite references. Scan copies, marked stable objects and reachable
+   immortal owners to closure. Objects that require permanent stable placement
+   go to stable storage.
+3. Finish weak repair and native retirement while the sources are intact.
+   Drop the source index before returning any indexed slab to the pool.
+4. Replace the VM's old heap with the completed destination. Reset the young
+   heaps in place so each live thread resumes with the same heap pointer and
+   a fresh allocation cursor. No thread takes ownership of the survivor heap.
+
+A survivor can move again on the next full collection. The full walk sees
+every reachable owner, so this stage needs no generational store barriers
+or remembered records.
 
 ### Generational policy
 
-Stage 10 introduces a nursery for new movable allocations and an ordinary
-old generation for survivors. Minor collections can skip old owners only
-after [remembered coverage](#generational-barriers-and-minor-collection)
-is verified. Full collections remain the reference for verifying relocation.
+Stage 10 adds minor collections to the same heap arrangement. The young
+heaps together form the nursery. Once [remembered coverage](#generational-barriers-and-minor-collection)
+is verified, a minor collection traces from roots and remembered owners,
+promotes survivors immediately and resets the young heaps. The old heap
+keeps its existing slabs and receives the new copies. Full collections
+continue to use a fresh destination.
 
 The stable heap is separate from the ordinary old generation. Objects may be
 allocated there directly or promoted there before raw-address exposure. Stable
@@ -113,8 +150,7 @@ Stable placement is permanent for the allocation, including after its last expor
 released; stable objects remain collectible and participate in tracing and
 remembered-set policy.
 
-The old-generation movement policy remains open. Stable objects keep their
-addresses. Full collections reclaim dead stable objects by sweeping slots.
+Full collections reclaim dead stable objects by sweeping slots.
 A minor collection skips stable sweep and relies on remembered owners for
 references into the nursery. Native handles remain updateable. Raw addresses
 exposed beyond a relocation-exclusion scope require stable storage.
@@ -167,9 +203,8 @@ attention because allocations into existing holes consume no new capacity.
 ### Movable VM Objects
 
 Ordinary Clover/Python objects become movable by audited layout family.
-Under full movement, survivors can move on every collection. Once generations
-are introduced, new movable objects start in the nursery and normally survive
-into the ordinary old generation, whose movement policy remains open.
+New movable objects start in young heaps. Survivors move into the shared
+old heap and can move again at each full collection.
 
 Interpreter and VM-internal code may use direct managed object references while
 the object is protected by ordinary managed-root rules. A direct address exposed
@@ -391,15 +426,9 @@ barriers. Export shadows can instead provide stable data without relocating the
 original. Dead young objects are not copied. After the minor collection, the
 nursery can be reused wholesale.
 
-Minor promotion appends to existing ordinary old and stable storage; their
-ownership does not change at the collection boundary. If a full collection
-moves old objects, it instead needs separate ordinary destination storage outside
-the selected evacuation mappings. Existing stable storage remains in place.
-Input mappings stay alive until strong closure and weak repair complete, and
-until collection-scoped containment indexes are no longer used. The detailed
-[routing and lifetime contract](gc-copying-adapter-readiness.md#collection-routing-and-space-lifetime)
-does not select an old-generation movement policy or permit source discard
-before all references have been repaired.
+Keep source mappings alive through strong closure and weak repair. Drop
+the collection-local index before recycling the source slabs. See the
+[routing and lifetime contract](gc-copying-adapter-readiness.md#collection-routing-and-space-lifetime).
 
 Minor collection should evacuate the full young generation reachable from roots
 and remembered old objects. Promoted objects should normally end the collection
@@ -589,11 +618,11 @@ than through the shadow. See
 [PyPy's shadow and identity implementation](https://github.com/pypy/pypy/blob/main/rpython/memory/gc/incminimark.py#L2694-L2724).
 
 This option relies on objects outside the nursery remaining non-moving, so the
-reserved address remains valid as an identity after promotion. Clover's
-old-generation movement policy is still open, and even non-moving ordinary old
-storage would not by itself cover a later old-to-stable relocation. Reserving
-permanently stable destinations or preserving identity independently of later
-addresses would require further design. The shadow approach is an alternative
+reserved address remains valid as an identity after promotion. Clover evacuates
+the old heap on every full collection, so an ordinary promotion address
+cannot serve as a permanent identity. Reserving a permanently stable
+destination or preserving identity independently of later addresses would
+require further design. The shadow approach is an alternative
 to evaluate, not the selected identity mechanism or an implementation plan.
 
 ### Sharing Identity and Export Shadows
@@ -1004,5 +1033,3 @@ scanning is a material minor-GC cost.
   repair of all incoming references?
 - Which storage classes support raw exports, and when should they allocate
   directly in stable storage rather than promote on first exposure?
-- What major-collection policy applies to the ordinary old generation, including
-  whether it moves?
