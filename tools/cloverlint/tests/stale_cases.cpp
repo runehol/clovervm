@@ -1082,3 +1082,84 @@ void use_unaliased_copy(Value out)
     write_unaliased_copy(out);
     use(out);
 }
+
+struct WritebackRecord
+{
+    Value tagged;
+    int status;
+};
+
+void writeback_after_later_initializer(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{root.value(), call_python()};
+    out = copy.tagged;  // expect: managed field 'copy.tagged'
+}
+
+void use_writeback_after_later_initializer(Value out)
+{
+    writeback_after_later_initializer(out);
+    use(out);  // expect: managed value 'out'
+}
+
+struct ReverseWritebackRecord
+{
+    int status;
+    Value tagged;
+};
+
+void writeback_after_earlier_initializer(Value &out)
+{
+    StackRoot<Value> root(out);
+    ReverseWritebackRecord copy{call_python(), root.value()};
+    out = copy.tagged;
+}
+
+void use_writeback_after_earlier_initializer(Value out)
+{
+    writeback_after_earlier_initializer(out);
+    use(out);
+}
+
+struct NestedWritebackReference
+{
+    struct
+    {
+        Value &tagged;
+    } refs;
+};
+
+void writeback_after_nested_alias(Value &out)
+{
+    Value copy = out;
+    NestedWritebackReference alias{{copy}};
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    alias.refs.tagged = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_writeback_after_nested_alias(Value out)
+{
+    writeback_after_nested_alias(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void writeback_after_unrelated_nested_alias(Value &out)
+{
+    Value copy = out;
+    Value unrelated = out;
+    NestedWritebackReference alias{{unrelated}};
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    alias.refs.tagged = root.value();
+    out = copy;
+}
+
+void use_writeback_after_unrelated_nested_alias(Value out)
+{
+    writeback_after_unrelated_nested_alias(out);
+    use(out);
+}

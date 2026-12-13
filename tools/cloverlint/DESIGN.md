@@ -182,8 +182,12 @@ source slot. A root reload discharges the requirement. Every returning
 path must either lead back to the same fresh input or establish freshness
 through a reload and calls whose summaries preserve that slot. Ambiguous
 bindings, unmodeled aliases of scalar or field slots, and whole-record
-writes are conservative.
-Nested fields and indirect calls are outside the writeback model.
+writes are conservative. A field initializer establishes freshness only
+if later initializer clauses cannot safepoint. Both passes read those
+effects from the semantic initializer list. Reference bindings in nested
+initializers prevent a freshness proof for the affected slots when the
+write resolver cannot follow the member path. Nested writeback and indirect
+calls are outside the writeback model.
 
 ### Pass 2 — Reference validity
 

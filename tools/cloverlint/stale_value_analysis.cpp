@@ -113,19 +113,88 @@ namespace cloverlint
             return state.locals.lookup(local(source));
         }
 
-        const Expr *effect(const FunctionCFG &flow, const Stmt *stmt)
+        template <typename Visit>
+        bool visit_effects(const FunctionCFG &flow, const Stmt *stmt,
+                           const Visit &visit)
         {
             if(!stmt)
-                return nullptr;
+                return false;
             if(auto *expr = llvm::dyn_cast<Expr>(stmt);
-               expr && flow.calls.contains(expr))
-                return expr;
+               expr && flow.calls.contains(expr) && visit(expr))
+                return true;
             if(auto *init = llvm::dyn_cast<CXXDefaultInitExpr>(stmt))
-                return effect(flow, init->getExpr());
+                return visit_effects(flow, init->getExpr(), visit);
             for(auto *child: stmt->children())
-                if(auto *cause = effect(flow, child))
-                    return cause;
-            return nullptr;
+                if(visit_effects(flow, child, visit))
+                    return true;
+            return false;
+        }
+
+        const Expr *effect(const FunctionCFG &flow, const Stmt *stmt)
+        {
+            const Expr *cause = nullptr;
+            visit_effects(flow, stmt, [&](const Expr *call) {
+                cause = call;
+                return true;
+            });
+            return cause;
+        }
+
+        const Expr *unwrap_initializer(const Expr *expr)
+        {
+            if(auto *init = llvm::dyn_cast_or_null<CXXDefaultInitExpr>(expr))
+                return init->getExpr();
+            return expr;
+        }
+
+        const InitListExpr *semantic_initializers(const Expr *expr)
+        {
+            auto *list = llvm::dyn_cast_or_null<InitListExpr>(
+                copy_source(unwrap_initializer(expr)));
+            if(list && list->getSemanticForm())
+                return list->getSemanticForm();
+            return list;
+        }
+
+        struct FieldInitializer
+        {
+            const FieldDecl *field;
+            const Expr *value;
+            unsigned index;
+        };
+
+        template <typename Visit>
+        void for_each_field_initializer(const RecordDecl &record,
+                                        const InitListExpr *list,
+                                        const Visit &visit)
+        {
+            auto *cxx = llvm::dyn_cast<CXXRecordDecl>(&record);
+            unsigned index = cxx ? cxx->getNumBases() : 0;
+            for(auto *field: record.fields())
+            {
+                if(field->isUnnamedBitField())
+                    continue;
+                visit(FieldInitializer{field,
+                                       list && index < list->getNumInits()
+                                           ? list->getInit(index)
+                                           : nullptr,
+                                       index});
+                ++index;
+            }
+        }
+
+        // Clang applies a declaration after evaluating its initializer list.
+        // Visit calls from the last clause back to the requested boundary.
+        template <typename Visit>
+        void visit_initializer_effects(const FunctionCFG &flow,
+                                       const InitListExpr &list, unsigned begin,
+                                       const Visit &visit)
+        {
+            for(unsigned i = list.getNumInits(); i > begin; --i)
+                if(visit_effects(
+                       flow, list.getInit(i - 1),
+                       [&](const Expr *call) { return visit(i - 1, call); }))
+                    return;
         }
 
         void store_field(State &state, FieldSlot slot, const Expr *source)
@@ -151,53 +220,39 @@ namespace cloverlint
                 from && from->hasLocalStorage() &&
                 !from->getType()->isReferenceType() &&
                 from->getType()->getAsCXXRecordDecl() == record;
-            auto *list =
-                llvm::dyn_cast_or_null<InitListExpr>(copy_source(source));
-            if(list && list->getSemanticForm())
-                list = list->getSemanticForm();
+            auto *list = semantic_initializers(source);
             const Expr *later_call = nullptr;
             unsigned later_index = 0;
             if(list)
-            {
-                // The CFG applies the declaration after evaluating the whole
-                // list. A call in a later initializer can already have aged
-                // an earlier field by the time its slot is added to State.
-                for(unsigned i = list->getNumInits(); i > 0; --i)
-                    if((later_call = effect(flow, list->getInit(i - 1))))
+                visit_initializer_effects(flow, *list, 0,
+                                          [&](unsigned i, const Expr *call) {
+                                              later_index = i;
+                                              later_call = call;
+                                              return true;
+                                          });
+            for_each_field_initializer(
+                *record->getDefinition(), list, [&](FieldInitializer init) {
+                    if(classify(init.field->getType()) !=
+                       ReferenceKind::Snapshot)
+                        return;
+                    FieldSlot dest{target, init.field};
+                    if(copying)
                     {
-                        later_index = i - 1;
-                        break;
+                        auto it = state.fields.find({from, init.field});
+                        if(it == state.fields.end())
+                            state.fields.erase(dest);
+                        else
+                            state.fields[dest] = it->second;
                     }
-            }
-            unsigned index = record->getDefinition()->getNumBases();
-            for(auto *field: record->getDefinition()->fields())
-            {
-                if(field->isUnnamedBitField())
-                    continue;
-                const Expr *init = list && index < list->getNumInits()
-                                       ? list->getInit(index)
-                                       : nullptr;
-                ++index;
-                if(classify(field->getType()) != ReferenceKind::Snapshot)
-                    continue;
-                FieldSlot dest{target, field};
-                if(copying)
-                {
-                    auto it = state.fields.find({from, field});
-                    if(it == state.fields.end())
-                        state.fields.erase(dest);
                     else
-                        state.fields[dest] = it->second;
-                }
-                else
-                {
-                    store_field(state, dest, init);
-                    if(later_call && index - 1 < later_index)
-                        if(auto it = state.fields.find(dest);
-                           it != state.fields.end() && !it->second)
-                            it->second = later_call;
-                }
-            }
+                    {
+                        store_field(state, dest, init.value);
+                        if(later_call && init.index < later_index)
+                            if(auto it = state.fields.find(dest);
+                               it != state.fields.end() && !it->second)
+                                it->second = later_call;
+                    }
+                });
         }
 
         bool writable_snapshot_reference(QualType type)
@@ -246,27 +301,28 @@ namespace cloverlint
         // fields it names the field in this AST, never in a stored summary.
         using Slot = FieldSlot;
 
-        const Expr *field_initializer(const Expr *expr, const FieldDecl &field)
+        std::optional<FieldInitializer>
+        field_initializer(const InitListExpr *list, const FieldDecl &field)
         {
-            auto *list =
-                llvm::dyn_cast_or_null<InitListExpr>(copy_source(expr));
-            if(!list)
-                return nullptr;
-            if(auto *semantic = list->getSemanticForm())
-                list = semantic;
-            unsigned index = 0;
-            for(auto *f: field.getParent()->fields())
-            {
-                if(f == &field)
-                    return index < list->getNumInits() ? list->getInit(index)
-                                                       : nullptr;
-                if(!f->isUnnamedBitField())
-                    ++index;
-            }
-            return nullptr;
+            std::optional<FieldInitializer> result;
+            if(list)
+                for_each_field_initializer(
+                    *field.getParent(), list, [&](FieldInitializer init) {
+                        if(init.field == &field && init.value)
+                            result = init;
+                    });
+            return result;
         }
 
         std::optional<Slot> resolved_slot(const Expr *expr, unsigned depth = 0);
+
+        std::optional<Slot> reference_binding(FieldInitializer init,
+                                              unsigned depth = 0)
+        {
+            if(!init.field->getType()->isReferenceType())
+                return std::nullopt;
+            return resolved_slot(unwrap_initializer(init.value), depth + 1);
+        }
 
         std::optional<Slot> record_slot(const Expr *arg, const FieldDecl *field,
                                         unsigned depth)
@@ -275,10 +331,11 @@ namespace cloverlint
             // initializer. Value members of a temporary cannot write back.
             if(depth > 8)
                 return std::nullopt;
-            if(auto *init = field_initializer(arg, *field))
+            if(auto init =
+                   field_initializer(semantic_initializers(arg), *field))
             {
                 if(writable_snapshot_reference(field->getType()))
-                    return resolved_slot(init, depth + 1);
+                    return reference_binding(*init, depth);
                 return std::nullopt;
             }
             const Expr *record = copy_source(arg);
@@ -299,8 +356,9 @@ namespace cloverlint
             if(writable_snapshot_reference(field->getType()) &&
                !llvm::isa<ParmVarDecl>(var))
             {
-                if(auto *init = field_initializer(var->getInit(), *field))
-                    return resolved_slot(init, depth + 1);
+                if(auto init = field_initializer(
+                       semantic_initializers(var->getInit()), *field))
+                    return reference_binding(*init, depth);
                 if(local(var->getInit()) != var)
                     return record_slot(var->getInit(), field, depth + 1);
                 return std::nullopt;
@@ -555,6 +613,38 @@ namespace cloverlint
             }
         };
 
+        enum class AggregatePosition
+        {
+            Direct,
+            Nested
+        };
+
+        void record_aggregate_aliases(const InitListExpr &list,
+                                      UnmodeledBindings &bindings,
+                                      AggregatePosition position)
+        {
+            const bool direct = position == AggregatePosition::Direct &&
+                                direct_record(list.getType());
+            if(auto *record = list.getType()->getAsCXXRecordDecl();
+               record && (record = record->getDefinition()) &&
+               !record->isUnion())
+                for_each_field_initializer(
+                    *record, &list, [&](FieldInitializer init) {
+                        if(direct &&
+                           writable_snapshot_reference(init.field->getType()))
+                            return;
+                        if(auto slot = reference_binding(init))
+                            bindings.aliased_slots.insert(*slot);
+                    });
+
+            // The write resolver handles direct reference members. A
+            // subaggregate may bind the same slot through an unmodeled path.
+            for(const auto *init: list.inits())
+                if(auto *nested = semantic_initializers(init))
+                    record_aggregate_aliases(*nested, bindings,
+                                             AggregatePosition::Nested);
+        }
+
         // Freshness proofs require scalar and field writes to reach slots
         // through bindings we can follow. Detect unmodeled local aliases and
         // record rebindings without general points-to analysis.
@@ -581,6 +671,10 @@ namespace cloverlint
                     auto *stmt = flow.statement(element);
                     if(!stmt)
                         continue;
+                    if(auto *list = llvm::dyn_cast<InitListExpr>(stmt))
+                        record_aggregate_aliases(*semantic_initializers(list),
+                                                 result,
+                                                 AggregatePosition::Direct);
                     if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
                         for(auto *d: decl->decls())
                             if(auto *var = llvm::dyn_cast<VarDecl>(d))
@@ -703,11 +797,23 @@ namespace cloverlint
                         for(auto *d: decl->decls())
                             if(d == slot.first)
                             {
-                                source = slot.second
-                                             ? field_initializer(
-                                                   slot.first->getInit(),
-                                                   *slot.second)
-                                             : slot.first->getInit();
+                                source = slot.first->getInit();
+                                if(slot.second)
+                                {
+                                    auto *list = semantic_initializers(source);
+                                    auto init =
+                                        field_initializer(list, *slot.second);
+                                    source = init ? init->value : nullptr;
+                                    if(init)
+                                        visit_initializer_effects(
+                                            flow, *list, init->index + 1,
+                                            [&](unsigned, const Expr *call) {
+                                                requirements.calls.push_back(
+                                                    {flow.calls.at(call),
+                                                     std::nullopt});
+                                                return false;
+                                            });
+                                }
                                 writes = true;
                                 break;
                             }
