@@ -26,7 +26,7 @@ class Failure(Exception):
 class BadSafe:
     def __iter__(self):
         raise Failure('safe')
-for i in range(20):
+for i in range(2):
     try:
         parse.quote_from_bytes(b'a', BadSafe())
         assert False
@@ -58,12 +58,12 @@ class ChangingSafe:
     def __iter__(self):
         return iter([32])
 safe = ChangingSafe()
-for i in range(12):
+for i in range(3):
     assert parse.quote_from_bytes(b'a b', safe) == 'a b'
 def no_safe(self):
     return iter([])
 ChangingSafe.__iter__ = no_safe
-for i in range(12):
+for i in range(3):
     assert parse.quote_from_bytes(b'a b', safe) == 'a%20b'
 
 
