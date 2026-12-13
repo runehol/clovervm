@@ -464,15 +464,14 @@ namespace cl
         ASSERT_TRUE(has_native_layout<Tuple>(pair_value));
         StackRoot<TValue<Tuple>> pair_owner(
             thread, TValue<Tuple>::from_value_unchecked(pair_value));
-        Tuple *pair = pair_owner.extract();
 
-        Expected<bool> truthy =
-            thread->test_equal(pair->item_unchecked(0), Value::None());
+        Expected<bool> truthy = thread->test_equal(
+            pair_owner.extract()->item_unchecked(0), Value::None());
         ASSERT_FALSE(truthy.has_exception());
         EXPECT_TRUE(truthy.value());
 
-        Expected<bool> falsey =
-            thread->test_equal(pair->item_unchecked(1), Value::None());
+        Expected<bool> falsey = thread->test_equal(
+            pair_owner.extract()->item_unchecked(1), Value::None());
         ASSERT_FALSE(falsey.has_exception());
         EXPECT_FALSE(falsey.value());
         EXPECT_FALSE(thread->has_pending_exception());

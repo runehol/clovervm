@@ -913,25 +913,27 @@ TEST(Codegen, parameter_frame_offsets_are_padded_to_abi_alignment)
     test::VmTestContext test_context;
     CodeObject *one_param = test_context.compile_file(L"def f(a):\n"
                                                       L"    return a\n");
-    CodeObject *two_params = test_context.compile_file(L"def f(a, b):\n"
-                                                       L"    return a\n");
-    CodeObject *three_params = test_context.compile_file(L"def f(a, b, c):\n"
-                                                         L"    return a\n");
-    CodeObject *four_params = test_context.compile_file(L"def f(a, b, c, d):\n"
-                                                        L"    return a\n");
-
     EXPECT_EQ(5, one_param->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
                      ->highest_parameter_offset());
+
+    CodeObject *two_params = test_context.compile_file(L"def f(a, b):\n"
+                                                       L"    return a\n");
     EXPECT_EQ(5, two_params->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
                      ->highest_parameter_offset());
+
+    CodeObject *three_params = test_context.compile_file(L"def f(a, b, c):\n"
+                                                         L"    return a\n");
     EXPECT_EQ(7, three_params->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()
                      ->highest_parameter_offset());
+
+    CodeObject *four_params = test_context.compile_file(L"def f(a, b, c, d):\n"
+                                                        L"    return a\n");
     EXPECT_EQ(7, four_params->constant_table[0]
                      .value()
                      .get_ptr<CodeObject>()

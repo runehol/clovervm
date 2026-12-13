@@ -1,5 +1,6 @@
 #include "bytecode/code_object.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
 #include "object_model/overflow_slots.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
@@ -138,10 +139,10 @@ TEST(StrongReferenceSlots, RewritesArrayBackingHandlesWithoutVisitingElements)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
+    StackHeapRoot<CodeObject> code(thread, context.compile_file(L"pass"));
+    CodeObject *replacement(context.compile_file(L"pass"));
     TValue<String> name(thread->make_object_value<String>(L"first"));
     TValue<String> other(thread->make_object_value<String>(L"second"));
-    CodeObject *code(context.compile_file(L"pass"));
-    CodeObject *replacement(context.compile_file(L"pass"));
     auto &original_remap = code->function_keyword_remap;
     auto &new_remap = replacement->function_keyword_remap;
     original_remap.add(name, 7);
@@ -155,7 +156,7 @@ TEST(StrongReferenceSlots, RewritesArrayBackingHandlesWithoutVisitingElements)
         array_backing(new_remap.keyword_bindable_parameter_indexes);
 
     size_t rewrites = 0;
-    visit_strong_reference_slots(code, [&](HeapReferenceSlot slot) {
+    visit_strong_reference_slots(code.get(), [&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == old_names)
         {
             slot.rewrite_pointer(new_names);
@@ -171,7 +172,7 @@ TEST(StrongReferenceSlots, RewritesArrayBackingHandlesWithoutVisitingElements)
     EXPECT_EQ(other.raw_value(), original_remap.name_at(0));
     EXPECT_EQ(9, original_remap.parameter_index_at(0));
 
-    visit_strong_reference_slots(code, [&](HeapReferenceSlot slot) {
+    visit_strong_reference_slots(code.get(), [&](HeapReferenceSlot slot) {
         if(slot.load_pointer() == new_names)
         {
             slot.rewrite_pointer(old_names);
