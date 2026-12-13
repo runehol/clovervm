@@ -32,9 +32,20 @@ before enabling movement.
 
 ## Architecture
 
-One executable runs two Clang passes over the compilation database. A graph
-analysis connects them. The driver retains the graph and results in memory
-and releases each translation unit's AST after visiting it.
+One executable runs two analyses connected by a call graph. The driver
+parses each translation unit once, records the call edges and serializes the
+AST for files selected for diagnostics. It records the Clang declaration ID
+of each function definition alongside its graph ID. The live AST is released
+at the end of the translation unit.
+
+Once global safepoint propagation finishes, the driver opens one saved AST
+at a time and asks Clang for the definitions marked as potentially
+safepointing. Clang deserializes the requested bodies and their dependencies
+as needed. When LLVM provides Zstandard, CloverLint compresses each AST on
+disk and decompresses the selected file into memory before opening it.
+The saved ASTs are temporary and removed when the process
+exits normally. The `--explain` and indirect call inventory paths only
+need the initial parse and create no AST files.
 
 ```text
 compile_commands.json
@@ -42,7 +53,8 @@ compile_commands.json
     ├─ Pass 1   Extract call edges from reachable control-flow blocks
     │           Propagate safepoint effects from run_interpreter
     │
-    └─ Pass 2   Check reference uses on each function's control-flow graph
+    └─ Pass 2   Load indexed definitions from serialized ASTs
+                Check reference uses on their control-flow graphs
                 Emit diagnostics with a witness path
 ```
 

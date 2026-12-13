@@ -9,6 +9,7 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_set>
 
@@ -81,7 +82,16 @@ int main(int argc, const char **argv)
         return cloverlint::inventory_indirect_calls(tool);
 
     cloverlint::CallGraph graph;
-    if(int status = cloverlint::collect_calls(tool, graph))
+    std::optional<cloverlint::SavedASTs> asts;
+    if(explain.empty())
+    {
+        asts.emplace();
+        if(!asts->valid())
+            return 1;
+    }
+    if(int status =
+           asts ? cloverlint::collect_indexed_calls(tool, graph, *asts, filter)
+                : cloverlint::collect_calls(tool, graph))
         return status;
     cloverlint::SafepointAnalysis analysis(graph);
     for(cloverlint::FunctionId id = 0; id < graph.size(); ++id)
@@ -107,9 +117,5 @@ int main(int argc, const char **argv)
     }
     if(!explain.empty())
         return 0;
-    if(!filter.empty())
-        files.assign(filter.begin(), filter.end());
-    tooling::ClangTool check(*database, files);
-    check.appendArgumentsAdjuster(resource_dir);
-    return cloverlint::check_stale_values(check, graph, analysis);
+    return cloverlint::check_saved_asts(*asts, graph, analysis);
 }

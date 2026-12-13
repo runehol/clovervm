@@ -748,3 +748,28 @@ void unrepaired_caller(Value value)
     construct_unrepaired(value);
     use(value);  // expect: managed value 'value'
 }
+
+// The index must identify the defining declaration and the instantiated body.
+void indexed_overload(Value value);
+void indexed_overload(int) {}
+
+void indexed_overload(Value value)
+{
+    call_python();
+    use(value);  // expect: managed value 'value'
+}
+
+template <class T> void indexed_template(T value)
+{
+    call_python();
+    use(value);  // expect: managed value 'value'
+}
+
+void indexed_nested_definitions(Value value)
+{
+    indexed_template(value);
+    [](Value nested) {
+        call_python();
+        use(nested);  // expect: managed value 'nested'
+    }(produce());
+}
