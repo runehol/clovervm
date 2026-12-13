@@ -221,6 +221,8 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 
 ### Stage 9. Full moving collection
 
+- [x] **9a** Require an explicit allocation policy on every registered native
+  layout. Start all layouts on stable storage.
 - [ ] Admit the first movable layouts and execution paths. Verify writable
   roots, alias reloads, identity, hashing and raw-address contracts.
 - [ ] Audit in-progress JIT compilation for safepoints and replace the
@@ -949,6 +951,12 @@ the destination afterward.
 act on evacuated storage. Header repacking is independent of this gate.
 
 ### 9. Enable Full Moving Collection
+
+**9a. Layout mobility.** The [registry](../src/memory/native_layout_registry.h)
+assigns each concrete C++ type an explicit `Stable` or `Movable` policy.
+Collectible allocation checks that choice at compile time. Python subclasses
+sharing a C++ layout share its policy. Audit the entire layout before changing
+its entry, starting with `Float`. Immortal allocation stays separate.
 
 **First moving policy.** Keep the stage 8 stop-the-world full traversal.
 Restrict which layouts can move and which execution paths can run. Every

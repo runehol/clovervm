@@ -8,6 +8,7 @@
 #include "jit/transition_executor.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
+#include "memory/native_layout_registry.h"
 #include "memory/safepoint_requests.h"
 #include "memory/stable_heap.h"
 #include "object_model/member.h"
@@ -316,6 +317,7 @@ namespace cl
         {
             static_assert(std::is_base_of_v<HeapObject, T>);
             static_assert(HasNativeObjectSize<T>::value);
+            static_assert(LayoutMobility<T>::value == Mobility::Stable);
             T *obj =
                 construct_object<T>(*stable_heap_, std::forward<Args>(args)...);
             obj->make_non_moving();

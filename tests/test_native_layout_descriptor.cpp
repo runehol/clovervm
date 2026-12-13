@@ -37,6 +37,13 @@ using namespace cl;
 
 namespace
 {
+    class UnregisteredFloat : public Float
+    {
+    };
+    template <typename T>
+    concept HasLayoutMobility = requires { LayoutMobility<T>::value; };
+    static_assert(!HasLayoutMobility<UnregisteredFloat>);
+
     class CustomScannerTestObject : public HeapObject
     {
     public:
@@ -138,7 +145,8 @@ TEST(NativeLayoutDescriptor, ListUsesNativeStaticReferenceDescriptor)
 
 TEST(NativeLayoutDescriptor, UnifiedTablePreservesEveryRegisteredLayout)
 {
-#define CL_EXPECT_UNIFIED_DESCRIPTOR(type)                                     \
+#define CL_EXPECT_UNIFIED_DESCRIPTOR(type, policy)                             \
+    static_assert(LayoutMobility<type>::value == Mobility::policy);            \
     expect_unified_registered_descriptor<type>()
     CL_NATIVE_LAYOUT_REGISTRY(CL_EXPECT_UNIFIED_DESCRIPTOR);
 #undef CL_EXPECT_UNIFIED_DESCRIPTOR
