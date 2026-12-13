@@ -237,6 +237,14 @@ use(root.value()); // Reloaded after re-entry
 The initial analysis assumes valid handle lifetimes. Proving that a borrowed
 slot remains registered throughout its use is a separate problem.
 
+### Lambda captures
+
+At the lambda call operator's CFG entry, track captured snapshots by the
+variable declarations used in the body. Both by-value and by-reference
+captures begin fresh and follow the usual invalidation and reload rules
+inside that CFG. This analysis does not connect the captured state to the
+enclosing function at closure creation or invocation.
+
 ### Snapshots inside a call expression
 
 A temporary can become stale without ever being assigned to a variable.
