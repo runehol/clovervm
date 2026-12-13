@@ -245,9 +245,9 @@ refreshes only that field. A stale `entry.value` remains stale and
 `entry.hash` is an immediate `TValue<SMI>`. Report the stale field at its
 direct use. When a braced aggregate initializer can safepoint, fields
 initialized by earlier clauses retain that invalidation even though the
-CFG records the declaration after the whole list. Nested records and
-field accesses inside called methods remain
-outside this analysis.
+CFG records the declaration or assignment after the whole list. The same
+rule applies when assigning through a local record reference. Nested
+records and field accesses inside called methods remain outside this analysis.
 
 At a join, a snapshot is potentially stale if it is stale on any reachable
 incoming path. Iterate to a fixed point over loop backedges, including

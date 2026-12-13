@@ -1118,6 +1118,27 @@ struct ReverseWritebackRecord
     Value tagged;
 };
 
+void aggregate_assignment_order(StackRoot<Value> &root)
+{
+    WritebackRecord record{root.value(), 0};
+    auto &alias = record;
+    record = {root.value(), call_python()};
+    use(record.tagged);  // expect: managed field 'record.tagged'
+    record = {root.value(), 0};
+    use(record.tagged);
+    alias = {root.value(), call_python()};
+    use(record.tagged);  // expect: managed field 'record.tagged'
+    alias = {root.value(), 0};
+    use(record.tagged);
+
+    ReverseWritebackRecord reverse{0, root.value()};
+    auto &reverse_alias = reverse;
+    reverse = {call_python(), root.value()};
+    use(reverse.tagged);
+    reverse_alias = {call_python(), root.value()};
+    use(reverse.tagged);
+}
+
 void writeback_after_earlier_initializer(Value &out)
 {
     StackRoot<Value> root(out);

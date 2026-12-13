@@ -237,40 +237,26 @@ namespace cloverlint
             }
         }
 
-        // Keep the evaluated value until the declaration consumes it. Later
+        // Keep the evaluated value until the destination consumes it. Later
         // clauses may change its source or cross a safepoint on another block.
         struct InitializerReads
         {
             llvm::DenseSet<const Expr *> reads;
 
-            explicit InitializerReads(const FunctionCFG &flow)
+            void collect(const Expr *source)
             {
-                for(auto *block: flow.reachable)
-                    for(const auto &element: *block)
-                    {
-                        auto *decl = llvm::dyn_cast_or_null<DeclStmt>(
-                            flow.statement(element));
-                        if(!decl)
-                            continue;
-                        for(auto *d: decl->decls())
-                        {
-                            auto *var = llvm::dyn_cast<VarDecl>(d);
-                            if(!var || !var->hasInit())
-                                continue;
-                            auto *list = semantic_initializers(var->getInit());
-                            auto *record = var->getType()->getAsCXXRecordDecl();
-                            if(!list || !record || record->isUnion())
-                                continue;
-                            for_each_field_initializer(
-                                *record->getDefinition(), list,
-                                [&](FieldInitializer init) {
-                                    if(init.value &&
-                                       classify(init.field->getType()) ==
-                                           ReferenceKind::Snapshot)
-                                        reads.insert(copy_source(init.value));
-                                });
-                        }
-                    }
+                auto *list = semantic_initializers(source);
+                if(!list)
+                    return;
+                auto *record = list->getType()->getAsCXXRecordDecl();
+                if(!record || record->isUnion())
+                    return;
+                for_each_field_initializer(
+                    *record->getDefinition(), list, [&](FieldInitializer init) {
+                        if(init.value && classify(init.field->getType()) ==
+                                             ReferenceKind::Snapshot)
+                            reads.insert(copy_source(init.value));
+                    });
             }
 
             template <typename Facts, typename Read>
@@ -1002,7 +988,7 @@ namespace cloverlint
             FunctionCheck(const FunctionCFG &flow, const CallGraph &graph,
                           const SafepointAnalysis &analysis,
                           DiagnosticsEngine &diagnostics)
-                : flow_(flow), reads_(flow), graph_(graph), analysis_(analysis),
+                : flow_(flow), graph_(graph), analysis_(analysis),
                   diagnostics_(diagnostics)
             {
             }
@@ -1047,8 +1033,17 @@ namespace cloverlint
                                        member->getBase()
                                            ->IgnoreParenImpCasts()))
                                     members_[self] = member->getMemberDecl();
-                            if(auto op = assignment(stmt))
+                            if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
+                            {
+                                for(auto *d: decl->decls())
+                                    if(auto *var = llvm::dyn_cast<VarDecl>(d))
+                                        reads_.collect(var->getInit());
+                            }
+                            else if(auto op = assignment(stmt))
+                            {
                                 writes_.insert(op->target);
+                                reads_.collect(op->source);
+                            }
                         }
                     }
                 }
