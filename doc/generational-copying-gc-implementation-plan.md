@@ -7,7 +7,7 @@
 | Implementation | The VM runs full tracing collections at stable addresses. Moving collections remain isolated. |
 | Scope | Incremental transition from deferred refcounting to tracing and moving collection, including scanning, rewriting, barriers, and a collector model for Lean proofs |
 | Owning layers | Memory manager owns collection; runtime layouts and root publication supply precise mutable references; mutator store paths own barriers |
-| Validated against | Stable tracing through `2453651c` and native rooting through `3537f790` (2026-12-13) |
+| Validated against | Stage 6 audit at `23374973` plus the `Bytes` descriptor test (2026-12-13) |
 | Supersedes | N/A |
 
 The target architecture is described in
@@ -35,8 +35,8 @@ and a property slot count for that prefix. Concrete construction helpers use
 ## Working Runtime Stages
 
 A checked item has passed its required verification. The checklist distinguishes
-production behavior from isolated fixtures. **Stage 6 is active and remains
-open.** The [forward route](#current-stopping-point-and-forward-route) gives the dependency
+production behavior from isolated fixtures. **Stage 6 is complete for stable tracing.**
+The [forward route](#current-stopping-point-and-forward-route) gives the dependency
 order for the remaining work.
 
 ### Stage 1. Ordinary reference spans
@@ -87,18 +87,16 @@ order for the remaining work.
   remembered-owner recording, deduplication, handoff and reset in isolation.
   [Stage details](#5-header-and-remembered-set-groundwork)
 
-### Stage 6. Read-only tracing on the live heap
+### Stage 6. Inspect live tracing before sweep
 
-The original verifier ran before RC reclamation. Stage 8 moved the marking
-checks to the tracing build. Observer-only polls mark stable slab scratch
-bitmaps and repair weak links while leaving allocation state unchanged.
+The observer inspects the marks and repaired weak links of a requested
+collection before stage 8 sweeps. A bare poll does not run the collector.
 
-- [x] Trace a committed interpreter poll before RC. Verify suspended native
-  initializer handles and interpreter frames, and exclude a detached
-  positive-count cycle. The initial slice passed 9 focused tests and
-  2,559 full Debug tests. [Initializer trace test](../tests/test_native_module_build.cpp)
-- [x] Trace a scoped native root and its child while registered. Verify both
-  disappear from the marks after registration ends.
+- [x] Trace suspended native initializer handles and interpreter frames at a
+  committed poll. Verify that a detached cycle remains unmarked.
+  [Initializer trace test](../tests/test_native_module_build.cpp)
+- [x] Trace a registered native slot and its child. Verify both disappear
+  from the marks after the last registration ends.
   [Native root tests](../tests/test_root.cpp)
 - [x] Trace both pending exception representations at the handler-selector
   poll. Verify the ordinary exception and its payload, and the compact
@@ -111,9 +109,8 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   deleted. Verify both mark checks fail when canonical seeding is disabled.
   [Canonical root test](../tests/test_builtin_class_roots.cpp)
 - [x] Trace a committed poll requested by allocation pressure. Follow the
-  code object's strong constant. In the RC fixture, skip the borrowed cache
-  guard and the unrooted allocation. Verify both cells retain their original
-  values.
+  code object's constant and cache-only function target. Verify that both
+  cells keep their values and the unrooted pressure allocation is unmarked.
   [Allocation-requested trace test](../tests/test_gc_mark_phase.cpp)
 - [x] Trace the initialized inline prefix of a partially initialized
   `Instance`. Check the live value after a deleted slot, the scan count and
@@ -132,12 +129,16 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   properties read back after each poll and that the retired backing remains
   unmarked. Suppressing overflow traversal loses the overflow value marks.
   [Instance overflow trace test](../tests/test_gc_mark_phase.cpp)
-- [ ] Audit the remaining layout coverage against the tracing cache contract.
-  Keep raw cache fields out of the RC verifier. Exercise their strong edges
-  in the stage 8 tracing build.
-- [ ] Complete the supported live-heap root and layout audits, including
-  reachable-slot and extent checks where the layout contract requires them.
-  [Stage details](#6-exercise-tracing-without-reclaiming-through-it)
+- [x] Audit all eight [cache families](native-layout-reference-audit.md#codeobject-cache-fields).
+  Check strong retention through invalidation and reuse after clearing.
+  [Live cache test](../tests/test_gc_mark_phase.cpp)
+- [x] Compare the [live root inventories and registered layouts](native-layout-reference-audit.md#stage-6-live-tracing-audit)
+  with the visitors and fixtures. Check all five dynamic spans.
+- [x] Check the [`Bytes` layout](../src/builtin_types/bytes.h) with empty,
+  one-byte and longer payloads. Verify allocated size, copy size and the
+  end of the strong span independently of the allocation helper.
+  The [descriptor test](../tests/test_native_layout_descriptor.cpp) and
+  all 2,625 regular Debug tests passed. [Stage details](#6-inspect-live-tracing-before-sweep)
 
 ### Stage 7. Isolated evacuation and model coverage
 
@@ -171,8 +172,7 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 - [x] Allocate collectible objects in `StableHeap` and
   immortals in `BumpHeap`.
 - [x] Trace published VM and thread roots through reachable immortal and
-  stable owners. The [root coverage audit](#stage-6-read-only-tracing-on-the-live-heap)
-  remains open.
+  stable owners. See the [root coverage audit](#stage-6-inspect-live-tracing-before-sweep).
 - [x] Scan all eight inline-cache families [strongly](../src/bytecode/code_object_strong_slots.h)
   from the first fill. Code objects expose no weak cache units.
 - [x] At committed safepoints with a test observer, finish deferred weak
@@ -365,24 +365,17 @@ The safepoint trace uses stable slab scratch bitmaps
 and existing layout scanners. A test observer sees the marks and repaired
 weak links before retirement. Allocation pressure and explicit requests
 both schedule the `Collection` action. A bare poll leaves the budget and
-allocation bitmaps intact. The stage 6
-checklist records the completed fixtures and remaining checks. The verifier
-can exercise existing native roots without changing any native API entry points.
+allocation bitmaps intact. The stage 6 checklist records the live fixtures
+and extent checks.
 
 ### Subsequent review slices
 
-1. **Keep the stage 6 verifier open.** Preserve the focused
-   reachability fixtures for scoped native cells, pending exceptions, VM
-   persistent cells and canonical immortal roots. Keep expected live
-   targets independent of the visitor and include a known unreachable
-   graph. Exercise ordinary and forced committed polls in the tracing
-   build. Record coverage gaps exposed by the fixtures.
-2. **Complete root and layout audits (stages 4 and 6).** Check native
-   liveness, slot coverage and required extents for admitted paths. Use
-   stage 7 fixtures to check retirement ordering independently.
-3. **Validate full stable tracing (stage 8).** Trace from committed roots,
-   finish weak repair and sweep all collectible heaps. Establish tracing
-   as the sole lifetime authority. This is the current runtime.
+1. **Preserve stage 6 coverage.** Extend the reachability and extent tests
+   when adding root sources or layout contracts.
+2. **Complete stage 4.** Check native liveness and alias reloads for
+   admitted paths. Use stage 7 fixtures to check retirement ordering.
+3. **Preserve full stable tracing (stage 8).** The runtime traces from
+   committed roots, finishes weak repair and sweeps collectible heaps.
 4. **Enable full movement (stages 4 and 9).** Audit handles, borrowed
    addresses and alias reloads for admitted paths. Verify one callback path
    before extending the contract. Exercise repeated evacuation and retirement
@@ -393,11 +386,9 @@ can exercise existing native roots without changing any native API entry points.
 6. **Expand and simplify (stage 11).** Review compiled execution, broader
    layout and native API admission, and transitional cleanup separately.
 
-Liveness and address stability have different gates. A stage 6 fixture can
-expose a missing native root before sweeping is enabled. The stage 8 tracing
-build must close that liveness gap for each admitted path before tracing reclaims
-the object. Rewriting roots and reloading native aliases become mandatory
-when that path is allowed to hold references to movable objects. The
+Stage 6 checks liveness under the current tracing collector.
+Rewriting roots and reloading native aliases become mandatory
+when a path can hold references to movable objects. The
 accepted sequence keeps tracing lifetime authority ahead of production
 evacuation. An interpreter-only configuration remains a scope decision for
 the cutover review.
@@ -775,27 +766,21 @@ after refill, and repeated real-layout minor collections exercise the transfer.
 This establishes the isolated data structure and test protocol. The first
 production tracer scans all reachable owners on each collection.
 
-### 6. Exercise Tracing Without Reclaiming Through It
+### 6. Inspect Live Tracing Before Sweep
 
-Run the verifier at a committed safepoint in the tracing build. The VM
-completes the poll synchronously for a single mutator. Concurrent mutators
-require a separate quiescence and publication review.
+Exercise allocation pressure and explicitly requested collections at
+committed safepoints. The VM completes the poll synchronously for a single
+mutator. Concurrent mutators require a separate quiescence review.
 
 Compare independently identified live and unreachable objects for each
-root source. Inspect marks before ending slab participation. An unreachable
-cycle should remain allocated and unmarked. Repeat the poll after removing
-a root to check that the new trace starts with fresh marks.
+root source. Inspect an unreachable cycle while its storage is still valid
+before sweep. Repeat collection after removing a root to check that the next
+trace starts with fresh marks.
 
-Broaden the verifier through root and layout audits, reachable-slot and
-extent checks where required. Schedule native reload and handle-placement
-changes with movement readiness.
-The verifier may expose native liveness gaps that must close earlier for
-a supported tracing-authoritative configuration.
-
-Completion: normal execution and forced-safepoint tests exercise this verifier
-without changing addresses or lifetime authority. Scanning completeness still
-requires the explicit layout/root audits; a successful traversal alone cannot
-prove it.
+The [audit](native-layout-reference-audit.md#stage-6-live-tracing-audit)
+records the root sources, cache tests, layout inventory and extent checks.
+The independent `Bytes` check completes this audit. Movement readiness
+and native alias reloads remain separate.
 
 ### 7. Implement Evacuation Against a Test Heap
 

@@ -7,7 +7,7 @@
 | Implementation | Stable tracing and weak repair implemented. Moving collections remain isolated. |
 | Scope | Managed-reference ownership, weak fields, and native storage for every registered native layout |
 | Owning layers | Runtime layouts supply cells. Memory management supplies liveness and forwarding decisions. |
-| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
+| Validated against | Stage 6 audit at `23374973` plus the `Bytes` descriptor test (2026-12-13) |
 | Supersedes | N/A |
 
 This inventory follows `CL_NATIVE_LAYOUT_REGISTRY` in
@@ -54,7 +54,7 @@ owner scanner must not recursively enumerate them.
 | `OSErrorObject` | Inherited args plus errno, strerror, filename, filename2, characters-written | Inline/sentinel values remain in the span |
 | `Float` | No additional edges | Double payload is native data. NaNs use a canonical address-independent hash. |
 | `Cell` | Current value | An empty cell holds the `not_present` sentinel |
-| `Function` | Code object and optional defaults tuple, docstring and closure tuple | The closure tuple owns its cells. Copied call-signature metadata is scalar. |
+| `Function` | Code object, name, qualified name, module, optional defaults tuple, docstring and closure tuple | The closure tuple owns its cells. Copied call-signature metadata is scalar. |
 | `Dict` | Hash-table and entry-array backing handles | Hash-table indices are raw; entry backing contains key/value and SMI hash cells. Relocation must preserve hash/identity invariants |
 | `SlotDict` | Target object | Iterator helpers are transient, not heap fields |
 | `IOBaseObject` | No additional heap edges | Base-closed flag is bool |
@@ -68,9 +68,9 @@ owner scanner must not recursively enumerate them.
 | `ClassMethod` | Wrapped value | None |
 | `String` | No additional heap edges | Count is SMI; characters are not pointers |
 | `Instance` | Initialized inline prefix, property-counted | Shape supplies capacity for sizing, not the initialized reference bound; uninitialized tail is not scanned |
-| `CodeObject` | Defining module, local scope, name, docstring, JIT code, keyword-remap backing handles, native constant-table entries and owned expanded-call plan names, in addition to shape and overflow | Tracing also visits the active cache fields listed below. The compilation-unit pointer, bytecode, source offsets, exception tables, native targets and trusted resolver are native metadata. |
+| `CodeObject` | Defining module, local scope, name, lexical qualified name, docstring, JIT code, keyword-remap backing handles, native constant-table entries and owned expanded-call plan names, in addition to shape and overflow | Tracing also visits the active cache fields listed below. The compilation-unit pointer, bytecode, source offsets, exception tables, native targets and trusted resolver are native metadata. |
 | `jit::JitCodeObject` | Tagged constant-pool prefix, even though externally stored | Untagged pool suffix, code slice, executable addresses and frame metadata are not managed edges |
-| `ValidityCell` | No references | Valid bit and dependency-mutability enum only; immutable dependency does not turn a borrowed cache pointer into strong ownership |
+| `ValidityCell` | No references | Valid bit and dependency-mutability enum only. A populated cache retains its cell even after invalidation. |
 | `Scope` | Parent scope, raw name-table/index backing handles, value-array name backing handle | Raw index-table elements are not references |
 | `Shape` | Class, all descriptor names including latent ones, transition names and explicitly stored successor shapes in native vector storage | `previous_shape` is weak, including when a transition uses it as a fallback. Descriptor location and flag records are scalar. |
 | `OverflowSlots` | Property-counted full capacity of initialized cells | Logical size is not the scan bound; unused capacity is initialized to `not_present` |
@@ -116,6 +116,58 @@ strong closure, the late pass clears a still-unresolved shape predecessor.
 The owner must stay valid through repair. Active managed cache fields
 participate in strong closure and never enter this weak repair queue.
 See the [descriptor contract](native-layout-descriptors.md).
+
+## Stage 6 live tracing audit
+
+[VirtualMachine::trace_roots](../src/runtime/virtual_machine.cpp) feeds each
+thread's four inventories to the same collector, then adds VM slots and
+canonical builtin classes. The test observer runs after strong closure and
+weak repair, before sweep. This lets tests inspect unreachable objects while
+their storage is still valid.
+
+| Source | Evidence |
+|---|---|
+| Published code and accumulator, managed frames | [Publication tests](../tests/test_published_roots.cpp) rewrite aliases and skip padding. [Native initializer tests](../tests/test_native_module_build.cpp) check suspended handles and interpreter values alongside an unreachable cycle. |
+| Native stack and counted registrations | [Root tests](../tests/test_root.cpp) check duplicate registrations, rewrites and loss of marks after removal. [JIT tests](../tests/test_jit_code_object.cpp) keep unpublished code and its tagged constants alive through a stack heap root. Pure views add no roots. |
+| Thread state | [Persistent root tests](../tests/test_persistent_roots.cpp) check the layout class array, five shapes and both pending exception representations. |
+| VM state | [VM tests](../tests/test_vm_persistent_roots.cpp) cover cached classes, shapes, adapters, helpers, dispatch names and module reachability. [Canonical class tests](../tests/test_builtin_class_roots.cpp) remove a public binding and check the class and MRO. |
+
+[Interned strings](../src/runtime/virtual_machine.h) are allocated immortal.
+[CompilationUnit](../src/compiler/compilation_unit.h) stores native source
+and filename strings. Neither requires an extra collectible root for that
+storage. Stage 4 still owns the audit of native temporaries across re-entry.
+
+All 53 registry entries have an inventory row. The
+[descriptor tests](../tests/test_native_layout_descriptor.cpp) compare the
+unified table with each layout declaration. Independent checks cover the
+following cases.
+
+- [Strong slot tests](../tests/test_strong_reference_slots.cpp) and the
+  descriptor tests cover `CodeObject::lexical_qualname` and the name,
+  qualified name and module on `Function`. The inventory previously omitted
+  these fields. Their scanners already include them.
+- [Cache rewrite tests](../tests/test_weak_reference_processing.cpp) check
+  field selection, inactive data and non-pointer states. In the
+  [live collection tests](../tests/test_gc_mark_phase.cpp),
+  `CollectionRetainsCacheTargetsUntilCleared` gives each of the eight
+  families sole ownership of a distinct guard cell. Invalidation preserves
+  reachability. Clearing permits reuse. The pressure test also marks a
+  function reachable only through a cache guard.
+- Descriptor tests distinguish allocated and copied extents for all five
+  dynamic spans (`Tuple`, `Instance`, `OverflowSlots`, `ValueArrayBacking`
+  and `HeapPtrArrayBacking`). Live tests check initialized instance slots,
+  overflow growth, list backing replacement and strong versus weak shape
+  transitions. Separate object-size checks cover `BigInt`, `String`,
+  `Shape` and `RawArrayBacking`.
+
+[Bytes](../src/builtin_types/bytes.h) uses the same size helper for
+allocation and descriptor queries. The descriptor test
+`BytesExtentIncludesPayloadButStrongSpanStopsBeforeIt` independently
+checks both allocated and copied sizes for 0, 1 and 17 bytes against
+`sizeof(Bytes) + max(length, 1) - 1`. The strong span includes the
+inherited cells and SMI count and stops before the payload.
+[Iterator tests](../tests/test_bytes_iterator.cpp) cover the iterator's own
+extent and source liveness.
 
 ## Remaining Relocation Prerequisites
 
