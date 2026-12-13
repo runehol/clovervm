@@ -62,7 +62,7 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
     auto thread = context.thread();
     ThreadState::ActivationScope activation(thread);
     const uint8_t payload[] = {255};
-    auto source = thread->make_object_value<Bytes>(std::span(payload));
+    TValue<Bytes> source = thread->make_object_value<Bytes>(std::span(payload));
     StackRoot<TValue<BytesIterator>> iterator(
         thread, thread->make_object_value<BytesIterator>(source));
     ASSERT_TRUE(context.collect_at_safepoint());
@@ -70,10 +70,11 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
         context.vm().get_or_create_interned_string_value(L"__next__");
     EXPECT_EQ(Value::from_smi(255),
               thread->call_clovervm_method(iterator.raw_value(), next_name));
-    EXPECT_TRUE(iterator.extract()->source.value());
+    ASSERT_TRUE(iterator.extract()->source.value());
     {
         // Exception transport may safepoint after the iterator drops its edge.
-        StackRoot<TValue<Bytes>> observer(thread, source);
+        StackRoot<TValue<Bytes>> observer(
+            thread, iterator.extract()->source.value().value());
         ASSERT_TRUE(
             thread->call_clovervm_method(iterator.raw_value(), next_name)
                 .is_exception_marker());

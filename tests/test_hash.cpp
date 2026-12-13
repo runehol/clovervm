@@ -296,21 +296,23 @@ class Element:
 )PY"));
     ASSERT_TRUE(has_native_layout<Tuple>(keys.value()));
     StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
-    Value first = keys.value().get_ptr<Tuple>()->item_unchecked(0);
-    Value equal = keys.value().get_ptr<Tuple>()->item_unchecked(1);
-    Value invalid = keys.value().get_ptr<Tuple>()->item_unchecked(2);
+    auto key_at = [&keys](size_t index) {
+        return keys.value().get_ptr<Tuple>()->item_unchecked(index);
+    };
+    constexpr size_t first = 0, equal = 1, invalid = 2;
     ASSERT_FALSE(dict.extract()
-                     ->set_item(thread, first, Value::from_smi(31))
+                     ->set_item(thread, key_at(first), Value::from_smi(31))
                      .has_exception());
-    auto found = dict.extract()->get_item(thread, equal);
+    auto found = dict.extract()->get_item(thread, key_at(equal));
     ASSERT_TRUE(found.has_value());
     EXPECT_EQ(Value::from_smi(31), found.value());
-    auto contains = dict.extract()->contains(thread, equal);
+    auto contains = dict.extract()->contains(thread, key_at(equal));
     ASSERT_TRUE(contains.has_value());
     EXPECT_TRUE(contains.value());
-    ASSERT_FALSE(dict.extract()->del_item(thread, equal).has_exception());
+    ASSERT_FALSE(
+        dict.extract()->del_item(thread, key_at(equal)).has_exception());
     EXPECT_TRUE(dict.extract()
-                    ->set_item(thread, invalid, Value::None())
+                    ->set_item(thread, key_at(invalid), Value::None())
                     .has_exception());
     expect_pending_exception(thread, L"TypeError", L"object is unhashable");
 }
