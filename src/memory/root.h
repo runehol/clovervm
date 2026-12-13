@@ -1,6 +1,7 @@
 #ifndef CL_ROOT_H
 #define CL_ROOT_H
 
+#include "memory/borrowed_fwd.h"
 #include "memory/root_policy.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/typed_value.h"
@@ -26,11 +27,10 @@ namespace cl
             void *operator new(size_t) = delete;
             void *operator new[](size_t) = delete;
         };
-        using ValueView = UnregisteredBorrowedStorage<Value>;
     }  // namespace root_detail
 
     // Registered cells must stay at a fixed address. Only a pure view can
-    // be copied. Assigning a value always writes through to the same cell.
+    // be copied. Pure views can read the cell but cannot replace its value.
     template <typename T, typename Policy>
     requires(IsValueLikeConcept<T> && HasRawValueConcept<T> &&
              HasSemanticTypeConcept<T>)
@@ -103,7 +103,7 @@ namespace cl
         {
         }
 
-        explicit Root(std::same_as<T *> auto address)
+        explicit Root(const std::same_as<T> auto *address)
         requires std::same_as<Policy, root_detail::ValueView>
             : policy_(address)
         {
@@ -125,9 +125,9 @@ namespace cl
         }
 
         Root &operator=(T value)
+        requires(!std::same_as<Policy, root_detail::ValueView>)
         {
-            if constexpr(root_detail::Owned<Policy> ||
-                         std::same_as<Policy, root_detail::ValueView>)
+            if constexpr(root_detail::Owned<Policy>)
                 policy_.value_slot() = value.raw_value();
             else
                 policy_.value_slot() = value;
@@ -172,6 +172,10 @@ namespace cl
     requires std::convertible_to<T *, HeapObject *>
     class HeapRoot : private root_detail::RootAllocation<Policy>
     {
+        static constexpr bool writable =
+            !std::same_as<Policy,
+                          root_detail::UnregisteredBorrowedStorage<T *>>;
+
     public:
         HeapRoot(const HeapRoot &) = default;
         HeapRoot &operator=(const HeapRoot &) = delete;
@@ -209,15 +213,21 @@ namespace cl
         }
 
         HeapRoot &operator=(T *ptr)
+        requires writable
         {
             policy_.heap_slot() = ptr;
             return *this;
         }
         HeapRoot &operator=(std::nullptr_t)
+        requires writable
         {
             return *this = static_cast<T *>(nullptr);
         }
-        HeapRoot &operator=(HeapPtr<T> ptr) { return *this = ptr.get(); }
+        HeapRoot &operator=(HeapPtr<T> ptr)
+        requires writable
+        {
+            return *this = ptr.get();
+        }
 
         T *get() const { return static_cast<T *>(policy_.heap_slot()); }
         T *extract() const { return get(); }
@@ -240,9 +250,6 @@ namespace cl
     template <typename T = Value>
     using RegisteredBorrowedRoot =
         Root<T, root_detail::RegisteredBorrowedStorage<T>>;
-
-    template <typename T = Value>
-    using Borrowed = Root<T, root_detail::ValueView>;
 
     template <typename T = HeapObject>
     using StackHeapRoot = HeapRoot<T, root_detail::StackOwned>;

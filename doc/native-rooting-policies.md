@@ -89,7 +89,7 @@ the viewed pointer stale.
 StackRoot<> owner(thread, value);
 Borrowed<> view = owner.borrow();
 auto copy = view;         // Both views address the same cell.
-copy = Value::None();     // Updates owner through the view.
+owner = Value::None();    // Both views now read None.
 ```
 
 Call `root.borrow()` on a mutable stack, registered or registered-borrowed
@@ -97,9 +97,17 @@ value root to get a `Borrowed<T>` with the same type. Keep the root alive
 through the last use of the view. A temporary root cannot lend its slot.
 Use `Borrowed<> view(&value)` for an independently owned external cell.
 
-Copy construction preserves the address. Same-type copy assignment is
-deleted to prevent accidental rebinding. Assigning a value or pointer
-updates the cell. A view adds no registration and cannot keep one alive.
+A [`Member<T>`](../src/object_model/member.h) lvalue, including a const
+one, can lend its cell with `member.borrow()`. Include `memory/root.h`
+where you call it. The owner must keep the
+cell traced and at a fixed address. A borrow into a movable object becomes
+invalid if that object moves, even when the owner itself is rooted.
+
+`Borrowed<T>` and `BorrowedHeap<T>` are read-only views of the cell.
+You can mutate the referenced object, but only the owner or collector
+can replace the contents through their own access paths. Copy construction
+preserves the address. Assignment is deleted. A view adds no registration
+and cannot keep one alive.
 
 Narrow a `Borrowed<>` using the same factories as `TValue<T>`.
 
@@ -110,15 +118,14 @@ auto dict = CL_TRY(Borrowed<TValue<Dict>>::from_value_checked(view));
 `from_value_checked` and `from_value_or_raise` validate the current value.
 `from_value_assumed` asserts the type in Debug builds and
 `from_value_unchecked` relies on the caller's proof. All four preserve the
-original cell, so the typed view follows collector rewrites. Writes through
-the typed view require a `TValue<Dict>` in this example. The owner and all
-other aliases must preserve that type until the last typed view is done.
+original cell, so the typed view follows collector rewrites. The owner and
+any writable aliases must preserve the narrowed type until the last use
+of the typed view.
 
 Use `raw_borrow()` to pass a `Borrowed<TValue<T>>` as a `Borrowed<>`.
 It copies the view without loading the cell, so the result follows collector
-rewrites. Calling it on a `Borrowed<>` returns the same view. A write through
-the widened view must preserve the original type. For a snapshot of the
-current value, use `raw_value()`.
+rewrites. Calling it on a `Borrowed<>` returns the same view. For a snapshot of
+the current value, use `raw_value()`.
 
 ### Borrowing a C API handle
 
@@ -142,12 +149,12 @@ visible to the collector.
 
 [`Root<T, Policy>` and `HeapRoot<T, Policy>`](../src/memory/root.h) each
 contain one storage policy. Only the eight aliases supply default template
-arguments. The same access operations apply across all four policies.
+arguments. All four policies support reads.
 
 | Operation | Value wrapper | Heap wrapper |
 |---|---|---|
 | Read | `value()`, `operator*`, conversion to `T` | `get()`, `extract()`, `operator->`, conversion to `HeapPtr<T>` |
-| Assign | `T` | `T *`, `HeapPtr<T>` or `nullptr` |
+| Assign (registered and stack roots only) | `T` | `T *`, `HeapPtr<T>` or `nullptr` |
 | Other access | `raw_value()`, `extract()` when supported by `T` | Explicit boolean conversion and null comparisons |
 
 Owned heap roots can start null. Owned value roots require an initial
@@ -161,8 +168,8 @@ registration separate from typed access.
   and the previous node. One non-templated node serves both type families.
 - `RegisteredOwned` starts with the same cell followed by the thread
   pointer. The cell's address is the registration key.
-- `UnregisteredBorrowedStorage<Slot>` stores a `Slot *`.
-  `RegisteredBorrowedStorage<Slot>` contains that view and a thread pointer.
+- `UnregisteredBorrowedStorage<Slot>` stores a `const Slot *`.
+  `RegisteredBorrowedStorage<Slot>` stores a `Slot *` and a thread pointer.
 
 The inline cell is a one-word union of `Value` and `HeapObject *`.
 Construction selects the active member before registration. The wrapper
@@ -172,8 +179,8 @@ wrappers store a base pointer and recover the declared subtype on read.
 
 The public constructor requires the exact external type, e.g. `TValue<U> *`
 for a `TValue<U>` cell. A pure value view stores the address of the actual
-`Value` inside that cell or the owning root. It reconstructs `T` on reads
-and writes through the same address. A pointer variable of type `U *` requires a
+`Value` inside that cell or the owning root. It reconstructs `T` on reads.
+A pointer variable of type `U *` requires a
 `U **`. Never reinterpret a derived pointer variable as `HeapObject **`.
 
 ## What the collector sees

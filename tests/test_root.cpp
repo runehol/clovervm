@@ -6,6 +6,7 @@
 #include "memory/root_policy.h"
 #include "memory/slab_allocator.h"
 #include "memory/slab_pool.h"
+#include "object_model/member.h"
 #include "object_model/validity_cell.h"
 #include "test_helpers.h"
 #include "thread_roots.h"
@@ -68,6 +69,7 @@ namespace
     static_assert(!CanBorrow<RegisteredRoot<>> &&
                   !CanBorrow<RegisteredBorrowedRoot<>>);
     static_assert(!std::is_constructible_v<Borrowed<TValue<Float>>, Value *>);
+    static_assert(!std::is_constructible_v<Borrowed<>, std::nullptr_t>);
     static_assert(sizeof(Borrowed<TValue<Float>>) == sizeof(Value *));
     static_assert(CopyableView<Borrowed<>> && CopyableView<BorrowedHeap<>>);
     using FloatView = Borrowed<TValue<Float>>;
@@ -82,7 +84,14 @@ namespace
                   !CanWiden<BorrowedHeap<Float>>);
     static_assert(!CanWiden<Borrowed<Optional<TValue<Float>>>> &&
                   !CanWiden<Borrowed<Expected<TValue<Float>>>>);
-    static_assert(std::is_assignable_v<FloatView &, TValue<Float>>);
+    static_assert(!std::is_assignable_v<FloatView &, TValue<Float>>);
+    static_assert(!std::is_assignable_v<Borrowed<> &, Value>);
+    static_assert(!std::is_assignable_v<BorrowedHeap<Float> &, Float *>);
+    static_assert(!std::is_assignable_v<BorrowedHeap<Float> &, HeapPtr<Float>>);
+    static_assert(!std::is_assignable_v<BorrowedHeap<Float> &, std::nullptr_t>);
+    static_assert(CanBorrow<Member<Value> &> &&
+                  CanBorrow<const Member<Value> &>);
+    static_assert(!CanBorrow<Member<Value>> && !CanBorrow<const Member<Value>>);
     static_assert(!std::is_assignable_v<FloatView &, Value>);
     static_assert(!std::is_assignable_v<FloatView &, TValue<SMI>>);
     static_assert(!IsValueLikeConcept<FloatView>);
@@ -185,7 +194,7 @@ TEST(RootPolicy, RegistrationCountsFollowTheCell)
     {
         std::optional<RegisteredBorrowedStorage<Float *>> outer(std::in_place,
                                                                 thread, &slot);
-        view.heap_slot() = second.extract();
+        slot = second.extract();
         RegisteredBorrowedStorage<Float *> inner(thread, &slot);
         EXPECT_EQ((std::vector<HeapObject *>{second.extract()}),
                   native_roots(*thread));
@@ -240,7 +249,8 @@ TEST(RootPolicy, TypedValueBorrowingAndPerThreadInventories)
     RegisteredBorrowedStorage<TValue<Float>> registration(thread, &value);
     {
         UnregisteredBorrowedStorage<TValue<Float>> view(&value);
-        view.value_slot() = replacement;
+        value = replacement;
+        EXPECT_EQ(replacement, view.value_slot());
         EXPECT_EQ(replacement, registration.value_slot());
         EXPECT_TRUE(native_roots(*other).empty());
         RegisteredOwned other_root(other, Value::None());
@@ -274,7 +284,7 @@ TEST(RootPolicy, RejectsOutOfOrderPopAndOutstandingRegistrations)
 }
 #endif
 
-TEST(Root, BorrowedCopiesWriteThroughWithoutRegistering)
+TEST(Root, BorrowedCopiesObserveExternalWritesWithoutRegistering)
 {
     test::VmTestContext context;
     auto *thread = context.thread();
@@ -283,16 +293,36 @@ TEST(Root, BorrowedCopiesWriteThroughWithoutRegistering)
     auto cell = first;
     Borrowed<TValue<Float>> view(&cell);
     auto copy = view;
-    copy = second;
-    EXPECT_EQ(second, cell);
+    cell = second;
+    EXPECT_EQ(second, copy.value());
     EXPECT_EQ(second, *view);
     EXPECT_EQ(second.extract(), view.extract());
     Float *pointer = nullptr;
     BorrowedHeap<Float> heap(&pointer);
     auto heap_copy = heap;
-    heap_copy = first.extract();
-    EXPECT_EQ(first.extract(), pointer);
+    pointer = first.extract();
+    EXPECT_EQ(first.extract(), heap_copy.get());
     EXPECT_EQ(first.extract(), heap.get());
+    EXPECT_TRUE(native_roots(*thread).empty());
+}
+
+TEST(Root, MemberBorrowObservesStoresAndCollectorRewrites)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    auto first = thread->make_object_value<Float>(1);
+    auto second = thread->make_object_value<Float>(2);
+    Member<TValue<Float>> member(first);
+    auto view = std::as_const(member).borrow();
+    static_assert(std::same_as<decltype(view), FloatView>);
+    auto raw = view.raw_borrow();
+    EXPECT_EQ(first, view.value());
+    member = second;
+    EXPECT_EQ(second, view.value());
+    EXPECT_EQ(second.raw_value(), raw.value());
+    HeapReferenceSlot(&member).rewrite_pointer(first.extract());
+    EXPECT_EQ(first, view.value());
+    EXPECT_EQ(first.raw_value(), raw.value());
     EXPECT_TRUE(native_roots(*thread).empty());
 }
 
@@ -306,7 +336,7 @@ TEST(Root, BorrowFollowsTheOriginalSlotAcrossRewrites)
         auto view = root.borrow();
         static_assert(std::same_as<decltype(view), Borrowed<TValue<Float>>>);
         auto raw = view.raw_borrow();
-        view = second;
+        root = second;
         EXPECT_EQ(second, root.value());
         EXPECT_EQ(second.raw_value(), raw.value());
         size_t visits = 0;
@@ -318,9 +348,7 @@ TEST(Root, BorrowFollowsTheOriginalSlotAcrossRewrites)
         EXPECT_EQ(1u, visits);
         EXPECT_EQ(first, view.value());
         EXPECT_EQ(first.raw_value(), raw.value());
-        raw.raw_borrow() = second.raw_value();
-        EXPECT_EQ(second, view.value());
-        EXPECT_EQ(second, root.value());
+        EXPECT_EQ(first.raw_value(), raw.raw_borrow().value());
     };
     {
         StackRoot<TValue<Float>> root(thread, first);
@@ -334,8 +362,6 @@ TEST(Root, BorrowFollowsTheOriginalSlotAcrossRewrites)
         auto cell = first;
         RegisteredBorrowedRoot<TValue<Float>> root(thread, &cell);
         check(root);
-        EXPECT_EQ(second, cell);
-        root.borrow() = first;
         EXPECT_EQ(first, cell);
     }
     StackRoot<> value(thread, Value::None());
@@ -360,7 +386,7 @@ TEST(Root, NarrowedBorrowsShareTheOriginalRootAcrossRewrites)
     auto assumed = FloatView::from_value_assumed(view);
     auto unchecked = FloatView::from_value_unchecked(view);
 
-    assumed = second;
+    owner = second.raw_value();
     EXPECT_EQ(second.raw_value(), owner.value());
     EXPECT_EQ(second, checked.value().value());
     size_t visits = 0;
@@ -385,7 +411,7 @@ TEST(Root, BorrowsExternalOptionalAndExpectedValueCells)
     auto cell = MaybeFloat::none();
     RegisteredBorrowedRoot<MaybeFloat> root(thread, &cell);
     auto view = root.borrow();
-    view = MaybeFloat::some(first);
+    root = MaybeFloat::some(first);
     EXPECT_EQ(first, cell.value());
     cell = MaybeFloat::none();
     EXPECT_TRUE(view.value().is_none());

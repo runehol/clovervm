@@ -1210,8 +1210,8 @@ first = First()
     struct Rewrite
     {
         Borrowed<TValue<Tuple>> inputs;
-        Borrowed<TValue<Dict>> self;
-        Borrowed<> key;
+        StackRoot<> &receiver;
+        StackRoot<> &key;
         bool done = false;
 
         static void run(void *opaque, ThreadState *thread, Value, Value *,
@@ -1222,8 +1222,7 @@ first = First()
                !thread->get_machine()->safepoint_requests().requested(
                    SafepointAction::Collection))
                 return;
-            state.self = TValue<Dict>::from_value_assumed(
-                state.inputs.extract()->item_unchecked(1));
+            state.receiver = state.inputs.extract()->item_unchecked(1);
             state.key = state.inputs.extract()->item_unchecked(2);
             state.done = true;
         }
@@ -1234,7 +1233,7 @@ first = First()
             Borrowed<TValue<Dict>>::from_value_assumed(receiver.borrow());
         StackRoot<> key(thread, inputs.extract()->item_unchecked(3));
         ASSERT_NE(key.value(), inputs.extract()->item_unchecked(2));
-        Rewrite rewrite{inputs.borrow(), self, key.borrow()};
+        Rewrite rewrite{inputs.borrow(), receiver, key};
         context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
         context.vm().set_safepoint_callback_for_testing(Rewrite::run, &rewrite);
         auto item = operation(self, key.borrow());

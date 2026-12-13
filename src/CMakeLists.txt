@@ -293,6 +293,7 @@ add_library(libclovervm_objects OBJECT
     runtime/method_call.h
     runtime/runtime_helpers.h
     memory/managed_frame_roots.h
+    memory/borrowed_fwd.h
     memory/root.h
     object_model/shape.cpp
     object_model/shape.h

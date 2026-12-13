@@ -1,6 +1,7 @@
 #ifndef CL_ROOT_POLICY_H
 #define CL_ROOT_POLICY_H
 
+#include "object_model/typed_value.h"
 #include "runtime/thread_state.h"
 
 #include <cassert>
@@ -90,31 +91,67 @@ namespace cl::root_detail
         ThreadState *thread_;
     };
 
-    // Preserve the exact external cell type. In particular, a derived pointer
-    // variable cannot be accessed through a HeapObject **.
+    // Preserve the exact external cell type. In particular, a derived
+    // pointer variable cannot be accessed through a HeapObject **.
+    template <typename Slot>
+    concept BorrowableSlot =
+        !std::is_const_v<Slot> && !std::is_volatile_v<Slot> &&
+        sizeof(Slot) == sizeof(Value) &&
+        (IsValueLike<Slot>::value ||
+         (std::is_pointer_v<Slot> &&
+          std::is_convertible_v<Slot, HeapObject *>));
+
     template <typename Slot> class UnregisteredBorrowedStorage
     {
-        static_assert(!std::is_const_v<Slot> && !std::is_volatile_v<Slot>);
-        static_assert(sizeof(Slot) == sizeof(Cell));
-        static_assert(IsValueLike<Slot>::value ||
-                      (std::is_pointer_v<Slot> &&
-                       std::is_convertible_v<Slot, HeapObject *>));
+        static_assert(BorrowableSlot<Slot>);
 
     public:
-        explicit UnregisteredBorrowedStorage(Slot *address) : address_(address)
+        explicit UnregisteredBorrowedStorage(const Slot *address)
+            : address_(address)
         {
             assert(address != nullptr);
         }
         // A pure value view can also address the Value subobject of a typed
         // external slot. An owning root already stores a Value directly.
         template <typename T>
-        explicit UnregisteredBorrowedStorage(T *address)
+        explicit UnregisteredBorrowedStorage(const T *address)
         requires(std::same_as<Slot, Value> && IsValueLikeConcept<T> &&
                  !std::same_as<T, Value>)
         {
             assert(address != nullptr);
             address_ = &address->value_;
         }
+
+        const Slot &value_slot() const
+        requires(!std::is_pointer_v<Slot>)
+        {
+            return *address_;
+        }
+        Slot heap_slot() const
+        requires std::is_pointer_v<Slot>
+        {
+            return *address_;
+        }
+
+    private:
+        const Slot *address_;
+    };
+
+    template <typename Slot> class RegisteredBorrowedStorage
+    {
+        static_assert(BorrowableSlot<Slot>);
+
+    public:
+        RegisteredBorrowedStorage(ThreadState *thread, Slot *address)
+            : address_(address), thread_(thread)
+        {
+            assert(address);
+            thread_->register_root(address);
+        }
+        ~RegisteredBorrowedStorage() { thread_->unregister_root(address_); }
+        RegisteredBorrowedStorage(const RegisteredBorrowedStorage &) = delete;
+        RegisteredBorrowedStorage &
+        operator=(const RegisteredBorrowedStorage &) = delete;
 
         Slot &value_slot()
         requires(!std::is_pointer_v<Slot>)
@@ -139,48 +176,6 @@ namespace cl::root_detail
 
     private:
         Slot *address_;
-        template <typename> friend class RegisteredBorrowedStorage;
-    };
-
-    template <typename Slot> class RegisteredBorrowedStorage
-    {
-    public:
-        RegisteredBorrowedStorage(ThreadState *thread, Slot *address)
-            : view_(address), thread_(thread)
-        {
-            thread_->register_root(address);
-        }
-        ~RegisteredBorrowedStorage()
-        {
-            thread_->unregister_root(view_.address_);
-        }
-        RegisteredBorrowedStorage(const RegisteredBorrowedStorage &) = delete;
-        RegisteredBorrowedStorage &
-        operator=(const RegisteredBorrowedStorage &) = delete;
-
-        Slot &value_slot()
-        requires(!std::is_pointer_v<Slot>)
-        {
-            return view_.value_slot();
-        }
-        const Slot &value_slot() const
-        requires(!std::is_pointer_v<Slot>)
-        {
-            return view_.value_slot();
-        }
-        Slot &heap_slot()
-        requires std::is_pointer_v<Slot>
-        {
-            return view_.heap_slot();
-        }
-        Slot heap_slot() const
-        requires std::is_pointer_v<Slot>
-        {
-            return view_.heap_slot();
-        }
-
-    private:
-        UnregisteredBorrowedStorage<Slot> view_;
         ThreadState *thread_;
     };
 }  // namespace cl::root_detail
