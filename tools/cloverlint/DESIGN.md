@@ -187,10 +187,13 @@ temporary intact. A safepoint can invalidate it independently. At exit,
 each output must derive from the same input or a fresh replacement,
 subject to the accumulated call requirements.
 
-Ambiguous bindings, unmodeled aliases of scalar or field slots, and
-whole-record writes are conservative. A reference bound inside a nested
-initializer prevents a freshness proof for its target if the write
-resolver cannot follow the member path. Nested writeback and indirect
+A storage location is a variable or one of its fields. An unmodeled
+writable binding to a record blocks freshness proofs for all of its
+fields, including writes through reference members. A binding to a field
+affects only that field. Locals, aggregate members, mutable captures and
+pointer bindings share this rule. Value copies have independent storage.
+Direct reference members whose writes resolve to a known slot retain
+their precise binding. Nested writeback and indirect
 calls are outside the writeback model.
 
 ### Pass 2 — Reference validity

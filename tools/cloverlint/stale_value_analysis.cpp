@@ -358,7 +358,7 @@ namespace cloverlint
                    classify(field.getType()) == ReferenceKind::Snapshot;
         }
 
-        // The second component is null for a scalar slot. For aggregate
+        // A null field identifies the whole variable. For aggregate
         // fields it names the field in this AST, never in a stored summary.
         using Slot = FieldSlot;
 
@@ -662,15 +662,75 @@ namespace cloverlint
             return record && record->getQualifiedNameAsString() == "cl::Value";
         }
 
-        struct UnmodeledBindings
+        // A writer to a whole object can overwrite any of its fields.
+        // A writer to one field does not affect its siblings.
+        class UnmodeledBindings
         {
-            llvm::DenseSet<const VarDecl *> records;
-            llvm::DenseSet<Slot> aliased_slots;
+            llvm::DenseSet<Slot> storage_;
 
+        public:
             bool contains(Slot slot) const
             {
-                return aliased_slots.contains(slot) ||
-                       (slot.second && records.contains(slot.first));
+                return storage_.contains(slot) ||
+                       (slot.second &&
+                        storage_.contains({slot.first, nullptr}));
+            }
+
+            enum class Access
+            {
+                Reference,
+                Pointer,
+                Address
+            };
+
+            void bind(const Expr *source, QualType binding)
+            {
+                if(!binding->isReferenceType() && !binding->isPointerType())
+                    return;
+                if(binding->getPointeeType().isConstQualified())
+                    return;
+                bind(source, binding->isReferenceType() ? Access::Reference
+                                                        : Access::Pointer);
+            }
+
+            void bind(const Expr *source, Access access)
+            {
+                source = copy_source(unwrap_initializer(source));
+                if(!source)
+                    return;
+                if(auto *choice = llvm::dyn_cast<ConditionalOperator>(source))
+                {
+                    bind(choice->getTrueExpr(), access);
+                    bind(choice->getFalseExpr(), access);
+                    return;
+                }
+                // Copying a pointer aliases its pointee. Only a reference
+                // to the pointer can change the pointer slot itself.
+                if(access != Access::Pointer)
+                    if(auto slot = resolved_slot(source))
+                    {
+                        storage_.insert(*slot);
+                        return;
+                    }
+                if(auto *op = llvm::dyn_cast<UnaryOperator>(source);
+                   op && (op->getOpcode() == UO_AddrOf ||
+                          op->getOpcode() == UO_Deref))
+                    source = op->getSubExpr();
+                if(access == Access::Address &&
+                   !source->getType()->isPointerType())
+                    return;
+                auto *owner = local(source);
+                if(!owner || !owner->hasLocalStorage())
+                    return;
+                auto *record = direct_record(owner->getType());
+                if(!record)
+                    return;
+                storage_.insert({owner, nullptr});
+                // A reference member can also write outside its owner.
+                for(auto *field: record->fields())
+                    if(writable_snapshot_reference(field->getType()))
+                        if(auto target = record_slot(source, field, 0))
+                            storage_.insert(*target);
             }
         };
 
@@ -691,11 +751,11 @@ namespace cloverlint
                !record->isUnion())
                 for_each_field_initializer(
                     *record, &list, [&](FieldInitializer init) {
-                        if(direct &&
-                           writable_snapshot_reference(init.field->getType()))
+                        auto type = init.field->getType();
+                        if(direct && writable_snapshot_reference(type) &&
+                           reference_binding(init))
                             return;
-                        if(auto slot = reference_binding(init))
-                            bindings.aliased_slots.insert(*slot);
+                        bindings.bind(init.value, type);
                     });
 
             // The write resolver handles direct reference members. A
@@ -712,20 +772,6 @@ namespace cloverlint
         UnmodeledBindings unmodeled_bindings(const FunctionCFG &flow)
         {
             UnmodeledBindings result;
-            auto record = [&](const Expr *expr) {
-                expr = copy_source(expr);
-                if(auto *op = llvm::dyn_cast_or_null<UnaryOperator>(expr);
-                   op && (op->getOpcode() == UO_AddrOf ||
-                          op->getOpcode() == UO_Deref))
-                    expr = op->getSubExpr();
-                if(auto *var = local(expr);
-                   var && direct_record(var->getType()))
-                    result.records.insert(var);
-            };
-            auto record_alias = [&](const Expr *expr) {
-                if(auto slot = resolved_slot(expr))
-                    result.aliased_slots.insert(*slot);
-            };
             for(auto *block: flow.reachable)
                 for(const auto &element: *block)
                 {
@@ -745,8 +791,9 @@ namespace cloverlint
                                capture.capturesVariable() &&
                                mutations.isMutated(capture.getCapturedVar()))
                             {
-                                record_alias(binding);
-                                record(binding);
+                                result.bind(
+                                    binding,
+                                    UnmodeledBindings::Access::Reference);
                             }
                         }
                     }
@@ -758,27 +805,29 @@ namespace cloverlint
                         for(auto *d: decl->decls())
                             if(auto *var = llvm::dyn_cast<VarDecl>(d))
                             {
-                                if(var->getType()->isPointerType() ||
-                                   var->getType()->isReferenceType())
-                                    record(var->getInit());
-                                if(var->getType()->isReferenceType())
-                                    record_alias(var->getInit());
+                                result.bind(var->getInit(), var->getType());
                             }
                     if(auto *op = llvm::dyn_cast<UnaryOperator>(stmt))
                     {
+                        auto *operand = op->getSubExpr();
                         if(op->getOpcode() == UO_AddrOf)
-                            record_alias(op->getSubExpr());
-                        if(op->isIncrementDecrementOp() ||
-                           (op->getOpcode() == UO_AddrOf &&
-                            op->getSubExpr()->getType()->isPointerType()))
-                            record(op->getSubExpr());
+                        {
+                            // Direct record addresses can be forwarded to
+                            // modeled calls. Escaping pointers are handled
+                            // at their binding sites.
+                            result.bind(operand,
+                                        UnmodeledBindings::Access::Address);
+                        }
+                        if(op->isIncrementDecrementOp())
+                            result.bind(operand, operand->getType());
                     }
                     if(auto *op = llvm::dyn_cast<BinaryOperator>(stmt);
                        op && op->isAssignmentOp() &&
                        op->getLHS()->getType()->isPointerType())
                     {
-                        record(op->getLHS());
-                        record(op->getRHS());
+                        auto type = op->getLHS()->getType();
+                        result.bind(op->getLHS(), type);
+                        result.bind(op->getRHS(), type);
                     }
                     if(auto site = call_site(stmt); site && site->callee)
                     {
@@ -792,10 +841,8 @@ namespace cloverlint
                             if(type->isReferenceType() &&
                                type->getPointeeType()->isPointerType())
                             {
-                                auto *arg = site->args[i + offset];
-                                if(auto *var = local(arg);
-                                   var && direct_record(var->getType()))
-                                    result.records.insert(var);
+                                result.bind(site->args[i + offset],
+                                            type->getPointeeType());
                             }
                         }
                     }

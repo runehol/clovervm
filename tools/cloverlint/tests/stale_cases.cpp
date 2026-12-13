@@ -1292,3 +1292,105 @@ void use_safe_loop_writeback(Value out, int count)
     safe_loop_writeback(out, count);
     use(out);
 }
+
+struct RecordReference
+{
+    WritebackRecord &record;
+};
+
+struct RecordPointer
+{
+    WritebackRecord *record;
+};
+
+void write_via_record_member(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    RecordReference alias{copy};
+    call_python();
+    copy.tagged = root.value();
+    alias.record.tagged = out;  // expect: managed value 'out'
+    out = copy.tagged;
+}
+
+void write_via_record_pointer(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    RecordPointer alias{&copy};
+    call_python();
+    copy.tagged = root.value();
+    alias.record->tagged = out;  // expect: managed value 'out'
+    out = copy.tagged;
+}
+
+void write_via_record_capture(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    auto overwrite = [&] { copy.tagged = out; };
+    call_python();
+    copy.tagged = root.value();
+    overwrite();
+    out = copy.tagged;
+}
+
+void write_via_record_local(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    auto &alias = copy;
+    call_python();
+    copy.tagged = root.value();
+    alias.tagged = out;  // expect: managed value 'out'
+    out = copy.tagged;
+}
+
+void check_record_writers(Value out)
+{
+    write_via_record_member(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    write_via_record_pointer(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    write_via_record_capture(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    write_via_record_local(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void independent_storage(Value &out)
+{
+    struct Pair
+    {
+        Value first;
+        Value second;
+    };
+    struct Copy
+    {
+        Pair record;
+    };
+    struct View
+    {
+        const Pair &record;
+    };
+    StackRoot<Value> root(out);
+    Pair pair{out, out};
+    Copy other{pair};
+    View view{pair};
+    Value &sibling = pair.second;
+    call_python();
+    pair.first = root.value();
+    other.record.first = root.value();
+    sibling = root.value();
+    out = pair.first;
+}
+
+void check_independent_storage(Value out)
+{
+    independent_storage(out);
+    use(out);
+}
