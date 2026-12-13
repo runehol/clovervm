@@ -6,6 +6,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_print.h"
 #include "compiler/codegen.h"
+#include "gc_test_helpers.h"
 #include "memory/native_root_slots.h"
 #include "memory/root.h"
 #include "memory/slab_pool.h"
@@ -4126,18 +4127,13 @@ namespace
             ThreadState *thread = context.thread();
             ThreadState::ActivationScope activation(thread);
             StackRoot<Optional<TValue<Iterator>>> iterator(thread);
-            void *payload_address;
+            Dict *source_before_collection;
             {
                 StackRoot<TValue<Dict>> source(
                     thread, thread->make_object_value<Dict>());
-                // A large source value gives reclamation a separately
-                // observable slab, even when the dictionary shares its slab
-                // with live objects.
-                auto payload = thread->make_object_value<Tuple>(100000);
-                payload_address = payload.raw_value().as.ptr;
                 ASSERT_FALSE(source.extract()
                                  ->set_item(thread, Value::from_smi(1),
-                                            payload.raw_value())
+                                            Value::from_smi(10))
                                  .has_exception());
                 ASSERT_FALSE(source.extract()
                                  ->set_item(thread, Value::from_smi(2),
@@ -4197,17 +4193,15 @@ namespace
                 EXPECT_EQ(Value::from_smi(0),
                           thread->call_clovervm_method(iterator.raw_value(),
                                                        hint_name));
+                source_before_collection = source.extract();
             }
             // Only a sticky size error keeps the source alive through the
             // iterator.
-            context.vm().safepoint_requests().request(
-                SafepointAction::Collection);
-            ASSERT_FALSE(context.run_file(L"pass\n").is_exception_marker());
-            EXPECT_EQ(
-                terminal_kind == 2,
-                context.vm()
-                    .get_slab_pool()
-                    .contains_active_address_for_testing(payload_address));
+            ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+                EXPECT_EQ(terminal_kind == 2,
+                          test::trace_survivor(
+                              marks, source_before_collection) != nullptr);
+            }));
             auto next_name =
                 context.vm().get_or_create_interned_string_value(L"__next__");
             ASSERT_TRUE(
