@@ -210,6 +210,15 @@ namespace cl
             return count;
         }
 
+        void copies()
+        {
+            auto *self = this;
+            call_python();
+            self->size();                // expect: heap pointer 'self'
+            const Object *other = this;  // expect: 'this'
+            other->size();               // expect: heap pointer 'other'
+        }
+
         void implicit_receiver()
         {
             accept(call_python());  // expect: receiver
@@ -244,3 +253,79 @@ namespace cl
         }
     };
 }  // namespace cl
+
+using DictView = HeapRoot<Dict, View>;
+
+void pointers(Dict *dict, const HeapObject *base, DictView root,
+              ThreadState *thread, int *native)
+{
+    auto *saved = root.get();
+    call_python();
+    thread->helper();
+    ++*native;
+    base->size();                // expect: heap pointer 'base'
+    dict->size();                // expect: heap pointer 'dict'
+    dict = saved;                // expect: heap pointer 'saved'
+    dict->size();                // expect: heap pointer 'dict'
+    const Object *copy = saved;  // expect: heap pointer 'saved'
+    copy->size();                // expect: heap pointer 'copy'
+    dict = root.get();
+    dict->size();
+    root.get()->size();
+}
+
+void reload(Dict *dict, DictView root, bool condition)
+{
+    call_python();
+    if(condition)
+        dict = root.get();
+    dict->size();  // expect: heap pointer 'dict'
+    if(condition)
+        dict = root.get();
+    else
+        dict = nullptr;
+    if(dict)
+        dict->size();
+}
+
+void retry_pointer(DictView root, bool more)
+{
+    auto *saved = root.get();
+    while(more)
+    {
+        saved->size();  // expect: heap pointer 'saved'
+        auto *current = root.get();
+        current->size();
+        call_python();
+    }
+}
+
+Dict *produce_dict();
+void pointer_arguments(Dict *dict)
+{
+    pass(dict, call_python());            // expect: argument
+    pass(call_python(), produce_dict());  // expect: argument
+    pass(nullptr, call_python());
+}
+
+void pointer_receiver(Dict *dict)
+{
+    dict->accept(call_python());  // expect: receiver
+}
+
+void dereferenced_pointer(Dict *dict)
+{
+    (*dict).accept(call_python());  // expect: receiver
+}
+
+void reset_pointer(Dict *dict, DictView root)
+{
+    Dict *empty = nullptr;
+    dict = nullptr;
+    call_python();
+    pass(empty, 1);
+    pass(dict, 1);
+    dict = root.get();
+    call_python();
+    dict->size();  // expect: heap pointer 'dict'
+}

@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Stages 1–3 and 4a implemented. General raw pointer tracking remains open. |
+| Status | Stages 1–3, 4a and 4b implemented. Interior references and fields remain open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
@@ -135,13 +135,19 @@ Follow the [native rooting contract](../../doc/native-rooting-policies.md).
 | `Borrowed<T>` | View valid while its owner keeps the slot live and visible |
 | `.value()`, `.raw_value()`, `.extract()` on a live handle | Fresh snapshot at the point of the read |
 | `this` in methods of `cl::HeapObject` and its subclasses | Potentially movable snapshot on entry |
-| Other heap pointers and interior references | Later coverage of pointers into potentially movable storage |
+| Raw pointers to `cl::HeapObject` and subclasses, including const pointees | Potentially movable snapshots |
+| Interior references | Later coverage of pointers into potentially movable storage |
 | `Member<T>` | Later coverage of fields whose access depends on a valid owner |
 
 Start with valid parameters. A potentially safepointing call invalidates
 existing movable snapshots on paths that continue after the call. Evaluate
 the call arguments before applying that effect. A copy inherits its source's
 state. Reloading from a live slot replaces a stale snapshot with a valid one.
+
+Track raw heap pointer parameters and automatic locals by their resolved type,
+including `auto *`. Direct copies inherit the source witness, including copies
+of `this`. Assigning `nullptr` drops the snapshot. Reassigning from a live
+heap root or borrowed view with `.get()` establishes a fresh snapshot.
 
 For heap objects, track both explicit uses of `this` and implicit uses through
 field access or method calls. Rooting the receiver preserves a way to reload
@@ -177,8 +183,8 @@ therefore cannot rule out a hazard.
 
 For a member call the receiver is evaluated first. Check a temporary
 receiver, including a pointer extracted from a handle, against safepoints
-in its arguments. This check concerns the receiver expression only. General
-raw pointer tracking across statements remains in Stage 4.
+in its arguments. Apply the same rule to `ptr->method(...)` and
+`(*ptr).method(...)`.
 
 ```cpp
 consume(root.value(), call_python());       // Either argument can run first
@@ -295,7 +301,10 @@ Float allocation policy unchanged while establishing the regression.
 
 - [x] 4a. Track explicit and implicit uses of `this` on heap objects. Verify
       the three dictionary probes flag `entry_still_matches` after `test_equal`.
-- [ ] Track other raw heap pointers, interior references and fields.
+- [x] 4b. Track raw heap pointer parameters, locals and copies. Verify loop
+      backedges expose stale pointers in `update_from_dict`, `from_tuple_keys`
+      and `from_list_keys`.
+- [ ] Track interior references and fields.
 - [ ] Model indirect calls and native dispatch tables.
 - [ ] Run across the VM and assess missed hazards and false positives.
 

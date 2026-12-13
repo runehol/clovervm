@@ -7,6 +7,10 @@ namespace cloverlint
 {
     ReferenceKind classify(clang::QualType type)
     {
+        if(type->isPointerType() &&
+           is_heap_object(type->getPointeeType()->getAsCXXRecordDecl()))
+            return ReferenceKind::Snapshot;
+
         auto *record = type->getAsCXXRecordDecl();
         if(!record)
             return ReferenceKind::Untracked;
@@ -51,6 +55,9 @@ namespace cloverlint
 
     bool is_snapshot_expression(const clang::Expr *expr)
     {
+        if(auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(expr);
+           cast && cast->getCastKind() == clang::CK_NullToPointer)
+            return false;
         if(classify(expr->getType()) == ReferenceKind::Snapshot)
             return true;
 

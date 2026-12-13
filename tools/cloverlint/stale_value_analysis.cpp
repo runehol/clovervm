@@ -9,6 +9,7 @@
 #include <clang/Basic/SourceManager.h>
 #include <llvm/ADT/DenseSet.h>
 
+#include <optional>
 #include <queue>
 #include <string>
 #include <vector>
@@ -20,7 +21,7 @@ namespace cloverlint
         using namespace clang;
 
         // A null witness means the local holds a valid snapshot. Absent
-        // variables have not been declared on this path.
+        // variables hold no snapshot on this path (e.g. a null pointer).
         struct State
         {
             llvm::DenseMap<const VarDecl *, const CallExpr *> locals;
@@ -66,11 +67,44 @@ namespace cloverlint
             return ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
         }
 
-        // Assignment to Value and TValue uses overloaded operator=.
-        const CXXOperatorCallExpr *assignment(const Stmt *stmt)
+        void store_snapshot(State &state, const VarDecl *target,
+                            const Expr *source)
         {
-            auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(stmt);
-            return op && op->getOperator() == OO_Equal ? op : nullptr;
+            if(!target || !target->hasLocalStorage() ||
+               classify(target->getType()) != ReferenceKind::Snapshot)
+                return;
+
+            if(target->getType()->isPointerType() &&
+               (!source || source->isNullPointerConstant(
+                               target->getASTContext(),
+                               Expr::NPC_ValueDependentIsNotNull)))
+            {
+                state.locals.erase(target);
+                return;
+            }
+
+            if(source && llvm::isa<CXXThisExpr>(source->IgnoreParenImpCasts()))
+                state.locals[target] = state.stale_this;
+            else
+                state.locals[target] = state.locals.lookup(local(source));
+        }
+
+        struct Assignment
+        {
+            const Expr *target;
+            const Expr *source;
+        };
+
+        std::optional<Assignment> assignment(const Stmt *stmt)
+        {
+            if(auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(stmt);
+               op && op->getOperator() == OO_Equal)
+                return Assignment{op->getArg(0), op->getArg(1)};
+            if(auto *op = llvm::dyn_cast<BinaryOperator>(stmt);
+               op && op->getOpcode() == BO_Assign &&
+               op->getLHS()->getType()->isPointerType())
+                return Assignment{op->getLHS(), op->getRHS()};
+            return std::nullopt;
         }
 
         class FunctionCheck
@@ -85,13 +119,6 @@ namespace cloverlint
 
             bool managed_receiver_ = false;
             llvm::DenseMap<const CXXThisExpr *, const ValueDecl *> members_;
-
-            bool snapshot(const Expr *expr) const
-            {
-                return is_snapshot_expression(expr) ||
-                       (managed_receiver_ &&
-                        llvm::isa<CXXThisExpr>(expr->IgnoreParenImpCasts()));
-            }
 
             void warn(const Expr *use, const CallExpr *cause,
                       const std::string &description)
@@ -142,15 +169,14 @@ namespace cloverlint
                     args = llvm::make_range(args.begin() + 1, args.end());
                 }
 
-                // (*this).method(...) evaluates the same receiver as
-                // this->method(...).
-                if(receiver && managed_receiver_)
+                // (*ptr).method(...) evaluates the same receiver as
+                // ptr->method(...).
+                if(receiver)
                 {
                     auto *op = llvm::dyn_cast<UnaryOperator>(
                         receiver->IgnoreParenImpCasts());
                     if(op && op->getOpcode() == UO_Deref &&
-                       llvm::isa<CXXThisExpr>(
-                           op->getSubExpr()->IgnoreParenImpCasts()))
+                       is_snapshot_expression(op->getSubExpr()))
                         receiver = op->getSubExpr();
                 }
 
@@ -159,12 +185,12 @@ namespace cloverlint
                     auto *cause = effect(arg);
                     if(!cause)
                         continue;
-                    if(receiver && snapshot(receiver))
+                    if(receiver && is_snapshot_expression(receiver))
                         warn(receiver, cause,
                              "receiver evaluated before a safepointing "
                              "argument");
                     for(auto *other: args)
-                        if(other != arg && snapshot(other))
+                        if(other != arg && is_snapshot_expression(other))
                             warn(other, cause,
                                  "argument that may be evaluated before a "
                                  "safepointing sibling");
@@ -188,11 +214,8 @@ namespace cloverlint
                     {
                         for(auto *d: decl->decls())
                         {
-                            auto *var = llvm::dyn_cast<VarDecl>(d);
-                            if(var && classify(var->getType()) ==
-                                          ReferenceKind::Snapshot)
-                                state.locals[var] =
-                                    state.locals.lookup(local(var->getInit()));
+                            if(auto *var = llvm::dyn_cast<VarDecl>(d))
+                                store_snapshot(state, var, var->getInit());
                         }
                     }
                     else if(auto *self = llvm::dyn_cast<CXXThisExpr>(stmt))
@@ -215,10 +238,15 @@ namespace cloverlint
                         if(phase == Phase::Diagnose && !writes_.contains(ref))
                         {
                             if(auto *cause = state.locals.lookup(local(ref)))
+                            {
+                                std::string kind =
+                                    ref->getType()->isPointerType()
+                                        ? "heap pointer '"
+                                        : "managed value '";
                                 warn(ref, cause,
-                                     "managed value '" +
-                                         ref->getDecl()->getNameAsString() +
+                                     kind + ref->getDecl()->getNameAsString() +
                                          "'");
+                            }
                         }
                     }
                     else if(auto *call = llvm::dyn_cast<CallExpr>(stmt))
@@ -233,14 +261,9 @@ namespace cloverlint
                                 if(!entry.second)
                                     entry.second = call;
                         }
-                        if(auto *op = assignment(call))
-                        {
-                            auto it = state.locals.find(local(op->getArg(0)));
-                            if(it != state.locals.end())
-                                it->second =
-                                    state.locals.lookup(local(op->getArg(1)));
-                        }
                     }
+                    if(auto op = assignment(stmt))
+                        store_snapshot(state, local(op->target), op->source);
                 }
             }
 
@@ -279,8 +302,8 @@ namespace cloverlint
                                        member->getBase()
                                            ->IgnoreParenImpCasts()))
                                     members_[self] = member->getMemberDecl();
-                            if(auto *op = assignment(stmt))
-                                if(auto *lhs = variable(op->getArg(0)))
+                            if(auto op = assignment(stmt))
+                                if(auto *lhs = variable(op->target))
                                     writes_.insert(lhs);
                             if(auto *call = llvm::dyn_cast<CallExpr>(stmt);
                                call && calls_.contains(call))
