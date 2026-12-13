@@ -86,3 +86,42 @@ template <class T> struct Constraint
     }
 };
 void instantiate_constraint() { Constraint<Hooks>().check(); }
+
+int reenter()
+{
+    dispatch(1);
+    return 1;
+}
+
+void safe_sizeof() { (void)sizeof(reenter()); }
+void safe_decltype() { using T = decltype(reenter()); }
+void safe_noexcept() { (void) noexcept(reenter()); }
+void safe_unreachable()
+{
+    return;
+    dispatch(1);
+}
+
+struct Initializer
+{
+    int member;
+    Initializer() : member(reenter()) {}
+};
+
+struct DefaultInitializer
+{
+    int member = reenter();
+};
+
+void construct_member() { Initializer init; }
+void construct_default_member() { DefaultInitializer init; }
+void safe_construction() { (void)sizeof(Initializer{}); }
+
+struct CrossUnit
+{
+    CrossUnit(int);
+    CrossUnit(double);
+};
+
+void construct_cross_unit() { CrossUnit obj(1); }
+void safe_constructor_overload() { CrossUnit obj(1.0); }

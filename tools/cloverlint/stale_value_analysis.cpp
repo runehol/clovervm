@@ -1,6 +1,7 @@
 #include "stale_value_analysis.h"
 
 #include "clover_types.h"
+#include "function_cfg.h"
 #include "safepoint_analysis.h"
 
 #include <clang/AST/ASTContext.h>
@@ -9,7 +10,6 @@
 #include <clang/Basic/SourceManager.h>
 #include <llvm/ADT/DenseSet.h>
 
-#include <memory>
 #include <optional>
 #include <queue>
 #include <string>
@@ -28,9 +28,9 @@ namespace cloverlint
         // variables hold no snapshot on this path (e.g. a null pointer).
         struct State
         {
-            llvm::DenseMap<const VarDecl *, const CallExpr *> locals;
-            llvm::DenseMap<FieldSlot, const CallExpr *> fields;
-            const CallExpr *stale_this = nullptr;
+            llvm::DenseMap<const VarDecl *, const Expr *> locals;
+            llvm::DenseMap<FieldSlot, const Expr *> fields;
+            const Expr *stale_this = nullptr;
         };
 
         template <typename Map>
@@ -63,8 +63,7 @@ namespace cloverlint
             return changed;
         }
 
-        template <typename Map>
-        void invalidate(Map &slots, const CallExpr *call)
+        template <typename Map> void invalidate(Map &slots, const Expr *call)
         {
             for(auto &entry: slots)
                 if(!entry.second)
@@ -111,7 +110,7 @@ namespace cloverlint
             return FieldSlot{owner, field};
         }
 
-        const CallExpr *witness(const State &state, const Expr *source)
+        const Expr *witness(const State &state, const Expr *source)
         {
             if(auto slot = field_slot(source))
                 return state.fields.lookup(*slot);
@@ -186,26 +185,27 @@ namespace cloverlint
 
         // A direct, unambiguous binding is the only way a callee can
         // preserve this slot. Passing a copy does not repair the original.
-        std::optional<unsigned> forwarded_parameter(const CallExpr *call,
+        std::optional<unsigned> forwarded_parameter(const CallSite &site,
                                                     const VarDecl *var)
         {
             // Reloading a field through a local reference cannot repair
             // the reference's own address inside a movable object.
             if(var->getType()->isReferenceType() && !snapshot_reference(var))
                 return std::nullopt;
-            const auto *callee = call->getDirectCallee();
+            const auto *callee = site.callee;
             const auto *method = llvm::dyn_cast<CXXMethodDecl>(callee);
-            unsigned offset = llvm::isa<CXXOperatorCallExpr>(call) && method &&
+            unsigned offset = llvm::isa<CXXOperatorCallExpr>(site.expr) &&
+                                      method &&
                                       method->isImplicitObjectMemberFunction()
                                   ? 1
                                   : 0;
             std::optional<unsigned> result;
             for(unsigned i = 0;
-                i < callee->getNumParams() && i + offset < call->getNumArgs();
+                i < callee->getNumParams() && i + offset < site.args.size();
                 ++i)
             {
                 if(!snapshot_reference(callee->getParamDecl(i)) ||
-                   local(call->getArg(i + offset)) != var)
+                   local(site.args[i + offset]) != var)
                     continue;
                 if(result)
                     return std::nullopt;
@@ -216,7 +216,7 @@ namespace cloverlint
 
         // No origin means native storage. A present origin uses the same
         // witness as State::locals (nullptr while the address is fresh).
-        using Origin = std::optional<const CallExpr *>;
+        using Origin = std::optional<const Expr *>;
         Origin pointee(const State &state, const Expr *expr);
 
         Origin storage(const State &state, const Expr *expr)
@@ -376,23 +376,15 @@ namespace cloverlint
                    name == "extract";
         }
 
-        std::unique_ptr<CFG> build_cfg(FunctionDecl &function)
-        {
-            CFG::BuildOptions options;
-            options.setAllAlwaysAdd();
-            return CFG::buildCFG(&function, function.getBody(),
-                                 &function.getASTContext(), options);
-        }
-
         // Walk backwards from all returns. A root reload cuts off the path:
         // no earlier call on it can leave the output stale. Keep only stable
         // function and parameter identities after releasing the AST.
-        void collect_parameter(const CFG &cfg, const ParmVarDecl *param,
-                               const SafepointCalls &calls,
+        void collect_parameter(const FunctionCFG &flow,
+                               const ParmVarDecl *param,
                                ReferenceRequirements &requirements)
         {
             llvm::DenseSet<const CFGBlock *> visited;
-            std::vector<const CFGBlock *> pending{&cfg.getExit()};
+            std::vector<const CFGBlock *> pending{&flow.cfg->getExit()};
             while(!pending.empty())
             {
                 auto *block = pending.back();
@@ -402,10 +394,9 @@ namespace cloverlint
                 bool assigned = false;
                 for(auto it = block->rbegin(); it != block->rend(); ++it)
                 {
-                    auto item = it->getAs<CFGStmt>();
-                    if(!item)
+                    auto *stmt = flow.statement(*it);
+                    if(!stmt)
                         continue;
-                    auto *stmt = item->getStmt();
                     if(auto op = assignment(stmt);
                        op && local(op->target) == param)
                     {
@@ -414,42 +405,41 @@ namespace cloverlint
                         assigned = true;
                         break;
                     }
-                    if(auto *call = llvm::dyn_cast<CallExpr>(stmt))
+                    if(auto site = call_site(stmt))
                     {
-                        auto found = calls.find(call);
-                        if(found != calls.end())
+                        auto found = flow.calls.find(site->expr);
+                        if(found != flow.calls.end())
                             requirements.calls.push_back(
                                 {found->second,
-                                 forwarded_parameter(call, param)});
+                                 forwarded_parameter(*site, param)});
                     }
                 }
                 if(!assigned)
                     for(const CFGBlock *pred: block->preds())
-                        if(pred)
+                        if(pred && flow.reachable.contains(pred))
                             pending.push_back(pred);
             }
         }
 
         class FunctionCheck
         {
-            const SafepointCalls &calls_;
+            const FunctionCFG &flow_;
             const CallGraph &graph_;
             const SafepointAnalysis &analysis_;
             DiagnosticsEngine &diagnostics_;
             llvm::DenseSet<const Expr *> writes_;
-            llvm::DenseSet<const CallExpr *> evaluated_;
             llvm::DenseSet<unsigned> reported_;
 
             bool managed_receiver_ = false;
             llvm::DenseMap<const CXXThisExpr *, const ValueDecl *> members_;
 
-            void warn(const Expr *use, const CallExpr *cause,
+            void warn(const Expr *use, const Expr *cause,
                       const std::string &description)
             {
                 auto location = use->getExprLoc();
                 if(!reported_.insert(location.getRawEncoding()).second)
                     return;
-                auto callee = calls_.at(cause);
+                auto callee = flow_.calls.at(cause);
                 auto warning = diagnostics_.getCustomDiagID(
                     DiagnosticsEngine::Warning, "potentially stale %0");
                 diagnostics_.Report(location, warning) << description;
@@ -462,12 +452,12 @@ namespace cloverlint
                 diagnostics_.Report(cause->getExprLoc(), note) << chain;
             }
 
-            const CallExpr *effect(const Stmt *stmt) const
+            const Expr *effect(const Stmt *stmt) const
             {
                 if(!stmt)
                     return nullptr;
-                if(auto *call = llvm::dyn_cast<CallExpr>(stmt);
-                   call && evaluated_.contains(call))
+                if(auto *call = llvm::dyn_cast<Expr>(stmt);
+                   call && flow_.calls.contains(call))
                     return call;
                 for(auto *child: stmt->children())
                     if(auto *cause = effect(child))
@@ -477,9 +467,13 @@ namespace cloverlint
 
             // The CFG supplies one evaluation order. An ordinary argument can
             // also be evaluated before any sibling, even the one on its left.
-            void check_arguments(const CallExpr *call, const State &state)
+            void check_arguments(const CallSite &site, const State &state)
             {
-                auto args = call->arguments();
+                auto *call = site.expr;
+                auto args = site.args;
+                // Braced initializers are sequenced left to right.
+                auto *ctor = llvm::dyn_cast<CXXConstructExpr>(call);
+                bool ordered = ctor && ctor->isListInitialization();
                 const Expr *receiver = nullptr;
                 if(auto *member = llvm::dyn_cast<CXXMemberCallExpr>(call))
                     receiver = member->getImplicitObjectArgument();
@@ -489,7 +483,7 @@ namespace cloverlint
                     if(op->getOperator() != OO_Call)
                         return;
                     receiver = op->getArg(0);
-                    args = llvm::make_range(args.begin() + 1, args.end());
+                    args = args.drop_front();
                 }
 
                 // (*ptr).method(...) evaluates the same receiver as
@@ -513,10 +507,14 @@ namespace cloverlint
                              "receiver evaluated before a safepointing "
                              "argument");
                     for(auto *other: args)
+                    {
+                        if(ordered && other == arg)
+                            break;
                         if(other != arg && snapshot(state, other))
                             warn(other, cause,
                                  "argument that may be evaluated before a "
                                  "safepointing sibling");
+                    }
                 }
             }
 
@@ -529,10 +527,9 @@ namespace cloverlint
             {
                 for(const auto &element: block)
                 {
-                    auto item = element.getAs<CFGStmt>();
-                    if(!item)
+                    auto *stmt = flow_.statement(element);
+                    if(!stmt)
                         continue;
-                    auto *stmt = item->getStmt();
                     if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
                     {
                         for(auto *d: decl->decls())
@@ -590,20 +587,21 @@ namespace cloverlint
                             }
                         }
                     }
-                    else if(auto *call = llvm::dyn_cast<CallExpr>(stmt))
+                    else if(auto site = call_site(stmt))
                     {
+                        auto *call = site->expr;
                         if(phase == Phase::Diagnose)
-                            check_arguments(call, state);
-                        if(evaluated_.contains(call))
+                            check_arguments(*site, state);
+                        if(flow_.calls.contains(call))
                         {
                             if(managed_receiver_ && !state.stale_this)
                                 state.stale_this = call;
-                            auto id = calls_.at(call);
+                            auto id = flow_.calls.at(call);
                             for(auto &[var, cause]: state.locals)
                             {
                                 if(cause)
                                     continue;
-                                auto index = forwarded_parameter(call, var);
+                                auto index = forwarded_parameter(*site, var);
                                 if(!index ||
                                    !analysis_.preserves_freshness(id, *index))
                                     cause = call;
@@ -623,33 +621,28 @@ namespace cloverlint
             }
 
         public:
-            FunctionCheck(const SafepointCalls &calls, const CallGraph &graph,
+            FunctionCheck(const FunctionCFG &flow, const CallGraph &graph,
                           const SafepointAnalysis &analysis,
                           DiagnosticsEngine &diagnostics)
-                : calls_(calls), graph_(graph), analysis_(analysis),
+                : flow_(flow), graph_(graph), analysis_(analysis),
                   diagnostics_(diagnostics)
             {
             }
 
-            void run(const FunctionDecl &fn, const CFG &cfg)
+            void run(const FunctionDecl &fn)
             {
+                const auto &cfg = *flow_.cfg;
+                const auto &blocks = flow_.reachable;
                 if(auto *method = llvm::dyn_cast<CXXMethodDecl>(&fn))
                     managed_receiver_ = !method->isStatic() &&
                                         is_heap_object(method->getParent());
 
-                // Only effects in reachable CFG elements count. For example,
-                // creating a lambda does not evaluate its body.
-                llvm::DenseSet<const CFGBlock *> reachable;
-                std::vector<const CFGBlock *> blocks{&cfg.getEntry()};
-                reachable.insert(blocks.front());
-                for(size_t i = 0; i < blocks.size(); ++i)
+                for(auto *block: blocks)
                 {
-                    const CFGBlock *block = blocks[i];
                     for(const auto &element: *block)
                     {
-                        if(auto item = element.getAs<CFGStmt>())
+                        if(auto *stmt = flow_.statement(element))
                         {
-                            auto *stmt = item->getStmt();
                             if(auto *member = llvm::dyn_cast<MemberExpr>(stmt);
                                managed_receiver_ && member &&
                                member->isImplicitAccess())
@@ -659,17 +652,9 @@ namespace cloverlint
                                     members_[self] = member->getMemberDecl();
                             if(auto op = assignment(stmt))
                                 writes_.insert(op->target);
-                            if(auto *call = llvm::dyn_cast<CallExpr>(stmt);
-                               call && calls_.contains(call))
-                                evaluated_.insert(call);
                         }
                     }
-                    for(const CFGBlock *succ: block->succs())
-                        if(succ && reachable.insert(succ).second)
-                            blocks.push_back(succ);
                 }
-                if(evaluated_.empty())
-                    return;
 
                 std::vector<State> inputs(cfg.getNumBlockIDs());
                 auto &entry = inputs[cfg.getEntry().getBlockID()];
@@ -708,31 +693,23 @@ namespace cloverlint
     }  // namespace
 
     void collect_reference_requirements(clang::FunctionDecl &function,
-                                        FunctionId id,
-                                        const SafepointCalls &calls,
+                                        FunctionId id, const FunctionCFG &flow,
                                         CallGraph &graph)
     {
-        std::unique_ptr<clang::CFG> cfg;
         for(unsigned i = 0; i < function.getNumParams(); ++i)
         {
             auto *param = function.getParamDecl(i);
-            if(!snapshot_reference(param))
-                continue;
-            if(!cfg)
-                cfg = build_cfg(function);
-            if(!cfg)
-                return;
-            collect_parameter(*cfg, param, calls, graph.requirements({id, i}));
+            if(snapshot_reference(param))
+                collect_parameter(flow, param, graph.requirements({id, i}));
         }
     }
 
-    void check_function(clang::FunctionDecl &function,
-                        const SafepointCalls &calls, const CallGraph &graph,
+    void check_function(clang::FunctionDecl &function, const FunctionCFG &flow,
+                        const CallGraph &graph,
                         const SafepointAnalysis &analysis)
     {
         auto &context = function.getASTContext();
-        if(auto cfg = build_cfg(function))
-            FunctionCheck(calls, graph, analysis, context.getDiagnostics())
-                .run(function, *cfg);
+        FunctionCheck(flow, graph, analysis, context.getDiagnostics())
+            .run(function);
     }
 }  // namespace cloverlint

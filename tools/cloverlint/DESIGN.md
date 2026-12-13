@@ -39,7 +39,7 @@ and releases each translation unit's AST after visiting it.
 ```text
 compile_commands.json
     │
-    ├─ Pass 1   Extract call edges from Clang ASTs
+    ├─ Pass 1   Extract call edges from reachable control-flow blocks
     │           Propagate safepoint effects from run_interpreter
     │
     └─ Pass 2   Check reference uses on each function's control-flow graph
@@ -51,7 +51,8 @@ All source lives under `tools/cloverlint/`.
 | Files | Responsibility |
 |---|---|
 | `CMakeLists.txt`, `main.cpp` | Independent build, command line, compilation database and pass orchestration |
-| `collect_calls.h/.cpp` | Clang AST traversal, direct calls and indirect call inventory |
+| `collect_calls.h/.cpp` | Function discovery, direct calls and indirect call inventory |
+| `function_cfg.h/.cpp` | Reachable blocks, evaluated statements and call sites shared by both passes |
 | `call_graph.h/.cpp` | Function identities, source locations and direct call edges |
 | `safepoint_analysis.h/.cpp` | Reverse reachability and witness paths |
 | `clover_types.h/.cpp` | Recognition of managed snapshots, immediate values and root accessors |
@@ -60,9 +61,19 @@ All source lives under `tools/cloverlint/`.
 
 ### Pass 1 — Call graph
 
-Use Clang AST visitors to record direct calls, including member calls,
-overloaded operators and instantiated templates. Record an edge even when
-only the callee declaration is visible in the current translation unit.
+Use Clang AST traversal to discover definitions, including instantiated
+templates and lambda call operators. Build a CFG for each definition,
+including constructor initializers. Walk successors from the entry block
+and record direct calls and constructor expressions in reachable blocks.
+Record an edge even when only the callee declaration is visible in the
+current translation unit.
+
+Clang can emit CFG elements for unevaluated operands such as the argument
+of `noexcept`. Filter those elements before collecting edges, computing
+reference freshness or diagnosing reads. Reuse the CFG for all analyses
+of that function within the pass. Pass 2 rebuilds it only for functions
+that may reach a safepoint. Implicit destructor calls remain outside this
+analysis.
 
 ```cpp
 struct CallEdge
@@ -218,7 +229,9 @@ Check the result of each argument against safepoints in the other arguments
 of the same call. Since C++17, ordinary argument evaluations are
 [indeterminately sequenced](https://eel.is/c++draft/expr.call). Either
 argument can finish first. The order Clang chose for a particular CFG
-therefore cannot rule out a hazard.
+therefore cannot rule out a hazard. Apply the same check to parenthesized
+constructor arguments. For braced initialization, only an earlier argument
+can be invalidated by a later one.
 
 For a member call the receiver is evaluated first. Check a temporary
 receiver, including a pointer extracted from a handle, against safepoints

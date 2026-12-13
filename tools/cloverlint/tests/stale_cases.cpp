@@ -660,3 +660,91 @@ void loop_caller(Value value, bool more)
     loop_reload(value, more);
     use(value);
 }
+
+struct Reenter
+{
+    Reenter() { call_python(); }
+};
+
+void construct(Value value)
+{
+    Reenter r;
+    use(value);  // expect: managed value 'value'
+}
+
+struct Initializing
+{
+    int member;
+    Initializing(Value value) : member(call_python())
+    {
+        use(value);  // expect: managed value 'value'
+    }
+};
+
+void construct_initializer(Value value)
+{
+    Initializing object(value);
+    use(value);  // expect: managed value 'value'
+}
+
+struct Pair
+{
+    Pair(Value, Reenter);
+    Pair(Reenter, Value);
+};
+
+void nested_construction()
+{
+    Pair a(produce(), Reenter{});  // expect: argument
+    Pair b(Reenter{}, produce());  // expect: argument
+    Pair c{produce(), Reenter{}};  // expect: argument
+    Pair d{Reenter{}, produce()};
+}
+
+struct Repair
+{
+    Repair(Value &value) { reload_value(value); }
+};
+
+void construct_repair(Value &value) { Repair repair(value); }
+
+void repaired_caller(Value value)
+{
+    construct_repair(value);
+    use(value);
+}
+
+void unevaluated()
+{
+    (void)sizeof(call_python());
+    (void) noexcept(call_python());
+    using T = decltype(call_python());
+    (void)sizeof(Reenter{});
+}
+
+void safe_caller(Value value)
+{
+    unevaluated();
+    use(value);
+}
+
+void evaluated_and_unevaluated(Value value)
+{
+    (void) noexcept(Reenter{});
+    use(value);
+    call_python();
+    (void) noexcept(use(value));
+}
+
+struct Unrepaired
+{
+    Unrepaired(Value &) { call_python(); }
+};
+
+void construct_unrepaired(Value &value) { Unrepaired object(value); }
+
+void unrepaired_caller(Value value)
+{
+    construct_unrepaired(value);
+    use(value);  // expect: managed value 'value'
+}

@@ -3,26 +3,22 @@
 
 #include "call_graph.h"
 
-#include <llvm/ADT/DenseMap.h>
-
 namespace clang
 {
-    class CallExpr;
     class FunctionDecl;
 }  // namespace clang
 
 namespace cloverlint
 {
     class SafepointAnalysis;
-    using SafepointCalls = llvm::DenseMap<const clang::CallExpr *, FunctionId>;
+    struct FunctionCFG;
 
     void collect_reference_requirements(clang::FunctionDecl &function,
-                                        FunctionId id,
-                                        const SafepointCalls &calls,
+                                        FunctionId id, const FunctionCFG &flow,
                                         CallGraph &graph);
 
-    void check_function(clang::FunctionDecl &function,
-                        const SafepointCalls &calls, const CallGraph &graph,
+    void check_function(clang::FunctionDecl &function, const FunctionCFG &flow,
+                        const CallGraph &graph,
                         const SafepointAnalysis &analysis);
 }  // namespace cloverlint
 #endif

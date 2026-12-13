@@ -1,5 +1,6 @@
 #include "collect_calls.h"
 #include "call_graph.h"
+#include "function_cfg.h"
 #include "safepoint_analysis.h"
 #include "stale_value_analysis.h"
 
@@ -9,7 +10,7 @@
 #include <clang/Basic/SourceManager.h>
 #include <clang/Tooling/Tooling.h>
 #include <llvm/ADT/DenseMap.h>
-#include <llvm/Support/SaveAndRestore.h>
+
 #include <llvm/Support/raw_ostream.h>
 
 #include <memory>
@@ -27,7 +28,6 @@ namespace cloverlint
         struct Collect
         {
             CallGraph &graph;
-            SafepointCalls calls;
             std::optional<FunctionId> function(std::string key,
                                                const clang::FunctionDecl *decl)
             {
@@ -40,7 +40,6 @@ namespace cloverlint
         {
             const CallGraph &graph;
             const SafepointAnalysis &analysis;
-            SafepointCalls calls;
 
             std::optional<FunctionId> function(const std::string &key,
                                                const clang::FunctionDecl *)
@@ -141,7 +140,6 @@ namespace cloverlint
             llvm::DenseMap<const clang::FunctionDecl *,
                            std::optional<FunctionId>>
                 ids_;
-            const clang::FunctionDecl *caller_ = nullptr;
 
             // A compile command may spell its input relative to its own
             // working directory. Match diagnostics against the actual file.
@@ -204,72 +202,94 @@ namespace cloverlint
                    !fn->doesThisDeclarationHaveABody() ||
                    sources_.isInSystemHeader(fn->getLocation()))
                     return true;
-                llvm::SaveAndRestore saved(caller_);
-                caller_ = fn;
-                if constexpr(std::is_same_v<Pass, Collect>)
-                    function(fn);
-                if(!Base::TraverseDecl(fn))
-                    return false;
-                if constexpr(std::is_same_v<Pass, Collect>)
-                    collect_reference_requirements(*fn, *function(fn),
-                                                   pass_.calls, pass_.graph);
-                else if constexpr(std::is_same_v<Pass, Check>)
+                if constexpr(std::is_same_v<Pass, Inventory>)
+                    process(*fn, std::nullopt);
+                else
                 {
-                    if(auto id = function(fn);
-                       id && pass_.analysis.may_safepoint(*id))
-                        check_function(*fn, pass_.calls, pass_.graph,
-                                       pass_.analysis);
+                    auto id = function(fn);
+                    if constexpr(std::is_same_v<Pass, Collect>)
+                        process(*fn, id);
+                    else if(id && pass_.analysis.may_safepoint(*id))
+                        process(*fn, id);
                 }
-                return true;
+                // Still visit nested declarations, including lambda call
+                // operators.
+                return Base::TraverseDecl(fn);
             }
 
-            bool VisitCallExpr(clang::CallExpr *call)
+            void process(clang::FunctionDecl &fn,
+                         std::optional<FunctionId> caller)
             {
-                if(!caller_)
-                    return true;
-                const auto *callee = call->getDirectCallee();
+                FunctionCFG flow(fn);
+                if(!flow.cfg)
+                {
+                    auto &diagnostics = fn.getASTContext().getDiagnostics();
+                    auto id = diagnostics.getCustomDiagID(
+                        clang::DiagnosticsEngine::Error,
+                        "CloverLint could not build control flow for %0");
+                    diagnostics.Report(fn.getLocation(), id) << &fn;
+                    return;
+                }
+                for(auto *block: flow.reachable)
+                    for(const auto &element: *block)
+                        if(auto *stmt = flow.statement(element))
+                            if(auto site = call_site(stmt))
+                                record(fn, caller, flow, *site);
+
+                if constexpr(std::is_same_v<Pass, Collect>)
+                    collect_reference_requirements(fn, *caller, flow,
+                                                   pass_.graph);
+                else if constexpr(std::is_same_v<Pass, Check>)
+                    if(!flow.calls.empty())
+                        check_function(fn, flow, pass_.graph, pass_.analysis);
+            }
+
+            void record(const clang::FunctionDecl &fn,
+                        std::optional<FunctionId> caller, FunctionCFG &flow,
+                        CallSite site)
+            {
+                const auto *callee = site.callee;
                 if(callee && callee->isDependentContext())
-                    return true;
+                    return;
+                auto *call = llvm::dyn_cast<clang::CallExpr>(site.expr);
                 auto *method =
                     llvm::dyn_cast_or_null<clang::CXXMethodDecl>(callee);
-                auto *member = llvm::dyn_cast<clang::MemberExpr>(
-                    call->getCallee()->IgnoreParenImpCasts());
-                bool indirect =
-                    !callee || (method && method->isVirtual() &&
-                                (!member || !member->hasQualifier()));
+                bool indirect = !callee;
+                if(call && method && method->isVirtual())
+                {
+                    auto *member = llvm::dyn_cast<clang::MemberExpr>(
+                        call->getCallee()->IgnoreParenImpCasts());
+                    indirect = !member || !member->hasQualifier();
+                }
                 auto location = [&] {
-                    auto loc = sources_.getExpansionLoc(call->getExprLoc());
+                    auto loc =
+                        sources_.getExpansionLoc(site.expr->getExprLoc());
                     return SourceLocation{
                         filename(loc), sources_.getSpellingLineNumber(loc),
                         sources_.getSpellingColumnNumber(loc)};
                 };
                 if constexpr(std::is_same_v<Pass, Inventory>)
                 {
-                    if(indirect)
-                        pass_.record(location(), caller_, call, method);
+                    if(indirect && call)
+                        pass_.record(location(), &fn, call, method);
                 }
                 else
                 {
-                    // A noreturn callee can safepoint in its own body, but
-                    // execution never resumes at the caller's next statement.
+                    // The arguments of a noreturn call still have CFG elements.
                     if(indirect || callee->isNoReturn())
-                        return true;
+                        return;
                     auto id = function(callee);
                     if(!id)
-                        return true;
+                        return;
                     if constexpr(std::is_same_v<Pass, Check>)
+                        if(!pass_.analysis.may_safepoint(*id))
+                            return;
+                    if(flow.calls.try_emplace(site.expr, *id).second)
                     {
-                        if(pass_.analysis.may_safepoint(*id))
-                            pass_.calls.try_emplace(call, *id);
-                    }
-                    else
-                    {
-                        pass_.calls.try_emplace(call, *id);
-                        pass_.graph.add_call(
-                            {*function(caller_), *id, location()});
+                        if constexpr(std::is_same_v<Pass, Collect>)
+                            pass_.graph.add_call({*caller, *id, location()});
                     }
                 }
-                return true;
             }
         };
 
@@ -314,7 +334,7 @@ namespace cloverlint
 
     int collect_calls(clang::tooling::ClangTool &tool, CallGraph &graph)
     {
-        Factory factory{Collect{graph, SafepointCalls{}}};
+        Factory factory{Collect{graph}};
         return tool.run(
             clang::tooling::newFrontendActionFactory(&factory).get());
     }
@@ -323,7 +343,7 @@ namespace cloverlint
                            const CallGraph &graph,
                            const SafepointAnalysis &analysis)
     {
-        Factory factory{Check{graph, analysis, SafepointCalls{}}};
+        Factory factory{Check{graph, analysis}};
         return tool.run(
             clang::tooling::newFrontendActionFactory(&factory).get());
     }
