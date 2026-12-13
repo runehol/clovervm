@@ -323,7 +323,29 @@ Float allocation policy unchanged while establishing the regression.
 - [ ] Model indirect calls and native dispatch tables.
 - [ ] Run across the VM and assess missed hazards and false positives.
 
-### 5. Continuous verification
+### 5. Write barriers
+
+**A mutator store to a traced heap slot must go through a barrier-aware
+path.** Check the destination slot and its owning object independently of
+safepoint reachability. A scalar write on a heap object creates no managed
+edge. A write through an alias can create one.
+
+- [ ] 5a. Once the barrier API is agreed, check direct stores to traced
+      [`Member<T>`](../../src/object_model/member.h) and
+      [`MemberHeapPtr<T>`](../../src/object_model/heap_ptr.h) fields. Diagnose
+      bypasses and accept stores through the agreed API for that owner and
+      slot. Test scalar fields and stack-local wrappers as negative cases.
+- [ ] 5b. Follow [list](../../src/builtin_types/list.h) element stores through
+      [`ValueArray<Value>`](../../src/object_model/vm_array.h) into the
+      [traced backing span](../../src/object_model/vm_array_backing.h).
+      Cover aliased writes, append and bulk copies during growth. Test that
+      the barrier covers the destination range on the correct owner.
+
+Growth creates two distinct obligations. The new `ValueArrayBacking` owns
+the copied element slots. The list owns the slot receiving the new backing
+pointer. A barrier for one store cannot justify the other.
+
+### 6. Continuous verification
 
 - [ ] Preserve confirmed hazards as regression fixtures.
 - [ ] Add optional build integration and introduce CI enforcement once
