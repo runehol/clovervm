@@ -97,6 +97,8 @@ This repository contains clovervm, a Python VM.
 - `Value` and `TValue<T>` are borrowed handles. Use them for C++ parameters and for locals whose lifetime is managed elsewhere.
 - `TValue<T>` should be preferred over `Value` when the value is known to satisfy a specific semantic type, such as `String`, `SMI`, `CLInt`, or a concrete `Object` subclass.
 - `Optional<T>` should be used when `None` is a valid absence state, for example `Optional<TValue<String>>`.
-- Use stack-local `Root<T>` with an explicit `ThreadState *` when a native local must keep a value alive across a safepoint. Destroy roots in reverse construction order and reload through the root after re-entry. Use `ScopedRoot` for an existing writable slot that stays at a stable address throughout registration.
+- Use `StackRoot<>` for a tagged value or `StackHeapRoot<T>` for a heap pointer that must survive a safepoint. Pass an explicit `ThreadState *`, destroy stack roots in reverse construction order and reload through the root after re-entry.
+- For arbitrary removal use `RegisteredRoot<T>` or `RegisteredHeapRoot<T>`. Use `RegisteredBorrowedRoot<T>` or `RegisteredBorrowedHeapRoot<T>` when the collector must repair an existing writable slot. Keep its address stable until the last unregister. Registration can allocate native memory.
+- `Borrowed<T>` and `BorrowedHeap<T>` are views. The owner must keep the cell live and visible to GC throughout the borrow. See [native rooting policies](doc/native-rooting-policies.md#choosing-a-root).
 - Store managed fields in `Member<T>` or nullable internal pointers in `MemberHeapPtr<T>`. Expose the slots through the layout scanner, including slots in native containers. Storing a field alone does not make it visible to tracing.
-- Prefer `Root<TValue<T>>` and `Member<TValue<T>>` for known types. Use untyped values for heterogeneous data or sentinels such as `not_present`. See [ownership](doc/typed-handles-and-expected.md#ownership).
+- Prefer `StackRoot<TValue<T>>` and `Member<TValue<T>>` for known types. Use untyped values for heterogeneous data or sentinels such as `not_present`. See [ownership](doc/typed-handles-and-expected.md#ownership).

@@ -70,9 +70,8 @@ order for the remaining work.
 - [x] Land the three scoped callback fixes in #200 on main. Operator fallback
   and module registration reload their existing cells. C dictionary set and
   contains have tested managed paths.
-- [x] Migrate native stack-local owners to [Root<T>](../src/memory/root.h)
-  with an explicit thread. Keep scoped registrations for existing writable
-  cells across interpreter re-entry.
+- [x] Migrate native stack-local owners to [StackRoot and StackHeapRoot](../src/memory/root.h)
+  with an explicit thread. Reload repaired cells across interpreter re-entry.
 - [ ] Audit root coverage for every execution path admitted to tracing
   reclamation, including borrowed references across callbacks.
 - [ ] Define and verify writable roots, reloads and address stability for
@@ -98,7 +97,7 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   2,559 full Debug tests. [Initializer trace test](../tests/test_native_module_build.cpp)
 - [x] Trace a scoped native root and its child while registered. Verify both
   disappear from the marks after registration ends.
-  [Scoped root test](../tests/test_root.cpp)
+  [Native root tests](../tests/test_root.cpp)
 - [x] Trace both pending exception representations at the handler-selector
   poll. Verify the ordinary exception and its payload, and the compact
   StopIteration payload with the superseded object unmarked.
@@ -551,19 +550,16 @@ depends on conservative discovery.
 
 #### 4a. Scoped Native Root Cells
 
-Introduce `ScopedRoot(ThreadState &, HeapReferenceSlot)` as an allocation-free,
-non-copyable, non-movable LIFO registration of one initialized native cell.
-`ThreadState::visit_native_root_slots(visitor)` visits the actual
-writable cells, including distinct cells aliasing the same object. Registration
-borrows storage and performs no retain/release operations. The cell and thread
-must outlive registration; the cell must remain writable and address-stable.
-Enumeration cannot mutate the chain, allocate managed objects, or reenter.
+[Native rooting policies](native-rooting-policies.md#choosing-a-root) provide
+allocation-free LIFO roots and a counted address map for arbitrary removal.
+`ThreadState::visit_native_root_slots(visitor)` visits each stack cell and each
+distinct registered address. Separate cells aliasing the same object must all
+receive updates. Keep borrowed cells writable and address-stable throughout
+registration. Enumeration cannot mutate either inventory, allocate managed
+objects or reenter.
 
-Callers must reload the registered cell after safepoints rather than retaining
-an extracted raw pointer. Use `Root<T>` for stack locals that must survive collection.
-The collector visits registered cells
-alongside managed frames. Test scope cleanup, aliases, per-thread isolation,
-controlled rewrites and liveness across collection.
+Reload through the root after a safepoint. Test scope cleanup, aliases,
+per-thread isolation, controlled rewrites and liveness across collection.
 
 #### Root Slices
 
@@ -611,7 +607,7 @@ controlled rewrites and liveness across collection.
   active code and the accumulator saved in `PublishedFrameState` as writable
   cells. The safepoint helper returns the saved accumulator after collection,
   and interpreter dispatch reloads that value. Current reclamation reads
-  these cells. Explicit native saves remain roots through `ScopedRoot`.
+  these cells. Explicit native saves use `StackRoot` and `StackHeapRoot`.
 - **4d: Writable managed frame walker.**
   - **4d.1: Publish the frame position (merged in #199).**
     At a committed poll, the record holds the active FP, tagged code object,
@@ -670,7 +666,7 @@ controlled rewrites and liveness across collection.
     frame return. Measure retention before requiring per-PC liveness.
 - **4e: Native roots and relocation.** During stage 6, check reachability
   through the published native frames, handle chains and scoped cells. An
-  explicit `Root<T>` publishes a writable cell. Native callers reload
+  explicit `StackRoot<T>` publishes a writable cell. Native callers reload
   through the root after re-entry.
   Record other native alias gaps for the movement review.
    PR #200 closed three scoped callback paths:

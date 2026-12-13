@@ -295,8 +295,7 @@ Both [stack aliases](../src/memory/root.h) contain a
 [stack node](../src/memory/root_policy.h) with an inline cell.
 Push by saving the thread's head and installing the node. Pop by asserting
 that the node is the head and restoring its predecessor.
-StackRoot and StackHeapRoot share one LIFO order per thread. The legacy
-[ScopedRoot](../src/memory/scoped_root.h) chain remains separate until step 4.
+StackRoot and StackHeapRoot share one LIFO order per thread.
 
 ### Arbitrary removal
 
@@ -326,9 +325,8 @@ an owned cell. Arbitrary removal does not extend the lifetime of its storage.
 
 Keep [ThreadState's native visitor](../src/runtime/thread_state.h) as the
 single entry point for [VM root enumeration](../src/runtime/virtual_machine.cpp).
-During migration the [visitor](../src/memory/native_root_slots.h) still walks
-the legacy ScopedRoot chain. It then constructs a temporary slot for each
-new stack node and each registered address.
+The [visitor](../src/memory/native_root_slots.h) constructs a temporary slot
+for each stack node in newest-first order, then one per registered address.
 
 ```cpp
 for (auto *node = stack_roots_; node; node = node->previous_)
@@ -373,9 +371,8 @@ separate from the storage change so the latter can be reviewed in isolation.
 
 - [x] Add the intrusive stack head and counted address map to
   [ThreadState](../src/runtime/thread_state.h). Implement registration in
-  policy constructors and removal in destructors. During migration keep
-  enumerating the existing ScopedRoot chain until its last caller is gone.
-  Check all inventories at thread teardown and in
+  policy constructors and removal in destructors.
+  Check both inventories at thread teardown and in
   [pop_thread_for_testing](../src/runtime/virtual_machine.cpp).
 - [x] Exercise [native root enumeration](../tests/test_root.cpp)
   with mixed stack types, LIFO violations, out-of-order map removal,
@@ -409,7 +406,7 @@ stores one policy by value. Constrain its constructors to the chosen policy.
 Owned value roots store `value.raw_value()` and reconstruct `T` on read.
 Borrowed roots access a real `T` or `T *` cell directly. Keep the public
 aliases above as the call-site boundary. No new thread or collector state
-is needed. Leave ScopedRoot and its visitor intact through this step.
+is needed.
 
 Preserve copy-list initialization of stack root arrays in
 [interpreter tests](../tests/test_interpreter.cpp) and the optional typed
@@ -470,15 +467,22 @@ renames. Follow the [runtime instructions](../src/runtime/AGENTS.md).
   [membership benchmark](../benchmark/descriptor_attributes.py) changed
   by less than 0.3% in each order. Descriptor-backed binary throughput
   fell 1.6% across pooled medians.
-- [x] **4d.** Classify each remaining ScopedRoot use by the cell read after re-entry.
+- [x] **4d.** Classify each remaining external registration by the cell
+  read after re-entry.
   Prefer an owned stack root for locals and reload through it. Use registered
   borrowing where the original cell must be repaired and native map
   allocation is acceptable. Use a pure view only when an independent
   scanner already covers that exact cell.
-- [ ] Convert remaining fixtures, remove the old chain, header and friend
+- [x] Convert remaining fixtures, remove the old chain, header and friend
   access, and update [ownership guidance](typed-handles-and-expected.md#ownership)
   and active repository instructions. Search for stale uses and includes.
   Confirm the final visitor walks only the stack and the map.
+
+Step 4d passed 157 focused tests after fixture migration and all 2,623
+regular Debug tests after removing the legacy chain. On ARM64 the stack
+head reused the old chain's offset. The registration map moved eight
+bytes earlier. All other field offsets and the size of ThreadState stayed
+unchanged.
 
 ### 5. Verify native handle compatibility and complete validation
 

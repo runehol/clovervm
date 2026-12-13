@@ -229,7 +229,7 @@ must be protected by one of the mechanisms owned by that boundary:
 
 - a live slot in the published managed frame chain;
 - an explicit VM root region or managed handle slot;
-- a stack `Root<T>` reloaded after each safepoint;
+- a stack `StackRoot<T>` reloaded after each safepoint;
 - an opaque extension handle governed by the Clover C API.
 
 The choice must match the layer and lifetime. Short-lived VM-native helpers

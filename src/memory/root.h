@@ -2,7 +2,6 @@
 #define CL_ROOT_H
 
 #include "memory/root_policy.h"
-#include "memory/scoped_root.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/typed_value.h"
 

@@ -41,7 +41,6 @@ namespace cl
     class VirtualMachine;
     class CodeObject;
     class ThreadState;
-    class ScopedRoot;
     namespace root_detail
     {
         class StackOwned;
@@ -477,7 +476,6 @@ namespace cl
         call_value_with_positional_arguments(Value callable, uint32_t n_args,
                                              ArgumentAt argument_at);
         friend class VirtualMachine;
-        friend class ScopedRoot;
         friend class root_detail::StackOwned;
         friend class root_detail::RegisteredOwned;
         template <typename Slot>
@@ -487,7 +485,7 @@ namespace cl
         void unregister_root(void *address);
         bool native_roots_empty() const
         {
-            return !native_roots_ && !stack_roots_ && registered_roots_.empty();
+            return !stack_roots_ && registered_roots_.empty();
         }
 
         // Every live thread must be in the VM's root inventory.
@@ -521,13 +519,12 @@ namespace cl
         PendingException pending_exception;
         // Current at a native boundary or a committed safepoint.
         PublishedFrameState published_frame_;
-        ScopedRoot *native_roots_ = nullptr;
+        root_detail::StackOwned *stack_roots_ = nullptr;
         bool trace_interpreter_instructions_ = false;
         Value *trace_interpreter_frame_ptr_ = nullptr;
         // Permanent root frame for this thread's Clover frame chain.
         Value *clover_frame_sentinel_ptr = nullptr;
 
-        root_detail::StackOwned *stack_roots_ = nullptr;
         absl::flat_hash_map<void *, size_t> registered_roots_;
 
         static thread_local ThreadState *current_thread;
