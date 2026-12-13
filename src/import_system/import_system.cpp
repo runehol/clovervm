@@ -91,20 +91,19 @@ namespace cl
                                       Borrowed<TValue<String>> name,
                                       Borrowed<TValue<ModuleObject>> module)
         {
-            StackRoot<TValue<Dict>> modules(
-                thread, thread->get_machine()->imported_modules());
-            return Dict::set_item(thread, modules.borrow(), name.raw_borrow(),
+            Borrowed<TValue<Dict>> modules =
+                thread->get_machine()->imported_modules();
+            return Dict::set_item(thread, modules, name.raw_borrow(),
                                   module.raw_borrow());
         }
 
         void remove_imported_module(ThreadState *thread,
                                     Borrowed<TValue<String>> name)
         {
-            StackRoot<TValue<Dict>> modules(
-                thread, thread->get_machine()->imported_modules());
+            Borrowed<TValue<Dict>> modules =
+                thread->get_machine()->imported_modules();
             CL_SWALLOW_EXCEPTION(
-                thread,
-                Dict::del_item(thread, modules.borrow(), name.raw_borrow()));
+                thread, Dict::del_item(thread, modules, name.raw_borrow()));
         }
 
         Value set_module_not_found(ThreadState *thread,
@@ -120,10 +119,10 @@ namespace cl
         Value get_cached_module(ThreadState *thread,
                                 Borrowed<TValue<String>> name)
         {
-            StackRoot<TValue<Dict>> modules(
-                thread, thread->get_machine()->imported_modules());
-            Dict::ItemResult item = CL_TRY(Dict::get_item_if_present(
-                thread, modules.borrow(), name.raw_borrow()));
+            Borrowed<TValue<Dict>> modules =
+                thread->get_machine()->imported_modules();
+            Dict::ItemResult item = CL_TRY(
+                Dict::get_item_if_present(thread, modules, name.raw_borrow()));
             if(!item.found)
                 return Value::not_present();
             if(item.value.is_none())

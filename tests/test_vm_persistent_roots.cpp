@@ -74,18 +74,47 @@ TEST(VMPersistentRoots, PopulatedCachesAreRootedAndReused)
     auto adapter =
         vm.clover_function_entry_adapter(MaxCloverFunctionEntryAdapterArgs);
     ASSERT_FALSE(adapter.has_exception());
-    auto errno_map = vm.os_error_errno_map();
+    Expected<Borrowed<TValue<Dict>>> errno_map = vm.os_error_errno_map();
     ASSERT_FALSE(errno_map.has_exception());
     EXPECT_TRUE(vm_has_root(vm, adapter.value()));
-    EXPECT_TRUE(vm_has_root(vm, errno_map.value().extract()));
+    auto *original_map = errno_map.value().extract();
+    EXPECT_TRUE(vm_has_root(vm, original_map));
 
     auto cached_adapter =
         vm.clover_function_entry_adapter(MaxCloverFunctionEntryAdapterArgs);
     ASSERT_FALSE(cached_adapter.has_exception());
-    auto cached_errno_map = vm.os_error_errno_map();
+    Expected<Borrowed<TValue<Dict>>> cached_errno_map = vm.os_error_errno_map();
     ASSERT_FALSE(cached_errno_map.has_exception());
     EXPECT_EQ(adapter.value(), cached_adapter.value());
-    EXPECT_EQ(errno_map.value(), cached_errno_map.value());
+    EXPECT_EQ(original_map, cached_errno_map.value().extract());
+}
+
+TEST(VMPersistentRoots, DictionaryBorrowsFollowPersistentSlotRewrites)
+{
+    test::VmTestContext context;
+    VirtualMachine &vm = context.vm();
+    ThreadState::ActivationScope activation(context.thread());
+    Borrowed<TValue<Dict>> modules = vm.imported_modules();
+    Expected<Borrowed<TValue<Dict>>> errno_map = vm.os_error_errno_map();
+    ASSERT_FALSE(errno_map.has_exception());
+
+    auto check = [&](Borrowed<TValue<Dict>> view, Dict *replacement) {
+        Dict *original = view.extract();
+        SavedRoots originals;
+        vm.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
+            if(slot.load_pointer() == original)
+            {
+                originals.emplace_back(slot, original);
+                slot.rewrite_pointer(replacement);
+            }
+        });
+        EXPECT_EQ(replacement, view.extract());
+        restore_vm_roots(originals);
+        EXPECT_EQ(original, view.extract());
+    };
+    check(modules, vm.make_immortal_object_raw<Dict>());
+    check(errno_map.value(),
+          context.thread()->make_object_value<Dict>().extract());
 }
 
 TEST(VMPersistentRoots, CachedHelperRewritesAreGetterVisibleAndRCNeutral)

@@ -109,6 +109,11 @@ can replace the contents through their own access paths. Copy construction
 preserves the address. Assignment is deleted. A view adds no registration
 and cannot keep one alive.
 
+Use `member.borrow().unwrap()` on a populated `Member<Optional<T>>` to
+obtain a `Borrowed<T>` over the same cell. Like `Optional::value()`,
+`unwrap()` asserts presence in Debug builds. The owner must keep the
+optional populated until the last use of the unwrapped view.
+
 Narrow a `Borrowed<>` using the same factories as `TValue<T>`.
 
 ```cpp

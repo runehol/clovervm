@@ -522,7 +522,7 @@ namespace cl
                     vm->global_builtins_module_ = nullptr;
                     vm->builtin_implementation_module_ = nullptr;
                     vm->sys_module_ = nullptr;
-                    vm->imported_modules_ = nullptr;
+                    vm->imported_modules_ = Optional<TValue<Dict>>::none();
                     vm->retire_stable_objects();
                 }
             }
@@ -579,7 +579,7 @@ namespace cl
             global_builtins_module_ = nullptr;
             builtin_implementation_module_ = nullptr;
             sys_module_ = nullptr;
-            imported_modules_ = nullptr;
+            imported_modules_ = Optional<TValue<Dict>>::none();
             retire_stable_objects();
         }
     }
@@ -747,10 +747,9 @@ namespace cl
         return TValue<ModuleObject>::from_oop(sys_module_);
     }
 
-    TValue<Dict> VirtualMachine::imported_modules() const
+    Borrowed<TValue<Dict>> VirtualMachine::imported_modules() const
     {
-        assert(imported_modules_ != nullptr);
-        return TValue<Dict>::from_oop(imported_modules_);
+        return imported_modules_.borrow().unwrap();
     }
 
     Expected<CodeObject *>
@@ -1572,7 +1571,8 @@ namespace cl
             empty_package.raw_value(), Value::from_oop(sys_loader),
             Value::from_oop(sys_spec), Value::not_present());
 
-        imported_modules_ = make_immortal_object_raw<Dict>();
+        imported_modules_ =
+            Optional<TValue<Dict>>::some(make_immortal_object_value<Dict>());
 
         TValue<String> current_directory =
             get_or_create_interned_string_value(L"");
@@ -1591,7 +1591,7 @@ namespace cl
         bool installed_modules = unwrap_bootstrap_expected(
             active_vm(),
             sys_module_->set_own_property(modules_name,
-                                          Value::from_oop(imported_modules_)),
+                                          imported_modules().raw_value()),
             "installing module binding");
         bool installed_path = unwrap_bootstrap_expected(
             active_vm(),
@@ -1606,14 +1606,15 @@ namespace cl
 
         unwrap_bootstrap_expected(
             this,
-            imported_modules_->set_item_for_str(get_default_thread(), sys_name,
-                                                Value::from_oop(sys_module_)),
+            imported_modules().extract()->set_item_for_str(
+                get_default_thread(), sys_name, Value::from_oop(sys_module_)),
             "installing sys module");
-        unwrap_bootstrap_expected(this,
-                                  imported_modules_->set_item_for_str(
-                                      get_default_thread(), builtins_name,
-                                      builtins_module.raw_value()),
-                                  "installing builtins module");
+        unwrap_bootstrap_expected(
+            this,
+            imported_modules().extract()->set_item_for_str(
+                get_default_thread(), builtins_name,
+                builtins_module.raw_value()),
+            "installing builtins module");
     }
 
     void VirtualMachine::initialize_builtins(std::span<const std::wstring> argv)
@@ -2111,15 +2112,16 @@ namespace cl
         return membership_acquired_iterator_function_.value();
     }
 
-    Expected<TValue<Dict>> VirtualMachine::os_error_errno_map()
+    Expected<Borrowed<TValue<Dict>>> VirtualMachine::os_error_errno_map()
     {
-        if(!os_error_errno_map_.has_value())
+        if(os_error_errno_map_.value().is_none())
         {
             TValue<Dict> mapping =
                 CL_TRY(make_os_error_errno_map(active_thread()));
             os_error_errno_map_ = Optional<TValue<Dict>>::some(mapping);
         }
-        return Expected<TValue<Dict>>::ok(os_error_errno_map_.value());
+        return Expected<Borrowed<TValue<Dict>>>::ok(
+            os_error_errno_map_.borrow().unwrap());
     }
 
     TValue<Function> VirtualMachine::hash_value_helper_function() const

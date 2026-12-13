@@ -6,6 +6,7 @@
 #include "object_model/heap_ptr.h"
 #include "object_model/typed_value.h"
 
+#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <type_traits>
@@ -114,6 +115,15 @@ namespace cl
         {
             return Root<T, root_detail::ValueView>(
                 root_detail::ValueView(&policy_.value_slot()));
+        }
+
+        // The owner must keep the optional populated for the entire borrow.
+        [[nodiscard]] auto unwrap() const
+        requires(std::same_as<Policy, root_detail::ValueView> &&
+                 std::same_as<T, Optional<typename T::value_type>>)
+        {
+            assert(value().has_value());
+            return Borrowed<typename T::value_type>(policy_);
         }
 
         // Widen the view without loading the cell. Writes through any alias

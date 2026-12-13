@@ -74,6 +74,12 @@ namespace
     static_assert(CopyableView<Borrowed<>> && CopyableView<BorrowedHeap<>>);
     using FloatView = Borrowed<TValue<Float>>;
     template <typename T>
+    concept CanUnwrap = requires(const T &view) { view.unwrap(); };
+    static_assert(CanUnwrap<Borrowed<Optional<TValue<Float>>>>);
+    static_assert(!CanUnwrap<FloatView> && !CanUnwrap<Borrowed<>> &&
+                  !CanUnwrap<Borrowed<Expected<TValue<Float>>>> &&
+                  !CanUnwrap<StackRoot<Optional<TValue<Float>>>>);
+    template <typename T>
     concept CanWiden = requires(const T &view) {
         { view.raw_borrow() } -> std::same_as<Borrowed<>>;
     };
@@ -411,8 +417,18 @@ TEST(Root, BorrowsExternalOptionalAndExpectedValueCells)
     auto cell = MaybeFloat::none();
     RegisteredBorrowedRoot<MaybeFloat> root(thread, &cell);
     auto view = root.borrow();
+#ifndef NDEBUG
+    EXPECT_DEATH((void)view.unwrap(), "has_value");
+#endif
     root = MaybeFloat::some(first);
-    EXPECT_EQ(first, cell.value());
+    {
+        static_assert(std::same_as<decltype(view.unwrap()), FloatView>);
+        Borrowed<TValue<Float>> present = view.unwrap();
+        EXPECT_EQ(first, present.value());
+        auto second = thread->make_object_value<Float>(2);
+        root = MaybeFloat::some(second);
+        EXPECT_EQ(second, present.value());
+    }
     cell = MaybeFloat::none();
     EXPECT_TRUE(view.value().is_none());
 
