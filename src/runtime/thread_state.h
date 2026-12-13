@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "jit/transition_executor.h"
+#include "memory/bump_heap.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
 #include "memory/native_layout_registry.h"
@@ -317,11 +318,18 @@ namespace cl
         {
             static_assert(std::is_base_of_v<HeapObject, T>);
             static_assert(HasNativeObjectSize<T>::value);
-            static_assert(LayoutMobility<T>::value == Mobility::Stable);
-            T *obj =
-                construct_object<T>(*stable_heap_, std::forward<Args>(args)...);
-            obj->make_non_moving();
-            return obj;
+            if constexpr(LayoutMobility<T>::value == Mobility::Movable)
+            {
+                return construct_object<T>(*young_heap_,
+                                           std::forward<Args>(args)...);
+            }
+            else
+            {
+                T *obj = construct_object<T>(*stable_heap_,
+                                             std::forward<Args>(args)...);
+                obj->make_non_moving();
+                return obj;
+            }
         }
 
         template <typename T, typename... Args>
@@ -432,6 +440,7 @@ namespace cl
             LanguageMode language_mode,
             CompileContinuationInfo *compile_continuation_info = nullptr);
 
+        BumpHeap &young_heap_for_testing() { return *young_heap_; }
         VirtualMachine *get_machine() const { return machine; }
         jit::CodeCache &code_cache() const
         {
@@ -475,6 +484,7 @@ namespace cl
         jit::CodeCache *code_cache_;
         SafepointRequests *safepoint_requests_;
 
+        BumpHeap *young_heap_;
         StableHeap *stable_heap_;
         std::array<ClassObject *, static_cast<size_t>(NativeLayoutId::Count)>
             class_for_native_layouts = {};

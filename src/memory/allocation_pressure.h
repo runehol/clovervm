@@ -8,8 +8,8 @@
 
 namespace cl
 {
-    // Shared by a VM's stable heaps. The single mutator charges acquired
-    // slab capacity and the collector resets the budget after sweeping.
+    // Shared by a VM's young and stable heaps. The single mutator charges
+    // acquired slab capacity. The collector resets the budget after sweeping.
     class AllocationPressure
     {
     public:

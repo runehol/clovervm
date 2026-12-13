@@ -20,6 +20,7 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "memory/allocation_pressure.h"
+#include "memory/bump_heap.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
 #include "memory/safepoint_requests.h"
@@ -29,6 +30,7 @@
 #include "object_model/shape_key.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
+#include "object_model/value_tags.h"
 #include "runtime/operator_dispatch.h"
 #include "runtime/ordering_op.h"
 #include "runtime/trusted_handler.h"
@@ -46,7 +48,6 @@ namespace cl
     }  // namespace gc
 
     class ThreadState;
-    class BumpHeap;
     class CodeObject;
     class Dict;
     class Function;
@@ -133,6 +134,7 @@ namespace cl
         }
 
         SlabPool &get_slab_pool() { return slab_pool; }
+        BumpHeap &old_heap_for_testing() { return old_heap; }
         size_t immortal_bytes_reserved_for_testing();
 
         template <typename Source>
@@ -457,6 +459,7 @@ namespace cl
         friend class ThreadState;
 
         jit::CodeCache *make_code_cache();
+        BumpHeap *make_young_heap();
         StableHeap *make_stable_heap();
         std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();
@@ -502,7 +505,9 @@ namespace cl
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
         AllocationPressure allocation_pressure_{safepoint_requests_};
-        // Thread exit leaves its allocations available to future sweeps.
+        BumpHeap old_heap{slab_pool, value_collectible_ptr_tag};
+        // Thread exit leaves its allocations available to future collections.
+        std::vector<std::unique_ptr<BumpHeap>> young_heaps;
         std::vector<std::unique_ptr<StableHeap>> stable_heaps;
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;

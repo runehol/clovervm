@@ -223,7 +223,7 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 
 - [x] **9a** Require an explicit allocation policy on every registered native
   layout. Start all layouts on stable storage.
-- [ ] **9b** Give each thread a VM-owned young heap and reserve one shared
+- [x] **9b** Give each thread a VM-owned young heap and reserve one shared
   old heap for the collector. Charge young slab acquisitions to the VM budget.
   Keep every layout stable until evacuation and retirement are ready.
 - [ ] Admit the first movable layouts and execution paths. Verify writable

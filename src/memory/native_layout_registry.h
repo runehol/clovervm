@@ -73,12 +73,14 @@ namespace cl
 
     template <typename T> struct LayoutMobility;
 
+    // Keep every layout stable until full evacuation and retirement are wired.
     // Declare the concrete classes here so allocation needs no layout
     // definitions.
 #define CL_DECLARE_LAYOUT_MOBILITY(type, policy)                               \
     template <> struct LayoutMobility<class type>                              \
     {                                                                          \
         static constexpr Mobility value = Mobility::policy;                    \
+        static_assert(value == Mobility::Stable);                              \
     }
     CL_NATIVE_LAYOUT_REGISTRY(CL_DECLARE_LAYOUT_MOBILITY);
 #undef CL_DECLARE_LAYOUT_MOBILITY

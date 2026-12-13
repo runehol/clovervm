@@ -823,6 +823,52 @@ TEST(BumpHeapDeathTest, RejectsAllocationRoundingOverflow)
                  "large allocation size overflow");
 }
 
+TEST(BumpHeap, ChargesOnlyAcquiredSlabCapacity)
+{
+    SlabPool pool;
+    SafepointRequests requests;
+    AllocationPressure pressure(requests, 2 * DefaultSlabSize);
+    BumpHeap heap(pool, value_collectible_ptr_tag, &pressure);
+    heap.allocate(LargeAllocationSize - 1);
+    EXPECT_FALSE(requests.pending());
+    heap.allocate(LargeAllocationSize - 1);
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+
+    requests.clear();
+    pressure.set_budget(DefaultSlabSize + value_collectible_ptr_tag);
+    heap.allocate(DefaultSlabSize - 1);
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+}
+
+TEST(BumpHeap, MovesTransferThePressureAccount)
+{
+    SlabPool pool;
+    SafepointRequests requests;
+    AllocationPressure pressure(requests, 1);
+    BumpHeap young(pool, value_collectible_ptr_tag, &pressure);
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+
+    requests.clear();
+    pressure.reset();
+    BumpHeap moved(std::move(young));
+    moved.allocate(LargeAllocationSize);
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+
+    requests.clear();
+    pressure.reset();
+    BumpHeap destination(pool, value_collectible_ptr_tag);
+    destination = std::move(moved);
+    EXPECT_FALSE(requests.pending());
+    destination.allocate(LargeAllocationSize);
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+
+    requests.clear();
+    pressure.reset();
+    destination = BumpHeap(pool, value_collectible_ptr_tag);
+    destination.allocate(LargeAllocationSize);
+    EXPECT_FALSE(requests.pending());
+}
+
 TEST(BumpHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
 {
     SlabPool pool(SlabLookupGranuleSize);

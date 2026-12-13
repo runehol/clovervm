@@ -623,6 +623,14 @@ namespace cl
         return result;
     }
 
+    BumpHeap *VirtualMachine::make_young_heap()
+    {
+        return young_heaps
+            .emplace_back(std::make_unique<BumpHeap>(
+                slab_pool, value_collectible_ptr_tag, &allocation_pressure_))
+            .get();
+    }
+
     StableHeap *VirtualMachine::make_stable_heap()
     {
         return stable_heaps
