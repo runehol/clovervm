@@ -35,8 +35,8 @@ namespace cl
             {
                 case 0:
                     return nullptr;
-                case value_refcounted_ptr_tag:
-                case value_interned_ptr_tag:
+                case value_collectible_ptr_tag:
+                case value_immortal_ptr_tag:
                     return std::bit_cast<HeapObject *>(bits);
             }
             assert(false && "invalid reference cell encoding");

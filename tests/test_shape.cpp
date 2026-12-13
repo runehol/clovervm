@@ -2370,7 +2370,7 @@ TEST(ConstructorAllocatorSelection, OSErrorRebuildsDoNotAllocateImmortalHelpers)
             Value constant = code->constant_table[index].value();
             if(has_native_layout<CodeObject>(constant))
             {
-                EXPECT_TRUE(constant.is_refcounted_ptr());
+                EXPECT_TRUE(constant.is_collectible_ptr());
                 ++helpers;
             }
         }
@@ -2413,7 +2413,7 @@ TEST(ConstructorAllocatorSelection, IOBaseRebuildsUseReclaimableAllocator)
             Value constant = code->constant_table[idx].value();
             if(has_native_layout<CodeObject>(constant))
             {
-                EXPECT_TRUE(constant.is_refcounted_ptr());
+                EXPECT_TRUE(constant.is_collectible_ptr());
                 ++helpers;
             }
         }

@@ -90,7 +90,7 @@ TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)
                        : context.vm().object_class();
         }
         EXPECT_EQ(NativeLayoutId::Shape, original->native_layout_id());
-        if(heap_ptr_is_refcounted(original))
+        if(heap_ptr_is_collectible(original))
         {
             return replacement_shape;
         }

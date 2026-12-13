@@ -43,8 +43,8 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     SlabPool pool;
-    BumpHeap sources(pool, value_refcounted_ptr_tag);
-    BumpHeap old(pool, value_refcounted_ptr_tag);
+    BumpHeap sources(pool, value_collectible_ptr_tag);
+    BumpHeap old(pool, value_collectible_ptr_tag);
     StableHeap non_moving(pool);
     auto cleanup = test::retire_stable_on_exit(non_moving);
     EvacuationDestinations destinations(old, non_moving);
@@ -97,7 +97,7 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtents)
     ThreadState::ActivationScope activation_scope(context.thread());
     TValue<Float> child(context.thread()->make_object_value<Float>(3.5));
     SlabPool pool;
-    BumpHeap sources(pool, value_refcounted_ptr_tag);
+    BumpHeap sources(pool, value_collectible_ptr_tag);
     for(size_t count: {size_t{0}, size_t{1}, size_t{5}})
     {
         auto *source =
@@ -107,7 +107,7 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtents)
             source->initialize_item_unchecked(index, child.raw_value());
         }
         {
-            BumpHeap old(pool, value_refcounted_ptr_tag);
+            BumpHeap old(pool, value_collectible_ptr_tag);
             StableHeap non_moving(pool);
             auto cleanup = test::retire_stable_on_exit(non_moving);
             EvacuationDestinations destinations(old, non_moving);
@@ -143,13 +143,13 @@ TEST(GCEvacuationDestinations, BorrowsPopulatedSpacesAcrossGrowthAndTeardown)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     SlabPool pool;
-    BumpHeap sources(pool, value_refcounted_ptr_tag);
+    BumpHeap sources(pool, value_collectible_ptr_tag);
     auto *source =
         construct_object<Float>(sources, context.vm().float_class(), 1.5);
     OverflowSlots *overflow =
         context.thread()->make_internal_raw<OverflowSlots>(0u, 2u);
     source->overflow_storage = overflow;
-    BumpHeap old(pool, value_refcounted_ptr_tag);
+    BumpHeap old(pool, value_collectible_ptr_tag);
     StableHeap non_moving(pool);
     auto cleanup = test::retire_stable_on_exit(non_moving);
     Float *first_old;

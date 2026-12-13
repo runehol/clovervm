@@ -112,7 +112,7 @@ namespace cl
         for(auto *obj: objects)
         {
             ASSERT_TRUE(pool.contains_active_address_for_testing(obj));
-            EXPECT_TRUE(heap_ptr_is_refcounted(obj));
+            EXPECT_TRUE(heap_ptr_is_collectible(obj));
             EXPECT_TRUE(obj->is_non_moving());
         }
         EXPECT_NE(SlabAllocator::from_object(first),

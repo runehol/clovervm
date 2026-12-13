@@ -251,7 +251,7 @@ namespace cl
 
             // if both are interned, that's good enough
             if((a.raw_value().as.integer & b.raw_value().as.integer) &
-               value_interned_ptr_tag)
+               value_immortal_ptr_tag)
             {
                 return false;
             }

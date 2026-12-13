@@ -17,7 +17,7 @@ namespace cl::test
         auto add = [&](HeapReferenceSlot slot) {
             HeapObject *object = slot.load_pointer();
             if((reinterpret_cast<uintptr_t>(object) & value_ptr_mask) ==
-               value_refcounted_ptr_tag)
+               value_collectible_ptr_tag)
                 roots.insert(object);
         };
         visit_managed_frame_root_slots(thread, thread.published_frame(), add);

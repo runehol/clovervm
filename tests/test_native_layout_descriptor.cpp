@@ -833,7 +833,7 @@ TEST(NativeHandle, HandlesUseFrameCellsThenOverflowStorage)
         (void)allocate_handle(&handle_context, Value::from_smi(int64_t(idx)));
     }
     ASSERT_TRUE(frame_cells[native_handle_detail::frame_handle_cell_count - 1]
-                    .is_refcounted_ptr());
+                    .is_collectible_ptr());
     ASSERT_EQ(NativeLayoutId::HandleChunk,
               frame_cells[native_handle_detail::frame_handle_cell_count - 1]
                   .as.ptr->native_layout_id());
@@ -873,7 +873,7 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
         Value chunk_value =
             *(thread->clover_frame_frontier() +
               native_handle_detail::frame_handle_cell_count - 1);
-        ASSERT_TRUE(chunk_value.is_refcounted_ptr());
+        ASSERT_TRUE(chunk_value.is_collectible_ptr());
 
         overflow_float = thread->make_object_value<Float>(2.5).extract();
         clover_handle overflow_handle =

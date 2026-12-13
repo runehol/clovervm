@@ -124,8 +124,8 @@ constexpr uint32_t valid_tagged_value_set_bits =
     tagged_value_set_bit(value_boolean_tag) |
     tagged_value_set_bit(value_not_implemented) |
     tagged_value_set_bit(value_ellipsis) |
-    tagged_value_set_bit(value_interned_ptr_tag) |
-    tagged_value_set_bit(value_refcounted_ptr_tag);
+    tagged_value_set_bit(value_immortal_ptr_tag) |
+    tagged_value_set_bit(value_collectible_ptr_tag);
 ```
 
 The construction API reflects the sources of facts:

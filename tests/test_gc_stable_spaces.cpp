@@ -35,8 +35,8 @@ TEST(GCStableSpaces, SelectsExistingSlabsAcrossHeaps)
     auto retire_first = test::retire_stable_on_exit(first);
     auto retire_second = test::retire_stable_on_exit(second);
     auto retire_outside = test::retire_stable_on_exit(outside);
-    BumpHeap moving(pool, value_refcounted_ptr_tag);
-    BumpHeap immortal(pool, value_interned_ptr_tag);
+    BumpHeap moving(pool, value_collectible_ptr_tag);
+    BumpHeap immortal(pool, value_immortal_ptr_tag);
     char *small = first.allocate(32);
     char *medium = first.allocate(64);
     char *oversized = second.allocate(DefaultSlabSize + 1);
@@ -113,7 +113,7 @@ TEST(GCStableSpaces, GrowthParticipatesOnlyInNextCollection)
     auto retire = test::retire_stable_on_exit(heap);
     constexpr size_t stride = 16 * 1024;
     constexpr size_t count =
-        (DefaultSlabSize - value_refcounted_ptr_tag) / stride;
+        (DefaultSlabSize - value_collectible_ptr_tag) / stride;
     char *first = heap.allocate(stride);
     for(size_t i = 1; i < count; ++i)
     {
@@ -156,7 +156,7 @@ TEST(GCStableSpaces, RecycledSlabStartsOutsideCollection)
     auto retire = test::retire_stable_on_exit(heap);
     SlabAllocator *slab = pool.acquire_slab();
     EXPECT_FALSE(slab->is_participating_in_collection());
-    slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag, 32);
+    slab->initialize(SlabMode::Stable, value_collectible_ptr_tag, 32);
     slab->stable_begin_collection();
     slab->stable_scratch_bitmap().clear(0);
     slab->stable_end_collection();
@@ -180,7 +180,7 @@ TEST(GCStableSpacesDeathTest, RejectsInvalidParticipation)
     SlabPool pool;
     SlabAllocator *slab = pool.acquire_slab();
     EXPECT_DEATH(slab->stable_begin_collection(), "SlabMode::Stable");
-    slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag, 32);
+    slab->initialize(SlabMode::Stable, value_collectible_ptr_tag, 32);
     EXPECT_DEATH(slab->stable_end_collection(), "participating_in_collection");
     EXPECT_DEATH(slab->stable_scratch_bitmap(), "participating_in_collection");
     slab->stable_begin_collection();

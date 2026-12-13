@@ -14,8 +14,8 @@ namespace cl
     enum class ValueStorageClass
     {
         Inline,
-        InternedPtr,
-        RefcountedPtr
+        ImmortalPtr,
+        CollectiblePtr
     };
 
     class Value
@@ -150,10 +150,10 @@ namespace cl
             {
                 case 0:
                     return ValueStorageClass::Inline;
-                case value_interned_ptr_tag:
-                    return ValueStorageClass::InternedPtr;
-                case value_refcounted_ptr_tag:
-                    return ValueStorageClass::RefcountedPtr;
+                case value_immortal_ptr_tag:
+                    return ValueStorageClass::ImmortalPtr;
+                case value_collectible_ptr_tag:
+                    return ValueStorageClass::CollectiblePtr;
                 default:
                     __builtin_unreachable();
             }
@@ -166,14 +166,14 @@ namespace cl
 
         bool is_ptr() const { return (as.integer & value_ptr_mask) != 0; }
 
-        bool is_interned_ptr() const
+        bool is_immortal_ptr() const
         {
-            return storage_class() == ValueStorageClass::InternedPtr;
+            return storage_class() == ValueStorageClass::ImmortalPtr;
         }
 
-        bool is_refcounted_ptr() const
+        bool is_collectible_ptr() const
         {
-            return storage_class() == ValueStorageClass::RefcountedPtr;
+            return storage_class() == ValueStorageClass::CollectiblePtr;
         }
 
         int64_t get_smi() const

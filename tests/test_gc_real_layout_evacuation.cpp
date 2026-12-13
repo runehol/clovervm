@@ -167,7 +167,7 @@ namespace
     TEST(GCRealLayoutEvacuation, MinorUsesRememberedSlotsAndRetainsDestinations)
     {
         SlabPool pool;
-        BumpHeap old(pool, value_refcounted_ptr_tag);
+        BumpHeap old(pool, value_collectible_ptr_tag);
         StableHeap non_moving(pool);
         auto cleanup = test::retire_stable_on_exit(non_moving);
         auto *old_owner = make_slots(old, 1, HeapGenerationState::Old);
@@ -181,7 +181,7 @@ namespace
         RememberedSet remembered;
         WeakRoot dead{nullptr};
         {
-            BumpHeap nursery(pool, value_refcounted_ptr_tag);
+            BumpHeap nursery(pool, value_collectible_ptr_tag);
             auto *first = make_slots(nursery, 3, HeapGenerationState::Young);
             auto *second = make_slots(nursery, 1, HeapGenerationState::Young);
             dead.target = make_slots(nursery, 0, HeapGenerationState::Young);
@@ -253,7 +253,7 @@ namespace
     TEST(GCRealLayoutEvacuation, SuccessiveMinorsConsumeHandedOffOwners)
     {
         SlabPool pool;
-        BumpHeap old(pool, value_refcounted_ptr_tag);
+        BumpHeap old(pool, value_collectible_ptr_tag);
         StableHeap non_moving(pool);
         auto cleanup = test::retire_stable_on_exit(non_moving);
         auto *owner = make_slots(old, 2, HeapGenerationState::Old);
@@ -265,7 +265,7 @@ namespace
         for(size_t iteration = 0; iteration < 2; ++iteration)
         {
             {
-                BumpHeap nursery(pool, value_refcounted_ptr_tag);
+                BumpHeap nursery(pool, value_collectible_ptr_tag);
                 auto *dead = make_slots(nursery, 0, HeapGenerationState::Young);
                 auto *live = make_slots(nursery, 1, HeapGenerationState::Young);
                 connect(live, 0, live);
@@ -360,8 +360,8 @@ namespace
         SlabPool pool;
         StableHeap stable(pool);
         auto cleanup = test::retire_stable_on_exit(stable);
-        BumpHeap next_old(pool, value_refcounted_ptr_tag);
-        BumpHeap nursery(pool, value_refcounted_ptr_tag);
+        BumpHeap next_old(pool, value_collectible_ptr_tag);
+        BumpHeap nursery(pool, value_collectible_ptr_tag);
         auto *dead = make_slots(stable, 1, HeapGenerationState::Old);
         auto *owner = make_slots(stable, 1, HeapGenerationState::Old);
         dead->make_non_moving();
@@ -447,7 +447,7 @@ namespace
         SlabPool pool;
         StableHeap stable(pool);
         auto cleanup = test::retire_stable_on_exit(stable);
-        BumpHeap old(pool, value_refcounted_ptr_tag);
+        BumpHeap old(pool, value_collectible_ptr_tag);
         EvacuationDestinations destinations(old, stable);
         auto placement = [](HeapObject *) { return CopyDestination::Stable; };
 
@@ -463,7 +463,7 @@ namespace
         WeakRoot weak{nullptr};
         HeapObject *root = owner;
         {
-            BumpHeap nursery(pool, value_refcounted_ptr_tag);
+            BumpHeap nursery(pool, value_collectible_ptr_tag);
             auto *a = make_slots(nursery, capacity, HeapGenerationState::Young);
             auto *b = make_slots(nursery, capacity, HeapGenerationState::Young);
             auto *large = make_slots(nursery, 9000, HeapGenerationState::Young);
@@ -550,7 +550,7 @@ namespace
     TEST(GCRealLayoutEvacuation, FullRepairsImmortalOwnerWithoutSweepingIt)
     {
         SlabPool pool;
-        BumpHeap old(pool, value_refcounted_ptr_tag);
+        BumpHeap old(pool, value_collectible_ptr_tag);
         StableHeap stable(pool);
         auto cleanup = test::retire_stable_on_exit(stable);
         test::VmTestContext context;
@@ -569,7 +569,7 @@ namespace
         WeakRoot weak_immortal{immortal};
         WeakRoot weak_dead{dead};
         {
-            BumpHeap nursery(pool, value_refcounted_ptr_tag);
+            BumpHeap nursery(pool, value_collectible_ptr_tag);
             auto *young = make_slots(nursery, 1, HeapGenerationState::Young);
             connect(immortal, 0, young);
             connect(young, 0, live);
@@ -620,7 +620,7 @@ namespace
             EXPECT_EQ(1u, retired);
         }
         EXPECT_EQ(immortal, weak_immortal.target);
-        EXPECT_TRUE(heap_ptr_is_interned(immortal));
+        EXPECT_TRUE(heap_ptr_is_immortal(immortal));
         auto *copy = static_cast<OverflowSlots *>(edge(immortal, 0));
         ASSERT_EQ(live, edge(copy, 0));
         EXPECT_EQ(Value::from_smi(42), live->get(0));
@@ -728,7 +728,7 @@ namespace
     TEST(GCRealLayoutEvacuation, FullRepairsMixedCyclesAndRealWeakRoots)
     {
         SlabPool pool;
-        BumpHeap next_old(pool, value_refcounted_ptr_tag);
+        BumpHeap next_old(pool, value_collectible_ptr_tag);
         StableHeap non_moving(pool);
         auto cleanup = test::retire_stable_on_exit(non_moving);
         auto *owner = make_slots(non_moving, 1, HeapGenerationState::Old);
@@ -741,8 +741,8 @@ namespace
         WeakRoot fixed{dead_fixed};
         WeakRoot fresh{nullptr};
         {
-            BumpHeap nursery(pool, value_refcounted_ptr_tag);
-            BumpHeap previous_old(pool, value_refcounted_ptr_tag);
+            BumpHeap nursery(pool, value_collectible_ptr_tag);
+            BumpHeap previous_old(pool, value_collectible_ptr_tag);
             auto *first = make_slots(nursery, 2, HeapGenerationState::Young);
             auto *second =
                 make_slots(previous_old, 1, HeapGenerationState::Old);
@@ -827,12 +827,12 @@ namespace
     {
         constexpr uint32_t capacity = 65536;
         SlabPool pool;
-        BumpHeap old(pool, value_refcounted_ptr_tag);
+        BumpHeap old(pool, value_collectible_ptr_tag);
         StableHeap non_moving(pool);
         auto cleanup = test::retire_stable_on_exit(non_moving);
         HeapObject *root;
         {
-            BumpHeap nursery(pool, value_refcounted_ptr_tag);
+            BumpHeap nursery(pool, value_collectible_ptr_tag);
             std::array<OverflowSlots *, 4> objects;
             for(auto &object: objects)
             {
@@ -894,8 +894,8 @@ namespace
         auto *owner =
             context.vm().make_immortal_internal_raw<OverflowSlots>(0u, 1u);
         SlabPool pool;
-        BumpHeap nursery(pool, value_refcounted_ptr_tag);
-        BumpHeap old(pool, value_refcounted_ptr_tag);
+        BumpHeap nursery(pool, value_collectible_ptr_tag);
+        BumpHeap old(pool, value_collectible_ptr_tag);
         StableHeap stable(pool);
         auto *young = make_slots(nursery, 0, HeapGenerationState::Young);
         connect(owner, 0, young);
@@ -932,7 +932,7 @@ namespace
         connect(owner, 0, owner);
         WeakRoot weak{owner};
         SlabPool pool;
-        BumpHeap old(pool, value_refcounted_ptr_tag);
+        BumpHeap old(pool, value_collectible_ptr_tag);
         StableHeap stable(pool);
         EvacuationSources sources({});
         StableSpaces selected({});

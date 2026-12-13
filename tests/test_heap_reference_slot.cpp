@@ -69,8 +69,8 @@ TEST(HeapReferenceSlot, PreservesInternedPointerEncoding)
     ThreadState::ActivationScope activation(context.thread());
     auto original = context.vm().get_or_create_interned_string_value(L"old");
     auto replacement = context.vm().get_or_create_interned_string_value(L"new");
-    ASSERT_TRUE(original.raw_value().is_interned_ptr());
-    ASSERT_TRUE(replacement.raw_value().is_interned_ptr());
+    ASSERT_TRUE(original.raw_value().is_immortal_ptr());
+    ASSERT_TRUE(replacement.raw_value().is_immortal_ptr());
     Value value = original.raw_value();
     String *pointer = original.extract();
 

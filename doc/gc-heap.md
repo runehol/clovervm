@@ -27,9 +27,9 @@ slabs for reuse. The allocator that takes a slab from the pool
 calls `initialize` before installing it as its current slab or allocating from
 it.
 
-`StableHeap` uses the collectible offset (16 bytes, `value_refcounted_ptr_tag`)
+`StableHeap` uses the collectible offset (16 bytes, `value_collectible_ptr_tag`)
 for ordinary and dedicated slabs. The VM passes the immortal offset (8 bytes,
-`value_interned_ptr_tag`) to its shared, lazily created `BumpHeap`. These
+`value_immortal_ptr_tag`) to its shared, lazily created `BumpHeap`. These
 [offsets](value-representation.md#tag-table) describe storage lifetime.
 The VM serializes immortal slab acquisition and byte reservation.
 Object construction runs after releasing the mutex. The ordinary and immortal allocators share

@@ -9704,7 +9704,7 @@ TEST(Interpreter, builtin_type_classes_are_vm_roots_and_builtins)
             expected.native_layout_id);
         ASSERT_NE(nullptr, cls);
         EXPECT_EQ(type_class, cls->get_shape()->get_class());
-        EXPECT_TRUE(heap_ptr_is_interned(cls));
+        EXPECT_TRUE(heap_ptr_is_immortal(cls));
         EXPECT_TRUE(cls->get_shape()->has_flag(ShapeFlag::IsClassObject));
         EXPECT_TRUE(cls->get_shape()->has_flag(ShapeFlag::IsImmutable));
         EXPECT_EQ(Value::not_present(),
@@ -9797,8 +9797,8 @@ TEST(Interpreter, builtin_type_classes_are_vm_roots_and_builtins)
     Value add_method = str_class->get_own_property(dunder_add_name);
     ASSERT_TRUE(has_native_layout<Function>(str_method));
     ASSERT_TRUE(has_native_layout<Function>(add_method));
-    EXPECT_TRUE(heap_ptr_is_interned(str_method.get_ptr<Object>()));
-    EXPECT_TRUE(heap_ptr_is_interned(add_method.get_ptr<Object>()));
+    EXPECT_TRUE(heap_ptr_is_immortal(str_method.get_ptr<Object>()));
+    EXPECT_TRUE(heap_ptr_is_immortal(add_method.get_ptr<Object>()));
     Optional<TValue<String>> str_docstring =
         native_cast<Function>(str_method)->docstring.value();
     Optional<TValue<String>> add_docstring =
@@ -11781,7 +11781,7 @@ static void check_method_load_return_safepoint(
     EXPECT_EQ(Bytecode::FinishLoadMethod, Bytecode(code->code[pc_offset]));
     EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset), record.resume_pc);
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
-    ASSERT_TRUE(accumulator.is_refcounted_ptr());
+    ASSERT_TRUE(accumulator.is_collectible_ptr());
     for(Value *slot = record.frame_low();
         slot < thread->clover_frame_sentinel(); ++slot)
     {
@@ -12215,7 +12215,7 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
     EXPECT_EQ(record.frame_low(), prefix - 1);
     EXPECT_TRUE(prefix[0].is_smi());
     Value saved_operand = prefix[-1];
-    ASSERT_TRUE(saved_operand.is_refcounted_ptr());
+    ASSERT_TRUE(saved_operand.is_collectible_ptr());
     HeapObject *object = saved_operand.as.ptr;
     auto roots = cl::test::collect_thread_roots(*thread);
     EXPECT_TRUE(roots.contains(object));
@@ -12622,8 +12622,8 @@ True
             ASSERT_GE(held_reg, 0);
             Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
             Value argument = fp[code->encode_reg(0)];
-            ASSERT_TRUE(held.is_refcounted_ptr());
-            ASSERT_TRUE(argument.is_refcounted_ptr());
+            ASSERT_TRUE(held.is_collectible_ptr());
+            ASSERT_TRUE(argument.is_collectible_ptr());
 
             auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(held.as.ptr));
@@ -12732,7 +12732,7 @@ True
                     interned_string(L"held"));
             ASSERT_GE(held_reg, 0);
             Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
-            ASSERT_TRUE(held.is_refcounted_ptr());
+            ASSERT_TRUE(held.is_collectible_ptr());
             auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(held.as.ptr));
         },

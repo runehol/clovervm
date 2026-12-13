@@ -68,7 +68,7 @@ namespace cl::gc
 
         bool is_selected(Object *object) const
         {
-            if(heap_ptr_is_interned(object))
+            if(heap_ptr_is_immortal(object))
             {
                 return stable_ != nullptr;
             }
@@ -125,7 +125,7 @@ namespace cl::gc
         bool try_mark(Object *object)
         {
             assert(object != nullptr);
-            if(heap_ptr_is_interned(object))
+            if(heap_ptr_is_immortal(object))
             {
                 return visited_immortals_.insert(object).second;
             }
@@ -140,7 +140,7 @@ namespace cl::gc
         bool is_alive(Object *object) const
         {
             assert(is_selected(object) && !is_movable(object));
-            return heap_ptr_is_interned(object) || is_marked(object);
+            return heap_ptr_is_immortal(object) || is_marked(object);
         }
 
         bool is_marked(Object *object) const
@@ -149,7 +149,7 @@ namespace cl::gc
             {
                 return false;
             }
-            if(heap_ptr_is_interned(object))
+            if(heap_ptr_is_immortal(object))
             {
                 return visited_immortals_.contains(object);
             }

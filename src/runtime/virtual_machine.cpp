@@ -539,7 +539,7 @@ namespace cl
         if(immortal_allocator == nullptr)
         {
             immortal_allocator =
-                std::make_unique<BumpHeap>(slab_pool, value_interned_ptr_tag);
+                std::make_unique<BumpHeap>(slab_pool, value_immortal_ptr_tag);
         }
         return immortal_allocator->allocate(n_bytes);
     }

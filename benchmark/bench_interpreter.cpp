@@ -241,18 +241,18 @@ namespace
             {"benchmark/global_write.py",
              {benchmark_cpp::global_write_run,
               benchmark_cpp::global_write_items}},
-            {"benchmark/global_refcounted_write.py",
-             {benchmark_cpp::global_refcounted_write_run,
-              benchmark_cpp::global_refcounted_write_items}},
+            {"benchmark/global_collectible_write.py",
+             {benchmark_cpp::global_collectible_write_run,
+              benchmark_cpp::global_collectible_write_items}},
             {"benchmark/global_add_delete.py",
              {benchmark_cpp::global_add_delete_run,
               benchmark_cpp::global_add_delete_items}},
             {"benchmark/function_default_varargs.py",
              {benchmark_cpp::function_default_varargs_run,
               benchmark_cpp::function_default_varargs_items}},
-            {"benchmark/instance_attribute_refcounted_write.py",
-             {benchmark_cpp::instance_attribute_refcounted_write_run,
-              benchmark_cpp::instance_attribute_refcounted_write_items}},
+            {"benchmark/instance_attribute_collectible_write.py",
+             {benchmark_cpp::instance_attribute_collectible_write_run,
+              benchmark_cpp::instance_attribute_collectible_write_items}},
             {"benchmark/method_call_class_attribute_write.py",
              {benchmark_cpp::method_call_class_attribute_write_run,
               benchmark_cpp::method_call_class_attribute_write_items}},
@@ -1410,13 +1410,13 @@ BENCHMARK_TEMPLATE(BM_GlobalWrite, CloverProgram)
     ->Arg(100000);
 
 template <typename Program>
-static void BM_GlobalRefcountedWrite(benchmark::State &state)
+static void BM_GlobalCollectibleWrite(benchmark::State &state)
 {
-    run_benchmark_case<Program>(state, "benchmark/global_refcounted_write.py",
+    run_benchmark_case<Program>(state, "benchmark/global_collectible_write.py",
                                 state.range(0));
 }
-BENCHMARK_TEMPLATE(BM_GlobalRefcountedWrite, CloverProgram)
-    ->Name("BM_GlobalRefcountedWrite")
+BENCHMARK_TEMPLATE(BM_GlobalCollectibleWrite, CloverProgram)
+    ->Name("BM_GlobalCollectibleWrite")
     ->Arg(100000);
 
 template <typename Program>
@@ -1440,14 +1440,14 @@ BENCHMARK_TEMPLATE(BM_FunctionDefaultVarargs, CloverProgram)
     ->Arg(100000);
 
 template <typename Program>
-static void BM_InstanceAttributeRefcountedWrite(benchmark::State &state)
+static void BM_InstanceAttributeCollectibleWrite(benchmark::State &state)
 {
     run_benchmark_case<Program>(
-        state, "benchmark/instance_attribute_refcounted_write.py",
+        state, "benchmark/instance_attribute_collectible_write.py",
         state.range(0));
 }
-BENCHMARK_TEMPLATE(BM_InstanceAttributeRefcountedWrite, CloverProgram)
-    ->Name("BM_InstanceAttributeRefcountedWrite")
+BENCHMARK_TEMPLATE(BM_InstanceAttributeCollectibleWrite, CloverProgram)
+    ->Name("BM_InstanceAttributeCollectibleWrite")
     ->Arg(100000);
 
 template <typename Program>

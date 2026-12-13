@@ -22,7 +22,7 @@ namespace cl
         if(available_slabs.empty())
         {
             SlabAllocator *slab = pool.acquire_slab();
-            slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag,
+            slab->initialize(SlabMode::Stable, value_collectible_ptr_tag,
                              stride);
             slabs.push_back(slab);
             current_slab = slab;

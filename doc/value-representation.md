@@ -132,11 +132,11 @@ the exception propagation protocol.
 ## Heap Pointers
 
 The pointer bits identify storage without reading the object header.
-`Value::storage_class()` retains two historical enum names for pointers.
+`Value::storage_class()` distinguishes two pointer classes.
 
-- `RefcountedPtr` identifies ordinary collectible storage. The VM allocates
+- `CollectiblePtr` identifies ordinary collectible storage. The VM allocates
   these objects in stable slots and determines liveness by tracing.
-- `InternedPtr` identifies immortal storage. The collector still scans reachable
+- `ImmortalPtr` identifies immortal storage. The collector still scans reachable
   immortal owners for outgoing references.
 
 Neither tag encodes a generation. The eight-byte [heap header](heap-object-metadata.md)

@@ -42,12 +42,12 @@ namespace cl
     char *StableHeap::allocate_oversized(size_t allocated_bytes)
     {
         size_t stride = checked_round_up(allocated_bytes, MinStride);
-        size_t extent = checked_add(stride, value_refcounted_ptr_tag);
+        size_t extent = checked_add(stride, value_collectible_ptr_tag);
         size_t mapping_size = checked_round_up(extent, SlabLookupGranuleSize);
         // Lookup-granule padding is smaller than the stride. The OS handles
         // host-page padding outside these logical slot bounds.
         SlabAllocator *slab = pool.acquire_slab(mapping_size);
-        slab->initialize(SlabMode::Stable, value_refcounted_ptr_tag, stride);
+        slab->initialize(SlabMode::Stable, value_collectible_ptr_tag, stride);
         oversized_slabs.push_back(slab);
         if(pressure)
             pressure->account(slab->size());

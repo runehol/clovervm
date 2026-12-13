@@ -101,20 +101,20 @@ namespace cl::jit
         EXPECT_TRUE(exact_float.is_subset_of(TaggedValueSet::pointer()));
         EXPECT_TRUE(exact_float.is_disjoint_from(exact_string));
 
-        TaggedValueSet refcounted_float = exact_float.intersect(
-            TaggedValueSet::from_inline_tag(value_refcounted_ptr_tag));
-        TaggedValueSet interned_float = exact_float.intersect(
-            TaggedValueSet::from_inline_tag(value_interned_ptr_tag));
-        EXPECT_EQ(tagged_value_set_bit(value_refcounted_ptr_tag),
-                  refcounted_float.bits());
-        EXPECT_EQ(tagged_value_set_bit(value_interned_ptr_tag),
-                  interned_float.bits());
-        ASSERT_TRUE(refcounted_float.exact_shape().has_value());
-        ASSERT_TRUE(interned_float.exact_shape().has_value());
-        EXPECT_EQ(float_shape, *refcounted_float.exact_shape());
-        EXPECT_EQ(float_shape, *interned_float.exact_shape());
-        EXPECT_TRUE(refcounted_float.is_disjoint_from(interned_float));
-        EXPECT_EQ(exact_float, refcounted_float.merge(interned_float));
+        TaggedValueSet collectible_float = exact_float.intersect(
+            TaggedValueSet::from_inline_tag(value_collectible_ptr_tag));
+        TaggedValueSet immortal_float = exact_float.intersect(
+            TaggedValueSet::from_inline_tag(value_immortal_ptr_tag));
+        EXPECT_EQ(tagged_value_set_bit(value_collectible_ptr_tag),
+                  collectible_float.bits());
+        EXPECT_EQ(tagged_value_set_bit(value_immortal_ptr_tag),
+                  immortal_float.bits());
+        ASSERT_TRUE(collectible_float.exact_shape().has_value());
+        ASSERT_TRUE(immortal_float.exact_shape().has_value());
+        EXPECT_EQ(float_shape, *collectible_float.exact_shape());
+        EXPECT_EQ(float_shape, *immortal_float.exact_shape());
+        EXPECT_TRUE(collectible_float.is_disjoint_from(immortal_float));
+        EXPECT_EQ(exact_float, collectible_float.merge(immortal_float));
 
         TaggedValueSet float_or_smi = exact_float.merge(TaggedValueSet::smi());
         // The current domain cannot constrain only the pointer arm of a mixed

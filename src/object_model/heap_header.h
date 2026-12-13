@@ -94,8 +94,8 @@ namespace cl
             std::memcpy(&encoded, this, sizeof(encoded));
             uintptr_t address = encoded & ~uintptr_t{generation_mask};
             [[maybe_unused]] uintptr_t tag = address & value_tag_mask;
-            assert(tag == value_refcounted_ptr_tag ||
-                   tag == value_interned_ptr_tag);
+            assert(tag == value_collectible_ptr_tag ||
+                   tag == value_immortal_ptr_tag);
             auto *target = reinterpret_cast<HeapObject *>(address);
             assert(target != nullptr);
             return target;
@@ -110,8 +110,8 @@ namespace cl
             assert(target != nullptr);
             uintptr_t address = reinterpret_cast<uintptr_t>(target);
             [[maybe_unused]] uintptr_t tag = address & value_tag_mask;
-            assert(tag == value_refcounted_ptr_tag ||
-                   tag == value_interned_ptr_tag);
+            assert(tag == value_collectible_ptr_tag ||
+                   tag == value_immortal_ptr_tag);
             uintptr_t encoded = address | static_cast<uintptr_t>(generation());
             std::memcpy(this, &encoded, sizeof(encoded));
         }
@@ -127,8 +127,8 @@ namespace cl
 
     static_assert(std::endian::native == std::endian::little);
     static_assert(sizeof(HeapObject *) == sizeof(uint64_t));
-    static_assert((value_refcounted_ptr_tag & 0x07) == 0);
-    static_assert((value_interned_ptr_tag & 0x07) == 0);
+    static_assert((value_collectible_ptr_tag & 0x07) == 0);
+    static_assert((value_immortal_ptr_tag & 0x07) == 0);
     static_assert(sizeof(HeapHeader) == 8);
     static_assert(sizeof(uintptr_t) == sizeof(HeapHeader));
     static_assert(alignof(HeapHeader) == 8);

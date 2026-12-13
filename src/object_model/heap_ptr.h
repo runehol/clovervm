@@ -8,16 +8,16 @@
 
 namespace cl
 {
-    static inline bool heap_ptr_is_refcounted(HeapObject *obj)
+    static inline bool heap_ptr_is_collectible(HeapObject *obj)
     {
         return (reinterpret_cast<uintptr_t>(obj) & value_ptr_mask) ==
-               value_refcounted_ptr_tag;
+               value_collectible_ptr_tag;
     }
 
-    static inline bool heap_ptr_is_interned(HeapObject *obj)
+    static inline bool heap_ptr_is_immortal(HeapObject *obj)
     {
         return (reinterpret_cast<uintptr_t>(obj) & value_ptr_mask) ==
-               value_interned_ptr_tag;
+               value_immortal_ptr_tag;
     }
 
     template <typename T> class HeapPtr

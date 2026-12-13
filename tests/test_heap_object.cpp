@@ -136,7 +136,7 @@ TEST(HeapObjectHeader, ForwardingPreservesGenerationAndRecoversExactPointer)
         // Only VM-tagged targets are admissible. Exercise both tags and all
         // higher low-byte address bits, including bits 6--7.
         uintptr_t tag = offset & value_tag_mask;
-        if(tag != value_refcounted_ptr_tag && tag != value_interned_ptr_tag)
+        if(tag != value_collectible_ptr_tag && tag != value_immortal_ptr_tag)
         {
             continue;
         }
@@ -173,7 +173,7 @@ TEST(HeapObjectHeader, ObjectForwardingTouchesOnlyContainedHeader)
     Record source;
     alignas(32) std::array<std::byte, 32 + sizeof(Record)> storage;
     Record *destination = std::construct_at(
-        reinterpret_cast<Record *>(storage.data() + value_refcounted_ptr_tag));
+        reinterpret_cast<Record *>(storage.data() + value_collectible_ptr_tag));
     destination->make_non_moving();
     source.set_generation_state(HeapGenerationState::Young);
     source.install_forwarding_target(destination);
@@ -195,7 +195,7 @@ TEST(HeapObjectHeaderDeathTest, NormalOnlyAccessorsRejectForwardedHeaders)
     HeapHeader source(NativeLayoutId::TestOnly);
     alignas(32) std::array<std::byte, 32> storage;
     auto *destination = reinterpret_cast<HeapObject *>(
-        storage.data() + value_refcounted_ptr_tag);
+        storage.data() + value_collectible_ptr_tag);
     source.install_forwarding_target(destination);
     EXPECT_EQ(HeapGenerationState::Old, source.generation());
     EXPECT_FALSE(source.is_non_moving());

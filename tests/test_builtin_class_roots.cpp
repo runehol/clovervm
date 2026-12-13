@@ -62,7 +62,7 @@ TEST(BuiltinClassRoots, CanonicalRootsSurvivePublicRebindingAndDeletion)
     EXPECT_EQ(1, std::count(original.begin(), original.end(), canonical));
     for(ClassObject *cls: original)
     {
-        EXPECT_TRUE(heap_ptr_is_interned(cls));
+        EXPECT_TRUE(heap_ptr_is_immortal(cls));
         EXPECT_EQ(cls, vm.builtin_class_by_name(cls->get_name()));
     }
     ModuleObject *builtins = vm.global_builtins_module().extract();
@@ -89,11 +89,11 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
     auto name = vm.get_or_create_interned_string_value(L"ResourceWarning");
     ClassObject *canonical = vm.builtin_class_by_name(name);
     Value mro = canonical->get_mro_value();
-    ASSERT_TRUE(heap_ptr_is_interned(canonical));
+    ASSERT_TRUE(heap_ptr_is_immortal(canonical));
     ASSERT_TRUE(canonical->is_non_moving());
-    ASSERT_TRUE(mro.is_refcounted_ptr());
+    ASSERT_TRUE(mro.is_collectible_ptr());
     Tuple *unrelated = vm.make_immortal_object_raw<Tuple>(0);
-    ASSERT_TRUE(heap_ptr_is_interned(unrelated));
+    ASSERT_TRUE(heap_ptr_is_immortal(unrelated));
 
     ModuleObject *builtins = vm.global_builtins_module().extract();
     ASSERT_EQ(Value::from_oop(canonical), builtins->get_own_property(name));
@@ -154,7 +154,7 @@ TEST(BuiltinClassRoots, RewritesChildCellsWithoutMovingClassOrChangingMap)
     ClassObject *cls = vm.builtin_class_by_name(name);
     TValue<Tuple> original(
         TValue<Tuple>::from_value_assumed(cls->get_mro_value()));
-    ASSERT_TRUE(original.raw_value().is_refcounted_ptr());
+    ASSERT_TRUE(original.raw_value().is_collectible_ptr());
     TValue<Tuple> replacement(
         thread.make_object_value<Tuple>(original.extract()->size()));
     for(size_t index = 0; index < original.extract()->size(); ++index)

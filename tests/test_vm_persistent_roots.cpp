@@ -100,8 +100,8 @@ TEST(VMPersistentRoots, CachedHelperRewritesAreGetterVisibleAndRCNeutral)
     {
         auto candidate =
             std::find_if(helpers.begin(), helpers.end(), [&](Function *other) {
-                return other != source && heap_ptr_is_interned(other) ==
-                                              heap_ptr_is_interned(source);
+                return other != source && heap_ptr_is_immortal(other) ==
+                                              heap_ptr_is_immortal(source);
             });
         ASSERT_NE(helpers.end(), candidate);
         Function *replacement = *candidate;

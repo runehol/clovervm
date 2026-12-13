@@ -2002,7 +2002,7 @@ def run(fail):
                         interned_string(L"held"));
                 ASSERT_GE(held_reg, 0);
                 Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
-                ASSERT_TRUE(held.is_refcounted_ptr());
+                ASSERT_TRUE(held.is_collectible_ptr());
                 auto roots = cl::test::collect_thread_roots(*current_thread);
                 EXPECT_TRUE(roots.contains(held.as.ptr));
 
