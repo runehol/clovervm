@@ -11827,61 +11827,70 @@ with_property = WithProperty()
         thread, thread->make_object_value<Function>(
                     TValue<CodeObject>::from_oop(test.code),
                     Optional<TValue<String>>::none()));
+    auto cache =
+        [](TValue<Function> loader) -> const AttributeReadInlineCache & {
+        return loader.extract()
+            ->code_object.extract()
+            ->inline_caches.attribute_read_caches[0];
+    };
     auto check_pair = [&](Value base, Value callable, Value receiver) {
-        EXPECT_EQ(callable, thread->call_clovervm_function(load.value(), base,
-                                                           Value::False()));
-        EXPECT_EQ(receiver, thread->call_clovervm_function(load.value(), base,
-                                                           Value::True()));
+        StackRoot<Value> target(thread, base);
+        StackRoot<Value> expected_callable(thread, callable);
+        StackRoot<Value> expected_receiver(thread, receiver);
+        Value actual_callable = thread->call_clovervm_function(
+            load.value(), target.value(), Value::False());
+        EXPECT_EQ(expected_callable.value(), actual_callable);
+        Value actual_receiver = thread->call_clovervm_function(
+            load.value(), target.value(), Value::True());
+        EXPECT_EQ(expected_receiver.value(), actual_receiver);
     };
 
-    Value function = global(L"function");
     Value instance = global(L"instance");
-    Value child = global(L"Child");
-    check_pair(instance, function, instance);
-    EXPECT_TRUE(
-        test.code->inline_caches.attribute_read_caches[0].matches(instance));
-    check_pair(global(L"shadow"), function, Value::not_present());
+    check_pair(instance, global(L"function"), instance);
+    EXPECT_TRUE(cache(load.value()).matches(global(L"instance")));
+    check_pair(global(L"shadow"), global(L"function"), Value::not_present());
     check_pair(global(L"own_wrapper"), global(L"static_wrapper"),
                Value::not_present());
-    Value static_base = global(L"static");
-    check_pair(static_base, function, Value::not_present());
+    check_pair(global(L"static"), global(L"function"), Value::not_present());
 
-    auto &cache = test.code->inline_caches.attribute_read_caches[0];
-    ASSERT_TRUE(cache.matches(static_base));
-    EXPECT_EQ(AttributeReadPlanKind::StaticMethodGet, cache.plan.kind);
-    check_pair(child, function, Value::not_present());
+    ASSERT_TRUE(cache(load.value()).matches(global(L"static")));
+    EXPECT_EQ(AttributeReadPlanKind::StaticMethodGet,
+              cache(load.value()).plan.kind);
+    check_pair(global(L"Child"), global(L"function"), Value::not_present());
 
-    ASSERT_TRUE(cache.matches(child));
-    auto *base = native_cast<ClassObject>(global(L"Base"));
-    Shape *shape = base->get_shape();
-    auto method_name = interned_string(L"method");
-    ASSERT_TRUE(
-        base->set_own_property(method_name, global(L"wrapped")).value());
-    EXPECT_EQ(shape, base->get_shape());
-    EXPECT_FALSE(cache.matches(child));
-    for(Value receiver: {child, instance})
+    ASSERT_TRUE(cache(load.value()).matches(global(L"Child")));
+    auto base = [&] { return native_cast<ClassObject>(global(L"Base")); };
+    auto set_method = [&](Value value) {
+        return base()
+            ->set_own_property(interned_string(L"method"), value)
+            .value();
+    };
+    Shape *shape = base()->get_shape();
+    ASSERT_TRUE(set_method(global(L"wrapped")));
+    EXPECT_EQ(shape, base()->get_shape());
+    EXPECT_FALSE(cache(load.value()).matches(global(L"Child")));
+    for(const wchar_t *receiver: {L"Child", L"instance"})
     {
-        Value result = thread->call_clovervm_function(load.value(), receiver,
-                                                      Value::False());
+        Value result = thread->call_clovervm_function(
+            load.value(), global(receiver), Value::False());
         ASSERT_TRUE(has_native_layout<BoundMethod>(result));
-        auto *bound = native_cast<BoundMethod>(result);
-        EXPECT_EQ(function, bound->callable());
-        EXPECT_EQ(child, bound->receiver());
+        BoundMethod *bound = native_cast<BoundMethod>(result);
+        EXPECT_EQ(global(L"function"), bound->callable());
+        EXPECT_EQ(global(L"Child"), bound->receiver());
         EXPECT_EQ(Value::not_present(),
-                  thread->call_clovervm_function(load.value(), receiver,
+                  thread->call_clovervm_function(load.value(), global(receiver),
                                                  Value::True()));
     }
-    EXPECT_FALSE(cache.matches(child));
+    EXPECT_FALSE(cache(load.value()).matches(global(L"Child")));
 
-    ASSERT_TRUE(base->set_own_property(method_name, Value::None()).value());
-    check_pair(child, Value::None(), Value::not_present());
-    ASSERT_TRUE(
-        base->set_own_property(method_name, Value::NotImplemented()).value());
-    check_pair(child, Value::NotImplemented(), Value::not_present());
+    ASSERT_TRUE(set_method(Value::None()));
+    check_pair(global(L"Child"), Value::None(), Value::not_present());
+    ASSERT_TRUE(set_method(Value::NotImplemented()));
+    check_pair(global(L"Child"), Value::NotImplemented(), Value::not_present());
 
-    ASSERT_TRUE(base->set_own_property(method_name, function).value());
-    check_pair(child, function, Value::not_present());
-    EXPECT_TRUE(cache.matches(child));
+    ASSERT_TRUE(set_method(global(L"function")));
+    check_pair(global(L"Child"), global(L"function"), Value::not_present());
+    EXPECT_TRUE(cache(load.value()).matches(global(L"Child")));
 
     auto name =
         context.vm().get_or_create_interned_string_value(L"<attribute-load>");
@@ -11889,7 +11898,8 @@ with_property = WithProperty()
         &context.vm(), nullptr, context.vm().global_builtins_module(),
         thread->make_internal_raw<Scope>(nullptr), name);
     attr_builder.configure_positional_function(1);
-    uint8_t attr_name = attr_builder.allocate_constant(method_name).value();
+    uint8_t attr_name =
+        attr_builder.allocate_constant(interned_string(L"method")).value();
     attr_builder.emit_load_attr(0, 0, attr_name).value();
     attr_builder.emit_return(0).value();
     CodeObject *attr_code = attr_builder.finalize().value();
@@ -11898,32 +11908,34 @@ with_property = WithProperty()
                     TValue<CodeObject>::from_oop(attr_code),
                     Optional<TValue<String>>::none()));
 
-    Value mutable_protocol = global(L"MutableProtocol");
-    Value candidate = global(L"candidate");
-    check_pair(mutable_protocol, candidate, Value::not_present());
-    EXPECT_FALSE(cache.matches(mutable_protocol));
+    check_pair(global(L"MutableProtocol"), global(L"candidate"),
+               Value::not_present());
+    EXPECT_FALSE(cache(load.value()).matches(global(L"MutableProtocol")));
     for(int i = 0; i < 2; ++i)
     {
-        EXPECT_EQ(candidate, thread->call_clovervm_function(load_attr.value(),
-                                                            mutable_protocol));
+        Value result = thread->call_clovervm_function(
+            load_attr.value(), global(L"MutableProtocol"));
+        EXPECT_EQ(global(L"candidate"), result);
     }
-    EXPECT_FALSE(attr_code->inline_caches.attribute_read_caches[0].matches(
-        mutable_protocol));
+    EXPECT_FALSE(cache(load_attr.value()).matches(global(L"MutableProtocol")));
     EXPECT_EQ(Value::None(), thread->call_clovervm_function(
                                  TValue<Function>::from_value_assumed(
                                      global(L"install_getter"))));
-    check_pair(mutable_protocol, Value::from_smi(42), Value::not_present());
-    EXPECT_EQ(Value::from_smi(42), thread->call_clovervm_function(
-                                       load_attr.value(), mutable_protocol));
+    check_pair(global(L"MutableProtocol"), Value::from_smi(42),
+               Value::not_present());
+    EXPECT_EQ(Value::from_smi(42),
+              thread->call_clovervm_function(load_attr.value(),
+                                             global(L"MutableProtocol")));
 
-    Value with_property = global(L"with_property");
-    check_pair(with_property, Value::from_smi(7), Value::not_present());
-    ASSERT_TRUE(cache.matches(with_property));
+    check_pair(global(L"with_property"), Value::from_smi(7),
+               Value::not_present());
+    ASSERT_TRUE(cache(load.value()).matches(global(L"with_property")));
     EXPECT_EQ(Value::None(), thread->call_clovervm_function(
                                  TValue<Function>::from_value_assumed(
                                      global(L"replace_property_getter"))));
-    EXPECT_TRUE(cache.matches(with_property));
-    check_pair(with_property, Value::from_smi(8), Value::not_present());
+    EXPECT_TRUE(cache(load.value()).matches(global(L"with_property")));
+    check_pair(global(L"with_property"), Value::from_smi(8),
+               Value::not_present());
 
     MethodLoadTestCode none_test =
         make_method_load_test_code(context, L"__str__");
