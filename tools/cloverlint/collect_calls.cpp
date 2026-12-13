@@ -1,5 +1,7 @@
 #include "collect_calls.h"
 #include "call_graph.h"
+#include "safepoint_analysis.h"
+#include "stale_value_analysis.h"
 
 #include <clang/AST/ASTConsumer.h>
 #include <clang/AST/Mangle.h>
@@ -12,19 +14,48 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace cloverlint
 {
     namespace
     {
-        class CallGraphVisitor
-            : public clang::RecursiveASTVisitor<CallGraphVisitor>
+        struct Collect
         {
-            CallGraph &graph_;
+            CallGraph &graph;
+            std::optional<FunctionId> function(std::string key,
+                                               const clang::FunctionDecl *decl)
+            {
+                return graph.add_function(std::move(key),
+                                          decl->getQualifiedNameAsString());
+            }
+        };
+
+        struct Check
+        {
+            const CallGraph &graph;
+            const SafepointAnalysis &analysis;
+            SafepointCalls calls;
+
+            std::optional<FunctionId> function(const std::string &key,
+                                               const clang::FunctionDecl *)
+            {
+                return graph.find_function(key);
+            }
+        };
+
+        template <class Pass>
+        class CallGraphVisitor
+            : public clang::RecursiveASTVisitor<CallGraphVisitor<Pass>>
+        {
+            using Base = clang::RecursiveASTVisitor<CallGraphVisitor<Pass>>;
+            Pass &pass_;
             clang::SourceManager &sources_;
             clang::ASTNameGenerator names_;
-            llvm::DenseMap<const clang::FunctionDecl *, FunctionId> ids_;
+            llvm::DenseMap<const clang::FunctionDecl *,
+                           std::optional<FunctionId>>
+                ids_;
             std::optional<FunctionId> caller_;
 
             // A compile command may spell its input relative to its own
@@ -41,7 +72,7 @@ namespace cloverlint
                 return sources_.getFilename(loc).str();
             }
 
-            FunctionId function(const clang::FunctionDecl *decl)
+            std::optional<FunctionId> function(const clang::FunctionDecl *decl)
             {
                 decl = decl->getCanonicalDecl();
                 auto [it, inserted] = ids_.try_emplace(decl);
@@ -54,15 +85,14 @@ namespace cloverlint
                             sources_.getMainFileID());
                         key = filename(start) + ":" + key;
                     }
-                    it->second = graph_.add_function(
-                        std::move(key), decl->getQualifiedNameAsString());
+                    it->second = pass_.function(std::move(key), decl);
                 }
                 return it->second;
             }
 
         public:
-            CallGraphVisitor(CallGraph &graph, clang::ASTContext &context)
-                : graph_(graph), sources_(context.getSourceManager()),
+            CallGraphVisitor(Pass &pass, clang::ASTContext &context)
+                : pass_(pass), sources_(context.getSourceManager()),
                   names_(context)
             {
             }
@@ -76,14 +106,22 @@ namespace cloverlint
             {
                 auto *fn = llvm::dyn_cast_or_null<clang::FunctionDecl>(decl);
                 if(!fn)
-                    return RecursiveASTVisitor::TraverseDecl(decl);
+                    return Base::TraverseDecl(decl);
                 if(fn->isDependentContext() ||
                    !fn->doesThisDeclarationHaveABody() ||
                    sources_.isInSystemHeader(fn->getLocation()))
                     return true;
                 llvm::SaveAndRestore saved(caller_);
                 caller_ = function(fn);
-                return RecursiveASTVisitor::TraverseDecl(fn);
+                if(!Base::TraverseDecl(fn))
+                    return false;
+                if constexpr(std::is_same_v<Pass, Check>)
+                {
+                    if(caller_ && pass_.analysis.may_safepoint(*caller_))
+                        check_function(*fn, pass_.calls, pass_.graph,
+                                       pass_.analysis);
+                }
+                return true;
             }
 
             bool VisitCallExpr(clang::CallExpr *call)
@@ -102,42 +140,62 @@ namespace cloverlint
                     if(!member || !member->hasQualifier())
                         return true;
                 }
-                auto loc = sources_.getExpansionLoc(call->getExprLoc());
-                graph_.add_call(
-                    {*caller_,
-                     function(callee),
-                     {filename(loc), sources_.getSpellingLineNumber(loc),
-                      sources_.getSpellingColumnNumber(loc)}});
+                auto id = function(callee);
+                if(!id)
+                    return true;
+                if constexpr(std::is_same_v<Pass, Check>)
+                {
+                    if(pass_.analysis.may_safepoint(*id))
+                        pass_.calls.try_emplace(call, *id);
+                }
+                else
+                {
+                    auto loc = sources_.getExpansionLoc(call->getExprLoc());
+                    pass_.graph.add_call(
+                        {*caller_,
+                         *id,
+                         {filename(loc), sources_.getSpellingLineNumber(loc),
+                          sources_.getSpellingColumnNumber(loc)}});
+                }
                 return true;
             }
         };
 
-        struct Consumer : clang::ASTConsumer
+        template <class Pass> struct Consumer : clang::ASTConsumer
         {
-            explicit Consumer(CallGraph &graph) : graph(graph) {}
+            explicit Consumer(Pass pass) : pass(std::move(pass)) {}
             void HandleTranslationUnit(clang::ASTContext &context) override
             {
                 if(context.getDiagnostics().hasErrorOccurred())
                     return;
-                CallGraphVisitor visitor(graph, context);
+                CallGraphVisitor<Pass> visitor(pass, context);
                 visitor.TraverseDecl(context.getTranslationUnitDecl());
             }
-            CallGraph &graph;
+            Pass pass;
         };
 
-        struct Factory
+        template <class Pass> struct Factory
         {
-            CallGraph &graph;
+            Pass pass;
             std::unique_ptr<clang::ASTConsumer> newASTConsumer()
             {
-                return std::make_unique<Consumer>(graph);
+                return std::make_unique<Consumer<Pass>>(pass);
             }
         };
     }  // namespace
 
     int collect_calls(clang::tooling::ClangTool &tool, CallGraph &graph)
     {
-        Factory factory{graph};
+        Factory factory{Collect{graph}};
+        return tool.run(
+            clang::tooling::newFrontendActionFactory(&factory).get());
+    }
+
+    int check_stale_values(clang::tooling::ClangTool &tool,
+                           const CallGraph &graph,
+                           const SafepointAnalysis &analysis)
+    {
+        Factory factory{Check{graph, analysis, SafepointCalls{}}};
         return tool.run(
             clang::tooling::newFrontendActionFactory(&factory).get());
     }

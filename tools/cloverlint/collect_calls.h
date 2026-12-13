@@ -9,6 +9,10 @@ namespace clang::tooling
 namespace cloverlint
 {
     class CallGraph;
+    class SafepointAnalysis;
+    int check_stale_values(clang::tooling::ClangTool &tool,
+                           const CallGraph &graph,
+                           const SafepointAnalysis &analysis);
     int collect_calls(clang::tooling::ClangTool &tool, CallGraph &graph);
 }  // namespace cloverlint
 #endif

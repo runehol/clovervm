@@ -32,3 +32,14 @@ add_custom_target(check
     DEPENDS cloverlint_tests clover-lint
     WORKING_DIRECTORY ${PROJECT_BINARY_DIR}
     USES_TERMINAL)
+
+set(seed_flag "-Urun_interpreter")
+configure_file(stale_commands.json.in stale/compile_commands.json @ONLY)
+set(seed_flag "-Drun_interpreter=unrelated")
+configure_file(stale_commands.json.in no_seed/compile_commands.json @ONLY)
+foreach(database IN ITEMS stale no_seed)
+    add_test(NAME Driver.${database}
+        COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:clover-lint>
+            -DDATABASE=${database} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/stale_cases.cpp
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_stale.cmake)
+endforeach()

@@ -8,7 +8,8 @@ add_library(cloverlint_analysis call_graph.cpp safepoint_analysis.cpp)
 target_compile_features(cloverlint_analysis PUBLIC cxx_std_20)
 target_include_directories(cloverlint_analysis PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
-add_executable(clover-lint main.cpp collect_calls.cpp)
+add_executable(clover-lint main.cpp collect_calls.cpp
+    clover_types.cpp stale_value_analysis.cpp)
 target_compile_features(clover-lint PRIVATE cxx_std_20)
 target_include_directories(clover-lint SYSTEM PRIVATE
     ${LLVM_INCLUDE_DIRS} ${CLANG_INCLUDE_DIRS})

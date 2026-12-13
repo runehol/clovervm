@@ -1,0 +1,274 @@
+#include "stale_value_analysis.h"
+
+#include "clover_types.h"
+#include "safepoint_analysis.h"
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/ExprCXX.h>
+#include <clang/Analysis/CFG.h>
+#include <clang/Basic/SourceManager.h>
+#include <llvm/ADT/DenseSet.h>
+
+#include <queue>
+#include <string>
+#include <vector>
+
+namespace cloverlint
+{
+    namespace
+    {
+        using namespace clang;
+
+        // A null witness means the local holds a valid snapshot. Absent
+        // variables have not been declared on this path.
+        using State = llvm::DenseMap<const VarDecl *, const CallExpr *>;
+
+        bool merge(State &input, const State &incoming)
+        {
+            bool changed = false;
+            for(auto [var, cause]: incoming)
+            {
+                auto [it, inserted] = input.try_emplace(var, cause);
+                if(inserted)
+                    changed = true;
+                else if(!it->second && cause)
+                {
+                    it->second = cause;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        const DeclRefExpr *variable(const Expr *expr)
+        {
+            if(!expr)
+                return nullptr;
+            expr = expr->IgnoreParenImpCasts();
+            if(auto *ctor = llvm::dyn_cast<CXXConstructExpr>(expr);
+               ctor && ctor->getConstructor()->isCopyOrMoveConstructor())
+                return variable(ctor->getArg(0));
+            return llvm::dyn_cast<DeclRefExpr>(expr);
+        }
+
+        const VarDecl *local(const Expr *expr)
+        {
+            const auto *ref = variable(expr);
+            return ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+        }
+
+        // Assignment to Value and TValue uses overloaded operator=.
+        const CXXOperatorCallExpr *assignment(const Stmt *stmt)
+        {
+            auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(stmt);
+            return op && op->getOperator() == OO_Equal ? op : nullptr;
+        }
+
+        class FunctionCheck
+        {
+            const SafepointCalls &calls_;
+            const CallGraph &graph_;
+            const SafepointAnalysis &analysis_;
+            DiagnosticsEngine &diagnostics_;
+            llvm::DenseSet<const DeclRefExpr *> writes_;
+            llvm::DenseSet<const CallExpr *> evaluated_;
+            llvm::DenseSet<unsigned> reported_;
+
+            void warn(const Expr *use, const CallExpr *cause,
+                      const std::string &description)
+            {
+                auto location = use->getExprLoc();
+                if(!reported_.insert(location.getRawEncoding()).second)
+                    return;
+                auto callee = calls_.at(cause);
+                auto warning = diagnostics_.getCustomDiagID(
+                    DiagnosticsEngine::Warning, "potentially stale %0");
+                diagnostics_.Report(location, warning) << description;
+                std::string chain = graph_.name(callee);
+                for(const auto &edge: analysis_.explain(callee))
+                    chain += " -> " + graph_.name(edge.callee);
+                auto note = diagnostics_.getCustomDiagID(
+                    DiagnosticsEngine::Note,
+                    "call may reach a safepoint here via %0");
+                diagnostics_.Report(cause->getExprLoc(), note) << chain;
+            }
+
+            const CallExpr *effect(const Stmt *stmt) const
+            {
+                if(!stmt)
+                    return nullptr;
+                if(auto *call = llvm::dyn_cast<CallExpr>(stmt);
+                   call && evaluated_.contains(call))
+                    return call;
+                for(auto *child: stmt->children())
+                    if(auto *cause = effect(child))
+                        return cause;
+                return nullptr;
+            }
+
+            // The CFG supplies one evaluation order. An ordinary argument can
+            // also be evaluated before any sibling, even the one on its left.
+            void check_arguments(const CallExpr *call)
+            {
+                auto args = call->arguments();
+                const Expr *receiver = nullptr;
+                if(auto *member = llvm::dyn_cast<CXXMemberCallExpr>(call))
+                    receiver = member->getImplicitObjectArgument();
+                if(auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(call))
+                {
+                    // Other operator spellings have their own sequencing rules.
+                    if(op->getOperator() != OO_Call)
+                        return;
+                    receiver = op->getArg(0);
+                    args = llvm::make_range(args.begin() + 1, args.end());
+                }
+
+                for(auto *arg: args)
+                {
+                    auto *cause = effect(arg);
+                    if(!cause)
+                        continue;
+                    if(receiver && is_snapshot_expression(receiver))
+                        warn(receiver, cause,
+                             "receiver evaluated before a safepointing "
+                             "argument");
+                    for(auto *other: args)
+                        if(other != arg && is_snapshot_expression(other))
+                            warn(other, cause,
+                                 "argument that may be evaluated before a "
+                                 "safepointing sibling");
+                }
+            }
+
+            enum class Phase
+            {
+                Propagate,
+                Diagnose
+            };
+            void transfer(const CFGBlock &block, State &state, Phase phase)
+            {
+                for(const auto &element: block)
+                {
+                    auto item = element.getAs<CFGStmt>();
+                    if(!item)
+                        continue;
+                    auto *stmt = item->getStmt();
+                    if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
+                    {
+                        for(auto *d: decl->decls())
+                        {
+                            auto *var = llvm::dyn_cast<VarDecl>(d);
+                            if(var && classify(var->getType()) ==
+                                          ReferenceKind::Snapshot)
+                                state[var] =
+                                    state.lookup(local(var->getInit()));
+                        }
+                    }
+                    else if(auto *ref = llvm::dyn_cast<DeclRefExpr>(stmt))
+                    {
+                        if(phase == Phase::Diagnose && !writes_.contains(ref))
+                        {
+                            if(auto *cause = state.lookup(local(ref)))
+                                warn(ref, cause,
+                                     "managed value '" +
+                                         ref->getDecl()->getNameAsString() +
+                                         "'");
+                        }
+                    }
+                    else if(auto *call = llvm::dyn_cast<CallExpr>(stmt))
+                    {
+                        if(phase == Phase::Diagnose)
+                            check_arguments(call);
+                        if(evaluated_.contains(call))
+                            for(auto &entry: state)
+                                if(!entry.second)
+                                    entry.second = call;
+                        if(auto *op = assignment(call))
+                        {
+                            auto it = state.find(local(op->getArg(0)));
+                            if(it != state.end())
+                                it->second = state.lookup(local(op->getArg(1)));
+                        }
+                    }
+                }
+            }
+
+        public:
+            FunctionCheck(const SafepointCalls &calls, const CallGraph &graph,
+                          const SafepointAnalysis &analysis,
+                          DiagnosticsEngine &diagnostics)
+                : calls_(calls), graph_(graph), analysis_(analysis),
+                  diagnostics_(diagnostics)
+            {
+            }
+
+            void run(const FunctionDecl &fn, const CFG &cfg)
+            {
+                // Only effects in reachable CFG elements count. For example,
+                // creating a lambda does not evaluate its body.
+                llvm::DenseSet<const CFGBlock *> reachable;
+                std::vector<const CFGBlock *> blocks{&cfg.getEntry()};
+                reachable.insert(blocks.front());
+                for(size_t i = 0; i < blocks.size(); ++i)
+                {
+                    const CFGBlock *block = blocks[i];
+                    for(const auto &element: *block)
+                    {
+                        if(auto item = element.getAs<CFGStmt>())
+                        {
+                            auto *stmt = item->getStmt();
+                            if(auto *op = assignment(stmt))
+                                if(auto *lhs = variable(op->getArg(0)))
+                                    writes_.insert(lhs);
+                            if(auto *call = llvm::dyn_cast<CallExpr>(stmt);
+                               call && calls_.contains(call))
+                                evaluated_.insert(call);
+                        }
+                    }
+                    for(const CFGBlock *succ: block->succs())
+                        if(succ && reachable.insert(succ).second)
+                            blocks.push_back(succ);
+                }
+                if(evaluated_.empty())
+                    return;
+
+                std::vector<State> inputs(cfg.getNumBlockIDs());
+                auto &entry = inputs[cfg.getEntry().getBlockID()];
+                for(auto *param: fn.parameters())
+                    if(classify(param->getType()) == ReferenceKind::Snapshot)
+                        entry[param] = nullptr;
+
+                std::queue<const CFGBlock *> pending;
+                for(auto *block: blocks)
+                    pending.push(block);
+                while(!pending.empty())
+                {
+                    auto *block = pending.front();
+                    pending.pop();
+                    State state = inputs[block->getBlockID()];
+                    transfer(*block, state, Phase::Propagate);
+                    for(const CFGBlock *succ: block->succs())
+                        if(succ && merge(inputs[succ->getBlockID()], state))
+                            pending.push(succ);
+                }
+                for(auto *block: blocks)
+                    transfer(*block, inputs[block->getBlockID()],
+                             Phase::Diagnose);
+            }
+        };
+    }  // namespace
+
+    void check_function(clang::FunctionDecl &function,
+                        const SafepointCalls &calls, const CallGraph &graph,
+                        const SafepointAnalysis &analysis)
+    {
+        auto &context = function.getASTContext();
+        clang::CFG::BuildOptions options;
+        options.setAllAlwaysAdd();
+        auto cfg = clang::CFG::buildCFG(&function, function.getBody(), &context,
+                                        options);
+        if(cfg)
+            FunctionCheck(calls, graph, analysis, context.getDiagnostics())
+                .run(function, *cfg);
+    }
+}  // namespace cloverlint

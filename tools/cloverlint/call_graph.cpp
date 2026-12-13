@@ -12,6 +12,15 @@ namespace cloverlint
         return it->second;
     }
 
+    std::optional<FunctionId>
+    CallGraph::find_function(const std::string &identity) const
+    {
+        auto it = ids_.find(identity);
+        if(it == ids_.end())
+            return std::nullopt;
+        return it->second;
+    }
+
     void CallGraph::add_call(CallEdge edge)
     {
         functions_[edge.callee].callers.push_back(std::move(edge));

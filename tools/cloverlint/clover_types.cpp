@@ -1,0 +1,59 @@
+#include "clover_types.h"
+
+#include <clang/AST/DeclTemplate.h>
+#include <clang/AST/ExprCXX.h>
+
+namespace cloverlint
+{
+    ReferenceKind classify(clang::QualType type)
+    {
+        auto *record = type->getAsCXXRecordDecl();
+        if(!record)
+            return ReferenceKind::Untracked;
+
+        auto name = record->getQualifiedNameAsString();
+        if(name == "cl::Value")
+            return ReferenceKind::Snapshot;
+        if(name == "cl::Root" || name == "cl::HeapRoot")
+            return ReferenceKind::Handle;
+        if(name != "cl::TValue")
+            return ReferenceKind::Untracked;
+
+        auto *specialization =
+            llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record);
+        if(specialization)
+        {
+            auto *payload = specialization->getTemplateArgs()[0]
+                                .getAsType()
+                                ->getAsTagDecl();
+            if(payload)
+            {
+                auto semantic = payload->getQualifiedNameAsString();
+                if(semantic == "cl::SMI" || semantic == "cl::Bool" ||
+                   semantic == "cl::None")
+                    return ReferenceKind::Immediate;
+            }
+        }
+        return ReferenceKind::Snapshot;
+    }
+
+    bool is_snapshot_expression(const clang::Expr *expr)
+    {
+        if(classify(expr->getType()) == ReferenceKind::Snapshot)
+            return true;
+
+        // A freshly extracted pointer can outlive its slot's contents even
+        // within one expression. Do not classify arbitrary native pointers.
+        if(!expr->getType()->isPointerType())
+            return false;
+        auto *call = llvm::dyn_cast<clang::CXXMemberCallExpr>(
+            expr->IgnoreParenImpCasts());
+        if(!call || !call->getMethodDecl())
+            return false;
+        auto method = call->getMethodDecl()->getNameAsString();
+        auto owner = classify(call->getObjectType());
+        return (owner == ReferenceKind::Handle ||
+                owner == ReferenceKind::Snapshot) &&
+               (method == "extract" || method == "get" || method == "get_ptr");
+    }
+}  // namespace cloverlint

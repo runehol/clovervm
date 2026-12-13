@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Stages 1 and 2 implemented. Stale reference analysis is proposed. |
+| Status | Stages 1–3 implemented. Raw pointer and implicit receiver tracking remain open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
@@ -193,12 +193,11 @@ Report the use, the invalidating call and the inferred path to the VM
 boundary. Example output for the lookup loop follows.
 
 ```text
-dict.cpp:2316: warning: use of potentially stale managed value 'key'
+dict.cpp:2316: warning: potentially stale managed value 'key'
     if(entry.key == key)
                     ^~~
-dict.cpp:2323: note: this call may reach a safepoint on a previous iteration
+dict.cpp:2323: note: call may reach a safepoint here via cl::ThreadState::test_equal → … → cl::run_interpreter
     CL_TRY(thread->test_equal(candidate_key.value(), key));
-note: ThreadState::test_equal → ... → cl::run_interpreter
 ```
 
 Report missing translation units, unresolved calls and unsupported constructs
@@ -218,10 +217,11 @@ build-cloverlint/clover-lint -p build-debug
 build-cloverlint/clover-lint -p build-debug src/builtin_types/dict.cpp
 ```
 
-The driver reads the entire database to find definitions across translation
-units. File arguments filter the reported call sites. To inspect a shortest
-path, supply a qualified function name with `--explain`. Overloads have
-distinct graph identities and share a display name.
+Pass 1 reads the entire database to find definitions across translation
+units. File arguments select translation units for Pass 2. Warnings include
+an invalidating call site and its path to the VM entry point. To inspect a
+shortest path without running Pass 2, supply a qualified function name with
+`--explain`. Overloads have distinct graph identities and share a display name.
 
 ```sh
 build-cloverlint/clover-lint -p build-debug \
@@ -230,9 +230,15 @@ build-cloverlint/clover-lint -p build-debug \
 
 For a focused run, use a compilation database containing just the commands
 for `src/runtime/thread_state.cpp` and `src/builtin_types/dict.cpp`. This
-pair was used to verify the six edges from each native probe to the seed.
-Stage 2 follows direct calls in non-system function bodies. Indirect and
-virtual dispatch remain outside its coverage.
+pair produced two stale key warnings per probe, at the identity check and
+the next equality call. Both control runs eliminated the warnings. One
+removed the seed and the other passed borrowed keys and reloaded them in
+the probes. The latter retained all three paths to the interpreter.
+
+The analysis follows direct calls in non-system function bodies. Indirect
+and virtual dispatch remain outside its coverage. Argument checks cover
+ordinary calls and function objects. Overloaded operators with distinct
+sequencing rules and general pointer aliases remain outside this check.
 
 ### Standalone tests
 
@@ -243,7 +249,9 @@ ninja -C build-cloverlint check
 CTest runs GoogleTest cases against the graph and propagation code, then
 exercises the executable on a separate two-file compilation database.
 Fixtures cover overloads, internal linkage, lambda call operators, template
-specializations, discarded branches and driver failures. GoogleTest is
+specializations, discarded branches and driver failures. The stale-value
+fixture checks the line and kind of each warning, rejects extra warnings
+and runs again without the interpreter seed. GoogleTest is
 fetched when testing is enabled. Use `-DBUILD_TESTING=OFF` for a tool-only
 build. CloverLint changes do not require the VM test suite.
 
@@ -265,16 +273,16 @@ Float allocation policy unchanged while establishing the regression.
 
 ### 3. Dictionary regression
 
-- [ ] Track tagged snapshots, immediates, roots and borrowed views through
+- [x] Track tagged snapshots, immediates, roots and borrowed views through
       branches, loops and `CL_TRY`.
-- [ ] Detect temporary snapshots in both argument orders and in the receiver
+- [x] Detect temporary snapshots in both argument orders and in the receiver
       of a member call. Verify sequenced reloads and live views stay clean.
-- [ ] Diagnose `key` in `find_entry_slot_for_general_insert`,
+- [x] Diagnose `key` in `find_entry_slot_for_general_insert`,
       `find_entry_index_for_general_lookup` and `find_entry_slot_for_general_lookup`.
-- [ ] Verify that a fixture passing `live_key.borrow()` and reloading
+- [x] Verify that a fixture passing `live_key.borrow()` and reloading
       `key.value()` on each iteration passes. Caching that value before the
       loop must reproduce the warning.
-- [ ] Remove the seed in a control run and verify those diagnostics disappear.
+- [x] Remove the seed in a control run and verify those diagnostics disappear.
 
 ### 4. Broader VM coverage
 

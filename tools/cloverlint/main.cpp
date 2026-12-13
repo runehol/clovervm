@@ -60,10 +60,11 @@ int main(int argc, const char **argv)
         llvm::errs() << "clover-lint: empty compilation database\n";
         return 1;
     }
-    tooling::ClangTool tool(*database, files);
-    tool.appendArgumentsAdjuster(tooling::getInsertArgumentAdjuster(
+    auto resource_dir = tooling::getInsertArgumentAdjuster(
         "-resource-dir=" CLOVERLINT_RESOURCE_DIR,
-        tooling::ArgumentInsertPosition::END));
+        tooling::ArgumentInsertPosition::END);
+    tooling::ClangTool tool(*database, files);
+    tool.appendArgumentsAdjuster(resource_dir);
     cloverlint::CallGraph graph;
     if(int status = cloverlint::collect_calls(tool, graph))
         return status;
@@ -89,5 +90,11 @@ int main(int argc, const char **argv)
             }
         }
     }
-    return 0;
+    if(!explain.empty())
+        return 0;
+    if(!filter.empty())
+        files.assign(filter.begin(), filter.end());
+    tooling::ClangTool check(*database, files);
+    check.appendArgumentsAdjuster(resource_dir);
+    return cloverlint::check_stale_values(check, graph, analysis);
 }

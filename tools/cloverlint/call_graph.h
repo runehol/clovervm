@@ -2,6 +2,7 @@
 #define CL_CLOVERLINT_CALL_GRAPH_H
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -29,6 +30,8 @@ namespace cloverlint
     {
     public:
         FunctionId add_function(std::string identity, std::string name);
+        std::optional<FunctionId>
+        find_function(const std::string &identity) const;
         void add_call(CallEdge edge);
         size_t size() const { return functions_.size(); }
         const std::string &name(FunctionId id) const
