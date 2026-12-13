@@ -206,9 +206,10 @@ def test_mutation_cache_and_roots():
     selected = cycle([[1], [2], [3]])
     for i in range(8):
         assert next(selected) == [i % 3 + 1]
-    selected = cycle(itertools.count())
-    for i in range(10):
-        assert next(selected) == i
+    # Fill the saved list across backing growth, then replay every entry.
+    selected = cycle(range(10))
+    for i in range(20):
+        assert next(selected) == i % 10
     # Cyclic managed graph, source reachable only through cycle during calls.
     source = Reentrant([[5]], 1, 0)
     source.target = cycle(source)

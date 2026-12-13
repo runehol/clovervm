@@ -55,7 +55,8 @@ def test_values_and_signatures():
     # The largest valid size is accepted at construction without allocation.
     assert iter(batched([], 2**63 - 1)) is not None
     for size in range(1, 6):
-        for length in (0, 1, 5):
+        # Empty, one item, a full batch, and every possible short tail.
+        for length in range(2 * size):
             batches = list(batched(range(length), size))
             flattened = []
             for batch in batches:
