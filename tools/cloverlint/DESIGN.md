@@ -174,8 +174,20 @@ function across translation units.
    makes the joined value unknown. Export output and result dependencies
    at the exit, including pending-exception returns.
 
-At a call, substitute all input dependencies using the same incoming
-state. A safepoint invalidates ordinary snapshots. A write replaces the
+A reference or pointer to a record aliases storage. Returning its address
+exposes the record's tracked fields even though the pointer expression is
+a temporary. The analysis treats an escaping alias as a possible later
+write, including after a reload.
+
+A by-value argument has its own storage. Copy the input at its evaluation
+point in the CFG. A later assignment to the source cannot change that copy.
+Clang selects one argument order. For unordered arguments, withhold a
+freshness proof if a sibling can write the source or reach a safepoint.
+Use the converged callee effects for sibling calls. Braced constructor
+arguments use their specified left-to-right order.
+
+At call entry, substitute dependencies from the captured values and live
+bindings together. A safepoint invalidates ordinary snapshots. A write replaces the
 destination with the substituted value even when the callee cannot
 safepoint. Multiple writable bindings to one slot are ambiguous. For
 opaque by-value Value results, retain the safepoint-free prefix rule.

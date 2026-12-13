@@ -144,12 +144,25 @@ namespace cloverlint
                 entry[slot] = {false, {param}};
 
             // An escaped address can be used after any later reload.
-            auto escaped = program.escapes;
+            auto unknown = program.escapes;
             for(const auto &call: program.calls)
                 for(auto [param, slot]: call.bindings)
                     if(parameter_effects(call, param, analysis).may_escape)
-                        escaped.insert(slot);
-            for(auto slot: escaped)
+                        unknown.insert(slot);
+            // A sibling may invalidate a copy or change what it reads.
+            // In either case the single CFG order cannot prove freshness.
+            for(const auto &snapshot: program.snapshots)
+                for(auto index: snapshot.sibling_calls)
+                {
+                    const auto &call = program.calls[index];
+                    if(call.callee && analysis.may_safepoint(*call.callee))
+                        unknown.insert(snapshot.target);
+                    for(auto [param, slot]: call.bindings)
+                        if(slot == snapshot.source &&
+                           parameter_effects(call, param, analysis).may_write)
+                            unknown.insert(snapshot.target);
+                }
+            for(auto slot: unknown)
                 entry[slot] = {};
 
             std::queue<unsigned> pending;
@@ -165,7 +178,7 @@ namespace cloverlint
                         apply_call(program.calls[op.source], state, analysis);
                     else
                         state[op.target] = state[op.source];
-                    for(auto slot: escaped)
+                    for(auto slot: unknown)
                         state[slot] = {};
                 }
                 for(auto next: program.blocks[id].successors)

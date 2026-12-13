@@ -996,8 +996,23 @@ namespace cloverlint
                     });
             }
 
+            // Returning an alias exposes the same storage whether it is
+            // spelled as a reference, an address, or a forwarded pointer.
             void escape(const Expr *source)
             {
+                source = copy_source(unwrap_initializer(source));
+                if(!source)
+                    return;
+                if(auto *choice = llvm::dyn_cast<ConditionalOperator>(source))
+                {
+                    escape(choice->getTrueExpr());
+                    escape(choice->getFalseExpr());
+                    return;
+                }
+                if(auto *op = llvm::dyn_cast<UnaryOperator>(source);
+                   op && (op->getOpcode() == UO_AddrOf ||
+                          op->getOpcode() == UO_Deref))
+                    source = op->getSubExpr();
                 if(auto slot = resolved_slot(source))
                     program_.escapes.insert(allocate(slots_, *slot));
                 if(auto *owner = local(source);
@@ -1007,7 +1022,57 @@ namespace cloverlint
                             program_.escapes.insert(index);
             }
 
-            void emit_call(EffectBlock &block, const CallSite &site)
+            bool returns_alias_ = false;
+            llvm::DenseMap<const Expr *, unsigned> calls_;
+            struct Capture
+            {
+                StorageId target;
+                std::optional<StorageId> field;
+                const Expr *argument;
+                CallSite site;
+            };
+            llvm::DenseMap<const Expr *, std::vector<Capture>> captures_;
+
+            void sibling_effects(const Stmt *stmt, ArgumentSnapshot &snapshot)
+            {
+                if(!stmt)
+                    return;
+                if(auto *expr = llvm::dyn_cast<Expr>(stmt))
+                    if(auto it = calls_.find(expr); it != calls_.end())
+                        snapshot.sibling_calls.push_back(it->second);
+                if(auto op = assignment(stmt))
+                    if(auto slot = resolved_slot(op->target);
+                       slot && allocate(slots_, *slot) == snapshot.source)
+                        snapshot.source = EffectProgram::unknown;
+                for(auto *child: stmt->children())
+                    sibling_effects(child, snapshot);
+            }
+
+            void capture_arguments(EffectBlock &block, const Expr *expr)
+            {
+                auto it = captures_.find(expr);
+                if(it == captures_.end())
+                    return;
+                for(const auto &capture: it->second)
+                {
+                    auto source = capture.field ? *capture.field : read(expr);
+                    ArgumentSnapshot snapshot{capture.target, source, {}};
+                    auto &site = capture.site;
+                    auto *ctor = llvm::dyn_cast<CXXConstructExpr>(site.expr);
+                    if(!ctor || !ctor->isListInitialization())
+                        for(auto *other:
+                            site.args.drop_front(argument_offset(site)))
+                            if(other != capture.argument)
+                                sibling_effects(other, snapshot);
+                    block.operations.push_back({EffectOperation::Copy,
+                                                capture.target,
+                                                snapshot.source});
+                    if(!snapshot.sibling_calls.empty())
+                        program_.snapshots.push_back(std::move(snapshot));
+                }
+            }
+
+            void prepare_call(const CallSite &site)
             {
                 EffectCall call;
                 if(auto it = flow_.calls.find(site.expr);
@@ -1042,11 +1107,26 @@ namespace cloverlint
                         call.bindings.emplace(param, index);
                         call.inputs.emplace(param, index);
                     };
+                    auto input = [&](ParameterSlot key, const Expr *value,
+                                     std::optional<StorageId> field =
+                                         std::nullopt) {
+                        if(type->isReferenceType() ||
+                           (key.field && type->isPointerType()))
+                        {
+                            call.inputs.emplace(key,
+                                                field ? *field : read(value));
+                            return;
+                        }
+                        auto target = program_.size++;
+                        captures_[copy_source(value)].push_back(
+                            {target, field, arg, site});
+                        call.inputs.emplace(key, target);
+                    };
                     if(writable_snapshot_reference(type))
                         bind(i, resolved_slot(arg));
                     else if(classify(type.getNonReferenceType()) ==
                             ReferenceKind::Snapshot)
-                        call.inputs.emplace(i, read(arg));
+                        input(i, arg);
                     auto *record = direct_record(type);
                     if(!record)
                         record = direct_record(
@@ -1062,22 +1142,20 @@ namespace cloverlint
                                ReferenceKind::Snapshot)
                                 continue;
                             if(auto *var = local(arg))
-                                call.inputs.emplace(
-                                    key, allocate(slots_, Slot{var, field}));
+                                input(key, arg,
+                                      allocate(slots_, Slot{var, field}));
                             else if(auto init = field_initializer(
                                         semantic_initializers(arg), *field))
-                                call.inputs.emplace(key, read(init->value));
+                                input(key, init->value);
                             else if(llvm::isa<MemberExpr>(copy_source(arg)))
-                                call.inputs.emplace(key, EffectProgram::prefix);
+                                input(key, arg, EffectProgram::prefix);
                         }
                 }
                 if(value_call_result(site.expr) && !root_reload(site.expr))
                     call.result = allocate(results_, site.expr);
                 if(!call.callee && call.bindings.empty() && !call.result)
                     return;
-                block.operations.push_back(
-                    {EffectOperation::Call, 0,
-                     static_cast<unsigned>(program_.calls.size())});
+                calls_[site.expr] = program_.calls.size();
                 program_.calls.push_back(std::move(call));
             }
 
@@ -1087,8 +1165,10 @@ namespace cloverlint
                     for(auto *d: decl->decls())
                         if(auto *var = llvm::dyn_cast<VarDecl>(d))
                             declare(block, *var);
-                if(auto site = call_site(stmt))
-                    emit_call(block, *site);
+                if(auto *expr = llvm::dyn_cast<Expr>(stmt))
+                    if(auto it = calls_.find(expr); it != calls_.end())
+                        block.operations.push_back(
+                            {EffectOperation::Call, 0, it->second});
                 if(auto *ret = llvm::dyn_cast<ReturnStmt>(stmt);
                    ret && ret->getRetValue())
                 {
@@ -1096,7 +1176,7 @@ namespace cloverlint
                         block.operations.push_back({EffectOperation::Copy,
                                                     *program_.result,
                                                     read(ret->getRetValue())});
-                    else if(ret->getRetValue()->isGLValue())
+                    else if(returns_alias_)
                         escape(ret->getRetValue());
                 }
                 if(auto op = assignment(stmt))
@@ -1119,6 +1199,8 @@ namespace cloverlint
                                     {EffectOperation::Copy, index,
                                      EffectProgram::unknown});
                 }
+                if(auto *expr = llvm::dyn_cast<Expr>(stmt))
+                    capture_arguments(block, expr);
                 if(auto *expr = llvm::dyn_cast<Expr>(stmt);
                    expr && reads_.reads.contains(expr))
                     block.operations.push_back({EffectOperation::Copy,
@@ -1159,6 +1241,15 @@ namespace cloverlint
                 if(classify(fn.getReturnType()) == ReferenceKind::Snapshot &&
                    !fn.getReturnType()->isReferenceType())
                     program_.result = program_.size++;
+                returns_alias_ = fn.getReturnType()->isReferenceType() ||
+                                 fn.getReturnType()->isPointerType();
+                // Index uses before emitting copies. CFG block traversal need
+                // not visit an argument and its call in evaluation order.
+                for(auto *block: flow_.reachable)
+                    for(const auto &element: *block)
+                        if(auto *stmt = flow_.statement(element))
+                            if(auto site = call_site(stmt))
+                                prepare_call(*site);
                 program_.entry = flow_.cfg->getEntry().getBlockID();
                 program_.exit = flow_.cfg->getExit().getBlockID();
                 program_.blocks.resize(flow_.cfg->getNumBlockIDs());

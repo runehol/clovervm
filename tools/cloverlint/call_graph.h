@@ -54,6 +54,15 @@ namespace cloverlint
         std::optional<StorageId> result;
     };
 
+    // A snapshot is a private copy. An unordered sibling can run on
+    // either side of the read, regardless of Clang's chosen CFG order.
+    struct ArgumentSnapshot
+    {
+        StorageId target;
+        StorageId source;
+        std::vector<unsigned> sibling_calls;
+    };
+
     struct EffectOperation
     {
         enum Kind
@@ -85,6 +94,7 @@ namespace cloverlint
         std::optional<StorageId> result;
         std::vector<EffectBlock> blocks;
         std::vector<EffectCall> calls;
+        std::vector<ArgumentSnapshot> snapshots;
     };
 
     class CallGraph

@@ -1572,3 +1572,130 @@ void use_exposed(Value out)
     expose_then_write(out);
     use(out);  // expect: managed value 'out'
 }
+
+WritebackRecord *expose_record(WritebackRecord &record) { return &record; }
+
+void returned_address(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    auto *alias = expose_record(copy);
+    call_python();
+    copy.tagged = root.value();
+    alias->tagged = out;  // expect: managed value 'out'
+    out = copy.tagged;
+}
+
+void use_returned_address(Value out)
+{
+    returned_address(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void assign_snapshot(Value &dst, Value src, int) { dst = src; }
+void assign_reverse(Value &dst, int, Value src) { dst = src; }
+
+void conflicting_arguments(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    assign_snapshot(out,  // expect: managed value 'out'
+                    out,  // expect: managed value 'out'
+                    (out = root.value(), 0));
+}
+
+void reversed_arguments(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    assign_reverse(out,  // expect: managed value 'out'
+                   (out = root.value(), 0), out);
+}
+
+void disjoint_arguments(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value other = out;
+    call_python();
+    Value copy = root.value();
+    assign_snapshot(copy, copy, (other = root.value(), 0));
+    out = copy;
+}
+
+void use_argument_snapshot(Value a)
+{
+    conflicting_arguments(a);
+    use(a);  // expect: managed value 'a'
+}
+void use_reverse_snapshot(Value b)
+{
+    reversed_arguments(b);
+    use(b);  // expect: managed value 'b'
+}
+void use_disjoint_snapshot(Value c)
+{
+    disjoint_arguments(c);
+    use(c);
+}
+
+int reload_argument(Value &dst, StackRoot<Value> &root)
+{
+    dst = root.value();
+    return 0;
+}
+
+void indirect_sibling(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    Value copy = out;                            // expect: managed value 'out'
+    assign_reverse(out,                          // expect: managed value 'out'
+                   reload_argument(copy, root),  // expect: managed value 'copy'
+                   copy);                        // expect: managed value 'copy'
+}
+
+void use_indirect_sibling(Value out)
+{
+    indirect_sibling(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void unescaped_record(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    WritebackRecord independent{out, 0};
+    auto *alias = expose_record(independent);
+    call_python();
+    copy.tagged = root.value();
+    alias->tagged = root.value();
+    out = copy.tagged;
+}
+
+void use_unescaped_record(Value out)
+{
+    unescaped_record(out);
+    use(out);
+}
+
+// Braced arguments have a specified order. The second argument is copied
+// before the third reloads its source.
+struct OrderedAssignment
+{
+    OrderedAssignment(Value &dst, Value src, int) { dst = src; }
+};
+
+void ordered_snapshot(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    OrderedAssignment result{out,  // expect: managed value 'out'
+                             out,  // expect: managed value 'out'
+                             (out = root.value(), 0)};
+}
+
+void use_ordered_snapshot(Value out)
+{
+    ordered_snapshot(out);
+    use(out);  // expect: managed value 'out'
+}
