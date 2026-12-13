@@ -171,11 +171,20 @@ namespace cl
         [[nodiscard]] Value items();
         [[nodiscard]] Value popitem(ThreadState *thread);
         [[nodiscard]] Expected<void> update_from_dict(ThreadState *thread,
-                                                      const Dict *other);
-        [[nodiscard]] static Value
-        from_tuple_keys(ThreadState *thread, const Tuple *keys, Value value);
-        [[nodiscard]] static Value
-        from_list_keys(ThreadState *thread, const List *keys, Value value);
+                                                      Dict *other);
+        [[nodiscard]] static Expected<void>
+        update_from_dict(ThreadState *thread, Borrowed<TValue<Dict>> self,
+                         Borrowed<TValue<Dict>> source);
+        [[nodiscard]] static Value from_tuple_keys(ThreadState *thread,
+                                                   Tuple *keys, Value value);
+        [[nodiscard]] static Value from_tuple_keys(ThreadState *thread,
+                                                   Borrowed<TValue<Tuple>> keys,
+                                                   Borrowed<> value);
+        [[nodiscard]] static Value from_list_keys(ThreadState *thread,
+                                                  List *keys, Value value);
+        [[nodiscard]] static Value from_list_keys(ThreadState *thread,
+                                                  Borrowed<TValue<List>> keys,
+                                                  Borrowed<> value);
 
         // Raw string-keyed storage operations. These are only for VM-owned
         // dictionaries whose shape and contents are known string-keyed, or for
@@ -335,9 +344,6 @@ namespace cl
                                            Borrowed<> borrowed_key,
                                            TValue<SMI> hash_smi);
 
-        [[nodiscard]] Expected<void>
-        set_item_with_known_hash(ThreadState *thread, Value key, Value value,
-                                 TValue<SMI> hash);
         [[nodiscard]] static Expected<void>
         insert_with_known_hash(ThreadState *thread, Borrowed<TValue<Dict>> self,
                                Borrowed<> key, Borrowed<> value,

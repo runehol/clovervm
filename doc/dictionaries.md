@@ -255,6 +255,14 @@ Each contributed pair goes through semantic insertion. Updates from an exact
 dict may reuse a source entry's canonical stored hash, but target probing and
 equality remain semantic.
 
+Native `update_from_dict` borrows both dictionaries and roots the current
+key and value before probing the destination, since equality can remove
+the source entry. Tuple and list `fromkeys` borrow the sequence and fill
+value and root each key before general insertion. Both loops reuse local
+snapshots until a callback is possible, then reload and continue by index.
+The list loop checks the current size on each iteration. Exact-string
+inserts into string-keyed dictionaries need no per-entry roots.
+
 Exact builtin `dict(...)` construction is implemented by a private
 Python-backed `__new__`. It applies positional input before keyword arguments.
 There is no `dict.__init__` population path.
