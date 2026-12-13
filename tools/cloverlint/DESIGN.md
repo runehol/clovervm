@@ -214,7 +214,10 @@ using the variable declaration and field declaration together. A whole
 record copy preserves the individual witnesses. Reloading `entry.key`
 refreshes only that field. A stale `entry.value` remains stale and
 `entry.hash` is an immediate `TValue<SMI>`. Report the stale field at its
-direct use. Nested records and field accesses inside called methods remain
+direct use. When a braced aggregate initializer can safepoint, fields
+initialized by earlier clauses retain that invalidation even though the
+CFG records the declaration after the whole list. Nested records and
+field accesses inside called methods remain
 outside this analysis.
 
 At a join, a snapshot is potentially stale if it is stale on any reachable

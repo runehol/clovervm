@@ -773,3 +773,44 @@ void indexed_nested_definitions(Value value)
         use(nested);  // expect: managed value 'nested'
     }(produce());
 }
+
+struct AggregateInit
+{
+    Value before;
+    int count;
+    Value after;
+};
+
+struct AggregateDefaultInit
+{
+    Value key;
+    int count = call_python();
+};
+
+void aggregate_initializer_order(Borrowed<Value> root)
+{
+    AggregateInit entry{root.value(), call_python(), root.value()};
+    use(entry.before);  // expect: managed field 'entry.before'
+    use(entry.after);
+    entry.before = root.value();
+    use(entry.before);
+
+    AggregateInit designated{
+        .before = root.value(), .count = call_python(), .after = root.value()};
+    use(designated.before);  // expect: managed field 'designated.before'
+    use(designated.after);
+
+    AggregateDefaultInit implicit{root.value()};
+    use(implicit.key);  // expect: managed field 'implicit.key'
+}
+
+void aggregate_initializer_controls(Borrowed<Value> root)
+{
+    AggregateInit no_call{root.value(), 0, root.value()};
+    use(no_call.before);
+    AggregateInit unevaluated{root.value(), sizeof(call_python()),
+                              root.value()};
+    use(unevaluated.before);
+    AggregateInit call_in_field{fresh_result(), 0, root.value()};
+    use(call_in_field.before);
+}

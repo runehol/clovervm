@@ -119,6 +119,21 @@ namespace cloverlint
             return state.locals.lookup(local(source));
         }
 
+        const Expr *effect(const FunctionCFG &flow, const Stmt *stmt)
+        {
+            if(!stmt)
+                return nullptr;
+            if(auto *expr = llvm::dyn_cast<Expr>(stmt);
+               expr && flow.calls.contains(expr))
+                return expr;
+            if(auto *init = llvm::dyn_cast<CXXDefaultInitExpr>(stmt))
+                return effect(flow, init->getExpr());
+            for(auto *child: stmt->children())
+                if(auto *cause = effect(flow, child))
+                    return cause;
+            return nullptr;
+        }
+
         void store_field(State &state, FieldSlot slot, const Expr *source)
         {
             if(slot.second->getType()->isPointerType() && source &&
@@ -129,8 +144,8 @@ namespace cloverlint
                 state.fields[slot] = witness(state, source);
         }
 
-        void store_fields(State &state, const VarDecl *target,
-                          const Expr *source)
+        void store_fields(const FunctionCFG &flow, State &state,
+                          const VarDecl *target, const Expr *source)
         {
             auto *record = target->getType()->getAsCXXRecordDecl();
             if(!record || !record->hasDefinition() || record->isUnion())
@@ -144,6 +159,22 @@ namespace cloverlint
                 from->getType()->getAsCXXRecordDecl() == record;
             auto *list =
                 llvm::dyn_cast_or_null<InitListExpr>(copy_source(source));
+            if(list && list->getSemanticForm())
+                list = list->getSemanticForm();
+            const Expr *later_call = nullptr;
+            unsigned later_index = 0;
+            if(list)
+            {
+                // The CFG applies the declaration after evaluating the whole
+                // list. A call in a later initializer can already have aged
+                // an earlier field by the time its slot is added to State.
+                for(unsigned i = list->getNumInits(); i > 0; --i)
+                    if((later_call = effect(flow, list->getInit(i - 1))))
+                    {
+                        later_index = i - 1;
+                        break;
+                    }
+            }
             unsigned index = record->getDefinition()->getNumBases();
             for(auto *field: record->getDefinition()->fields())
             {
@@ -165,7 +196,13 @@ namespace cloverlint
                         state.fields[dest] = it->second;
                 }
                 else
+                {
                     store_field(state, dest, init);
+                    if(later_call && index - 1 < later_index)
+                        if(auto it = state.fields.find(dest);
+                           it != state.fields.end() && !it->second)
+                            it->second = later_call;
+                }
             }
         }
 
@@ -283,8 +320,8 @@ namespace cloverlint
             return expr->isGLValue() && storage(state, expr).has_value();
         }
 
-        void store_snapshot(State &state, const VarDecl *target,
-                            const Expr *source)
+        void store_snapshot(const FunctionCFG &flow, State &state,
+                            const VarDecl *target, const Expr *source)
         {
             if(!target || !target->hasLocalStorage())
                 return;
@@ -298,7 +335,7 @@ namespace cloverlint
                     return;
                 if(!type->isReferenceType() && !type->isPointerType())
                 {
-                    store_fields(state, target, source);
+                    store_fields(flow, state, target, source);
                     return;
                 }
                 if(!source)
@@ -452,19 +489,6 @@ namespace cloverlint
                 diagnostics_.Report(cause->getExprLoc(), note) << chain;
             }
 
-            const Expr *effect(const Stmt *stmt) const
-            {
-                if(!stmt)
-                    return nullptr;
-                if(auto *call = llvm::dyn_cast<Expr>(stmt);
-                   call && flow_.calls.contains(call))
-                    return call;
-                for(auto *child: stmt->children())
-                    if(auto *cause = effect(child))
-                        return cause;
-                return nullptr;
-            }
-
             // The CFG supplies one evaluation order. An ordinary argument can
             // also be evaluated before any sibling, even the one on its left.
             void check_arguments(const CallSite &site, const State &state)
@@ -499,7 +523,7 @@ namespace cloverlint
 
                 for(auto *arg: args)
                 {
-                    auto *cause = effect(arg);
+                    auto *cause = effect(flow_, arg);
                     if(!cause)
                         continue;
                     if(receiver && snapshot(state, receiver))
@@ -535,7 +559,8 @@ namespace cloverlint
                         for(auto *d: decl->decls())
                         {
                             if(auto *var = llvm::dyn_cast<VarDecl>(d))
-                                store_snapshot(state, var, var->getInit());
+                                store_snapshot(flow_, state, var,
+                                               var->getInit());
                         }
                     }
                     else if(auto *self = llvm::dyn_cast<CXXThisExpr>(stmt))
@@ -614,7 +639,7 @@ namespace cloverlint
                         if(auto slot = field_slot(op->target))
                             store_field(state, *slot, op->source);
                         else
-                            store_snapshot(state, local(op->target),
+                            store_snapshot(flow_, state, local(op->target),
                                            op->source);
                     }
                 }
@@ -669,7 +694,7 @@ namespace cloverlint
                             type->getPointeeType()->getAsCXXRecordDecl())))
                         entry.locals[param] = nullptr;
                     else if(kind == ReferenceKind::Untracked)
-                        store_fields(entry, param, nullptr);
+                        store_fields(flow_, entry, param, nullptr);
                 }
 
                 std::queue<const CFGBlock *> pending;
