@@ -127,8 +127,14 @@ namespace cloverlint
             return ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
         }
 
-        std::optional<FieldSlot> field_slot(const Expr *expr)
+        using Slot = FieldSlot;
+        std::optional<Slot> resolved_slot(const Expr *expr, unsigned depth = 0);
+
+        std::optional<Slot> local_slot(const Expr *expr)
         {
+            if(auto slot = resolved_slot(expr))
+                return slot;
+            // Direct fields of non-aggregate locals are tracked too.
             auto *member =
                 llvm::dyn_cast_or_null<MemberExpr>(copy_source(expr));
             if(!member || member->isArrow())
@@ -142,13 +148,29 @@ namespace cloverlint
             return FieldSlot{owner, field};
         }
 
-        const Expr *witness(const State &state, const Expr *source)
+        const Expr *witness(const State &state, const Expr *source,
+                            const Expr *previous = nullptr)
         {
-            if(auto slot = field_slot(source))
-                return state.fields.lookup(*slot);
-            if(source && llvm::isa<CXXThisExpr>(source->IgnoreParenImpCasts()))
+            if(!source)
+                return nullptr;
+            if(auto slot = local_slot(source))
+            {
+                if(slot->second)
+                {
+                    auto it = state.fields.find(*slot);
+                    return it == state.fields.end() ? previous : it->second;
+                }
+                auto it = state.locals.find(slot->first);
+                return it == state.locals.end() ? previous : it->second;
+            }
+            source = copy_source(source);
+            if(llvm::isa<CXXThisExpr>(source))
                 return state.stale_this;
-            return state.locals.lookup(local(source));
+            if(auto *var = local(source); var && state.locals.contains(var))
+                return state.locals.lookup(var);
+            // Newly produced values (including root reloads) start fresh.
+            // An untracked storage read cannot prove a stale slot repaired.
+            return source->isPRValue() ? nullptr : previous;
         }
 
         const Expr *effect(const FunctionCFG &flow, const Stmt *stmt)
@@ -266,14 +288,15 @@ namespace cloverlint
             return value;
         }
 
-        void store_field(State &state, FieldSlot slot, const Expr *source)
+        void store_field(State &state, FieldSlot slot, const Expr *source,
+                         const Expr *previous = nullptr)
         {
             if(slot.second->getType()->isPointerType() && source &&
                source->isNullPointerConstant(slot.first->getASTContext(),
                                              Expr::NPC_ValueDependentIsNotNull))
                 state.fields.erase(slot);
             else
-                state.fields[slot] = witness(state, source);
+                state.fields[slot] = witness(state, source, previous);
         }
 
         void store_fields(State &state, const VarDecl *target,
@@ -346,8 +369,6 @@ namespace cloverlint
             return record;
         }
 
-        using Slot = FieldSlot;
-
         std::optional<FieldInitializer>
         field_initializer(const InitListExpr *list, const FieldDecl &field)
         {
@@ -360,8 +381,6 @@ namespace cloverlint
                     });
             return result;
         }
-
-        std::optional<Slot> resolved_slot(const Expr *expr, unsigned depth = 0);
 
         std::optional<Slot> reference_binding(FieldInitializer init,
                                               unsigned depth = 0)
@@ -644,7 +663,7 @@ namespace cloverlint
         }
 
         void store_snapshot(State &state, const VarDecl *target,
-                            const Expr *source)
+                            const Expr *source, const Expr *previous = nullptr)
         {
             if(!target || !target->hasLocalStorage())
                 return;
@@ -684,7 +703,7 @@ namespace cloverlint
                 return;
             }
 
-            state.locals[target] = witness(state, source);
+            state.locals[target] = witness(state, source, previous);
         }
 
         struct Assignment
@@ -713,9 +732,8 @@ namespace cloverlint
             else
                 return std::nullopt;
 
-            if(field_slot(target) ||
-               (resolved_slot(target) &&
-                llvm::isa<MemberExpr>(target->IgnoreParenImpCasts())))
+            if(llvm::isa<MemberExpr>(target->IgnoreParenImpCasts()) &&
+               local_slot(target))
                 return Assignment{target->IgnoreParenImpCasts(), source};
 
             // Writing through a reference uses its address, never rebinds it.
@@ -853,12 +871,23 @@ namespace cloverlint
                     {
                         if(phase != Phase::Diagnose || writes_.contains(member))
                             continue;
-                        if(auto slot = field_slot(member))
-                            if(auto *cause = state.fields.lookup(*slot))
+                        auto slot = local_slot(member);
+                        if(!slot || !slot->first)
+                            continue;
+                        if(auto *cause = witness(state, member))
+                        {
+                            auto name = slot->first->getNameAsString();
+                            if(slot->second)
                                 warn(member, cause,
-                                     "managed field '" +
-                                         slot->first->getNameAsString() + "." +
+                                     "managed field '" + name + "." +
                                          slot->second->getNameAsString() + "'");
+                            else
+                                warn(member, cause,
+                                     (member->getType()->isPointerType()
+                                          ? "heap pointer '"
+                                          : "managed value '") +
+                                         name + "'");
+                        }
                     }
                     else if(auto *ref = llvm::dyn_cast<DeclRefExpr>(stmt))
                     {
@@ -908,15 +937,20 @@ namespace cloverlint
                     }
                     if(auto op = assignment(stmt))
                     {
-                        auto slot = resolved_slot(op->target);
-                        if(!slot)
-                            slot = field_slot(op->target);
+                        auto slot = local_slot(op->target);
+                        // Only assignments have a previous witness. A
+                        // declaration in a loop creates a new local on every
+                        // iteration.
                         if(slot && slot->first && slot->second)
-                            store_field(state, *slot, op->source);
+                            store_field(state, *slot, op->source,
+                                        state.fields.lookup(*slot));
                         else
-                            store_snapshot(
-                                state, slot ? slot->first : local(op->target),
-                                op->source);
+                        {
+                            auto *target =
+                                slot ? slot->first : local(op->target);
+                            store_snapshot(state, target, op->source,
+                                           state.locals.lookup(target));
+                        }
                     }
                 }
             }

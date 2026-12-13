@@ -2054,3 +2054,50 @@ void distinct_operands(Value a, Value b, Value c)
     use(c);
     use(copy);  // expect: managed value 'copy'
 }
+
+void alias_self_assignment(Value value)
+{
+    WritebackRecord record{value, 0};
+    WritebackRecord &alias = record;
+    call_python();
+    alias.tagged = alias.tagged;  // expect: managed field 'record.tagged'
+    use(record.tagged);           // expect: managed field 'record.tagged'
+}
+
+void alias_copy(Value value, StackRoot<Value> &root)
+{
+    WritebackRecord src{value, 0}, dst{value, 0};
+    const auto &read = src;
+    auto &write = dst;
+    call_python();
+    write.tagged = root.value();
+    use(dst.tagged);
+    write.tagged = read.tagged;  // expect: managed field 'src.tagged'
+    use(dst.tagged);             // expect: managed field 'dst.tagged'
+    Value copied = read.tagged;  // expect: managed field 'src.tagged'
+    use(copied);                 // expect: managed value 'copied'
+    write.tagged = root.value();
+    use(write.tagged);
+    use(dst.tagged);
+    use(src.tagged);  // expect: managed field 'src.tagged'
+}
+
+void unknown_alias_source(Value value, WritebackRecord *unknown)
+{
+    WritebackRecord record{value, 0};
+    auto &alias = record;
+    call_python();
+    alias.tagged = unknown->tagged;
+    use(record.tagged);  // expect: managed field 'record.tagged'
+}
+
+void redeclared_in_loop(Value *values, int count)
+{
+    for(int i = 0; i < count; ++i)
+    {
+        Value current = values[i];
+        use(current);
+        call_python();
+        use(current);  // expect: managed value 'current'
+    }
+}

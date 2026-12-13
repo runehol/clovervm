@@ -202,7 +202,11 @@ arguments. Their subexpressions still participate in safepoint checks.
 Start with valid parameters. A potentially safepointing call invalidates
 existing movable snapshots on paths that continue after the call. Evaluate
 the call arguments before applying that effect. A copy inherits its source's
-state. Reloading from a live slot replaces a stale snapshot with a valid one.
+state. Resolve a local field through the same storage on both sides of an
+assignment. For example, if `alias` refers to `record`, copying
+`alias.key` to itself preserves any warning on `record.key`. Reading
+untracked storage cannot clear an existing warning. Reloading from a live
+root replaces a stale snapshot with a valid one.
 
 Track raw heap pointer parameters and automatic locals by their resolved type,
 including `auto *`. Direct copies inherit the source witness, including copies
