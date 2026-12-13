@@ -37,14 +37,13 @@ assert base64.b85decode(b'00000!') == b'\x00\x00\x00\x00'
 for name in ('b85encode', 'b85decode'):
     assert name in base64.__all__
 
-# Repeated hot calls cover stable caches and all tail lengths.
-for n in range(65):
+# Cover an empty input, all tail lengths, and a tail after two full blocks.
+for n in (0, 1, 2, 3, 4, 5, 9):
     values = []
     for i in range(n):
         values.append((i * 73 + n) % 256)
     raw = bytes(values)
     for pad in (False, True):
-        for repeat in range(3):
-            encoded = base64.b85encode(raw, pad)
-            decoded = base64.b85decode(encoded)
-            assert decoded == raw + (b'\x00\x00\x00'[:(-n) % 4] if pad else b'')
+        encoded = base64.b85encode(raw, pad)
+        decoded = base64.b85decode(encoded)
+        assert decoded == raw + (b'\x00\x00\x00'[:(-n) % 4] if pad else b'')

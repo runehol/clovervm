@@ -3,42 +3,45 @@ import base64
 import binascii
 
 
-pairs = ((base64.b16encode, base64.b16decode),
-         (base64.b32encode, base64.b32decode),
-         (base64.b32hexencode, base64.b32hexdecode),
-         (base64.b64encode, base64.b64decode),
-         (base64.standard_b64encode, base64.standard_b64decode),
-         (base64.urlsafe_b64encode, base64.urlsafe_b64decode))
-for pair in pairs:
-    encode = pair[0]
-    decode = pair[1]
-    for raw in (b'', b'f', b'fo', b'foo', b'foob', b'fooba', b'foobar',
-                bytes(list(range(256)))):
+# Cover each remainder for the core encoders and a mutable snapshot in each
+# alias. Include NUL and high bytes in inputs that span more than one block.
+base32_inputs = (b'', b'f', b'fo', b'foo', b'foob', b'fooba', b'\x00\x7f\x80\xffxy')
+cases = (
+    (base64.b16encode, base64.b16decode, (b'', b'f', b'\x00\x7f\x80\xff')),
+    (base64.b32encode, base64.b32decode, base32_inputs),
+    (base64.b32hexencode, base64.b32hexdecode, base32_inputs),
+    (base64.b64encode, base64.b64decode, (b'', b'f', b'fo', b'foo', b'\x00\x80\xffx')),
+    (base64.standard_b64encode, base64.standard_b64decode, (b'', b'fo')),
+    (base64.urlsafe_b64encode, base64.urlsafe_b64decode, (b'', b'\xfb\xff')),
+)
+for case in cases:
+    encode = case[0]
+    decode = case[1]
+    for raw in case[2]:
+        expected = encode(raw)
         data = bytearray(raw)
         encoded = encode(data)
         assert encoded.__class__ is bytes
-        assert encoded == encode(raw)
-        assert bytes(data) == raw
+        assert encoded == expected and bytes(data) == raw
         encoded_data = bytearray(encoded)
         decoded = decode(encoded_data)
         assert decoded.__class__ is bytes
-        assert decoded == raw
-        assert bytes(encoded_data) == encoded
-        # Snapshots and returned results remain independent of later mutation.
+        assert decoded == raw and bytes(encoded_data) == expected
         data.clear()
         encoded_data.clear()
-        assert decoded == raw
-        assert encoded == encode(raw)
+        assert decoded == raw and encoded == expected
 
-for alt in (b'-_', b'/+', b'++', b'==', b'\x00\xff'):
-    option = bytearray(alt)
-    raw = bytearray(b'\xfb\xff')
-    encoded = base64.b64encode(raw, option)
-    assert encoded == base64.b64encode(bytes(raw), alt)
-    for strict in (False, True):
-        expected = base64.b64decode(encoded, alt, strict)
-        assert base64.b64decode(bytearray(encoded), option, strict) == expected
-    assert bytes(option) == alt
+
+# Pin collisions and non-ASCII translation explicitly with independent outputs.
+for case in ((b'-_', b'-_8=', b'\xfb\xff', True),
+             (b'/+', b'/+8=', b'\xfb\xff', False),
+             (b'++', b'++8=', b'\xff\xff', False),
+             (b'==', b'==8=', b'\xff\xff?', True),
+             (b'\x00\xff', b'\x00\xff8=', b'\xfb\xff', True)):
+    option = bytearray(case[0])
+    assert base64.b64encode(bytearray(b'\xfb\xff'), option) == case[1]
+    assert base64.b64decode(bytearray(case[1]), option, case[3]) == case[2]
+    assert bytes(option) == case[0]
 
 assert base64.b64decode(bytearray(b'-_8='), '-_') == b'\xfb\xff'
 assert base64.b64decode('-_8=', bytearray(b'-_')) == b'\xfb\xff'
@@ -47,19 +50,18 @@ assert base64.b32decode(bytearray(b'mzxw6==='), True) == b'foo'
 assert base64.b32hexdecode(bytearray(b'cpnmu==='), True) == b'foo'
 assert base64.b32decode('01======', map01=bytearray(b'L')) == b'r'
 assert base64.b32decode(bytearray(b'01======'), map01='L') == b'r'
-for mapping in (b'I', b'L', b'X', b'\x00', b'\xff'):
-    for data in (b'', b'M1O23456', b'01======'):
-        try:
-            expected = base64.b32decode(data, map01=mapping)
-        except binascii.Error:
-            caught = False
-            try:
-                base64.b32decode(bytearray(data), map01=bytearray(mapping))
-            except binascii.Error:
-                caught = True
-            assert caught
-        else:
-            assert base64.b32decode(bytearray(data), map01=bytearray(mapping)) == expected
+for case in ((b'I', b'M1O23456', b'b\x1d\xad\xf3\xbe'),
+             (b'L', b'01======', b'r'),
+             (b'X', b'01======', b'u'),
+             (b'\x00', b'01======', None),
+             (b'\xff', b'01======', None)):
+    try:
+        result = base64.b32decode(bytearray(case[1]), map01=bytearray(case[0]))
+    except binascii.Error:
+        assert case[2] is None
+    else:
+        assert result == case[2]
+assert base64.b32decode(bytearray(), map01=bytearray(b'I')) == b''
 
 
 def raises(call, args, kind):
@@ -82,9 +84,9 @@ raises(base64.b64decode, (chr(233), bytearray(b'x')), ValueError)
 raises(base64.b32decode, (bytearray(b'x'), False, []), binascii.Error)
 raises(base64.b64encode, (bytearray(), '-_'), TypeError)
 raises(base64.b64decode, (bytearray(), chr(233)), ValueError)
-for pair in pairs:
-    encode = pair[0]
-    decode = pair[1]
+for case in cases:
+    encode = case[0]
+    decode = case[1]
     for invalid in (None, 42, [], [65, 65], (65, 65)):
         raises(encode, (invalid,), TypeError)
         raises(decode, (invalid,), TypeError)

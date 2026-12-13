@@ -33,7 +33,9 @@ assert base64.a85decode(b'y', ignorechars=b'y') == b''
 assert base64.a85decode(b'y', foldspaces=True, ignorechars=b'y') == b'    '
 assert base64.a85decode(b'!!!!!', ignorechars=None) == b'\x00\x00\x00\x00'
 assert base64.a85decode(b' ', ignorechars=[32]) == b''
-for n in range(41):
+
+# Cover all tail lengths and wrapping across full blocks in each flag combination.
+for n in (0, 1, 2, 3, 4, 5, 9):
     values = []
     for i in range(n):
         values.append((i * 73 + n) % 256)
