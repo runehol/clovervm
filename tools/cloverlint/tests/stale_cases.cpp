@@ -1394,3 +1394,181 @@ void check_independent_storage(Value out)
     independent_storage(out);
     use(out);
 }
+
+void overwrite_value(Value &dst, Value src) { dst = src; }
+void forward_overwrite(Value &dst, Value src);
+
+void write_stale_argument(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    call_python();
+    copy = root.value();
+    overwrite_value(copy, out);  // expect: managed value 'out'
+    out = copy;                  // expect: managed value 'copy'
+}
+
+void use_stale_argument(Value out)
+{
+    write_stale_argument(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void forwarded_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    call_python();
+    copy = root.value();
+    forward_overwrite(copy, out);  // expect: managed value 'out'
+    out = copy;                    // expect: managed value 'copy'
+}
+
+void use_forwarded_write(Value out)
+{
+    forwarded_write(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void maybe_write(Value &dst, Value src, bool write)
+{
+    if(write)
+        dst = src;
+}
+
+void conditional_write(Value &out, bool write)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    Value copy = root.value();
+    maybe_write(copy, out, write);  // expect: managed value 'out'
+    out = copy;                     // expect: managed value 'copy'
+}
+
+void use_conditional_write(Value out, bool write)
+{
+    conditional_write(out, write);
+    use(out);  // expect: managed value 'out'
+}
+
+struct Retained
+{
+    Value &slot;
+    explicit Retained(Value &v) : slot(v) {}
+};
+
+void retain_then_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    Retained alias(copy);
+    call_python();
+    copy = root.value();
+    alias.slot = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_retained(Value out)
+{
+    retain_then_write(out);
+    use(out);  // expect: managed value 'out'
+}
+
+struct Inspect
+{
+    explicit Inspect(Value &v) { use(v); }
+};
+
+void read_only(Value &v) { use(v); }
+
+void safe_writes(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    Inspect inspect(copy);
+    call_python();
+    copy = root.value();
+    read_only(copy);
+    forward_overwrite(copy, root.value());
+    out = copy;
+}
+
+void use_safe_writes(Value out)
+{
+    safe_writes(out);
+    use(out);
+}
+
+void unknown_writer(Value &dst);
+
+void escape_through_opaque_call(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    unknown_writer(copy);
+    call_python();
+    copy = root.value();
+    out = copy;
+}
+
+void use_opaque_call(Value out)
+{
+    escape_through_opaque_call(out);
+    use(out);  // expect: managed value 'out'
+}
+
+Value identity_value(Value value) { return value; }
+
+void write_returned_value(Value &out)
+{
+    call_python();
+    out = identity_value(out);  // expect: managed value 'out'
+}
+
+void use_returned_value(Value out)
+{
+    write_returned_value(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void recursive_write(Value &dst, Value src, int depth)
+{
+    if(depth)
+        recursive_write(dst, src, depth - 1);
+    else
+        dst = src;
+}
+
+void write_through_recursion(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    Value copy = root.value();
+    recursive_write(copy, out, 2);  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_recursive_write(Value out)
+{
+    write_through_recursion(out);
+    use(out);  // expect: managed value 'out'
+}
+
+Value &expose(Value &v) { return v; }
+
+void expose_then_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    Value &alias = expose(copy);
+    call_python();
+    copy = root.value();
+    alias = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_exposed(Value out)
+{
+    expose_then_write(out);
+    use(out);  // expect: managed value 'out'
+}

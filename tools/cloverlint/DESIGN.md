@@ -128,7 +128,7 @@ class SafepointAnalysis
 public:
     explicit SafepointAnalysis(const CallGraph &graph);
     bool may_safepoint(FunctionId function) const;
-    bool preserves_freshness(FunctionId function, unsigned parameter) const;
+    bool preserves_freshness(FunctionId function, ParameterSlot parameter) const;
     std::vector<CallEdge> explain(FunctionId function) const;
 };
 ```
@@ -151,28 +151,40 @@ Dict::find_entry_index_for_general_lookup
 Only the final function is configured. Equality, hashing and dictionary
 operations must acquire their effects through ordinary call edges.
 
-### Freshness across calls
+### Function effects and freshness across calls
 
-For each mutable `Value &` or managed `T *&` parameter, ask whether a fresh
-slot on entry stays fresh on every return, including pending-exception
-returns. Propagate all output slots forward through the CFG. Each snapshot
-records its input slot, if any, and a set of call requirements. Joins
-union the requirements. An unknown write or conflicting input origins
-prevents a guarantee until a proven replacement. A reload from a root or
-borrowed view starts a fresh snapshot. A fast path can return the original
-value if it never reaches a safepoint.
+The collection pass lowers reachable blocks in functions with managed
+outputs to a transfer program. Local indices identify snapshots, field
+initializers and call results. A call records the callee ID, the source
+of each input and the storage bound to each writable parameter. The
+program survives the translation unit without retaining any Clang nodes.
 
-Record each intervening call by function ID and, for direct forwarding,
-the callee's parameter index. After safepoint propagation, infer guarantees
-to a fixed point. Every call that may safepoint must itself preserve the
-forwarded slot. This lets wrappers inherit the guarantee across translation
-units. It never repairs an already stale input or protects a separate copy.
+After computing safepoint reachability, solve two more fixed points.
+Revisit callers when a callee summary changes. Merge all definitions of a
+function across translation units.
 
-An assignment from a by-value `Value` call result can satisfy freshness
-when the prefix reaching that assignment contains no safepoint. Later calls
-add their own requirements. Copies inherit the facts at the point of
-evaluation. A reference capture that can mutate the captured slot counts
-as an unmodeled alias.
+1. Accumulate possible writes and escapes for each writable parameter
+   and direct field. A reference retained by a constructor or returned
+   to the caller can outlive a call. An opaque writable argument can be
+   written or retained. An escaped slot cannot support a freshness proof.
+2. Start with unknown results. Propagate each function's input dependencies
+   forward until its block inputs stabilize. An empty dependency set
+   denotes a fresh value. A copy inherits its source's dependencies, a
+   root reload clears them, and a join unions them. An unknown source
+   makes the joined value unknown. Export output and result dependencies
+   at the exit, including pending-exception returns.
+
+At a call, substitute all input dependencies using the same incoming
+state. A safepoint invalidates ordinary snapshots. A write replaces the
+destination with the substituted value even when the callee cannot
+safepoint. Multiple writable bindings to one slot are ambiguous. For
+opaque by-value Value results, retain the safepoint-free prefix rule.
+
+The diagnostic pass keeps write effects separate from safepoint edges.
+A helper copying a stale input to a destination transfers the original
+safepoint witness. Direct managed fields of a record returned by value
+use the diagnostic pass's convention that a newly produced record is
+valid at call completion. Nested record contents are outside the model.
 
 ### Aggregate writeback
 

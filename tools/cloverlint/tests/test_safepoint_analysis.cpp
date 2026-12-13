@@ -64,7 +64,8 @@ namespace cloverlint
             program.blocks.resize(2);
             program.exit = 1;
             program.blocks[0].successors.push_back(1);
-            program.calls.push_back({callee, {{to, program.outputs.at(from)}}});
+            auto slot = program.outputs.at(from);
+            program.calls.push_back({callee, {{to, slot}}, {{to, slot}}});
             program.blocks[0].operations.push_back(
                 {EffectOperation::Call, 0, 0});
         };
@@ -75,5 +76,44 @@ namespace cloverlint
         EXPECT_TRUE(analysis.may_safepoint(a));
         EXPECT_FALSE(analysis.preserves_freshness(a, 0));
         EXPECT_FALSE(analysis.preserves_freshness(b, 1));
+    }
+
+    TEST(SafepointAnalysis, WritesAndEscapesPropagateAroundCycles)
+    {
+        CallGraph graph;
+        auto outer = graph.add_function("outer", "outer");
+        auto inner = graph.add_function("inner", "inner");
+        for(auto [id, next]: {std::pair{outer, inner}, std::pair{inner, outer}})
+        {
+            graph.add_call({id, next, {}});
+            auto &program = graph.program(id);
+            auto destination = program.size++;
+            auto retained = program.size++;
+            program.outputs = {{0, destination}, {1, retained}};
+            program.blocks.resize(2);
+            program.exit = 1;
+            program.blocks[0].successors.push_back(1);
+            program.calls.push_back({next, program.outputs, program.outputs});
+            program.blocks[0].operations.push_back(
+                {EffectOperation::Call, 0, 0});
+            if(id == inner)
+            {
+                program.escapes.insert(retained);
+                program.blocks[0].operations.push_back(
+                    {EffectOperation::Copy, destination, EffectProgram::fresh});
+            }
+        }
+
+        SafepointAnalysis analysis(graph);
+        for(auto id: {outer, inner})
+        {
+            const auto &summary = analysis.effects(id);
+            EXPECT_FALSE(summary.may_safepoint);
+            EXPECT_TRUE(summary.parameters.at(0).may_write);
+            EXPECT_FALSE(summary.parameters.at(0).may_escape);
+            EXPECT_TRUE(summary.parameters.at(1).may_escape);
+            EXPECT_TRUE(analysis.preserves_freshness(id, 0));
+            EXPECT_FALSE(analysis.preserves_freshness(id, 1));
+        }
     }
 }  // namespace cloverlint

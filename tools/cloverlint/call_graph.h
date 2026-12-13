@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -47,8 +48,10 @@ namespace cloverlint
     using StorageId = unsigned;
     struct EffectCall
     {
-        FunctionId callee;
-        std::vector<std::pair<ParameterSlot, StorageId>> bindings;
+        std::optional<FunctionId> callee;
+        std::map<ParameterSlot, StorageId> bindings;
+        std::map<ParameterSlot, StorageId> inputs;
+        std::optional<StorageId> result;
     };
 
     struct EffectOperation
@@ -76,7 +79,10 @@ namespace cloverlint
         StorageId size = 3;
         unsigned entry = 0;
         unsigned exit = 0;
+        std::map<ParameterSlot, StorageId> inputs;
         std::map<ParameterSlot, StorageId> outputs;
+        std::set<StorageId> escapes;
+        std::optional<StorageId> result;
         std::vector<EffectBlock> blocks;
         std::vector<EffectCall> calls;
     };

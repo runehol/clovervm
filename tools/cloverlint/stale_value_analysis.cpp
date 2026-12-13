@@ -865,23 +865,99 @@ namespace cloverlint
                 return it->second;
             }
 
+            llvm::DenseMap<const Expr *, StorageId> results_;
+
             StorageId read(const Expr *source)
             {
+                if(!source)
+                    return EffectProgram::unknown;
                 if(root_reload(source))
                     return EffectProgram::fresh;
-                if(auto slot = resolved_slot(source);
-                   slot && !unmodeled_.contains(*slot))
-                    return allocate(slots_, *slot);
-                if(source && value_call_result(source))
-                    return EffectProgram::prefix;
+                source = copy_source(source);
+                if(auto slot = resolved_slot(source))
+                    return unmodeled_.contains(*slot) ? EffectProgram::unknown
+                                                      : allocate(slots_, *slot);
+                // Converting a snapshot preserves its input dependency.
+                if(auto *member = llvm::dyn_cast<CXXMemberCallExpr>(source);
+                   member && member->getMethodDecl())
+                {
+                    auto name = member->getMethodDecl()->getNameAsString();
+                    if(classify(member->getObjectType()) ==
+                           ReferenceKind::Snapshot &&
+                       (name == "raw_value" || name == "extract"))
+                        return read(member->getImplicitObjectArgument());
+                    auto *owner = member->getObjectType()->getAsCXXRecordDecl();
+                    if(owner &&
+                       (owner->getQualifiedNameAsString() == "cl::Member" ||
+                        owner->getQualifiedNameAsString() ==
+                            "cl::MemberHeapPtr") &&
+                       (name == "value" || name == "raw_value" ||
+                        name == "extract" || name == "get"))
+                        return EffectProgram::fresh;
+                }
+                if(auto *call = llvm::dyn_cast<CallExpr>(source))
+                {
+                    if(auto *method = llvm::dyn_cast_or_null<CXXMethodDecl>(
+                           call->getDirectCallee());
+                       method && method->getIdentifier() &&
+                       method->isStatic() && call->getNumArgs() == 1 &&
+                       classify(call->getType()) == ReferenceKind::Snapshot &&
+                       (method->getName() == "from_oop" ||
+                        method->getName() == "from_value_assumed" ||
+                        method->getName() == "from_value_unchecked"))
+                        return read(call->getArg(0));
+                    if(auto it = results_.find(source); it != results_.end())
+                        return it->second;
+                    if(value_call_result(source))
+                        return EffectProgram::prefix;
+                }
+                if(auto *member = llvm::dyn_cast<MemberExpr>(source))
+                {
+                    auto *field =
+                        llvm::dyn_cast<FieldDecl>(member->getMemberDecl());
+                    auto *owner = local(member->getBase());
+                    if(field && owner &&
+                       classify(field->getType()) == ReferenceKind::Snapshot)
+                    {
+                        if(llvm::isa<ParmVarDecl>(owner))
+                            return allocate(slots_, Slot{owner, field});
+                        if(owner->getType()->isReferenceType() &&
+                           owner->getType()
+                               ->getPointeeType()
+                               .isConstQualified())
+                            return EffectProgram::prefix;
+                    }
+                }
+                if(auto *var = local(source);
+                   var && llvm::isa<ParmVarDecl>(var) &&
+                   classify(var->getType().getNonReferenceType()) ==
+                       ReferenceKind::Snapshot)
+                    return allocate(slots_, Slot{var, nullptr});
                 return EffectProgram::unknown;
             }
 
             void declare(EffectBlock &block, const VarDecl &var)
             {
-                if(!var.hasLocalStorage() || var.getType()->isReferenceType())
+                if(!var.hasLocalStorage())
                     return;
                 auto *source = var.getInit();
+                if(var.getType()->isReferenceType())
+                {
+                    // A reference into external storage can be read on the
+                    // safepoint-free prefix. Aliases of locals stay opaque.
+                    if(auto *record = direct_record(var.getType()
+                                                        .getNonReferenceType()
+                                                        .getUnqualifiedType());
+                       record && !local(source))
+                        for(auto *field: record->fields())
+                            if(classify(field->getType()) ==
+                               ReferenceKind::Snapshot)
+                                block.operations.push_back(
+                                    {EffectOperation::Copy,
+                                     allocate(slots_, Slot{&var, field}),
+                                     EffectProgram::prefix});
+                    return;
+                }
                 if(classify(var.getType()) == ReferenceKind::Snapshot)
                 {
                     block.operations.push_back(
@@ -892,6 +968,10 @@ namespace cloverlint
                 auto *record = direct_record(var.getType());
                 if(!record || var.getType()->isPointerType())
                     return;
+                // A returned record supplies new field values at the call's
+                // completion, just as in the diagnostic pass.
+                auto *producer =
+                    llvm::dyn_cast_or_null<CallExpr>(copy_source(source));
                 for_each_field_initializer(
                     *record, semantic_initializers(source),
                     [&](FieldInitializer init) {
@@ -902,10 +982,103 @@ namespace cloverlint
                                         ? allocate(temporaries_,
                                                    copy_source(init.value))
                                         : EffectProgram::unknown;
+                        if(producer && producer->isPRValue())
+                            temp = EffectProgram::fresh;
+                        if(!init.value && init.field->hasInClassInitializer() &&
+                           init.field->getInClassInitializer()
+                               ->isNullPointerConstant(
+                                   var.getASTContext(),
+                                   Expr::NPC_ValueDependentIsNotNull))
+                            temp = EffectProgram::fresh;
                         block.operations.push_back(
                             {EffectOperation::Copy,
                              allocate(slots_, Slot{&var, init.field}), temp});
                     });
+            }
+
+            void escape(const Expr *source)
+            {
+                if(auto slot = resolved_slot(source))
+                    program_.escapes.insert(allocate(slots_, *slot));
+                if(auto *owner = local(source);
+                   owner && direct_record(owner->getType()))
+                    for(auto [slot, index]: slots_)
+                        if(slot.first == owner && slot.second)
+                            program_.escapes.insert(index);
+            }
+
+            void emit_call(EffectBlock &block, const CallSite &site)
+            {
+                EffectCall call;
+                if(auto it = flow_.calls.find(site.expr);
+                   it != flow_.calls.end())
+                    call.callee = it->second;
+                if(site.callee && site.callee->isNoReturn())
+                    return;
+                const FunctionProtoType *prototype = nullptr;
+                if(!site.callee)
+                    if(auto *expr = llvm::dyn_cast<CallExpr>(site.expr))
+                        if(auto *ptr = expr->getCallee()
+                                           ->getType()
+                                           ->getAs<PointerType>())
+                            prototype = ptr->getPointeeType()
+                                            ->getAs<FunctionProtoType>();
+                const unsigned count = site.callee ? site.callee->getNumParams()
+                                       : prototype ? prototype->getNumParams()
+                                                   : 0;
+                unsigned offset = argument_offset(site);
+                for(unsigned i = 0; i < count && i + offset < site.args.size();
+                    ++i)
+                {
+                    auto type = site.callee
+                                    ? site.callee->getParamDecl(i)->getType()
+                                    : prototype->getParamType(i);
+                    auto *arg = site.args[i + offset];
+                    auto bind = [&](ParameterSlot param,
+                                    std::optional<Slot> slot) {
+                        if(!slot)
+                            return;
+                        auto index = allocate(slots_, *slot);
+                        call.bindings.emplace(param, index);
+                        call.inputs.emplace(param, index);
+                    };
+                    if(writable_snapshot_reference(type))
+                        bind(i, resolved_slot(arg));
+                    else if(classify(type.getNonReferenceType()) ==
+                            ReferenceKind::Snapshot)
+                        call.inputs.emplace(i, read(arg));
+                    auto *record = direct_record(type);
+                    if(!record)
+                        record = direct_record(
+                            type.getNonReferenceType().getUnqualifiedType());
+                    if(record)
+                        for(auto *field: record->fields())
+                        {
+                            ParameterSlot key{i, field->getFieldIndex()};
+                            if(writable_field(type, *field) &&
+                               direct_record(type))
+                                bind(key, record_slot(arg, field, 0));
+                            if(classify(field->getType()) !=
+                               ReferenceKind::Snapshot)
+                                continue;
+                            if(auto *var = local(arg))
+                                call.inputs.emplace(
+                                    key, allocate(slots_, Slot{var, field}));
+                            else if(auto init = field_initializer(
+                                        semantic_initializers(arg), *field))
+                                call.inputs.emplace(key, read(init->value));
+                            else if(llvm::isa<MemberExpr>(copy_source(arg)))
+                                call.inputs.emplace(key, EffectProgram::prefix);
+                        }
+                }
+                if(value_call_result(site.expr) && !root_reload(site.expr))
+                    call.result = allocate(results_, site.expr);
+                if(!call.callee && call.bindings.empty() && !call.result)
+                    return;
+                block.operations.push_back(
+                    {EffectOperation::Call, 0,
+                     static_cast<unsigned>(program_.calls.size())});
+                program_.calls.push_back(std::move(call));
             }
 
             void collect(EffectBlock &block, const Stmt *stmt)
@@ -914,17 +1087,17 @@ namespace cloverlint
                     for(auto *d: decl->decls())
                         if(auto *var = llvm::dyn_cast<VarDecl>(d))
                             declare(block, *var);
-                if(auto site = call_site(stmt);
-                   site && flow_.calls.contains(site->expr))
+                if(auto site = call_site(stmt))
+                    emit_call(block, *site);
+                if(auto *ret = llvm::dyn_cast<ReturnStmt>(stmt);
+                   ret && ret->getRetValue())
                 {
-                    EffectCall call{flow_.calls.at(site->expr), {}};
-                    for(auto [slot, index]: slots_)
-                        if(auto param = forwarded_parameter(*site, slot))
-                            call.bindings.emplace_back(*param, index);
-                    block.operations.push_back(
-                        {EffectOperation::Call, 0,
-                         static_cast<unsigned>(program_.calls.size())});
-                    program_.calls.push_back(std::move(call));
+                    if(program_.result)
+                        block.operations.push_back({EffectOperation::Copy,
+                                                    *program_.result,
+                                                    read(ret->getRetValue())});
+                    else if(ret->getRetValue()->isGLValue())
+                        escape(ret->getRetValue());
                 }
                 if(auto op = assignment(stmt))
                     if(auto slot = resolved_slot(op->target))
@@ -960,10 +1133,32 @@ namespace cloverlint
             {
             }
 
-            void run(const std::vector<std::pair<Slot, ParameterSlot>> &outputs)
+            void run(const FunctionDecl &fn,
+                     const std::vector<std::pair<Slot, ParameterSlot>> &outputs)
             {
                 for(auto [slot, param]: outputs)
                     program_.outputs.emplace(param, allocate(slots_, slot));
+                for(unsigned i = 0; i < fn.getNumParams(); ++i)
+                {
+                    auto *param = fn.getParamDecl(i);
+                    if(classify(param->getType().getNonReferenceType()) ==
+                       ReferenceKind::Snapshot)
+                        program_.inputs.emplace(
+                            i, allocate(slots_, Slot{param, nullptr}));
+                    auto type = param->getType()
+                                    .getNonReferenceType()
+                                    .getUnqualifiedType();
+                    if(auto *record = direct_record(type))
+                        for(auto *field: record->fields())
+                            if(classify(field->getType()) ==
+                               ReferenceKind::Snapshot)
+                                program_.inputs.emplace(
+                                    ParameterSlot{i, field->getFieldIndex()},
+                                    allocate(slots_, Slot{param, field}));
+                }
+                if(classify(fn.getReturnType()) == ReferenceKind::Snapshot &&
+                   !fn.getReturnType()->isReferenceType())
+                    program_.result = program_.size++;
                 program_.entry = flow_.cfg->getEntry().getBlockID();
                 program_.exit = flow_.cfg->getExit().getBlockID();
                 program_.blocks.resize(flow_.cfg->getNumBlockIDs());
@@ -971,18 +1166,31 @@ namespace cloverlint
                 {
                     auto &dest = program_.blocks[block->getBlockID()];
                     for(const auto &element: *block)
+                    {
+                        if(auto init = element.getAs<CFGInitializer>())
+                        {
+                            auto *member = init->getInitializer();
+                            if(member->isMemberInitializer() &&
+                               member->getMember()
+                                   ->getType()
+                                   ->isReferenceType() &&
+                               !member->getMember()
+                                    ->getType()
+                                    ->getPointeeType()
+                                    .isConstQualified())
+                                escape(member->getInit());
+                        }
                         if(auto *stmt = flow_.statement(element))
                             collect(dest, stmt);
+                    }
                     if(!block->hasNoReturnElement())
                         for(const CFGBlock *succ: block->succs())
                             if(succ)
                                 dest.successors.push_back(succ->getBlockID());
                 }
-                for(auto [slot, param]: outputs)
+                for(auto [slot, index]: slots_)
                     if(unmodeled_.contains(slot))
-                        program_.blocks[program_.exit].operations.push_back(
-                            {EffectOperation::Copy, program_.outputs.at(param),
-                             EffectProgram::unknown});
+                        program_.escapes.insert(index);
             }
         };
 
@@ -1071,6 +1279,68 @@ namespace cloverlint
                 }
             }
 
+            // Copy diagnostic witnesses from the original arguments before
+            // updating any destination. A non-safepointing write must never
+            // become the reported cause of a stale snapshot.
+            void transfer_writes(const CallSite &site, FunctionId id,
+                                 State &state)
+            {
+                auto offset = argument_offset(site);
+                auto argument = [&](ParameterSlot param) {
+                    return site.args[param.parameter + offset];
+                };
+                auto location =
+                    [&](ParameterSlot param) -> std::optional<Slot> {
+                    auto *arg = argument(param);
+                    if(!param.field)
+                        return resolved_slot(arg);
+                    auto type =
+                        site.callee->getParamDecl(param.parameter)->getType();
+                    auto *record = direct_record(
+                        type.getNonReferenceType().getUnqualifiedType());
+                    if(record)
+                        for(auto *field: record->fields())
+                            if(field->getFieldIndex() == *param.field)
+                                return record_slot(arg, field, 0);
+                    return std::nullopt;
+                };
+                const auto &effects = analysis_.effects(id);
+                llvm::DenseMap<Slot, const Expr *> writes;
+                for(const auto &[param, effect]: effects.parameters)
+                {
+                    if(!effect.may_write || effect.may_escape ||
+                       param.parameter + offset >= site.args.size())
+                        continue;
+                    auto target = location(param);
+                    const auto &value = effects.outputs.at(param);
+                    if(!target || value.unknown)
+                        continue;
+                    const Expr *cause = nullptr;
+                    for(auto input: value.dependencies)
+                    {
+                        if(input.parameter + offset >= site.args.size())
+                            continue;
+                        if(auto slot = location(input))
+                            cause = slot->second
+                                        ? state.fields.lookup(*slot)
+                                        : state.locals.lookup(slot->first);
+                        else
+                            cause = witness(state, argument(input));
+                        if(cause)
+                            break;
+                    }
+                    if(cause)
+                        writes[*target] = cause;
+                }
+                for(auto [slot, cause]: writes)
+                {
+                    if(slot.second)
+                        state.fields[slot] = cause;
+                    else
+                        state.locals[slot.first] = cause;
+                }
+            }
+
             enum class Phase
             {
                 Propagate,
@@ -1148,6 +1418,9 @@ namespace cloverlint
                         auto *call = site->expr;
                         if(phase == Phase::Diagnose)
                             check_arguments(*site, state);
+                        if(auto writer = flow_.writers.find(call);
+                           writer != flow_.writers.end())
+                            transfer_writes(*site, writer->second, state);
                         if(flow_.calls.contains(call))
                         {
                             for(auto &[expr, cause]: state.temporaries)
@@ -1294,8 +1567,9 @@ namespace cloverlint
                     if(writable_field(param->getType(), *field))
                         collect(i, param, field);
         }
-        if(!outputs.empty())
-            EffectBuilder(flow, graph.program(id)).run(outputs);
+        if(!outputs.empty() ||
+           classify(function.getReturnType()) == ReferenceKind::Snapshot)
+            EffectBuilder(flow, graph.program(id)).run(function, outputs);
     }
 
     void check_function(clang::FunctionDecl &function, const FunctionCFG &flow,

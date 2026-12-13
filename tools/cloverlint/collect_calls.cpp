@@ -293,8 +293,17 @@ namespace cloverlint
                     if(!id)
                         return;
                     if constexpr(std::is_same_v<Pass, Check>)
-                        if(!pass_.analysis.may_safepoint(*id))
+                    {
+                        const auto &effects = pass_.analysis.effects(*id);
+                        for(const auto &[param, effect]: effects.parameters)
+                            if(effect.may_write)
+                            {
+                                flow.writers.try_emplace(site.expr, *id);
+                                break;
+                            }
+                        if(!effects.may_safepoint)
                             return;
+                    }
                     if(flow.calls.try_emplace(site.expr, *id).second)
                     {
                         if constexpr(std::is_same_v<Pass, Collect>)

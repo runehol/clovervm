@@ -27,3 +27,18 @@ struct CrossUnit
 
 CrossUnit::CrossUnit(int) { dispatch(1); }
 CrossUnit::CrossUnit(double) {}
+
+namespace cl
+{
+    struct Value
+    {
+        void consume(int);
+        bool operator==(Value) const;
+    };
+}  // namespace cl
+
+void overwrite_value(cl::Value &dst, cl::Value src);
+void forward_overwrite(cl::Value &dst, cl::Value src)
+{
+    overwrite_value(dst, src);
+}

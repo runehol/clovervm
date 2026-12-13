@@ -17,10 +17,19 @@ namespace cloverlint
         bool operator==(const Freshness &) const = default;
     };
 
+    struct ParameterEffects
+    {
+        bool may_write = false;
+        bool may_escape = false;
+        bool operator==(const ParameterEffects &) const = default;
+    };
+
     struct FunctionEffects
     {
         bool may_safepoint = false;
+        std::map<ParameterSlot, ParameterEffects> parameters;
         std::map<ParameterSlot, Freshness> outputs;
+        std::optional<Freshness> result;
     };
 
     class SafepointAnalysis
@@ -30,6 +39,10 @@ namespace cloverlint
         bool may_safepoint(FunctionId id) const
         {
             return effects_[id].may_safepoint;
+        }
+        const FunctionEffects &effects(FunctionId id) const
+        {
+            return effects_[id];
         }
         bool preserves_freshness(FunctionId id, ParameterSlot parameter) const
         {
