@@ -114,6 +114,12 @@ original cell, so the typed view follows collector rewrites. Writes through
 the typed view require a `TValue<Dict>` in this example. The owner and all
 other aliases must preserve that type until the last typed view is done.
 
+Use `raw_borrow()` to pass a `Borrowed<TValue<T>>` as a `Borrowed<>`.
+It copies the view without loading the cell, so the result follows collector
+rewrites. Calling it on a `Borrowed<>` returns the same view. A write through
+the widened view must preserve the original type. For a snapshot of the
+current value, use `raw_value()`.
+
 ### Borrowing a C API handle
 
 In the [extension layer](../src/api/extension_handle.h), use a live view

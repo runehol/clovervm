@@ -116,6 +116,14 @@ namespace cl
                 root_detail::ValueView(&policy_.value_slot()));
         }
 
+        // Widen the view without loading the cell. Writes through any alias
+        // must still preserve the cell's semantic type.
+        [[nodiscard]] ValueBorrow raw_borrow() const
+        requires(typed_borrow || std::same_as<Root, ValueBorrow>)
+        {
+            return ValueBorrow(policy_);
+        }
+
         Root &operator=(T value)
         {
             if constexpr(root_detail::Owned<Policy> ||

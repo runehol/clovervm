@@ -71,6 +71,17 @@ namespace
     static_assert(sizeof(Borrowed<TValue<Float>>) == sizeof(Value *));
     static_assert(CopyableView<Borrowed<>> && CopyableView<BorrowedHeap<>>);
     using FloatView = Borrowed<TValue<Float>>;
+    template <typename T>
+    concept CanWiden = requires(const T &view) {
+        { view.raw_borrow() } -> std::same_as<Borrowed<>>;
+    };
+    static_assert(CanWiden<FloatView> && CanWiden<Borrowed<>>);
+    static_assert(!std::is_convertible_v<FloatView, Borrowed<>>);
+    static_assert(!CanWiden<StackRoot<TValue<Float>>> &&
+                  !CanWiden<RegisteredRoot<>> &&
+                  !CanWiden<BorrowedHeap<Float>>);
+    static_assert(!CanWiden<Borrowed<Optional<TValue<Float>>>> &&
+                  !CanWiden<Borrowed<Expected<TValue<Float>>>>);
     static_assert(std::is_assignable_v<FloatView &, TValue<Float>>);
     static_assert(!std::is_assignable_v<FloatView &, Value>);
     static_assert(!std::is_assignable_v<FloatView &, TValue<SMI>>);
@@ -294,8 +305,10 @@ TEST(Root, BorrowFollowsTheOriginalSlotAcrossRewrites)
     auto check = [&](auto &root) {
         auto view = root.borrow();
         static_assert(std::same_as<decltype(view), Borrowed<TValue<Float>>>);
+        auto raw = view.raw_borrow();
         view = second;
         EXPECT_EQ(second, root.value());
+        EXPECT_EQ(second.raw_value(), raw.value());
         size_t visits = 0;
         thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
             EXPECT_EQ(second.extract(), slot.load_pointer());
@@ -304,6 +317,10 @@ TEST(Root, BorrowFollowsTheOriginalSlotAcrossRewrites)
         });
         EXPECT_EQ(1u, visits);
         EXPECT_EQ(first, view.value());
+        EXPECT_EQ(first.raw_value(), raw.value());
+        raw.raw_borrow() = second.raw_value();
+        EXPECT_EQ(second, view.value());
+        EXPECT_EQ(second, root.value());
     };
     {
         StackRoot<TValue<Float>> root(thread, first);
@@ -317,8 +334,9 @@ TEST(Root, BorrowFollowsTheOriginalSlotAcrossRewrites)
         auto cell = first;
         RegisteredBorrowedRoot<TValue<Float>> root(thread, &cell);
         check(root);
-        root.borrow() = second;
         EXPECT_EQ(second, cell);
+        root.borrow() = first;
+        EXPECT_EQ(first, cell);
     }
     StackRoot<> value(thread, Value::None());
     Borrowed<> view = value.borrow();
