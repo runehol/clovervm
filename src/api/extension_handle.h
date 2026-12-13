@@ -1,6 +1,7 @@
 #ifndef CL_EXTENSION_HANDLE_H
 #define CL_EXTENSION_HANDLE_H
 
+#include "memory/root.h"
 #include "object_model/value.h"
 
 #include <clovervm/native_module.h>
@@ -79,6 +80,13 @@ namespace cl
     ALWAYSINLINE Value resolve_handle(clover_handle handle)
     {
         return *reinterpret_cast<Value *>(handle);
+    }
+
+    // A valid handle names a rooted Value cell for this native call. Reload
+    // through the view after re-entry and never retain it past the call.
+    [[nodiscard]] ALWAYSINLINE Borrowed<> borrow_handle(clover_handle handle)
+    {
+        return Borrowed<>(reinterpret_cast<Value *>(handle));
     }
 
     inline clover_context make_extension_context(ThreadState *thread, Value *fp)

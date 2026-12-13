@@ -200,18 +200,16 @@ pointer can keep the object alive while leaving the viewed pointer stale.
 
 ### Borrowing a C API handle
 
-Inside the [extension layer](../src/api/extension_handle.h), a valid
-`clover_handle` encodes the address of a live `Value` cell. Recover the
-original pointer type and borrow that slot directly.
+Use [`borrow_handle`](../src/api/extension_handle.h) inside the extension
+layer to view the live `Value` cell behind a valid `clover_handle`.
 
 ```cpp
-Borrowed<Value> input(reinterpret_cast<Value *>(handle));
+auto input = borrow_handle(handle);
 ```
 
-Keep handle decoding inside the extension layer and preserve existing
-sentinel checks. The slot is a plain `Value`. No enclosing `Cell` is
-required. Taking `&handle` would address the opaque token itself, while
-`resolve_handle(handle)` would give a snapshot of the contents.
+The helper recovers the original `Value *` and returns `Borrowed<>`.
+The slot is a plain `Value` and needs no enclosing `Cell`. Preserve the
+caller's sentinel checks. Use `resolve_handle(handle)` for a snapshot.
 
 The [native call](indirect-native-handles.md) supplies the frame slot or
 stable overflow cell and keeps it visible to GC. Read `input.value()` again

@@ -13,10 +13,12 @@
 #include "import_system/import_system.h"
 #include "import_system/module_finder.h"
 #include "memory/managed_frame_roots.h"
+#include "memory/native_layout_descriptor.h"
 #include "memory/native_root_slots.h"
 #include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "object_model/native_function.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -689,6 +691,107 @@ TEST(NativeModuleBuild, BooleanFactoriesReturnExactSingletons)
                   L"    assert false_func() is f\n"
                   L"    assert t is true_value and f is false_value\n"
                   L"True\n"));
+}
+
+namespace
+{
+    clover_handle exercise_handle_borrows(clover_context *ctx,
+                                          clover_handle argument,
+                                          clover_handle callback,
+                                          clover_handle replacement)
+    {
+        ThreadState *thread = ctx->thread;
+        auto *vm = thread->get_machine();
+        auto native_root_count = [&] {
+            size_t count = 0;
+            thread->visit_native_root_slots(
+                [&](HeapReferenceSlot) { ++count; });
+            return count;
+        };
+        const size_t roots = native_root_count();
+        auto input = borrow_handle(argument);
+        auto fixed = allocate_handle(
+            ctx, thread->make_object_value<Float>(2.0).raw_value());
+        auto local = borrow_handle(fixed);
+        // The last frame cell links the first overflow chunk.
+        constexpr size_t capacity =
+            native_handle_detail::frame_handle_cell_count - 1;
+        for(size_t i = 1; i < capacity; ++i)
+            allocate_handle(ctx, Value::None());
+        auto overflow = allocate_handle(
+            ctx, thread->make_object_value<Float>(3.0).raw_value());
+        auto extra = borrow_handle(overflow);
+        EXPECT_EQ(roots, native_root_count());
+
+        struct Rewrite
+        {
+            Value argument, fixed, overflow, replacement;
+        } rewrite{resolve_handle(argument), resolve_handle(fixed),
+                  resolve_handle(overflow), resolve_handle(replacement)};
+        EXPECT_EQ(rewrite.argument, input.value());
+        EXPECT_EQ(rewrite.fixed, local.value());
+        EXPECT_EQ(rewrite.overflow, extra.value());
+        vm->set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+               uint32_t, const PublishedFrameState &record) {
+                auto &state = *static_cast<Rewrite *>(opaque);
+                HeapObject *chunk = nullptr;
+                // The caller can also retain copies of the argument.
+                visit_managed_frame_root_slots(
+                    *thread, record, [&](HeapReferenceSlot slot) {
+                        HeapObject *object = slot.load_pointer();
+                        if(object == state.argument.as.ptr ||
+                           object == state.fixed.as.ptr)
+                            slot.rewrite_pointer(state.replacement.as.ptr);
+                        else if(object && object->native_layout_id() ==
+                                              NativeLayoutId::HandleChunk)
+                            chunk = object;
+                    });
+                ASSERT_NE(nullptr, chunk);
+                visit_strong_reference_slots(
+                    chunk, [&](HeapReferenceSlot slot) {
+                        if(slot.load_pointer() == state.overflow.as.ptr)
+                            slot.rewrite_pointer(state.replacement.as.ptr);
+                    });
+            },
+            &rewrite);
+        vm->safepoint_requests().request(SafepointAction::Collection);
+        Value result =
+            thread->call_value_positional(resolve_handle(callback), nullptr, 0);
+        vm->set_safepoint_callback_for_testing(nullptr, nullptr);
+        if(result.is_exception_marker())
+            return allocate_handle(ctx, result);
+
+        EXPECT_EQ(roots, native_root_count());
+        EXPECT_EQ(rewrite.replacement, input.value());
+        EXPECT_EQ(rewrite.replacement, local.value());
+        EXPECT_EQ(rewrite.replacement, extra.value());
+        EXPECT_EQ(resolve_handle(argument), input.value());
+        EXPECT_EQ(resolve_handle(fixed), local.value());
+        EXPECT_EQ(resolve_handle(overflow), extra.value());
+        return overflow;
+    }
+}  // namespace
+
+TEST(NativeModuleBuild, BorrowedHandlesFollowSlotRewritesAcrossReentry)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackRoot<> callback(thread, context.run_file(L"def poll(): pass\npoll\n"));
+    ASSERT_TRUE(has_native_layout<Function>(callback.value()));
+    auto extension = make_extension_function(
+        &context.vm(), interned_string(L"borrow_handles"),
+        exercise_handle_borrows, Optional<TValue<String>>::none());
+    ASSERT_FALSE(extension.has_exception());
+    StackRoot<TValue<Float>> original(thread,
+                                      thread->make_object_value<Float>(1.0));
+    StackRoot<TValue<Float>> replacement(thread,
+                                         thread->make_object_value<Float>(4.0));
+    EXPECT_EQ(replacement.raw_value(),
+              thread->call_clovervm_function(
+                  extension.value(), original.raw_value(), callback.value(),
+                  replacement.raw_value()));
 }
 
 TEST(NativeModuleBuild, ExtensionCallCanOverflowIndirectHandleStorage)
