@@ -1052,7 +1052,7 @@ void overwrite_reloaded_copy_through_reference(Value &out)
     call_python();
     copy = root.value();
     alias = out;  // expect: managed value 'out'
-    out = copy;
+    out = copy;   // expect: managed value 'copy'
 }
 
 void use_reference_aliased_copy(Value out)
@@ -1865,7 +1865,7 @@ void replace_through_view(Value &out)
     call_python();
     record.tagged = root.value();
     alias = stale;
-    out = record.tagged;
+    out = record.tagged;  // expect: managed field 'record.tagged'
 }
 
 const RefView &forward_view(const RefView &ref)
@@ -2059,7 +2059,7 @@ void already_stale(CodeObject *code, Value acc)
 
 namespace cl
 {
-    void resolve_call_with_reentry(int, int, int, int, Value accumulator, int)
+    void enter_expanded_call(int, int, int, int, Value accumulator, int)
     {
         call_python();
     }
@@ -2067,7 +2067,7 @@ namespace cl
 
 void copy_is_not_a_binding(Value original)
 {
-    resolve_call_with_reentry(0, 0, 0, 0, original, 0);
+    enter_expanded_call(0, 0, 0, 0, original, 0);
     use(original);  // expect: managed value 'original'
 }
 
@@ -2113,6 +2113,8 @@ void unknown_alias_source(Value value, WritebackRecord *unknown)
     WritebackRecord record{value, 0};
     auto &alias = record;
     call_python();
+    record = *unknown;
+    use(record.tagged);  // expect: managed field 'record.tagged'
     alias.tagged = unknown->tagged;
     use(record.tagged);  // expect: managed field 'record.tagged'
 }
@@ -2126,4 +2128,52 @@ void redeclared_in_loop(Value *values, int count)
         call_python();
         use(current);  // expect: managed value 'current'
     }
+}
+
+namespace cl
+{
+    void invoke_descriptor_mutation(int, int, int, int, int, int,
+                                    Value &accumulator)
+    {
+        call_python();
+    }
+    void invoke_descriptor_mutation(double, int, int, int, int, int,
+                                    Value &accumulator)
+    {
+        call_python();
+    }
+}  // namespace cl
+
+void ambiguous_contract(Value acc)
+{
+    invoke_descriptor_mutation(0., 0, 0, 0, 0, 0, acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void whole_record_alias(Value value, StackRoot<Value> &root)
+{
+    WritebackRecord src{value, 0}, dst{value, 0};
+    const auto &read = src;
+    auto &write = dst;
+    call_python();
+    auto copy = read;
+    use(copy.tagged);  // expect: managed field 'copy.tagged'
+    WritebackRecord repaired{root.value(), 0};
+    write = repaired;
+    use(dst.tagged);
+    write = read;
+    use(dst.tagged);  // expect: managed field 'dst.tagged'
+    src = read;
+    use(src.tagged);  // expect: managed field 'src.tagged'
+}
+
+void explicit_copy(Value value, WritebackRecord *unknown,
+                   StackRoot<Value> &root)
+{
+    WritebackRecord record{value, 0};
+    call_python();
+    record.tagged = static_cast<Value>(unknown->tagged);
+    use(record.tagged);  // expect: managed field 'record.tagged'
+    record.tagged = static_cast<Value>(root.value());
+    use(record.tagged);
 }

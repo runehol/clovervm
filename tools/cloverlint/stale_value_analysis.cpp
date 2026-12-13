@@ -107,6 +107,12 @@ namespace cloverlint
             if(!expr)
                 return nullptr;
             expr = expr->IgnoreParenImpCasts();
+            if(auto *tmp = llvm::dyn_cast<MaterializeTemporaryExpr>(expr))
+                return copy_source(tmp->getSubExpr());
+            if(auto *cast = llvm::dyn_cast<ExplicitCastExpr>(expr);
+               cast && (cast->getCastKind() == CK_ConstructorConversion ||
+                        cast->getCastKind() == CK_NoOp))
+                return copy_source(cast->getSubExpr());
             if(auto *ctor = llvm::dyn_cast<CXXConstructExpr>(expr);
                ctor && ctor->getConstructor()->isCopyOrMoveConstructor())
                 return copy_source(ctor->getArg(0));
@@ -299,6 +305,21 @@ namespace cloverlint
                 state.fields[slot] = witness(state, source, previous);
         }
 
+        // Local references name the same record on either side of a copy.
+        const VarDecl *local_record(const Expr *expr)
+        {
+            auto *var = local(expr);
+            for(unsigned depth = 0; var && depth < 8; ++depth)
+            {
+                if(!var->hasLocalStorage())
+                    break;
+                if(!var->getType()->isReferenceType())
+                    return var->getType()->isRecordType() ? var : nullptr;
+                var = local(var->getInit());
+            }
+            return nullptr;
+        }
+
         void store_fields(State &state, const VarDecl *target,
                           const Expr *source)
         {
@@ -307,11 +328,9 @@ namespace cloverlint
                 return;
             // A direct record copy preserves each field's witness. For a
             // new aggregate, Clang lists base initializers before fields.
-            auto *from = local(source);
+            auto *from = local_record(source);
             const bool copying =
-                from && from->hasLocalStorage() &&
-                !from->getType()->isReferenceType() &&
-                from->getType()->getAsCXXRecordDecl() == record;
+                from && from->getType()->getAsCXXRecordDecl() == record;
             auto *list = semantic_initializers(source);
             for_each_field_initializer(
                 *record->getDefinition(), list, [&](FieldInitializer init) {
@@ -546,6 +565,18 @@ namespace cloverlint
             });
             if(contract == std::end(contracts))
                 return {};
+            // The contract key must identify just one declaration family.
+            unsigned matches = 0;
+            for(auto *decl: fn->getDeclContext()->lookup(fn->getDeclName()))
+            {
+                auto *candidate = llvm::dyn_cast<FunctionDecl>(decl);
+                if(auto *tmpl = llvm::dyn_cast<FunctionTemplateDecl>(decl))
+                    candidate = tmpl->getTemplatedDecl();
+                if(candidate && candidate->getNumParams() == contract->arity)
+                    ++matches;
+            }
+            if(matches != 1)
+                return {};
             PreservedSlots result;
             for(unsigned i = 0; i < fn->getNumParams() && i < site.args.size();
                 ++i)
@@ -741,7 +772,7 @@ namespace cloverlint
             // Writing through a reference uses its address, never rebinds it.
             auto *ref = variable(target);
             if(!ref || (ref->getDecl()->getType()->isReferenceType() &&
-                        !snapshot_reference(local(ref))))
+                        !snapshot_reference(local(ref)) && !local_record(ref)))
                 return std::nullopt;
             return Assignment{ref, source};
         }
@@ -950,6 +981,16 @@ namespace cloverlint
                         {
                             auto *target =
                                 slot ? slot->first : local(op->target);
+                            if(auto *owner = local_record(op->target))
+                            {
+                                target = owner;
+                                // An unknown record copy cannot repair fields.
+                                if(classify(owner->getType()) ==
+                                       ReferenceKind::Untracked &&
+                                   copy_source(op->source)->isGLValue() &&
+                                   !local_record(op->source))
+                                    continue;
+                            }
                             store_snapshot(state, target, op->source,
                                            state.locals.lookup(target));
                         }

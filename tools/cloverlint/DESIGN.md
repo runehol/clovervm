@@ -172,11 +172,13 @@ error. Cache setup failures leave both slots intact. Successful frame
 entry assigns both in `invoke_function_at_new_fp`. Each of the four
 template specializations is listed separately so new variants need review.
 
-Contracts match qualified names, arity and the names and types of the
-preserved parameters or fields. A slot must resolve to a single binding
-in that contract. Review the normal and exceptional returns before adding
-an entry. Changes to a listed function's implementation require checking
-its contract again. CloverLint does not verify these promises.
+Contracts require a unique declaration family for the qualified name and
+arity. Overloads of the same arity disable preservation. We also check
+the names and types of preserved parameters or fields. A slot must
+resolve to a single binding in that contract. Review the normal and
+exceptional returns before adding an entry. Changes to a listed
+function's implementation require checking its contract again. CloverLint
+does not verify these promises.
 
 Interprocedural analysis stops at safepoint reachability. An unlisted
 helper that repairs its arguments can cause extra warnings. A helper that
