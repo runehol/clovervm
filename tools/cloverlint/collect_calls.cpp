@@ -27,6 +27,7 @@ namespace cloverlint
         struct Collect
         {
             CallGraph &graph;
+            SafepointCalls calls;
             std::optional<FunctionId> function(std::string key,
                                                const clang::FunctionDecl *decl)
             {
@@ -209,7 +210,10 @@ namespace cloverlint
                     function(fn);
                 if(!Base::TraverseDecl(fn))
                     return false;
-                if constexpr(std::is_same_v<Pass, Check>)
+                if constexpr(std::is_same_v<Pass, Collect>)
+                    collect_reference_requirements(*fn, *function(fn),
+                                                   pass_.calls, pass_.graph);
+                else if constexpr(std::is_same_v<Pass, Check>)
                 {
                     if(auto id = function(fn);
                        id && pass_.analysis.may_safepoint(*id))
@@ -259,8 +263,11 @@ namespace cloverlint
                             pass_.calls.try_emplace(call, *id);
                     }
                     else
+                    {
+                        pass_.calls.try_emplace(call, *id);
                         pass_.graph.add_call(
                             {*function(caller_), *id, location()});
+                    }
                 }
                 return true;
             }
@@ -307,7 +314,7 @@ namespace cloverlint
 
     int collect_calls(clang::tooling::ClangTool &tool, CallGraph &graph)
     {
-        Factory factory{Collect{graph}};
+        Factory factory{Collect{graph, SafepointCalls{}}};
         return tool.run(
             clang::tooling::newFrontendActionFactory(&factory).get());
     }

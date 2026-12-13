@@ -105,6 +105,7 @@ class SafepointAnalysis
 public:
     explicit SafepointAnalysis(const CallGraph &graph);
     bool may_safepoint(FunctionId function) const;
+    bool preserves_freshness(FunctionId function, unsigned parameter) const;
     std::vector<CallEdge> explain(FunctionId function) const;
 };
 ```
@@ -126,6 +127,20 @@ Dict::find_entry_index_for_general_lookup
 
 Only the final function is configured. Equality, hashing and dictionary
 operations must acquire their effects through ordinary call edges.
+
+### Freshness across calls
+
+For each mutable `Value &` or managed `T *&` parameter, ask whether a fresh
+slot on entry stays fresh on every return, including pending-exception
+returns. Walk backward from the CFG exit. A reload from a root or borrowed
+view discharges that path. A fast path can return the original value if it
+never reaches a safepoint. An unrecognized final write blocks the proof.
+
+Record each intervening call by function ID and, for direct forwarding,
+the callee's parameter index. After safepoint propagation, infer guarantees
+to a fixed point. Every call that may safepoint must itself preserve the
+forwarded slot. This lets wrappers inherit the guarantee across translation
+units. It never repairs an already stale input or protects a separate copy.
 
 ### Pass 2 — Reference validity
 

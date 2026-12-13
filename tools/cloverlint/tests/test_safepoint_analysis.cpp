@@ -47,4 +47,22 @@ namespace cloverlint
         EXPECT_FALSE(analysis.may_safepoint(id));
         EXPECT_TRUE(analysis.explain(id).empty());
     }
+
+    TEST(SafepointAnalysis, RecursiveForwardingCannotProveFreshness)
+    {
+        CallGraph graph;
+        auto seed = graph.add_function("entry", "cl::run_interpreter");
+        auto a = graph.add_function("a", "a");
+        auto b = graph.add_function("b", "b");
+        graph.add_call({a, b, {}});
+        graph.add_call({b, a, {}});
+        graph.add_call({b, seed, {}});
+        graph.requirements({a, 0}).calls.push_back({b, 1});
+        graph.requirements({b, 1}).calls.push_back({a, 0});
+
+        SafepointAnalysis analysis(graph);
+        EXPECT_TRUE(analysis.may_safepoint(a));
+        EXPECT_FALSE(analysis.preserves_freshness(a, 0));
+        EXPECT_FALSE(analysis.preserves_freshness(b, 1));
+    }
 }  // namespace cloverlint

@@ -9,6 +9,7 @@
 #include <clang/Basic/SourceManager.h>
 #include <llvm/ADT/DenseSet.h>
 
+#include <memory>
 #include <optional>
 #include <queue>
 #include <string>
@@ -169,6 +170,50 @@ namespace cloverlint
             }
         }
 
+        bool snapshot_reference(const VarDecl *var)
+        {
+            if(!var || !llvm::isa<ParmVarDecl>(var) ||
+               !var->getType()->isLValueReferenceType())
+                return false;
+            auto type = var->getType()->getPointeeType();
+            if(type.isConstQualified())
+                return false;
+            if(type->isPointerType())
+                return classify(type) == ReferenceKind::Snapshot;
+            auto *record = type->getAsCXXRecordDecl();
+            return record && record->getQualifiedNameAsString() == "cl::Value";
+        }
+
+        // A direct, unambiguous binding is the only way a callee can
+        // preserve this slot. Passing a copy does not repair the original.
+        std::optional<unsigned> forwarded_parameter(const CallExpr *call,
+                                                    const VarDecl *var)
+        {
+            // Reloading a field through a local reference cannot repair
+            // the reference's own address inside a movable object.
+            if(var->getType()->isReferenceType() && !snapshot_reference(var))
+                return std::nullopt;
+            const auto *callee = call->getDirectCallee();
+            const auto *method = llvm::dyn_cast<CXXMethodDecl>(callee);
+            unsigned offset = llvm::isa<CXXOperatorCallExpr>(call) && method &&
+                                      method->isImplicitObjectMemberFunction()
+                                  ? 1
+                                  : 0;
+            std::optional<unsigned> result;
+            for(unsigned i = 0;
+                i < callee->getNumParams() && i + offset < call->getNumArgs();
+                ++i)
+            {
+                if(!snapshot_reference(callee->getParamDecl(i)) ||
+                   local(call->getArg(i + offset)) != var)
+                    continue;
+                if(result)
+                    return std::nullopt;
+                result = i;
+            }
+            return result;
+        }
+
         // No origin means native storage. A present origin uses the same
         // witness as State::locals (nullptr while the address is fresh).
         using Origin = std::optional<const CallExpr *>;
@@ -244,6 +289,8 @@ namespace cloverlint
             if(!target || !target->hasLocalStorage())
                 return;
             auto type = target->getType();
+            if(snapshot_reference(target))
+                type = type->getPointeeType();
             auto kind = classify(type);
             if(kind != ReferenceKind::Snapshot)
             {
@@ -268,7 +315,7 @@ namespace cloverlint
                 return;
             }
 
-            if(target->getType()->isPointerType() &&
+            if(type->isPointerType() &&
                (!source || source->isNullPointerConstant(
                                target->getASTContext(),
                                Expr::NPC_ValueDependentIsNotNull)))
@@ -311,9 +358,76 @@ namespace cloverlint
 
             // Writing through a reference uses its address, never rebinds it.
             auto *ref = variable(target);
-            if(!ref || ref->getDecl()->getType()->isReferenceType())
+            if(!ref || (ref->getDecl()->getType()->isReferenceType() &&
+                        !snapshot_reference(local(ref))))
                 return std::nullopt;
             return Assignment{ref, source};
+        }
+
+        bool root_reload(const Expr *expr)
+        {
+            auto *call = llvm::dyn_cast<CXXMemberCallExpr>(
+                expr->IgnoreUnlessSpelledInSource());
+            if(!call || !call->getMethodDecl() ||
+               classify(call->getObjectType()) != ReferenceKind::Handle)
+                return false;
+            auto name = call->getMethodDecl()->getNameAsString();
+            return name == "value" || name == "raw_value" || name == "get" ||
+                   name == "extract";
+        }
+
+        std::unique_ptr<CFG> build_cfg(FunctionDecl &function)
+        {
+            CFG::BuildOptions options;
+            options.setAllAlwaysAdd();
+            return CFG::buildCFG(&function, function.getBody(),
+                                 &function.getASTContext(), options);
+        }
+
+        // Walk backwards from all returns. A root reload cuts off the path:
+        // no earlier call on it can leave the output stale. Keep only stable
+        // function and parameter identities after releasing the AST.
+        void collect_parameter(const CFG &cfg, const ParmVarDecl *param,
+                               const SafepointCalls &calls,
+                               ReferenceRequirements &requirements)
+        {
+            llvm::DenseSet<const CFGBlock *> visited;
+            std::vector<const CFGBlock *> pending{&cfg.getExit()};
+            while(!pending.empty())
+            {
+                auto *block = pending.back();
+                pending.pop_back();
+                if(!visited.insert(block).second || block->hasNoReturnElement())
+                    continue;
+                bool assigned = false;
+                for(auto it = block->rbegin(); it != block->rend(); ++it)
+                {
+                    auto item = it->getAs<CFGStmt>();
+                    if(!item)
+                        continue;
+                    auto *stmt = item->getStmt();
+                    if(auto op = assignment(stmt);
+                       op && local(op->target) == param)
+                    {
+                        if(!root_reload(op->source))
+                            requirements.unknown_write = true;
+                        assigned = true;
+                        break;
+                    }
+                    if(auto *call = llvm::dyn_cast<CallExpr>(stmt))
+                    {
+                        auto found = calls.find(call);
+                        if(found != calls.end())
+                            requirements.calls.push_back(
+                                {found->second,
+                                 forwarded_parameter(call, param)});
+                    }
+                }
+                if(!assigned)
+                    for(const CFGBlock *pred: block->preds())
+                        if(pred)
+                            pending.push_back(pred);
+            }
         }
 
         class FunctionCheck
@@ -461,6 +575,8 @@ namespace cloverlint
                             {
                                 auto type = ref->getDecl()->getType();
                                 std::string kind = "managed value '";
+                                if(snapshot_reference(local(ref)))
+                                    type = type->getPointeeType();
                                 if(type->isReferenceType())
                                     kind = "interior reference '";
                                 else if(type->isPointerType())
@@ -482,7 +598,16 @@ namespace cloverlint
                         {
                             if(managed_receiver_ && !state.stale_this)
                                 state.stale_this = call;
-                            invalidate(state.locals, call);
+                            auto id = calls_.at(call);
+                            for(auto &[var, cause]: state.locals)
+                            {
+                                if(cause)
+                                    continue;
+                                auto index = forwarded_parameter(call, var);
+                                if(!index ||
+                                   !analysis_.preserves_freshness(id, *index))
+                                    cause = call;
+                            }
                             invalidate(state.fields, call);
                         }
                     }
@@ -553,6 +678,7 @@ namespace cloverlint
                     auto type = param->getType();
                     auto kind = classify(type);
                     if(kind == ReferenceKind::Snapshot ||
+                       snapshot_reference(param) ||
                        (type->isReferenceType() &&
                         is_heap_object(
                             type->getPointeeType()->getAsCXXRecordDecl())))
@@ -581,16 +707,31 @@ namespace cloverlint
         };
     }  // namespace
 
+    void collect_reference_requirements(clang::FunctionDecl &function,
+                                        FunctionId id,
+                                        const SafepointCalls &calls,
+                                        CallGraph &graph)
+    {
+        std::unique_ptr<clang::CFG> cfg;
+        for(unsigned i = 0; i < function.getNumParams(); ++i)
+        {
+            auto *param = function.getParamDecl(i);
+            if(!snapshot_reference(param))
+                continue;
+            if(!cfg)
+                cfg = build_cfg(function);
+            if(!cfg)
+                return;
+            collect_parameter(*cfg, param, calls, graph.requirements({id, i}));
+        }
+    }
+
     void check_function(clang::FunctionDecl &function,
                         const SafepointCalls &calls, const CallGraph &graph,
                         const SafepointAnalysis &analysis)
     {
         auto &context = function.getASTContext();
-        clang::CFG::BuildOptions options;
-        options.setAllAlwaysAdd();
-        auto cfg = clang::CFG::buildCFG(&function, function.getBody(), &context,
-                                        options);
-        if(cfg)
+        if(auto cfg = build_cfg(function))
             FunctionCheck(calls, graph, analysis, context.getDiagnostics())
                 .run(function, *cfg);
     }

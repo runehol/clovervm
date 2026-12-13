@@ -16,6 +16,11 @@ namespace cloverlint
     class SafepointAnalysis;
     using SafepointCalls = llvm::DenseMap<const clang::CallExpr *, FunctionId>;
 
+    void collect_reference_requirements(clang::FunctionDecl &function,
+                                        FunctionId id,
+                                        const SafepointCalls &calls,
+                                        CallGraph &graph);
+
     void check_function(clang::FunctionDecl &function,
                         const SafepointCalls &calls, const CallGraph &graph,
                         const SafepointAnalysis &analysis);

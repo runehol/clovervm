@@ -21,6 +21,7 @@ namespace cl
     struct View;
     template <typename T, typename Policy> struct Root
     {
+        Root(T);
         T value() const;
         Value raw_value() const;
         Float *extract() const;
@@ -547,4 +548,115 @@ void mixed_paths(bool failed, Value value)
     check_result(failed, value);
     call_python();
     use(value);  // expect: managed value 'value'
+}
+
+void maybe_reload(bool slow, Value &value);
+void reload_value(Value &value)
+{
+    StackRoot<Value> root(value);
+    call_python();
+    value = root.value();
+}
+
+void wrapper(Value &value, bool slow) { maybe_reload(slow, value); }
+
+void forwarded(Value value, bool slow)
+{
+    auto copy = value;
+    wrapper(value, slow);
+    use(value);
+    use(copy);  // expect: managed value 'copy'
+}
+
+void reload_pair(Dict *&code, Value &acc)
+{
+    StackHeapRoot<Dict> live(code);
+    StackRoot<Value> root(acc);
+    call_python();
+    code = live.get();
+    acc = root.value();
+}
+
+void pair_caller(Dict *code, Value acc)
+{
+    reload_pair(code, acc);
+    code->size();
+    use(acc);
+}
+
+void partial(Dict *&code, Value &acc, bool failed)
+{
+    StackHeapRoot<Dict> live(code);
+    StackRoot<Value> root(acc);
+    call_python();
+    code = live.get();
+    if(failed)
+        return;
+    acc = root.value();
+}
+
+void partial_caller(Dict *code, Value acc, bool failed)
+{
+    partial(code, acc, failed);
+    code->size();
+    use(acc);  // expect: managed value 'acc'
+}
+
+void late_call(Value &value)
+{
+    reload_value(value);
+    call_python();
+}
+
+void late_caller(Value value)
+{
+    late_call(value);
+    use(value);  // expect: managed value 'value'
+}
+
+void stale_input(Value value)
+{
+    call_python();
+    wrapper(value, false);  // expect: managed value 'value'
+    use(value);             // expect: managed value 'value'
+}
+
+void stale_copy(Value &value)
+{
+    auto saved = value;
+    call_python();
+    value = saved;  // expect: managed value 'saved'
+}
+
+void copy_caller(Value value)
+{
+    stale_copy(value);
+    use(value);  // expect: managed value 'value'
+}
+
+void interior_argument(Table *table)
+{
+    auto &field = table->field.value;
+    reload_value(field);
+    use(field);  // expect: interior reference 'field'
+}
+
+void read_before_reload(Value &value)
+{
+    StackRoot<Value> root(value);
+    call_python();
+    use(value);  // expect: managed value 'value'
+    value = root.value();
+}
+
+void loop_reload(Value &value, bool more)
+{
+    while(more)
+        read_before_reload(value);
+}
+
+void loop_caller(Value value, bool more)
+{
+    loop_reload(value, more);
+    use(value);
 }

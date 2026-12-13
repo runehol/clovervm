@@ -1,5 +1,6 @@
 #include "safepoint_analysis.h"
 
+#include <algorithm>
 #include <queue>
 
 namespace cloverlint
@@ -31,6 +32,32 @@ namespace cloverlint
                 pending.push(edge.caller);
             }
         }
+
+        // Start with no guarantees. Recursive forwarding alone cannot
+        // establish a guarantee without a proven reload.
+        bool changed;
+        do
+        {
+            changed = false;
+            for(const auto &[param, requirements]: graph.requirements())
+            {
+                if(!may_safepoint(param.first) || preserved_.contains(param) ||
+                   requirements.unknown_write)
+                    continue;
+                if(std::ranges::all_of(
+                       requirements.calls, [&](const ReferenceCall &call) {
+                           return !may_safepoint(call.callee) ||
+                                  (call.forwarded &&
+                                   preserves_freshness(call.callee,
+                                                       *call.forwarded));
+                       }))
+                {
+                    preserved_.insert(param);
+                    changed = true;
+                }
+            }
+        }
+        while(changed);
     }
 
     std::vector<CallEdge> SafepointAnalysis::explain(FunctionId id) const
