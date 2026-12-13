@@ -14,10 +14,9 @@ The [VM](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-auth
 uses `StableHeap` for collectible objects and `BumpHeap` for immortals.
 
 [Full movement](generational-copying-gc.md#full-movement-before-generations)
-adds separate moving bump heaps for admitted allocations. Every collection
-evacuates all moving inputs into fresh destinations and sweeps the stable
-heaps. Only [stage 10](generational-copying-gc.md#generational-policy)
-divides moving storage into nursery and old roles.
+adds one young bump heap per thread and one shared old bump heap for
+survivors. The [collection policy](generational-copying-gc.md#heap-ownership-and-allocation)
+specifies which heaps supply sources and destinations at each stage.
 
 ## Shared slab allocator
 
@@ -83,6 +82,11 @@ at least 32 KiB use a dedicated mapping and preserve the current cursor.
 The heap returns a byte pointer and records every slab for `visit_slabs`
 and `release_slabs`.
 
+Young and old heaps both use the collectible offset. Young slab acquisitions
+charge the same allocation budget as stable slabs. Old and immortal slab
+acquisitions do not charge that budget. Keep accounting on the slab
+acquisition path so an ordinary cursor advance has no additional work.
+
 The isolated collector selects moving inputs by building a collection-local
 [page index](../src/gc/evacuation_sources.cpp) from the chosen bump heaps.
 The caller supplies each source generation. Destination heaps stay outside
@@ -98,7 +102,7 @@ have no separate release step. [Copying design](generational-copying-gc.md)
 
 [StableHeap](../src/memory/stable_heap.h) borrows the shared pool. Its caller
 serializes access and completes a final sweep before destruction. The VM
-still needs to define ownership of heaps that outlive an allocating thread.
+retains each stable heap after its allocating thread exits.
 
 ### Slabs and thread ownership
 

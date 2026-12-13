@@ -11,6 +11,7 @@
 
 namespace cl
 {
+    class AllocationPressure;
     class SlabPool;
 
     // The pool owns the mappings. The caller serializes access and retires
@@ -18,7 +19,8 @@ namespace cl
     class BumpHeap
     {
     public:
-        BumpHeap(SlabPool &pool, size_t allocation_offset);
+        BumpHeap(SlabPool &pool, size_t allocation_offset,
+                 AllocationPressure *pressure = nullptr);
         ~BumpHeap();
 
         BumpHeap(const BumpHeap &) = delete;
@@ -65,6 +67,7 @@ namespace cl
 
         SlabPool *pool = nullptr;
         size_t allocation_offset = 0;
+        AllocationPressure *pressure = nullptr;
         std::vector<SlabAllocator *> slabs;
         SlabAllocator *current_slab = nullptr;
         size_t bytes_reserved_outside_current_slab = 0;

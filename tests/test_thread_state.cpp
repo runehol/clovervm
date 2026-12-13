@@ -83,6 +83,44 @@ namespace cl
         EXPECT_EQ(PendingExceptionKind::None, thread->pending_exception_kind());
     }
 
+    TEST(ThreadState, YoungHeapsOutliveTheirThreads)
+    {
+        VirtualMachine vm;
+        auto &parent = vm.get_default_thread()->young_heap_for_testing();
+        vm.clear_safepoint_request();
+        vm.set_allocation_budget_for_testing(DefaultSlabSize);
+        auto &child = vm.make_new_thread()->young_heap_for_testing();
+        EXPECT_TRUE(
+            vm.safepoint_requests().requested(SafepointAction::Collection));
+        EXPECT_NE(&parent, &child);
+        EXPECT_NE(&parent, &vm.old_heap_for_testing());
+        EXPECT_NE(&child, &vm.old_heap_for_testing());
+        char *slot = child.allocate(1);
+        EXPECT_EQ(value_collectible_ptr_tag,
+                  reinterpret_cast<uintptr_t>(slot) % value_ptr_granularity);
+        vm.pop_thread_for_testing();
+        ASSERT_TRUE(
+            vm.get_slab_pool().contains_active_address_for_testing(slot));
+        EXPECT_EQ(slot + value_ptr_granularity, child.allocate(1));
+        EXPECT_NE(slot, parent.allocate(1));
+    }
+
+    TEST(ThreadState, OnlyMutatorHeapsChargeTheCollectionBudget)
+    {
+        VirtualMachine vm;
+        vm.clear_safepoint_request();
+        vm.set_allocation_budget_for_testing(1);
+        char *old = vm.old_heap_for_testing().allocate(DefaultSlabSize);
+        EXPECT_EQ(value_collectible_ptr_tag,
+                  reinterpret_cast<uintptr_t>(old) % value_ptr_granularity);
+        vm.make_immortal_internal_raw<RawArrayBacking>(DefaultSlabSize);
+        EXPECT_FALSE(vm.safepoint_requests().pending());
+        vm.get_default_thread()->young_heap_for_testing().allocate(
+            DefaultSlabSize);
+        EXPECT_TRUE(
+            vm.safepoint_requests().requested(SafepointAction::Collection));
+    }
+
     TEST(ThreadState, StableAllocationsOutliveTheirThread)
     {
         static_assert(!std::is_constructible_v<ThreadState, VirtualMachine *>);

@@ -37,6 +37,8 @@
 #include "compiler/codegen.h"
 #include "compiler/parser.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc/evacuation_destinations.h"
+#include "gc/evacuation_sources.h"
 #include "gc/stable_spaces.h"
 #include "gc/tracing_collector.h"
 #include "import_system/import_system.h"
@@ -623,6 +625,14 @@ namespace cl
         return result;
     }
 
+    BumpHeap *VirtualMachine::make_young_heap()
+    {
+        return young_heaps
+            .emplace_back(std::make_unique<BumpHeap>(
+                slab_pool, value_collectible_ptr_tag, &allocation_pressure_))
+            .get();
+    }
+
     StableHeap *VirtualMachine::make_stable_heap()
     {
         return stable_heaps
@@ -667,10 +677,8 @@ namespace cl
         return gc::StableSpaces(stable_heap_inventory());
     }
 
-    void VirtualMachine::run_tracing_collection()
+    void VirtualMachine::trace_roots(gc::CloverHeapAdapter &adapter)
     {
-        gc::StableSpaces selected(stable_heap_inventory());
-        gc::CloverHeapAdapter adapter(&selected);
         gc::TracingCollector collector(adapter);
         auto add_root = [&collector](HeapReferenceSlot slot) {
             collector.add_root(slot);
@@ -691,17 +699,45 @@ namespace cl
         if(safepoint_trace_observer_for_testing_ != nullptr)
             safepoint_trace_observer_for_testing_(
                 safepoint_trace_context_for_testing_, adapter);
-        if(safepoint_requests_.requested(SafepointAction::Collection))
+    }
+
+    void VirtualMachine::run_tracing_collection()
+    {
+        gc::StableSpaces selected(stable_heap_inventory());
+        BumpHeap next_old(slab_pool, value_collectible_ptr_tag);
         {
+            std::vector<gc::EvacuationSource> spaces;
+            spaces.reserve(young_heaps.size() + 1);
+            for(const auto &young: young_heaps)
+                spaces.push_back({young.get(), HeapGenerationState::Young});
+            spaces.push_back({&old_heap, HeapGenerationState::Old});
+            gc::EvacuationSources sources(spaces);
+            gc::EvacuationDestinations destinations(next_old,
+                                                    *stable_heaps.front());
+            auto placement = [](HeapObject *) {
+                return gc::CopyDestination::Old;
+            };
+            gc::CloverHeapAdapter adapter(
+                &selected, gc::CloverHeapAdapter::Evacuation{
+                               sources, destinations, placement});
+            trace_roots(adapter);
             selected.sweep(gc::destroy_stable_object);
-            allocation_pressure_.reset();
         }
+
+        // The index and all borrows of the source mappings are gone.
+        old_heap = std::move(next_old);
+        for(auto &young: young_heaps)
+            young->release_slabs();
+        // Only live threads need a fresh cursor. Keep their heap addresses.
+        for(const auto &thread: threads)
+            *thread->young_heap_ = BumpHeap(
+                slab_pool, value_collectible_ptr_tag, &allocation_pressure_);
+        allocation_pressure_.reset();
     }
 
     void VirtualMachine::complete_safepoint()
     {
-        if(safepoint_requests_.requested(SafepointAction::Collection) ||
-           safepoint_trace_observer_for_testing_ != nullptr)
+        if(safepoint_requests_.requested(SafepointAction::Collection))
             run_tracing_collection();
         clear_safepoint_request();
         if(fire_every_safepoint_for_testing())

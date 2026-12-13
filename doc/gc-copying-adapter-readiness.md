@@ -191,7 +191,7 @@ movement.
 
 The memory manager owns moving and stable spaces across collections.
 Stage 9 selects all moving inputs regardless of the allocating thread.
-Stage 10 adds a nursery shared across thread-local allocation cursors.
+Stage 10 collects the per-thread young heaps together on each minor collection.
 
 ## Source Classification and Initial Admission
 
@@ -204,9 +204,9 @@ to the existing destination heaps.
 
 | Collection | Frozen evacuation inputs | Ordinary destination | NonMoving destination |
 |---|---|---|---|
-| Stage 9 full | All moving heaps | Fresh moving space | Append to existing NonMoving space |
-| Stage 10 minor | Whole nursery | Append to existing old space | Append to existing NonMoving space |
-| Stage 10 full moving | Nursery and selected movable old spaces | Fresh old space, outside every selected mapping | Append to existing NonMoving space |
+| Stage 9 full | All young heaps and the old heap | Fresh old heap | Append to existing NonMoving space |
+| Stage 10 minor | All young heaps | Append to the existing old heap | Append to existing NonMoving space |
+| Stage 10 full | All young heaps and the old heap | Fresh old heap | Append to existing NonMoving space |
 
 The memory manager owns destinations beyond the collection. The destination
 component borrows a `BumpHeap` for `old` and a
@@ -242,17 +242,13 @@ For a young collection, stop mutators and invalidate borrowed nursery allocation
 cursors before freezing the evacuation mappings. Supply precise roots and
 remembered references, drain canonical strong work (including direct NonMoving
 promotions), and finish weak repair. Only then may nursery storage be discarded
-and fresh mutator allocation cursors installed. No source destructor or RC
-release accompanies that discard. This requires tracing lifetime authority;
-it is not allowed for production RC-owned objects today.
+and fresh mutator allocation cursors installed. Forwarded sources transfer
+their resources to the copy. Skip native destruction on forwarded sources.
 
-For a full moving collection, retain the frozen inputs and fresh ordinary
-destination concurrently through strong and weak repair. In stage 9 the
-destination becomes moving input at the next full collection. The existing
-`Old` destination label does not imply an age threshold or promotion policy.
-Trace reachable NonMoving owners and sweep stable storage every time.
-In stage 10 the old destination receives subsequent minor promotions.
-Whether every generational full collection moves old objects remains open.
+For a full moving collection, retain the frozen inputs and fresh old heap
+concurrently through strong and weak repair. The fresh heap replaces the
+VM's current old heap at retirement. The [same ownership rules](generational-copying-gc.md#heap-ownership-and-allocation)
+apply before and after minor collections are enabled.
 
 The collection-scoped `EvacuationSources` index borrows frozen input mappings.
 Stop using it before those mappings are retired. Neither destination may be an
@@ -305,8 +301,8 @@ the invariants of those spaces; they do not decide whether an object needs
 copying. The collector's adapter separately answers membership and movability.
 Generation is not inferred solely from addresses, and placement must not be
 inferred solely from native layout. Interned, stable, large, and uncollected old
-objects are not nursery sources. A full collection can additionally select
-movable old source spaces; it still does not copy stable objects. Space
+objects are outside the nursery. A full collection also selects the current
+old heap and leaves stable objects in place. Space
 classification is an allocator concern; the algorithm does not enumerate
 arbitrary heaps to classify a pointer.
 This is a classification contract, not a requirement for a page-map lookup on

@@ -5,8 +5,10 @@
 #include "builtin_types/list.h"
 #include "builtin_types/str.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc/evacuation_sources.h"
 #include "gc/stable_spaces.h"
 #include "memory/heap_constants.h"
+#include "memory/heap_construction.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
@@ -471,6 +473,68 @@ TEST(GCCloverHeapAdapter, AllocationPressureCollectsAtNextCommittedPoll)
     }
 }
 
+TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
+{
+    cl::test::VmTestContext context;
+    auto &vm = context.vm();
+    auto &thread = *context.thread();
+    cl::ThreadState::ActivationScope activation(&thread);
+    auto *program = context.compile_file(L"42\n");
+    ASSERT_NE(nullptr, program);
+    cl::ScopedRoot code(thread, cl::HeapReferenceSlot(&program));
+    auto run = [&] {
+        EXPECT_EQ(cl::Value::from_smi(42),
+                  thread.run_clovervm_code_object(program));
+        EXPECT_FALSE(thread.safepoint_requested());
+    };
+    run();
+
+    // Construct test sources directly while production layouts remain stable.
+    auto make_young = [&](cl::BumpHeap &heap, double value) {
+        auto *obj =
+            cl::construct_object<cl::Float>(heap, vm.float_class(), value);
+        obj->set_generation_state(cl::HeapGenerationState::Young);
+        return obj;
+    };
+    auto &young = thread.young_heap_for_testing();
+    auto *local = make_young(young, 1.25);
+    cl::ScopedRoot local_root(thread, cl::HeapReferenceSlot(&local));
+    auto *list = thread.make_object_raw<cl::List>();
+    cl::ScopedRoot list_root(thread, cl::HeapReferenceSlot(&list));
+    list->append(cl::Value::from_oop(local));
+    auto &departed = vm.make_new_thread()->young_heap_for_testing();
+    auto *other = make_young(departed, 2.5);
+    cl::Root<cl::TValue<cl::Float>> other_root(
+        &thread, cl::TValue<cl::Float>::from_oop(other));
+    auto *dedicated = departed.allocate(cl::DefaultSlabSize);
+    vm.pop_thread_for_testing();
+
+    for(int round = 0; round < 2; ++round)
+    {
+        auto *before = local;
+        auto *other_before = other_root.extract();
+        vm.safepoint_requests().request(cl::SafepointAction::Collection);
+        run();
+
+        std::array spaces{cl::gc::EvacuationSource{
+            &vm.old_heap_for_testing(), cl::HeapGenerationState::Old}};
+        cl::gc::EvacuationSources old(spaces);
+        ASSERT_NE(before, local);
+        ASSERT_NE(other_before, other_root.extract());
+        ASSERT_TRUE(old.contains(local));
+        ASSERT_TRUE(old.contains(other_root.extract()));
+        EXPECT_EQ(1.25, local->value());
+        EXPECT_EQ(2.5, other_root.extract()->value());
+        EXPECT_EQ(cl::Value::from_oop(local), list->item_unchecked(0));
+        EXPECT_EQ(&young, &thread.young_heap_for_testing());
+        EXPECT_EQ(0u, young.bytes_reserved_for_testing());
+        EXPECT_EQ(0u, departed.bytes_reserved_for_testing());
+        EXPECT_FALSE(
+            vm.get_slab_pool().contains_active_address_for_testing(dedicated));
+        make_young(young, 3.75);
+    }
+}
+
 TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
 {
     cl::test::VmTestContext context;
@@ -736,7 +800,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
                       visited);
         },
         &observation);
-    vm.safepoint_requests().request_poll_for_testing();
+    vm.safepoint_requests().request(cl::SafepointAction::Collection);
     cl::Value result = thread.run_clovervm_code_object(program);
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
@@ -820,7 +884,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
         &observation);
     auto check_at_poll = [&] {
         observation.polls = 0;
-        vm.safepoint_requests().request_poll_for_testing();
+        vm.safepoint_requests().request(cl::SafepointAction::Collection);
         EXPECT_EQ(cl::Value::from_smi(42),
                   thread.run_clovervm_code_object(program));
         EXPECT_GT(observation.polls, 0u);
@@ -830,7 +894,6 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     ancestor = nullptr;
     observation.retained = false;
     // Observe the cleared backlink while the dead predecessor still exists.
-    vm.safepoint_requests().request(cl::SafepointAction::Collection);
     check_at_poll();
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
     EXPECT_EQ(nullptr, middle->get_previous_shape());
@@ -916,7 +979,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
             EXPECT_EQ(expected_extent, info.copy_size);
         },
         &observation);
-    vm.safepoint_requests().request_poll_for_testing();
+    vm.safepoint_requests().request(cl::SafepointAction::Collection);
     cl::Value result = thread.run_clovervm_code_object(program);
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
@@ -989,7 +1052,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
                         << "property " << index;
             },
             &observation);
-        vm.safepoint_requests().request_poll_for_testing();
+        vm.safepoint_requests().request(cl::SafepointAction::Collection);
         cl::Value result = thread.run_clovervm_code_object(program);
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_EQ(cl::Value::from_smi(42), result);

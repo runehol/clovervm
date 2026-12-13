@@ -595,10 +595,15 @@ extend this span or supply a custom scanner.
 
 ## Registration And Lookup
 
-Registered layouts are listed in `native_layout_registry.h` through
-`CL_NATIVE_LAYOUT_REGISTRY`. That header includes the concrete type definitions
-and instantiates `NativeLayoutTraits<type::native_layout>` via
-`CL_DECLARE_NATIVE_LAYOUT(type)`.
+Each entry in [the registry](../src/memory/native_layout_registry.h)
+pairs a concrete type with its collectible allocation policy, for example
+`V(Float, Stable)`. The registry generates `LayoutMobility<T>::value` for
+each exact type. There is no default or inherited policy. Allocation can
+check the policy at compile time without loading a runtime descriptor.
+
+The descriptor header includes [the concrete layout definitions](../src/memory/native_layout_types.h)
+and expands the same registry into `NativeLayoutTraits<type::native_layout>`
+specializations.
 
 Ordinary descriptor users should include `native_layout_descriptor.h`, not the
 registry directly. The descriptor header builds one constexpr table containing

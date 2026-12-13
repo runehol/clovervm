@@ -4,37 +4,35 @@
 #include "memory/heap_constants.h"
 #include "memory/safepoint_requests.h"
 
-#include <cstddef>
+#include <atomic>
+#include <cstdint>
 
 namespace cl
 {
-    // Shared by a VM's stable heaps. The single mutator charges acquired
-    // slab capacity and the collector resets the budget after sweeping.
+    // A VM's young and stable heaps can charge slab acquisitions concurrently.
+    // Only the byte count is shared through the atomic. SafepointRequests
+    // publishes the collection request.
     class AllocationPressure
     {
     public:
         explicit AllocationPressure(SafepointRequests &requests,
-                                    size_t budget = DefaultAllocationBudget)
-            : requests(requests), budget(budget), remaining(budget)
+                                    uint64_t budget = DefaultAllocationBudget)
+            : requests(requests), budget(budget)
         {
         }
 
-        void account(size_t bytes)
+        void account(uint64_t bytes)
         {
-            if(remaining == 0)
-                return;
-            if(bytes >= remaining)
-            {
-                remaining = 0;
+            uint64_t before =
+                allocated.fetch_add(bytes, std::memory_order_relaxed);
+            if(before < budget && bytes >= budget - before)
                 requests.request(SafepointAction::Collection);
-                return;
-            }
-            remaining -= bytes;
         }
 
-        void reset() { remaining = budget; }
+        // Reset and change the budget only while all mutators are quiescent.
+        void reset() { allocated.store(0, std::memory_order_relaxed); }
 
-        void set_budget(size_t bytes)
+        void set_budget(uint64_t bytes)
         {
             budget = bytes;
             reset();
@@ -42,8 +40,8 @@ namespace cl
 
     private:
         SafepointRequests &requests;
-        size_t budget;
-        size_t remaining;
+        uint64_t budget;
+        std::atomic<uint64_t> allocated{0};
     };
 }  // namespace cl
 

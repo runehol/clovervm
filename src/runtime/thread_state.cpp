@@ -85,6 +85,7 @@ namespace cl
                              jit::CodeCache *_code_cache)
         : machine(_machine), code_cache_(_code_cache),
           safepoint_requests_(&machine->safepoint_requests()),
+          young_heap_(machine->make_young_heap()),
           stable_heap_(machine->make_stable_heap()), stack(1024 * 1024)
     {
         assert(code_cache_ != nullptr);

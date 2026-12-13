@@ -221,14 +221,21 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 
 ### Stage 9. Full moving collection
 
-- [ ] Admit the first movable layouts and execution paths. Verify writable
+- [x] **9a** Require an explicit allocation policy on every registered native
+  layout. Start all layouts on stable storage.
+- [x] **9b** Give each thread a VM-owned young heap and reserve one shared
+  old heap for the collector. Charge young slab acquisitions to the VM budget.
+  Keep every layout stable until evacuation and retirement are ready.
+- [x] **9b.1** Count slab charges atomically across threads sharing a VM.
+  Reset the counter while mutators are quiescent.
+- [x] **9c** Evacuate all young heaps and the current old heap at full VM
+  collections. Verify repeated movement with test objects while production
+  layouts remain stable.
+- [ ] **9d** Admit the first movable layouts and execution paths. Verify writable
   roots, alias reloads, identity, hashing and raw-address contracts.
 - [ ] Audit in-progress JIT compilation for safepoints and replace the
   general pinning assumption in `CompilationSession::retain_and_pin_value()`.
   See the compiler root audit in [stage 9](#9-enable-full-moving-collection).
-- [ ] Route admitted allocations to a moving heap. At every collection,
-  evacuate all moving sources, mark all reachable stable objects and scan
-  reachable immortals. Keep the full graph walk free of generational barriers.
 - [ ] Finish weak repair and native retirement before source reuse. Verify
   repeated forced movement with poisoned or released source storage.
   [Stage details](#9-enable-full-moving-collection)
@@ -878,7 +885,7 @@ dedicated oversized mappings. The VM owns each thread's stable heap and
 keeps it in the collection inventory after thread exit. Immortals use the
 VM's bump heap. Reachable code objects trace active cache fields strongly.
 
-**8g. Allocation pressure.** The tracing build uses a [fixed VM budget](generational-copying-gc.md#stable-heap-allocation-pressure)
+**8g. Allocation pressure.** The tracing build uses a [fixed VM budget](generational-copying-gc.md#allocation-pressure)
 of 4 MiB. Charge capacity on slab acquisition. At the next committed poll
 after exhaustion, collect and reset the budget. A bare poll preserves the
 remaining budget. Tests can force the first collection and re-arm the
@@ -950,11 +957,25 @@ act on evacuated storage. Header repacking is independent of this gate.
 
 ### 9. Enable Full Moving Collection
 
+**9a. Layout mobility.** The [registry](../src/memory/native_layout_registry.h)
+assigns each concrete C++ type an explicit `Stable` or `Movable` policy.
+Collectible allocation checks that choice at compile time. Python subclasses
+sharing a C++ layout share its policy. Audit the entire layout before changing
+its entry, starting with `Float`. Immortal allocation stays separate.
+
+**9b. Heap ownership and allocation.** Follow the [heap ownership design](generational-copying-gc.md#heap-ownership-and-allocation).
+The VM owns all young heaps and one old heap. Each thread borrows its young
+and stable heaps. Route collectible allocations at compile time. Only the
+collector allocates into the old heap. Charge young slab acquisitions to the
+same budget as stable allocations. Leave old and immortal heaps uncharged.
+Verify thread exit, ordinary and oversized acquisitions and pressure accounting
+across heap moves. Keep the admission guard until full movement is ready.
+
 **First moving policy.** Keep the stage 8 stop-the-world full traversal.
 Restrict which layouts can move and which execution paths can run. Every
-collection covers every moving heap and every collectible stable heap.
-There is no nursery, age-based promotion, remembered set or generational
-write barrier. Every reachable owner is scanned on each collection.
+collection covers all young heaps, the current old heap and every stable
+heap. Every reachable owner is scanned, so generational barriers and
+remembered records can wait until stage 10.
 
 **Admission.** Require complete slots, verified copy extents and object lifetime,
 forwarding-safe metadata, and an audit of identity, hash and raw-address use.
@@ -987,10 +1008,9 @@ rewritten references. Audit compiled execution separately.
 
 **Collection and retirement.**
 
-1. Route admitted allocations to moving bump storage. At a committed poll,
-   freeze all moving inputs, invalidate borrowed allocation cursors and
-   prepare all stable heaps for sweep. The memory manager owns the fresh
-   moving destination and the stable destination.
+1. Freeze all young heaps and the current old heap at a committed poll.
+   Prepare all stable heaps for sweep. Create a fresh old heap outside
+   the source index for movable survivors.
 2. Seed the same roots as stage 8. Copy each live moving object once, install
    forwarding and rewrite incoming slots. Scan copies, marked stable objects
    and reachable immortals to closure, including references back into moving
@@ -998,8 +1018,9 @@ rewritten references. Audit compiled execution separately.
 3. Finish weak repair while source mappings are valid. Verify that surviving
    roots, strong slots and weak units contain no source references. Complete
    native teardown of dead objects without destroying transferred resources
-   on forwarded sources. Publish reusable stable slots, retire source mappings
-   and install fresh mutator cursors before resuming execution.
+   on forwarded sources. Publish reusable stable slots and drop the source
+   index. Replace the old heap with its successor and reset each live thread's
+   young heap in place. Return retired slabs before resuming execution.
 
 Force successive full collections with source poisoning or release and address
 reuse. Check sharing, cycles, weak-only targets, identity, native re-entry and
@@ -1010,8 +1031,8 @@ protocol.
 ### 10. Introduce Generational Collection
 
 Keep the stage 9 full collector as the reference for checking partial
-collections. Introduce young and old allocation roles for movable objects.
-Decide the old generation's full-collection movement policy separately.
+collections. Reuse the stage 9 young and old heaps. Minor collections append
+to the current old heap. Full collections continue to replace it.
 
 **Generational prerequisites.** A minor collection skips most old objects.
 Before enabling it, establish how the collector finds every incoming edge
@@ -1031,9 +1052,9 @@ from outside the nursery.
   storage reuse. Never run the minor reset on invalid or forwarded owners.
   Verify recording after reuse. See [gaps 5 and 6](gc-stable-heap-and-weak-repair-gaps.md#5-cover-weak-stores-during-minor-collection).
 
-**Minor collections.** Once remembered coverage is verified, route new
-movable allocations to the nursery. Freeze nursery inputs and retire their
-allocation cursors. Trace from roots and remembered owners. Promote every
+**Minor collections.** Once remembered coverage is verified, freeze all
+young heaps and retire their allocation cursors. Trace from roots and
+remembered owners. Promote every
 survivor immediately to old or stable storage and scan its outgoing edges.
 Finish weak repair before reclaiming the nursery. Skip stable sweep on minors.
 

@@ -1,5 +1,6 @@
 #include "memory/bump_heap.h"
 
+#include "memory/allocation_pressure.h"
 #include "memory/slab_pool.h"
 #include "object_model/value_tags.h"
 #include "runtime/fatal.h"
@@ -10,8 +11,9 @@
 
 namespace cl
 {
-    BumpHeap::BumpHeap(SlabPool &pool, size_t allocation_offset)
-        : pool(&pool), allocation_offset(allocation_offset),
+    BumpHeap::BumpHeap(SlabPool &pool, size_t allocation_offset,
+                       AllocationPressure *pressure)
+        : pool(&pool), allocation_offset(allocation_offset), pressure(pressure),
           current_slab(initialize_slab(pool.acquire_slab()))
     {
     }
@@ -35,6 +37,7 @@ namespace cl
         assert(slabs.empty());
         pool = std::exchange(other.pool, nullptr);
         allocation_offset = std::exchange(other.allocation_offset, 0);
+        pressure = std::exchange(other.pressure, nullptr);
         slabs.swap(other.slabs);
         current_slab = std::exchange(other.current_slab, nullptr);
         bytes_reserved_outside_current_slab =
@@ -65,6 +68,8 @@ namespace cl
     {
         slab->initialize(SlabMode::Bump, allocation_offset);
         slabs.push_back(slab);
+        if(pressure != nullptr)
+            pressure->account(slab->size());
         return slab;
     }
 

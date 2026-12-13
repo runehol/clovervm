@@ -6,6 +6,7 @@
 #include "memory/native_layout_declarations.h"
 #include "memory/native_layout_id.h"
 #include "memory/native_layout_registry.h"
+#include "memory/native_layout_types.h"
 #include "object_model/heap_object.h"
 #include "object_model/value.h"
 
@@ -287,7 +288,7 @@ namespace cl
             return nullptr;
         }
 
-#define CL_DECLARE_NATIVE_LAYOUT(type)                                         \
+#define CL_DECLARE_NATIVE_LAYOUT(type, policy)                                 \
     template <> struct NativeLayoutTraits<type::native_layout>                 \
     {                                                                          \
         using object_type = type;                                              \
@@ -368,7 +369,7 @@ namespace cl
             std::array<NativeLayoutDescriptor, native_layout_descriptor_count()>
                 descriptors{};
 
-#define CL_SET_NATIVE_LAYOUT_DESCRIPTOR(type)                                  \
+#define CL_SET_NATIVE_LAYOUT_DESCRIPTOR(type, policy)                          \
     descriptors[native_layout_index(type::native_layout)] =                    \
         NativeLayoutTraits<type::native_layout>::descriptor
             CL_NATIVE_LAYOUT_REGISTRY(CL_SET_NATIVE_LAYOUT_DESCRIPTOR);
@@ -429,7 +430,7 @@ namespace cl
         {
             switch(layout)
             {
-#define CL_VISIT_CUSTOM_STRONG_SLOTS(type)                                     \
+#define CL_VISIT_CUSTOM_STRONG_SLOTS(type, policy)                             \
     case type::native_layout:                                                  \
         return native_layout_descriptor_detail::visit_custom_strong_slots<     \
             type>(object, visitor)

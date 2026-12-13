@@ -344,6 +344,7 @@ add_library(libclovervm_objects OBJECT
     memory/native_layout_descriptor.h
     memory/native_layout_id.h
     memory/native_layout_registry.h
+    memory/native_layout_types.h
     builtin_types/none_type.cpp
     builtin_types/none_type.h
     builtin_types/not_implemented_type.cpp

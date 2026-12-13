@@ -1,99 +1,89 @@
 #ifndef CL_NATIVE_LAYOUT_REGISTRY_H
 #define CL_NATIVE_LAYOUT_REGISTRY_H
 
-#include "api/extension_handle.h"
-#include "builtin_types/bigint.h"
-#include "builtin_types/bytearray.h"
-#include "builtin_types/bytes.h"
-#include "builtin_types/dict.h"
-#include "builtin_types/dict_view.h"
-#include "builtin_types/enumerate.h"
-#include "builtin_types/file_io.h"
-#include "builtin_types/float.h"
-#include "builtin_types/list.h"
-#include "builtin_types/list_iterator.h"
-#include "builtin_types/module_loader_object.h"
-#include "builtin_types/module_object.h"
-#include "builtin_types/module_spec_object.h"
-#include "builtin_types/property.h"
-#include "builtin_types/random_engine.h"
-#include "builtin_types/range_iterator.h"
-#include "builtin_types/slice.h"
-#include "builtin_types/str.h"
-#include "builtin_types/string_iterator.h"
-#include "builtin_types/tuple.h"
-#include "builtin_types/tuple_iterator.h"
-#include "builtin_types/zip.h"
-#include "bytecode/code_object.h"
-#include "compiler/scope.h"
-#include "jit/jit_code_object.h"
-#include "object_model/bound_method.h"
-#include "object_model/cell.h"
-#include "object_model/class_method.h"
-#include "object_model/class_object.h"
-#include "object_model/function.h"
-#include "object_model/instance.h"
-#include "object_model/overflow_slots.h"
-#include "object_model/shape.h"
-#include "object_model/slot_dict.h"
-#include "object_model/static_method.h"
-#include "object_model/validity_cell.h"
-#include "object_model/vm_array_backing.h"
-#include "runtime/exception_object.h"
+#include <cstdint>
 
 #define CL_NATIVE_LAYOUT_REGISTRY(V)                                           \
-    V(BigInt);                                                                 \
-    V(ByteArray);                                                              \
-    V(ByteArrayIterator);                                                      \
-    V(Bytes);                                                                  \
-    V(BytesIterator);                                                          \
-    V(List);                                                                   \
-    V(Tuple);                                                                  \
-    V(EnumerateIterator);                                                      \
-    V(ZipIterator);                                                            \
-    V(RangeIterator);                                                          \
-    V(StringIterator);                                                         \
-    V(TupleIterator);                                                          \
-    V(ListIterator);                                                           \
-    V(DictKeysView);                                                           \
-    V(DictValuesView);                                                         \
-    V(DictItemsView);                                                          \
-    V(DictKeyIterator);                                                        \
-    V(DictValueIterator);                                                      \
-    V(DictItemIterator);                                                       \
-    V(ModuleObject);                                                           \
-    V(ModuleLoaderObject);                                                     \
-    V(ModuleSpecObject);                                                       \
-    V(ExceptionObject);                                                        \
-    V(StopIterationObject);                                                    \
-    V(OSErrorObject);                                                          \
-    V(Float);                                                                  \
-    V(Cell);                                                                   \
-    V(Function);                                                               \
-    V(Dict);                                                                   \
-    V(SlotDict);                                                               \
-    V(IOBaseObject);                                                           \
-    V(BufferedIOBaseObject);                                                   \
-    V(RawIOBaseObject);                                                        \
-    V(FileIOObject);                                                           \
-    V(Slice);                                                                  \
-    V(Property);                                                               \
-    V(BoundMethod);                                                            \
-    V(StaticMethod);                                                           \
-    V(ClassMethod);                                                            \
-    V(String);                                                                 \
-    V(Instance);                                                               \
-    V(CodeObject);                                                             \
-    V(jit::JitCodeObject);                                                     \
-    V(ValidityCell);                                                           \
-    V(Scope);                                                                  \
-    V(Shape);                                                                  \
-    V(OverflowSlots);                                                          \
-    V(RawArrayBacking);                                                        \
-    V(ValueArrayBacking);                                                      \
-    V(HeapPtrArrayBacking);                                                    \
-    V(HandleChunk);                                                            \
-    V(RandomEngine);                                                           \
-    V(ClassObject);
+    V(BigInt, Stable);                                                         \
+    V(ByteArray, Stable);                                                      \
+    V(ByteArrayIterator, Stable);                                              \
+    V(Bytes, Stable);                                                          \
+    V(BytesIterator, Stable);                                                  \
+    V(List, Stable);                                                           \
+    V(Tuple, Stable);                                                          \
+    V(EnumerateIterator, Stable);                                              \
+    V(ZipIterator, Stable);                                                    \
+    V(RangeIterator, Stable);                                                  \
+    V(StringIterator, Stable);                                                 \
+    V(TupleIterator, Stable);                                                  \
+    V(ListIterator, Stable);                                                   \
+    V(DictKeysView, Stable);                                                   \
+    V(DictValuesView, Stable);                                                 \
+    V(DictItemsView, Stable);                                                  \
+    V(DictKeyIterator, Stable);                                                \
+    V(DictValueIterator, Stable);                                              \
+    V(DictItemIterator, Stable);                                               \
+    V(ModuleObject, Stable);                                                   \
+    V(ModuleLoaderObject, Stable);                                             \
+    V(ModuleSpecObject, Stable);                                               \
+    V(ExceptionObject, Stable);                                                \
+    V(StopIterationObject, Stable);                                            \
+    V(OSErrorObject, Stable);                                                  \
+    V(Float, Stable);                                                          \
+    V(Cell, Stable);                                                           \
+    V(Function, Stable);                                                       \
+    V(Dict, Stable);                                                           \
+    V(SlotDict, Stable);                                                       \
+    V(IOBaseObject, Stable);                                                   \
+    V(BufferedIOBaseObject, Stable);                                           \
+    V(RawIOBaseObject, Stable);                                                \
+    V(FileIOObject, Stable);                                                   \
+    V(Slice, Stable);                                                          \
+    V(Property, Stable);                                                       \
+    V(BoundMethod, Stable);                                                    \
+    V(StaticMethod, Stable);                                                   \
+    V(ClassMethod, Stable);                                                    \
+    V(String, Stable);                                                         \
+    V(Instance, Stable);                                                       \
+    V(CodeObject, Stable);                                                     \
+    V(jit::JitCodeObject, Stable);                                             \
+    V(ValidityCell, Stable);                                                   \
+    V(Scope, Stable);                                                          \
+    V(Shape, Stable);                                                          \
+    V(OverflowSlots, Stable);                                                  \
+    V(RawArrayBacking, Stable);                                                \
+    V(ValueArrayBacking, Stable);                                              \
+    V(HeapPtrArrayBacking, Stable);                                            \
+    V(HandleChunk, Stable);                                                    \
+    V(RandomEngine, Stable);                                                   \
+    V(ClassObject, Stable);
+
+namespace cl
+{
+    namespace jit
+    {
+        class JitCodeObject;
+    }
+
+    enum class Mobility : uint8_t
+    {
+        Stable,
+        Movable,
+    };
+
+    template <typename T> struct LayoutMobility;
+
+    // Keep every layout stable until full evacuation and retirement are wired.
+    // Declare the concrete classes here so allocation needs no layout
+    // definitions.
+#define CL_DECLARE_LAYOUT_MOBILITY(type, policy)                               \
+    template <> struct LayoutMobility<class type>                              \
+    {                                                                          \
+        static constexpr Mobility value = Mobility::policy;                    \
+        static_assert(value == Mobility::Stable);                              \
+    }
+    CL_NATIVE_LAYOUT_REGISTRY(CL_DECLARE_LAYOUT_MOBILITY);
+#undef CL_DECLARE_LAYOUT_MOBILITY
+}  // namespace cl
 
 #endif  // CL_NATIVE_LAYOUT_REGISTRY_H
