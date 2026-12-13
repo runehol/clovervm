@@ -5,6 +5,7 @@
 #include "safepoint_analysis.h"
 
 #include <clang/AST/ASTContext.h>
+#include <clang/AST/ASTLambda.h>
 #include <clang/AST/ExprCXX.h>
 #include <clang/Analysis/CFG.h>
 #include <clang/Basic/SourceManager.h>
@@ -654,6 +655,25 @@ namespace cloverlint
             {
             }
 
+            static void seed_lambda_captures(const FunctionDecl &fn,
+                                             State &entry)
+            {
+                auto *method = llvm::dyn_cast<CXXMethodDecl>(&fn);
+                if(!method || !isLambdaCallOperator(method))
+                    return;
+                auto *closure = method->getParent();
+                for(const auto &capture: closure->captures())
+                {
+                    if(!capture.capturesVariable())
+                        continue;
+                    auto *var =
+                        llvm::dyn_cast<VarDecl>(capture.getCapturedVar());
+                    if(var &&
+                       classify(var->getType()) == ReferenceKind::Snapshot)
+                        entry.locals.try_emplace(var, nullptr);
+                }
+            }
+
             void run(const FunctionDecl &fn)
             {
                 const auto &cfg = *flow_.cfg;
@@ -683,6 +703,9 @@ namespace cloverlint
 
                 std::vector<State> inputs(cfg.getNumBlockIDs());
                 auto &entry = inputs[cfg.getEntry().getBlockID()];
+                // Capture reads in the call operator name the captured
+                // VarDecl. Their state belongs to this invocation only.
+                seed_lambda_captures(fn, entry);
                 for(auto *param: fn.parameters())
                 {
                     auto type = param->getType();

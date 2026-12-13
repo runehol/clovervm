@@ -814,3 +814,53 @@ void aggregate_initializer_controls(Borrowed<Value> root)
     AggregateInit call_in_field{fresh_result(), 0, root.value()};
     use(call_in_field.before);
 }
+
+void lambda_by_reference(Value globals)
+{
+    auto resolve = [&] {
+        consume(globals, 0);
+        call_python();
+        use(globals);  // expect: managed value 'globals'
+    };
+    resolve();
+}
+
+void lambda_by_value(Value globals)
+{
+    auto resolve = [globals] {
+        consume(globals, 0);
+        call_python();
+        use(globals);  // expect: managed value 'globals'
+    };
+    resolve();
+}
+
+void lambda_capture_reloads(Value globals, Borrowed<Value> root)
+{
+    auto by_reference = [&] {
+        call_python();
+        globals = root.value();
+        use(globals);
+    };
+    auto by_value = [globals, root]() mutable {
+        call_python();
+        globals = root.value();
+        use(globals);
+    };
+    by_reference();
+    by_value();
+}
+
+int globals_item(Value, const char *) { return call_python(); }
+
+int lambda_spec_fallback(Value globals)
+{
+    auto resolve_relative_name = [&] {
+        int package = globals_item(globals, "__package__");
+        if(!package)
+            return globals_item(globals,  // expect: managed value 'globals'
+                                "__spec__");
+        return package;
+    };
+    return resolve_relative_name();
+}
