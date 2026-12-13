@@ -1142,6 +1142,18 @@ BENCHMARK_CAPTURE(BM_MatchedAttribute, CallableDeleter,
                   "reset_and_delete_callable_descriptor")
     ->Name("BM_MatchedAttributeResetAndDelete/CallableDeleter")
     ->Arg(100000);
+BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorUnary, "operator_unary")
+    ->Name("BM_OperatorDescriptorUnary")
+    ->Arg(100000);
+BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorBinary, "operator_binary")
+    ->Name("BM_OperatorDescriptorBinary")
+    ->Arg(100000);
+BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorReflected, "operator_reflected")
+    ->Name("BM_OperatorDescriptorReflected")
+    ->Arg(100000);
+BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorSetItem, "operator_setitem")
+    ->Name("BM_OperatorDescriptorSetItem")
+    ->Arg(100000);
 
 template <typename Program>
 static void BM_ClassAttributeWrite(benchmark::State &state)

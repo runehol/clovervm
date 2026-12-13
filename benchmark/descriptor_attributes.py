@@ -153,3 +153,72 @@ def write_callable_descriptor(n):
 
 def reset_and_delete_callable_descriptor(n):
     return reset_and_delete_through_descriptor(CallableSubject(), n)
+
+
+class OperatorHook:
+    def __init__(self, fn):
+        self.fn = fn
+
+    def __get__(self, obj, owner):
+        return self.fn
+
+
+def one():
+    return 1
+
+
+def store(key, value):
+    key.stored = value
+
+
+class Operand:
+    __neg__ = OperatorHook(one)
+    __add__ = OperatorHook(increment)
+    __setitem__ = OperatorHook(store)
+
+
+class Left:
+    def __add__(self, other):
+        return NotImplemented
+
+
+def reflected(left):
+    return 1
+
+
+class Right:
+    __radd__ = OperatorHook(reflected)
+
+
+def operator_unary(n):
+    obj = Operand()
+    total = 0
+    for i in range(n):
+        total += -obj
+    return total
+
+
+def operator_binary(n):
+    obj = Operand()
+    value = 0
+    for i in range(n):
+        value = obj + value
+    return value
+
+
+def operator_reflected(n):
+    left = Left()
+    right = Right()
+    total = 0
+    for i in range(n):
+        total += left + right
+    return total
+
+
+def operator_setitem(n):
+    obj = Operand()
+    key = SlotSubject()
+    key.stored = -1
+    for i in range(n):
+        obj[key] = i
+    return key.stored + 1

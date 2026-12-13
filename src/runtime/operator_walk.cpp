@@ -1,5 +1,6 @@
 #include "runtime/operator_walk.h"
 
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -344,14 +345,16 @@ namespace cl
         uint32_t n_user_args, OperatorBindingErrorPolicy binding_errors,
         Value &operand0, Value &operand1, Value &operand2)
     {
-        std::array<Value, 3> operands{operand0, operand1, operand2};
+        StackRoot<> arg0(&thread, operand0);
+        StackRoot<> arg1(&thread, operand1);
+        StackRoot<> arg2(&thread, operand2);
         OperatorCallbackFrame frame{callbacks.fp, callbacks.pc, callbacks.code,
                                     callbacks.accumulator};
         OperatorCallResult call = invoke_operator_candidate_slow(
-            thread, frame, selected, operands, order, n_user_args);
-        operand0 = operands[0];
-        operand1 = operands[1];
-        operand2 = operands[2];
+            thread, frame, selected, arg0, arg1, arg2, order, n_user_args);
+        operand0 = arg0.value();
+        operand1 = arg1.value();
+        operand2 = arg2.value();
 
         if(call.outcome == OperatorCallOutcome::BindingFailed &&
            binding_errors ==

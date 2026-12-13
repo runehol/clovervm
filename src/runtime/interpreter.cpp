@@ -516,8 +516,8 @@ namespace cl
             return {OperatorCallOutcome::BindingFailed, hook};
         }
         assert(!hook.is_not_present());
-        ScopedRoot hook_root(thread, HeapReferenceSlot(&hook));
-        Value result = invoke(hook);
+        StackRoot<> hook_root(&thread, hook);
+        Value result = invoke(hook_root.value());
         return {result.is_exception_marker() ? OperatorCallOutcome::CallFailed
                                              : OperatorCallOutcome::Returned,
                 result};
@@ -525,7 +525,8 @@ namespace cl
 
     NOINLINE OperatorCallResult invoke_operator_candidate_slow(
         ThreadState &thread, OperatorCallbackFrame frame,
-        const AttributeReadDescriptor &selected, std::array<Value, 3> &operands,
+        const AttributeReadDescriptor &selected, const StackRoot<> &operand0,
+        const StackRoot<> &operand1, const StackRoot<> &operand2,
         OperatorOperandOrder order, uint32_t n_user_args)
     {
         assert(selected.is_found());
@@ -538,18 +539,16 @@ namespace cl
         ScopedRoot code_root(thread, HeapReferenceSlot(&frame.code));
         ScopedRoot accumulator_root(thread,
                                     HeapReferenceSlot(&frame.accumulator));
-        ScopedRoot operand0_root(thread, HeapReferenceSlot(&operands[0]));
-        ScopedRoot operand1_root(thread, HeapReferenceSlot(&operands[1]));
-        ScopedRoot operand2_root(thread, HeapReferenceSlot(&operands[2]));
 
         publish_native_frame(&thread, frame.fp, frame.code);
 
         const bool reflected = order == OperatorOperandOrder::Reflected;
+        const auto &receiver = reflected ? operand1 : operand0;
+        const auto &argument = reflected ? operand0 : operand1;
         OperatorCallResult result = bind_and_call_special_method(
-            thread, operands[reflected ? 1 : 0], selected, [&](Value hook) {
-                return thread.call_value_positional(hook, n_user_args,
-                                                    operands[reflected ? 0 : 1],
-                                                    operands[2]);
+            thread, receiver.value(), selected, [&](Value hook) {
+                return thread.call_value_positional(
+                    hook, n_user_args, argument.value(), operand2.value());
             });
         frame.pc = frame.code->interpreted_pc_for_offset(offset);
         return result;

@@ -451,7 +451,7 @@ renames. Follow the [runtime instructions](../src/runtime/AGENTS.md).
   borrowing where the original cell must be repaired and native map
   allocation is acceptable. Use a pure view only when an independent
   scanner already covers that exact cell.
-- [ ] In [run_generic_operator_step](../src/runtime/operator_walk.cpp),
+- [x] **4b.** In [run_generic_operator_step](../src/runtime/operator_walk.cpp),
   replace the temporary operand array with three named `StackRoot<>` locals
   in original operand order. Pass each by `const StackRoot<> &` to
   [invoke_operator_candidate_slow](../src/runtime/interpreter.h). Select
@@ -461,7 +461,11 @@ renames. Follow the [runtime instructions](../src/runtime/AGENTS.md).
   Keep this work inside the generic step so trusted handlers and direct
   function dispatch incur no additional rooting. Verify
   `inplace_operator_retry_reloads_operands_after_reentry` and cover reflected
-  arguments and the third operand across binding.
+  arguments and the third operand across binding. Root the bound hook in
+  `bind_and_call_special_method` for both callers. All 2,627 regular Debug
+  tests and three forced-reclamation operator fixtures passed. Compare the
+  [four operator descriptor benchmarks](../benchmark/descriptor_attributes.py)
+  with direct item access and list assignment as controls.
 - [ ] Trace the interpreter callback frame, accumulator and code pointer
   through nested calls. Verify resumed reads and any required write-back
   with [interpreter rewrite tests](../tests/test_interpreter.cpp). Preserve

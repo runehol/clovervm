@@ -12273,8 +12273,9 @@ operand = Operand()
     auto global = [&](const wchar_t *name) {
         return load_global_from_module_for_test(module, interned_string(name));
     };
-    std::array<Value, 3> operands{global(L"operand"), Value::not_present(),
-                                  Value::not_present()};
+    StackRoot<> operand(thread, global(L"operand"));
+    StackRoot<> unused1(thread, Value::not_present());
+    StackRoot<> unused2(thread, Value::not_present());
     CodeObject *code = module;
     Value *fp = prepare_native_return_wrapper_frame(thread, *code);
     std::fill(code->interpreter_frame_low(fp), fp, Value::not_present());
@@ -12295,11 +12296,11 @@ operand = Operand()
     for(const Case &test_case: cases)
     {
         auto selected = resolve_special_method_read_descriptor(
-            operands[0], interned_string(test_case.hook));
+            operand.value(), interned_string(test_case.hook));
         ASSERT_TRUE(selected.is_found());
         auto result = invoke_operator_candidate_slow(
-            *thread, {fp, pc, code, accumulator}, selected, operands,
-            OperatorOperandOrder::Normal, 0);
+            *thread, {fp, pc, code, accumulator}, selected, operand, unused1,
+            unused2, OperatorOperandOrder::Normal, 0);
         EXPECT_EQ(test_case.outcome, result.outcome);
         EXPECT_EQ(code->interpreted_pc_for_offset(0), pc);
         EXPECT_EQ(Value::from_smi(17), accumulator);
@@ -12343,6 +12344,86 @@ for repeat in range(3):
     assert run(Left()) == 42
 True
 )"));
+}
+
+TEST(Interpreter, generic_operator_reloads_arguments_after_binding)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackHeapRoot<CodeObject> module(thread, context.compile_file(LR"(
+class Hook:
+    def __init__(self, fn):
+        self.fn = fn
+    def bind_arguments(self, obj, owner):
+        return self.fn
+    __get__ = bind_arguments
+
+def reflected(left):
+    return left is new_key
+
+def store(key, value):
+    assert key is new_key
+    assert value is new_value
+
+class Target:
+    __radd__ = Hook(reflected)
+    __setitem__ = Hook(store)
+
+class Item:
+    pass
+
+key = Item()
+value = Item()
+new_key = Item()
+new_value = Item()
+target = Target()
+
+def run():
+    assert key + target
+    target[key] = value
+    return True
+)"));
+    ASSERT_NE(nullptr, module.get());
+    ASSERT_FALSE(
+        thread->run_clovervm_code_object(module.get()).is_exception_marker());
+    auto global = [&](const wchar_t *name) {
+        return load_global_from_module_for_test(module.get(),
+                                                interned_string(name));
+    };
+    struct Observation
+    {
+        TValue<String> callback;
+        Value key, value, new_key, new_value;
+        int bindings = 0;
+    } observed{interned_string(L"bind_arguments"), global(L"key"),
+               global(L"value"), global(L"new_key"), global(L"new_value")};
+    auto run = TValue<Function>::from_value_assumed(global(L"run"));
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
+           uint32_t offset, const PublishedFrameState &) {
+            auto &state = *static_cast<Observation *>(opaque);
+            if(code->name.value() != state.callback ||
+               offset != bytecode_length(Bytecode::Enter))
+                return;
+
+            ++state.bindings;
+            // Rewrite only native slots so the hook must reload its arguments
+            // from the roots even when the frame still holds the old values.
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                HeapObject *object = slot.load_pointer();
+                if(object == state.key.as.ptr)
+                    slot.rewrite_pointer(state.new_key.as.ptr);
+                else if(object == state.value.as.ptr)
+                    slot.rewrite_pointer(state.new_value.as.ptr);
+            });
+        },
+        &observed);
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    Value result = thread->call_clovervm_function(run);
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    EXPECT_EQ(2, observed.bindings);
+    EXPECT_EQ(Value::True(), result);
 }
 
 TEST(Interpreter, inplace_operator_retry_reloads_operands_after_reentry)
