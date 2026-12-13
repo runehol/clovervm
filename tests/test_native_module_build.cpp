@@ -776,9 +776,10 @@ namespace
             return allocate_handle(ctx, result);
 
         EXPECT_EQ(roots, native_root_count());
-        EXPECT_EQ(rewrite.replacement, input.value());
-        EXPECT_EQ(rewrite.replacement, local.value());
-        EXPECT_EQ(rewrite.replacement, extra.value());
+        Value expected = resolve_handle(replacement);
+        EXPECT_EQ(expected, input.value());
+        EXPECT_EQ(expected, local.value());
+        EXPECT_EQ(expected, extra.value());
         EXPECT_EQ(resolve_handle(argument), input.value());
         EXPECT_EQ(resolve_handle(fixed), local.value());
         EXPECT_EQ(resolve_handle(overflow), extra.value());
