@@ -81,11 +81,6 @@ namespace cl
             encode_frame_payload_ptr(static_cast<const uint8_t *>(nullptr));
     }
 
-    ThreadState::ThreadState(VirtualMachine *_machine)
-        : ThreadState(_machine, _machine->make_code_cache())
-    {
-    }
-
     ThreadState::ThreadState(VirtualMachine *_machine,
                              jit::CodeCache *_code_cache)
         : machine(_machine), code_cache_(_code_cache),

@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <thread>
+#include <type_traits>
 
 namespace cl
 {
@@ -84,6 +85,7 @@ namespace cl
 
     TEST(ThreadState, StableAllocationsOutliveTheirThread)
     {
+        static_assert(!std::is_constructible_v<ThreadState, VirtualMachine *>);
         VirtualMachine vm;
         ThreadState *parent = vm.get_default_thread();
         ThreadState::ActivationScope active_parent(parent);
@@ -93,19 +95,20 @@ namespace cl
         RawArrayBacking *large;
         Shape *shape;
         {
-            ThreadState child(&vm);
-            ThreadState::ActivationScope active_child(&child);
-            second = child.make_object_raw<Float>(2.0);
-            text = child.make_object_raw<String>(L"stable");
-            large = child.make_internal_raw<RawArrayBacking>(DefaultSlabSize);
+            ThreadState *child = vm.make_new_thread();
+            ThreadState::ActivationScope active_child(child);
+            second = child->make_object_raw<Float>(2.0);
+            text = child->make_object_raw<String>(L"stable");
+            large = child->make_internal_raw<RawArrayBacking>(DefaultSlabSize);
             large->bytes[DefaultSlabSize - 1] = 42;
-            shape = child.make_internal_raw<Shape>(
+            shape = child->make_internal_raw<Shape>(
                 TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0, 0,
                 0, shape_flag(ShapeFlag::None), 0);
             shape->derive_transition(
                 vm.get_or_create_interned_string_value(L"key"),
                 ShapeTransitionVerb::Add);
         }
+        vm.pop_thread_for_testing();
 
         auto &pool = vm.get_slab_pool();
         HeapObject *objects[] = {first, second, text, large, shape};

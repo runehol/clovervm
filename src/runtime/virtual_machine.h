@@ -72,6 +72,10 @@ namespace cl
         ThreadState *get_default_thread() { return threads[0].get(); }
 
         ThreadState *make_new_thread();
+        // Retire the most recent child after its roots and activation unwind.
+        // Its stable heap remains part of the VM's sweep inventory.
+        void pop_thread_for_testing();
+
         // Fixed managed-reference fields only; native containers and thread
         // roots are enumerated separately. The callable receives writable
         // slots synchronously.

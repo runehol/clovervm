@@ -228,10 +228,11 @@ TEST(GCCloverHeapAdapter, OrdinaryCellsAreMarkedWithoutOwnershipChanges)
     // The VM inventory must include heaps whose allocating thread has exited.
     cl::Float *child;
     {
-        cl::ThreadState other(&context.vm());
-        cl::ThreadState::ActivationScope active_other(&other);
-        child = other.make_object_raw<cl::Float>(3.0);
+        auto *other = context.vm().make_new_thread();
+        cl::ThreadState::ActivationScope active_other(other);
+        child = other->make_object_raw<cl::Float>(3.0);
     }
+    context.vm().pop_thread_for_testing();
     cl::OverflowSlots *parent(
         thread->make_internal_raw<cl::OverflowSlots>(3, 3));
     cl::OverflowSlots *disconnected(

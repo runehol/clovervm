@@ -124,7 +124,8 @@ namespace cl
             ThreadState *previous_thread;
         };
 
-        ThreadState(VirtualMachine *_machine);
+        ThreadState(const ThreadState &) = delete;
+        ThreadState &operator=(const ThreadState &) = delete;
 
         // Synchronous visit of registered native cells. No chain mutation,
         // managed allocation, safepoints, or reentry during enumeration.
@@ -453,7 +454,9 @@ namespace cl
         call_value_with_positional_arguments(Value callable, uint32_t n_args,
                                              ArgumentAt argument_at);
         friend class ScopedRoot;
+        friend class VirtualMachine;
 
+        // Every live thread must be in the VM's root inventory.
         ThreadState(VirtualMachine *_machine, jit::CodeCache *_code_cache);
 
         [[nodiscard]] Value

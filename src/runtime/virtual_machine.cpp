@@ -649,7 +649,17 @@ namespace cl
 
     ThreadState *VirtualMachine::make_new_thread()
     {
-        return threads.emplace_back(std::make_unique<ThreadState>(this)).get();
+        auto thread = std::unique_ptr<ThreadState>(
+            new ThreadState(this, make_code_cache()));
+        return threads.emplace_back(std::move(thread)).get();
+    }
+
+    void VirtualMachine::pop_thread_for_testing()
+    {
+        assert(threads.size() > 1);
+        assert(threads.back().get() != ThreadState::get_active_or_null());
+        assert(threads.back()->native_roots_ == nullptr);
+        threads.pop_back();
     }
 
     gc::StableSpaces VirtualMachine::stable_spaces_for_testing() const
