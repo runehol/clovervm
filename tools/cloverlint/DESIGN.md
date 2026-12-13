@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Stages 1–3 and 4a–4d implemented. Indirect calls and VM-wide validation remain open. |
+| Status | Stages 1–3 and 4a–4d implemented. Indirect call resolution and VM-wide validation remain open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
@@ -51,7 +51,7 @@ All source lives under `tools/cloverlint/`.
 | Files | Responsibility |
 |---|---|
 | `CMakeLists.txt`, `main.cpp` | Independent build, command line, compilation database and pass orchestration |
-| `collect_calls.h/.cpp` | Clang AST traversal and direct call extraction |
+| `collect_calls.h/.cpp` | Clang AST traversal, direct calls and indirect call inventory |
 | `call_graph.h/.cpp` | Function identities, source locations and direct call edges |
 | `safepoint_analysis.h/.cpp` | Reverse reachability and witness paths |
 | `clover_types.h/.cpp` | Recognition of managed snapshots, immediate values and root accessors |
@@ -260,6 +260,34 @@ build-cloverlint/clover-lint -p build-debug \
     --explain=cl::Dict::find_entry_index_for_general_lookup src/builtin_types/dict.cpp
 ```
 
+### Indirect call inventory
+
+Run `--indirect-calls` to list the indirect calls skipped by the graph
+visitor. This mode only parses the selected translation units, or the
+entire database if no files are supplied. A parsing failure produces a
+partial inventory with a nonzero exit status. It skips safepoint propagation
+and stale reference analysis. It cannot be combined with `--explain`.
+
+```sh
+build-cloverlint/clover-lint -p build-debug --indirect-calls \
+    src/runtime/operator_walk.cpp src/api/extension_api.cpp
+```
+
+Each tab-separated row gives the expansion location, enclosing function,
+dispatch kind, target expression or declaration, and canonical signature.
+Identical rows from repeated header visits and template instantiations
+appear once. Different signatures at one site produce separate rows.
+Non-system dependency headers can contribute rows. A direct call into a
+callback wrapper appears only if the visitor reaches the indirect call
+inside its implementation.
+
+In `src/runtime/interpreter.cpp`, exclude calls through the
+`DispatchTableEntry` signature (including JIT entry), `TrustedHandler` and
+`NativeFunctionTarget`. Keep resolver calls and unrelated callbacks visible.
+The inventory records gaps in coverage without assigning safepoint effects.
+
+### Dictionary regression
+
 For a focused run, use a compilation database containing just the commands
 for `src/runtime/thread_state.cpp` and `src/builtin_types/dict.cpp`. This
 pair produced two stale key warnings per probe, at the identity check and
@@ -328,7 +356,8 @@ Float allocation policy unchanged while establishing the regression.
       storage. Distinguish element copies from references into the backing.
 - [x] 4d. Track individual managed fields in local aggregate copies. Verify
       independent reloads, whole-record copies, branches and loop backedges.
-- [ ] Model indirect calls and native dispatch tables.
+- [x] 4e.1. Inventory indirect calls outside interpreter dispatch.
+- [ ] Model indirect calls that can lead from native code back into Python.
 - [ ] Run across the VM and assess missed hazards and false positives.
 
 ### 5. Write barriers

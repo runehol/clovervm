@@ -10,10 +10,13 @@
 #include <clang/Tooling/Tooling.h>
 #include <llvm/ADT/DenseMap.h>
 #include <llvm/Support/SaveAndRestore.h>
+#include <llvm/Support/raw_ostream.h>
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -45,6 +48,87 @@ namespace cloverlint
             }
         };
 
+        using InventoryRow =
+            std::tuple<std::string, unsigned, unsigned, std::string,
+                       std::string, std::string, std::string>;
+
+        struct Inventory
+        {
+            std::set<InventoryRow> &rows;
+            clang::QualType dispatch_type;
+
+            void record(SourceLocation loc, const clang::FunctionDecl *caller,
+                        const clang::CallExpr *call,
+                        const clang::FunctionDecl *method)
+            {
+                using namespace clang;
+                auto *callee = call->getCallee()->IgnoreParenImpCasts();
+                // Unresolved expressions in template constraints have no
+                // runtime target, even inside an instantiated declaration.
+                if(callee->isTypeDependent())
+                    return;
+                auto type = method ? method->getType() : callee->getType();
+                auto *member = llvm::dyn_cast<MemberExpr>(callee);
+                if(loc.file.ends_with("/src/runtime/interpreter.cpp"))
+                {
+                    if(!dispatch_type.isNull() &&
+                       type.getCanonicalType() == dispatch_type)
+                        return;
+                    if(member)
+                    {
+                        auto name =
+                            member->getMemberDecl()->getQualifiedNameAsString();
+                        if(name.starts_with("cl::TrustedHandler::") ||
+                           name.starts_with("cl::NativeFunctionTarget::"))
+                            return;
+                    }
+                }
+
+                std::string kind = "expression";
+                std::string target;
+                if(method)
+                {
+                    kind = "virtual";
+                    target = method->getQualifiedNameAsString();
+                }
+                else if(member)
+                {
+                    kind = "field";
+                    target =
+                        member->getMemberDecl()->getQualifiedNameAsString();
+                }
+                else if(auto *op = llvm::dyn_cast<BinaryOperator>(callee);
+                        op && op->isPtrMemOp())
+                {
+                    kind = "member-pointer";
+                    auto *pointer = op->getRHS()->IgnoreParenImpCasts();
+                    type = pointer->getType();
+                    llvm::raw_string_ostream out(target);
+                    pointer->printPretty(
+                        out, nullptr,
+                        caller->getASTContext().getPrintingPolicy());
+                }
+                else if(auto *ref = llvm::dyn_cast<DeclRefExpr>(callee))
+                {
+                    kind = llvm::isa<ParmVarDecl>(ref->getDecl()) ? "parameter"
+                                                                  : "variable";
+                    target = ref->getDecl()->getNameAsString();
+                }
+                else
+                {
+                    if(llvm::isa<ArraySubscriptExpr>(callee))
+                        kind = "table";
+                    llvm::raw_string_ostream out(target);
+                    callee->printPretty(
+                        out, nullptr,
+                        caller->getASTContext().getPrintingPolicy());
+                }
+                rows.emplace(loc.file, loc.line, loc.column,
+                             caller->getQualifiedNameAsString(), kind, target,
+                             type.getCanonicalType().getAsString());
+            }
+        };
+
         template <class Pass>
         class CallGraphVisitor
             : public clang::RecursiveASTVisitor<CallGraphVisitor<Pass>>
@@ -56,7 +140,7 @@ namespace cloverlint
             llvm::DenseMap<const clang::FunctionDecl *,
                            std::optional<FunctionId>>
                 ids_;
-            std::optional<FunctionId> caller_;
+            const clang::FunctionDecl *caller_ = nullptr;
 
             // A compile command may spell its input relative to its own
             // working directory. Match diagnostics against the actual file.
@@ -104,6 +188,14 @@ namespace cloverlint
 
             bool TraverseDecl(clang::Decl *decl)
             {
+                if constexpr(std::is_same_v<Pass, Inventory>)
+                    if(auto *alias =
+                           llvm::dyn_cast_or_null<clang::TypedefNameDecl>(decl);
+                       alias && alias->getName() == "DispatchTableEntry" &&
+                       alias->getQualifiedNameAsString() ==
+                           "cl::DispatchTableEntry")
+                        pass_.dispatch_type =
+                            alias->getUnderlyingType().getCanonicalType();
                 auto *fn = llvm::dyn_cast_or_null<clang::FunctionDecl>(decl);
                 if(!fn)
                     return Base::TraverseDecl(decl);
@@ -112,12 +204,15 @@ namespace cloverlint
                    sources_.isInSystemHeader(fn->getLocation()))
                     return true;
                 llvm::SaveAndRestore saved(caller_);
-                caller_ = function(fn);
+                caller_ = fn;
+                if constexpr(std::is_same_v<Pass, Collect>)
+                    function(fn);
                 if(!Base::TraverseDecl(fn))
                     return false;
                 if constexpr(std::is_same_v<Pass, Check>)
                 {
-                    if(caller_ && pass_.analysis.may_safepoint(*caller_))
+                    if(auto id = function(fn);
+                       id && pass_.analysis.may_safepoint(*id))
                         check_function(*fn, pass_.calls, pass_.graph,
                                        pass_.analysis);
                 }
@@ -129,33 +224,41 @@ namespace cloverlint
                 if(!caller_)
                     return true;
                 const auto *callee = call->getDirectCallee();
-                if(!callee || callee->isDependentContext())
+                if(callee && callee->isDependentContext())
                     return true;
-                if(const auto *method =
-                       llvm::dyn_cast<clang::CXXMethodDecl>(callee);
-                   method && method->isVirtual())
+                auto *method =
+                    llvm::dyn_cast_or_null<clang::CXXMethodDecl>(callee);
+                auto *member = llvm::dyn_cast<clang::MemberExpr>(
+                    call->getCallee()->IgnoreParenImpCasts());
+                bool indirect =
+                    !callee || (method && method->isVirtual() &&
+                                (!member || !member->hasQualifier()));
+                auto location = [&] {
+                    auto loc = sources_.getExpansionLoc(call->getExprLoc());
+                    return SourceLocation{
+                        filename(loc), sources_.getSpellingLineNumber(loc),
+                        sources_.getSpellingColumnNumber(loc)};
+                };
+                if constexpr(std::is_same_v<Pass, Inventory>)
                 {
-                    auto *member = llvm::dyn_cast<clang::MemberExpr>(
-                        call->getCallee()->IgnoreParenImpCasts());
-                    if(!member || !member->hasQualifier())
-                        return true;
-                }
-                auto id = function(callee);
-                if(!id)
-                    return true;
-                if constexpr(std::is_same_v<Pass, Check>)
-                {
-                    if(pass_.analysis.may_safepoint(*id))
-                        pass_.calls.try_emplace(call, *id);
+                    if(indirect)
+                        pass_.record(location(), caller_, call, method);
                 }
                 else
                 {
-                    auto loc = sources_.getExpansionLoc(call->getExprLoc());
-                    pass_.graph.add_call(
-                        {*caller_,
-                         *id,
-                         {filename(loc), sources_.getSpellingLineNumber(loc),
-                          sources_.getSpellingColumnNumber(loc)}});
+                    if(indirect)
+                        return true;
+                    auto id = function(callee);
+                    if(!id)
+                        return true;
+                    if constexpr(std::is_same_v<Pass, Check>)
+                    {
+                        if(pass_.analysis.may_safepoint(*id))
+                            pass_.calls.try_emplace(call, *id);
+                    }
+                    else
+                        pass_.graph.add_call(
+                            {*function(caller_), *id, location()});
                 }
                 return true;
             }
@@ -183,6 +286,22 @@ namespace cloverlint
             }
         };
     }  // namespace
+
+    int inventory_indirect_calls(clang::tooling::ClangTool &tool)
+    {
+        std::set<InventoryRow> rows;
+        Factory factory{Inventory{rows, {}}};
+        int status =
+            tool.run(clang::tooling::newFrontendActionFactory(&factory).get());
+        if(status)
+            llvm::errs() << "clover-lint: incomplete indirect call inventory\n";
+        for(const auto &[file, line, column, caller, kind, target, signature]:
+            rows)
+            llvm::outs() << file << ':' << line << ':' << column << '\t'
+                         << caller << '\t' << kind << '\t' << target << '\t'
+                         << signature << '\n';
+        return status;
+    }
 
     int collect_calls(clang::tooling::ClangTool &tool, CallGraph &graph)
     {

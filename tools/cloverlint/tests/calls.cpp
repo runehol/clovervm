@@ -45,3 +45,44 @@ template <Mode mode> void conditional()
 
 void safe_branch() { conditional<Mode::Local>(); }
 void managed_branch() { conditional<Mode::Managed>(); }
+
+struct Hooks
+{
+    void (*field)(int);
+    virtual void visit() {}
+};
+
+void via_hooks(Hooks &hooks, void (**table)(int))
+{
+    hooks.field(1);
+    hooks.visit();
+    hooks.Hooks::visit();
+    table[0](1);
+}
+
+template <int N> void via_pointer(void (*callback)(int))
+{
+    auto alias = callback;
+    alias(N);
+    callback(N);
+}
+
+void instantiate()
+{
+    via_pointer<1>(dispatch);
+    via_pointer<2>(dispatch);
+}
+
+void via_member_pointer(Hooks &hooks, void (Hooks::*method)())
+{
+    (hooks.*method)();
+}
+
+template <class T> struct Constraint
+{
+    void check()
+    requires requires(T t) { t.visit(); }
+    {
+    }
+};
+void instantiate_constraint() { Constraint<Hooks>().check(); }

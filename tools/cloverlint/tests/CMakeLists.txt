@@ -43,3 +43,8 @@ foreach(database IN ITEMS stale no_seed)
             -DDATABASE=${database} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/stale_cases.cpp
             -P ${CMAKE_CURRENT_SOURCE_DIR}/check_stale.cmake)
 endforeach()
+
+add_test(NAME Driver.IndirectCalls
+    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:clover-lint>
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/calls.cpp
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_indirect.cmake)

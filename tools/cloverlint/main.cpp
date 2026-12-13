@@ -22,11 +22,21 @@ int main(int argc, const char **argv)
         cli::desc("Directory containing compile_commands.json"));
     cli::list<std::string> sources(cli::Positional, cli::cat(category),
                                    cli::desc("[source files...]"));
+    cli::opt<bool> indirect(
+        "indirect-calls", cli::cat(category),
+        cli::desc("Inventory indirect calls outside interpreter dispatch"));
     cli::opt<std::string> explain(
         "explain", cli::cat(category),
         cli::desc("Show shortest paths for a qualified function name"));
     cli::HideUnrelatedOptions(category);
     cli::ParseCommandLineOptions(argc, argv, "CloverLint safepoint analysis\n");
+
+    if(indirect && !explain.empty())
+    {
+        llvm::errs() << "clover-lint: --indirect-calls and --explain are "
+                        "mutually exclusive\n";
+        return 1;
+    }
 
     // Require the requested database. Guessing flags could hide missing inputs.
     auto path =
@@ -63,8 +73,13 @@ int main(int argc, const char **argv)
     auto resource_dir = tooling::getInsertArgumentAdjuster(
         "-resource-dir=" CLOVERLINT_RESOURCE_DIR,
         tooling::ArgumentInsertPosition::END);
+    if(indirect && !filter.empty())
+        files.assign(filter.begin(), filter.end());
     tooling::ClangTool tool(*database, files);
     tool.appendArgumentsAdjuster(resource_dir);
+    if(indirect)
+        return cloverlint::inventory_indirect_calls(tool);
+
     cloverlint::CallGraph graph;
     if(int status = cloverlint::collect_calls(tool, graph))
         return status;
