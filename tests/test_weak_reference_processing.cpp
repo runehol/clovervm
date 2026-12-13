@@ -1,9 +1,8 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object.h"
 #include "gc/clover_heap_adapter.h"
-#include "gc/stable_spaces.h"
-#include "gc/strong_marker.h"
 #include "memory/native_layout_descriptor.h"
+#include "memory/root.h"
 #include "object_model/function.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
@@ -223,30 +222,50 @@ namespace
 
 }  // namespace
 
-TEST_F(WeakReferenceProcessing, InvalidGuardMissesUntilReplaced)
+TEST(CallTargetGuard, InvalidGuardMissesUntilReplaced)
 {
-    auto &call = owner->inline_caches.function_call_caches.emplace_back();
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackHeapRoot<CodeObject> owner(thread, context.compile_file(L"pass"));
+    auto make_function = [&] {
+        return thread->make_object_raw<Function>(
+            TValue<CodeObject>::from_oop(owner.get()),
+            Optional<TValue<String>>::none());
+    };
+    auto make_cell = [&] {
+        return thread->make_internal_raw<ValidityCell>(
+            ValidityCellDependencyMutability::Mutable);
+    };
+
+    auto *old_function = make_function();
+    auto *old_cell = make_cell();
+    auto &call = owner.get()->inline_caches.function_call_caches.emplace_back();
     call.guard = CallTargetGuard::exact(old_function, old_cell);
     Value callable = Value::from_oop(old_function);
     ASSERT_TRUE(call.guard.matches(callable));
     old_cell->invalidate();
-
     EXPECT_FALSE(call.guard.matches(callable));
-    auto check_marks = [&](bool replaced) {
-        auto selected = context.vm().stable_spaces_for_testing();
-        gc::CloverHeapAdapter marks(&selected);
-        gc::StrongMarker closure(marks);
-        closure.add_root_object(owner);
-        closure.drain();
-        EXPECT_EQ(!replaced, marks.is_marked(old_cell));
-        EXPECT_EQ(!replaced, marks.is_marked(old_function));
-        EXPECT_EQ(replaced, marks.is_marked(new_cell));
-        EXPECT_EQ(replaced, marks.is_marked(new_function));
-    };
-    check_marks(false);
-    call.guard = CallTargetGuard::exact(new_function, new_cell);
-    check_marks(true);
-    EXPECT_TRUE(call.guard.matches(Value::from_oop(new_function)));
+
+    ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+        EXPECT_TRUE(marks.is_marked(old_cell));
+        EXPECT_TRUE(marks.is_marked(old_function));
+    }));
+    auto &guard = owner.get()->inline_caches.function_call_caches.back().guard;
+    EXPECT_FALSE(guard.matches(callable));
+
+    auto *new_function = make_function();
+    auto *new_cell = make_cell();
+    guard = CallTargetGuard::exact(new_function, new_cell);
+    ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+        EXPECT_FALSE(marks.is_marked(old_cell));
+        EXPECT_FALSE(marks.is_marked(old_function));
+        EXPECT_TRUE(marks.is_marked(new_cell));
+        EXPECT_TRUE(marks.is_marked(new_function));
+    }));
+    EXPECT_TRUE(
+        owner.get()->inline_caches.function_call_caches.back().guard.matches(
+            Value::from_oop(new_function)));
 }
 
 TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
