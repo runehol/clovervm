@@ -44,10 +44,10 @@ namespace cl
     template <BinaryCase Mode>
     [[nodiscard]] static Value native_case(ThreadState *thread, Value self)
     {
-        Root<TValue<ByteArray>> source(
+        StackRoot<TValue<ByteArray>> source(
             thread, CL_TRY(receiver(self, binary_case_name<Mode>())));
-        Root<TValue<ByteArray>> result(thread,
-                                       thread->make_object_value<ByteArray>());
+        StackRoot<TValue<ByteArray>> result(
+            thread, thread->make_object_value<ByteArray>());
         result.extract()->items.resize(source.extract()->size());
         // Both allocations are complete before acquiring either payload
         // pointer.
@@ -291,9 +291,10 @@ namespace cl
 
     static Value native_copy(ThreadState *thread, Value self)
     {
-        Root<TValue<ByteArray>> source(thread, CL_TRY(receiver(self, L"copy")));
-        Root<TValue<ByteArray>> result(thread,
-                                       thread->make_object_value<ByteArray>());
+        StackRoot<TValue<ByteArray>> source(thread,
+                                            CL_TRY(receiver(self, L"copy")));
+        StackRoot<TValue<ByteArray>> result(
+            thread, thread->make_object_value<ByteArray>());
         result.extract()->items.resize(source.extract()->size());
         // Acquire storage only after allocation; no Python callbacks or
         // safepoints occur during this copy.
@@ -491,9 +492,9 @@ namespace cl
             return replace_slice(thread, array, index, value);
         // Keep all managed inputs alive across iteration and possible
         // reclamation.
-        Root<TValue<ByteArray>> owner(thread, array);
-        Root<Value> key(thread, index);
-        Root<Value> source(thread, value);
+        StackRoot<TValue<ByteArray>> owner(thread, array);
+        StackRoot<Value> key(thread, index);
+        StackRoot<Value> source(thread, value);
         auto snapshot = [&]() -> Value {
             if(array.raw_value() == value)
             {
@@ -508,7 +509,7 @@ namespace cl
         };
         Value snapshot_value = snapshot();
         CL_PROPAGATE_EXCEPTION(snapshot_value);
-        Root<TValue<ByteArray>> staged(
+        StackRoot<TValue<ByteArray>> staged(
             thread, TValue<ByteArray>::from_value_assumed(snapshot_value));
         // Iteration may have mutated the target: normalize against its current
         // length only now, with no retained storage pointer from before Python.
@@ -662,9 +663,9 @@ namespace cl
                                               TValue<ByteArray> source,
                                               BinarySplitPiece piece)
     {
-        Root<TValue<ByteArray>> owner(thread, source);
-        Root<TValue<ByteArray>> result(thread,
-                                       thread->make_object_value<ByteArray>());
+        StackRoot<TValue<ByteArray>> owner(thread, source);
+        StackRoot<TValue<ByteArray>> result(
+            thread, thread->make_object_value<ByteArray>());
         result.extract()->items.resize(piece.size);
         // Reacquire payloads after allocation; no callbacks, resizing of the
         // source, or safepoints occur while these pointers are in use.
@@ -681,14 +682,15 @@ namespace cl
         constexpr const wchar_t *method = Mode == StripMode::Both   ? L"strip"
                                           : Mode == StripMode::Left ? L"lstrip"
                                                                     : L"rstrip";
-        Root<TValue<ByteArray>> source(thread, CL_TRY(receiver(self, method)));
+        StackRoot<TValue<ByteArray>> source(thread,
+                                            CL_TRY(receiver(self, method)));
         if(!chars.is_none() && !has_native_layout<Bytes>(chars) &&
            !has_native_layout<ByteArray>(chars))
         {
             return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"strip chars must be bytes or bytearray");
         }
-        Root<Value> chars_owner(thread, chars);
+        StackRoot<Value> chars_owner(thread, chars);
         StripRange range;
         {
             std::optional<std::string_view> charset;
@@ -707,15 +709,15 @@ namespace cl
                                              TValue<ByteArray> source,
                                              int64_t width, uint8_t fill)
     {
-        Root<TValue<ByteArray>> owner(thread, source);
+        StackRoot<TValue<ByteArray>> owner(thread, source);
         size_t length = owner.extract()->size();
         const size_t limit = size_t(value_smi_max);
         auto plan = plan_padding(length, width, limit, Kind);
         if(!plan)
             return thread->set_pending_builtin_exception_string(
                 L"OverflowError", L"padded bytearray exceeds storage limit");
-        Root<TValue<ByteArray>> result(thread,
-                                       thread->make_object_value<ByteArray>());
+        StackRoot<TValue<ByteArray>> result(
+            thread, thread->make_object_value<ByteArray>());
         result.extract()->items.resize(plan->size);
         // Allocation is complete. Reacquire payloads before the native
         // fill; no callbacks, mutation or safepoints occur while borrowed.
@@ -776,16 +778,17 @@ namespace cl
     {
         CL_TRY(receiver(self, L"splitlines"));
         assert(keepends.is_bool());
-        Root<TValue<ByteArray>> source(
+        StackRoot<TValue<ByteArray>> source(
             thread, TValue<ByteArray>::from_value_assumed(self));
-        Root<TValue<List>> result(thread, thread->make_object_value<List>());
+        StackRoot<TValue<List>> result(thread,
+                                       thread->make_object_value<List>());
         size_t start = 0;
         while(auto piece = next_line<LineBoundaryKind::Binary>(
                   source.extract()->view(), start,
                   keepends == Value::True() ? KeepLineEnds::Keep
                                             : KeepLineEnds::Discard))
         {
-            Root<TValue<ByteArray>> part(
+            StackRoot<TValue<ByteArray>> part(
                 thread, copy_split_piece(thread, source.value(),
                                          {piece->start, piece->size}));
             result.extract()->append(part.raw_value());
@@ -811,7 +814,7 @@ namespace cl
     {
         CL_TRY(receiver(self, L"expandtabs"));
         int32_t tabsize = CL_TRY(stored_tabsize(tabsize_value));
-        Root<TValue<ByteArray>> source(
+        StackRoot<TValue<ByteArray>> source(
             thread, TValue<ByteArray>::from_value_assumed(self));
         const size_t limit = size_t(value_smi_max);
         auto plan = expand_tabs<TabPass::Measure>(source.extract()->view(),
@@ -820,8 +823,8 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"OverflowError", L"expanded result exceeds storage limit");
 
-        Root<TValue<ByteArray>> result(thread,
-                                       thread->make_object_value<ByteArray>());
+        StackRoot<TValue<ByteArray>> result(
+            thread, thread->make_object_value<ByteArray>());
         result.extract()->items.resize(plan->size);
         // Allocation is complete. Reacquire both payloads before the native
         // fill.
@@ -839,9 +842,10 @@ namespace cl
     {
         constexpr const wchar_t *method =
             Direction == SearchDirection::Forward ? L"split" : L"rsplit";
-        Root<TValue<ByteArray>> source(thread, CL_TRY(receiver(self, method)));
+        StackRoot<TValue<ByteArray>> source(thread,
+                                            CL_TRY(receiver(self, method)));
         int64_t maxsplit = CL_TRY(binary_maxsplit(limit));
-        Root<Value> separator_owner(thread, separator);
+        StackRoot<Value> separator_owner(thread, separator);
         if(!separator.is_none())
             CL_PROPAGATE_EXCEPTION(require_split_separator(separator));
         std::vector<BinarySplitPiece> pieces;
@@ -857,10 +861,11 @@ namespace cl
             pieces = scan_binary_split(split_view(source.raw_value()), sep,
                                        maxsplit, Direction);
         }
-        Root<TValue<List>> result(thread, thread->make_object_value<List>());
+        StackRoot<TValue<List>> result(thread,
+                                       thread->make_object_value<List>());
         for(auto piece: pieces)
         {
-            Root<TValue<ByteArray>> part(
+            StackRoot<TValue<ByteArray>> part(
                 thread, copy_split_piece(thread, source.value(), piece));
             result.extract()->append(part.raw_value());
         }
@@ -874,9 +879,10 @@ namespace cl
         constexpr const wchar_t *method = Direction == SearchDirection::Forward
                                               ? L"partition"
                                               : L"rpartition";
-        Root<TValue<ByteArray>> source(thread, CL_TRY(receiver(self, method)));
+        StackRoot<TValue<ByteArray>> source(thread,
+                                            CL_TRY(receiver(self, method)));
         CL_PROPAGATE_EXCEPTION(require_split_separator(separator));
-        Root<Value> separator_owner(thread, separator);
+        StackRoot<Value> separator_owner(thread, separator);
         BinarySplitPiece pieces[3]{};
         {
             auto view = split_view(source.raw_value());
@@ -901,10 +907,11 @@ namespace cl
                              view.size() - found - sep.size()};
             }
         }
-        Root<TValue<Tuple>> result(thread, thread->make_object_value<Tuple>(3));
+        StackRoot<TValue<Tuple>> result(thread,
+                                        thread->make_object_value<Tuple>(3));
         for(size_t index = 0; index < 3; ++index)
         {
-            Root<TValue<ByteArray>> part(
+            StackRoot<TValue<ByteArray>> part(
                 thread,
                 copy_split_piece(thread, source.value(), pieces[index]));
             result.extract()->initialize_item_unchecked(index,
@@ -979,8 +986,9 @@ namespace cl
             : Operation == ByteArraySearch::Index  ? L"index"
             : Operation == ByteArraySearch::RIndex ? L"rindex"
                                                    : L"count";
-        Root<TValue<ByteArray>> source(thread, CL_TRY(receiver(self, method)));
-        Root<Value> needle_owner(thread, needle);
+        StackRoot<TValue<ByteArray>> source(thread,
+                                            CL_TRY(receiver(self, method)));
+        StackRoot<Value> needle_owner(thread, needle);
         size_t start, end;
         CL_PROPAGATE_EXCEPTION(normalize_search_range(
             static_cast<int64_t>(source.extract()->size()), start_value,
@@ -1040,8 +1048,9 @@ namespace cl
     {
         constexpr const wchar_t *method =
             Tail == ByteArrayTail::Prefix ? L"startswith" : L"endswith";
-        Root<TValue<ByteArray>> source(thread, CL_TRY(receiver(self, method)));
-        Root<Value> candidate_owner(thread, candidate);
+        StackRoot<TValue<ByteArray>> source(thread,
+                                            CL_TRY(receiver(self, method)));
+        StackRoot<Value> candidate_owner(thread, candidate);
         size_t start, end;
         CL_PROPAGATE_EXCEPTION(normalize_search_range(
             static_cast<int64_t>(source.extract()->size()), start_value,
@@ -1296,15 +1305,15 @@ namespace cl
     void install_bytearray_class_methods(VirtualMachine *vm)
     {
         ThreadState *thread = vm->get_default_thread();
-        Root<TValue<Tuple>> pop_defaults(
+        StackRoot<TValue<Tuple>> pop_defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(1));
         pop_defaults.extract()->initialize_item_unchecked(0,
                                                           Value::from_smi(-1));
-        Root<TValue<Tuple>> search_defaults(
+        StackRoot<TValue<Tuple>> search_defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(2));
         search_defaults.extract()->initialize_item_unchecked(0, Value::None());
         search_defaults.extract()->initialize_item_unchecked(1, Value::None());
-        Root<TValue<Tuple>> split_defaults(
+        StackRoot<TValue<Tuple>> split_defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(2));
         split_defaults.extract()->initialize_item_unchecked(0, Value::None());
         split_defaults.extract()->initialize_item_unchecked(
@@ -1339,15 +1348,15 @@ namespace cl
                                      TrustedHandlerEffects::Raise);
         vm->register_trusted_handler(trusted_delitem<ItemKeyKind::Slice>,
                                      TrustedHandlerEffects::Raise);
-        Root<TValue<Tuple>> strip_defaults(thread,
-                                           thread->make_object_value<Tuple>(1));
+        StackRoot<TValue<Tuple>> strip_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         strip_defaults.extract()->initialize_item_unchecked(0, Value::None());
-        Root<TValue<Tuple>> tab_defaults(thread,
-                                         thread->make_object_value<Tuple>(1));
+        StackRoot<TValue<Tuple>> tab_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         tab_defaults.extract()->initialize_item_unchecked(0,
                                                           Value::from_smi(8));
         static constexpr const wchar_t *tab_names[] = {L"tabsize"};
-        Root<TValue<Tuple>> padding_defaults(
+        StackRoot<TValue<Tuple>> padding_defaults(
             thread, thread->make_object_value<Tuple>(1));
         TValue<Bytes> space =
             thread->make_object_value<Bytes>(TValue<SMI>::from_smi(1));

@@ -100,12 +100,13 @@ namespace cl
                             ClCodecEncoding encoding, Value input, size_t start,
                             size_t end, const wchar_t *reason)
         {
-            Root<Value> source(thread, input);
-            Root<TValue<String>> name(
+            StackRoot<Value> source(thread, input);
+            StackRoot<TValue<String>> name(
                 thread, string_value(thread, encoding_name(encoding)));
-            Root<TValue<String>> detail(thread, string_value(thread, reason));
-            Root<TValue<Tuple>> args(thread,
-                                     thread->make_object_value<Tuple>(5));
+            StackRoot<TValue<String>> detail(thread,
+                                             string_value(thread, reason));
+            StackRoot<TValue<Tuple>> args(thread,
+                                          thread->make_object_value<Tuple>(5));
             args.extract()->initialize_item_unchecked(0, name.raw_value());
             args.extract()->initialize_item_unchecked(1, source.value());
             args.extract()->initialize_item_unchecked(
@@ -117,7 +118,7 @@ namespace cl
                 TValue<ClassObject>::from_oop(thread->class_for_builtin_name(
                     direction == Direction::Encode ? L"UnicodeEncodeError"
                                                    : L"UnicodeDecodeError"));
-            Root<TValue<Exception>> error(
+            StackRoot<TValue<Exception>> error(
                 thread, make_exception_object(thread, cls, args.value()));
             constexpr const wchar_t *fields[] = {L"encoding", L"object",
                                                  L"start", L"end", L"reason"};
@@ -173,7 +174,7 @@ namespace cl
         [[nodiscard]] Value native_codec(ThreadState *thread, Value self,
                                          Value encoding, Value errors)
         {
-            Root<Value> input(thread, self);
+            StackRoot<Value> input(thread, self);
             if constexpr(Dir == Direction::Encode)
             {
                 if(!has_native_layout<String>(self))
@@ -229,7 +230,7 @@ namespace cl
     Value encode_string(ThreadState *thread, TValue<String> input,
                         ClCodecEncoding encoding)
     {
-        Root<TValue<String>> source(thread, input);
+        StackRoot<TValue<String>> source(thread, input);
         const size_t size = source.extract()->count.extract();
         std::array<char32_t, kInputWords> words;
         size_t required = 0;
@@ -253,7 +254,7 @@ namespace cl
         if(required > std::numeric_limits<size_t>::max() - sizeof(Bytes) -
                           value_ptr_granularity)
             return codec_failure(thread, CL_CODEC_SIZE_OVERFLOW);
-        Root<TValue<Bytes>> output(
+        StackRoot<TValue<Bytes>> output(
             thread, thread->make_object_value<Bytes>(
                         TValue<SMI>::from_smi(int64_t(required))));
         CodecEncoder encoder(encoding);
@@ -287,7 +288,7 @@ namespace cl
                                                    InputEnd end,
                                                    size_t &consumed)
     {
-        Root<TValue<Bytes>> source(thread, input);
+        StackRoot<TValue<Bytes>> source(thread, input);
         size_t size = source.extract()->count.extract();
         auto measured = cl_codec_measure_decode(encoding, {nullptr, 0},
                                                 {source.extract()->data, size});
@@ -309,7 +310,7 @@ namespace cl
                        value_ptr_granularity) /
                           sizeof(cl_wchar))
             return codec_failure(thread, CL_CODEC_SIZE_OVERFLOW);
-        Root<TValue<String>> output(
+        StackRoot<TValue<String>> output(
             thread, thread->make_object_value<String>(
                         TValue<SMI>::from_smi(int64_t(required))));
         CodecDecoder decoder(encoding);
@@ -361,7 +362,7 @@ namespace cl
             thread, input, CL_CODEC_UTF8,
             at_end.extract() ? InputEnd::Final : InputEnd::More, consumed);
         CL_PROPAGATE_EXCEPTION(result);
-        Root<Value> text(thread, result);
+        StackRoot<Value> text(thread, result);
         auto chunk = thread->make_object_value<Tuple>(2);
         chunk.extract()->initialize_item_unchecked(0, text.value());
         chunk.extract()->initialize_item_unchecked(
@@ -372,8 +373,8 @@ namespace cl
     void install_text_codec_methods(VirtualMachine *vm)
     {
         ThreadState *thread = vm->get_default_thread();
-        Root<TValue<Tuple>> defaults(thread,
-                                     thread->make_object_value<Tuple>(2));
+        StackRoot<TValue<Tuple>> defaults(thread,
+                                          thread->make_object_value<Tuple>(2));
         defaults.extract()->initialize_item_unchecked(
             0, vm->get_or_create_interned_string_value(L"utf-8").raw_value());
         defaults.extract()->initialize_item_unchecked(

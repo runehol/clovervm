@@ -158,8 +158,8 @@ namespace cl
             function.extract()->call_signature.function;
         const size_t positional_fills = std::min(
             positional.size(), size_t(signature.n_positional_parameters));
-        Root<Optional<TValue<Tuple>>> varargs(thread,
-                                              Optional<TValue<Tuple>>::none());
+        StackRoot<Optional<TValue<Tuple>>> varargs(
+            thread, Optional<TValue<Tuple>>::none());
         if(signature.has_varargs())
         {
             if(positional_fills == (positional.has_prefix() ? 1u : 0u))
@@ -184,8 +184,8 @@ namespace cl
             }
         }
 
-        Root<Optional<TValue<Dict>>> collector(thread,
-                                               Optional<TValue<Dict>>::none());
+        StackRoot<Optional<TValue<Dict>>> collector(
+            thread, Optional<TValue<Dict>>::none());
         if(plan.kwargs_action == KwargsAction::ReuseTransport)
         {
             collector = Optional<TValue<Dict>>::some(keywords);

@@ -292,9 +292,16 @@ A member stores a `T` directly. The object's slot visitor must expose
 the field to the collector. Native containers of members also need explicit
 visitation, as in the [code object constant table](../src/bytecode/code_object_strong_slots.h).
 
-When a stack local must keep a value alive across a safepoint, use
-[`Root<T>`](../src/memory/root.h) with an explicit thread and reload the
-value from the root afterward. Destroy roots in reverse construction order.
+Use [`StackRoot<T>`](../src/memory/root.h) for a tagged value and
+`StackHeapRoot<T>` for a nullable heap pointer that must survive a safepoint.
+Pass an explicit thread, reload through the root after re-entry and destroy
+stack roots in reverse construction order.
+
+Use registered roots for arbitrary removal. When the original variable must
+receive collector updates, register its address with `RegisteredBorrowedRoot<T>`
+or `RegisteredBorrowedHeapRoot<T>`. Keep that variable live and at a fixed
+address until its last registration ends. A pure borrow adds no registration.
+See [choosing a root](native-rooting-policies.md#choosing-a-root).
 
 `MemberHeapPtr<T>` stores a nullable VM-internal pointer
 directly. The same tracing requirements apply.

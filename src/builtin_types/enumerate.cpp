@@ -86,7 +86,7 @@ namespace cl
         // The source callback has returned. Re-read the shared counter now so
         // a nested next(self) gets the earlier index. Retain the old index
         // across replacement of the Member edge and any bigint allocation.
-        Root<Value> index(thread, iterator.extract()->next_index.value());
+        StackRoot<Value> index(thread, iterator.extract()->next_index.value());
         Value incremented;
         if(index.raw_value().is_smi() &&
            index.raw_value().get_smi() < value_smi_max)

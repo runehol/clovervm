@@ -56,7 +56,8 @@ namespace cl
     {
         assert(cls.extract()->instance_native_layout_id() ==
                NativeLayoutId::OSError);
-        Root<TValue<Tuple>> args(thread, thread->make_object_value<Tuple>(0));
+        StackRoot<TValue<Tuple>> args(thread,
+                                      thread->make_object_value<Tuple>(0));
         return thread->make_internal_value<OSErrorObject>(cls.extract(),
                                                           args.value());
     }
@@ -118,7 +119,8 @@ namespace cl
             {ESRCH, L"ProcessLookupError"},
             {ETIMEDOUT, L"TimeoutError"},
         };
-        Root<TValue<Dict>> mapping(thread, thread->make_object_value<Dict>());
+        StackRoot<TValue<Dict>> mapping(thread,
+                                        thread->make_object_value<Dict>());
         // Lazy construction runs after the ordinary hash/equality helpers are
         // bootstrapped. Only frozen builtin integers are inserted, so this
         // cannot invoke the caller's errno-subclass hooks before publication.
@@ -172,8 +174,8 @@ namespace cl
                                      TValue<OSErrorObject> self,
                                      TValue<Tuple> args)
     {
-        Root<TValue<OSErrorObject>> retained_self(thread, self);
-        Root<TValue<Tuple>> retained_args(thread, args);
+        StackRoot<TValue<OSErrorObject>> retained_self(thread, self);
+        StackRoot<TValue<Tuple>> retained_args(thread, args);
         size_t n = args.extract()->size();
         if(n >= 2 && n <= 5)
         {
@@ -247,11 +249,11 @@ namespace cl
                          TValue<String> message, Value filename,
                          Value filename2)
     {
-        Root<TValue<String>> retained_message(thread, message);
-        Root<Value> retained_filename(thread, filename);
-        Root<Value> retained_filename2(thread, filename2);
-        Root<Value> number(thread,
-                           CL_TRY(int_value_from_int64(thread, error_number)));
+        StackRoot<TValue<String>> retained_message(thread, message);
+        StackRoot<Value> retained_filename(thread, filename);
+        StackRoot<Value> retained_filename2(thread, filename2);
+        StackRoot<Value> number(
+            thread, CL_TRY(int_value_from_int64(thread, error_number)));
         TValue<Dict> mapping =
             CL_TRY(thread->get_machine()->os_error_errno_map());
         Dict::ItemResult selected = CL_TRY(
@@ -262,8 +264,8 @@ namespace cl
                 : TValue<ClassObject>::from_oop(
                       thread->class_for_native_layout(NativeLayoutId::OSError));
         size_t count = !filename2.is_none() ? 5 : !filename.is_none() ? 3 : 2;
-        Root<TValue<Tuple>> args(thread,
-                                 thread->make_object_value<Tuple>(count));
+        StackRoot<TValue<Tuple>> args(thread,
+                                      thread->make_object_value<Tuple>(count));
         args.extract()->initialize_item_unchecked(0, number.value());
         args.extract()->initialize_item_unchecked(1,
                                                   retained_message.raw_value());
@@ -276,7 +278,7 @@ namespace cl
             args.extract()->initialize_item_unchecked(
                 4, retained_filename2.value());
         }
-        Root<TValue<OSErrorObject>> object(
+        StackRoot<TValue<OSErrorObject>> object(
             thread, allocate_default_os_error(thread, cls));
         CL_PROPAGATE_EXCEPTION(
             initialize_os_error(thread, object.value(), args.value()));
@@ -298,10 +300,10 @@ namespace cl
     static Value native_os_error_new(ThreadState *thread, Value cls, Value args,
                                      Value kwargs)
     {
-        Root<Value> selected(thread,
-                             prepare_os_error_new(thread, cls, args, kwargs));
+        StackRoot<Value> selected(
+            thread, prepare_os_error_new(thread, cls, args, kwargs));
         CL_PROPAGATE_EXCEPTION(selected.value());
-        Root<TValue<OSErrorObject>> object(
+        StackRoot<TValue<OSErrorObject>> object(
             thread, allocate_default_os_error(
                         thread, TValue<ClassObject>::from_value_assumed(
                                     selected.value())));
@@ -330,11 +332,11 @@ namespace cl
     Value os_error_args_to_string(ThreadState *thread,
                                   TValue<OSErrorObject> self)
     {
-        Root<TValue<OSErrorObject>> retained(thread, self);
-        Root<Value> number(thread, self.extract()->errno_value.value());
-        Root<Value> message(thread, self.extract()->strerror.value());
-        Root<Value> path(thread, self.extract()->filename.value());
-        Root<Value> path2(thread, self.extract()->filename2.value());
+        StackRoot<TValue<OSErrorObject>> retained(thread, self);
+        StackRoot<Value> number(thread, self.extract()->errno_value.value());
+        StackRoot<Value> message(thread, self.extract()->strerror.value());
+        StackRoot<Value> path(thread, self.extract()->filename.value());
+        StackRoot<Value> path2(thread, self.extract()->filename2.value());
         // Presence belongs to the instance shape. Class-level None defaults
         // affect Python lookup, but must not make native error fields present.
         bool has_number = !number.value().is_not_present();

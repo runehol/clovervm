@@ -2,7 +2,6 @@
 #include "builtin_types/float.h"
 #include "gc/clover_heap_adapter.h"
 #include "memory/root.h"
-#include "memory/scoped_root.h"
 #include "object_model/function.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
@@ -230,8 +229,8 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     // Compile and cache the entry adapter before installing the test module.
     CodeObject *code = context.compile_file(L"42\n");
     ASSERT_NE(nullptr, code);
-    Root<TValue<CodeObject>> program(&thread,
-                                     TValue<CodeObject>::from_oop(code));
+    StackRoot<TValue<CodeObject>> program(&thread,
+                                          TValue<CodeObject>::from_oop(code));
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
 
     ModuleObject *original = vm.global_builtins_module().extract();

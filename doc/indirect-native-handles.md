@@ -50,6 +50,7 @@ clover_handle handle_from_rooted_slot(clover_context *ctx, Value *slot);
 clover_handle allocate_handle(clover_context *ctx, Value value);
 
 [[nodiscard]] Value resolve_handle(clover_handle handle);
+[[nodiscard]] Borrowed<> borrow_handle(clover_handle handle);
 ```
 
 `handle_from_rooted_slot` returns the address of an existing rooted slot.
@@ -240,8 +241,10 @@ Contracts](native-managed-boundaries.md#native-module-initializer-frame).
 
 ## Resolution
 
-`resolve_handle` interprets the opaque machine word as a `Value *` and reads
-that slot. A live handle can point to any of these slots.
+`resolve_handle` reads the current value. [`borrow_handle`](native-rooting-policies.md#borrowing-a-c-api-handle)
+returns a view of the same slot without registering another root. Reload
+through the view after managed re-entry and discard it before the native
+call returns. A live handle can point to any of these slots.
 
 - an argument slot in the active managed native frame;
 - an occupied slot in the fixed frame API-handle chunk;

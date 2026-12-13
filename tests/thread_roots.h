@@ -2,7 +2,7 @@
 #define CL_TEST_THREAD_ROOTS_H
 
 #include "memory/managed_frame_roots.h"
-#include "memory/scoped_root.h"
+#include "memory/native_root_slots.h"
 #include "object_model/value_tags.h"
 #include <absl/container/flat_hash_set.h>
 #include <cstdint>

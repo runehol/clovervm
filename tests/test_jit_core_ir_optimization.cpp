@@ -20,9 +20,9 @@ namespace cl::jit
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
         constexpr uint64_t input_bits = 0x4004000000000000;
-        Root<TValue<Float>> floating(context.thread(),
-                                     context.thread()->make_object_value<Float>(
-                                         std::bit_cast<double>(input_bits)));
+        StackRoot<TValue<Float>> floating(
+            context.thread(), context.thread()->make_object_value<Float>(
+                                  std::bit_cast<double>(input_bits)));
         CompilationSession session{*context.thread()};
         GraphBuilder builder(session, IRLevel::Core);
         Block *entry = builder.emplace_block();

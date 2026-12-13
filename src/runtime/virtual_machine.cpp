@@ -1,4 +1,5 @@
 #include "runtime/virtual_machine.h"
+#include "memory/native_root_slots.h"
 #include "memory/root.h"
 
 #include "api/clover_entry.h"
@@ -47,7 +48,6 @@
 #include "jit/code_cache.h"
 #include "memory/bump_heap.h"
 #include "memory/managed_frame_roots.h"
-#include "memory/scoped_root.h"
 #include "object_model/bound_method.h"
 #include "object_model/cell.h"
 #include "object_model/class_method.h"
@@ -216,8 +216,8 @@ namespace cl
         else
         {
             ThreadState *thread = vm->get_default_thread();
-            Root<TValue<List>> arguments(thread,
-                                         thread->make_object_value<List>());
+            StackRoot<TValue<List>> arguments(
+                thread, thread->make_object_value<List>());
             arguments.extract()->reserve(argv.size());
             for(const std::wstring &argument: argv)
             {
@@ -668,7 +668,7 @@ namespace cl
     {
         assert(threads.size() > 1);
         assert(threads.back().get() != ThreadState::get_active_or_null());
-        assert(threads.back()->native_roots_ == nullptr);
+        assert(threads.back()->native_roots_empty());
         threads.pop_back();
     }
 

@@ -1,5 +1,6 @@
 #include "api/extension_handle.h"
 #include "builtin_types/bigint.h"
+#include "builtin_types/bytes.h"
 #include "builtin_types/dict.h"
 #include "builtin_types/float.h"
 #include "builtin_types/list.h"
@@ -31,7 +32,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <limits>
+#include <span>
 
 using namespace cl;
 
@@ -213,6 +216,30 @@ TEST(NativeLayoutDescriptor, LayoutInfoEmptyRawBackingPreservesItsFullExtent)
     EXPECT_EQ(info.allocated_size, info.copy_size);
     ASSERT_TRUE(info.strong_span.has_value());
     EXPECT_EQ(0u, info.strong_span->value_count);
+}
+
+TEST(NativeLayoutDescriptor,
+     BytesExtentIncludesPayloadButStrongSpanStopsBeforeIt)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    constexpr uint8_t payload[17] = {0xff};
+    for(size_t length: {size_t{0}, size_t{1}, sizeof(payload)})
+    {
+        SCOPED_TRACE(length);
+        auto *bytes = context.thread()->make_object_raw<Bytes>(
+            std::span<const uint8_t>(payload, length));
+        NativeLayoutInfo info = native_layout_info(bytes);
+        // sizeof(Bytes) already includes one byte even for an empty payload.
+        size_t expected = sizeof(Bytes) + (length == 0 ? 0 : length - 1);
+        EXPECT_EQ(expected, info.allocated_size);
+        EXPECT_EQ(expected, info.copy_size);
+        ASSERT_TRUE(info.strong_span.has_value());
+        EXPECT_EQ(Object::native_value_offset_in_words(),
+                  info.strong_span->value_offset_words);
+        EXPECT_EQ(Object::native_static_reference_count() + 1,
+                  info.strong_span->value_count);
+    }
 }
 
 TEST(NativeLayoutDescriptor, LayoutInfoTupleExcludesOnlyUnusedPlaceholder)

@@ -1,7 +1,7 @@
 #include "builtin_types/list.h"
 #include "bytecode/bytecode.h"
 #include "gc/clover_heap_adapter.h"
-#include "memory/scoped_root.h"
+#include "memory/root.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
@@ -61,9 +61,9 @@ TEST(PersistentRoots, CoversClassArrayShapesAndInitializedExceptionCellsOnly)
     EXPECT_EQ(nullptr, expected[static_cast<size_t>(NativeLayoutId::Invalid)]);
     EXPECT_EQ(nullptr, expected[static_cast<size_t>(NativeLayoutId::TestOnly)]);
 
-    // Scoped roots and interpreter publication are visited separately.
-    TValue<String> native(thread.make_object_value<String>(L"native"));
-    ScopedRoot root(thread, HeapReferenceSlot(&native));
+    // Native roots and interpreter publication are visited separately.
+    StackRoot<TValue<String>> native(
+        &thread, thread.make_object_value<String>(L"native"));
     PublishedFrameState record =
         PublishedFrameState::idle(thread.clover_frame_sentinel());
     record.accumulator_or_not_present = native.raw_value();

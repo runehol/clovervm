@@ -60,18 +60,18 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
     {
-        Root<TValue<Tuple>> source(context.thread(),
-                                   thread->make_object_value<Tuple>(0));
-        Root<TValue<TupleIterator>> iterator(
+        StackRoot<TValue<Tuple>> source(context.thread(),
+                                        thread->make_object_value<Tuple>(0));
+        StackRoot<TValue<TupleIterator>> iterator(
             context.thread(),
             thread->make_object_value<TupleIterator>(source.value()));
-        Root<TValue<Tuple>> sources(context.thread(),
-                                    thread->make_object_value<Tuple>(1));
+        StackRoot<TValue<Tuple>> sources(context.thread(),
+                                         thread->make_object_value<Tuple>(1));
         sources.extract()->initialize_item_unchecked(0, iterator.raw_value());
-        Root<TValue<EnumerateIterator>> enumerate(
+        StackRoot<TValue<EnumerateIterator>> enumerate(
             thread, thread->make_object_value<EnumerateIterator>(
                         iterator.raw_value(), Value::from_smi(42)));
-        Root<TValue<ZipIterator>> zip(
+        StackRoot<TValue<ZipIterator>> zip(
             thread, thread->make_object_value<ZipIterator>(
                         sources.value(), TValue<Bool>::True()));
         EXPECT_EQ(sizeof(EnumerateIterator),

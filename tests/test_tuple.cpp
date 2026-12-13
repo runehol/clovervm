@@ -97,7 +97,7 @@ TEST(Tuple, SubclassConstructionRetainsPayloadAndReleasesFailedBuilder)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    Root<Value> functions(thread, context.run_file(LR"PY(
+    StackRoot<Value> functions(thread, context.run_file(LR"PY(
 class T(tuple):
     pass
 class Broken:
@@ -124,11 +124,12 @@ def fail(source):
     TValue<Function> fail =
         TValue<Function>::from_value_assumed(pair->item_unchecked(1));
 
-    Root<TValue<String>> child(
+    StackRoot<TValue<String>> child(
         thread, thread->make_object_value<String>(L"owned payload"));
-    Root<Value> result(thread, Value::None());
+    StackRoot<Value> result(thread, Value::None());
     {
-        Root<TValue<Tuple>> source(thread, thread->make_object_value<Tuple>(1));
+        StackRoot<TValue<Tuple>> source(thread,
+                                        thread->make_object_value<Tuple>(1));
         source.extract()->initialize_item_unchecked(0, child.raw_value());
         context.vm().safepoint_requests().request(
             cl::SafepointAction::Collection);

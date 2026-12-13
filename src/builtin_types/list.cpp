@@ -112,16 +112,16 @@ namespace cl
                             TValue<List> right_value)
     {
         // Keep containers and elements alive across arbitrary Python callbacks.
-        Root<TValue<List>> left(thread, left_value);
-        Root<TValue<List>> right(thread, right_value);
+        StackRoot<TValue<List>> left(thread, left_value);
+        StackRoot<TValue<List>> right(thread, right_value);
         size_t index = 0;
         for(; index < left.extract()->size() && index < right.extract()->size();
             ++index)
         {
-            Root<Value> left_item(thread,
-                                  left.extract()->item_unchecked(index));
-            Root<Value> right_item(thread,
-                                   right.extract()->item_unchecked(index));
+            StackRoot<Value> left_item(thread,
+                                       left.extract()->item_unchecked(index));
+            StackRoot<Value> right_item(thread,
+                                        right.extract()->item_unchecked(index));
             if(left_item.value() == right_item.value())
                 continue;
             if(!CL_TRY(
@@ -137,8 +137,10 @@ namespace cl
         }
         // Equality may have replaced items or resized a list. Reload only after
         // checking current bounds; never retain a backing-storage reference.
-        Root<Value> left_item(thread, left.extract()->item_unchecked(index));
-        Root<Value> right_item(thread, right.extract()->item_unchecked(index));
+        StackRoot<Value> left_item(thread,
+                                   left.extract()->item_unchecked(index));
+        StackRoot<Value> right_item(thread,
+                                    right.extract()->item_unchecked(index));
         return thread->call_clovervm_function(
             thread->get_machine()->ordering_helper_function(Operation),
             left_item.value(), right_item.value());
@@ -487,7 +489,7 @@ namespace cl
     void install_list_class_methods(VirtualMachine *vm)
     {
         ThreadState *thread = vm->get_default_thread();
-        Root<TValue<Tuple>> pop_defaults(
+        StackRoot<TValue<Tuple>> pop_defaults(
             thread, list_default_single(vm, Value::from_smi(-1)));
         BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__str__", native_list_repr,
@@ -662,10 +664,11 @@ namespace cl
     Value List::sort(ThreadState *thread, Value key,
                      TValue<Function> sort_items, bool reverse)
     {
-        Root<TValue<List>> self(thread, TValue<List>::from_oop(this));
-        Root<Value> key_owner(thread, key);
-        Root<TValue<Function>> sort_items_owner(thread, sort_items);
-        Root<TValue<List>> original(thread, thread->make_object_value<List>());
+        StackRoot<TValue<List>> self(thread, TValue<List>::from_oop(this));
+        StackRoot<Value> key_owner(thread, key);
+        StackRoot<TValue<Function>> sort_items_owner(thread, sort_items);
+        StackRoot<TValue<List>> original(thread,
+                                         thread->make_object_value<List>());
         self.extract()->items.swap(original.extract()->items);
         bool enclosing_mutated = self.extract()->sort_mutated_;
         self.extract()->sort_mutated_ = false;

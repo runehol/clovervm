@@ -5,7 +5,7 @@
 #include "builtin_types/module_spec_object.h"
 #include "builtin_types/str.h"
 #include "import_system/import_system.h"
-#include "memory/scoped_root.h"
+#include "memory/native_root_slots.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
 #include <filesystem>

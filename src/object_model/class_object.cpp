@@ -390,7 +390,7 @@ namespace cl
                       TValue<Tuple> bases, ShapeFlags class_shape_flags,
                       ShapeFlags instance_shape_flags)
     {
-        Root<TValue<ClassObject>> cls(
+        StackRoot<TValue<ClassObject>> cls(
             thread, thread->make_internal_value<ClassObject>(
                         BootstrapObjectTag{}, name, instance_inline_slot_count,
                         nullptr, NativeLayoutId::Instance, class_shape_flags,

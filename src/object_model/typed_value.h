@@ -12,6 +12,11 @@
 
 namespace cl
 {
+    namespace root_detail
+    {
+        template <typename Slot> class UnregisteredBorrowedStorage;
+    }
+
     struct SMI;
     struct CLInt;
     struct None;
@@ -226,6 +231,7 @@ namespace cl
     private:
         explicit TValue(Value value) : value_(value) {}
 
+        friend class root_detail::UnregisteredBorrowedStorage<Value>;
         Value value_;
     };
 
@@ -274,6 +280,7 @@ namespace cl
     private:
         Optional(RawValueTag, Value value) : value_(value) {}
 
+        friend class root_detail::UnregisteredBorrowedStorage<Value>;
         Value value_;
     };
 
@@ -329,6 +336,7 @@ namespace cl
 
         Expected(RawValueTag, Value value) : value_(value) {}
 
+        friend class root_detail::UnregisteredBorrowedStorage<Value>;
         Value value_;
     };
 

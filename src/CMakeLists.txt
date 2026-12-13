@@ -294,7 +294,6 @@ add_library(libclovervm_objects OBJECT
     runtime/runtime_helpers.h
     memory/managed_frame_roots.h
     memory/root.h
-    memory/scoped_root.h
     object_model/shape.cpp
     object_model/shape.h
     object_model/slot_dict.cpp

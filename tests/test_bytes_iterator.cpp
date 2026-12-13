@@ -63,7 +63,7 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
     ThreadState::ActivationScope activation(thread);
     const uint8_t payload[] = {255};
     auto source = thread->make_object_value<Bytes>(std::span(payload));
-    Root<TValue<BytesIterator>> iterator(
+    StackRoot<TValue<BytesIterator>> iterator(
         thread, thread->make_object_value<BytesIterator>(source));
     ASSERT_TRUE(context.collect_at_safepoint());
     auto next_name =
@@ -73,7 +73,7 @@ TEST(BytesIterator, SourceSurvivesReclamationAndIsReleasedOnExhaustion)
     EXPECT_TRUE(iterator.extract()->source.value());
     {
         // Exception transport may safepoint after the iterator drops its edge.
-        Root<TValue<Bytes>> observer(thread, source);
+        StackRoot<TValue<Bytes>> observer(thread, source);
         ASSERT_TRUE(
             thread->call_clovervm_method(iterator.raw_value(), next_name)
                 .is_exception_marker());

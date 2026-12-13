@@ -4,7 +4,7 @@
 #include "bytecode/bytecode.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
-#include "memory/scoped_root.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/function.h"
 #include "runtime/exception_propagation.h"
@@ -79,22 +79,23 @@ namespace cl
         }
         else
         {
-            Value descriptor = plan.descriptor;
-            ScopedRoot descriptor_root(thread, HeapReferenceSlot(&descriptor));
-            ScopedRoot receiver_root(thread, HeapReferenceSlot(&receiver));
-            ScopedRoot rhs_root(thread, HeapReferenceSlot(&rhs));
+            StackRoot<> descriptor(&thread, plan.descriptor);
+            StackRoot<> receiver_root(&thread, receiver);
+            StackRoot<> rhs_root(&thread, rhs);
             auto name = interned_string(is_set ? L"__set__" : L"__delete__");
-            auto read =
-                resolve_special_method_read_descriptor(descriptor, name);
+            auto read = resolve_special_method_read_descriptor(
+                descriptor.value(), name);
             assert(read.is_found());
-            Value hook = execute_attribute_read(thread, descriptor, read);
+            Value hook =
+                execute_attribute_read(thread, descriptor.value(), read);
             if(hook.is_exception_marker())
             {
                 return Expected<void>::propagate_exception();
             }
-            ScopedRoot hook_root(thread, HeapReferenceSlot(&hook));
-            const Value args[] = {receiver, rhs};
-            result = thread.call_value_positional(hook, args, is_set ? 2 : 1);
+            StackRoot<> hook_root(&thread, hook);
+            const Value args[] = {receiver_root.value(), rhs_root.value()};
+            result = thread.call_value_positional(hook_root.value(), args,
+                                                  is_set ? 2 : 1);
         }
         if(result.is_exception_marker())
         {

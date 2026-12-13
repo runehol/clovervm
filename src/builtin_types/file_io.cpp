@@ -142,7 +142,7 @@ namespace cl
         Value native_file_new(ThreadState *thread, Value cls, Value source,
                               Value mode_value, Value closefd_value)
         {
-            Root<TValue<ClassObject>> type(
+            StackRoot<TValue<ClassObject>> type(
                 thread,
                 CL_TRY(TValue<ClassObject>::from_value_or_raise(
                     cls, L"TypeError", L"FileIO.__new__ requires a class")));
@@ -150,9 +150,9 @@ namespace cl
                NativeLayoutId::FileIO)
                 return thread->set_pending_builtin_exception_string(
                     L"TypeError", L"FileIO.__new__ expects a FileIO subclass");
-            Root<Value> retained_source(thread, source);
-            Root<Value> retained_mode(thread, mode_value);
-            Root<Value> retained_closefd(thread, closefd_value);
+            StackRoot<Value> retained_source(thread, source);
+            StackRoot<Value> retained_mode(thread, mode_value);
+            StackRoot<Value> retained_closefd(thread, closefd_value);
             TValue<String> mode_text =
                 CL_TRY(TValue<String>::from_value_or_raise(
                     mode_value, L"TypeError", L"mode must be a string"));
@@ -189,9 +189,9 @@ namespace cl
                 fd = static_cast<int>(number);
             }
             ParsedMode mode = CL_TRY(parse_mode(mode_value));
-            Root<TValue<String>> normalized_mode(
+            StackRoot<TValue<String>> normalized_mode(
                 thread, string_value(thread, mode.canonical));
-            Root<TValue<FileIOObject>> file(
+            StackRoot<TValue<FileIOObject>> file(
                 thread,
                 thread->make_internal_value<FileIOObject>(type.extract()));
             PendingFileDescriptor pending;
@@ -240,8 +240,8 @@ namespace cl
 
         Value native_file_close(ThreadState *thread, Value self)
         {
-            Root<TValue<FileIOObject>> file(thread,
-                                            CL_TRY(file_receiver(self)));
+            StackRoot<TValue<FileIOObject>> file(thread,
+                                                 CL_TRY(file_receiver(self)));
             Value flushed = close_io_base(thread, self);
             int fd = file.extract()->detach_fd();
             if(fd >= 0 && file.extract()->closefd.value().extract())
@@ -273,8 +273,8 @@ namespace cl
         Value native_file_read(ThreadState *thread, Value self,
                                Value size_value)
         {
-            Root<TValue<FileIOObject>> file(thread,
-                                            CL_TRY(open_file_receiver(self)));
+            StackRoot<TValue<FileIOObject>> file(
+                thread, CL_TRY(open_file_receiver(self)));
             if(!(file.extract()->access_flags & FileReadable))
                 return thread->set_pending_builtin_exception_string(
                     L"UnsupportedOperation", L"File not open for reading");
@@ -309,11 +309,11 @@ namespace cl
 
         Value native_file_readinto(ThreadState *thread, Value self, Value data)
         {
-            Root<TValue<FileIOObject>> file(thread,
-                                            CL_TRY(file_receiver(self)));
+            StackRoot<TValue<FileIOObject>> file(thread,
+                                                 CL_TRY(file_receiver(self)));
             // Like CPython's writable-buffer argument binding, validate the
             // destination before checking the descriptor's state or mode.
-            Root<TValue<ByteArray>> destination(
+            StackRoot<TValue<ByteArray>> destination(
                 thread, CL_TRY(TValue<ByteArray>::from_value_or_raise(
                             data, L"TypeError",
                             L"FileIO.readinto expects a bytearray")));
@@ -341,12 +341,12 @@ namespace cl
 
         Value native_file_write(ThreadState *thread, Value self, Value data)
         {
-            Root<TValue<FileIOObject>> file(thread,
-                                            CL_TRY(open_file_receiver(self)));
+            StackRoot<TValue<FileIOObject>> file(
+                thread, CL_TRY(open_file_receiver(self)));
             if(!(file.extract()->access_flags & FileWritable))
                 return thread->set_pending_builtin_exception_string(
                     L"UnsupportedOperation", L"File not open for writing");
-            Root<TValue<Bytes>> bytes(
+            StackRoot<TValue<Bytes>> bytes(
                 thread,
                 CL_TRY(TValue<Bytes>::from_value_or_raise(
                     data, L"TypeError", L"FileIO.write expects bytes")));
@@ -363,8 +363,8 @@ namespace cl
         Value native_file_seek(ThreadState *thread, Value self,
                                Value offset_value, Value whence_value)
         {
-            Root<TValue<FileIOObject>> file(thread,
-                                            CL_TRY(open_file_receiver(self)));
+            StackRoot<TValue<FileIOObject>> file(
+                thread, CL_TRY(open_file_receiver(self)));
             int64_t offset = CL_TRY(file_integer(offset_value));
             int64_t whence = CL_TRY(file_integer(whence_value));
             if(whence < 0)
@@ -470,8 +470,8 @@ namespace cl
             thread->class_for_builtin_name(L"Exception"),
             thread->class_for_builtin_name(L"BaseException"),
             vm->object_class()};
-        Root<Value> bases_tuple(thread, tuple_from_vector(bases));
-        Root<Value> mro_tuple(thread, tuple_from_vector(mro));
+        StackRoot<Value> bases_tuple(thread, tuple_from_vector(bases));
+        StackRoot<Value> mro_tuple(thread, tuple_from_vector(mro));
         definition.cls->install_bootstrap_inheritance(bases_tuple.value(),
                                                       mro_tuple.value());
         return definition;
@@ -480,18 +480,18 @@ namespace cl
     void install_file_io_methods(VirtualMachine *vm)
     {
         ThreadState *thread = vm->get_default_thread();
-        Root<TValue<Tuple>> constructor_defaults(
+        StackRoot<TValue<Tuple>> constructor_defaults(
             thread, thread->make_object_value<Tuple>(2));
         constructor_defaults.extract()->initialize_item_unchecked(
             0, vm->get_or_create_interned_string_value(L"r").raw_value());
         constructor_defaults.extract()->initialize_item_unchecked(
             1, Value::True());
-        Root<TValue<Tuple>> read_defaults(thread,
-                                          thread->make_object_value<Tuple>(1));
+        StackRoot<TValue<Tuple>> read_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         read_defaults.extract()->initialize_item_unchecked(0,
                                                            Value::from_smi(-1));
-        Root<TValue<Tuple>> seek_defaults(thread,
-                                          thread->make_object_value<Tuple>(1));
+        StackRoot<TValue<Tuple>> seek_defaults(
+            thread, thread->make_object_value<Tuple>(1));
         seek_defaults.extract()->initialize_item_unchecked(0,
                                                            Value::from_smi(0));
         static constexpr const wchar_t *names[] = {L"file", L"mode",

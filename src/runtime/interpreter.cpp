@@ -19,7 +19,6 @@
 #include "jit/aarch64_jit_entry.h"
 #include "jit/jit_code_object.h"
 #include "memory/root.h"
-#include "memory/scoped_root.h"
 #include "object_model/attr.h"
 #include "object_model/cell.h"
 #include "object_model/class_object.h"
@@ -516,43 +515,11 @@ namespace cl
             return {OperatorCallOutcome::BindingFailed, hook};
         }
         assert(!hook.is_not_present());
-        ScopedRoot hook_root(thread, HeapReferenceSlot(&hook));
-        Value result = invoke(hook);
+        StackRoot<> hook_root(&thread, hook);
+        Value result = invoke(hook_root.value());
         return {result.is_exception_marker() ? OperatorCallOutcome::CallFailed
                                              : OperatorCallOutcome::Returned,
                 result};
-    }
-
-    NOINLINE OperatorCallResult invoke_operator_candidate_slow(
-        ThreadState &thread, OperatorCallbackFrame frame,
-        const AttributeReadDescriptor &selected, std::array<Value, 3> &operands,
-        OperatorOperandOrder order, uint32_t n_user_args)
-    {
-        assert(selected.is_found());
-        assert(selected.plan.kind !=
-               AttributeReadPlanKind::BindFunctionReceiver);
-        assert(n_user_args <= 2);
-        assert(order == OperatorOperandOrder::Normal || n_user_args != 0);
-
-        const uint32_t offset = frame.code->offset_for_interpreted_pc(frame.pc);
-        ScopedRoot code_root(thread, HeapReferenceSlot(&frame.code));
-        ScopedRoot accumulator_root(thread,
-                                    HeapReferenceSlot(&frame.accumulator));
-        ScopedRoot operand0_root(thread, HeapReferenceSlot(&operands[0]));
-        ScopedRoot operand1_root(thread, HeapReferenceSlot(&operands[1]));
-        ScopedRoot operand2_root(thread, HeapReferenceSlot(&operands[2]));
-
-        publish_native_frame(&thread, frame.fp, frame.code);
-
-        const bool reflected = order == OperatorOperandOrder::Reflected;
-        OperatorCallResult result = bind_and_call_special_method(
-            thread, operands[reflected ? 1 : 0], selected, [&](Value hook) {
-                return thread.call_value_positional(hook, n_user_args,
-                                                    operands[reflected ? 0 : 1],
-                                                    operands[2]);
-            });
-        frame.pc = frame.code->interpreted_pc_for_offset(offset);
-        return result;
     }
 
     template <typename Callback>
@@ -562,29 +529,57 @@ namespace cl
                              Callback &&callback)
     {
         const uint32_t offset = code_object->offset_for_interpreted_pc(pc);
-        ScopedRoot code_root(*thread, HeapReferenceSlot(&code_object));
-        ScopedRoot accumulator_root(*thread, HeapReferenceSlot(&accumulator));
+        StackHeapRoot<CodeObject> code_root(thread, code_object);
+        StackRoot<> accumulator_root(thread, accumulator);
         // Outgoing call operands still occupy ordinary caller slots here.
         // The native adapter starts below that live frame extent and restores
         // this frontier on both normal and exceptional return.
         publish_native_frame(thread, fp, code_object);
         auto result = callback();
-        pc = code_object->interpreted_pc_for_offset(offset);
+        code_object = code_root.get();
+        accumulator = accumulator_root.value();
+        pc = code_root->interpreted_pc_for_offset(offset);
         return result;
+    }
+
+    NOINLINE OperatorCallResult invoke_operator_candidate_slow(
+        ThreadState &thread, OperatorCallbackFrame frame,
+        const AttributeReadDescriptor &selected, const StackRoot<> &operand0,
+        const StackRoot<> &operand1, const StackRoot<> &operand2,
+        OperatorOperandOrder order, uint32_t n_user_args)
+    {
+        assert(selected.is_found());
+        assert(selected.plan.kind !=
+               AttributeReadPlanKind::BindFunctionReceiver);
+        assert(n_user_args <= 2);
+        assert(order == OperatorOperandOrder::Normal || n_user_args != 0);
+
+        const bool reflected = order == OperatorOperandOrder::Reflected;
+        const auto &receiver = reflected ? operand1 : operand0;
+        const auto &argument = reflected ? operand0 : operand1;
+        return with_interpreter_reentry(
+            &thread, frame.fp, frame.pc, frame.code, frame.accumulator, [&] {
+                return bind_and_call_special_method(
+                    thread, receiver.value(), selected, [&](Value hook) {
+                        return thread.call_value_positional(hook, n_user_args,
+                                                            argument.value(),
+                                                            operand2.value());
+                    });
+            });
     }
 
     NOINLINE Value search_acquired_iterator_with_reentry(
         ThreadState &thread, OperatorCallbackFrame frame, Value iterator,
         Value needle)
     {
-        ScopedRoot iterator_root(thread, HeapReferenceSlot(&iterator));
-        ScopedRoot needle_root(thread, HeapReferenceSlot(&needle));
+        StackRoot<> iterator_root(&thread, iterator);
+        StackRoot<> needle_root(&thread, needle);
         return with_interpreter_reentry(
             &thread, frame.fp, frame.pc, frame.code, frame.accumulator, [&] {
                 return thread.call_clovervm_function(
                     thread.get_machine()
                         ->membership_acquired_iterator_function(),
-                    iterator, needle);
+                    iterator_root.value(), needle_root.value());
             });
     }
 
@@ -688,7 +683,7 @@ namespace cl
         TValue<Tuple> bases = TValue<Tuple>::from_value_assumed(
             fp[body_code->encode_reg(ClassBodyBasesParameter)]);
 
-        Root<TValue<ClassObject>> cls(
+        StackRoot<TValue<ClassObject>> cls(
             thread, CL_TRY(ClassObject::make(
                         thread, thread->get_machine()->type_class(), class_name,
                         kDefaultFactoryInlineSlotCount, bases)));
@@ -1857,13 +1852,13 @@ namespace cl
         }
 
         // Keep the target and receiver alive through collector allocation.
-        Root<TValue<Function>> function(
+        StackRoot<TValue<Function>> function(
             thread, TValue<Function>::from_oop(cache.function));
         ExpandedCallMode mode = cache.mode;
         CodeObject *target_code = function.extract()->code_object.extract();
         Value *caller_low = code_object->interpreter_frame_low(fp);
         Value *new_fp = target_code->interpreter_frame_pointer(caller_low);
-        Root<Value> live_prefix(thread, positional.prefix);
+        StackRoot<Value> live_prefix(thread, positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
             new_fp[target_code->encode_reg(0)] = positional.tuple.raw_value();
@@ -5593,7 +5588,7 @@ namespace cl
         // Insertion may execute __hash__ or __eq__ and run reclamation. The
         // inputs are in the published caller frame, but the partial dictionary
         // is not in that frame or the accumulator yet.
-        Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+        StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
         for(uint8_t idx = 0; idx < n_items; ++idx)
         {
             Value key = fp[int32_t(reg) - int32_t(idx) * 2];

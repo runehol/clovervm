@@ -159,8 +159,8 @@ namespace cl
                 return clover_propagate_error(ctx);
             }
 
-            Root<TValue<List>> result(ctx->thread,
-                                      ctx->thread->make_object_value<List>());
+            StackRoot<TValue<List>> result(
+                ctx->thread, ctx->thread->make_object_value<List>());
             result.extract()->reserve(dict->size());
             for(Dict::EntryView entry: *dict)
             {
@@ -603,7 +603,7 @@ extern "C" CL_EXPORT clover_status clover_byteslike_with_readonly_data(
     cl::Value payload = result.value();
     if(cl::has_native_layout<cl::Bytes>(payload))
     {
-        cl::Root<cl::TValue<cl::Bytes>> owner(
+        cl::StackRoot<cl::TValue<cl::Bytes>> owner(
             ctx->thread, cl::TValue<cl::Bytes>::from_value_assumed(payload));
         auto bytes = cl::bytes_view(owner.value());
         callback(bytes.data(), bytes.size(), state);
@@ -913,7 +913,7 @@ extern "C" CL_EXPORT clover_status clover_dict_contains_string(
     {
         return CLOVER_STATUS_ERROR;
     }
-    cl::Root<cl::TValue<cl::String>> name(ctx->thread, *string);
+    cl::StackRoot<cl::TValue<cl::String>> name(ctx->thread, *string);
     return clover_dict_contains(
         ctx, dict, cl::allocate_handle(ctx, name.raw_value()), out);
 }
@@ -927,7 +927,7 @@ clover_dict_set_item_string(clover_context *ctx, clover_handle dict,
     {
         return CLOVER_STATUS_ERROR;
     }
-    cl::Root<cl::TValue<cl::String>> name(ctx->thread, *string);
+    cl::StackRoot<cl::TValue<cl::String>> name(ctx->thread, *string);
     return clover_dict_set_item(
         ctx, dict, cl::allocate_handle(ctx, name.raw_value()), value);
 }
@@ -940,7 +940,7 @@ extern "C" CL_EXPORT clover_status clover_dict_del_item_string(
     {
         return CLOVER_STATUS_ERROR;
     }
-    cl::Root<cl::TValue<cl::String>> name(ctx->thread, *string);
+    cl::StackRoot<cl::TValue<cl::String>> name(ctx->thread, *string);
     return clover_dict_del_item(ctx, dict,
                                 cl::allocate_handle(ctx, name.raw_value()));
 }
@@ -955,7 +955,7 @@ extern "C" CL_EXPORT clover_status clover_dict_get_item_string(
     {
         return CLOVER_STATUS_ERROR;
     }
-    cl::Root<cl::TValue<cl::String>> name(ctx->thread, *string);
+    cl::StackRoot<cl::TValue<cl::String>> name(ctx->thread, *string);
     return clover_dict_get_item(ctx, dict,
                                 cl::allocate_handle(ctx, name.raw_value()),
                                 found, out_value);
@@ -971,7 +971,7 @@ clover_dict_pop_string(clover_context *ctx, clover_handle dict, const char *key,
     {
         return CLOVER_STATUS_ERROR;
     }
-    cl::Root<cl::TValue<cl::String>> name(ctx->thread, *string);
+    cl::StackRoot<cl::TValue<cl::String>> name(ctx->thread, *string);
     return clover_dict_pop(ctx, dict,
                            cl::allocate_handle(ctx, name.raw_value()), found,
                            out_value);

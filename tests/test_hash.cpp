@@ -191,8 +191,8 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
     ASSERT_TRUE(has_native_layout<Function>(method));
     CodeObject *code = method.get_ptr<Function>()->code_object.extract();
     ASSERT_NE(nullptr, code->trusted_handler_resolver);
-    Root<TValue<Tuple>> tuple(context.thread(),
-                              context.thread()->make_object_value<Tuple>(0));
+    StackRoot<TValue<Tuple>> tuple(
+        context.thread(), context.thread()->make_object_value<Tuple>(0));
     ShapeKey key = ShapeKey::from_value(tuple.raw_value());
     ShapeKey unused = ShapeKey::from_value(Value::not_present());
     TrustedResolution resolution = code->trusted_handler_resolver(
@@ -217,7 +217,7 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
     ASSERT_TRUE(protocol_hash.has_value());
     EXPECT_EQ(hash, protocol_hash.value().raw_value());
 
-    Root<Value> subclass(
+    StackRoot<Value> subclass(
         context.thread(),
         context.run_file(L"class T(tuple):\n    pass\nT((1,))\n"));
     ASSERT_TRUE(has_native_layout<Tuple>(subclass.value()));
@@ -281,7 +281,7 @@ TEST(Hash, TupleKeysUseNativeDictionaryHashProtocolDuringReclamation)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
     context.vm().set_fire_every_safepoint_for_testing(true);
-    Root<Value> keys(thread, context.run_file(LR"PY(
+    StackRoot<Value> keys(thread, context.run_file(LR"PY(
 class Element:
     def __init__(self, value):
         self.value = value
@@ -295,7 +295,7 @@ class Element:
 ((Element(5),), (Element(5),), ([],))
 )PY"));
     ASSERT_TRUE(has_native_layout<Tuple>(keys.value()));
-    Root<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
     Value first = keys.value().get_ptr<Tuple>()->item_unchecked(0);
     Value equal = keys.value().get_ptr<Tuple>()->item_unchecked(1);
     Value invalid = keys.value().get_ptr<Tuple>()->item_unchecked(2);

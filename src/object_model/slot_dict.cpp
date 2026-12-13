@@ -88,7 +88,7 @@ namespace cl
                 L"TypeError", L"slotdict.keys expects a slotdict receiver");
         }
 
-        Root<TValue<List>> keys(thread, make_object_value<List>());
+        StackRoot<TValue<List>> keys(thread, make_object_value<List>());
         for(SlotDict::EntryView entry: *self.get_ptr<SlotDict>())
         {
             keys.value().extract()->append(entry.key);
