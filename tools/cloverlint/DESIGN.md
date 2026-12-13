@@ -159,6 +159,34 @@ use(root.value()); // Reloaded after re-entry
 The initial analysis assumes valid handle lifetimes. Proving that a borrowed
 slot remains registered throughout its use is a separate problem.
 
+### Snapshots inside a call expression
+
+A temporary can become stale without ever being assigned to a variable.
+Check the result of each argument against safepoints in the other arguments
+of the same call. Since C++17, ordinary argument evaluations are
+[indeterminately sequenced](https://eel.is/c++draft/expr.call). Either
+argument can finish first. The order Clang chose for a particular CFG
+therefore cannot rule out a hazard.
+
+For a member call the receiver is evaluated first. Check a temporary
+receiver, including a pointer extracted from a handle, against safepoints
+in its arguments. This check concerns the receiver expression only. General
+raw pointer tracking across statements remains in Stage 4.
+
+```cpp
+consume(root.value(), call_python());       // Either argument can run first
+consume(call_python(), root.value());       // Same hazard
+root.extract()->consume(call_python());     // Receiver runs first
+
+auto result = call_python();                // Returns an immediate
+consume(root.value(), result);              // Fresh snapshot
+root.extract()->consume(result);            // Fresh receiver
+```
+
+The outer call's own effect starts after argument evaluation. A fresh
+return value does not span the call that produced it. Passing a live
+borrowed view keeps the slot accessible throughout evaluation.
+
 ## Diagnostics
 
 Report the use, the invalidating call and the inferred path to the VM
@@ -239,6 +267,8 @@ Float allocation policy unchanged while establishing the regression.
 
 - [ ] Track tagged snapshots, immediates, roots and borrowed views through
       branches, loops and `CL_TRY`.
+- [ ] Detect temporary snapshots in both argument orders and in the receiver
+      of a member call. Verify sequenced reloads and live views stay clean.
 - [ ] Diagnose `key` in `find_entry_slot_for_general_insert`,
       `find_entry_index_for_general_lookup` and `find_entry_slot_for_general_lookup`.
 - [ ] Verify that a fixture passing `live_key.borrow()` and reloading
