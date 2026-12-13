@@ -150,13 +150,13 @@ namespace cl
                     }
                 }
 
-                Value left = reflected ? integer.value() : number.value();
-                Value right = reflected ? number.value() : integer.value();
+                Borrowed<> left = (reflected ? integer : number).borrow();
+                Borrowed<> right = (reflected ? number : integer).borrow();
                 auto order = reflected ? TrustedHandlerOperandOrder::Reflected
                                        : TrustedHandlerOperandOrder::Normal;
                 auto resolution =
-                    resolver(&context.vm(), ShapeKey::from_value(left),
-                             ShapeKey::from_value(right), order,
+                    resolver(&context.vm(), ShapeKey::from_value(left.value()),
+                             ShapeKey::from_value(right.value()), order,
                              TrustedHandlerArity::Binary);
                 ASSERT_TRUE(resolution.has_trusted_handler());
                 auto metadata = context.vm().trusted_handler_metadata(
@@ -171,16 +171,17 @@ namespace cl
                                           context.run_file(operation.source)));
                 for(int replay = 0; replay < 3; ++replay)
                 {
-                    StackRoot<Value> direct(
-                        context.thread(),
-                        resolution.binary(context.thread(), left, right));
+                    StackRoot<Value> direct(context.thread(),
+                                            resolution.binary(context.thread(),
+                                                              left.value(),
+                                                              right.value()));
                     ASSERT_TRUE(has_native_layout<Float>(direct.value()));
                     EXPECT_EQ(reflected ? operation.reverse : operation.forward,
                               native_cast<Float>(direct.value())->value());
                     StackRoot<Value> result(
                         context.thread(),
                         context.thread()->call_clovervm_function(
-                            function.value(), left, right));
+                            function.value(), left.value(), right.value()));
                     ASSERT_TRUE(has_native_layout<Float>(result.value()));
                     EXPECT_EQ(reflected ? operation.reverse : operation.forward,
                               native_cast<Float>(result.value())->value());
@@ -189,7 +190,8 @@ namespace cl
                                          ->code_object.extract()
                                          ->inline_caches.operator_caches;
                 ASSERT_EQ(1u, caches.size());
-                EXPECT_TRUE(caches[0].matches_reflectable_binary(left, right));
+                EXPECT_TRUE(caches[0].matches_reflectable_binary(
+                    left.value(), right.value()));
                 ASSERT_FALSE(caches[0].trusted_handler.is_null());
                 EXPECT_EQ(erase_trusted_handler_target(resolution.binary),
                           caches[0].trusted_handler.target(
@@ -209,9 +211,10 @@ namespace cl
                     context.thread()->clear_pending_exception();
                 }
 
-                EXPECT_FALSE(resolver(&context.vm(), ShapeKey::from_value(left),
-                                      ShapeKey::from_value(right), order,
-                                      TrustedHandlerArity::Unary)
+                EXPECT_FALSE(resolver(&context.vm(),
+                                      ShapeKey::from_value(left.value()),
+                                      ShapeKey::from_value(right.value()),
+                                      order, TrustedHandlerArity::Unary)
                                  .has_trusted_handler());
                 EXPECT_FALSE(resolver(&context.vm(),
                                       ShapeKey::from_value(number.value()),
@@ -283,8 +286,6 @@ namespace cl
                                 L"    return left != right\ncompare\n"
                               : L"def compare(left, right):\n"
                                 L"    return left == right\ncompare\n")));
-            CodeObject *comparison =
-                comparison_function.extract()->code_object.extract();
             for(const Sample &sample: samples)
             {
                 SCOPED_TRACE(sample.integer);
@@ -297,36 +298,38 @@ namespace cl
                 for(auto order: {TrustedHandlerOperandOrder::Normal,
                                  TrustedHandlerOperandOrder::Reflected})
                 {
-                    Value left = order == TrustedHandlerOperandOrder::Normal
-                                     ? number.value()
-                                     : integer.value();
-                    Value right = order == TrustedHandlerOperandOrder::Normal
-                                      ? integer.value()
-                                      : number.value();
-                    auto resolution =
-                        resolver(&context.vm(), ShapeKey::from_value(left),
-                                 ShapeKey::from_value(right), order,
-                                 TrustedHandlerArity::Binary);
+                    bool reflected =
+                        order == TrustedHandlerOperandOrder::Reflected;
+                    Borrowed<> left = (reflected ? integer : number).borrow();
+                    Borrowed<> right = (reflected ? number : integer).borrow();
+                    auto resolution = resolver(
+                        &context.vm(), ShapeKey::from_value(left.value()),
+                        ShapeKey::from_value(right.value()), order,
+                        TrustedHandlerArity::Binary);
                     ASSERT_TRUE(resolution.has_trusted_handler());
                     Value expected = sample.equal != not_equal ? Value::True()
                                                                : Value::False();
                     for(int replay = 0; replay < 3; ++replay)
                     {
                         EXPECT_EQ(expected, resolution.binary(context.thread(),
-                                                              left, right));
+                                                              left.value(),
+                                                              right.value()));
                     }
                     for(int replay = 0; replay < 3; ++replay)
                     {
-                        EXPECT_EQ(
-                            expected,
-                            context.thread()->call_clovervm_function(
-                                comparison_function.value(), left, right));
+                        EXPECT_EQ(expected,
+                                  context.thread()->call_clovervm_function(
+                                      comparison_function.value(), left.value(),
+                                      right.value()));
                     }
+                    CodeObject *comparison =
+                        comparison_function.extract()->code_object.extract();
                     ASSERT_EQ(1u,
                               comparison->inline_caches.operator_caches.size());
                     const auto &cache =
                         comparison->inline_caches.operator_caches[0];
-                    EXPECT_TRUE(cache.matches_reflectable_binary(left, right));
+                    EXPECT_TRUE(cache.matches_reflectable_binary(
+                        left.value(), right.value()));
                     EXPECT_NE(nullptr, cache.operand_lookup_validity_cells[0]);
                     EXPECT_NE(nullptr, cache.operand_lookup_validity_cells[1]);
                     if(order == TrustedHandlerOperandOrder::Normal)
@@ -476,12 +479,12 @@ namespace cl
                 {
                     bool reflected =
                         order == TrustedHandlerOperandOrder::Reflected;
-                    Value left = reflected ? integer.value() : number.value();
-                    Value right = reflected ? number.value() : integer.value();
-                    auto resolution =
-                        resolver(&context.vm(), ShapeKey::from_value(left),
-                                 ShapeKey::from_value(right), order,
-                                 TrustedHandlerArity::Binary);
+                    Borrowed<> left = (reflected ? integer : number).borrow();
+                    Borrowed<> right = (reflected ? number : integer).borrow();
+                    auto resolution = resolver(
+                        &context.vm(), ShapeKey::from_value(left.value()),
+                        ShapeKey::from_value(right.value()), order,
+                        TrustedHandlerArity::Binary);
                     ASSERT_TRUE(resolution.has_trusted_handler());
                     auto metadata = context.vm().trusted_handler_metadata(
                         erase_trusted_handler_target(resolution.binary));
@@ -492,7 +495,8 @@ namespace cl
                               metadata->semantics);
                     for(int replay = 0; replay < 3; ++replay)
                         EXPECT_EQ(expected, resolution.binary(context.thread(),
-                                                              left, right));
+                                                              left.value(),
+                                                              right.value()));
                     std::wstring source =
                         L"def compare(left, right):\n    return left ";
                     source += reflected ? method.reverse : method.forward;
@@ -502,15 +506,16 @@ namespace cl
                         TValue<Function>::from_value_assumed(
                             context.run_file(source.c_str())));
                     for(int replay = 0; replay < 3; ++replay)
-                        EXPECT_EQ(expected,
-                                  context.thread()->call_clovervm_function(
-                                      function.value(), left, right));
+                        EXPECT_EQ(
+                            expected,
+                            context.thread()->call_clovervm_function(
+                                function.value(), left.value(), right.value()));
                     const auto &caches = function.extract()
                                              ->code_object.extract()
                                              ->inline_caches.operator_caches;
                     ASSERT_EQ(1u, caches.size());
-                    EXPECT_TRUE(
-                        caches[0].matches_reflectable_binary(left, right));
+                    EXPECT_TRUE(caches[0].matches_reflectable_binary(
+                        left.value(), right.value()));
                     EXPECT_NE(nullptr,
                               caches[0].operand_lookup_validity_cells[0]);
                     EXPECT_NE(nullptr,
@@ -596,7 +601,8 @@ namespace cl
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation(context.thread());
-        CodeObject *code = context.compile_file(L"hash(value)\n");
+        StackHeapRoot<CodeObject> code(context.thread(),
+                                       context.compile_file(L"hash(value)\n"));
         // Expected values were calculated independently with
         // Fraction.from_float and modular inversion using Clover's 2**58 - 1
         // hash modulus.
@@ -639,8 +645,9 @@ namespace cl
                             .value());
             for(int repetition = 0; repetition < 2; ++repetition)
             {
-                EXPECT_EQ(Value::from_smi(sample.expected),
-                          context.thread()->run_clovervm_code_object(code));
+                EXPECT_EQ(
+                    Value::from_smi(sample.expected),
+                    context.thread()->run_clovervm_code_object(code.get()));
             }
         }
     }
@@ -681,7 +688,8 @@ True
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation(context.thread());
-        CodeObject *code = context.compile_file(LR"(
+        StackHeapRoot<CodeObject> code(context.thread(),
+                                       context.compile_file(LR"(
 def hash_one(value):
     return hash(value)
 nan_hash = 208141517942204353
@@ -725,7 +733,7 @@ assert len(values) == 2
 assert values[(first,)] == 1
 assert values[(second,)] == 2
 True
-)");
+)"));
         const uint64_t nan_patterns[] = {
             0x7ff8000000000000ULL, 0x7ff8000000000001ULL, 0x7fffffffffffffffULL,
             0xfff8000000000000ULL, 0xfff8000000000001ULL, 0x7ff0000000000001ULL,
@@ -747,7 +755,7 @@ True
                                 .value());
             }
             EXPECT_EQ(Value::True(),
-                      context.thread()->run_clovervm_code_object(code));
+                      context.thread()->run_clovervm_code_object(code.get()));
         }
     }
 
@@ -807,7 +815,8 @@ True
                             ->code_object.extract()
                             ->trusted_handler_resolver;
         ASSERT_NE(nullptr, resolver);
-        CodeObject *code = context.compile_file(L"float.__bool__(value)\n");
+        StackHeapRoot<CodeObject> code(
+            context.thread(), context.compile_file(L"float.__bool__(value)\n"));
         const double values[] = {0.0,
                                  -0.0,
                                  1.5,
@@ -827,7 +836,7 @@ True
                     ->set_own_property(interned_string(L"value"), value.value())
                     .value());
             EXPECT_EQ(expected,
-                      context.thread()->run_clovervm_code_object(code));
+                      context.thread()->run_clovervm_code_object(code.get()));
             auto resolution = resolver(
                 &context.vm(), ShapeKey::from_value(value.value()),
                 ShapeKey::from_value(Value::not_present()),
