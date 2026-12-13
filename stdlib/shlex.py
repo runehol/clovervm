@@ -141,6 +141,7 @@ class shlex:
         self._cursor = 0
         self._pushback = []
         self._lookahead = ""
+        self._stream_token_is_eof = None
 
         if not punctuation_chars:
             punctuation_chars = ""
@@ -180,7 +181,7 @@ class shlex:
             raise ValueError(self._error)
 
         text = self._text
-        stream = self.instream
+        stream_backed = text is None or self.instream is not None
         length = self._length
         cursor = self._cursor
         ch = self._lookahead
@@ -204,13 +205,22 @@ class shlex:
 
         while True:
             if not ch:
-                if stream is not None:
+                if stream_backed:
                     try:
-                        ch = stream.read(1)
+                        ch = self.instream.read(1)
                     except BaseException:
                         self._state = state
                         self._partial = token
                         raise
+                    # The reader can change the syntax for the character it returns.
+                    posix = self.posix
+                    wordchars = self.wordchars
+                    whitespace = self.whitespace
+                    commenters = self.commenters
+                    quotes = self.quotes
+                    escape_chars = self.escape
+                    escapedquotes = self.escapedquotes
+                    whitespace_split = self.whitespace_split
                 elif cursor < length:
                     ch = text[cursor]
                     cursor += 1
@@ -220,6 +230,7 @@ class shlex:
                 self.lineno += 1
 
             # Even after terminal EOF, CPython reads before checking state.
+            # Stop at EOF even if the callback removed the active syntax marker.
             if state is None or not ch:
                 break
 
@@ -241,18 +252,23 @@ class shlex:
                     token.append(state)
                 token.append(ch)
                 state = escaped_state
+            elif stream_backed and state != "a" and state != " " and state != "c":
+                # A callback can remove the active quote or escape character.
+                ch = ""
+                continue
             elif ch in whitespace:
                 state = " "
                 if token or (posix and quoted):
                     break
             elif ch in commenters:
-                if stream is not None:
+                if stream_backed:
                     try:
-                        stream.readline()
+                        self.instream.readline()
                     except BaseException:
                         self._state = state
                         self._partial = token
                         raise
+                    posix = self.posix
                 else:
                     # StringIO.readline() consumes through LF, including after a CR.
                     newline = text.find("\n", cursor)
@@ -316,25 +332,36 @@ class shlex:
             elif state in escape_chars:
                 error = "No escaped character"
             if error is not None:
-                if stream is None:
+                if not stream_backed:
                     self._error = error
                 else:
                     self._state = state
                     self._partial = token
                 raise ValueError(error)
-        if stream is not None:
+        if stream_backed:
             self._partial = None
             self._state = None if not ch or state is None else " "
+            self._stream_token_is_eof = not (token or (posix and quoted))
         if token or (posix and quoted):
             return "".join(token)
+        if stream_backed:
+            return None if posix else ""
         return self.eof
 
     def __iter__(self):
         return self
 
     def __next__(self):
-        token = self.get_token()
-        if token == self.eof:
+        self._stream_token_is_eof = None
+        get_token = self.get_token
+        token = get_token()
+        stream_eof = self._stream_token_is_eof
+        eof = bool(token == self.eof)
+        # An override can translate the scanner's token or EOF value.
+        if stream_eof is not None and stream_eof is not eof:
+            if getattr(get_token, "__func__", None) is shlex.get_token:
+                eof = stream_eof
+        if eof:
             raise StopIteration
         return token
 
