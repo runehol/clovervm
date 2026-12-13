@@ -310,7 +310,7 @@ namespace cl::jit
 
             test::VmTestContext context_;
             ThreadState::ActivationScope activation_scope_;
-            ModuleObject *module_ = nullptr;
+            StackHeapRoot<ModuleObject> module_{context_.thread()};
         };
 
     }  // namespace
