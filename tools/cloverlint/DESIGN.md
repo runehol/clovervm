@@ -14,9 +14,9 @@ runs independently of the normal CloverVM build and requires no VM changes.
 
 ## The first bug to find
 
-The [native dictionary probes](../../src/builtin_types/dict.cpp) receive a
-`Value key` by value. Their callers root the key, but each probe holds a
-snapshot. Consider a lookup for a NaN that collides with another key.
+The [native dictionary probes](../../src/builtin_types/dict.cpp) originally
+received a `Value key` by value. Their callers rooted the key, but each
+probe held a snapshot. Consider a lookup for a NaN that collides with another key.
 
 1. The probe compares the first candidate with the lookup key. The candidate's
    Python `__eq__` runs, a collection moves the NaN, and equality returns false.
@@ -242,7 +242,7 @@ borrowed view keeps the slot accessible throughout evaluation.
 ## Diagnostics
 
 Report the use, the invalidating call and the inferred path to the VM
-boundary. Example output for the lookup loop follows.
+boundary. This example shows the lookup loop before the borrowed-key fix.
 
 ```text
 dict.cpp:2316: warning: potentially stale managed value 'key'
@@ -314,6 +314,10 @@ pair produced two stale key warnings per probe, at the identity check and
 the next equality call. Both control runs eliminated the warnings. One
 removed the seed and the other passed borrowed keys and reloaded them in
 the probes. The latter retained all three paths to the interpreter.
+The current probes borrow both receiver and key and reload their local
+snapshots after `test_equal`. Expect all three paths and no stale receiver
+or key warnings in these probes. Removing either reload should bring back
+warnings for that snapshot in each probe.
 
 The analysis follows direct calls in non-system function bodies. Indirect
 and virtual dispatch remain outside its coverage. Argument checks cover

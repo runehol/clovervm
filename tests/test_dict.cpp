@@ -1063,6 +1063,73 @@ d
     EXPECT_EQ(Value::from_smi(2), entry.value);
 }
 
+TEST(Dict, BorrowedProbesReloadReceiverAndFloatKeyAfterEquality)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    // Both tables have the same first candidate. After equality, only the
+    // rewritten receiver and NaN identity together can find 42.
+    Value result = context.run_file(LR"(
+original = float('nan')
+replacement = float('nan')
+class First:
+    def __hash__(self):
+        return hash(original)
+    def __eq__(self, other):
+        scratch = bytearray(128 * 1024)
+        return False
+first = First()
+({first: 0, original: 1}, {first: 0, replacement: 42}, replacement, original)
+)");
+    ASSERT_TRUE(has_native_layout<Tuple>(result));
+    StackRoot<TValue<Tuple>> inputs(thread,
+                                    TValue<Tuple>::from_value_assumed(result));
+    struct Rewrite
+    {
+        Borrowed<TValue<Tuple>> inputs;
+        Borrowed<TValue<Dict>> self;
+        Borrowed<> key;
+        bool done = false;
+
+        static void run(void *opaque, ThreadState *thread, Value, Value *,
+                        CodeObject *, uint32_t, const PublishedFrameState &)
+        {
+            auto &state = *static_cast<Rewrite *>(opaque);
+            if(state.done ||
+               !thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            state.self = TValue<Dict>::from_value_assumed(
+                state.inputs.extract()->item_unchecked(1));
+            state.key = state.inputs.extract()->item_unchecked(2);
+            state.done = true;
+        }
+    };
+    auto check = [&](auto operation) {
+        StackRoot<> receiver(thread, inputs.extract()->item_unchecked(0));
+        auto self =
+            Borrowed<TValue<Dict>>::from_value_assumed(receiver.borrow());
+        StackRoot<> key(thread, inputs.extract()->item_unchecked(3));
+        ASSERT_NE(key.value(), inputs.extract()->item_unchecked(2));
+        Rewrite rewrite{inputs.borrow(), self, key.borrow()};
+        context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+        context.vm().set_safepoint_callback_for_testing(Rewrite::run, &rewrite);
+        auto item = operation(self, key.borrow());
+        context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+        ASSERT_TRUE(rewrite.done);
+        ASSERT_FALSE(item.has_exception());
+        EXPECT_EQ(Value::from_smi(42), item.value());
+    };
+    check(
+        [&](auto self, auto key) { return Dict::get_item(thread, self, key); });
+    StackRoot<> fallback(thread, Value::from_smi(99));
+    check([&](auto self, auto key) {
+        return Dict::setdefault(thread, self, key, fallback.borrow());
+    });
+    check([&](auto self, auto key) { return Dict::pop(thread, self, key); });
+}
+
 TEST(Dict, SemanticApiSetItemPropagatesEqualityExceptionAfterPromotion)
 {
     test::VmTestContext context;

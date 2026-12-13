@@ -83,6 +83,24 @@ and contents are proven to satisfy that invariant. Python-visible dictionaries,
 including `sys.modules`, must use semantic operations because user code can
 promote them with arbitrary keys.
 
+## Native dictionary operations
+
+Callers that already own [rooted cells](native-rooting-policies.md#pure-borrowing)
+can pass views directly to the static overloads in [Dict](../src/builtin_types/dict.h).
+
+```cpp
+auto item = CL_TRY(Dict::get_item_if_present(thread, dict.borrow(), key.borrow()));
+```
+
+The member overloads accept snapshots and establish roots for the general
+path. Both interfaces keep the exact-string fast path. The general probes
+load the receiver and search key once on entry and reuse those snapshots
+across collisions and tombstones. They reload both cells after each
+`test_equal` call, before validating the entry or continuing the probe.
+Each comparison also roots its candidate locally because equality can remove
+it from the dictionary. After equality, the probe checks the table generation,
+slot and candidate identity before using the result.
+
 ## Hash Normalization
 
 Dictionary entries store canonical SMI hashes. Public `hash()`, exact builtin
