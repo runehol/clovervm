@@ -163,8 +163,14 @@ For example, `with_interpreter_reentry` roots `code_object` and
 `accumulator` and reloads both after the callback. The operator walk
 instead passes two references inside `OperatorCallbackFrame`. Its
 implementation updates the corresponding fields in `OperatorWalkCallbacks`.
-Only the named slots are trusted. The two positional specializations of
-`enter_generic_call` preserve only `code_object` for this analysis.
+Only the named slots are trusted.
+
+`enter_exact_property_fget` and the positional and keyword variants of
+`enter_generic_call` for functions and methods preserve both `code_object`
+and `accumulator`. Slow resolution reloads both before propagating an
+error. Cache setup failures leave both slots intact. Successful frame
+entry assigns both in `invoke_function_at_new_fp`. Each of the four
+template specializations is listed separately so new variants need review.
 
 Contracts match qualified names, arity and the names and types of the
 preserved parameters or fields. A slot must resolve to a single binding

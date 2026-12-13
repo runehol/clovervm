@@ -1933,12 +1933,20 @@ namespace cl
     {
         CallPositional,
         CallMethodPositional,
-        CallKeyword
+        CallKeyword,
+        CallMethodKeyword,
+        Unlisted
     };
 
     template <Bytecode Op>
     void enter_generic_call(Value &accumulator, int, int, int, int,
                             CodeObject *&code_object)
+    {
+        call_python();
+    }
+
+    void enter_exact_property_fget(int, int, int, int, CodeObject *&code_object,
+                                   Value &accumulator, Value getter, int)
     {
         call_python();
     }
@@ -2004,15 +2012,33 @@ void preserved_fields(CodeObject *code, Value acc)
 
 void specific_instantiations(CodeObject *code, Value acc)
 {
+    Value copy = acc;
     enter_generic_call<Bytecode::CallPositional>(acc, 0, 0, 0, 0, code);
     code->size();
-    use(acc);  // expect: managed value 'acc'
-    acc = fresh();
+    use(acc);
+    use(copy);  // expect: managed value 'copy'
     enter_generic_call<Bytecode::CallMethodPositional>(acc, 0, 0, 0, 0, code);
     code->size();
-    acc = fresh();
+    use(acc);
     enter_generic_call<Bytecode::CallKeyword>(acc, 0, 0, 0, 0, code);
+    code->size();
+    use(acc);
+    enter_generic_call<Bytecode::CallMethodKeyword>(acc, 0, 0, 0, 0, code);
+    code->size();
+    use(acc);
+    enter_generic_call<Bytecode::Unlisted>(acc, 0, 0, 0, 0, code);
     code->size();  // expect: heap pointer 'code'
+    use(acc);      // expect: managed value 'acc'
+}
+
+void property_frame(CodeObject *code, Value acc, Value getter)
+{
+    auto *saved = code;
+    enter_exact_property_fget(0, 0, 0, 0, code, acc, getter, 0);
+    code->size();
+    use(acc);
+    use(getter);    // expect: managed value 'getter'
+    saved->size();  // expect: heap pointer 'saved'
 }
 
 void repeated_binding(Value a, Value b)

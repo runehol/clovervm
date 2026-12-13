@@ -469,7 +469,6 @@ namespace cloverlint
         enum class Preserves
         {
             Frame,
-            Code,
             Operands,
             FrameFields,
             CallbackFields
@@ -486,11 +485,15 @@ namespace cloverlint
             {"cl::resolve_call_with_reentry", 6, Preserves::Frame},
             {"cl::invoke_descriptor_mutation", 7, Preserves::Frame},
             {"cl::enter_expanded_call", 6, Preserves::Frame},
-            {"cl::enter_exact_property_fget", 8, Preserves::Code},
+            {"cl::enter_exact_property_fget", 8, Preserves::Frame},
             {"cl::enter_generic_call<cl::Bytecode::CallPositional>", 6,
-             Preserves::Code},
+             Preserves::Frame},
             {"cl::enter_generic_call<cl::Bytecode::CallMethodPositional>", 6,
-             Preserves::Code},
+             Preserves::Frame},
+            {"cl::enter_generic_call<cl::Bytecode::CallKeyword>", 6,
+             Preserves::Frame},
+            {"cl::enter_generic_call<cl::Bytecode::CallMethodKeyword>", 6,
+             Preserves::Frame},
             {"cl::dispatch_cached_direct_binary_operator", 11,
              Preserves::Frame},
             {"cl::dispatch_cached_direct_ternary_operator", 12,
@@ -557,7 +560,6 @@ namespace cloverlint
                     bool selected =
                         (group == Preserves::Frame &&
                          (key == "accumulator" || key == "code_object")) ||
-                        (group == Preserves::Code && key == "code_object") ||
                         (group == Preserves::Operands &&
                          (key == "operand0" || key == "operand1" ||
                           key == "operand2"));
