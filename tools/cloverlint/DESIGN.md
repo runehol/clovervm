@@ -175,7 +175,7 @@ note: ThreadState::test_equal → ... → cl::run_interpreter
 Report missing translation units, unresolved calls and unsupported constructs
 separately. A clean run covers only the paths and types analyzed.
 
-## Proposed build and invocation
+## Build and invocation
 
 The optional tool uses its own LLVM and Clang development installation.
 For example, with Homebrew LLVM on macOS and a compilation database in
@@ -189,8 +189,17 @@ build-cloverlint/clover-lint -p build-debug
 build-cloverlint/clover-lint -p build-debug src/builtin_types/dict.cpp
 ```
 
-A source filter restricts diagnostics. Pass 1 still needs the definitions
-in other translation units to establish the call chain.
+Stage 1 checks syntax for the listed files, or every database entry if no
+files are listed. To verify the driver against the two initial inputs, run
+
+```sh
+build-cloverlint/clover-lint -p build-debug \
+    src/runtime/thread_state.cpp src/builtin_types/dict.cpp
+```
+
+Once call graph analysis is in place, a source filter will restrict
+diagnostics while Pass 1 still reads definitions in other translation units.
+Use CloverLint's own checks for tool-only changes.
 
 ## Implementation plan
 
@@ -199,8 +208,8 @@ Float allocation policy unchanged while establishing the regression.
 
 ### 1. Tooling foundation
 
-- [ ] Build a standalone LibTooling executable and load the compilation database.
-- [ ] Parse the two initial translation units using their build flags.
+- [x] Build a standalone LibTooling executable and load the compilation database.
+- [x] Parse the two initial translation units using their build flags.
 
 ### 2. Function colouring
 
