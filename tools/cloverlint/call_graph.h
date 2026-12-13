@@ -42,20 +42,43 @@ namespace cloverlint
         auto operator<=>(const ParameterSlot &) const = default;
     };
 
-    using Parameter = std::pair<FunctionId, ParameterSlot>;
-
-    // Calls on paths to a return without a subsequent root reload. A call
-    // must either be safepoint-free or preserve the forwarded parameter.
-    struct ReferenceCall
+    // Local indices in the transfer program. No Clang objects survive
+    // collection. These three sources are available in every function.
+    using StorageId = unsigned;
+    struct EffectCall
     {
         FunctionId callee;
-        std::optional<ParameterSlot> forwarded;
+        std::vector<std::pair<ParameterSlot, StorageId>> bindings;
     };
 
-    struct ReferenceRequirements
+    struct EffectOperation
     {
-        std::vector<ReferenceCall> calls;
-        bool unknown_write = false;
+        enum Kind
+        {
+            Copy,
+            Call
+        } kind;
+        StorageId target;
+        unsigned source;  // Storage index for Copy, call index for Call.
+    };
+
+    struct EffectBlock
+    {
+        std::vector<EffectOperation> operations;
+        std::vector<unsigned> successors;
+    };
+
+    struct EffectProgram
+    {
+        static constexpr StorageId unknown = 0;
+        static constexpr StorageId fresh = 1;
+        static constexpr StorageId prefix = 2;
+        StorageId size = 3;
+        unsigned entry = 0;
+        unsigned exit = 0;
+        std::map<ParameterSlot, StorageId> outputs;
+        std::vector<EffectBlock> blocks;
+        std::vector<EffectCall> calls;
     };
 
     class CallGraph
@@ -65,11 +88,11 @@ namespace cloverlint
         std::optional<FunctionId>
         find_function(const std::string &identity) const;
         void add_call(CallEdge edge);
-        ReferenceRequirements &requirements(Parameter param)
+        EffectProgram &program(FunctionId id)
         {
-            return requirements_[param];
+            return programs_[id].emplace_back();
         }
-        const auto &requirements() const { return requirements_; }
+        const auto &programs() const { return programs_; }
         size_t size() const { return functions_.size(); }
         const std::string &name(FunctionId id) const
         {
@@ -88,7 +111,7 @@ namespace cloverlint
         };
         std::unordered_map<std::string, FunctionId> ids_;
         std::vector<Function> functions_;
-        std::map<Parameter, ReferenceRequirements> requirements_;
+        std::map<FunctionId, std::vector<EffectProgram>> programs_;
     };
 }  // namespace cloverlint
 

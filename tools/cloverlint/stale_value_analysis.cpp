@@ -11,9 +11,6 @@
 #include <clang/Analysis/CFG.h>
 #include <clang/Basic/SourceManager.h>
 #include <llvm/ADT/DenseSet.h>
-#include <llvm/ADT/SmallBitVector.h>
-
-#include <map>
 
 #include <optional>
 #include <queue>
@@ -850,116 +847,46 @@ namespace cloverlint
             return result;
         }
 
-        // A snapshot can depend on one fresh input and a set of call
-        // guarantees. Two different inputs cannot prove a single output.
-        struct Freshness
-        {
-            bool unknown = false;
-            Slot origin{};
-            llvm::SmallBitVector calls;
-
-            static Freshness unproven()
-            {
-                Freshness result;
-                result.unknown = true;
-                return result;
-            }
-
-            void require(unsigned index)
-            {
-                if(calls.size() <= index)
-                    calls.resize(index + 1);
-                calls.set(index);
-            }
-
-            bool join(const Freshness &other)
-            {
-                if(unknown)
-                    return false;
-                if(other.unknown || (origin.first && other.origin.first &&
-                                     origin != other.origin))
-                {
-                    unknown = true;
-                    return true;
-                }
-                bool changed = !origin.first && other.origin.first;
-                if(changed)
-                    origin = other.origin;
-                if(!other.calls.subsetOf(calls))
-                {
-                    calls |= other.calls;
-                    changed = true;
-                }
-                return changed;
-            }
-        };
-
-        struct SummaryState
-        {
-            llvm::DenseMap<Slot, Freshness> slots;
-            llvm::DenseMap<const Expr *, Freshness> temporaries;
-            Freshness prefix;
-        };
-
-        bool merge(SummaryState &input, const SummaryState &incoming)
-        {
-            bool changed = input.prefix.join(incoming.prefix);
-            auto join = [&](auto &dest, const auto &source) {
-                for(const auto &[key, value]: source)
-                {
-                    auto [it, inserted] = dest.try_emplace(key, value);
-                    changed |= inserted || it->second.join(value);
-                }
-            };
-            join(input.slots, incoming.slots);
-            join(input.temporaries, incoming.temporaries);
-            return changed;
-        }
-
-        class WritebackAnalysis
+        class EffectBuilder
         {
             const FunctionCFG &flow_;
+            EffectProgram &program_;
             UnmodeledBindings unmodeled_;
             InitializerReads reads_;
-            std::map<std::pair<FunctionId, std::optional<ParameterSlot>>,
-                     unsigned>
-                indices_;
-            std::vector<ReferenceCall> calls_;
+            llvm::DenseMap<Slot, StorageId> slots_;
+            llvm::DenseMap<const Expr *, StorageId> temporaries_;
 
-            unsigned requirement(FunctionId callee,
-                                 std::optional<ParameterSlot> forwarded)
+            template <typename Key>
+            StorageId allocate(llvm::DenseMap<Key, StorageId> &ids, Key key)
             {
-                auto [it, inserted] = indices_.try_emplace(
-                    std::make_pair(callee, forwarded), calls_.size());
+                auto [it, inserted] = ids.try_emplace(key, program_.size);
                 if(inserted)
-                    calls_.push_back({callee, forwarded});
+                    ++program_.size;
                 return it->second;
             }
 
-            Freshness read(const SummaryState &state, const Expr *source) const
+            StorageId read(const Expr *source)
             {
                 if(root_reload(source))
-                    return {};
+                    return EffectProgram::fresh;
                 if(auto slot = resolved_slot(source);
                    slot && !unmodeled_.contains(*slot))
-                {
-                    if(auto it = state.slots.find(*slot);
-                       it != state.slots.end())
-                        return it->second;
-                }
+                    return allocate(slots_, *slot);
                 if(source && value_call_result(source))
-                    return state.prefix;
-                return Freshness::unproven();
+                    return EffectProgram::prefix;
+                return EffectProgram::unknown;
             }
 
-            void declare(SummaryState &state, const VarDecl &var)
+            void declare(EffectBlock &block, const VarDecl &var)
             {
                 if(!var.hasLocalStorage() || var.getType()->isReferenceType())
                     return;
                 auto *source = var.getInit();
                 if(classify(var.getType()) == ReferenceKind::Snapshot)
                 {
-                    state.slots[{&var, nullptr}] = read(state, source);
+                    block.operations.push_back(
+                        {EffectOperation::Copy,
+                         allocate(slots_, Slot{&var, nullptr}), read(source)});
                     return;
                 }
                 auto *record = direct_record(var.getType());
@@ -968,97 +895,94 @@ namespace cloverlint
                 for_each_field_initializer(
                     *record, semantic_initializers(source),
                     [&](FieldInitializer init) {
-                        if(classify(init.field->getType()) ==
+                        if(classify(init.field->getType()) !=
                            ReferenceKind::Snapshot)
-                            state.slots[{&var, init.field}] =
-                                consume_initializer(state, init.value,
-                                                    Freshness::unproven());
+                            return;
+                        auto temp = init.value
+                                        ? allocate(temporaries_,
+                                                   copy_source(init.value))
+                                        : EffectProgram::unknown;
+                        block.operations.push_back(
+                            {EffectOperation::Copy,
+                             allocate(slots_, Slot{&var, init.field}), temp});
                     });
             }
 
-            void transfer(const CFGBlock &block, SummaryState &state)
+            void collect(EffectBlock &block, const Stmt *stmt)
             {
-                for(const auto &element: block)
+                if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
+                    for(auto *d: decl->decls())
+                        if(auto *var = llvm::dyn_cast<VarDecl>(d))
+                            declare(block, *var);
+                if(auto site = call_site(stmt);
+                   site && flow_.calls.contains(site->expr))
                 {
-                    auto *stmt = flow_.statement(element);
-                    if(!stmt)
-                        continue;
-                    if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
-                        for(auto *d: decl->decls())
-                            if(auto *var = llvm::dyn_cast<VarDecl>(d))
-                                declare(state, *var);
-                    if(auto site = call_site(stmt);
-                       site && flow_.calls.contains(site->expr))
-                    {
-                        auto id = flow_.calls.at(site->expr);
-                        auto plain = requirement(id, std::nullopt);
-                        state.prefix.require(plain);
-                        for(auto &[expr, value]: state.temporaries)
-                            value.require(plain);
-                        for(auto &[slot, value]: state.slots)
-                            if(!value.unknown)
-                            {
-                                auto param = forwarded_parameter(*site, slot);
-                                value.require(param ? requirement(id, param)
-                                                    : plain);
-                            }
-                    }
-                    if(auto op = assignment(stmt))
-                        if(auto slot = resolved_slot(op->target))
-                            state.slots[*slot] = read(state, op->source);
-                    if(auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(stmt);
-                       op && op->getOperator() == OO_Equal)
-                    {
-                        auto *target = copy_source(op->getArg(0));
-                        if(auto *deref = llvm::dyn_cast<UnaryOperator>(target);
-                           deref && deref->getOpcode() == UO_Deref)
-                            target = deref->getSubExpr();
-                        if(auto *owner = local(target);
-                           owner && direct_record(owner->getType()))
-                            for(auto &[slot, value]: state.slots)
-                                if(slot.first == owner && slot.second)
-                                    value = Freshness::unproven();
-                    }
-                    reads_.capture(stmt, state, [&](const Expr *expr) {
-                        return read(state, expr);
-                    });
+                    EffectCall call{flow_.calls.at(site->expr), {}};
+                    for(auto [slot, index]: slots_)
+                        if(auto param = forwarded_parameter(*site, slot))
+                            call.bindings.emplace_back(*param, index);
+                    block.operations.push_back(
+                        {EffectOperation::Call, 0,
+                         static_cast<unsigned>(program_.calls.size())});
+                    program_.calls.push_back(std::move(call));
                 }
+                if(auto op = assignment(stmt))
+                    if(auto slot = resolved_slot(op->target))
+                        block.operations.push_back({EffectOperation::Copy,
+                                                    allocate(slots_, *slot),
+                                                    read(op->source)});
+                if(auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(stmt);
+                   op && op->getOperator() == OO_Equal)
+                {
+                    auto *target = copy_source(op->getArg(0));
+                    if(auto *deref = llvm::dyn_cast<UnaryOperator>(target);
+                       deref && deref->getOpcode() == UO_Deref)
+                        target = deref->getSubExpr();
+                    if(auto *owner = local(target);
+                       owner && direct_record(owner->getType()))
+                        for(auto [slot, index]: slots_)
+                            if(slot.first == owner && slot.second)
+                                block.operations.push_back(
+                                    {EffectOperation::Copy, index,
+                                     EffectProgram::unknown});
+                }
+                if(auto *expr = llvm::dyn_cast<Expr>(stmt);
+                   expr && reads_.reads.contains(expr))
+                    block.operations.push_back({EffectOperation::Copy,
+                                                allocate(temporaries_, expr),
+                                                read(expr)});
             }
 
         public:
-            explicit WritebackAnalysis(const FunctionCFG &flow)
-                : flow_(flow), unmodeled_(unmodeled_bindings(flow)),
-                  reads_(flow)
+            EffectBuilder(const FunctionCFG &flow, EffectProgram &program)
+                : flow_(flow), program_(program),
+                  unmodeled_(unmodeled_bindings(flow)), reads_(flow)
             {
             }
 
-            void run(const std::vector<std::pair<Slot, ReferenceRequirements *>>
-                         &outputs)
+            void run(const std::vector<std::pair<Slot, ParameterSlot>> &outputs)
             {
-                std::vector<SummaryState> inputs(flow_.cfg->getNumBlockIDs());
-                auto &entry = inputs[flow_.cfg->getEntry().getBlockID()];
-                for(auto [slot, result]: outputs)
-                    entry.slots[slot].origin = slot;
-                propagate(flow_, inputs,
-                          [&](const CFGBlock &block, SummaryState &state) {
-                              transfer(block, state);
-                          });
-                const auto &exit = inputs[flow_.cfg->getExit().getBlockID()];
-                for(auto [slot, result]: outputs)
+                for(auto [slot, param]: outputs)
+                    program_.outputs.emplace(param, allocate(slots_, slot));
+                program_.entry = flow_.cfg->getEntry().getBlockID();
+                program_.exit = flow_.cfg->getExit().getBlockID();
+                program_.blocks.resize(flow_.cfg->getNumBlockIDs());
+                for(auto *block: flow_.reachable)
                 {
-                    auto it = exit.slots.find(slot);
-                    if(it == exit.slots.end() || unmodeled_.contains(slot))
-                    {
-                        result->unknown_write = true;
-                        continue;
-                    }
-                    const auto &value = it->second;
-                    result->unknown_write |=
-                        value.unknown ||
-                        (value.origin.first && value.origin != slot);
-                    for(auto index: value.calls.set_bits())
-                        result->calls.push_back(calls_[index]);
+                    auto &dest = program_.blocks[block->getBlockID()];
+                    for(const auto &element: *block)
+                        if(auto *stmt = flow_.statement(element))
+                            collect(dest, stmt);
+                    if(!block->hasNoReturnElement())
+                        for(const CFGBlock *succ: block->succs())
+                            if(succ)
+                                dest.successors.push_back(succ->getBlockID());
                 }
+                for(auto [slot, param]: outputs)
+                    if(unmodeled_.contains(slot))
+                        program_.blocks[program_.exit].operations.push_back(
+                            {EffectOperation::Copy, program_.outputs.at(param),
+                             EffectProgram::unknown});
             }
         };
 
@@ -1349,18 +1273,16 @@ namespace cloverlint
         };
     }  // namespace
 
-    void collect_reference_requirements(clang::FunctionDecl &function,
-                                        FunctionId id, const FunctionCFG &flow,
-                                        CallGraph &graph)
+    void collect_effects(clang::FunctionDecl &function, FunctionId id,
+                         const FunctionCFG &flow, CallGraph &graph)
     {
-        std::vector<std::pair<Slot, ReferenceRequirements *>> outputs;
+        std::vector<std::pair<Slot, ParameterSlot>> outputs;
         auto collect = [&](unsigned parameter, const VarDecl *var,
                            const FieldDecl *field) {
             ParameterSlot key{parameter};
             if(field)
                 key.field = field->getFieldIndex();
-            outputs.emplace_back(Slot{var, field},
-                                 &graph.requirements({id, key}));
+            outputs.emplace_back(Slot{var, field}, key);
         };
         for(unsigned i = 0; i < function.getNumParams(); ++i)
         {
@@ -1373,7 +1295,7 @@ namespace cloverlint
                         collect(i, param, field);
         }
         if(!outputs.empty())
-            WritebackAnalysis(flow).run(outputs);
+            EffectBuilder(flow, graph.program(id)).run(outputs);
     }
 
     void check_function(clang::FunctionDecl &function, const FunctionCFG &flow,

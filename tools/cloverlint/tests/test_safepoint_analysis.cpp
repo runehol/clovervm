@@ -57,8 +57,19 @@ namespace cloverlint
         graph.add_call({a, b, {}});
         graph.add_call({b, a, {}});
         graph.add_call({b, seed, {}});
-        graph.requirements({a, 0}).calls.push_back({b, 1});
-        graph.requirements({b, 1}).calls.push_back({a, 0});
+        auto forward = [&](FunctionId caller, unsigned from, FunctionId callee,
+                           unsigned to) {
+            auto &program = graph.program(caller);
+            program.outputs.emplace(from, program.size++);
+            program.blocks.resize(2);
+            program.exit = 1;
+            program.blocks[0].successors.push_back(1);
+            program.calls.push_back({callee, {{to, program.outputs.at(from)}}});
+            program.blocks[0].operations.push_back(
+                {EffectOperation::Call, 0, 0});
+        };
+        forward(a, 0, b, 1);
+        forward(b, 1, a, 0);
 
         SafepointAnalysis analysis(graph);
         EXPECT_TRUE(analysis.may_safepoint(a));

@@ -9,20 +9,42 @@
 
 namespace cloverlint
 {
+    struct Freshness
+    {
+        bool unknown = true;
+        std::set<ParameterSlot> dependencies;
+        bool join(const Freshness &other);
+        bool operator==(const Freshness &) const = default;
+    };
+
+    struct FunctionEffects
+    {
+        bool may_safepoint = false;
+        std::map<ParameterSlot, Freshness> outputs;
+    };
+
     class SafepointAnalysis
     {
     public:
         explicit SafepointAnalysis(const CallGraph &graph);
-        bool may_safepoint(FunctionId id) const { return reachable_[id]; }
+        bool may_safepoint(FunctionId id) const
+        {
+            return effects_[id].may_safepoint;
+        }
         bool preserves_freshness(FunctionId id, ParameterSlot parameter) const
         {
-            return preserved_.contains({id, parameter});
+            const auto &outputs = effects_[id].outputs;
+            auto it = outputs.find(parameter);
+            if(it == outputs.end() || it->second.unknown)
+                return false;
+            const auto &inputs = it->second.dependencies;
+            return inputs.empty() ||
+                   (inputs.size() == 1 && inputs.contains(parameter));
         }
         std::vector<CallEdge> explain(FunctionId id) const;
 
     private:
-        std::set<Parameter> preserved_;
-        std::vector<bool> reachable_;
+        std::vector<FunctionEffects> effects_;
         std::vector<std::optional<CallEdge>> witness_;
     };
 }  // namespace cloverlint
