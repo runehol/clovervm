@@ -1,5 +1,11 @@
 # Checked against CPython 3.14.5: Objects/bytearrayobject.c and bytes methods.
 # Exercise direct calls and unbound native methods with explicit receivers.
+try:
+    short_gc_test = _clovervm_short_gc_test
+except NameError:
+    short_gc_test = False
+
+
 methods = ('find', 'rfind', 'index', 'rindex', 'count', 'startswith', 'endswith')
 
 # Stored payloads bypass subclass conversion, indexing and iteration hooks.
@@ -31,9 +37,15 @@ class Candidates(tuple):
 
 def check_ranges():
     bounds = (None, -10**100, -6, -1, 0, 1, 3, 5, 6, 10**100)
-    for data in (b'', b'a', b'ababa', b'\x00\xff\x00'):
+    inputs = (b'', b'a', b'ababa', b'\x00\xff\x00')
+    needles = (b'', b'a', b'aba', b'ababa', b'ababab', b'\x00', b'\xff')
+    if short_gc_test:
+        bounds = (None, -1, 6)
+        inputs = (b'ababa', b'\x00\xff\x00')
+        needles = (b'', b'aba', b'\x00', b'\xff')
+    for data in inputs:
         a = bytearray(data)
-        for raw in (b'', b'a', b'aba', b'ababa', b'ababab', b'\x00', b'\xff'):
+        for raw in needles:
             for needle in (raw, bytearray(raw)):
                 for start in bounds:
                     for end in bounds:
@@ -202,7 +214,8 @@ def check_mutation():
 def check_alphabet():
     # Signed-char and zero-byte handling across the entire byte alphabet.
     a = bytearray(range(256))
-    for byte in range(256):
+    values = (0, 127, 128, 255) if short_gc_test else range(256)
+    for byte in values:
         needle = bytearray([byte])
         assert a.find(byte) == byte and a.rfind(needle) == byte
         assert a.index(needle) == byte and a.rindex(byte) == byte
@@ -219,6 +232,12 @@ def check_alphabet():
 
 
 check_ranges()
+if short_gc_test:
+    a = bytearray(b'ababa')
+    assert a.rfind(bytearray(b'aba'), -10**100, 10**100) == 2
+    assert a.find(b'', 6, 10**100) == -1
+    assert a.count(b'', 4, 2) == 0
+    assert bytearray().index(b'') == 0
 check_tuples()
 check_subclasses()
 check_errors()

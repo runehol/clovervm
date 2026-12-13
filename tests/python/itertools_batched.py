@@ -8,6 +8,12 @@ import itertools
 from itertools import batched
 
 
+try:
+    short_gc_test = _clovervm_short_gc_test
+except NameError:
+    short_gc_test = False
+
+
 def raises(kind, function, /, *args, **kwargs):
     try:
         function(*args, **kwargs)
@@ -54,8 +60,9 @@ def test_values_and_signatures():
         raises(TypeError, batched, [], size)
     # The largest valid size is accepted at construction without allocation.
     assert iter(batched([], 2**63 - 1)) is not None
+    lengths = (0, 1, 5) if short_gc_test else range(15)
     for size in range(1, 6):
-        for length in range(15):
+        for length in lengths:
             batches = list(batched(range(length), size))
             flattened = []
             for batch in batches:
@@ -266,4 +273,5 @@ test_laziness_and_terminal_states()
 test_resumable_stop()
 test_source_reentry()
 test_managed_source_retention()
-test_hot_iteration()
+if not short_gc_test:
+    test_hot_iteration()

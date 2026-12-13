@@ -5,6 +5,12 @@
 from itertools import count, islice
 
 
+try:
+    short_gc_test = _clovervm_short_gc_test
+except NameError:
+    short_gc_test = False
+
+
 for case in (
     (1.0, 2**60, [1.0, 1152921504606846976.0, 2305843009213693952.0]),
     (2**60, 1.0, [2**60, 1152921504606846976.0, 1152921504606846976.0]),
@@ -30,6 +36,7 @@ for case in ((1.0, 10**400), (10**400, 1.0)):
 
 # Exercise the mixed path repeatedly without relying on multiplication for the
 # counter implementation. These power-of-two increments are exactly representable.
-values = list(islice(count(0.5, 2**60), 240))
-assert values[0] == 0.5
-assert values[-1] == 275548239601036427264.0
+if not short_gc_test:
+    values = list(islice(count(0.5, 2**60), 240))
+    assert values[0] == 0.5
+    assert values[-1] == 275548239601036427264.0

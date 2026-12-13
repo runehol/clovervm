@@ -8,6 +8,12 @@ import itertools
 from itertools import accumulate
 
 
+try:
+    short_gc_test = _clovervm_short_gc_test
+except NameError:
+    short_gc_test = False
+
+
 def raises(kind, function, /, *args, **kwargs):
     try:
         function(*args, **kwargs)
@@ -260,4 +266,5 @@ test_addition_failure()
 test_addition_reentry()
 test_callback_reentry()
 test_source_reentry()
-test_hot_iteration()
+if not short_gc_test:
+    test_hot_iteration()

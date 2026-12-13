@@ -8,6 +8,12 @@ import itertools
 from itertools import cycle
 
 
+try:
+    short_gc_test = _clovervm_short_gc_test
+except NameError:
+    short_gc_test = False
+
+
 def raises(kind, function, /, *args, **kwargs):
     try:
         function(*args, **kwargs)
@@ -204,10 +210,10 @@ def test_mutation_cache_and_roots():
     assert next(selected) == 1
     assert next(selected) == 9
     selected = cycle([[1], [2], [3]])
-    for i in range(900):
+    for i in range(8 if short_gc_test else 900):
         assert next(selected) == [i % 3 + 1]
     selected = cycle(itertools.count())
-    for i in range(600):
+    for i in range(10 if short_gc_test else 600):
         assert next(selected) == i
     # Cyclic managed graph, source reachable only through cycle during calls.
     source = Reentrant([[5]], 1, 0)
@@ -215,7 +221,7 @@ def test_mutation_cache_and_roots():
     selected = source.target
     source = None
     assert next(selected) == [5]
-    for i in range(100):
+    for i in range(4 if short_gc_test else 100):
         assert next(selected) == [5]
 
 

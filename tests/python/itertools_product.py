@@ -9,6 +9,12 @@ import sys
 from itertools import product
 
 
+try:
+    short_gc_test = _clovervm_short_gc_test
+except NameError:
+    short_gc_test = False
+
+
 def raises(kind, function, /, *args, **kwargs):
     try:
         function(*args, **kwargs)
@@ -250,32 +256,34 @@ def one_then_stop(self):
 
 
 def test_cache_and_hot_iteration():
-    for _ in range(300):
+    for _ in range(4 if short_gc_test else 300):
         assert list(product(MutableSource())) == []
     MutableSource.__next__ = one_then_stop
-    for _ in range(300):
+    for _ in range(4 if short_gc_test else 300):
         assert list(product(MutableSource())) == [(8,)]
-    selected = product(range(25), range(25))
+    width = 3 if short_gc_test else 25
+    selected = product(range(width), range(width))
     index = 0
     for row in selected:
         assert row.__class__ is tuple
-        assert row == (index // 25, index % 25)
+        assert row == (index // width, index % width)
         index += 1
-    assert index == 625
+    assert index == width * width
     assert next(selected, 'done') == 'done'
 
 
-def make_unretained_product():
+def make_unretained_product(size):
     item = [7]
     # No source or external item reference survives this function.
-    return product([item], range(300))
+    return product([item], range(size))
 
 
 def test_pool_and_result_roots():
-    selected = make_unretained_product()
+    size = 4 if short_gc_test else 300
+    selected = make_unretained_product(size)
     first = next(selected)
     first[0].append(8)
-    for index in range(1, 300):
+    for index in range(1, size):
         row = next(selected)
         assert row[0] is first[0]
         assert row == ([7, 8], index)
@@ -283,7 +291,7 @@ def test_pool_and_result_roots():
     assert next(selected, 'done') == 'done'
     selected = None
     # An independently retained result survives wrapper/pool reclamation.
-    for _ in range(30):
+    for _ in range(3 if short_gc_test else 30):
         assert list(product([1, 2], [3])) == [(1, 3), (2, 3)]
     assert first == ([7, 8], 0)
 

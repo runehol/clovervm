@@ -9,6 +9,12 @@ import itertools
 from itertools import pairwise
 
 
+try:
+    short_gc_test = _clovervm_short_gc_test
+except NameError:
+    short_gc_test = False
+
+
 def raises(kind, function, /, *args, **kwargs):
     try:
         function(*args, **kwargs)
@@ -189,4 +195,5 @@ test_arbitrary_input_objects()
 test_consumption_and_errors()
 test_reentry()
 test_reentrant_exhaustion()
-test_hot_iteration()
+if not short_gc_test:
+    test_hot_iteration()

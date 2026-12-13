@@ -58,7 +58,9 @@ TEST(HeavyByteArray, SemanticsAndCallbacksSurviveEverySafepointReclamation)
         ASSERT_TRUE(input);
         std::string source((std::istreambuf_iterator<char>(input)),
                            std::istreambuf_iterator<char>());
-        std::wstring wide(source.begin(), source.end());
+        // The ordinary source runner executes the complete matrices.
+        std::wstring wide = L"_clovervm_short_gc_test = True\n" +
+                            std::wstring(source.begin(), source.end());
         test::VmTestContext context;
         context.vm().set_fire_every_safepoint_for_testing(true);
         EXPECT_FALSE(context.run_file(wide.c_str()).is_exception_marker());

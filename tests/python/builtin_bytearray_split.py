@@ -4,6 +4,12 @@
 # The derived portions are licensed under the PSF License Agreement.
 # Behavioral reference: CPython 3.14.10 bytearray methods and stringlib splitting.
 
+try:
+    short_gc_test = _clovervm_short_gc_test
+except NameError:
+    short_gc_test = False
+
+
 def check_split_arguments():
     for method in (bytearray.split, bytearray.rsplit):
         assert method(bytearray()) == []
@@ -92,10 +98,15 @@ for method in (bytearray.split, bytearray.rsplit):
 def check_independence():
     # Every result is independent of source, separator, and all other pieces.
     # Includes empty, no-match, full-match, partial-match, and self-alias cases.
+    inputs = (b'', b'abc', b':', b'a:b:c', b'::', b'ababa')
+    separators = (b':', b'longer', B(b'aba'), bytearray(b':'))
+    if short_gc_test:
+        inputs = (b'a:b:c', b'abc')
+        separators = (B(b'aba'), bytearray(b':'))
     for method in (bytearray.split, bytearray.rsplit,
                    bytearray.partition, bytearray.rpartition):
-        for data in (b'', b'abc', b':', b'a:b:c', b'::', b'ababa'):
-            for separator in (b':', b'longer', B(b'aba'), bytearray(b':')):
+        for data in inputs:
+            for separator in separators:
                 source = bytearray(data)
                 parts = method(source, separator)
                 if method is bytearray.split or method is bytearray.rsplit:
@@ -206,7 +217,8 @@ def check_partition_errors():
 
 
 def check_alphabet():
-    for code in range(256):
+    values = (0, 8, 9, 13, 14, 32, 128, 255) if short_gc_test else range(256)
+    for code in values:
         data = b'x' + bytes([code]) + b'x'
         expected = [b'x', b'x'] if code == 32 or 9 <= code <= 13 else [data]
         assert bytearray(data).split() == expected
@@ -221,7 +233,7 @@ def partition_again(source, sep):
     return source.partition(sep)
 
 def check_repeated_calls():
-    for repetition in range(110):
+    for repetition in range(2 if short_gc_test else 110):
         for separator in (b':', B(b':'), bytearray(b':')):
             source = bytearray(b'a:b:c')
             assert split_again(source, separator) == [b'a:b', b'c']
