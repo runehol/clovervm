@@ -1,0 +1,54 @@
+#ifndef CL_CLOVERLINT_CALL_GRAPH_H
+#define CL_CLOVERLINT_CALL_GRAPH_H
+
+#include <cstddef>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace cloverlint
+{
+    using FunctionId = size_t;
+
+    struct SourceLocation
+    {
+        std::string file;
+        unsigned line;
+        unsigned column;
+    };
+
+    struct CallEdge
+    {
+        FunctionId caller;
+        FunctionId callee;
+        SourceLocation location;
+    };
+
+    class CallGraph
+    {
+    public:
+        FunctionId add_function(std::string identity, std::string name);
+        void add_call(CallEdge edge);
+        size_t size() const { return functions_.size(); }
+        const std::string &name(FunctionId id) const
+        {
+            return functions_[id].name;
+        }
+        std::span<const CallEdge> callers(FunctionId id) const
+        {
+            return functions_[id].callers;
+        }
+
+    private:
+        struct Function
+        {
+            std::string name;
+            std::vector<CallEdge> callers;
+        };
+        std::unordered_map<std::string, FunctionId> ids_;
+        std::vector<Function> functions_;
+    };
+}  // namespace cloverlint
+
+#endif

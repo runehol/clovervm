@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Proposed |
+| Status | Stages 1 and 2 implemented. Stale reference analysis is proposed. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
@@ -51,6 +51,7 @@ All source lives under `tools/cloverlint/`.
 | Files | Responsibility |
 |---|---|
 | `CMakeLists.txt`, `main.cpp` | Independent build, command line, compilation database and pass orchestration |
+| `collect_calls.h/.cpp` | Clang AST traversal and direct call extraction |
 | `call_graph.h/.cpp` | Function identities, source locations and direct call edges |
 | `safepoint_analysis.h/.cpp` | Reverse reachability and witness paths |
 | `clover_types.h/.cpp` | Recognition of managed snapshots, immediate values and root accessors |
@@ -74,7 +75,7 @@ struct CallEdge
 class CallGraph
 {
 public:
-    void add_function(FunctionId function);
+    FunctionId add_function(std::string identity, std::string name);
     void add_call(CallEdge edge);
     std::span<const CallEdge> callers(FunctionId function) const;
 };
@@ -97,7 +98,7 @@ path even through recursive call graphs.
 class SafepointAnalysis
 {
 public:
-    void analyze(const CallGraph &graph);
+    explicit SafepointAnalysis(const CallGraph &graph);
     bool may_safepoint(FunctionId function) const;
     std::vector<CallEdge> explain(FunctionId function) const;
 };
@@ -189,17 +190,34 @@ build-cloverlint/clover-lint -p build-debug
 build-cloverlint/clover-lint -p build-debug src/builtin_types/dict.cpp
 ```
 
-Stage 1 checks syntax for the listed files, or every database entry if no
-files are listed. To verify the driver against the two initial inputs, run
+The driver reads the entire database to find definitions across translation
+units. File arguments filter the reported call sites. To inspect a shortest
+path, supply a qualified function name with `--explain`. Overloads have
+distinct graph identities and share a display name.
 
 ```sh
 build-cloverlint/clover-lint -p build-debug \
-    src/runtime/thread_state.cpp src/builtin_types/dict.cpp
+    --explain=cl::Dict::find_entry_index_for_general_lookup src/builtin_types/dict.cpp
 ```
 
-Once call graph analysis is in place, a source filter will restrict
-diagnostics while Pass 1 still reads definitions in other translation units.
-Use CloverLint's own checks for tool-only changes.
+For a focused run, use a compilation database containing just the commands
+for `src/runtime/thread_state.cpp` and `src/builtin_types/dict.cpp`. This
+pair was used to verify the six edges from each native probe to the seed.
+Stage 2 follows direct calls in non-system function bodies. Indirect and
+virtual dispatch remain outside its coverage.
+
+### Standalone tests
+
+```sh
+ninja -C build-cloverlint check
+```
+
+CTest runs GoogleTest cases against the graph and propagation code, then
+exercises the executable on a separate two-file compilation database.
+Fixtures cover overloads, internal linkage, lambda call operators, template
+specializations, discarded branches and driver failures. GoogleTest is
+fetched when testing is enabled. Use `-DBUILD_TESTING=OFF` for a tool-only
+build. CloverLint changes do not require the VM test suite.
 
 ## Implementation plan
 
@@ -213,9 +231,9 @@ Float allocation policy unchanged while establishing the regression.
 
 ### 2. Function colouring
 
-- [ ] Resolve direct calls across translation units, overloads and templates.
-- [ ] Infer the full witness above with `cl::run_interpreter` as the sole seed.
-- [ ] Verify propagation terminates on a recursive fixture.
+- [x] Resolve direct calls across translation units, overloads and templates.
+- [x] Infer the full witness above with `cl::run_interpreter` as the sole seed.
+- [x] Verify propagation terminates on a recursive fixture.
 
 ### 3. Dictionary regression
 

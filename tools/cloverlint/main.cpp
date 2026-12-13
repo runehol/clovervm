@@ -1,4 +1,7 @@
-#include <clang/Frontend/FrontendActions.h>
+#include "call_graph.h"
+#include "collect_calls.h"
+#include "safepoint_analysis.h"
+
 #include <clang/Tooling/ArgumentsAdjusters.h>
 #include <clang/Tooling/JSONCompilationDatabase.h>
 #include <clang/Tooling/Tooling.h>
@@ -7,7 +10,7 @@
 
 #include <filesystem>
 #include <string>
-#include <vector>
+#include <unordered_set>
 
 int main(int argc, const char **argv)
 {
@@ -19,8 +22,11 @@ int main(int argc, const char **argv)
         cli::desc("Directory containing compile_commands.json"));
     cli::list<std::string> sources(cli::Positional, cli::cat(category),
                                    cli::desc("[source files...]"));
+    cli::opt<std::string> explain(
+        "explain", cli::cat(category),
+        cli::desc("Show shortest paths for a qualified function name"));
     cli::HideUnrelatedOptions(category);
-    cli::ParseCommandLineOptions(argc, argv, "CloverLint syntax check\n");
+    cli::ParseCommandLineOptions(argc, argv, "CloverLint safepoint analysis\n");
 
     // Require the requested database. Guessing flags could hide missing inputs.
     auto path =
@@ -35,9 +41,20 @@ int main(int argc, const char **argv)
         return 1;
     }
 
-    auto files = sources.empty()
-                     ? database->getAllFiles()
-                     : std::vector<std::string>(sources.begin(), sources.end());
+    auto files = database->getAllFiles();
+    std::unordered_set<std::string> filter;
+    for(const auto &source: sources)
+    {
+        auto file =
+            std::filesystem::absolute(source).lexically_normal().string();
+        if(database->getCompileCommands(file).empty())
+        {
+            llvm::errs() << "clover-lint: no compile command for " << file
+                         << '\n';
+            return 1;
+        }
+        filter.insert(std::filesystem::weakly_canonical(file).string());
+    }
     if(files.empty())
     {
         llvm::errs() << "clover-lint: empty compilation database\n";
@@ -47,6 +64,30 @@ int main(int argc, const char **argv)
     tool.appendArgumentsAdjuster(tooling::getInsertArgumentAdjuster(
         "-resource-dir=" CLOVERLINT_RESOURCE_DIR,
         tooling::ArgumentInsertPosition::END));
-    return tool.run(
-        tooling::newFrontendActionFactory<clang::SyntaxOnlyAction>().get());
+    cloverlint::CallGraph graph;
+    if(int status = cloverlint::collect_calls(tool, graph))
+        return status;
+    cloverlint::SafepointAnalysis analysis(graph);
+    for(cloverlint::FunctionId id = 0; id < graph.size(); ++id)
+    {
+        if(!analysis.may_safepoint(id) ||
+           (!explain.empty() && graph.name(id) != explain.getValue()))
+            continue;
+        auto path = analysis.explain(id);
+        if(path.empty() ||
+           (!filter.empty() && !filter.contains(path.front().location.file)))
+            continue;
+        llvm::outs() << graph.name(id) << " may reach a safepoint\n";
+        if(!explain.empty())
+        {
+            for(const auto &edge: path)
+            {
+                auto &loc = edge.location;
+                llvm::outs()
+                    << "  " << loc.file << ':' << loc.line << ':' << loc.column
+                    << " -> " << graph.name(edge.callee) << '\n';
+            }
+        }
+    }
+    return 0;
 }
