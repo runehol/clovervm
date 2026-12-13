@@ -1646,10 +1646,7 @@ def caller(): return target(42) + wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
         CodeObject *target = fixture.code_object(L"target");
         auto code = compile_jit_code(*thread, *target);
         ASSERT_TRUE(code);
-        JitCodeObject *compiled(code.value());
-        ScopedRoot compiled_root(*fixture.thread(),
-                                 HeapReferenceSlot(&compiled));
-        auto *entry = compiled;
+        StackHeapRoot<JitCodeObject> entry(fixture.thread(), code.value());
         // Exercise the entry guard independently of allocator heuristics.
         target->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
             entry->code(), entry->interpreter_tail_entry_thunk(),
@@ -1826,11 +1823,10 @@ def run(): return reduce(subtract, [10, 2, 3])
             CodeObject *code = fixture.code_object(name);
             auto result = compile_jit_code(*fixture.thread(), *code);
             ASSERT_TRUE(result);
-            JitCodeObject *compiled(result.value());
-            ScopedRoot compiled_root(*fixture.thread(),
-                                     HeapReferenceSlot(&compiled));
+            StackHeapRoot<JitCodeObject> compiled(fixture.thread(),
+                                                  result.value());
             publish_with_safepoint_on_compiled_entry(*fixture.thread(), *code,
-                                                     *compiled);
+                                                     *compiled.get());
             Value function =
                 code->get_defining_module().extract()->get_own_property(
                     interned_string(name));
@@ -1948,10 +1944,9 @@ def run(fail):
         CodeObject *target = fixture.code_object(L"target");
         auto result = compile_jit_code(*thread, *target);
         ASSERT_TRUE(result);
-        JitCodeObject *compiled(result.value());
-        ScopedRoot compiled_root(*fixture.thread(),
-                                 HeapReferenceSlot(&compiled));
-        publish_with_safepoint_on_compiled_entry(*thread, *target, *compiled);
+        StackHeapRoot<JitCodeObject> compiled(fixture.thread(), result.value());
+        publish_with_safepoint_on_compiled_entry(*thread, *target,
+                                                 *compiled.get());
 
         struct Observation
         {
@@ -2092,10 +2087,10 @@ def probe():
         CodeObject *identity = fixture.code_object(L"identity");
         auto compilation = compile_jit_code(*thread, *identity);
         ASSERT_TRUE(compilation);
-        JitCodeObject *compiled(compilation.value());
-        ScopedRoot compiled_root(*fixture.thread(),
-                                 HeapReferenceSlot(&compiled));
-        publish_with_safepoint_on_compiled_entry(*thread, *identity, *compiled);
+        StackHeapRoot<JitCodeObject> compiled(fixture.thread(),
+                                              compilation.value());
+        publish_with_safepoint_on_compiled_entry(*thread, *identity,
+                                                 *compiled.get());
 
         TValue<String> target =
             thread->make_object_value<String>(L"JIT return value");

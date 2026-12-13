@@ -2,7 +2,6 @@
 #include "builtin_types/float.h"
 #include "gc/clover_heap_adapter.h"
 #include "memory/root.h"
-#include "memory/scoped_root.h"
 #include "object_model/function.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"

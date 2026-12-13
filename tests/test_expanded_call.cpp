@@ -27,13 +27,13 @@ namespace
         void load(const wchar_t *source)
         {
             inputs = context.run_file(source);
-            ASSERT_FALSE(inputs.is_exception_marker());
-            ASSERT_TRUE(has_native_layout<Tuple>(inputs));
+            ASSERT_FALSE(inputs.value().is_exception_marker());
+            ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
         }
 
         Value input(size_t idx) const
         {
-            return inputs.get_ptr<Tuple>()->item_unchecked(idx);
+            return inputs.value().get_ptr<Tuple>()->item_unchecked(idx);
         }
 
         TValue<Function> function() const
@@ -67,8 +67,7 @@ namespace
 
         test::VmTestContext context;
         ThreadState::ActivationScope activation{context.thread()};
-        Value inputs{Value::None()};
-        ScopedRoot inputs_root{*context.thread(), HeapReferenceSlot(&inputs)};
+        RegisteredRoot<> inputs{context.thread(), Value::None()};
     };
 }  // namespace
 
@@ -292,30 +291,32 @@ namespace
             ASSERT_TRUE(code.emit_return(0));
             auto function = code.finalize_immortal_function(&context.vm());
             ASSERT_FALSE(function.has_exception());
-            caller = Optional<TValue<Function>>::some(function.value());
+            caller_root = Optional<TValue<Function>>::some(function.value());
         }
 
         void load(const wchar_t *source)
         {
             inputs = context.run_file(source);
-            ASSERT_FALSE(inputs.is_exception_marker());
-            ASSERT_TRUE(has_native_layout<Tuple>(inputs));
+            ASSERT_FALSE(inputs.value().is_exception_marker());
+            ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
         }
 
         Value input(size_t idx) const
         {
-            return inputs.get_ptr<Tuple>()->item_unchecked(idx);
+            return inputs.value().get_ptr<Tuple>()->item_unchecked(idx);
         }
+
+        TValue<Function> caller() const { return caller_root.value().value(); }
 
         Value call()
         {
-            return context.thread()->call_clovervm_function(
-                caller.value(), input(0), input(1), input(2));
+            return context.thread()->call_clovervm_function(caller(), input(0),
+                                                            input(1), input(2));
         }
 
         ExpandedCallInlineCache &cache()
         {
-            return caller.value()
+            return caller()
                 .extract()
                 ->code_object.extract()
                 ->inline_caches.expanded_call_caches[0];
@@ -339,15 +340,14 @@ namespace
                     ->get_defining_module()
                     .extract(),
                 context.vm().get_or_create_interned_string_value(L"expanded"),
-                caller.value().raw_value()));
+                caller().raw_value()));
         }
 
         test::VmTestContext context;
         ThreadState::ActivationScope activation{context.thread()};
-        Optional<TValue<Function>> caller;
-        ScopedRoot caller_root{*context.thread(), HeapReferenceSlot(&caller)};
-        Value inputs{Value::None()};
-        ScopedRoot inputs_root{*context.thread(), HeapReferenceSlot(&inputs)};
+        RegisteredRoot<Optional<TValue<Function>>> caller_root{
+            context.thread()};
+        RegisteredRoot<> inputs{context.thread(), Value::None()};
     };
     class ExpandedMethodCallExecution : public ExpandedCallExecution
     {
@@ -379,7 +379,7 @@ namespace
             ASSERT_TRUE(code.emit_return(0));
             auto function = code.finalize_immortal_function(&context.vm());
             ASSERT_FALSE(function.has_exception());
-            caller = Optional<TValue<Function>>::some(function.value());
+            caller_root = Optional<TValue<Function>>::some(function.value());
         }
 
         uint32_t pair_reg;
@@ -390,7 +390,7 @@ namespace
 
 TEST_F(ExpandedMethodCallExecution, BytecodeDescribesPairAndTransportInputs)
 {
-    CodeObject *code = caller.value().extract()->code_object.extract();
+    CodeObject *code = caller().extract()->code_object.extract();
     BytecodeDecoder decoder(*code);
     const auto &instructions = decoder.blocks().front().instructions();
     auto found = std::find_if(instructions.begin(), instructions.end(),
@@ -440,7 +440,7 @@ holder.method = callable_value
 (Bound(), (7,), {'flag': 13}, plain, holder, callable_value, target)
 )");
     auto invoke = [&](Value base) {
-        return context.thread()->call_clovervm_function(caller.value(), base,
+        return context.thread()->call_clovervm_function(caller(), base,
                                                         input(1), input(2));
     };
     Value bound = input(0);
@@ -557,7 +557,7 @@ def check(result): return result[0] is args and result[1] is keys
 (f, args, keys, check)
 )");
     check();
-    const auto &cache = caller.value()
+    const auto &cache = caller()
                             .extract()
                             ->code_object.extract()
                             ->inline_caches.expanded_call_caches[0];
@@ -667,15 +667,14 @@ def verify(value): return value.value == 14
         context.vm().get_or_create_interned_string_value(L"b"),
         Value::from_smi(4));
     StackRoot<Value> second(
-        context.thread(),
-        context.thread()->call_clovervm_function(caller.value(), input(0),
-                                                 input(1), keys.raw_value()));
+        context.thread(), context.thread()->call_clovervm_function(
+                              caller(), input(0), input(1), keys.raw_value()));
     ASSERT_FALSE(second.value().is_exception_marker());
     EXPECT_NE(first.value(), second.value());
     EXPECT_EQ(Value::True(), context.thread()->call_clovervm_function(
                                  TValue<Function>::from_value_assumed(input(4)),
                                  second.value()));
-    const auto &cache = caller.value()
+    const auto &cache = caller()
                             .extract()
                             ->code_object.extract()
                             ->inline_caches.expanded_call_caches[0];
@@ -712,7 +711,7 @@ def check(result): return result == 30
 
 TEST_F(ExpandedCallExecution, BytecodeMetadataDescribesAdjacentInputsAndCache)
 {
-    CodeObject *code = caller.value().extract()->code_object.extract();
+    CodeObject *code = caller().extract()->code_object.extract();
     BytecodeDecoder decoder(*code);
     bool found = false;
     for(const auto &block: decoder.blocks())
@@ -771,7 +770,7 @@ def f(a): return a
 )");
     EXPECT_EQ(Value::from_smi(3), call());
     ASSERT_NE(nullptr, cache().binding_plan);
-    CodeObject *code = caller.value().extract()->code_object.extract();
+    CodeObject *code = caller().extract()->code_object.extract();
     InlineCacheTables copied = code->inline_caches;
     auto &clone = copied.expanded_call_caches[0];
     ASSERT_NE(nullptr, clone.binding_plan);
@@ -818,8 +817,8 @@ def f(a): return a
     for(size_t i = 0; i < 2; ++i)
     {
         EXPECT_TRUE(context.thread()
-                        ->call_clovervm_function(caller.value(), input(0),
-                                                 input(1), input(3 + i))
+                        ->call_clovervm_function(caller(), input(0), input(1),
+                                                 input(3 + i))
                         .is_exception_marker());
         EXPECT_EQ(std::wstring(messages[i]),
                   string_as_wchar_t(test::native_exception_message(
@@ -827,9 +826,8 @@ def f(a): return a
         context.thread()->clear_pending_exception();
         EXPECT_EQ(installed, cache().binding_plan.get());
     }
-    EXPECT_EQ(Value::from_smi(7),
-              context.thread()->call_clovervm_function(caller.value(), input(0),
-                                                       input(1), input(5)));
+    EXPECT_EQ(Value::from_smi(7), context.thread()->call_clovervm_function(
+                                      caller(), input(0), input(1), input(5)));
     EXPECT_EQ(installed, cache().binding_plan.get());
 }
 
@@ -842,9 +840,8 @@ def collect(*args, **kwargs): return kwargs['a'] + 10
 )");
     EXPECT_EQ(Value::from_smi(3), call());
     ASSERT_NE(nullptr, cache().binding_plan);
-    EXPECT_EQ(Value::from_smi(13),
-              context.thread()->call_clovervm_function(caller.value(), input(3),
-                                                       input(1), input(2)));
+    EXPECT_EQ(Value::from_smi(13), context.thread()->call_clovervm_function(
+                                       caller(), input(3), input(1), input(2)));
     EXPECT_EQ(nullptr, cache().binding_plan);
     EXPECT_EQ(Value::from_smi(3), call());
     EXPECT_NE(nullptr, cache().binding_plan);
@@ -866,7 +863,7 @@ def f(a=1, b=2): return a + b
         context.vm().get_or_create_interned_string_value(L"b"),
         Value::from_smi(8));
     EXPECT_EQ(Value::from_smi(15),
-              context.thread()->call_clovervm_function(caller.value(), input(0),
+              context.thread()->call_clovervm_function(caller(), input(0),
                                                        positional.raw_value(),
                                                        keywords.raw_value()));
 }

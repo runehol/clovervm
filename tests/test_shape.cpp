@@ -370,14 +370,15 @@ TEST(NativeAllocationValidationDeathTest, RejectsMismatchedZeroSlotLayouts)
     EXPECT_DEATH(context.thread()->make_internal_raw<Float>(
                      context.vm().list_class(), 1.5),
                  "instance_native_layout_id");
-    Shape *mismatched(Shape::make_root_with_descriptors(
-        TValue<ClassObject>::from_oop(context.vm().float_class()), nullptr, 0,
-        0, 0, Slice::kInlineSlotCount, mutable_attribute_shape_flags()));
-    ScopedRoot mismatched_root(*context.thread(),
-                               HeapReferenceSlot(&mismatched));
-    EXPECT_DEATH(context.thread()->make_internal_raw<Slice>(
-                     mismatched, Value::None(), Value::None(), Value::None()),
-                 "instance_native_layout_id");
+    StackHeapRoot<Shape> mismatched(
+        context.thread(),
+        Shape::make_root_with_descriptors(
+            TValue<ClassObject>::from_oop(context.vm().float_class()), nullptr,
+            0, 0, 0, Slice::kInlineSlotCount, mutable_attribute_shape_flags()));
+    EXPECT_DEATH(
+        context.thread()->make_internal_raw<Slice>(
+            mismatched.get(), Value::None(), Value::None(), Value::None()),
+        "instance_native_layout_id");
 }
 
 TEST(NativeAllocationValidationDeathTest, RejectsBootstrapAndShapeMismatch)

@@ -297,16 +297,16 @@ TEST(KeywordCallInlineCache, copy_clones_keyword_destination_registers)
     ThreadState::ActivationScope activation(context.thread());
     StackRoot<Value> target(context.thread(), context.run_file(L"[]"));
     ASSERT_TRUE(target.value().is_ptr());
-    ValidityCell *cell{context.thread()->make_internal_raw<ValidityCell>(
-        ValidityCellDependencyMutability::Mutable)};
-    ScopedRoot cell_root(*context.thread(), HeapReferenceSlot(&cell));
+    StackHeapRoot<ValidityCell> cell{
+        context.thread(), context.thread()->make_internal_raw<ValidityCell>(
+                              ValidityCellDependencyMutability::Mutable)};
 
     InlineCacheTables live_tables;
     live_tables.keyword_call_caches.emplace_back();
     KeywordCallInlineCache &live = live_tables.keyword_call_caches[0];
     live.receiver_binding = ReceiverBinding::PrependCallable;
     live.guard = CallTargetGuard::receiver_shape(
-        target.value().get_ptr()->get_shape(), cell);
+        target.value().get_ptr()->get_shape(), cell.get());
     live.n_kw_args = 3;
     live.keyword_dest_regs = std::make_unique<int8_t[]>(live.n_kw_args);
     live.keyword_dest_regs[0] = -1;

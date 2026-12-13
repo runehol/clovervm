@@ -98,7 +98,7 @@ bitmaps and repair weak links while leaving allocation state unchanged.
   2,559 full Debug tests. [Initializer trace test](../tests/test_native_module_build.cpp)
 - [x] Trace a scoped native root and its child while registered. Verify both
   disappear from the marks after registration ends.
-  [Scoped root test](../tests/test_scoped_root.cpp)
+  [Scoped root test](../tests/test_root.cpp)
 - [x] Trace both pending exception representations at the handler-selector
   poll. Verify the ordinary exception and its payload, and the compact
   StopIteration payload with the superseded object unmarked.

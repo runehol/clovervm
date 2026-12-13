@@ -4,7 +4,6 @@
 #include "memory/native_root_slots.h"
 #include "memory/root.h"
 #include "memory/root_policy.h"
-#include "memory/scoped_root.h"
 #include "memory/slab_allocator.h"
 #include "memory/slab_pool.h"
 #include "object_model/validity_cell.h"
@@ -23,10 +22,6 @@
 
 using namespace cl;
 
-static_assert(!std::is_copy_constructible_v<ScopedRoot>);
-static_assert(!std::is_copy_assignable_v<ScopedRoot>);
-static_assert(!std::is_move_constructible_v<ScopedRoot>);
-static_assert(!std::is_move_assignable_v<ScopedRoot>);
 static_assert(!std::is_constructible_v<StackRoot<Value>, Value>);
 
 namespace
@@ -121,7 +116,7 @@ namespace
         !std::is_move_constructible_v<RegisteredBorrowedStorage<Value>>);
 }  // namespace
 
-TEST(RootPolicy, MixedStackSlotsAndLegacyRoots)
+TEST(RootPolicy, MixedStackAndRegisteredSlots)
 {
     test::VmTestContext context;
     auto *thread = context.thread();
@@ -139,7 +134,7 @@ TEST(RootPolicy, MixedStackSlotsAndLegacyRoots)
                 (std::vector<HeapObject *>{first.extract(), second.extract()}),
                 native_roots(*thread));
             Value external = first.raw_value();
-            ScopedRoot legacy(*thread, HeapReferenceSlot(&external));
+            RegisteredBorrowedRoot<> registered(thread, &external);
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 if(slot.load_pointer() == first.extract())
                     slot.rewrite_pointer(second.extract());
@@ -385,87 +380,7 @@ TEST(Root, ReadsRewrittenSlotWithoutAnActiveThread)
     EXPECT_EQ(second.raw_value(), root.raw_value());
 }
 
-TEST(ScopedRoot, NestedScopesRestorePreviousChain)
-{
-    test::VmTestContext context;
-    ThreadState &thread = *context.thread();
-    auto first = context.vm().get_or_create_interned_string_value(L"first");
-    auto second = context.vm().get_or_create_interned_string_value(L"second");
-    Value outer = first.raw_value();
-    Value inner = second.raw_value();
-    EXPECT_TRUE(native_roots(thread).empty());
-    {
-        ScopedRoot root(thread, HeapReferenceSlot(&outer));
-        EXPECT_EQ((std::vector<HeapObject *>{first.extract()}),
-                  native_roots(thread));
-        {
-            ScopedRoot nested(thread, HeapReferenceSlot(&inner));
-            EXPECT_EQ(
-                (std::vector<HeapObject *>{second.extract(), first.extract()}),
-                native_roots(thread));
-        }
-        EXPECT_EQ((std::vector<HeapObject *>{first.extract()}),
-                  native_roots(thread));
-    }
-    EXPECT_TRUE(native_roots(thread).empty());
-}
-
-TEST(ScopedRoot, EarlyReturnRestoresChainIndependentlyOfActiveThread)
-{
-    test::VmTestContext context;
-    ThreadState &thread = *context.thread();
-    Value cell = Value::None();
-    ScopedRoot outer(thread, HeapReferenceSlot(&cell));
-    auto enter = [&] {
-        ThreadState::NoActiveThreadScope no_active_thread;
-        Value temporary = Value::from_smi(1);
-        ScopedRoot inner(thread, HeapReferenceSlot(&temporary));
-        EXPECT_EQ(2u, native_roots(thread).size());
-        return;
-    };
-    enter();
-    EXPECT_EQ(1u, native_roots(thread).size());
-}
-
-TEST(ScopedRoot, ThreadChainsAreIndependent)
-{
-    test::VmTestContext first;
-    test::VmTestContext second;
-    Value cell = Value::None();
-    {
-        ScopedRoot first_root(*first.thread(), HeapReferenceSlot(&cell));
-        EXPECT_EQ(1u, native_roots(*first.thread()).size());
-        EXPECT_TRUE(native_roots(*second.thread()).empty());
-        {
-            ScopedRoot second_root(*second.thread(), HeapReferenceSlot(&cell));
-            EXPECT_EQ(1u, native_roots(*first.thread()).size());
-            EXPECT_EQ(1u, native_roots(*second.thread()).size());
-        }
-        EXPECT_EQ(1u, native_roots(*first.thread()).size());
-        EXPECT_TRUE(native_roots(*second.thread()).empty());
-    }
-    EXPECT_TRUE(native_roots(*first.thread()).empty());
-}
-
-TEST(ScopedRoot, ReadsCurrentCellAndAcceptsInlineAndNullValues)
-{
-    test::VmTestContext context;
-    Value value = Value::from_smi(42);
-    HeapObject *pointer = nullptr;
-    ScopedRoot value_root(*context.thread(), HeapReferenceSlot(&value));
-    ScopedRoot pointer_root(*context.thread(), HeapReferenceSlot(&pointer));
-    EXPECT_EQ((std::vector<HeapObject *>{nullptr, nullptr}),
-              native_roots(*context.thread()));
-    EXPECT_EQ(Value::from_smi(42), value);
-    EXPECT_EQ(nullptr, pointer);
-
-    auto string = context.vm().get_or_create_interned_string_value(L"now-live");
-    value = string.raw_value();
-    EXPECT_EQ((std::vector<HeapObject *>{nullptr, string.extract()}),
-              native_roots(*context.thread()));
-}
-
-TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
+TEST(Root, RewritesEveryAliasedCellWithoutOwnershipChanges)
 {
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
@@ -475,9 +390,9 @@ TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
     Value value = original.raw_value();
     Float *pointer = original.extract();
     TValue<Float> owner(original);
-    ScopedRoot value_root(thread, HeapReferenceSlot(&value));
-    ScopedRoot pointer_root(thread, HeapReferenceSlot(&pointer));
-    ScopedRoot owner_root(thread, HeapReferenceSlot(&owner));
+    RegisteredBorrowedRoot<> value_root(&thread, &value);
+    RegisteredBorrowedHeapRoot<Float> pointer_root(&thread, &pointer);
+    RegisteredBorrowedRoot<TValue<Float>> owner_root(&thread, &owner);
 
     size_t visits = 0;
     thread.visit_native_root_slots([&](HeapReferenceSlot slot) {
@@ -502,7 +417,7 @@ TEST(ScopedRoot, RewritesEveryAliasedCellWithoutOwnershipChanges)
     EXPECT_EQ(original.extract(), owner.extract());
 }
 
-TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
+TEST(Root, SafepointTraceTracksRegistrationLifetime)
 {
     test::VmTestContext context;
     VirtualMachine &vm = context.vm();
@@ -561,7 +476,7 @@ TEST(ScopedRoot, SafepointTraceTracksRegistrationLifetime)
     };
 
     {
-        ScopedRoot root(thread, HeapReferenceSlot(&cell));
+        RegisteredBorrowedRoot<> root(&thread, &cell);
         TraceExpectation registered{list, child.as.ptr, true, unrooted_list,
                                     unrooted_child.as.ptr};
         check_at_poll(registered);

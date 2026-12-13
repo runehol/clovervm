@@ -2,7 +2,6 @@
 #include "bytecode/code_object_builder.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
-#include "memory/scoped_root.h"
 #include "test_helpers.h"
 #include "thread_roots.h"
 

@@ -377,7 +377,7 @@ separate from the storage change so the latter can be reviewed in isolation.
   enumerating the existing ScopedRoot chain until its last caller is gone.
   Check all inventories at thread teardown and in
   [pop_thread_for_testing](../src/runtime/virtual_machine.cpp).
-- [x] Exercise [native root enumeration](../tests/test_scoped_root.cpp)
+- [x] Exercise [native root enumeration](../tests/test_root.cpp)
   with mixed stack types, LIFO violations, out-of-order map removal,
   duplicate registrations, two addresses holding the same object, map
   growth and separate threads. Verify one visit per map key, a surviving
@@ -470,7 +470,7 @@ renames. Follow the [runtime instructions](../src/runtime/AGENTS.md).
   [membership benchmark](../benchmark/descriptor_attributes.py) changed
   by less than 0.3% in each order. Descriptor-backed binary throughput
   fell 1.6% across pooled medians.
-- [ ] **4d.** Classify each remaining ScopedRoot use by the cell read after re-entry.
+- [x] **4d.** Classify each remaining ScopedRoot use by the cell read after re-entry.
   Prefer an owned stack root for locals and reload through it. Use registered
   borrowing where the original cell must be repaired and native map
   allocation is acceptable. Use a pure view only when an independent
