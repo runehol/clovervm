@@ -259,9 +259,11 @@ TEST(ImportSystem, ImportModuleAbsoluteLoadsExistingSourceTreeModule)
     TValue<String> name = module_name(context, L"assignment");
     Value imported = import_module_absolute(context.thread(), name);
     ASSERT_TRUE(has_native_layout<ModuleObject>(imported));
-    ModuleObject *module = imported.get_ptr<ModuleObject>();
-
-    EXPECT_EQ(imported, sys_modules_get(context, name));
+    StackRoot<TValue<ModuleObject>> owner(
+        context.thread(), TValue<ModuleObject>::from_value_assumed(imported));
+    Value cached = sys_modules_get(context, name);
+    EXPECT_EQ(owner.raw_value(), cached);
+    ModuleObject *module = owner.extract();
     EXPECT_EQ(L"assignment",
               value_as_wstring(module_attr(context, module, L"__name__")));
     EXPECT_EQ(Value::None(), module_attr(context, module, L"__doc__"));
@@ -507,15 +509,17 @@ TEST(ImportSystem, ImportModuleAbsoluteUsesCachedModuleWithoutReexecution)
     TValue<String> name = module_name(context, L"assignment");
     Value first = import_module_absolute(context.thread(), name);
     ASSERT_TRUE(has_native_layout<ModuleObject>(first));
-    ModuleObject *module = first.get_ptr<ModuleObject>();
-    ASSERT_TRUE(module
+    StackRoot<TValue<ModuleObject>> module(
+        context.thread(), TValue<ModuleObject>::from_value_assumed(first));
+    ASSERT_TRUE(module.extract()
                     ->set_own_property(module_name(context, L"marker"),
                                        Value::from_smi(99))
                     .value());
 
     Value second = import_module_absolute(context.thread(), name);
-    EXPECT_EQ(first, second);
-    EXPECT_EQ(Value::from_smi(99), module_attr(context, module, L"marker"));
+    EXPECT_EQ(module.raw_value(), second);
+    EXPECT_EQ(Value::from_smi(99),
+              module_attr(context, module.extract(), L"marker"));
 }
 
 TEST(ImportSystem, ImportModuleAbsoluteAllowsSelfImportDuringExecution)
@@ -580,19 +584,21 @@ TEST(ImportSystem, ImportModuleAbsoluteLoadsDottedModuleAndBindsParentAttribute)
     Value imported = import_module_absolute(context.thread(),
                                             module_name(context, L"pkg.mod"));
     ASSERT_TRUE(has_native_layout<ModuleObject>(imported));
-    ModuleObject *child = imported.get_ptr<ModuleObject>();
-    EXPECT_EQ(L"pkg.mod",
-              value_as_wstring(module_attr(context, child, L"__name__")));
-    EXPECT_EQ(L"pkg",
-              value_as_wstring(module_attr(context, child, L"__package__")));
-    EXPECT_EQ(Value::from_smi(42), module_attr(context, child, L"value"));
+    StackRoot<TValue<ModuleObject>> child(
+        context.thread(), TValue<ModuleObject>::from_value_assumed(imported));
+    EXPECT_EQ(L"pkg.mod", value_as_wstring(module_attr(context, child.extract(),
+                                                       L"__name__")));
+    EXPECT_EQ(L"pkg", value_as_wstring(module_attr(context, child.extract(),
+                                                   L"__package__")));
+    EXPECT_EQ(Value::from_smi(42),
+              module_attr(context, child.extract(), L"value"));
 
     Value parent_value = sys_modules_get(context, module_name(context, L"pkg"));
     ASSERT_TRUE(has_native_layout<ModuleObject>(parent_value));
     ModuleObject *parent = parent_value.get_ptr<ModuleObject>();
-    EXPECT_EQ(imported, module_attr(context, parent, L"mod"));
-    EXPECT_EQ(imported,
-              sys_modules_get(context, module_name(context, L"pkg.mod")));
+    EXPECT_EQ(child.raw_value(), module_attr(context, parent, L"mod"));
+    Value cached = sys_modules_get(context, module_name(context, L"pkg.mod"));
+    EXPECT_EQ(child.raw_value(), cached);
 }
 
 TEST(ImportSystem, ImportModuleAbsoluteRaisesModuleNotFoundForMiss)
