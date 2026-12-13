@@ -41,11 +41,11 @@ TEST(HeapObjectHeader, EightByteLayoutKeepsFloatPayloadAndStride)
     EXPECT_EQ(8u, alignof(HeapObject));
     EXPECT_EQ(8u, sizeof(HeapHeader));
     EXPECT_EQ(8u, alignof(HeapHeader));
-    HeapHeader header(NativeLayoutId::TestOnly, 0xbeef);
+    HeapHeader header(NativeLayoutId::TestOnly, 0x1234beef);
     HeaderBytes expected{0x02, static_cast<uint8_t>(NativeLayoutId::TestOnly),
-                         0xef, 0xbe,
                          0,    0,
-                         0,    0};
+                         0xef, 0xbe,
+                         0x34, 0x12};
     EXPECT_EQ(expected, std::bit_cast<HeaderBytes>(header));
     EXPECT_EQ(32u, sizeof(Float));
     EXPECT_EQ(24u, Float::value_offset());
@@ -61,7 +61,7 @@ TEST(HeapObjectHeader, ConstructorsInitializeOldGeneration)
     EXPECT_EQ(0x02u, std::bit_cast<HeaderBytes>(bootstrap)[0]);
     EXPECT_EQ(HeapGenerationState::Old, bootstrap.generation_state());
     EXPECT_EQ(NativeLayoutId::Invalid, bootstrap.native_layout_id());
-    EXPECT_EQ(0u, bootstrap.native_layout_aux_count_value());
+    EXPECT_EQ(0u, bootstrap.property_slot_count());
 
     HeapObject ordinary(NativeLayoutId::TestOnly, 0xabcd);
     EXPECT_FALSE(ordinary.is_forwarded());
@@ -69,14 +69,14 @@ TEST(HeapObjectHeader, ConstructorsInitializeOldGeneration)
     EXPECT_EQ(0x02u, std::bit_cast<HeaderBytes>(ordinary)[0]);
     EXPECT_EQ(HeapGenerationState::Old, ordinary.generation_state());
     EXPECT_EQ(NativeLayoutId::TestOnly, ordinary.native_layout_id());
-    EXPECT_EQ(0xabcdu, ordinary.native_layout_aux_count_value());
+    EXPECT_EQ(0xabcdu, ordinary.property_slot_count());
 }
 
 TEST(HeapObjectHeader, GenerationUpdatesPreserveOtherState)
 {
     for(HeapGenerationState generation: generations)
     {
-        HeapHeader object(NativeLayoutId::TestOnly, 0xbeef);
+        HeapHeader object(NativeLayoutId::TestOnly, 0x1234beef);
         set_state_byte(object, state_byte(object) | 0xe0);  // Spare bits 5–7.
         object.make_non_moving();
         object.set_generation(generation);
@@ -90,7 +90,7 @@ TEST(HeapObjectHeader, GenerationUpdatesPreserveOtherState)
             EXPECT_EQ(0xe4u, state_byte(object) & 0xfc);
         }
         EXPECT_EQ(NativeLayoutId::TestOnly, object.native_layout());
-        EXPECT_EQ(0xbeefu, object.aux_count());
+        EXPECT_EQ(0x1234beefu, object.property_slot_count());
     }
 }
 
@@ -98,7 +98,7 @@ TEST(HeapObjectHeader, NonMovingMarkIsIdempotentAndPreservesNormalMetadata)
 {
     for(HeapGenerationState generation: generations)
     {
-        HeapHeader header(NativeLayoutId::TestOnly, 0xbeef);
+        HeapHeader header(NativeLayoutId::TestOnly, 0x1234beef);
         header.set_generation(generation);
         set_state_byte(header, state_byte(header) | 0xe0);
         HeaderBytes expected = std::bit_cast<HeaderBytes>(header);
@@ -144,7 +144,7 @@ TEST(HeapObjectHeader, ForwardingPreservesGenerationAndRecoversExactPointer)
             reinterpret_cast<HeapObject *>(target_storage.data() + offset);
         for(HeapGenerationState generation: generations)
         {
-            HeapHeader source(NativeLayoutId::TestOnly, 0xbeef);
+            HeapHeader source(NativeLayoutId::TestOnly, 0x1234beef);
             source.set_generation(generation);
             // Spare flags must not leak into the target.
             set_state_byte(source, state_byte(source) | 0xe0);
@@ -202,8 +202,8 @@ TEST(HeapObjectHeaderDeathTest, NormalOnlyAccessorsRejectForwardedHeaders)
     EXPECT_EQ(destination, source.forwarding_target());
     EXPECT_DEATH(source.make_non_moving(), "!is_forwarded");
     EXPECT_DEATH((void)source.native_layout(), "!is_forwarded");
-    EXPECT_DEATH((void)source.aux_count(), "!is_forwarded");
-    EXPECT_DEATH(source.set_aux_count(0), "!is_forwarded");
+    EXPECT_DEATH((void)source.property_slot_count(), "!is_forwarded");
+    EXPECT_DEATH(source.set_property_slot_count(0), "!is_forwarded");
     EXPECT_DEATH(source.set_generation(HeapGenerationState::Young),
                  "!is_forwarded");
     EXPECT_DEATH(source.install_forwarding_target(destination),

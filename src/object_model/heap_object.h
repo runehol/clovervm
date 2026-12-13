@@ -16,8 +16,9 @@ namespace cl
     public:
         HeapObject() : header_(NativeLayoutId::Invalid) {}
 
-        explicit HeapObject(NativeLayoutId layout, uint16_t aux = 0)
-            : header_(layout, aux)
+        explicit HeapObject(NativeLayoutId layout,
+                            uint32_t property_slot_count = 0)
+            : header_(layout, property_slot_count)
         {
             assert(layout != NativeLayoutId::Invalid);
         }
@@ -27,14 +28,14 @@ namespace cl
             return header_.native_layout();
         }
 
-        uint16_t native_layout_aux_count_value() const
+        uint32_t property_slot_count() const
         {
-            return header_.aux_count();
+            return header_.property_slot_count();
         }
 
-        void set_native_layout_aux_count(uint16_t count)
+        void set_property_slot_count(uint32_t count)
         {
-            header_.set_aux_count(count);
+            header_.set_property_slot_count(count);
         }
 
         HeapGenerationState generation_state() const

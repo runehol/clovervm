@@ -71,7 +71,7 @@ namespace
     void expect_unchanged_payload(HeapObject *source,
                                   std::span<const std::byte> before)
     {
-        // Never ask a forwarded source for layout or auxiliary metadata.
+        // Never ask a forwarded source for layout or property slot count.
         EXPECT_EQ(0, std::memcmp(before.data(),
                                  reinterpret_cast<std::byte *>(source) +
                                      sizeof(HeapObject),
@@ -825,7 +825,7 @@ namespace
     TEST(GCRealLayoutEvacuation,
          CapacityTailEdgesSurviveGrowthAndSourceDisposal)
     {
-        constexpr uint32_t capacity = DefaultSlabSize / sizeof(Value) + 1;
+        constexpr uint32_t capacity = 65536;
         SlabPool pool;
         BumpHeap old(pool, value_refcounted_ptr_tag);
         StableHeap non_moving(pool);

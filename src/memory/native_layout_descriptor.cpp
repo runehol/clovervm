@@ -31,7 +31,7 @@ namespace cl
             else if constexpr(std::is_same_v<T, Instance>)
             {
                 return capacity >= T::kPredefinedInlineSlotCount &&
-                       capacity <= UINT16_MAX;
+                       capacity <= INT32_MAX;
             }
             else if constexpr(std::is_base_of_v<InlineSlotObject, T>)
             {

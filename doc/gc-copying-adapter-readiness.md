@@ -37,10 +37,10 @@ These preparatory changes do not require a nursery or physical relocation.
 
 | Current code | Established | Still missing for copying |
 |---|---|---|
-| [HeapObject](../src/object_model/heap_object.h) | Contains standalone eight-byte HeapHeader with generation/lifecycle/native-ID/aux/RC and tested forwarding encoding | Runtime source-space selection, remembered coverage, and admitted production forwarding |
+| [HeapObject](../src/object_model/heap_object.h) | Contains standalone eight-byte HeapHeader with GC state, native layout ID, property slot count and tested forwarding encoding | Runtime source-space selection, remembered coverage, and admitted production forwarding |
 | [EvacuationSources](../src/gc/evacuation_sources.h) | Collection-local page table with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission |
 | [Layout descriptors](../src/memory/native_layout_descriptor.h) | Unified allocation/copy query, ordinary strong spans, custom strong and weak hooks | Explicit relocation admission and forwarding-safe metadata contract |
-| [Instance](../src/object_model/instance.cpp) | Shape-derived capacity, aux-counted lazy initialized prefix | Forwarding-safe metadata contract during real copying |
+| [Instance](../src/object_model/instance.cpp) | Shape-derived capacity, property-counted lazy initialized prefix | Forwarding-safe metadata contract during real copying |
 | [Array backings](../src/object_model/vm_array_backing.h) | Live reference backings have local capacity counts; raw backings copy full byte storage; old-count zeroing is RC bookkeeping | Relocation admission; no retired-backing copy requirement |
 | [SlabAllocator](../src/memory/slab_allocator.h) | Aligned mappings, backpointers and role-specific bitmaps | Collector-only ownership/publication protocol |
 | [BumpHeap](../src/memory/bump_heap.h) | Reserves raw bytes, visits slabs, and returns them to its pool | Runtime ownership transfer, source-role lifecycle, and publication |
@@ -54,17 +54,8 @@ encoding. Stable is not synonymous with immortal or interned.
 
 ## Implemented Transitional Header
 
-The accepted representation is now specified in
-[GC Object Header](gc-object-header.md). The RC transition stays eight bytes:
-one byte of GC state, one byte of native-layout ID, two bytes of aux count, and
-four bytes of RC. The implemented encoding keeps generation in bits 0--1,
-uses bit 2 for per-object NonMoving, reserves normal bits 3--4 as zero so pointer
-tags `0x08`/`0x10` identify forwarding, leaves bit 5 spare, and retains normal RC
-lifecycle in bits 6--7. The allocation path sets NonMoving for
-immortal objects and layouts declaring `native_destroy` before publication.
-Shared construction leaves mobility to the caller.
-Initialization remains Old/Normal. Nursery/copying remain disabled; the bit
-alone does not establish production movement admission.
+The [eight-byte header](gc-object-header.md) holds a byte of GC state, one
+byte of native layout ID, two reserved bytes and a 32-bit property slot count.
 
 A forwarding store replaces the header with the encoded target address plus
 the source generation, with no explicit forwarded flag. A valid tagged target
@@ -73,27 +64,15 @@ masks only bits 0--1; generation remains a byte
 load and low-two-bit mask in both forms. The source may be Young while its
 destination is Old; callers must not substitute the destination generation.
 
-RC, lifecycle, native ID, aux count, and normal spare state are still overwritten.
-Production forwarding waits until RC ownership and ZCT processing have
-been retired. Isolated tests keep disposable sources out of RC reclamation.
+Read layout and property slot count before forwarding. For `OverflowSlots`,
+this includes the capacity used for scanning and copying. Consult the
+destination for those fields after forwarding.
 
-After RC retirement, the final eight-byte normal header has a one-byte GC state,
-one reserved byte, a 16-bit native-layout ID, and a 32-bit aux count. Forwarding
-overwrites that entire header. The final wider fields require an explicit later
-migration; the first RC transition preserves the native-ID/aux widths but moves
-their offsets and RC's offset to fit the new state byte.
-Source selection, layout inspection, and weak resolution must be compatible
-with loss of the normal source metadata after forwarding. This does not approve
-production forwarding or settle the remaining relocation/lifetime gates.
-
-The transitional header has eight-byte size and alignment, with RC at
-offset four. Participating stable slabs keep scratch marks inline. The
+Participating stable slabs keep scratch marks inline. The
 adapter tracks visited immortal owners separately.
 
-NonMoving is a one-way placement property. Today the VM sets it on immortal
-objects and the tracked allocation path sets it on native destructor layouts.
-The tracing build will initially use stable placement for every collectible
-object. Once movement is enabled, a movable string or backing may need stable
+NonMoving is a one-way placement property. The VM sets it on both immortal
+and stable objects. Once movement is enabled, a movable string or backing may need stable
 promotion before exposure. Mark the destination NonMoving and repair incoming
 references before exposing its address. Pinning and the C API wrapper policy
 remain separate design questions.
@@ -102,7 +81,7 @@ remain separate design questions.
 
 `Instance::object_size_in_bytes()` reads `get_shape()->get_inline_slot_capacity()`.
 The transitional and final forwarding representations overwrite normal header metadata. Layout
-queries must not depend on native-ID/aux fields remaining available in a
+queries must not depend on layout ID or property slot count remaining available in a
 forwarded source. Source generation and its former movable state remain readable.
 Initially Shape is non-moving, so reading scalar capacity does not require
 following Shape forwarding or recursively tracing its outgoing references.
@@ -119,7 +98,7 @@ without claiming the source reservation was already smaller.
 
 The live-data cases are:
 
-1. **Lazy Instance slots.** Keep shape capacity as allocated extent and aux
+1. **Lazy Instance slots.** Keep shape capacity as allocated extent and property slot
    count as the initialized prefix. Do not eagerly clear all reserved slots.
 2. **Live reference backings.** ValueArray and HeapPtrArray exclusively own
    their backings. A live backing's count describes its allocated cell capacity,
@@ -322,7 +301,7 @@ uses the slab backpointer and maintains no live registry.
 An object outside the selected mappings is not a collected moving source. An
 object inside must be movable and have the expected generation; contradiction
 is fatal, never an excuse to skip a source. Classification reads no native-layout
-or aux fields and remains valid after forwarding. Fresh destination spaces are
+or property slot count and remains valid after forwarding. Fresh destination spaces are
 not selected as sources, even if both source and destination are movable Old
 objects. This query assumes valid object pointers; mapping membership does not
 prove that an arbitrary address is a constructed object or allocation start.
@@ -362,7 +341,7 @@ with "movable". Unapproved layouts stay in stable storage.
 |---|---|
 | Exact builtin Float, including NaN | Fixed native payload, ordinary strong fields, and location-independent canonical NaN hash; still needs byte-copy/root/admission tests; subclasses are not implicitly admitted |
 | Exact builtin Tuple | Dynamic ordinary values; query excludes unused zero-length placeholder; needs relocation contract; subclasses need separate admission |
-| OverflowSlots | Capacity/aux metadata are local; needs ordinary strong-edge coverage and exact zero-capacity extent |
+| OverflowSlots | Header property slot count supplies capacity; needs ordinary strong-edge coverage and exact zero-capacity extent |
 | Instance | Shape-derived capacity plus lazy prefix; defer until extent and forwarding-safe metadata tests exist |
 | ValueArrayBacking / HeapPtrArrayBacking | Query live capacity/initialized cells from existing counts; no retired-backing work; copying still needs layout admission |
 | RawArrayBacking | Query copies its full byte extent with no ordinary pointers; still needs relocation admission |
@@ -388,7 +367,7 @@ Fixtures construct actual OverflowSlots objects in BumpHeap and StableHeap stora
 outside RC registration and the ZCT. Reference cells are initialized without
 retaining setters; source and copied storage are discarded without destruction
 or reference release. Full-copy tests snapshot source payloads before forwarding
-and never consult overwritten source layout/aux/RC fields afterward. Native
+and never consult overwritten source layout or property slot count afterward. Native
 side tables, not extra object fields, hold test scan/copy instrumentation.
 
 Coverage includes minor collections with explicit remembered slots into

@@ -75,8 +75,8 @@ TEST(GCEvacuationDestinations, PreparesHeadersAndPreservesExactFloatPayloads)
                 EXPECT_EQ(copy == fixed, copy->is_non_moving());
                 EXPECT_FALSE(copy->is_forwarded());
                 EXPECT_EQ(source->native_layout_id(), copy->native_layout_id());
-                EXPECT_EQ(source->native_layout_aux_count_value(),
-                          copy->native_layout_aux_count_value());
+                EXPECT_EQ(source->property_slot_count(),
+                          copy->property_slot_count());
                 EXPECT_EQ(0, std::memcmp(before.data() + sizeof(HeapObject),
                                          reinterpret_cast<std::byte *>(copy) +
                                              sizeof(HeapObject),

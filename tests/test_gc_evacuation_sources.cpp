@@ -27,7 +27,7 @@ namespace
     {
         auto *object = std::construct_at(
             reinterpret_cast<HeapObject *>(space.allocate(extent)),
-            NativeLayoutId::TestOnly, uint16_t{0xbeef});
+            NativeLayoutId::TestOnly, uint32_t{0x1234beef});
         object->set_generation_state(generation);
         return object;
     }
@@ -159,7 +159,7 @@ TEST(GCEvacuationSources, FullRoutingRetainsFreshOldAndExistingNonMovingStorage)
     for(HeapObject *survivor: survivors)
     {
         EXPECT_EQ(HeapGenerationState::Old, survivor->generation_state());
-        EXPECT_EQ(uint16_t{0xbeef}, survivor->native_layout_aux_count_value());
+        EXPECT_EQ(uint32_t{0x1234beef}, survivor->property_slot_count());
     }
     EXPECT_EQ(fixed_before, std::bit_cast<HeaderBytes>(*existing_fixed));
     // Subsequent minor promotions append into the retained full destination.

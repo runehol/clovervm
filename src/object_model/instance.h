@@ -22,7 +22,7 @@ namespace cl
 
         static size_t allocation_size_for(uint32_t dynamic_inline_slot_count)
         {
-            assert(dynamic_inline_slot_count <= UINT16_MAX);
+            assert(dynamic_inline_slot_count <= INT32_MAX);
             return sizeof(Instance) + sizeof(Value) * dynamic_inline_slot_count;
         }
         static size_t allocation_size_for(ClassObject *cls)
@@ -33,14 +33,15 @@ namespace cl
         static size_t copy_size_in_bytes(const Instance *instance)
         {
             return sizeof(Instance) +
-                   sizeof(Value) * instance->native_layout_aux_count_value();
+                   sizeof(Value) * instance->property_slot_count();
         }
 
         static uint32_t inline_slot_count_for_class(ClassObject *cls);
 
     public:
-        CL_DECLARE_DYNAMIC_AUX_VALUE_SPAN_EXTENDS(Instance, InlineSlotObject,
-                                                  0);
+        CL_DECLARE_DYNAMIC_PROPERTY_COUNT_VALUE_SPAN_EXTENDS(Instance,
+                                                             InlineSlotObject,
+                                                             0);
         CL_DECLARE_CUSTOM_OBJECT_SIZE(Instance, Instance::object_size_in_bytes);
         CL_DECLARE_CUSTOM_COPY_SIZE(Instance, Instance::copy_size_in_bytes);
     };

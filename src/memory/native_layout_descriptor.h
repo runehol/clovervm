@@ -51,12 +51,16 @@ namespace cl
         }
 
         static constexpr ReferenceDescriptor
-        dynamic_aux_span(uint64_t value_offset_words,
-                         uint32_t additional_reference_count)
+        dynamic_property_count_span(uint64_t value_offset_words,
+                                    uint32_t additional_reference_count)
         {
-            return ReferenceDescriptor{
-                ReferenceKind::DynamicAuxSpan, false,  0, 0, value_offset_words,
-                additional_reference_count,    nullptr};
+            return ReferenceDescriptor{ReferenceKind::DynamicPropertyCountSpan,
+                                       false,
+                                       0,
+                                       0,
+                                       value_offset_words,
+                                       additional_reference_count,
+                                       nullptr};
         }
 
         static constexpr ReferenceDescriptor custom()
@@ -117,11 +121,10 @@ namespace cl
                         static_cast<uint64_t>(dynamic_count) +
                             descriptor.additional_reference_count};
                 }
-            case ReferenceKind::DynamicAuxSpan:
+            case ReferenceKind::DynamicPropertyCountSpan:
                 return OrdinaryReferenceSpan{
                     descriptor.value_offset_words,
-                    static_cast<uint64_t>(
-                        object->native_layout_aux_count_value()) +
+                    static_cast<uint64_t>(object->property_slot_count()) +
                         descriptor.additional_reference_count};
             case ReferenceKind::Custom:
                 return std::nullopt;
@@ -229,9 +232,9 @@ namespace cl
                         T::native_additional_reference_count());
                 }
                 else if constexpr(T::native_reference_kind ==
-                                  ReferenceKind::DynamicAuxSpan)
+                                  ReferenceKind::DynamicPropertyCountSpan)
                 {
-                    return ReferenceDescriptor::dynamic_aux_span(
+                    return ReferenceDescriptor::dynamic_property_count_span(
                         T::native_value_offset_in_words(),
                         T::native_additional_reference_count());
                 }
@@ -313,7 +316,7 @@ namespace cl
                     return descriptor.has_custom_strong_slots;
                 case ReferenceKind::StaticSpan:
                 case ReferenceKind::DynamicSmiSpan:
-                case ReferenceKind::DynamicAuxSpan:
+                case ReferenceKind::DynamicPropertyCountSpan:
                     return true;
             }
             return false;

@@ -25,7 +25,7 @@ namespace
     {
         auto *object = std::construct_at(
             reinterpret_cast<HeapObject *>(space.allocate(sizeof(HeapObject))),
-            NativeLayoutId::TestOnly, uint16_t{0xbeef});
+            NativeLayoutId::TestOnly, uint32_t{0x1234beef});
         object->set_generation_state(generation);
         return object;
     }
@@ -131,7 +131,7 @@ namespace
             Bytes before = std::bit_cast<Bytes>(*owner);
             RememberedSet set;
             set.record_store(owner, young);
-            EXPECT_EQ(uint16_t{0xbeef}, owner->native_layout_aux_count_value());
+            EXPECT_EQ(uint32_t{0x1234beef}, owner->property_slot_count());
             EXPECT_EQ(NativeLayoutId::TestOnly, owner->native_layout_id());
             EXPECT_EQ(owner == fixed, owner->is_non_moving());
             set.clear_after_collection();

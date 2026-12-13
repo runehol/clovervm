@@ -254,14 +254,14 @@ TEST(HeapObjectCopy, ReservesInstanceCapacityButCopiesOnlyInitializedPrefix)
                 source->set_own_property(attr, Value::from_smi(initialized))
                     .value());
         }
-        ASSERT_EQ(initialized, source->native_layout_aux_count_value());
+        ASSERT_EQ(initialized, source->property_slot_count());
         SlabPool pool;
         BumpHeap destination(pool, value_refcounted_ptr_tag);
         Instance *copy = static_cast<Instance *>(expect_dynamic_copy(
             &destination, source, Instance::allocation_size_for(7u),
             sizeof(Instance) + initialized * sizeof(Value)));
         EXPECT_EQ(7u, copy->get_shape()->get_inline_slot_capacity());
-        EXPECT_EQ(initialized, copy->native_layout_aux_count_value());
+        EXPECT_EQ(initialized, copy->property_slot_count());
         for(uint16_t idx = 0; idx < initialized; ++idx)
         {
             EXPECT_EQ(Value::from_smi(idx + 1), copy->inline_slot_base()[idx]);
@@ -414,7 +414,7 @@ TEST(HeapObjectCopy, RepairsInlineSelfReferenceWithoutScanningLazyTail)
     Instance *source(thread->make_internal_raw<Instance>(cls));
     ASSERT_TRUE(
         source->set_own_property(attr, Value::from_oop(source)).value());
-    ASSERT_EQ(1u, source->native_layout_aux_count_value());
+    ASSERT_EQ(1u, source->property_slot_count());
 
     SlabPool pool;
     BumpHeap destination(pool, value_refcounted_ptr_tag);
@@ -423,7 +423,7 @@ TEST(HeapObjectCopy, RepairsInlineSelfReferenceWithoutScanningLazyTail)
     repair_copies(thread, {{source, copy}});
     EXPECT_EQ(Value::from_oop(copy), copy->get_own_property(attr));
     EXPECT_EQ(source->get_shape(), copy->get_shape());
-    EXPECT_EQ(1u, copy->native_layout_aux_count_value());
+    EXPECT_EQ(1u, copy->property_slot_count());
 
     // Break the original cycle through a normal property store.
     ASSERT_TRUE(source->set_own_property(attr, Value::None()).value());

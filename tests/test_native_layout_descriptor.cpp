@@ -462,9 +462,9 @@ TEST(NativeLayoutDescriptor, InlineCapacityRespectsPredefinedAndPhysicalBounds)
     EXPECT_FALSE(
         native_inline_slot_capacity_is_valid(NativeLayoutId::ClassObject, 49));
     EXPECT_TRUE(native_inline_slot_capacity_is_valid(NativeLayoutId::Instance,
-                                                     UINT16_MAX));
-    EXPECT_FALSE(native_inline_slot_capacity_is_valid(
-        NativeLayoutId::Instance, uint32_t{UINT16_MAX} + 1));
+                                                     INT32_MAX));
+    EXPECT_FALSE(native_inline_slot_capacity_is_valid(NativeLayoutId::Instance,
+                                                      uint32_t{INT32_MAX} + 1));
 }
 
 #ifndef NDEBUG
@@ -502,8 +502,8 @@ TEST(NativeLayoutDescriptor, ShapeInstallationRejectsFixedCapacityOverflow)
 
 TEST(NativeLayoutDescriptor, DynamicInstanceCapacityIsCheckedBeforeAllocation)
 {
-    EXPECT_DEATH(Instance::allocation_size_for(uint32_t{UINT16_MAX} + 1),
-                 "dynamic_inline_slot_count <= UINT16_MAX");
+    EXPECT_DEATH(Instance::allocation_size_for(uint32_t{INT32_MAX} + 1),
+                 "dynamic_inline_slot_count <= INT32_MAX");
 }
 #endif
 
@@ -1057,12 +1057,12 @@ TEST(NativeLayoutDescriptor, TupleCustomObjectSizeUsesStoredCount)
 }
 
 TEST(NativeLayoutDescriptor,
-     InstanceUsesDynamicAuxReferencesAndCustomObjectSize)
+     InstanceUsesDynamicPropertyCountReferencesAndCustomObjectSize)
 {
     const ReferenceDescriptor &references =
         native_layout_descriptor_for(Instance::native_layout).references;
 
-    EXPECT_EQ(ReferenceKind::DynamicAuxSpan, references.kind);
+    EXPECT_EQ(ReferenceKind::DynamicPropertyCountSpan, references.kind);
     EXPECT_EQ(Instance::native_value_offset_in_words(),
               references.value_offset_words);
     EXPECT_EQ(Instance::native_additional_reference_count(),
@@ -1077,7 +1077,30 @@ TEST(NativeLayoutDescriptor,
     ASSERT_NE(nullptr, object_size.custom_size_in_bytes);
 }
 
-TEST(NativeLayoutDescriptor, InstanceAuxCountTracksInitializedInlineSlots)
+TEST(NativeLayoutDescriptor, InstanceInitializedPrefixExceedsUint16)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    auto name = context.vm().get_or_create_interned_string_value(L"WideInline");
+    auto *cls = thread->make_internal_raw<ClassObject>(
+        name, 65537, context.vm().object_class(), NativeLayoutId::Instance);
+    auto *instance = thread->make_internal_raw<Instance>(cls);
+    instance->write_empty_storage_location({65535, StorageKind::Inline},
+                                           Value::from_smi(42));
+    ASSERT_EQ(65536u, instance->property_slot_count());
+    EXPECT_TRUE(instance->inline_slot_base()[65534].is_not_present());
+    EXPECT_EQ(Value::from_smi(42), instance->inline_slot_base()[65535]);
+    auto info = native_layout_info(instance);
+    ASSERT_TRUE(info.strong_span.has_value());
+    EXPECT_EQ(InlineSlotObject::native_static_reference_count() + 65536,
+              info.strong_span->value_count);
+    EXPECT_EQ(sizeof(Instance) + 65536 * sizeof(Value), info.copy_size);
+    EXPECT_EQ(info.copy_size + sizeof(Value), info.allocated_size);
+}
+
+TEST(NativeLayoutDescriptor,
+     InstancePropertySlotCountTracksInitializedInlineSlots)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
@@ -1093,8 +1116,8 @@ TEST(NativeLayoutDescriptor, InstanceAuxCountTracksInitializedInlineSlots)
     Instance *small = context.thread()->make_internal_raw<Instance>(small_cls);
     Instance *large = context.thread()->make_internal_raw<Instance>(large_cls);
 
-    EXPECT_EQ(0u, small->native_layout_aux_count_value());
-    EXPECT_EQ(0u, large->native_layout_aux_count_value());
+    EXPECT_EQ(0u, small->property_slot_count());
+    EXPECT_EQ(0u, large->property_slot_count());
 
     const ReferenceDescriptor &references =
         native_layout_descriptor_for(Instance::native_layout).references;
@@ -1153,7 +1176,7 @@ TEST(NativeLayoutDescriptor, InstanceCustomObjectSizeUsesShapeCapacity)
             NativeLayoutId::Instance);
         Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
-        EXPECT_EQ(0u, instance->native_layout_aux_count_value());
+        EXPECT_EQ(0u, instance->property_slot_count());
         EXPECT_EQ(Instance::allocation_size_for(capacity),
                   object_size.custom_size_in_bytes(instance));
         EXPECT_EQ(Instance::allocation_size_for(capacity),
@@ -1178,10 +1201,10 @@ TEST(NativeLayoutDescriptor, InstanceSizeStaysFixedAsInitializedSlotsChange)
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
     size_t allocated_size = Instance::allocation_size_for(uint32_t{1});
-    ASSERT_EQ(0u, instance->native_layout_aux_count_value());
+    ASSERT_EQ(0u, instance->property_slot_count());
     EXPECT_EQ(allocated_size, object_size_in_bytes(instance));
     ASSERT_TRUE(instance->set_own_property(a_name, Value::from_smi(1)).value());
-    EXPECT_EQ(1u, instance->native_layout_aux_count_value());
+    EXPECT_EQ(1u, instance->property_slot_count());
     EXPECT_EQ(allocated_size, object_size_in_bytes(instance));
     ASSERT_TRUE(instance->set_own_property(b_name, Value::from_smi(2)).value());
     ASSERT_TRUE(instance->set_own_property(c_name, Value::from_smi(3)).value());
@@ -1189,7 +1212,7 @@ TEST(NativeLayoutDescriptor, InstanceSizeStaysFixedAsInitializedSlotsChange)
     EXPECT_EQ(Value::from_smi(1), instance->get_own_property(a_name));
     EXPECT_EQ(Value::from_smi(2), instance->get_own_property(b_name));
     EXPECT_EQ(Value::from_smi(3), instance->get_own_property(c_name));
-    EXPECT_EQ(1u, instance->native_layout_aux_count_value());
+    EXPECT_EQ(1u, instance->property_slot_count());
     EXPECT_EQ(allocated_size, object_size_in_bytes(instance));
 
     ASSERT_TRUE(instance->delete_own_property(a_name));
@@ -1197,7 +1220,7 @@ TEST(NativeLayoutDescriptor, InstanceSizeStaysFixedAsInitializedSlotsChange)
     EXPECT_TRUE(instance->inline_slot_base()[0].is_not_present());
     EXPECT_TRUE(instance->get_own_property(a_name).is_not_present());
     EXPECT_TRUE(instance->get_own_property(b_name).is_not_present());
-    EXPECT_EQ(1u, instance->native_layout_aux_count_value());
+    EXPECT_EQ(1u, instance->property_slot_count());
     EXPECT_EQ(allocated_size, object_size_in_bytes(instance));
     NativeLayoutInfo info = native_layout_info(instance);
     EXPECT_EQ(allocated_size, info.allocated_size);
@@ -1226,7 +1249,7 @@ TEST(NativeLayoutDescriptor,
         instance->set_own_property(attr_name, Value::from_smi(1)).value());
 
     EXPECT_EQ(Value::from_smi(1), instance->get_own_property(attr_name));
-    EXPECT_EQ(0u, instance->native_layout_aux_count_value());
+    EXPECT_EQ(0u, instance->property_slot_count());
     NativeLayoutInfo info = native_layout_info(instance);
     EXPECT_EQ(sizeof(Instance), info.allocated_size);
     EXPECT_EQ(sizeof(Instance), info.copy_size);
@@ -1283,12 +1306,13 @@ TEST(NativeLayoutDescriptor, ShapeNativeObjectSizeUsesPropertyCount)
     EXPECT_EQ(Shape::allocation_size_for(3), object_size_in_bytes(shape));
 }
 
-TEST(NativeLayoutDescriptor, OverflowSlotsUsesDynamicAuxReferenceDescriptor)
+TEST(NativeLayoutDescriptor,
+     OverflowSlotsUsesDynamicPropertyCountReferenceDescriptor)
 {
     const ReferenceDescriptor &references =
         native_layout_descriptor_for(OverflowSlots::native_layout).references;
 
-    EXPECT_EQ(ReferenceKind::DynamicAuxSpan, references.kind);
+    EXPECT_EQ(ReferenceKind::DynamicPropertyCountSpan, references.kind);
     EXPECT_EQ(OverflowSlots::native_value_offset_in_words(),
               references.value_offset_words);
     EXPECT_EQ(0u, references.additional_reference_count);
@@ -1312,7 +1336,7 @@ TEST(NativeLayoutDescriptor, OverflowSlotsNativeReferenceSpanUsesCapacity)
     EXPECT_EQ(OverflowSlots::native_value_offset_in_words(),
               references.value_offset_words);
     EXPECT_EQ(0u, references.additional_reference_count);
-    EXPECT_EQ(5u, overflow_slots->native_layout_aux_count_value());
+    EXPECT_EQ(5u, overflow_slots->property_slot_count());
 
     auto span = resolve_ordinary_reference_span(overflow_slots, references);
     ASSERT_TRUE(span.has_value());
@@ -1407,7 +1431,7 @@ TEST(NativeLayoutDescriptor, ValueArrayBackingStoresLargeCellCount)
         context.thread()->make_internal_raw<ValueArrayBacking>(cell_count);
 
     EXPECT_EQ(cell_count, backing->value_cell_count());
-    EXPECT_EQ(0u, backing->native_layout_aux_count_value());
+    EXPECT_EQ(0u, backing->property_slot_count());
     EXPECT_EQ(ValueArrayBacking::allocation_size_for(cell_count),
               object_size_in_bytes(backing));
 }
@@ -1484,7 +1508,7 @@ TEST(NativeLayoutDescriptor, HeapPtrArrayBackingStoresLargeCellCount)
         context.thread()->make_internal_raw<HeapPtrArrayBacking>(cell_count);
 
     EXPECT_EQ(cell_count, backing->value_cell_count());
-    EXPECT_EQ(0u, backing->native_layout_aux_count_value());
+    EXPECT_EQ(0u, backing->property_slot_count());
     EXPECT_EQ(HeapPtrArrayBacking::allocation_size_for(cell_count),
               object_size_in_bytes(backing));
 }

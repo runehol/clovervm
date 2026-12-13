@@ -115,7 +115,7 @@ TEST(HeapReferenceSlot, WalksMixedInstanceFieldsAndOnlyInitializedInlineCells)
     // initialized prefix, so visiting or rewriting those cells is a bug.
     instance->inline_slot_base()[2] = original.raw_value();
     instance->inline_slot_base()[3] = original.raw_value();
-    ASSERT_EQ(2u, instance->native_layout_aux_count_value());
+    ASSERT_EQ(2u, instance->property_slot_count());
     auto span = resolve_ordinary_reference_span(
         instance,
         native_layout_descriptor_for(Instance::native_layout).references);

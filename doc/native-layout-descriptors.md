@@ -7,14 +7,14 @@
 | Implementation | Partial; unified descriptor registry and live copy-extent query implemented; compact formulas remain future work |
 | Scope | Descriptor-driven heap record sizing, strong scanning, weak processing, and native teardown |
 | Owning layers | Heap metadata, runtime object layouts, allocator, and reclamation |
-| Validated against | Stage 8j.6b descriptor and stable retirement tests (2026-12-13) |
+| Validated against | Stage 8j.6c header, descriptor and overflow tests (2026-12-13) |
 | Supersedes | N/A |
 
 ## Current Model
 
 Every VM heap record derives from `HeapObject`. Its eight-byte
 [header](gc-object-header.md) holds the GC state, an eight-bit native layout
-ID, a sixteen-bit auxiliary count and four reserved bytes. The layout ID
+ID, two reserved bytes and a 32-bit property slot count. The layout ID
 selects the reference scanner, size queries and optional native destructor.
 Allocation remains concrete-type driven.
 
@@ -87,7 +87,7 @@ enum class ReferenceKind : uint8_t {
     Custom,
     StaticSpan,
     DynamicSmiSpan,
-    DynamicAuxSpan,
+    DynamicPropertyCountSpan,
 };
 ```
 
@@ -150,7 +150,7 @@ reenter the VM. Unit addresses must remain valid through late repair. See
 Dynamic spans use one of two count sources:
 
 - `DynamicSmiSpan`: an SMI `Value` member at a fixed word offset.
-- `DynamicAuxSpan`: `HeapObject::native_layout_aux_count_value()`.
+- `DynamicPropertyCountSpan`: `HeapObject::property_slot_count()`.
 
 The scanner computes the span length in cells.
 
@@ -163,7 +163,7 @@ by the scanner. There is no per-layout scale factor in reclamation. Backing
 records that store arrays of structs must store the physical `Value` cell count,
 not the number of logical elements.
 
-For `Instance`, the auxiliary count is the initialized inline-slot prefix.
+For `Instance`, the property slot count is the initialized inline-slot prefix.
 Unused inline capacity remains uninitialized. The instance's current `Shape`
 describes inline capacity and attribute storage locations; its slot frontier
 also describes the initialized inline prefix after a completed mutation.
@@ -235,9 +235,9 @@ The current descriptors establish the expected distribution:
 - `Tuple`, `ValueArrayBacking`, and `HeapPtrArrayBacking` read a dynamic count
   from an SMI field;
 - `Instance` uses its shape for allocated capacity and
-  `native_layout_aux_count` for its initialized inline prefix and reference count;
-- `OverflowSlots` uses `native_layout_aux_count` for tracing and its own
-  capacity field for object size;
+  `property_slot_count` for its initialized inline prefix and reference count;
+- `OverflowSlots` uses the same header field for its full capacity, including
+  scanning, allocation and copy extent queries;
 - most existing custom size helpers are `base + count * stride` formulas;
 - `CodeObject`, `Shape`, and `JitCodeObject` have custom strong scanning and
   separate native destruction.
@@ -247,7 +247,7 @@ The common representation should preserve those LUT and arithmetic paths:
 ```cpp
 enum class CountFieldKind : uint8_t
 {
-    LayoutAux,
+    PropertySlotCount,
     SmiField,
     IntegerField,
 };
@@ -288,7 +288,7 @@ count = multiplier * field_value + addend
 ```
 
 A static count `c` uses `multiplier = 0` and `addend = c`; no field is read.
-A dynamic SMI, integer, or auxiliary count normally uses `multiplier = 1` and
+A dynamic SMI, integer, or property slot count normally uses `multiplier = 1` and
 the existing additional count as `addend`. There is no separate constant source
 or constant-field encoding. The compact formula is eight bytes. Evaluation
 must preserve the current 64-bit ordinary-span count contract; the compact
@@ -305,7 +305,7 @@ copy_size = extent.base_size + extent.element_size *
 strong_value_count = evaluate(strong_span.count, obj);
 ```
 
-Static layouts require no object-dependent count load. Auxiliary and SMI
+Static layouts require no object-dependent count load. Property slot and SMI
 layouts add one field load and arithmetic. Only a descriptor with a non-null
 `custom_query` takes an indirect call.
 
@@ -371,7 +371,7 @@ tracing a shape's outgoing references merely to determine an instance's extent.
   inline capacity from the class's instance root `Shape`;
 - `Instance::object_size_in_bytes()` uses the instance's current shape's inline
   capacity;
-- the auxiliary count grows as inline slots are lazily initialized,
+- the property slot count grows as inline slots are lazily initialized,
   so it records initialized usage rather than physical allocation capacity.
 
 The allocated-size helper reports full capacity from construction onward, while
@@ -380,11 +380,11 @@ query preserves that distinction for copying:
 
 ```text
 allocated_size    = sizeof(Instance) + sizeof(Value) * shape.inline_capacity
-copy_size         = sizeof(Instance) + sizeof(Value) * aux_count
-strong_span.count = inherited strong cells + aux_count
+copy_size         = sizeof(Instance) + sizeof(Value) * property_slot_count
+strong_span.count = inherited strong cells + property_slot_count
 ```
 
-After a completed mutation, `aux_count` agrees with
+After a completed mutation, `property_slot_count` agrees with
 `min(shape.next_slot_index, shape.inline_capacity)`. Deleted slots remain
 initialized as `not_present`; deletion does not reduce the frontier. A shape
 change and initialization of a newly claimed slot must not expose an invalid
@@ -426,7 +426,7 @@ The layout audit should flag any native ID with:
   omitted from the copy prefix (opaque raw spare capacity may be copied);
 - logical size conflated with physical capacity;
 - a count mutated during backing ownership transfer;
-- a count that cannot fit in `native_layout_aux_count`;
+- a property slot count that exceeds its declared representation;
 - undocumented alignment, rounding, or minimum-capacity rules.
 
 ### Managed Value Span
@@ -534,7 +534,7 @@ span resolution before consolidating the full table.
 1. Introduce `NativeLayoutInfo`, affine count and extent formulas, and one
    `NativeLayoutDescriptor` table.
 2. Generate static LUT entries from the existing declaration macros.
-3. Convert SMI-count and auxiliary-count layouts to formula entries without
+3. Convert SMI-count and property-counted layouts to formula entries without
    indirect query calls.
 4. Keep native destruction independent of strong and weak scanning.
 5. Move opaque object-size queries from `ObjectSizeDescriptor` to
@@ -563,9 +563,9 @@ CL_DECLARE_DYNAMIC_SMI_VALUE_SPAN(type, count_member, first_value_member,
                                   additional_reference_count_expr)
 CL_DECLARE_DYNAMIC_SMI_VALUE_SPAN_EXTENDS(type, base_type, count_member,
                                           own_additional_reference_count_expr)
-CL_DECLARE_DYNAMIC_AUX_VALUE_SPAN(type, first_value_member,
+CL_DECLARE_DYNAMIC_PROPERTY_COUNT_VALUE_SPAN(type, first_value_member,
                                   additional_reference_count_expr)
-CL_DECLARE_DYNAMIC_AUX_VALUE_SPAN_EXTENDS(type, base_type,
+CL_DECLARE_DYNAMIC_PROPERTY_COUNT_VALUE_SPAN_EXTENDS(type, base_type,
                                           own_additional_reference_count_expr)
 CL_DECLARE_CUSTOM_STRONG_SLOTS(type)
 CL_DECLARE_NATIVE_DESTROY(type, function)
@@ -632,14 +632,14 @@ mechanics; the registry remains the exhaustive source of registered IDs.
 | `Function` | `StaticSpan` via `InlineSlotObject` | static |
 | `Dict` | `StaticSpan` | static |
 | `String` | `StaticSpan` | custom from character count |
-| `Instance` | `DynamicAuxSpan` via `InlineSlotObject` | custom from shape inline capacity |
+| `Instance` | `DynamicPropertyCountSpan` via `InlineSlotObject` | custom from shape inline capacity |
 | `CodeObject` | `Custom` | static |
 | `JitCodeObject` | `Custom` | static |
 | `ClassObject` | `StaticSpan` via `InlineSlotObject` | static |
 | `ValidityCell` | empty `StaticSpan` | static |
 | `Scope` | `StaticSpan` | static |
 | `Shape` | `Custom` | custom from property count |
-| `OverflowSlots` | `DynamicAuxSpan` | custom from capacity |
+| `OverflowSlots` | `DynamicPropertyCountSpan` | custom from capacity |
 | `RawArrayBacking` | empty `StaticSpan` | custom from storage bytes |
 | `ValueArrayBacking` | `DynamicSmiSpan` | custom from value-cell count |
 | `HeapPtrArrayBacking` | `DynamicSmiSpan` using pointer-compatible cells | custom from cell count |

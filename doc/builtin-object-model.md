@@ -146,15 +146,15 @@ behavior, not Python-visible attributes directly.
 
 ## Runtime Layout Metadata
 
-Heap-object release and opaque size queries are described by native-layout
+Reference scanning, native destruction and opaque size queries are described by native-layout
 descriptors keyed by `NativeLayoutId`. The old packed heap-layout header is gone.
 
-Release descriptors describe one of:
+Reference descriptors support the following forms.
 
-- an empty or fixed contiguous owned-`Value` span
+- an empty or fixed contiguous `Value` span
 - a dynamic span counted from an SMI field
-- a dynamic span counted from `HeapObject`'s auxiliary count
-- a custom deallocator
+- a dynamic span counted from `HeapObject`'s property slot count
+- a custom strong-slot scanner
 
 Object-size descriptors provide the cold
 `object_size_in_bytes(const HeapObject *)` query. Allocation itself remains

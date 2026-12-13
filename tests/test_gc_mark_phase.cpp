@@ -7,6 +7,7 @@
 #include "gc/clover_heap_adapter.h"
 #include "gc/stable_spaces.h"
 #include "memory/heap_constants.h"
+#include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
 #include "memory/scoped_root.h"
 #include "object_model/class_object.h"
@@ -699,7 +700,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
         instance->set_own_property(first_name, deleted.raw_value()).value());
     ASSERT_TRUE(instance->set_own_property(second_name, survivor).value());
     ASSERT_TRUE(instance->delete_own_property(first_name));
-    ASSERT_EQ(2u, instance->native_layout_aux_count_value());
+    ASSERT_EQ(2u, instance->property_slot_count());
     ASSERT_TRUE(instance->inline_slot_base()[0].is_not_present());
     ASSERT_EQ(survivor, instance->inline_slot_base()[1]);
 
@@ -1017,6 +1018,60 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
     ASSERT_NE(nullptr, replacement);
     ASSERT_NE(first, replacement);
     ASSERT_EQ(8u, replacement->get_capacity());
-    EXPECT_EQ(1u, instance->native_layout_aux_count_value());
+    EXPECT_EQ(1u, instance->property_slot_count());
     check_at_poll(names.size(), first);
+}
+
+TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
+{
+    using namespace cl;
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    auto &vm = context.vm();
+    auto name = vm.get_or_create_interned_string_value(L"WideOverflow");
+    auto *cls = thread->make_internal_raw<ClassObject>(
+        name, 0, vm.object_class(), NativeLayoutId::Instance);
+    Root<TValue<Instance>> instance(thread,
+                                    thread->make_internal_value<Instance>(cls));
+
+    // Exercise real backing growth without constructing a long transition
+    // chain.
+    auto grow = [&](int32_t frontier) {
+        auto *shape = thread->make_internal_raw<Shape>(
+            TValue<ClassObject>::from_oop(cls), nullptr, frontier, 0, 0,
+            shape_flag(ShapeFlag::None), 0);
+        instance.extract()->set_shape(shape);
+        return instance.extract()->overflow_storage.get();
+    };
+    auto *first = grow(32768);
+    ASSERT_EQ(32768u, first->get_capacity());
+    first->set(32767, Value::from_smi(42));
+    auto *backing = grow(65536);
+    ASSERT_NE(first, backing);
+    ASSERT_EQ(65536u, backing->get_capacity());
+    EXPECT_EQ(Value::from_smi(42), backing->get(32767));
+    auto span = native_layout_info(backing).strong_span;
+    ASSERT_TRUE(span.has_value());
+    ASSERT_EQ(65536u, span->value_count);
+
+    struct Observation
+    {
+        Float *child;
+        bool marked = false;
+    } observation{thread->make_object_raw<Float>(3.25)};
+    backing->set(65535, Value::from_oop(observation.child));
+    vm.set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const gc::CloverHeapAdapter &marks) {
+            auto &observed = *static_cast<Observation *>(opaque);
+            observed.marked = marks.is_marked(observed.child);
+        },
+        &observation);
+    bool collected = context.collect_at_safepoint();
+    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+    ASSERT_TRUE(collected);
+    ASSERT_TRUE(observation.marked);
+    Value last = instance.extract()->overflow_storage.get()->get(65535);
+    ASSERT_EQ(Value::from_oop(observation.child), last);
+    EXPECT_EQ(3.25, last.get_ptr<Float>()->value());
 }

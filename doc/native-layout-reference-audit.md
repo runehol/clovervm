@@ -67,13 +67,13 @@ owner scanner must not recursively enumerate them.
 | `StaticMethod` | Wrapped value | None |
 | `ClassMethod` | Wrapped value | None |
 | `String` | No additional heap edges | Count is SMI; characters are not pointers |
-| `Instance` | Initialized inline prefix, aux-counted | Shape supplies capacity for sizing, not the initialized reference bound; uninitialized tail is not scanned |
+| `Instance` | Initialized inline prefix, property-counted | Shape supplies capacity for sizing, not the initialized reference bound; uninitialized tail is not scanned |
 | `CodeObject` | Defining module, local scope, name, docstring, JIT code, keyword-remap backing handles, native constant-table entries and owned expanded-call plan names, in addition to shape and overflow | Tracing also visits the active cache fields listed below. The compilation-unit pointer, bytecode, source offsets, exception tables, native targets and trusted resolver are native metadata. |
 | `jit::JitCodeObject` | Tagged constant-pool prefix, even though externally stored | Untagged pool suffix, code slice, executable addresses and frame metadata are not managed edges |
 | `ValidityCell` | No references | Valid bit and dependency-mutability enum only; immutable dependency does not turn a borrowed cache pointer into strong ownership |
 | `Scope` | Parent scope, raw name-table/index backing handles, value-array name backing handle | Raw index-table elements are not references |
 | `Shape` | Class, all descriptor names including latent ones, transition names and explicitly stored successor shapes in native vector storage | `previous_shape` is weak, including when a transition uses it as a fallback. Descriptor location and flag records are scalar. |
-| `OverflowSlots` | Aux-counted full capacity of initialized cells | Logical size is not the scan bound; unused capacity is initialized to `not_present` |
+| `OverflowSlots` | Property-counted full capacity of initialized cells | Logical size is not the scan bound; unused capacity is initialized to `not_present` |
 | `RawArrayBacking` | No references | Opaque byte payload; `storage_bytes` records its storage extent |
 | `ValueArrayBacking` | Recorded Value-cell extent | Cells include compound entry records; transferred old backing can have its count zeroed (see below) |
 | `HeapPtrArrayBacking` | Recorded raw-pointer cell extent | Same ownership-transfer count caveat; null cells are valid |

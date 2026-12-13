@@ -27,7 +27,7 @@ for the remaining lifetime checks and the history of the RC cache defect.
 
 `Instance` already reports its full extent
 from its current shape's inline capacity while retaining lazy initialization
-and an auxiliary initialized-slot count. Concrete construction helpers use
+and a property slot count for that prefix. Concrete construction helpers use
 `allocation_size_for(...)`; existing-object queries use
 `object_size_in_bytes(...)`. Those changes do not implement tracing or movement.
 
@@ -210,10 +210,9 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 - [x] **8j.5** Remove `TrackedBump` and `ThreadLocalHeap`.
 - [x] **8j.6a** Remove the header refcount and lifecycle fields and obsolete count assertions.
 - [x] **8j.6b** Replace release descriptors with tracing metadata and native destruction.
-- [ ] **8j.6c** Scan `OverflowSlots` using its 32-bit capacity and remove
-  the duplicate 16-bit header count. Keep the initialized prefix count for
-  `Instance`. In Debug and Release, grow from 32,768 to 65,536 slots and
-  verify that a referent held only in the last slot survives collection.
+- [ ] **8j.6c** Use a 32-bit header property slot count for the initialized
+  `Instance` prefix and the full `OverflowSlots` capacity. Verify growth from
+  32,768 to 65,536 slots and last-slot survival in Debug and Release.
   [Stage details](#8-transfer-lifetime-authority-to-tracing)
 
 ### Stage 9. Full moving collection
@@ -404,7 +403,7 @@ An open item closes after its implementation and required verification.
 
 `resolve_ordinary_reference_span(object, descriptor)` in
 [`native_layout_descriptor.h`](../src/memory/native_layout_descriptor.h)
-resolves static, SMI-counted and auxiliary-counted spans. A supported
+resolves static, SMI-counted and property-counted spans. A supported
 empty span has a zero count. `std::nullopt` means custom scanning is required.
 The result describes one contiguous in-object span and does not
 enumerate external storage or disjoint spans.
@@ -516,7 +515,7 @@ Use the unified layout design in
 [Native Layout Descriptors](native-layout-descriptors.md) as the target. Migrate
 its queries and consumers in bounded slices. Report object extent, copy
 extent, and strong slots separately; retain the shape-derived `Instance`
-capacity and auxiliary initialized prefix.
+capacity and initialized prefix.
 
 The first unification step is implemented: `native_layout_descriptor_for(id)`
 returns one static record containing reference, size and destruction metadata.
@@ -735,11 +734,10 @@ explicit publication and standalone entry.
 
 ### 5. Header and Remembered-Set Groundwork
 
-The eight-byte header holds a state byte, 8-bit native ID, 16-bit aux count
-and a reserved 32-bit word. Bits 0–1 encode generation, bit 2 NonMoving and
+The eight-byte header holds a state byte, 8-bit native ID, two reserved bytes
+and a 32-bit property slot count. Bits 0–1 encode generation, bit 2 NonMoving and
 bits 3–4 distinguish forwarding pointers. Bits 5–7 are spare in normal
-headers. Forwarding preserves the source generation. Widening the native ID
-and aux count remains a separate layout change in the
+headers. Forwarding preserves the source generation. Widening the native ID remains a separate layout change in the
 [GC Object Header](gc-object-header.md) design.
 
 The representation is implemented with standalone `HeapHeader` storage contained
@@ -955,14 +953,20 @@ enter a committed safepoint. Thread exit leaves the stable heap with the VM.
 store values and pointers directly. Only explicit root registration or
 traversal from a live owner makes these references visible to tracing.
 
-**8j.6a. Header cleanup.** The former count word is zero-initialized and
-reserved. The layout ID and auxiliary count retain their original offsets.
+**8j.6a. Header cleanup.** Retire the reference count and lifecycle state.
 Immortal storage uses its existing pointer tag.
 
 **8j.6b. Descriptor cleanup.** `ReferenceDescriptor` supplies strong span
 metadata, custom scanner availability and weak-unit enumeration. Stable
 retirement invokes `NativeLayoutDescriptor::destroy` when present, without
 clearing managed edges.
+
+**8j.6c. Property storage.** The header holds the initialized inline prefix
+for `Instance` and the sole capacity field for `OverflowSlots`. Both use
+`DynamicPropertyCountSpan`. Physical indices remain signed with -1 for missing
+locations. Inline capacity is bounded by `INT32_MAX`. Tuple and array
+backings keep SMI counts. Read source capacity before forwarding and use
+the destination afterward.
 
 **Before movement.** Verify that no queued address or obsolete cleanup can
 act on evacuated storage. Header repacking is independent of this gate.

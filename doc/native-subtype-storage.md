@@ -276,8 +276,8 @@ semantics need separate design work.
 
 Slack tracking may shrink only unused trailing inline capacity common to an entire
 root Shape transition tree. Predefined fields and descendant-occupied locations
-set its floor. Ordinary Instance initialized-prefix aux counts and physical-size
-header cleanup remain part of future moving-GC work.
+set its floor. The `Instance` property slot count tracks the initialized
+prefix independently of the capacity available for shrinking.
 
 A tail after variable-sized native payloads would make attribute offsets depend
 on payload length. Layout variants or wrappers add payload-access and identity

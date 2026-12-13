@@ -26,14 +26,16 @@ namespace cl
     // storage.
     struct alignas(uintptr_t) HeapHeader
     {
-        explicit HeapHeader(NativeLayoutId layout, uint16_t aux = 0)
+        explicit HeapHeader(NativeLayoutId layout,
+                            uint32_t property_slot_count = 0)
             : state_(static_cast<uint8_t>(HeapGenerationState::Old)),
-              layout_(layout), aux_(aux), reserved_(0)
+              layout_(layout), reserved_(0),
+              property_slot_count_(property_slot_count)
         {
             static_assert(offsetof(HeapHeader, state_) == 0);
             static_assert(offsetof(HeapHeader, layout_) == 1);
-            static_assert(offsetof(HeapHeader, aux_) == 2);
-            static_assert(offsetof(HeapHeader, reserved_) == 4);
+            static_assert(offsetof(HeapHeader, reserved_) == 2);
+            static_assert(offsetof(HeapHeader, property_slot_count_) == 4);
         }
 
         bool is_forwarded() const { return (state_ & value_ptr_mask) != 0; }
@@ -73,16 +75,16 @@ namespace cl
             return layout_;
         }
 
-        uint16_t aux_count() const
+        uint32_t property_slot_count() const
         {
             assert(!is_forwarded());
-            return aux_;
+            return property_slot_count_;
         }
 
-        void set_aux_count(uint16_t count)
+        void set_property_slot_count(uint32_t count)
         {
             assert(!is_forwarded());
-            aux_ = count;
+            property_slot_count_ = count;
         }
 
         HeapObject *forwarding_target() const
@@ -119,8 +121,8 @@ namespace cl
         static constexpr uint8_t non_moving_bit = 0x04;
         uint8_t state_;
         NativeLayoutId layout_;
-        uint16_t aux_;
-        [[maybe_unused]] uint32_t reserved_;
+        [[maybe_unused]] uint16_t reserved_;
+        uint32_t property_slot_count_;
     };
 
     static_assert(std::endian::native == std::endian::little);

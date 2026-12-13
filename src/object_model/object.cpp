@@ -501,18 +501,16 @@ namespace cl
                         static_cast<uint32_t>(location.physical_idx);
                     if(native_layout_id() == NativeLayoutId::Instance)
                     {
-                        uint16_t initialized_slot_count =
-                            native_layout_aux_count_value();
+                        uint32_t initialized_slot_count = property_slot_count();
                         if(physical_idx >= initialized_slot_count)
                         {
-                            assert(physical_idx < UINT16_MAX);
+                            assert(physical_idx < INT32_MAX);
                             for(uint32_t slot_idx = initialized_slot_count;
                                 slot_idx < physical_idx; ++slot_idx)
                             {
                                 slots[slot_idx] = Value::not_present();
                             }
-                            set_native_layout_aux_count(
-                                static_cast<uint16_t>(physical_idx + 1));
+                            set_property_slot_count(physical_idx + 1);
                         }
                         else
                         {

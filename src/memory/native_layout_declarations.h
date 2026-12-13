@@ -15,7 +15,7 @@ namespace cl
         Custom,
         StaticSpan,
         DynamicSmiSpan,
-        DynamicAuxSpan,
+        DynamicPropertyCountSpan,
     };
 
     enum class ObjectSizeKind : uint8_t
@@ -111,10 +111,10 @@ namespace cl
                own_additional_reference_count_expr;                            \
     }
 
-#define CL_DECLARE_DYNAMIC_AUX_VALUE_SPAN(type, first_value_member,            \
-                                          additional_reference_count_expr)     \
+#define CL_DECLARE_DYNAMIC_PROPERTY_COUNT_VALUE_SPAN(                          \
+    type, first_value_member, additional_reference_count_expr)                 \
     static constexpr ReferenceKind native_reference_kind =                     \
-        ReferenceKind::DynamicAuxSpan;                                         \
+        ReferenceKind::DynamicPropertyCountSpan;                               \
     static constexpr uint64_t native_value_offset_in_words()                   \
     {                                                                          \
         static_assert(                                                         \
@@ -127,14 +127,14 @@ namespace cl
         return additional_reference_count_expr;                                \
     }
 
-#define CL_DECLARE_DYNAMIC_AUX_VALUE_SPAN_EXTENDS(                             \
+#define CL_DECLARE_DYNAMIC_PROPERTY_COUNT_VALUE_SPAN_EXTENDS(                  \
     type, base_type, own_additional_reference_count_expr)                      \
     static_assert(base_type::native_reference_kind ==                          \
                       ReferenceKind::StaticSpan,                               \
                   "Dynamic inherited native value spans require a static "     \
                   "base span");                                                \
     static constexpr ReferenceKind native_reference_kind =                     \
-        ReferenceKind::DynamicAuxSpan;                                         \
+        ReferenceKind::DynamicPropertyCountSpan;                               \
     static constexpr uint64_t native_value_offset_in_words()                   \
     {                                                                          \
         return base_type::native_value_offset_in_words();                      \

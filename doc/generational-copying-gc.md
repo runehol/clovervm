@@ -275,8 +275,7 @@ separately during scanning. Deferred repair follows strong closure. An
 ordinary weak object still retains its strong `shape` slot.
 
 `Instance` retains lazy inline-slot initialization. Its allocated-size query
-uses the current shape's inline capacity, while the existing auxiliary
-header count continues to describe only the initialized inline prefix.
+uses the current shape's inline capacity, while the header property slot count continues to describe only the initialized inline prefix.
 Shape-derived queries require forwarding-safe metadata access before
 ordinary slot repair; see the layout document's
 [extent source contract](native-layout-descriptors.md#extent-source-invariant).
@@ -296,28 +295,12 @@ The GC-specific object state needed for ordinary copied objects is much smaller:
 - per-object NonMoving state, orthogonal to generation;
 - forwarding target when the object has been evacuated.
 
-The current eight-byte header is occupied by deferred-refcount and native-layout
-state. Collector migration must not remove that state before its replacement is
-working. The transition keeps eight bytes by retaining narrow native-layout/aux
-fields and packing generation, NonMoving, and RC lifecycle into one byte, alongside the
-four-byte refcount. With the ZCT retired,
-RC and lifecycle can be removed and the final header repacked with wider fields.
-
-The accepted layout and encoding are specified in
-[GC Object Header](gc-object-header.md): an eight-byte RC transition and a final
-eight-byte header with byte-sized GC state, a reserved byte, a 16-bit native
-layout ID, and a 32-bit aux count. The final header is destructively replaced by
-an encoded forwarding pointer that preserves source generation in bits 0--1.
-In the implemented transitional encoding, bit 2 is NonMoving; pointer-tag bits
-`0x18` identify forwarding and must be zero in normal headers. Bit 5 is spare and
-normal-state RC lifecycle occupies bits 6--7. Allocation paths set NonMoving
-for immortal objects and managed layouts declaring `native_destroy` before
-publication. Shared construction leaves the initial mobility bit clear.
-Current production allocations still initialize as Old/Normal.
-Generation reads use a byte load and low-two-bit mask in either header form.
-Forwarding-target reads clear only bits 0--1, preserving every address bit above
-them. Forwarding overwrites RC and lifecycle. Production evacuation therefore waits
-until RC and ZCT retirement. Header repacking can happen later.
+The [eight-byte header](gc-object-header.md) has one byte of GC state, one
+byte of native layout ID, two reserved bytes and a 32-bit property slot count.
+Forwarding replaces the entire header with the destination address and the
+source generation in bits 0–1. Bit 2 indicates NonMoving in a normal header.
+Pointer tags in bits 3–4 identify forwarding. Bits 5–7 are spare in normal
+headers. The VM marks stable and immortal allocations NonMoving.
 
 The GC state must represent generation/remembered state and any state required
 by the eventual old-generation and stable-heap collection policies. Allocation

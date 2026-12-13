@@ -5,7 +5,6 @@
 #include "object_model/value.h"
 #include <algorithm>
 #include <cstdint>
-#include <limits>
 
 namespace cl
 {
@@ -16,12 +15,6 @@ namespace cl
             NativeLayoutId::OverflowSlots;
 
         OverflowSlots(uint32_t size, uint32_t capacity);
-
-        static uint16_t native_aux_count_for_capacity(uint32_t capacity)
-        {
-            assert(capacity <= std::numeric_limits<uint16_t>::max());
-            return static_cast<uint16_t>(capacity);
-        }
 
         static size_t allocation_size_for(uint32_t capacity)
         {
@@ -46,10 +39,10 @@ namespace cl
         }
 
         uint32_t get_size() const { return size; }
-        uint32_t get_capacity() const { return capacity; }
+        uint32_t get_capacity() const { return property_slot_count(); }
         void set_size(uint32_t new_size)
         {
-            assert(new_size <= capacity);
+            assert(new_size <= get_capacity());
             size = new_size;
         }
 
@@ -58,7 +51,7 @@ namespace cl
 
         Value get(uint32_t slot_idx) const
         {
-            assert(slot_idx < capacity);
+            assert(slot_idx < get_capacity());
             return slots[slot_idx];
         }
 
@@ -66,11 +59,10 @@ namespace cl
 
     private:
         uint32_t size;
-        uint32_t capacity;
         Value slots[1];
 
     public:
-        CL_DECLARE_DYNAMIC_AUX_VALUE_SPAN(OverflowSlots, slots, 0);
+        CL_DECLARE_DYNAMIC_PROPERTY_COUNT_VALUE_SPAN(OverflowSlots, slots, 0);
         CL_DECLARE_CUSTOM_OBJECT_SIZE(OverflowSlots,
                                       OverflowSlots::object_size_in_bytes);
         CL_DECLARE_CUSTOM_COPY_SIZE(OverflowSlots,

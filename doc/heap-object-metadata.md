@@ -7,7 +7,7 @@
 | Implementation | Implemented |
 | Scope | Heap record headers, GC state, layout identity, and object sizing |
 | Owning layers | Heap objects, native layout descriptors, allocator, and reclamation |
-| Validated against | Stage 8j.6 header and native layout tests (2026-12-13) |
+| Validated against | Stage 8j.6c header, descriptor and overflow tests (2026-12-13) |
 | Supersedes | N/A |
 
 This document describes the current heap object metadata shape. The older
@@ -23,14 +23,15 @@ named methods. The transitional layout in address order is as follows.
 |---|---|
 | 0 | Generation, NonMoving, reserved forwarding tags, spare bits |
 | 1 | Native layout ID used for descriptor dispatch |
-| 2–3 | Auxiliary count for layouts such as instances and array backings |
-| 4–7 | Reserved, initialized to zero |
+| 2–3 | Reserved, initialized to zero |
+| 4–7 | Unsigned property slot count |
 
 The [header contract](gc-object-header.md) specifies the destructive forwarding
 encoding used in isolated copying and the proposed wider layout fields.
 
-The auxiliary count is physical layout metadata. Semantic information, such as
-which attributes exist on an object, remains in `Shape`.
+The property slot count describes the initialized inline prefix for
+`Instance` and the full capacity for `OverflowSlots`. Property presence
+remains in `Shape`.
 
 ## Python-Visible Object Header
 
@@ -47,7 +48,7 @@ Use the layout's initialized slot range when scanning. For example, an
 ## Reference Metadata
 
 `NativeLayoutId` selects the reference descriptor. Static, SMI-counted and
-auxiliary-counted spans describe contiguous cells. Custom scanners visit
+property-counted spans describe contiguous cells. Custom scanners visit
 additional cells or provide the complete scan for a custom-only layout.
 The optional native destructor belongs to the enclosing layout descriptor.
 

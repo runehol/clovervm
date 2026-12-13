@@ -1530,7 +1530,7 @@ TEST(Interpreter, store_attr_add_own_property_initializes_instance_slots)
               actual.get_ptr<Object>()->native_layout_id());
     Instance *instance = actual.get_ptr<Instance>();
 
-    EXPECT_EQ(2u, instance->native_layout_aux_count_value());
+    EXPECT_EQ(2u, instance->property_slot_count());
     EXPECT_EQ(Value::from_smi(1), instance->inline_slot_base()[0]);
     EXPECT_EQ(Value::from_smi(2), instance->inline_slot_base()[1]);
 }

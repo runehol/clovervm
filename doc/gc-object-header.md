@@ -4,24 +4,24 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Eight-byte header with a reserved 32-bit word. Production forwarding and wider layout fields remain pending. |
+| Implementation | Eight-byte header with a 32-bit property slot count. Production forwarding and wider native layout IDs remain pending. |
 | Scope | Eight-byte transitional and final headers, byte-sized GC state, and destructive forwarding |
 | Owning layers | Object model owns header access; memory owns construction/placement; GC owns forwarding publication |
-| Validated against | Stage 8j.6a header layout and forwarding tests (2026-12-13) |
+| Validated against | Stage 8j.6c header, descriptor and overflow tests (2026-12-13) |
 | Supersedes | Earlier sixteen-byte transition, unmodified-pointer forwarding, and explicit bit-2 forwarding discriminator |
 
 ## Final Eight-Byte Layout
 
-The current [eight-byte layout](#current-eight-byte-layout) reserves the
-former count word. The following target layout widens the native-layout ID
-and auxiliary count in a separate future change.
+The [current header](#current-eight-byte-layout) already uses a 32-bit
+property slot count. The following target layout widens the native layout ID
+in a separate future change.
 
 | Offset | Bytes | Field |
 |---:|---:|---|
 | 0 | 1 | `uint8_t gc_state` |
 | 1 | 1 | Reserved; potentially future locking state |
 | 2 | 2 | 16-bit native-layout ID |
-| 4 | 4 | 32-bit auxiliary count |
+| 4 | 4 | 32-bit property slot count |
 
 The header word is eight-byte aligned. The intended normal representation is:
 
@@ -32,18 +32,16 @@ struct alignas(uintptr_t) NormalGcHeader
     uint8_t gc_state;
     uint8_t reserved;
     uint16_t native_layout;
-    uint32_t aux_count;
+    uint32_t property_slot_count;
 };
 ```
 
 `gc_state` is an actual byte field, not a C++ bitfield or an accessor that must
 load a 64-bit word and extract generation bits. Frequent normal-state generation
-checks use a byte load and low-two-bit mask, in both header forms. The native-layout and aux
-fields have their own 16-/32-bit widths; widening their current implementation
-types and limits is a migration step, not something already implemented.
+checks use a byte load and low-two-bit mask, in both header forms. Only the native layout ID still needs widening.
 
 The reserved byte initially has no locking semantics and is initialized to zero.
-No spare bits are reclaimed from the native-layout or aux fields to encode GC
+No spare bits are reclaimed from the native-layout or property count fields to encode GC
 state. GC state is explicit metadata, not inferred generation from addresses.
 
 ## Byte Encoding And Forwarding
@@ -137,7 +135,7 @@ index is selected by this change.
 ## Destructive Forwarding Contract
 
 Forwarding replaces the complete normal header. The source's native-layout ID,
-aux count and reserved bytes are no longer available there.
+property slot count and reserved bytes are no longer available there.
 The source generation remains readable and is not changed to the destination's
 generation. No setter mutates a forwarded source header.
 
@@ -145,7 +143,7 @@ The publication order is:
 
 1. Read the source's layout, allocation/copy extents, and any other required
    normal-header state before replacing it.
-2. Construct the complete destination state, preserving native-layout ID, aux
+2. Construct the complete destination state, preserving native-layout ID, property slot
    count, and any transferable header state. Set the destination's normal
    generation and NonMoving state according to collection/destination policy.
    Evacuation handles one object at a time; overflow storage is discovered
@@ -159,7 +157,7 @@ generation and the old source's movable state are the exceptions. Initially
 Shapes are non-moving, so shape-derived extent queries do not need to follow a
 forwarded Shape. Revisit that contract only if Shape movement is later admitted.
 A direct query on a forwarded source cannot blindly
-interpret pointer bytes as a native-layout ID or aux count.
+interpret pointer bytes as a native-layout ID or property slot count.
 
 Source selection and weak resolution can read the source generation directly
 before or after forwarding. For example, a Young source forwarded to an Old
@@ -196,15 +194,19 @@ derived payload bytes untouched.
 |---:|---:|---|
 | 0 | 1 | GC state with generation, NonMoving and spare bits |
 | 1 | 1 | 8-bit native-layout ID |
-| 2 | 2 | 16-bit auxiliary count |
-| 4 | 4 | Reserved, initialized to zero |
+| 2 | 2 | Reserved, initialized to zero |
+| 4 | 4 | Unsigned 32-bit property slot count |
+
+`Instance` counts the initialized inline prefix. `OverflowSlots` initializes
+every cell and uses this count as its sole capacity. Its logical size remains
+separate. Other production layouts leave the field zero.
 
 The header is eight-byte aligned. Constructors initialize the generation to
 Old and clear the remaining state bits. Generation updates preserve NonMoving
 and the spare bits. The VM identifies immortal storage by its pointer tag.
 Forwarding overwrites all eight bytes.
 
-Widening the layout ID and auxiliary count requires a separate audit of
+Widening the layout ID requires a separate audit of
 layout declarations, accessors, count limits, size formulas and JIT offsets.
 
 ## Future Lock State
@@ -240,7 +242,8 @@ stop-the-world collection contract.
    C API representation review.
 3. **Header cleanup (8j.6a).** Remove the RC lifecycle and count accessors.
    Reserve bits 5–7 and the high four bytes without changing object offsets.
-   Moving admission remains a separate stage.
+4. **Property storage (8j.6c).** Reserve bytes 2–3 and use bytes 4–7 for
+   `property_slot_count_`. Moving admission remains a separate stage.
 
 ## Implementation Checks
 
@@ -262,7 +265,7 @@ stop-the-world collection contract.
 - For the final cutover, prove that layout inspection, source selection, and
   weak repair do not read overwritten normal metadata.
 - Test every generation update with spare bits set. Check that the reserved
-  word starts at zero and that forwarding replaces the complete header.
+  field starts at zero and that forwarding replaces the complete header.
 
 ## NonMoving Protocol Validation
 
