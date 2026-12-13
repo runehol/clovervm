@@ -4171,47 +4171,45 @@ TEST(Interpreter, store_attr_caches_instance_add_transition)
 TEST(Interpreter, del_attr_deletes_instance_property_and_caches_plan)
 {
     test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
+    ThreadState *thread = test_context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
 
-    TValue<String> clear_name(
-        test_context.vm().get_or_create_interned_string_value(L"clear"));
-    TValue<String> cls_name(
-        test_context.vm().get_or_create_interned_string_value(L"Cls"));
-    TValue<String> value_name(
-        test_context.vm().get_or_create_interned_string_value(L"value"));
-
-    CodeObject *definition_code =
-        test_context.compile_file(L"def clear(obj):\n"
-                                  L"    del obj.value\n");
-    (void)test_context.thread()->run_clovervm_code_object(definition_code);
-    Value function_value =
-        load_global_from_module_for_test(definition_code, clear_name);
+    Value function_value = make_test_function(test_context, L"clear",
+                                              L"def clear(obj):\n"
+                                              L"    del obj.value\n");
     ASSERT_TRUE(has_native_layout<Function>(function_value));
-    CodeObject *function_code =
-        native_cast<Function>(function_value)->code_object.extract();
+    StackRoot<TValue<Function>> clear(
+        thread, TValue<Function>::from_value_assumed(function_value));
+    StackHeapRoot<CodeObject> call_code(
+        thread, test_context.compile_file(L"clear(obj)\n42\n"));
+    CodeObject *function_code = clear.extract()->code_object.extract();
     ASSERT_EQ(uint8_t(Bytecode::DelAttr),
               function_code->code[bytecode_length(Bytecode::Enter)]);
     ASSERT_TRUE(function_code->inline_caches.attribute_read_caches.empty());
     ASSERT_EQ(1u,
               function_code->inline_caches.attribute_mutation_caches.size());
 
-    ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, test_context.vm().object_class(),
-        NativeLayoutId::Instance);
-    Instance *first = test_context.thread()->make_internal_raw<Instance>(cls);
+    StackHeapRoot<ClassObject> cls(
+        thread,
+        thread->make_internal_raw<ClassObject>(interned_string(L"Cls"), 2,
+                                               test_context.vm().object_class(),
+                                               NativeLayoutId::Instance));
+    StackHeapRoot<Instance> first(
+        thread, thread->make_internal_raw<Instance>(cls.get()));
     ASSERT_TRUE(
-        first->set_own_property(value_name, Value::from_smi(7)).value());
+        first->set_own_property(interned_string(L"value"), Value::from_smi(7))
+            .value());
 
-    CodeObject *call_code = test_context.compile_file(L"clear(obj)\n"
-                                                      L"42\n");
-    store_global_to_module_for_test(test_context, call_code, L"clear",
-                                    function_value);
-    store_global_to_module_for_test(test_context, call_code, L"obj",
-                                    Value::from_oop(first));
+    store_global_to_module_for_test(test_context, call_code.get(), L"clear",
+                                    clear.value());
+    store_global_to_module_for_test(test_context, call_code.get(), L"obj",
+                                    Value::from_oop(first.get()));
     EXPECT_EQ(Value::from_smi(42),
-              test_context.thread()->run_clovervm_code_object(call_code));
-    EXPECT_TRUE(first->get_own_property(value_name).is_not_present());
+              thread->run_clovervm_code_object(call_code.get()));
+    EXPECT_TRUE(
+        first->get_own_property(interned_string(L"value")).is_not_present());
 
+    function_code = clear.extract()->code_object.extract();
     ASSERT_EQ(1u,
               function_code->inline_caches.attribute_mutation_caches.size());
     const AttributeMutationInlineCache &cache =
@@ -4223,47 +4221,45 @@ TEST(Interpreter, del_attr_deletes_instance_property_and_caches_plan)
     ASSERT_NE(nullptr, cache.lookup_validity_cell);
     EXPECT_TRUE(cache.lookup_validity_cell->is_valid());
 
-    Instance *second = test_context.thread()->make_internal_raw<Instance>(cls);
+    StackHeapRoot<Instance> second(
+        thread, thread->make_internal_raw<Instance>(cls.get()));
     ASSERT_TRUE(
-        second->set_own_property(value_name, Value::from_smi(8)).value());
-    store_global_to_module_for_test(test_context, call_code, L"obj",
-                                    Value::from_oop(second));
+        second->set_own_property(interned_string(L"value"), Value::from_smi(8))
+            .value());
+    store_global_to_module_for_test(test_context, call_code.get(), L"obj",
+                                    Value::from_oop(second.get()));
     EXPECT_EQ(Value::from_smi(42),
-              test_context.thread()->run_clovervm_code_object(call_code));
-    EXPECT_TRUE(second->get_own_property(value_name).is_not_present());
+              thread->run_clovervm_code_object(call_code.get()));
+    EXPECT_TRUE(
+        second->get_own_property(interned_string(L"value")).is_not_present());
 }
 
 TEST(Interpreter, del_attr_missing_attribute_raises_attribute_error)
 {
     test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
+    ThreadState *thread = test_context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
 
-    TValue<String> clear_name(
-        test_context.vm().get_or_create_interned_string_value(L"clear"));
-    TValue<String> cls_name(
-        test_context.vm().get_or_create_interned_string_value(L"Cls"));
-
-    CodeObject *definition_code =
-        test_context.compile_file(L"def clear(obj):\n"
-                                  L"    del obj.value\n");
-    (void)test_context.thread()->run_clovervm_code_object(definition_code);
-    Value function_value =
-        load_global_from_module_for_test(definition_code, clear_name);
+    Value function_value = make_test_function(test_context, L"clear",
+                                              L"def clear(obj):\n"
+                                              L"    del obj.value\n");
     ASSERT_TRUE(has_native_layout<Function>(function_value));
-
-    ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, test_context.vm().object_class(),
+    StackRoot<TValue<Function>> clear(
+        thread, TValue<Function>::from_value_assumed(function_value));
+    StackHeapRoot<CodeObject> call_code(
+        thread, test_context.compile_file(L"clear(obj)\n"));
+    ClassObject *cls = thread->make_internal_raw<ClassObject>(
+        interned_string(L"Cls"), 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
-    Instance *obj = test_context.thread()->make_internal_raw<Instance>(cls);
-    CodeObject *call_code = test_context.compile_file(L"clear(obj)\n");
-    store_global_to_module_for_test(test_context, call_code, L"clear",
-                                    function_value);
-    store_global_to_module_for_test(test_context, call_code, L"obj",
+    Instance *obj = thread->make_internal_raw<Instance>(cls);
+    store_global_to_module_for_test(test_context, call_code.get(), L"clear",
+                                    clear.value());
+    store_global_to_module_for_test(test_context, call_code.get(), L"obj",
                                     Value::from_oop(obj));
 
-    Value actual = test_context.thread()->run_clovervm_code_object(call_code);
+    Value actual = thread->run_clovervm_code_object(call_code.get());
     EXPECT_TRUE(actual.is_exception_marker());
-    expect_thread_python_error(test_context.thread(), L"AttributeError", L"");
+    expect_thread_python_error(thread, L"AttributeError", L"");
 }
 
 TEST(Interpreter, cached_class_read_reclassifies_replaced_class_attribute)
