@@ -864,3 +864,102 @@ int lambda_spec_fallback(Value globals)
     };
     return resolve_relative_name();
 }
+
+// Returning from a callback can repair a copy which is then written back
+// through reference members. Neither the names nor the field order matter.
+struct OutputReferences
+{
+    Value &tagged;
+    Dict *&pointer;
+};
+struct CallbackStorage
+{
+    Dict *pointer;
+    Value tagged;
+};
+
+void restore_outputs(OutputReferences refs)
+{
+    StackRoot<Value> value_root(refs.tagged);
+    StackHeapRoot<Dict> pointer_root(refs.pointer);
+    call_python();
+    refs.tagged = value_root.value();
+    refs.pointer = pointer_root.get();
+}
+
+void call_through_pointer(CallbackStorage *storage)
+{
+    OutputReferences refs{storage->tagged, storage->pointer};
+    restore_outputs(refs);
+}
+
+void copy_then_write_back(OutputReferences out, bool skip_tagged)
+{
+    CallbackStorage storage{out.pointer, out.tagged};
+    call_through_pointer(&storage);
+    out.pointer = storage.pointer;
+    if(!skip_tagged)
+        out.tagged = storage.tagged;
+}
+
+void both_outputs(Value value, Dict *ptr)
+{
+    CallbackStorage storage{ptr, value};
+    call_through_pointer(&storage);
+    use(storage.tagged);
+    storage.pointer->size();
+}
+
+void partial_output(Value value, Dict *ptr, bool skip)
+{
+    copy_then_write_back({value, ptr}, skip);
+    ptr->size();
+    use(value);  // expect: managed value 'value'
+}
+
+struct ValueOutput
+{
+    Value &record;
+};
+
+void ambiguous_output(ValueOutput first, ValueOutput second)
+{
+    StackRoot<Value> root(first.record);
+    call_python();
+    first.record = root.value();
+}
+
+void ambiguous_caller(Value value)
+{
+    ambiguous_output({value}, {value});
+    use(value);  // expect: managed value 'value'
+}
+
+void write_through_unmodeled_alias(CallbackStorage *storage)
+{
+    Value before = storage->tagged;
+    auto *alias = storage;
+    call_through_pointer(storage);
+    alias->tagged = before;  // expect: managed value 'before'
+}
+
+void unmodeled_alias_caller(Value value, Dict *ptr)
+{
+    CallbackStorage storage{ptr, value};
+    write_through_unmodeled_alias(&storage);
+    use(storage.tagged);  // expect: managed field 'storage.tagged'
+}
+
+void overwrite_callback_storage(CallbackStorage &storage)
+{
+    CallbackStorage previous = storage;
+    call_through_pointer(&storage);
+    storage = previous;
+}
+
+void whole_record_writeback_caller(Value value, Dict *ptr)
+{
+    CallbackStorage storage{ptr, value};
+    overwrite_callback_storage(storage);
+    use(storage.tagged);  // expect: managed field 'storage.tagged'
+}

@@ -1,6 +1,7 @@
 #ifndef CL_CLOVERLINT_CALL_GRAPH_H
 #define CL_CLOVERLINT_CALL_GRAPH_H
 
+#include <compare>
 #include <cstddef>
 #include <map>
 #include <optional>
@@ -28,14 +29,27 @@ namespace cloverlint
         SourceLocation location;
     };
 
-    using Parameter = std::pair<FunctionId, unsigned>;
+    struct ParameterSlot
+    {
+        unsigned parameter;
+        std::optional<unsigned> field = std::nullopt;
+
+        ParameterSlot(unsigned parameter,
+                      std::optional<unsigned> field = std::nullopt)
+            : parameter(parameter), field(field)
+        {
+        }
+        auto operator<=>(const ParameterSlot &) const = default;
+    };
+
+    using Parameter = std::pair<FunctionId, ParameterSlot>;
 
     // Calls on paths to a return without a subsequent root reload. A call
     // must either be safepoint-free or preserve the forwarded parameter.
     struct ReferenceCall
     {
         FunctionId callee;
-        std::optional<unsigned> forwarded;
+        std::optional<ParameterSlot> forwarded;
     };
 
     struct ReferenceRequirements

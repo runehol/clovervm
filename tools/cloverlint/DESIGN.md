@@ -165,6 +165,20 @@ to a fixed point. Every call that may safepoint must itself preserve the
 forwarded slot. This lets wrappers inherit the guarantee across translation
 units. It never repairs an already stale input or protects a separate copy.
 
+### Aggregate writeback
+
+Freshness summaries identify a parameter or one of its direct fields by
+parameter number and field index. A reference field initialized from a
+known slot aliases that slot. A value field has its own state. Direct
+calls can bind the fields of a known record passed by address or reference.
+
+When tracing an output backward, a copy moves the requirement to the
+source slot. A root reload discharges the requirement. Every returning
+path must either lead back to the same fresh input or establish freshness
+through a reload and calls whose summaries preserve that slot. Ambiguous
+bindings, unmodeled local aliases and whole-record writes are conservative.
+Nested fields and indirect calls are outside the writeback model.
+
 ### Pass 2 — Reference validity
 
 Use Clang's control-flow graph to track snapshots at each program point.

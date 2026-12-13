@@ -14,7 +14,7 @@ namespace cloverlint
     public:
         explicit SafepointAnalysis(const CallGraph &graph);
         bool may_safepoint(FunctionId id) const { return reachable_[id]; }
-        bool preserves_freshness(FunctionId id, unsigned parameter) const
+        bool preserves_freshness(FunctionId id, ParameterSlot parameter) const
         {
             return preserved_.contains({id, parameter});
         }
