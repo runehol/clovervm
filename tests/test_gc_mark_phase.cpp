@@ -355,11 +355,13 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
             ++state.polls;
             EXPECT_TRUE(marks.is_marked(state.program));
             EXPECT_TRUE(marks.is_marked(state.constant.as.ptr));
-            EXPECT_TRUE(marks.is_marked(state.cache_target));
+            cl::HeapObject *target =
+                cl::test::trace_survivor(marks, state.cache_target);
+            ASSERT_NE(nullptr, target);
             EXPECT_FALSE(marks.is_marked(state.pressure));
             EXPECT_EQ(state.constant,
                       state.program->constant_table.back().value());
-            EXPECT_EQ(state.cache_target,
+            EXPECT_EQ(target,
                       state.program->inline_caches.function_call_caches.back()
                           .guard.identity);
         },
@@ -426,9 +428,9 @@ TEST(GCCloverHeapAdapter, AllocationPressureCollectsAtNextCommittedPoll)
         return vm.get_slab_pool().contains_active_address_for_testing(address);
     };
 
-    // Each backing needs one extra mapping granule for its header and tag.
-    vm.set_allocation_budget_for_testing(
-        2 * (cl::DefaultSlabSize + cl::SlabLookupGranuleSize));
+    // A dedicated backing costs slightly more than one slab in either heap.
+    // Only the stable allocator rounds the extent to a lookup granule.
+    vm.set_allocation_budget_for_testing(2 * cl::DefaultSlabSize);
     auto *first = allocate(thread);
     EXPECT_FALSE(thread.safepoint_requested());
     vm.safepoint_requests().request(cl::SafepointAction::Collection);
@@ -546,21 +548,22 @@ TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
     ASSERT_NE(nullptr, program.get());
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
 
-    // Fresh heaps give each list a predictable slot. Keep both slabs live
-    // so reuse must come from sweeping holes, not recycling entire slabs.
+    // Slot reuse is a stable-heap guarantee. Use constant tables for the
+    // cycle and keep a neighbor live in each slab to prevent slab recycling.
     auto *left = vm.make_new_thread();
     auto *right = vm.make_new_thread();
-    auto *a = left->make_object_raw<cl::List>();
-    auto *b = right->make_object_raw<cl::List>();
-    cl::StackHeapRoot<cl::List> left_neighbor(
-        left, left->make_object_raw<cl::List>());
-    cl::StackHeapRoot<cl::List> right_neighbor(
-        right, right->make_object_raw<cl::List>());
-    left_neighbor->append(cl::Value::from_smi(17));
-    right_neighbor->append(cl::Value::from_smi(23));
-    a->append(cl::Value::from_oop(b));
-    b->append(cl::Value::from_oop(a));
-    cl::StackHeapRoot<cl::List> rooted(&thread, a);
+    auto make_node = [](cl::ThreadState *owner) {
+        return cl::test::make_stable_test_code(*owner).extract();
+    };
+    cl::CodeObject *a = make_node(left);
+    cl::CodeObject *b = make_node(right);
+    cl::StackHeapRoot<cl::CodeObject> left_neighbor(left, make_node(left));
+    cl::StackHeapRoot<cl::CodeObject> right_neighbor(right, make_node(right));
+    left_neighbor->constant_table.emplace_back(cl::Value::from_smi(17));
+    right_neighbor->constant_table.emplace_back(cl::Value::from_smi(23));
+    a->constant_table.emplace_back(cl::Value::from_oop(b));
+    b->constant_table.emplace_back(cl::Value::from_oop(a));
+    cl::StackHeapRoot<cl::CodeObject> rooted(&thread, a);
 
     auto collect = [&] {
         vm.safepoint_requests().request(cl::SafepointAction::Collection);
@@ -572,23 +575,25 @@ TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
     };
     collect();
     ASSERT_EQ(a, rooted.get());
-    EXPECT_EQ(cl::Value::from_oop(b), rooted->item_unchecked(0));
-    EXPECT_EQ(cl::Value::from_oop(a), b->item_unchecked(0));
+    EXPECT_EQ(cl::Value::from_oop(b), rooted->constant_table[0].value());
+    EXPECT_EQ(cl::Value::from_oop(a), b->constant_table[0].value());
 
     rooted = nullptr;
     vm.safepoint_requests().request_poll_for_testing();
     ASSERT_EQ(cl::Value::from_smi(42),
               thread.run_clovervm_code_object(program.get()));
-    EXPECT_NE(a, left->make_object_raw<cl::List>());
-    EXPECT_NE(b, right->make_object_raw<cl::List>());
+    EXPECT_NE(a, make_node(left));
+    EXPECT_NE(b, make_node(right));
 
     for(int round = 0; round < 2; ++round)
     {
         collect();
-        EXPECT_EQ(a, left->make_object_raw<cl::List>());
-        EXPECT_EQ(b, right->make_object_raw<cl::List>());
-        EXPECT_EQ(cl::Value::from_smi(17), left_neighbor->item_unchecked(0));
-        EXPECT_EQ(cl::Value::from_smi(23), right_neighbor->item_unchecked(0));
+        EXPECT_EQ(a, make_node(left));
+        EXPECT_EQ(b, make_node(right));
+        EXPECT_EQ(cl::Value::from_smi(17),
+                  left_neighbor->constant_table[0].value());
+        EXPECT_EQ(cl::Value::from_smi(23),
+                  right_neighbor->constant_table[0].value());
     }
 }
 
@@ -628,16 +633,20 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
     {
         cl::ValidityCell *uncached;
         cl::ValidityCell *cached;
+        cl::ValidityCell *attached;
         bool observed = false;
-    } observation{cells[11], cells[9]};
+    } observation{cells[11], cells[9], cells[10]};
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
             auto &state = *static_cast<Observation *>(opaque);
-            if(state.observed)
-                return;
+            if(!state.observed)
+                EXPECT_EQ(nullptr,
+                          cl::test::trace_survivor(marks, state.uncached));
             state.observed = true;
-            EXPECT_FALSE(marks.is_marked(state.uncached));
-            EXPECT_TRUE(marks.is_marked(state.cached));
+            state.cached = static_cast<cl::ValidityCell *>(
+                cl::test::trace_survivor(marks, state.cached));
+            state.attached = static_cast<cl::ValidityCell *>(
+                cl::test::trace_survivor(marks, state.attached));
         },
         &observation);
     vm.safepoint_requests().request(cl::SafepointAction::Collection);
@@ -646,11 +655,13 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
     ASSERT_EQ(cl::Value::from_smi(42), result);
     ASSERT_TRUE(observation.observed);
     EXPECT_EQ(9u, base->attached_mro_shape_and_contents_validity_cell_count());
-    ASSERT_EQ(cells[9], cache.lookup_validity_cell);
+    ASSERT_NE(nullptr, observation.cached);
+    ASSERT_NE(nullptr, observation.attached);
+    ASSERT_EQ(observation.cached, cache.lookup_validity_cell);
     EXPECT_FALSE(cache.lookup_validity_cell->is_valid());
-    EXPECT_TRUE(cells[10]->is_valid());
+    EXPECT_TRUE(observation.attached->is_valid());
     base->invalidate_lookup_validity_cells();
-    EXPECT_FALSE(cells[10]->is_valid());
+    EXPECT_FALSE(observation.attached->is_valid());
 }
 
 TEST(GCCloverHeapAdapter, CollectionRetainsCacheTargetsUntilCleared)
@@ -663,13 +674,6 @@ TEST(GCCloverHeapAdapter, CollectionRetainsCacheTargetsUntilCleared)
     ASSERT_NE(nullptr, program);
     cl::StackRoot<cl::TValue<cl::CodeObject>> code(
         thread, cl::TValue<cl::CodeObject>::from_oop(program));
-    auto collect = [&] {
-        vm.safepoint_requests().request(cl::SafepointAction::Collection);
-        EXPECT_EQ(cl::Value::from_smi(42),
-                  thread->run_clovervm_code_object(code.extract()));
-        EXPECT_FALSE(thread->safepoint_requested());
-    };
-
     // Keep both size classes partially occupied on a fresh heap. Only the
     // test allocates here, so the next reservations expose the swept holes.
     auto *heap_thread = vm.make_new_thread();
@@ -711,27 +715,62 @@ TEST(GCCloverHeapAdapter, CollectionRetainsCacheTargetsUntilCleared)
     caches.operator_caches.emplace_back().operand_lookup_validity_cells[0] =
         cells[7];
 
-    auto callable = cl::Value::from_oop(function);
     for(bool valid: {true, false})
     {
         if(!valid)
             call.guard.validity_cell->invalidate();
-        collect();
-        // A stale guard must miss, but its cell must still be safe to read.
-        // Probe for premature reuse before dereferencing it.
-        auto *probe = make_cell();
+        ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+            for(auto &cell: cells)
+                cell = static_cast<cl::ValidityCell *>(
+                    cl::test::trace_survivor(marks, cell));
+            function = static_cast<cl::Function *>(
+                cl::test::trace_survivor(marks, function));
+        }));
+
+        // Probe for premature reuse before dereferencing the guard.
+        cl::ValidityCell *probe = make_cell();
         for(auto *cell: cells)
+        {
+            ASSERT_NE(nullptr, cell);
             ASSERT_NE(cell, probe);
+        }
+        ASSERT_NE(nullptr, function);
         ASSERT_NE(function, make_function().extract());
+
+        // Check each repaired edge against the original target's survivor.
         ASSERT_EQ(cells[0], call.guard.validity_cell);
-        EXPECT_EQ(valid, call.guard.matches_exact(callable, 0, call.n_args));
+        EXPECT_EQ(cells[1],
+                  caches.attribute_read_caches[0].lookup_validity_cell);
+        EXPECT_EQ(cells[2],
+                  caches.attribute_mutation_caches[0].lookup_validity_cell);
+        EXPECT_EQ(cells[3],
+                  caches.module_global_read_caches[0].lookup_validity_cell);
+        EXPECT_EQ(cells[4],
+                  caches.module_global_mutation_caches[0].lookup_validity_cell);
+        EXPECT_EQ(cells[5], caches.keyword_call_caches[0].guard.validity_cell);
+        EXPECT_EQ(cells[6], caches.expanded_call_caches[0].guard.validity_cell);
+        EXPECT_EQ(cells[7],
+                  caches.operator_caches[0].operand_lookup_validity_cells[0]);
+        ASSERT_EQ(function, call.function);
+        ASSERT_EQ(function, call.guard.identity);
+        EXPECT_EQ(valid, call.guard.matches_exact(cl::Value::from_oop(function),
+                                                  0, call.n_args));
     }
 
     caches.clear();
-    collect();
-    for(auto *cell: cells)
-        EXPECT_EQ(cell, make_cell());
-    EXPECT_EQ(function, make_function().extract());
+    ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+        for(auto *cell: cells)
+            EXPECT_EQ(nullptr, cl::test::trace_survivor(marks, cell));
+        EXPECT_EQ(nullptr, cl::test::trace_survivor(marks, function));
+    }));
+    // Only stable size classes promise reuse of these exact holes.
+    if(neighbor->is_non_moving())
+    {
+        for(auto *cell: cells)
+            EXPECT_EQ(cell, make_cell());
+    }
+    if(function_root.extract()->is_non_moving())
+        EXPECT_EQ(function, make_function().extract());
 }
 
 TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
@@ -778,9 +817,12 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
         [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
             auto &state = *static_cast<Observation *>(opaque);
             ++state.polls;
-            EXPECT_TRUE(marks.is_marked(state.instance));
+            state.instance = static_cast<cl::Instance *>(
+                cl::test::trace_survivor(marks, state.instance));
+            ASSERT_NE(nullptr, state.instance);
             EXPECT_TRUE(marks.is_marked(state.survivor.as.ptr));
-            EXPECT_FALSE(marks.is_marked(state.deleted));
+            if(state.polls == 1)
+                EXPECT_FALSE(marks.is_marked(state.deleted));
             EXPECT_TRUE(state.instance->inline_slot_base()[0].is_not_present());
             EXPECT_EQ(state.survivor, state.instance->inline_slot_base()[1]);
 
@@ -804,7 +846,8 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
 
     EXPECT_EQ(cl::Value::from_smi(42), result);
     EXPECT_GT(observation.polls, 0u);
-    EXPECT_EQ(cl::Value::from_oop(instance), cell.value());
+    ASSERT_NE(nullptr, observation.instance);
+    EXPECT_EQ(cl::Value::from_oop(observation.instance), cell.value());
 }
 
 TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
