@@ -181,7 +181,8 @@ When tracing an output backward, a copy moves the requirement to the
 source slot. A root reload discharges the requirement. Every returning
 path must either lead back to the same fresh input or establish freshness
 through a reload and calls whose summaries preserve that slot. Ambiguous
-bindings, unmodeled local aliases and whole-record writes are conservative.
+bindings, unmodeled aliases of scalar or field slots, and whole-record
+writes are conservative.
 Nested fields and indirect calls are outside the writeback model.
 
 ### Pass 2 — Reference validity

@@ -546,19 +546,18 @@ namespace cloverlint
         struct UnmodeledBindings
         {
             llvm::DenseSet<const VarDecl *> records;
-            llvm::DenseSet<Slot> fields;
+            llvm::DenseSet<Slot> aliased_slots;
 
             bool contains(Slot slot) const
             {
-                return slot.second &&
-                       (records.contains(slot.first) || fields.contains(slot));
+                return aliased_slots.contains(slot) ||
+                       (slot.second && records.contains(slot.first));
             }
         };
 
-        // A direct field has a stable identity only while its owner is fixed
-        // and writes reach it through the bindings we can follow. Detect local
-        // pointer/reference aliases and rebindings without general points-to
-        // analysis.
+        // Freshness proofs require scalar and field writes to reach slots
+        // through bindings we can follow. Detect unmodeled local aliases and
+        // record rebindings without general points-to analysis.
         UnmodeledBindings unmodeled_bindings(const FunctionCFG &flow)
         {
             UnmodeledBindings result;
@@ -572,9 +571,9 @@ namespace cloverlint
                    var && direct_record(var->getType()))
                     result.records.insert(var);
             };
-            auto field = [&](const Expr *expr) {
-                if(auto slot = resolved_slot(expr); slot && slot->second)
-                    result.fields.insert(*slot);
+            auto record_alias = [&](const Expr *expr) {
+                if(auto slot = resolved_slot(expr))
+                    result.aliased_slots.insert(*slot);
             };
             for(auto *block: flow.reachable)
                 for(const auto &element: *block)
@@ -590,12 +589,12 @@ namespace cloverlint
                                    var->getType()->isReferenceType())
                                     record(var->getInit());
                                 if(var->getType()->isReferenceType())
-                                    field(var->getInit());
+                                    record_alias(var->getInit());
                             }
                     if(auto *op = llvm::dyn_cast<UnaryOperator>(stmt))
                     {
                         if(op->getOpcode() == UO_AddrOf)
-                            field(op->getSubExpr());
+                            record_alias(op->getSubExpr());
                         if(op->isIncrementDecrementOp() ||
                            (op->getOpcode() == UO_AddrOf &&
                             op->getSubExpr()->getType()->isPointerType()))

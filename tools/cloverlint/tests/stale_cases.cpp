@@ -1033,3 +1033,52 @@ void use_output_with_safepoint_prefix(Value acc)
     write_after_safepoint(acc);
     use(acc);  // expect: managed value 'acc'
 }
+
+void overwrite_reloaded_copy_through_reference(Value &out)
+{
+    Value copy = out;
+    Value &alias = copy;
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    alias = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_reference_aliased_copy(Value out)
+{
+    overwrite_reloaded_copy_through_reference(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void overwrite_reloaded_copy_through_pointer(Value &out)
+{
+    Value copy = out;
+    Value *alias = &copy;
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    *alias = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_pointer_aliased_copy(Value out)
+{
+    overwrite_reloaded_copy_through_pointer(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void write_unaliased_copy(Value &out)
+{
+    Value copy = out;
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    out = copy;
+}
+
+void use_unaliased_copy(Value out)
+{
+    write_unaliased_copy(out);
+    use(out);
+}
