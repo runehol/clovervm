@@ -165,6 +165,11 @@ to a fixed point. Every call that may safepoint must itself preserve the
 forwarded slot. This lets wrappers inherit the guarantee across translation
 units. It never repairs an already stale input or protects a separate copy.
 
+An assignment from a by-value `Value` call result can satisfy freshness
+when the prefix reaching that assignment contains no safepoint. The
+backward walk still checks calls after the assignment. Tracked copies
+follow the source slot, and unknown bindings remain conservative.
+
 ### Aggregate writeback
 
 Freshness summaries identify a parameter or one of its direct fields by

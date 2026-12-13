@@ -532,6 +532,17 @@ namespace cloverlint
                    name == "extract";
         }
 
+        // Use the same by-value result convention as the forward checker,
+        // but only after proving the prefix cannot reach a safepoint.
+        bool value_call_result(const Expr *source)
+        {
+            auto *call = llvm::dyn_cast_or_null<CallExpr>(copy_source(source));
+            if(!call || !call->isPRValue())
+                return false;
+            auto *record = call->getType()->getAsCXXRecordDecl();
+            return record && record->getQualifiedNameAsString() == "cl::Value";
+        }
+
         struct UnmodeledBindings
         {
             llvm::DenseSet<const VarDecl *> records;
@@ -640,6 +651,8 @@ namespace cloverlint
                                const UnmodeledBindings &unmodeled,
                                ReferenceRequirements &requirements)
         {
+            // A null slot means the remaining prefix must be safepoint-free.
+            constexpr Slot clean_prefix{nullptr, nullptr};
             using Position = std::pair<const CFGBlock *, Slot>;
             llvm::DenseSet<Position> visited;
             std::vector<Position> pending{{&flow.cfg->getExit(), output}};
@@ -661,6 +674,15 @@ namespace cloverlint
                     auto *stmt = flow.statement(*it);
                     if(!stmt)
                         continue;
+                    if(slot == clean_prefix)
+                    {
+                        if(auto site = call_site(stmt))
+                            if(auto found = flow.calls.find(site->expr);
+                               found != flow.calls.end())
+                                requirements.calls.push_back(
+                                    {found->second, std::nullopt});
+                        continue;
+                    }
                     const Expr *source = nullptr;
                     bool writes = false;
                     if(auto op = assignment(stmt))
@@ -698,12 +720,15 @@ namespace cloverlint
                             break;
                         }
                         auto previous = resolved_slot(source);
-                        if(!previous || unmodeled.contains(*previous))
+                        if(previous && !unmodeled.contains(*previous))
+                            slot = *previous;
+                        else if(!previous && value_call_result(source))
+                            slot = clean_prefix;
+                        else
                         {
                             requirements.unknown_write = true;
                             return;
                         }
-                        slot = *previous;
                         continue;
                     }
                     if(auto site = call_site(stmt))
@@ -717,7 +742,8 @@ namespace cloverlint
                 }
                 if(resolved)
                     continue;
-                if(block == &flow.cfg->getEntry() && slot != output)
+                if(block == &flow.cfg->getEntry() && slot != output &&
+                   slot != clean_prefix)
                 {
                     requirements.unknown_write = true;
                     return;

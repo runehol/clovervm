@@ -963,3 +963,73 @@ void whole_record_writeback_caller(Value value, Dict *ptr)
     overwrite_callback_storage(storage);
     use(storage.tagged);  // expect: managed field 'storage.tagged'
 }
+
+Value fresh();
+
+void write_output(Value &acc, bool hit)
+{
+    if(hit)
+    {
+        acc = fresh();
+        return;
+    }
+    StackRoot<Value> root(acc);
+    call_python();
+    acc = root.value();
+}
+
+void use_output(Value acc, bool hit)
+{
+    write_output(acc, hit);
+    use(acc);
+}
+
+void write_stale_output(Value &acc)
+{
+    Value stale = acc;
+    call_python();
+    acc = stale;  // expect: managed value 'stale'
+}
+
+void use_stale_output(Value acc)
+{
+    write_stale_output(acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void write_aliased_output(Value &acc)
+{
+    Value &alias = acc;
+    call_python();
+    alias = fresh();  // expect: interior reference 'alias'
+}
+
+void use_aliased_output(Value acc)
+{
+    write_aliased_output(acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void write_before_safepoint(Value &acc)
+{
+    acc = fresh();
+    call_python();
+}
+
+void use_output_after_safepoint(Value acc)
+{
+    write_before_safepoint(acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void write_after_safepoint(Value &acc)
+{
+    call_python();
+    acc = fresh();
+}
+
+void use_output_with_safepoint_prefix(Value acc)
+{
+    write_after_safepoint(acc);
+    use(acc);  // expect: managed value 'acc'
+}
