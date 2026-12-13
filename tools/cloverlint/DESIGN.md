@@ -155,9 +155,12 @@ operations must acquire their effects through ordinary call edges.
 
 For each mutable `Value &` or managed `T *&` parameter, ask whether a fresh
 slot on entry stays fresh on every return, including pending-exception
-returns. Walk backward from the CFG exit. A reload from a root or borrowed
-view discharges that path. A fast path can return the original value if it
-never reaches a safepoint. An unrecognized final write blocks the proof.
+returns. Propagate all output slots forward through the CFG. Each snapshot
+records its input slot, if any, and a set of call requirements. Joins
+union the requirements. An unknown write or conflicting input origins
+prevents a guarantee until a proven replacement. A reload from a root or
+borrowed view starts a fresh snapshot. A fast path can return the original
+value if it never reaches a safepoint.
 
 Record each intervening call by function ID and, for direct forwarding,
 the callee's parameter index. After safepoint propagation, infer guarantees
@@ -166,9 +169,10 @@ forwarded slot. This lets wrappers inherit the guarantee across translation
 units. It never repairs an already stale input or protects a separate copy.
 
 An assignment from a by-value `Value` call result can satisfy freshness
-when the prefix reaching that assignment contains no safepoint. The
-backward walk still checks calls after the assignment. Tracked copies
-follow the source slot, and unknown bindings remain conservative.
+when the prefix reaching that assignment contains no safepoint. Later calls
+add their own requirements. Copies inherit the facts at the point of
+evaluation. A reference capture that can mutate the captured slot counts
+as an unmodeled alias.
 
 ### Aggregate writeback
 
@@ -177,16 +181,16 @@ parameter number and field index. A reference field initialized from a
 known slot aliases that slot. A value field has its own state. Direct
 calls can bind the fields of a known record passed by address or reference.
 
-When tracing an output backward, a copy moves the requirement to the
-source slot. A root reload discharges the requirement. Every returning
-path must either lead back to the same fresh input or establish freshness
-through a reload and calls whose summaries preserve that slot. Ambiguous
-bindings, unmodeled aliases of scalar or field slots, and whole-record
-writes are conservative. A field initializer establishes freshness only
-if later initializer clauses cannot safepoint. Both passes read those
-effects from the semantic initializer list. Reference bindings in nested
-initializers prevent a freshness proof for the affected slots when the
-write resolver cannot follow the member path. Nested writeback and indirect
+Both passes save the evaluated field initializer in a temporary until
+the declaration consumes it. A later write to the source leaves the
+temporary intact. A safepoint can invalidate it independently. At exit,
+each output must derive from the same input or a fresh replacement,
+subject to the accumulated call requirements.
+
+Ambiguous bindings, unmodeled aliases of scalar or field slots, and
+whole-record writes are conservative. A reference bound inside a nested
+initializer prevents a freshness proof for its target if the write
+resolver cannot follow the member path. Nested writeback and indirect
 calls are outside the writeback model.
 
 ### Pass 2 — Reference validity

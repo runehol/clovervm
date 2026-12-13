@@ -1163,3 +1163,132 @@ void use_writeback_after_unrelated_nested_alias(Value out)
     writeback_after_unrelated_nested_alias(out);
     use(out);
 }
+
+void write_through_capture(Value &out)
+{
+    Value copy = out;
+    auto overwrite = [&] { copy = out; };
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    overwrite();
+    out = copy;
+}
+
+void write_through_init_capture(Value &out)
+{
+    Value copy = out;
+    auto overwrite = [&alias = copy, &out] { alias = out; };
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    overwrite();
+    out = copy;
+}
+
+void write_private_capture(Value &out)
+{
+    Value copy = out;
+    auto overwrite = [copy, &out]() mutable { copy = out; };
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    overwrite();
+    out = copy;
+}
+
+void read_reference_capture(Value &out)
+{
+    auto read = [&out] { use(out); };
+    read();
+    StackRoot<Value> root(out);
+    call_python();
+    out = root.value();
+}
+
+void capture_outputs(Value implicit, Value init, Value private_copy, Value read)
+{
+    write_through_capture(implicit);
+    use(implicit);  // expect: managed value 'implicit'
+    init = fresh();
+    write_through_init_capture(init);
+    use(init);  // expect: managed value 'init'
+    private_copy = fresh();
+    write_private_capture(private_copy);
+    use(private_copy);
+    read = fresh();
+    read_reference_capture(read);
+    use(read);
+}
+
+void overwrite_after_field_copy(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    WritebackRecord copy{out,  // expect: managed value 'out'
+                         (out = root.value(), 0)};
+    out = copy.tagged;  // expect: managed field 'copy.tagged'
+}
+
+void overwrite_before_field_copy(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    ReverseWritebackRecord copy{(out = root.value(), 0), out};
+    out = copy.tagged;
+}
+
+void overwrite_on_branches(Value &out, bool first)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    WritebackRecord copy{out,  // expect: managed value 'out'
+                         first ? (out = root.value(), 1)
+                               : (out = root.value(), 2)};
+    out = copy.tagged;  // expect: managed field 'copy.tagged'
+}
+
+void use_field_outputs(Value after, Value before, Value branched, bool first)
+{
+    overwrite_after_field_copy(after);
+    use(after);  // expect: managed value 'after'
+    before = fresh();
+    overwrite_before_field_copy(before);
+    use(before);
+    branched = fresh();
+    overwrite_on_branches(branched, first);
+    use(branched);  // expect: managed value 'branched'
+}
+
+void conditional_loop_writeback(Value &out, int count, bool skip)
+{
+    StackRoot<Value> root(out);
+    while(count-- > 0)
+    {
+        call_python();
+        if(!skip)
+            out = root.value();
+    }
+}
+
+void use_loop_writeback(Value out, int count, bool skip)
+{
+    conditional_loop_writeback(out, count, skip);
+    use(out);  // expect: managed value 'out'
+}
+
+void safe_loop_writeback(Value &out, int count)
+{
+    StackRoot<Value> root(out);
+    while(count-- > 0)
+    {
+        call_python();
+        out = root.value();
+    }
+}
+
+void use_safe_loop_writeback(Value out, int count)
+{
+    safe_loop_writeback(out, count);
+    use(out);
+}
