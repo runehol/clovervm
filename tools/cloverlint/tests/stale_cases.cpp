@@ -488,8 +488,10 @@ void field_reloads(ProbeEntry entry, Borrowed<Value> root, DictView live)
     use(entry.value);  // expect: managed field 'entry.value'
     copy = entry;
     use(copy.value);  // expect: managed field 'copy.value'
+    // Unknown record assignments preserve the previous state of each field.
     copy = read_entry();
-    use(copy.value);
+    use(copy.key);
+    use(copy.value);  // expect: managed field 'copy.value'
 }
 
 void field_sources(Borrowed<Value> root)
@@ -2196,5 +2198,21 @@ void explicit_copy(Value value, WritebackRecord *unknown,
     record.tagged = static_cast<Value>(unknown->tagged);
     use(record.tagged);  // expect: managed field 'record.tagged'
     record.tagged = static_cast<Value>(root.value());
+    use(record.tagged);
+}
+
+void unknown_record_assignment(Value value, bool choose, StackRoot<Value> &root)
+{
+    WritebackRecord direct{value, 0}, record{value, 0};
+    auto &alias = record;
+    call_python();
+    direct = choose ? WritebackRecord(direct) : WritebackRecord(direct);
+    use(direct.tagged);  // expect: managed field 'direct.tagged'
+    alias = choose ? WritebackRecord(record) : WritebackRecord(record);
+    use(record.tagged);  // expect: managed field 'record.tagged'
+
+    direct = {root.value(), 0};
+    alias = direct;
+    use(direct.tagged);
     use(record.tagged);
 }

@@ -306,8 +306,14 @@ namespace cloverlint
             return nullptr;
         }
 
+        enum class StoreKind
+        {
+            Initialize,
+            Assign
+        };
+
         void store_fields(State &state, const VarDecl *target,
-                          const Expr *source)
+                          const Expr *source, StoreKind kind)
         {
             auto *record = target->getType()->getAsCXXRecordDecl();
             if(!record || !record->hasDefinition() || record->isUnion())
@@ -331,6 +337,12 @@ namespace cloverlint
                             state.fields.erase(dest);
                         else
                             state.fields[dest] = it->second;
+                    }
+                    else if(kind == StoreKind::Assign && !list)
+                    {
+                        // An unknown record may populate an empty slot, but
+                        // cannot prove that a stale field was repaired.
+                        state.fields.try_emplace(dest, nullptr);
                     }
                     else
                     {
@@ -682,7 +694,8 @@ namespace cloverlint
         }
 
         void store_snapshot(State &state, const VarDecl *target,
-                            const Expr *source, const Expr *previous = nullptr)
+                            const Expr *source, StoreKind store,
+                            const Expr *previous = nullptr)
         {
             if(!target || !target->hasLocalStorage())
                 return;
@@ -696,7 +709,7 @@ namespace cloverlint
                     return;
                 if(!type->isReferenceType() && !type->isPointerType())
                 {
-                    store_fields(state, target, source);
+                    store_fields(state, target, source, store);
                     return;
                 }
                 if(!source)
@@ -868,7 +881,8 @@ namespace cloverlint
                         for(auto *d: decl->decls())
                         {
                             if(auto *var = llvm::dyn_cast<VarDecl>(d))
-                                store_snapshot(state, var, var->getInit());
+                                store_snapshot(state, var, var->getInit(),
+                                               StoreKind::Initialize);
                         }
                     }
                     else if(auto *self = llvm::dyn_cast<CXXThisExpr>(stmt))
@@ -968,16 +982,9 @@ namespace cloverlint
                             auto *target =
                                 slot ? slot->first : local(op->target);
                             if(auto *owner = local_record(op->target))
-                            {
                                 target = owner;
-                                // An unknown record copy cannot repair fields.
-                                if(classify(owner->getType()) ==
-                                       ReferenceKind::Untracked &&
-                                   copy_source(op->source)->isGLValue() &&
-                                   !local_record(op->source))
-                                    continue;
-                            }
                             store_snapshot(state, target, op->source,
+                                           StoreKind::Assign,
                                            state.locals.lookup(target));
                         }
                     }
@@ -1064,7 +1071,8 @@ namespace cloverlint
                             type->getPointeeType()->getAsCXXRecordDecl())))
                         entry.locals[param] = nullptr;
                     else if(kind == ReferenceKind::Untracked)
-                        store_fields(entry, param, nullptr);
+                        store_fields(entry, param, nullptr,
+                                     StoreKind::Initialize);
                 }
 
                 propagate(flow_, inputs,

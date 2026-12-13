@@ -240,7 +240,8 @@ storage through `data()`, `begin()` and `end()`.
 
 Track each direct snapshot field of a local record or by-value parameter
 using the variable declaration and field declaration together. A whole
-record copy preserves the individual witnesses. Reloading `entry.key`
+record copy preserves the individual witnesses. An assignment from an
+unknown record source preserves existing stale fields. Reloading `entry.key`
 refreshes only that field. A stale `entry.value` remains stale and
 `entry.hash` is an immediate `TValue<SMI>`. Report the stale field at its
 direct use. When a braced aggregate initializer can safepoint, fields
