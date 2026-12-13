@@ -280,15 +280,17 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
         HeapObject *child;
         bool installed;
         unsigned polls = 0;
-    };
-    auto check_at_poll = [&]([[maybe_unused]] bool installed) {
-        TraceExpectation expected{module, child.as.ptr, installed};
+    } expected{module, child.as.ptr, true};
+    auto check_at_poll = [&] {
+        expected.polls = 0;
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &marks) {
                 auto &state = *static_cast<TraceExpectation *>(opaque);
-                if(++state.polls != 1)
+                if(++state.polls != 1 && (!state.installed || !state.module))
                     return;
-                EXPECT_EQ(state.installed, marks.is_marked(state.module));
+                state.module = static_cast<ModuleObject *>(
+                    test::trace_survivor(marks, state.module));
+                EXPECT_EQ(state.installed, state.module != nullptr);
                 EXPECT_EQ(state.installed, marks.is_marked(state.child));
             },
             &expected);
@@ -300,10 +302,12 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     };
 
     vm.set_global_builtins_module(module);
-    check_at_poll(true);
-    EXPECT_EQ(module, vm.global_builtins_module().extract());
-    EXPECT_EQ(child, module->get_own_property(attribute));
+    check_at_poll();
+    ASSERT_NE(nullptr, expected.module);
+    ASSERT_EQ(expected.module, vm.global_builtins_module().extract());
+    EXPECT_EQ(child, expected.module->get_own_property(attribute));
 
     vm.set_global_builtins_module(original);
-    check_at_poll(false);
+    expected.installed = false;
+    check_at_poll();
 }

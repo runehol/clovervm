@@ -617,17 +617,23 @@ TEST(Root, SafepointTraceTracksRegistrationLifetime)
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &marks) {
                 auto &state = *static_cast<TraceExpectation *>(opaque);
-                ++state.polls;
-                auto *slab = SlabAllocator::from_object(state.list);
-                ASSERT_TRUE(slab->is_participating_in_collection());
-                EXPECT_EQ(state.registered,
-                          slab->stable_is_marked(
-                              reinterpret_cast<const char *>(state.list)));
-                EXPECT_EQ(state.registered, marks.is_marked(state.list));
-                EXPECT_EQ(state.registered, marks.is_marked(state.child));
-                if(state.unrooted_list != nullptr)
+                if(++state.polls != 1 && (!state.registered || !state.list))
+                    return;
+                if(!state.list->is_forwarded() && state.list->is_non_moving())
                 {
-                    EXPECT_FALSE(marks.is_marked(state.unrooted_list));
+                    auto *slab = SlabAllocator::from_object(state.list);
+                    ASSERT_TRUE(slab->is_participating_in_collection());
+                    EXPECT_EQ(state.registered,
+                              slab->stable_is_marked(
+                                  reinterpret_cast<const char *>(state.list)));
+                }
+                state.list = test::trace_survivor(marks, state.list);
+                EXPECT_EQ(state.registered, state.list != nullptr);
+                EXPECT_EQ(state.registered, marks.is_marked(state.child));
+                if(state.polls == 1 && state.unrooted_list != nullptr)
+                {
+                    EXPECT_EQ(nullptr,
+                              test::trace_survivor(marks, state.unrooted_list));
                     EXPECT_FALSE(marks.is_marked(state.unrooted_child));
                 }
             },
@@ -637,7 +643,7 @@ TEST(Root, SafepointTraceTracksRegistrationLifetime)
         EXPECT_EQ(Value::from_smi(42), result);
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_GT(expected.polls, 0u);
-        if(expected.registered)
+        if(expected.list && expected.list->is_non_moving())
             EXPECT_FALSE(SlabAllocator::from_object(expected.list)
                              ->is_participating_in_collection());
     };
@@ -647,7 +653,9 @@ TEST(Root, SafepointTraceTracksRegistrationLifetime)
         TraceExpectation registered{list, child.as.ptr, true, unrooted_list,
                                     unrooted_child.as.ptr};
         check_at_poll(registered);
-        EXPECT_EQ(Value::from_oop(list), cell);
+        ASSERT_NE(nullptr, registered.list);
+        ASSERT_EQ(Value::from_oop(static_cast<List *>(registered.list)), cell);
+        list = cell.get_ptr<List>();
         ASSERT_EQ(1u, list->size());
         EXPECT_EQ(child, list->item_unchecked(0));
     }

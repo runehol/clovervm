@@ -1,6 +1,7 @@
 #include "builtin_types/list.h"
 #include "bytecode/bytecode.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc_test_helpers.h"
 #include "memory/root.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/shape.h"
@@ -291,21 +292,36 @@ run()
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const gc::CloverHeapAdapter &marks) {
             auto &obs = *static_cast<Observation *>(opaque);
+            // Follow the payload through every collection from selection to
+            // the return of the caught exception, without rooting it here.
+            if(!obs.selector_poll && obs.selector_polls == 0)
+                return;
+            HeapObject *payload =
+                test::trace_survivor(marks, obs.payload.as.ptr);
+            ASSERT_NE(nullptr, payload);
+            obs.payload = Value::from_oop(static_cast<List *>(payload));
+            if(obs.expected_kind == PendingExceptionKind::Object)
+            {
+                HeapObject *exception =
+                    test::trace_survivor(marks, obs.original.as.ptr);
+                ASSERT_NE(nullptr, exception);
+                obs.original =
+                    Value::from_oop(static_cast<ExceptionObject *>(exception));
+            }
             if(!obs.selector_poll)
                 return;
 
             ++obs.selector_polls;
             ASSERT_EQ(obs.expected_kind, obs.thread.pending_exception_kind());
-            EXPECT_TRUE(marks.is_marked(obs.payload.as.ptr));
             if(obs.expected_kind == PendingExceptionKind::Object)
             {
-                EXPECT_TRUE(marks.is_marked(obs.original.as.ptr));
                 EXPECT_EQ(obs.original,
                           obs.thread.pending_exception_object().raw_value());
             }
             else
             {
-                EXPECT_FALSE(marks.is_marked(obs.original.as.ptr));
+                EXPECT_EQ(nullptr,
+                          test::trace_survivor(marks, obs.original.as.ptr));
                 EXPECT_EQ(obs.payload,
                           obs.thread.pending_stop_iteration_value());
             }
