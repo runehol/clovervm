@@ -323,8 +323,8 @@ safepoint-capable compiled native calls remain separate work.
   managed frame layout and call-window mechanics.
 - [Exception Transport And Protocols](exception-transport-and-protocols.md) owns
   managed unwinding and protocol-specific exception behavior.
-- [Refcounting and Reclamation](refcounting-and-reclamation.md) owns the current
-  root-scanning and lifetime model.
+- [Tracing and safepoints](architecture.md#tracing-and-safepoints) describes
+  root discovery and object lifetime.
 - [Clover C API](clover-c-api.md) owns the external extension API and opaque
   handle contract.
 - [Indirect Native Handles](indirect-native-handles.md) records the

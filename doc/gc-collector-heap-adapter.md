@@ -64,13 +64,13 @@ public:
 ```
 
 `try_mark()` is a primitive mark test-and-set, not a traversal or an allocation
-of a managed object. Its representation belongs to the adapter. The first
-implementation uses a fresh native side set per collection in both adapters;
-it does not reuse RC/lifecycle flags or introduce GC header fields. A future
-header-backed implementation would be a separate layout decision.
+of a managed object. Its representation belongs to the adapter. The real
+adapter marks participating stable slots in each slab's scratch bitmap.
+A collection-local set records visited immortal owners to break scan cycles.
+Immortals survive regardless of whether the traversal reached them.
 
 `is_marked()` provides a read-only result query; strong traversal itself needs
-only `try_mark()`. Marks are not owning references and do not affect lifetime.
+only `try_mark()`. Stable marks determine survival during sweep.
 
 An algorithm sketch:
 
@@ -224,7 +224,7 @@ rely on explicit remembered owners.
 `visit_strong_reference_slots()` already combines initialized ordinary spans
 and custom scanning, including supported externally stored references. Weak
 cells are excluded. `HeapReferenceSlot::load_pointer()` handles CloverVM's
-reference encoding; its collector-only rewrite bypasses RC/barriers and
+reference encoding; its collector-only rewrite bypasses mutator barriers and
 preserves pointer storage class. The template must not reinterpret tagged bits
 or substitute ordinary ownership assignments for that operation.
 
@@ -264,9 +264,7 @@ The synthetic adapter copies one `TestObject` into separately owned destination
 storage, preserving its logical identity and allocating distinct cell storage.
 `CloverHeapAdapter` uses borrowed destinations and one generic
 memcpy path driven by allocated/copy extents, not per-layout relocation
-constructors. Layout admission and trace/repair coverage remain explicit. The
-accepted temporary C++ lifetime exception for RC-backed member wrappers and
-test-first sequence are recorded in the
+constructors. Layout admission and trace/repair coverage remain explicit. See the
 [byte-copy protocol](gc-copying-adapter-readiness.md#accepted-byte-copy-protocol).
 Both expose the same single-object copy operation to the algorithm.
 
@@ -501,18 +499,11 @@ but no production copying adapter. The mark phase remains usable.
    payload reset. Test adjacent units, no deferral for settled units, late
    survival/death, partially resolved units, tagged/primitive fields, exact-once
    callbacks, and reset actions without whole-owner rescanning. Release test
-   source storage only after strong and weak repair completes; this is test-heap
-   lifecycle, not the production RC/tracing cutover.
-4. **CloverVM weak-unit enumeration.** Refactor the existing owner-wide late
-   weak hooks into per-unit enumeration/repair. CodeObject cache tables expose
-   individual entries; a Shape backlink is a standalone-field unit. Exercise
-   fake early/late resolvers, active payload arms, coordinated clearing of guards
-   and payload, owned-plan release, and stable deferred addresses. No production
-   object movement or new frame-root discovery. This slice does not claim
-   remembered-unit/barrier coverage; review that integration separately.
-   Unit enumeration and tri-state repair are implemented; the owner-wide
-   late-only hooks are removed. Real cache tests retain fake relocation maps,
-   not actual object movement.
+   source storage only after strong and weak repair completes.
+4. **CloverVM weak-unit enumeration.** The shape predecessor is a weak
+   unit. Tests exercise early and late resolution with stable slot addresses.
+   The earlier cache experiment has been superseded. Active managed cache
+   fields now participate in strong traversal.
 5. **CloverVM copying adapter readiness.** Review real header/forwarding state,
    source classification, collector-only slab allocation, layout copy admission,
    forwarding-safe metadata, source lifetime, and bitmap removal boundaries.
@@ -560,7 +551,7 @@ VM include paths. Formatting and diff checks passed.
 Synthetic tests use an independent fixed-point graph oracle, including 160
 fixed-seed generated graphs and a 50,000-object chain. Real-object adapter tests
 check known ordinary/custom strong edges, weak-only target exclusion, and
-unchanged references, refcounts, lifecycle fields, and ZCT size. These assertions
+unchanged references during non-moving strong traversal. These assertions
 do not claim an independent oracle for the entire VM metadata graph.
 
 ## Collection Selection

@@ -22,8 +22,8 @@ minor collections start relying on store barriers.
 | 10. Generations | Add nursery-only collections with immediate promotion | Scan roots and remembered owners on minors, retain full traversal for full collections |
 | 11. Expansion | Admit more layouts and execution paths | Verify each new source of references and remove transitional machinery |
 
-Tracing governs object lifetime in every build. Remove the remaining RC
-interfaces before production movement.
+Tracing governs object lifetime in every build. The VM sweeps stable heaps.
+Moving collections currently run only in isolated fixtures.
 
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
@@ -269,8 +269,7 @@ copy byte extents plus an optional contiguous strong owned `Value` span. Raw
 backings copy their full byte extent without scanning their payload as pointers;
 lazy instances copy only their initialized prefix. Custom scanners remain
 separate from an absent or empty ordinary span. Those ordinary strong
-slots are traced and rewritten in one pass and, while deferred refcounting
-remains, released as the same ownership set. Weak units are enumerated
+slots support tracing and in-place repair. Weak units are enumerated
 separately during scanning. Deferred repair follows strong closure. An
 ordinary weak object still retains its strong `shape` slot.
 
@@ -939,16 +938,16 @@ The hot implementation should not force every caller through one generic helper.
 Different stores know different facts, and the barrier API should expose those
 facts so irrelevant checks disappear from common paths:
 
-- a `Value` store should reject non-refcounted immediates before computing the
+- a `Value` store should skip immediates and immortal targets before computing the
   owner or checking generation state;
-- a caller that already proved the child is refcounted should use a
-  known-refcounted entry point and skip repeated tag/pointer validation;
+- a caller that already proved the child is collectible should use a
+  known-collectible entry point and skip repeated tag/pointer validation;
 - a caller that already has `ThreadState *` should pass it to the barrier;
 - a caller without `ThreadState *` may lazily call `active_thread()`, but only
   after proving that the store really needs to record an old-to-young edge;
 - `ValueArray<Value>` should use a single-cell fast path;
 - composite value arrays, such as dictionary entries, should scan their value
-  cells, compute the backing owner only if at least one cell is refcounted, and
+  cells, compute the backing owner only if at least one cell is collectible, and
   then reuse the same owner for all remembered checks.
 
 This matters for dense container writes. A list item benchmark that writes only

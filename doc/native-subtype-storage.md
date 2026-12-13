@@ -292,7 +292,7 @@ References:
 - [Value representation](value-representation.md)
 - [Builtin object model](builtin-object-model.md)
 - [Native layout descriptors](native-layout-descriptors.md)
-- [Refcounting and reclamation](refcounting-and-reclamation.md)
+- [Tracing and safepoints](architecture.md#tracing-and-safepoints)
 
 ## OSError construction
 

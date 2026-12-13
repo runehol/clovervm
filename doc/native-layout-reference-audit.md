@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Investigation (architecture audit) |
 | Status | Accepted |
-| Implementation | Partial (strong scanning and weak repair implemented, production collector integration pending) |
+| Implementation | Stable tracing and weak repair implemented. Moving collections remain isolated. |
 | Scope | Managed-reference ownership, weak fields, and native storage for every registered native layout |
 | Owning layers | Runtime layouts supply cells. Memory management supplies liveness and forwarding decisions. |
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
@@ -111,24 +111,11 @@ cache units. Expanded-call keyword names are scanned once as owned fields.
 The [tracing collector](../src/gc/tracing_collector.h) attempts repair while draining
 strong work. Targets outside the collection, forwarded movable targets and
 marked stationary targets resolve immediately. An unresolved target remains
-unchanged, and the driver queues its exact repair unit for a late pass. Other
-active fields in the same entry can still be repaired on the early pass. After
-strong closure, the late pass treats still-unresolved targets as dead. Weak
-resolution neither traces targets nor dereferences dead inputs.
-
-Repair selects fields by the active plan kind and skips null pointers, nonpointer
-tagged values and invalid or inline shape keys. A dead active target resets the
-whole cache entry even if another field is pending. A dead shape back-link is
-cleared. Unit storage stays valid through late repair, and the mutator cannot
-observe intermediate repairs. The
-[descriptor contract](native-layout-descriptors.md) describes the visitor and
-resolver lifetime rules.
-
-Resetting an expanded-call entry destroys its strongly owned keyword-name plan.
-While RC remains authoritative, this decrements those names and can enqueue
-zero-count children, but does not itself run reclamation. The owner's strong
-scan visits those names before repair. Successful pointer repair itself
-is RC-neutral. Whole-cache clearing also includes keyword-call entries.
+unchanged, and the driver queues its exact repair unit for a late pass. After
+strong closure, the late pass clears a still-unresolved shape predecessor.
+The owner must stay valid through repair. Active managed cache fields
+participate in strong closure and never enter this weak repair queue.
+See the [descriptor contract](native-layout-descriptors.md).
 
 ## Remaining Relocation Prerequisites
 
@@ -139,8 +126,8 @@ is RC-neutral. Whole-cache clearing also includes keyword-call entries.
 - `ValueArray`/`HeapPtrArray` old-backing count zeroing is RC-only retirement
   bookkeeping, not a moving-GC prerequisite. The front array exclusively owns
   its backing; after replacement the old backing is unreachable garbage and is
-  not traced or copied. Keep zeroing while RC needs it, then remove it as part
-  of the [post-cutover cleanup](generational-copying-gc-implementation-plan.md#11-expand-coverage-and-retire-transitional-machinery).
+  not traced or copied. The redundant count resets remain in
+  [both reserve paths](../src/object_model/vm_array.h) pending cleanup.
   No new historical-capacity field or retired-backing shrink audit is required.
   Live backing extents and initialized storage still require correct queries.
 - `Instance` shape-derived sizing and lazy initialization remain unchanged.
@@ -158,7 +145,6 @@ is RC-neutral. Whole-cache clearing also includes keyword-call entries.
 
 [Weak-reference unit tests](../tests/test_weak_reference_processing.cpp) use
 fake liveness maps with physically live targets and restore surviving
-substitutions before ordinary RC teardown.
+substitutions before fixture teardown.
 [Isolated real-layout evacuation tests](../tests/test_gc_real_layout_evacuation.cpp)
-exercise forwarding and marks with external weak roots. Production reclamation
-still uses deferred refcounting.
+exercise forwarding and marks with external weak roots. The VM uses full stable tracing.

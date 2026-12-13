@@ -112,8 +112,8 @@ Resolve forwarding before asking about the current logical object's placement.
 ## Per-Object NonMoving State
 
 NonMoving is independent of generation, remembered state, native layout,
-immutability, and the pointer value's address tag. An ordinary managed pointer
-does not change to the interned tag merely because its allocation becomes stable.
+immutability, and the pointer value's address tag. A collectible pointer keeps
+its `0x10` offset when copied to stable storage. Immortals use `0x08`.
 Non-moving objects still participate in tracing, weak liveness, and barriers.
 
 The VM sets NonMoving on every collectible object in stable storage and

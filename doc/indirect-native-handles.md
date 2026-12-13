@@ -132,11 +132,8 @@ The raw `Value` span follows the existing `SlotObject` pattern rather than using
 layout metadata and manages ownership manually. Its release descriptor releases
 every cell, including the next-chunk link.
 
-While deferred refcounting remains, storing into an overflow `HandleChunk` cell
-must incref the stored value. Storing into fixed managed-frame handle storage
-must not incref: those cells use the same stack-root semantics as ordinary
-managed frame slots. Reclaiming a `HandleChunk` releases its retained values.
-This distinction disappears if tracing GC later replaces refcount ownership.
+The frame scanner visits fixed handle cells. The chunk scanner visits
+overflow cells and the link to the next chunk as strong edges.
 
 The chunk itself must use stable, non-moving storage. Indirect handles are
 interior `Value *` pointers into the chunk, so moving a `HandleChunk` would
@@ -156,9 +153,7 @@ managed frame link
 ```
 
 When the managed native frame is unwound, its link cell ceases to be a stack
-root. The first zero-refcount chunk then becomes reclaimable, and releasing that
-chunk's retained cells makes the rest of the chain reclaimable through ordinary
-managed ownership.
+root. The next collection can reclaim the chain once it is unreachable.
 
 ## Context And Allocation
 
@@ -171,8 +166,6 @@ struct clover_context
     ThreadState *thread;
     Value *handle_chunk_next;
     Value *handle_chunk_end;
-    // Only selects deferred-refcount store ownership. Remove with refcounting.
-    bool handle_chunk_is_overflow;
 };
 ```
 
@@ -186,11 +179,9 @@ managed frame:
 ```cpp
 ctx.handle_chunk_next = frame_handle_chunk_begin(fp);
 ctx.handle_chunk_end = frame_handle_chunk_link(fp);
-ctx.handle_chunk_is_overflow = false;
 ```
 
-Allocation is a bump in the common case. The boolean selects the current
-refcount store policy without requiring the context to remember a chunk object.
+Allocation is a bump in the common case.
 After the last allocatable cell is filled and rooted, the slow path allocates a
 new stable `HandleChunk`, publishes it through the old link cell, and redirects
 the same two context pointers to that chunk:
@@ -202,22 +193,16 @@ void advance_handle_chunk_slow(clover_context *ctx)
 
     HandleChunk *chunk = allocate_stable_handle_chunk();
     Value chunk_value = Value::from_oop(chunk);
-    if(ctx->handle_chunk_is_overflow)
-    {
-        incref(chunk_value);
-    }
     *ctx->handle_chunk_end = chunk_value;
 
     ctx->handle_chunk_next = &chunk->slots[0];
     ctx->handle_chunk_end =
         &chunk->slots[HandleChunk::CellCount - 1];
-    ctx->handle_chunk_is_overflow = true;
 }
 ```
 
-Publishing the new chunk through the old link must follow normal managed-store
-ownership rules. A frame link uses stack-root semantics; a link in an existing
-`HandleChunk` retains its successor. The API value that caused the transition
+Publish the new chunk through a frame root or a traced chunk link.
+The API value that caused the transition
 was stored before this helper runs, so it remains rooted if allocation reaches a
 safepoint.
 
@@ -284,6 +269,6 @@ behavior. Handle tests should cover:
 - transition to one and multiple overflow chunks;
 - returning argument, fixed-frame, and overflow handles;
 - scanning and updating values in every storage class;
-- frame-versus-overflow retain and release behavior under deferred refcounting;
+- survival through the frame link and reclamation after unwinding;
 - cleanup after normal and exceptional native returns;
 - nested native-to-managed calls while the outer handle frame remains live.

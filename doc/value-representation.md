@@ -7,7 +7,7 @@
 | Implementation | Implemented |
 | Scope | Tagged runtime value layout, integer and special encodings, heap pointers, and ABI constraints |
 | Owning layers | Runtime values, object layouts, bytecode frames, native boundaries, and the JIT compiler |
-| Validated against | `87c32e1` (2026-05-20) |
+| Validated against | `87c32e1` (2026-05-20), heap lifetime at `2453651c` |
 | Supersedes | N/A |
 
 This document describes clovervm's runtime `Value` representation. `Value` is
@@ -23,7 +23,7 @@ implementation details unless they affect that contract.
 - Represent common Python values in one machine word.
 - Keep small integer tests and arithmetic cheap.
 - Keep heap-pointer tests cheap.
-- Distinguish refcounted and interned heap pointers without loading the object
+- Distinguish collectible and immortal heap pointers without loading the object
   header.
 - Reserve inline sentinels for VM protocols such as missing values and pending
   exception propagation.
@@ -42,16 +42,17 @@ XXXXXXXXXXXXXXXXXXXXXXXXXXXXTTTTT
 The low tag bits are:
 
 ```text
-bit 4: refcounted heap pointer
-bit 3: interned heap pointer
+bit 4: collectible heap pointer
+bit 3: immortal heap pointer
 bit 2: boolean special
 bits 1-0: other inline special values
 ```
 
-Heap allocations used as `Value` pointers must therefore be aligned to
-`value_ptr_granularity`, currently 32 bytes. The allocator records whether a heap
-belongs to the refcounted or interned storage class by OR-ing the corresponding
-pointer tag into the returned pointer value.
+The address itself carries the tag. Within each 32-byte granule, an
+immortal object starts at offset 8 and a collectible object at offset 16.
+The allocator chooses the first offset when preparing the slab and preserves
+it by advancing in multiples of 32 bytes. The returned pointer already
+addresses the object header.
 
 ## Tag Table
 
@@ -65,8 +66,8 @@ The important current encodings are:
 | `0x01` | `None` |
 | low 32 bits `0x02` | `not_present`, with optional signed index in high 32 bits |
 | `0x03` | `exception_marker` |
-| low pointer bits `0x08` | interned heap pointer |
-| low pointer bits `0x10` | refcounted heap pointer |
+| low pointer bits `0x08` | immortal heap pointer |
+| low pointer bits `0x10` | collectible heap pointer |
 
 Values with both heap pointer tag bits set are invalid. Pointer-tagged values
 are expected to refer to `HeapObject` records.
@@ -112,7 +113,7 @@ zero encoding plus `value_boolean_tag`; `True` is the SMI one encoding plus
 `value_boolean_to_integer_mask` promotes booleans to their integer encodings.
 This lets equality fast paths compare SMIs and booleans with a single masked
 XOR, so `True == 1` and `False == 0` do not need a slow path when neither side
-is a refcounted pointer.
+is a collectible pointer.
 
 `None` follows the same inline truthiness convention as a falsy special value:
 it is not a boolean and does not promote to an integer, but its payload bits are
@@ -130,60 +131,30 @@ the exception propagation protocol.
 
 ## Heap Pointers
 
-Pointer values refer to `HeapObject` records. `HeapObject` provides the common
-header used by heap records:
+The pointer bits identify storage without reading the object header.
+`Value::storage_class()` retains two historical enum names for pointers.
 
-- `refcount`
-- `layout`
+- `RefcountedPtr` identifies ordinary collectible storage. The VM allocates
+  these objects in stable slots and determines liveness by tracing.
+- `InternedPtr` identifies immortal storage. The collector still scans reachable
+  immortal owners for outgoing references.
 
-Python-visible objects are a subset of heap records. Internal records such as
-code objects, arrays, shape-related state, or runtime metadata may also be heap
-records when they need common lifetime and scanning behavior.
-
-The two pointer storage classes are:
-
-- `RefcountedPtr`: ordinary heap values whose reference count participates in
-  reclamation.
-- `InternedPtr`: immutable or interned heap values that do not need ordinary
-  refcount traffic.
-
-The pointer tag lets `Value::storage_class()` decide whether a value is inline,
-interned, or refcounted without dereferencing the pointer.
-
-Detailed heap metadata is covered in [Heap Object Metadata](heap-object-metadata.md)
-and [Native Layout Descriptors](native-layout-descriptors.md).
+Neither tag encodes a generation. The eight-byte [heap header](heap-object-metadata.md)
+carries layout and collector metadata, including the property slot count for
+instances and overflow storage.
 
 ## Relationship To Object Layouts
 
-The `Value` representation does not describe object fields by itself. Heap
-records use native-layout descriptors to tell reclamation which owned `Value`
-cells to release, and to answer cold opaque object-size queries for already
-allocated objects.
-
-This separation matters:
-
-- `Value` answers "what kind of runtime word is this?"
-- native layout descriptors answer "where are the owned child `Value`s inside
-  this heap object, and how large is this already-allocated object?"
-- shapes answer "what Python-level property does this slot represent?"
-
-Those three layers should stay distinct.
+A tag identifies the kind of word. [Native layout descriptors](native-layout-descriptors.md)
+supply object extents, strong slots, weak repair units and native destruction
+hooks. Shapes associate property names with storage locations.
 
 ## Bytecode And Frames
 
-The interpreter accumulator and frame registers store raw `Value`s. Loading a
-value from a heap object into a register, moving between registers, or moving
-between a register and the accumulator should not imply ownership transfer by
-itself.
-
-This is why the representation is paired with deferred refcounting:
-
-- frame/register/accumulator values are live because active frames are roots;
-- heap-to-heap stores are the places that retain and release references;
-- safepoints must be able to discover all live frame values before reclamation.
-
-See [Refcounting and Reclamation](refcounting-and-reclamation.md) for the full
-lifetime model.
+The accumulator and frame registers hold raw `Value` cells. Moving a value
+between them requires no ownership bookkeeping. At a safepoint, the VM
+visits published frame slots and explicitly registered native roots.
+See [Tracing and safepoints](architecture.md#tracing-and-safepoints).
 
 ## Native Exception Transport
 
@@ -225,11 +196,11 @@ materializable as a normal `Value`.
 
 ## Invariants
 
-- A valid `Value` is either an inline value, an interned heap pointer, or a
-  refcounted heap pointer.
+- A valid `Value` is either an inline value, an immortal heap pointer, or a
+  collectible heap pointer.
 - SMI values always have all low tag bits clear.
 - Heap pointers never use the inline-special encodings.
-- Interned and refcounted pointer tags are mutually exclusive.
+- Immortal and collectible pointer tags are mutually exclusive.
 - `exception_marker` is only a control-flow sentinel paired with pending
   exception state.
 - `not_present` is an internal absence sentinel, not Python `None`.

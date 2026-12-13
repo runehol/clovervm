@@ -7,7 +7,7 @@
 | Implementation | Partial; copying/storage/classification/destination components and real-layout tests implemented; production copying remains disabled |
 | Scope | Production adapter prerequisites and bounded preparatory slices, not permission to move runtime objects |
 | Owning layers | Memory owns header and allocation; layouts own extents and copy admission; runtime owns roots and lifetime; `src/gc/` owns traversal |
-| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
+| Validated against | Storage and lifetime at `2453651c` (2026-12-13) |
 | Supersedes | N/A; proposals below require their own implementation reviews |
 
 The [main GC design](generational-copying-gc.md),
@@ -24,7 +24,7 @@ and weak repair. The VM still needs runtime source selection, layout
 admission and ownership of moving destinations before enabling relocation.
 
 Raw byte copying, source containment, borrowed destination storage, and
-real-layout evacuation tests are implemented while RC remains fully operational.
+real-layout evacuation tests are implemented in isolation.
 The standalone strong remembered set also has reset and consuming handoff tests.
 These are isolated components, not production copying or runtime barriers. The
 [implementation plan](generational-copying-gc-implementation-plan.md#current-stopping-point-and-forward-route)
@@ -41,16 +41,16 @@ These preparatory changes do not require a nursery or physical relocation.
 | [EvacuationSources](../src/gc/evacuation_sources.h) | Collection-local page table with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission |
 | [Layout descriptors](../src/memory/native_layout_descriptor.h) | Unified allocation/copy query, ordinary strong spans, custom strong and weak hooks | Explicit relocation admission and forwarding-safe metadata contract |
 | [Instance](../src/object_model/instance.cpp) | Shape-derived capacity, property-counted lazy initialized prefix | Forwarding-safe metadata contract during real copying |
-| [Array backings](../src/object_model/vm_array_backing.h) | Live reference backings have local capacity counts; raw backings copy full byte storage; old-count zeroing is RC bookkeeping | Relocation admission; no retired-backing copy requirement |
+| [Array backings](../src/object_model/vm_array_backing.h) | Live reference backings have local capacity counts; raw backings copy full byte storage; old-count zeroing is redundant | Relocation admission; no retired-backing copy requirement |
 | [SlabAllocator](../src/memory/slab_allocator.h) | Aligned mappings, backpointers and role-specific bitmaps | Collector-only ownership/publication protocol |
 | [BumpHeap](../src/memory/bump_heap.h) | Reserves raw bytes, visits slabs, and returns them to its pool | Runtime ownership transfer, source-role lifecycle, and publication |
-| [StableHeap](../src/memory/stable_heap.h) | Fixed-stride and oversized slots, isolated marking and sweep via `StableSpaces` | Runtime heap inventory, full root coverage and teardown |
+| [StableHeap](../src/memory/stable_heap.h) | Fixed-stride and oversized slots, VM-wide marking and sweep via `StableSpaces` | Integrating promotions during production evacuation |
 | [Thread root snapshots](../tests/thread_roots.h) | Test-only identity checks | Mutable locations come from the root visitors |
 | [VM collection](../src/runtime/virtual_machine.cpp) | Tracing, weak repair and stable retirement | Safe moving source abandonment |
 
-The refcounted/interned address tags are representation classes, not generation
-or movability. Stable refcounted objects must retain the refcounted address
-encoding. Stable is not synonymous with immortal or interned.
+The [pointer offsets](value-representation.md#tag-table) distinguish
+collectible and immortal storage. A collectible object retains the same
+tag when copied to stable storage. Generation and mobility live in the header.
 
 ## Implemented Transitional Header
 
@@ -106,9 +106,8 @@ The live-data cases are:
    backing reference leaves the old backing unreachable: do not query, copy,
    normalize, or preserve its old cells. There is no retired-backing shrink
    policy to prove and no new immutable-capacity field required for that purpose.
-   The current `set_value_cell_count(0)` writes prevent duplicate RC release and
-   remain while RC is active. Remove them after the cutover, as recorded in
-   [stage 11](generational-copying-gc-implementation-plan.md#11-expand-coverage-and-retire-transitional-machinery).
+   Both reserve paths still reset the old count. That obsolete bookkeeping
+   is tracked in the [implementation plan](generational-copying-gc-implementation-plan.md#11-expand-coverage-and-retire-transitional-machinery).
 3. **Raw backing spare capacity.** `RawArrayBacking::storage_bytes` records
    its complete extent. Copy the backing's full extent opaquely, including spare
    capacity. It has no ordinary strong cells: copying raw bytes does not
@@ -143,22 +142,12 @@ The adapter prepares destination generation/header state before publication.
 The collector then installs source forwarding, enqueues the destination once,
 and repairs references through existing strong-slot and weak-unit interfaces.
 Those interfaces and the per-layout checklist also cover self/interior pointers
-and other address-dependent state where applicable. Copying is not a second RC
-owner: neither copying nor source abandonment retains or releases children.
+and other address-dependent state where applicable.
+Before admitting a layout for production movement,
+verify the C++ lifetime and trivial-copyability requirements of the actual
+record and audit any variable tail separately. Removing retaining member
+wrappers alone does not prove a layout safe to relocate.
 
-**Accepted temporary C++ exception:** retaining `Member` and `MemberHeapPtr`
-special members make Object/Float and other containing records non-implicit-
-lifetime types. Creating their destination records by memcpy into raw storage
-temporarily lacks the C++20 lifetime guarantee. This is an explicitly accepted
-implementation tradeoff, not something an assertion or sanitizer makes defined.
-Do not introduce relocation constructors to work around it. Remove the exception
-when RC-backed member representations are replaced, and add compile-time
-trivially-copyable checks for admitted movable records at that cutover.
-Variable-tail storage retains its separate extent/lifetime audit. The C++ trait
-does not replace the reference-repair and address-dependence checklist.
-
-This language-level exception does not authorize forwarding live RC-owned
-sources, skipping RC releases, or movement before tracing owns lifetime.
 Test-only copies remain outside runtime ownership/publication.
 
 ## Single-Object Evacuation and Collection Selection
@@ -193,7 +182,7 @@ mutator or recursively collect. Allocation failure during evacuation is fatal.
 ### Raw BumpHeap Allocation
 
 The isolated collector uses [BumpHeap](../src/memory/bump_heap.h) with the
-refcounted pointer tag offset. Its caller supplies a SlabPool that outlives the
+collectible pointer offset. Its caller supplies a SlabPool that outlives the
 heap. Small reservations advance the current slab cursor. Large reservations use
 dedicated slabs and leave that cursor available for subsequent small
 allocations. Releasing a heap returns its slabs to the pool.
@@ -228,7 +217,7 @@ component borrows a `BumpHeap` for `old` and a
 existing byte-copy primitive and prepare the destination generation/mobility.
 They return unpublished copies, without marking, forwarding, or reference repair.
 They neither own nor retire storage. Sources must be admitted, non-forwarded,
-movable objects; their bytes and RC ownership remain unchanged.
+movable objects. The primitive leaves source bytes unchanged.
 
 Keep the copying adapter as plumbing between three independently testable
 responsibilities:
@@ -248,7 +237,7 @@ the generic collector protocol, and no virtual/callback framework is needed.
 Placement rules require their own policy tests and adapter integration tests;
 synthetic collector tests alone cannot verify those rules. The real destination
 component is tested with CloverVM objects, including exact payload bits, header
-preparation, reserved/copy extents, RC neutrality, and growth of populated spaces.
+preparation, reserved/copy extents, and growth of populated spaces.
 Runtime copying and layout admission remain separate gates.
 
 For a young collection, stop mutators and invalidate borrowed nursery allocation
@@ -295,8 +284,8 @@ index using `BumpHeap::visit_slabs()`. Callers supply a span of
 Young or Old generation (Old also accepts OldRemembered headers). Construction
 indexes every page of the selected slabs in a private table. Each entry holds the
 slab pointer and its expected generation. A duplicate page is fatal. Lookups
-use 4 KiB keys and run without locking after construction. RC reclamation
-uses the slab backpointer and maintains no live registry.
+use 4 KiB keys and run without locking after construction. Stable marking
+uses the slab backpointer directly.
 
 An object outside the selected mappings is not a collected moving source. An
 object inside must be movable and have the expected generation; contradiction
@@ -363,10 +352,8 @@ Both young and full tests use the same concrete adapter. Fixtures supply the
 placement callable and select moving sources. Full tests also select stable
 slabs through `StableSpaces`. The VM has no runtime evacuation policy yet.
 
-Fixtures construct actual OverflowSlots objects in BumpHeap and StableHeap storage,
-outside RC registration and the ZCT. Reference cells are initialized without
-retaining setters; source and copied storage are discarded without destruction
-or reference release. Full-copy tests snapshot source payloads before forwarding
+Fixtures construct `OverflowSlots` in `BumpHeap` and `StableHeap` storage.
+Full-copy tests snapshot source payloads before forwarding
 and never consult overwritten source layout or property slot count afterward. Native
 side tables, not extra object fields, hold test scan/copy instrumentation.
 
@@ -387,13 +374,9 @@ to finish before retiring dead storage and publishing the scratch bitmap.
 It checks that the dead slot becomes reusable and the new copy survives.
 `FullSweepsExistingAndFreshSlabsAcrossCollections` follows the slab
 backpointer to mark participating slots. Fresh regular and oversized slabs
-retain their installed bits and join the next collection. Production sweep
-coordination remains open.
-
-These are real-layout copying tests, not evidence of complete runtime roots,
-remembered-set discovery, weak units embedded in custom layouts, coordination,
-or tracing lifetime cutover. Oversized fixture allocations do not grant large-
-object movement admission. No production RC-owned object is forwarded.
+retain their installed bits and join the next collection. Production evacuation remains disabled.
+These fixtures do not establish moving root coverage, remembered-set
+discovery or admission of oversized objects.
 
 ## Lifetime and Roots Still Block Production Activation
 
@@ -433,11 +416,9 @@ Weak repair follows forwarding for moving sources and queries `is_alive()`
 for selected non-moving targets. Immortals always survive. Stable targets
 need a mark by the end of strong closure.
 Weak references to uncollected targets survive without scheduling scans.
-Full tracing follows strong edges to immortal owners once per collection. This closes
-the isolated stable-liveness gap, not runtime integration: VM adapter policy,
-immortal root coverage, coordinated sweep and lifetime authority remain
-separate gates. The allocator's `EvacuationSources::contains()` remains a storage
-containment helper, not a collector adapter predicate.
+Full tracing follows strong edges to immortal owners once per collection. The VM already
+uses this traversal and stable sweep. Production movement additionally
+requires selecting and retiring source spaces safely.
 
 ## Follow-Up Slices Proposed for Review
 
@@ -447,8 +428,8 @@ containment helper, not a collector adapter predicate.
    per selected source in YoungOnly and Full modes; fresh ordinary destinations
    are excluded in both. Fresh NonMoving copies participate in Full and are
    already marked before repaired references expose them. Old weak-only targets
-   survive YoungOnly but are cleared under Full selection. No runtime stable-heap
-   sweeping or movement is enabled.
+   survive YoungOnly but are cleared under Full selection.
+   The synthetic tests exercise no VM storage.
 2. **Unified descriptor lookup (implemented).** The registry provides
    `native_layout_descriptor_for(id)`. Each entry contains reference and
    object-size descriptors, an optional copy-size callback and an independent
@@ -461,7 +442,7 @@ containment helper, not a collector adapter predicate.
    ordinary pointers. Neither size is optional. No retired-backing audit or new
    historical-reservation field is part of this work.
 4. **Transitional header (implemented).** The accepted eight-byte
-   [header encoding](gc-object-header.md) preserves RC and initializes current
+   [header encoding](gc-object-header.md) initializes current
    allocations as Old. Independent state tests and before/after benchmarks are
    complete. HeapObject contains HeapHeader, with fully inline accessors and
    memcpy forwarding; production forwarding remains disabled.
@@ -474,12 +455,8 @@ containment helper, not a collector adapter predicate.
      queries layout, reserves allocated extent, and memcpys the copy extent.
      Exercise an exact Float in test-owned destination storage, preserving
      payload bits (including signed zero and NaNs), shape/overflow references,
-     and header bytes. Verify source bytes and child refcounts are unchanged.
-     Copies are not registered as second RC owners; discard their raw storage
-     without releasing references or running native destruction. No source
-     mutation, forwarding, production CloverHeapAdapter copying methods, or
-     nursery admission. Document the temporary C++ lifetime exception beside
-     the primitive. The byte-copy helper itself does not change generation.
+     and header bytes. Verify source bytes remain unchanged. The
+     byte-copy helper itself does not change generation.
      Validation: 82 focused copy/storage/layout tests passed; full Debug
      `all check` passed 2,345 tests with three JIT-disabled skips and one disabled
      test. Correctness review found no issues; all 78 applicable focused Release
@@ -488,7 +465,7 @@ containment helper, not a collector adapter predicate.
    - **5b: Dynamic extents and copied-reference repair.** Reuse that primitive
      for zero/nonzero Tuple and OverflowSlots, lazy Instance prefixes, and live
      reference/raw backings. Verify allocation versus copy bounds, untouched
-     spare storage, and copied strong-slot repair without RC traffic. Cover
+     spare storage, and copied strong-slot repair. Cover
      aliases, self-reference, and address-dependent fixups where applicable.
      Sources retain their existing lifetime authority; copies remain test-owned
      and unpublished. Optional capacity shrinking stays deferred.
@@ -502,9 +479,8 @@ containment helper, not a collector adapter predicate.
      strong-slot visitor and slot rewrite operation with test-only
      source/destination pairs. They cover shared tagged/raw references,
      self-reference with a lazy tail, a two-object cycle, and owner/backing links.
-     Source bytes and ZCT state remain unchanged; source cycles are broken with
-     ordinary stores before RC teardown. No RC source is forwarded and no repair
-     API was added. All 95 focused Debug and 91 applicable focused Release tests
+     The source bytes remain unchanged during repair.
+     All 95 focused Debug and 91 applicable focused Release tests
      passed; full Debug `all check` passed 2,355 tests with three JIT-disabled
      skips and one disabled test. Production copying remains disabled.
    - **5c: Admission and real-adapter readiness.** Audit slots, extents, fixups,

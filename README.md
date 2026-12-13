@@ -9,7 +9,7 @@ and standard library are incomplete, and CPython compatibility is not guaranteed
 - V8-inspired register/accumulator bytecode.
 - Tagged values keep small integers, booleans, and `None` allocation-free.
 - Shape-based object layouts and inline caches for dynamic operations.
-- Deferred refcounting and an optional AArch64 baseline JIT.
+- Full non-moving tracing GC and an optional AArch64 baseline JIT.
 
 See the [architecture map](doc/architecture.md),
 [calling convention](doc/callee-owned-frame-convention.md),

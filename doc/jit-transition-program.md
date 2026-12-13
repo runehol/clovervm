@@ -289,8 +289,7 @@ canonical interpreter state has been published and identifies both the owning
 bytecode `CodeObject` and continuation. The code-object pointer is borrowed: the
 source `CodeObject` owns the published `JitCodeObject`, resides in a non-moving
 pool, and therefore outlives every executable transition program embedded in
-that JIT code. The program adds no reverse retain under the current refcounted
-collector. `resume_pc_offset` is relative to `code_object->code.data()`; only the
+that JIT code. `resume_pc_offset` is relative to `code_object->code.data()`; only the
 interpreter-reentry boundary resolves it to a `const uint8_t *`. The active
 `ThreadState *` remains fixed target machine state.
 Representing the active code object for an inlined frame is deferred with
