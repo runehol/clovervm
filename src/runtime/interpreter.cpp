@@ -5606,6 +5606,7 @@ namespace cl
             create_dict_literal(thread, fp, int8_t(pc[1]), pc[2]);
         if(unlikely(dict.has_exception()))
         {
+            accumulator = Value::None();
             ExceptionalTarget target =
                 resolve_exceptional_frame_exit(thread, fp, pc, code_object);
             fp = target.fp;

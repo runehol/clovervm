@@ -7016,6 +7016,23 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
         g_every_safepoint_reclamation_target_address));
 }
 
+TEST(Interpreter, dict_literal_clears_accumulator_on_hash_failure)
+{
+    test::VmTestContext context;
+    // A bare handler at the end of a file returns the incoming accumulator.
+    Value result = context.run_file(LR"(
+class Key:
+    def __hash__(self):
+        raise ValueError
+try:
+    d = {Key(): float("1.5")}
+except:
+    pass
+)");
+    EXPECT_FALSE(context.thread()->has_pending_exception());
+    EXPECT_EQ(Value::None(), result);
+}
+
 TEST(Interpreter, dict_literal_survives_allocation_pressure_in_hash)
 {
     test::VmTestContext context;
