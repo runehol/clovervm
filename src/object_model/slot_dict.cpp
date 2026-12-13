@@ -41,27 +41,36 @@ namespace cl
                 L"TypeError", L"slotdict.__repr__ expects a slotdict receiver");
         }
 
-        SlotDict *dict = self.get_ptr<SlotDict>();
+        StackRoot<TValue<SlotDict>> owner(
+            thread, TValue<SlotDict>::from_value_assumed(self));
+        SlotDict *dict = owner.extract();
         StringBuilder builder;
         builder.append_char(L'{');
         bool first = true;
-        for(SlotDict::EntryView entry: *dict)
+        for(uint32_t idx = 0;
+            idx < dict->get_target()->get_shape()->present_count(); ++idx)
         {
+            SlotDict::EntryView entry;
+            if(!dict->entry_at(idx, entry))
+                continue;
             if(!first)
             {
                 builder.append_c_str(L", ");
             }
             first = false;
+            StackRoot<> value(thread, entry.value);
             CL_PROPAGATE_EXCEPTION(builder.append_repr(entry.key));
             builder.append_c_str(L": ");
-            if(entry.value == self)
+            Value current = value.value();
+            if(current == owner.raw_value())
             {
                 builder.append_c_str(L"{...}");
             }
             else
             {
-                CL_PROPAGATE_EXCEPTION(builder.append_repr(entry.value));
+                CL_PROPAGATE_EXCEPTION(builder.append_repr(current));
             }
+            dict = owner.extract();
         }
         builder.append_char(L'}');
         return builder.finish();

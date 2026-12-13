@@ -11,6 +11,7 @@
 #include "memory/slab_pool.h"
 #include "object_model/function.h"
 #include "object_model/typed_value.h"
+#include "object_model/value_string.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -989,6 +990,127 @@ namespace
         }
     };
 }  // namespace
+
+TEST(Dict, ReprRetainsCurrentPairAndVisitsLiveEntries)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class Key:
+    def __hash__(self): return 7
+    def __repr__(self):
+        if action == 'clear':
+            d.clear()
+        elif action == 'replace':
+            d[self] = 99
+        else:
+            d['added'] = 3
+        return 'K'
+for case in [('clear', '{K: 1}'),
+             ('replace', "{K: 1, 'tail': 2}"),
+             ('append', "{K: 1, 'tail': 2, 'added': 3}")]:
+    action = case[0]
+    d = {Key(): 1, 'tail': 2}
+    assert repr(d) == case[1]
+True
+)"));
+}
+
+TEST(Dict, SlotDictReprReloadsShapeAndPreservesSelfReference)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class Owner: pass
+class Item:
+    def __repr__(self):
+        obj.extra = 42
+        return 'item'
+obj = Owner()
+slots = obj.__dict__
+obj.first = Item()
+obj.recursive = slots
+repr(slots) == "{'first': item, 'recursive': {...}, 'extra': 42}"
+)"));
+}
+
+TEST(Dict, ReprPropagatesKeyAndValueExceptions)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class Bad:
+    def __hash__(self): return 7
+    def __repr__(self):
+        raise failure
+failure = ValueError('repr')
+obj = Bad()
+obj.attr = Bad()
+for mapping in ({obj: 1}, {1: obj}, obj.__dict__):
+    try:
+        repr(mapping)
+    except ValueError as exc:
+        assert exc is failure
+    else:
+        raise AssertionError
+True
+)"));
+}
+
+TEST(Dict, ReprReloadsReceiverAndValueAfterKeyCollection)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    Value data = context.run_file(LR"(
+class Key:
+    def __hash__(self): return 7
+    def __repr__(self):
+        d.clear()
+        scratch = bytearray(128 * 1024)
+        return 'K'
+key = Key()
+original = 1.5
+d = {key: original}
+(d, original, {key: 2.5, 'tail': 3}, 2.5)
+)");
+    ASSERT_TRUE(has_native_layout<Tuple>(data));
+    StackRoot<TValue<Tuple>> inputs(thread,
+                                    TValue<Tuple>::from_value_assumed(data));
+    struct Rewrite
+    {
+        Borrowed<TValue<Tuple>> inputs;
+        bool done = false;
+        static void run(void *opaque, ThreadState *thread, Value, Value *,
+                        CodeObject *, uint32_t, const PublishedFrameState &)
+        {
+            auto &state = *static_cast<Rewrite *>(opaque);
+            if(state.done ||
+               !thread->get_machine()->safepoint_requests().requested(
+                   SafepointAction::Collection))
+                return;
+            Tuple *cells = state.inputs.extract();
+            if(!cells->item_unchecked(0).get_ptr<Dict>()->empty())
+                return;
+            // Distinct contents make stale snapshots observable without
+            // enabling moving dictionaries or floats.
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                for(size_t i = 0; i < 2; ++i)
+                    if(slot.load_pointer() ==
+                       cells->item_unchecked(i).get_ptr<Object>())
+                        slot.rewrite_pointer(
+                            cells->item_unchecked(i + 2).get_ptr<Object>());
+            });
+            state.done = true;
+        }
+    };
+    Rewrite rewrite{inputs.borrow()};
+    context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
+    context.vm().set_safepoint_callback_for_testing(Rewrite::run, &rewrite);
+    Value result = value_to_repr_string(inputs.extract()->item_unchecked(0));
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    ASSERT_TRUE(rewrite.done);
+    ASSERT_TRUE(has_native_layout<String>(result));
+    EXPECT_STREQ(L"{K: 2.5, 'tail': 3}",
+                 string_as_wchar_t(TValue<String>::from_value_assumed(result)));
+}
 
 TEST(Dict, NativeInsertionRootsPendingValueDuringHashCollection)
 {
