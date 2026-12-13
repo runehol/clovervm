@@ -13,6 +13,7 @@ set_target_properties(test_clovervm PROPERTIES
 enable_sanitizers(test_clovervm)
 
 target_sources(test_clovervm PRIVATE
+	test_helpers.cpp
 	gc_test_heap.h
 	test_gc_mark_phase.cpp
 	test_gc_remembered_set.cpp
