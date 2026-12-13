@@ -1247,7 +1247,7 @@ first = First()
     };
     auto check = [&](auto operation) {
         StackRoot<> receiver(thread, inputs.extract()->item_unchecked(0));
-        auto self =
+        Borrowed<TValue<Dict>> self =
             Borrowed<TValue<Dict>>::from_value_assumed(receiver.borrow());
         StackRoot<> key(thread, inputs.extract()->item_unchecked(3));
         ASSERT_NE(key.value(), inputs.extract()->item_unchecked(2));
@@ -1260,13 +1260,16 @@ first = First()
         ASSERT_FALSE(item.has_exception());
         EXPECT_EQ(Value::from_smi(42), item.value());
     };
-    check(
-        [&](auto self, auto key) { return Dict::get_item(thread, self, key); });
+    check([&](Borrowed<TValue<Dict>> self, Borrowed<> key) {
+        return Dict::get_item(thread, self, key);
+    });
     StackRoot<> fallback(thread, Value::from_smi(99));
-    check([&](auto self, auto key) {
+    check([&](Borrowed<TValue<Dict>> self, Borrowed<> key) {
         return Dict::setdefault(thread, self, key, fallback.borrow());
     });
-    check([&](auto self, auto key) { return Dict::pop(thread, self, key); });
+    check([&](Borrowed<TValue<Dict>> self, Borrowed<> key) {
+        return Dict::pop(thread, self, key);
+    });
 }
 
 TEST(Dict, SemanticApiSetItemPropagatesEqualityExceptionAfterPromotion)
@@ -2189,8 +2192,9 @@ source = {7.0: [42]}
 )");
     ASSERT_TRUE(has_native_layout<Tuple>(data));
     BulkOperands cells(thread, data);
-    auto dst = Borrowed<TValue<Dict>>::from_value_assumed(cells.first.borrow());
-    auto src =
+    Borrowed<TValue<Dict>> dst =
+        Borrowed<TValue<Dict>>::from_value_assumed(cells.first.borrow());
+    Borrowed<TValue<Dict>> src =
         Borrowed<TValue<Dict>>::from_value_assumed(cells.second.borrow());
     context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
     context.vm().set_safepoint_callback_for_testing(BulkOperands::rewrite,

@@ -819,15 +819,18 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     ASSERT_NE(nullptr, program.get());
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
 
-    auto class_name = vm.get_or_create_interned_string_value(L"ShapeTrace");
-    auto *cls = thread.make_internal_raw<cl::ClassObject>(
+    cl::TValue<cl::String> class_name =
+        vm.get_or_create_interned_string_value(L"ShapeTrace");
+    cl::ClassObject *cls = thread.make_internal_raw<cl::ClassObject>(
         class_name, 2, vm.object_class(), cl::NativeLayoutId::Instance);
-    auto latent_name = thread.make_object_value<cl::String>(L"trace-latent");
-    auto added_name = thread.make_object_value<cl::String>(L"trace-added");
-    auto *ancestor = thread.make_internal_raw<cl::Shape>(
+    cl::TValue<cl::String> latent_name =
+        thread.make_object_value<cl::String>(L"trace-latent");
+    cl::TValue<cl::String> added_name =
+        thread.make_object_value<cl::String>(L"trace-added");
+    cl::Shape *ancestor = thread.make_internal_raw<cl::Shape>(
         cl::TValue<cl::ClassObject>::from_oop(cls), nullptr, 0, 0, 2,
         cl::shape_flag(cl::ShapeFlag::None), 0);
-    auto *predecessor = ancestor->derive_transition(
+    cl::Shape *predecessor = ancestor->derive_transition(
         latent_name, cl::ShapeTransitionVerb::Add,
         cl::descriptor_flag(cl::DescriptorFlag::StableSlot));
     cl::Shape *middle = predecessor->derive_transition(
@@ -866,9 +869,9 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
             EXPECT_TRUE(marks.is_marked(state.successor));
             // Follow both names before the source heap is retired. Only the
             // shape graph should keep these non-interned strings alive.
-            auto *latent =
+            cl::HeapObject *latent =
                 cl::test::trace_survivor(marks, state.latent_name.extract());
-            auto *added =
+            cl::HeapObject *added =
                 cl::test::trace_survivor(marks, state.added_name.extract());
             state.latent_name = state.middle->get_property_name(0);
             state.added_name = state.successor->get_property_name(0);

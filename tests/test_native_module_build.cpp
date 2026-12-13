@@ -421,8 +421,9 @@ run_import()
             if(obs.handle_slot == nullptr)
                 return;
             ++obs.observations;
-            auto *handle = test::trace_survivor(marks, obs.handle_value.as.ptr);
-            auto *child = test::trace_survivor(marks, obs.child.as.ptr);
+            HeapObject *handle =
+                test::trace_survivor(marks, obs.handle_value.as.ptr);
+            HeapObject *child = test::trace_survivor(marks, obs.child.as.ptr);
             ASSERT_NE(nullptr, handle);
             ASSERT_NE(nullptr, child);
             EXPECT_TRUE(marks.is_marked(obs.importer_value.as.ptr));
@@ -721,10 +722,10 @@ namespace
             return count;
         };
         const size_t roots = native_root_count();
-        auto input = borrow_handle(argument);
+        Borrowed<> input = borrow_handle(argument);
         auto fixed = allocate_handle(
             ctx, thread->make_object_value<Float>(2.0).raw_value());
-        auto local = borrow_handle(fixed);
+        Borrowed<> local = borrow_handle(fixed);
         // The last frame cell links the first overflow chunk.
         constexpr size_t capacity =
             native_handle_detail::frame_handle_cell_count - 1;
@@ -732,7 +733,7 @@ namespace
             allocate_handle(ctx, Value::None());
         auto overflow = allocate_handle(
             ctx, thread->make_object_value<Float>(3.0).raw_value());
-        auto extra = borrow_handle(overflow);
+        Borrowed<> extra = borrow_handle(overflow);
         EXPECT_EQ(roots, native_root_count());
 
         struct Rewrite
