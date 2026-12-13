@@ -112,22 +112,28 @@ namespace
 TEST(Dict, SetGetAndContainsWorkForStringKeys)
 {
     test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Dict *dict = context.thread()->make_object_raw<Dict>();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    Value alpha = make_string(context, L"alpha");
-    Value beta = make_string(context, L"beta");
+    StackRoot<TValue<String>> alpha(
+        thread, thread->make_object_value<String>(L"alpha"));
+    StackRoot<TValue<String>> beta(thread,
+                                   thread->make_object_value<String>(L"beta"));
 
-    set_dict_item(context.thread(), dict, alpha, Value::from_smi(11));
-    set_dict_item(context.thread(), dict, beta, Value::from_smi(22));
+    set_dict_item(thread, dict.extract(), alpha.raw_value(),
+                  Value::from_smi(11));
+    set_dict_item(thread, dict.extract(), beta.raw_value(),
+                  Value::from_smi(22));
 
-    EXPECT_EQ(2u, dict->size());
-    EXPECT_FALSE(dict->empty());
-    EXPECT_TRUE(dict_contains(context.thread(), dict, alpha));
-    EXPECT_TRUE(dict_contains(context.thread(), dict, beta));
+    EXPECT_EQ(2u, dict.extract()->size());
+    EXPECT_FALSE(dict.extract()->empty());
+    EXPECT_TRUE(dict_contains(thread, dict.extract(), alpha.raw_value()));
+    EXPECT_TRUE(dict_contains(thread, dict.extract(), beta.raw_value()));
     EXPECT_EQ(Value::from_smi(11),
-              get_dict_item(context.thread(), dict, alpha));
-    EXPECT_EQ(Value::from_smi(22), get_dict_item(context.thread(), dict, beta));
+              get_dict_item(thread, dict.extract(), alpha.raw_value()));
+    EXPECT_EQ(Value::from_smi(22),
+              get_dict_item(thread, dict.extract(), beta.raw_value()));
 }
 
 TEST(Dict, SemanticApiAcceptsStringValueKeys)
@@ -135,17 +141,20 @@ TEST(Dict, SemanticApiAcceptsStringValueKeys)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    Dict *dict = thread->make_object_raw<Dict>();
-    StackRoot<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    Value key = make_string(context, L"key");
+    StackRoot<TValue<String>> key(thread,
+                                  thread->make_object_value<String>(L"key"));
 
+    ASSERT_FALSE(dict.extract()
+                     ->set_item(thread, key.raw_value(), Value::from_smi(42))
+                     .has_exception());
+    EXPECT_TRUE(dict.extract()->contains(thread, key.raw_value()).value());
+    EXPECT_EQ(Value::from_smi(42),
+              dict.extract()->get_item(thread, key.raw_value()).value());
     ASSERT_FALSE(
-        dict->set_item(thread, key, Value::from_smi(42)).has_exception());
-    EXPECT_TRUE(dict->contains(thread, key).value());
-    EXPECT_EQ(Value::from_smi(42), dict->get_item(thread, key).value());
-    ASSERT_FALSE(dict->del_item(thread, key).has_exception());
-    EXPECT_FALSE(dict->contains(thread, key).value());
+        dict.extract()->del_item(thread, key.raw_value()).has_exception());
+    EXPECT_FALSE(dict.extract()->contains(thread, key.raw_value()).value());
 }
 
 TEST(Dict, SemanticApiPopAndSetdefaultAcceptStringValueKeys)
@@ -153,20 +162,27 @@ TEST(Dict, SemanticApiPopAndSetdefaultAcceptStringValueKeys)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    Dict *dict = thread->make_object_raw<Dict>();
-    StackRoot<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    Value key = make_string(context, L"key");
+    StackRoot<TValue<String>> key(thread,
+                                  thread->make_object_value<String>(L"key"));
 
     EXPECT_EQ(Value::from_smi(10),
-              dict->setdefault(thread, key, Value::from_smi(10)).value());
-    EXPECT_EQ(Value::from_smi(10), dict->get_item(thread, key).value());
+              dict.extract()
+                  ->setdefault(thread, key.raw_value(), Value::from_smi(10))
+                  .value());
     EXPECT_EQ(Value::from_smi(10),
-              dict->setdefault(thread, key, Value::from_smi(20)).value());
-    EXPECT_EQ(Value::from_smi(10), dict->get_item(thread, key).value());
+              dict.extract()->get_item(thread, key.raw_value()).value());
+    EXPECT_EQ(Value::from_smi(10),
+              dict.extract()
+                  ->setdefault(thread, key.raw_value(), Value::from_smi(20))
+                  .value());
+    EXPECT_EQ(Value::from_smi(10),
+              dict.extract()->get_item(thread, key.raw_value()).value());
 
-    EXPECT_EQ(Value::from_smi(10), dict->pop(thread, key).value());
-    EXPECT_FALSE(dict->contains(thread, key).value());
+    EXPECT_EQ(Value::from_smi(10),
+              dict.extract()->pop(thread, key.raw_value()).value());
+    EXPECT_FALSE(dict.extract()->contains(thread, key.raw_value()).value());
 }
 
 TEST(Dict, SemanticApiGetItemIfPresentDistinguishesNoneFromMissing)
@@ -174,19 +190,25 @@ TEST(Dict, SemanticApiGetItemIfPresentDistinguishesNoneFromMissing)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    Dict *dict = thread->make_object_raw<Dict>();
-    StackRoot<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
-    Value key = make_string(context, L"key");
-    Value missing = make_string(context, L"missing");
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+    StackRoot<TValue<String>> key(thread,
+                                  thread->make_object_value<String>(L"key"));
+    StackRoot<TValue<String>> missing(
+        thread, thread->make_object_value<String>(L"missing"));
 
-    ASSERT_FALSE(dict->set_item(thread, key, Value::None()).has_exception());
+    ASSERT_FALSE(dict.extract()
+                     ->set_item(thread, key.raw_value(), Value::None())
+                     .has_exception());
 
-    Dict::ItemResult found = dict->get_item_if_present(thread, key).value();
+    Dict::ItemResult found =
+        dict.extract()->get_item_if_present(thread, key.raw_value()).value();
     EXPECT_TRUE(found.found);
     EXPECT_EQ(Value::None(), found.value);
 
     Dict::ItemResult absent =
-        dict->get_item_if_present(thread, missing).value();
+        dict.extract()
+            ->get_item_if_present(thread, missing.raw_value())
+            .value();
     EXPECT_FALSE(absent.found);
     EXPECT_EQ(Value::None(), absent.value);
     EXPECT_FALSE(thread->has_pending_exception());
@@ -628,18 +650,20 @@ TEST(Dict, SemanticApiSetItemKeepsStringShapeForStringKeys)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    Dict *dict = thread->make_object_raw<Dict>();
-    StackRoot<TValue<Dict>> dict_owner(thread, TValue<Dict>::from_oop(dict));
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
     Shape *string_key_shape = thread->get_exact_dict_string_key_shape();
-    Value key = make_string(context, L"key");
+    StackRoot<TValue<String>> key(thread,
+                                  thread->make_object_value<String>(L"key"));
 
-    ASSERT_FALSE(
-        dict->set_item(thread, key, Value::from_smi(42)).has_exception());
+    ASSERT_FALSE(dict.extract()
+                     ->set_item(thread, key.raw_value(), Value::from_smi(42))
+                     .has_exception());
 
-    EXPECT_EQ(string_key_shape, dict->get_shape());
-    EXPECT_EQ(0u, dict->table_generation());
-    EXPECT_EQ(Value::from_smi(42), dict->get_item(thread, key).value());
+    EXPECT_EQ(string_key_shape, dict.extract()->get_shape());
+    EXPECT_EQ(0u, dict.extract()->table_generation());
+    EXPECT_EQ(Value::from_smi(42),
+              dict.extract()->get_item(thread, key.raw_value()).value());
 }
 
 TEST(Dict, SemanticApiSetItemUsesGeneralSemanticsAfterPromotion)
@@ -2735,60 +2759,75 @@ TEST(Dict, GeneratedPopRejectsWrongReceiver)
 TEST(Dict, TableGenerationChangesOnlyWhenProbeStructureChanges)
 {
     test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Dict *dict = context.thread()->make_object_raw<Dict>();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    Value alpha = make_string(context, L"alpha");
-    Value beta = make_string(context, L"beta");
+    StackRoot<TValue<String>> alpha(
+        thread, thread->make_object_value<String>(L"alpha"));
+    StackRoot<TValue<String>> beta(thread,
+                                   thread->make_object_value<String>(L"beta"));
 
-    EXPECT_EQ(0u, dict->table_generation());
-    set_dict_item(context.thread(), dict, alpha, Value::from_smi(11));
-    EXPECT_EQ(0u, dict->table_generation());
-    set_dict_item(context.thread(), dict, alpha, Value::from_smi(99));
-    EXPECT_EQ(0u, dict->table_generation());
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, alpha));
-    EXPECT_EQ(0u, dict->table_generation());
+    EXPECT_EQ(0u, dict.extract()->table_generation());
+    set_dict_item(thread, dict.extract(), alpha.raw_value(),
+                  Value::from_smi(11));
+    EXPECT_EQ(0u, dict.extract()->table_generation());
+    set_dict_item(thread, dict.extract(), alpha.raw_value(),
+                  Value::from_smi(99));
+    EXPECT_EQ(0u, dict.extract()->table_generation());
+    EXPECT_EQ(Value::None(),
+              del_dict_item(thread, dict.extract(), alpha.raw_value()));
+    EXPECT_EQ(0u, dict.extract()->table_generation());
 
-    dict->clear();
-    EXPECT_EQ(1u, dict->table_generation());
-    set_dict_item(context.thread(), dict, beta, Value::from_smi(22));
-    EXPECT_EQ(1u, dict->table_generation());
+    dict.extract()->clear();
+    EXPECT_EQ(1u, dict.extract()->table_generation());
+    set_dict_item(thread, dict.extract(), beta.raw_value(),
+                  Value::from_smi(22));
+    EXPECT_EQ(1u, dict.extract()->table_generation());
 
     for(int64_t key = 0; key < 20; ++key)
     {
         std::wstring text = L"key";
         text += std::to_wstring(key);
-        set_dict_item(context.thread(), dict,
+        set_dict_item(thread, dict.extract(),
                       make_string(context, text.c_str()), Value::from_smi(key));
     }
 
-    EXPECT_GT(dict->table_generation(), 1u);
+    EXPECT_GT(dict.extract()->table_generation(), 1u);
 }
 
 TEST(Dict, ReinsertReusesTombstoneWithoutChangingEntryOrder)
 {
     test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Dict *dict = context.thread()->make_object_raw<Dict>();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    Value first = make_string(context, L"first");
-    Value second = make_string(context, L"second");
-    Value third = make_string(context, L"third");
+    StackRoot<TValue<String>> first(
+        thread, thread->make_object_value<String>(L"first"));
+    StackRoot<TValue<String>> second(
+        thread, thread->make_object_value<String>(L"second"));
+    StackRoot<TValue<String>> third(
+        thread, thread->make_object_value<String>(L"third"));
 
-    set_dict_item(context.thread(), dict, first, Value::from_smi(1));
-    set_dict_item(context.thread(), dict, second, Value::from_smi(2));
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, first));
-    set_dict_item(context.thread(), dict, third, Value::from_smi(3));
+    set_dict_item(thread, dict.extract(), first.raw_value(),
+                  Value::from_smi(1));
+    set_dict_item(thread, dict.extract(), second.raw_value(),
+                  Value::from_smi(2));
+    EXPECT_EQ(Value::None(),
+              del_dict_item(thread, dict.extract(), first.raw_value()));
+    set_dict_item(thread, dict.extract(), third.raw_value(),
+                  Value::from_smi(3));
 
-    EXPECT_EQ(2u, dict->size());
-    EXPECT_EQ(3u, dict->entry_storage_size());
+    EXPECT_EQ(2u, dict.extract()->size());
+    EXPECT_EQ(3u, dict.extract()->entry_storage_size());
     Dict::EntryView second_entry = {Value::not_present(), Value::not_present()};
     Dict::EntryView third_entry = {Value::not_present(), Value::not_present()};
-    ASSERT_FALSE(dict->entry_at(0, second_entry));
-    ASSERT_TRUE(dict->entry_at(1, second_entry));
-    ASSERT_TRUE(dict->entry_at(2, third_entry));
-    EXPECT_EQ(second, second_entry.key);
-    EXPECT_EQ(third, third_entry.key);
+    ASSERT_FALSE(dict.extract()->entry_at(0, second_entry));
+    ASSERT_TRUE(dict.extract()->entry_at(1, second_entry));
+    ASSERT_TRUE(dict.extract()->entry_at(2, third_entry));
+    EXPECT_EQ(second.raw_value(), second_entry.key);
+    EXPECT_EQ(third.raw_value(), third_entry.key);
 }
 
 TEST(Dict, PublicOverwritePreservesEntryOrderAfterPromotion)
@@ -2886,16 +2925,19 @@ TEST(Dict, PublicSetItemRevalidatesTombstoneFilledDuringEquality)
 TEST(Dict, SetItemOverwritesExistingValue)
 {
     test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Dict *dict = context.thread()->make_object_raw<Dict>();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    Value key = make_string(context, L"shared");
+    StackRoot<TValue<String>> key(thread,
+                                  thread->make_object_value<String>(L"shared"));
 
-    set_dict_item(context.thread(), dict, key, Value::from_smi(1));
-    set_dict_item(context.thread(), dict, key, Value::from_smi(99));
+    set_dict_item(thread, dict.extract(), key.raw_value(), Value::from_smi(1));
+    set_dict_item(thread, dict.extract(), key.raw_value(), Value::from_smi(99));
 
-    EXPECT_EQ(1u, dict->size());
-    EXPECT_EQ(Value::from_smi(99), get_dict_item(context.thread(), dict, key));
+    EXPECT_EQ(1u, dict.extract()->size());
+    EXPECT_EQ(Value::from_smi(99),
+              get_dict_item(thread, dict.extract(), key.raw_value()));
 }
 
 TEST(Dict, SetItemOverwriteWithSameObjectPreservesIdentity)
@@ -2903,36 +2945,44 @@ TEST(Dict, SetItemOverwriteWithSameObjectPreservesIdentity)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    Dict *dict = thread->make_object_raw<Dict>();
-    Value key = make_string(context, L"shared");
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+    StackRoot<TValue<String>> key(thread,
+                                  thread->make_object_value<String>(L"shared"));
     StackRoot<Value> value(thread, make_string(context, L"same-value"));
 
-    set_dict_item(thread, dict, key, value.value());
-    set_dict_item(thread, dict, key, value.value());
-    EXPECT_EQ(1u, dict->size());
-    EXPECT_EQ(value.value(), get_dict_item(thread, dict, key));
+    set_dict_item(thread, dict.extract(), key.raw_value(), value.value());
+    set_dict_item(thread, dict.extract(), key.raw_value(), value.value());
+    EXPECT_EQ(1u, dict.extract()->size());
+    Value stored = get_dict_item(thread, dict.extract(), key.raw_value());
+    EXPECT_EQ(value.value(), stored);
 }
 
 TEST(Dict, DelItemRemovesKeyFromLookupAndLogicalSize)
 {
     test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Dict *dict = context.thread()->make_object_raw<Dict>();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    Value keep = make_string(context, L"keep");
-    Value erase = make_string(context, L"erase");
+    StackRoot<TValue<String>> keep(thread,
+                                   thread->make_object_value<String>(L"keep"));
+    StackRoot<TValue<String>> erase(
+        thread, thread->make_object_value<String>(L"erase"));
 
-    set_dict_item(context.thread(), dict, keep, Value::from_smi(1));
-    set_dict_item(context.thread(), dict, erase, Value::from_smi(2));
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, erase));
+    set_dict_item(thread, dict.extract(), keep.raw_value(), Value::from_smi(1));
+    set_dict_item(thread, dict.extract(), erase.raw_value(),
+                  Value::from_smi(2));
+    EXPECT_EQ(Value::None(),
+              del_dict_item(thread, dict.extract(), erase.raw_value()));
 
-    EXPECT_EQ(1u, dict->size());
-    EXPECT_TRUE(dict_contains(context.thread(), dict, keep));
-    EXPECT_FALSE(dict_contains(context.thread(), dict, erase));
-    EXPECT_EQ(Value::from_smi(1), get_dict_item(context.thread(), dict, keep));
-    EXPECT_TRUE(
-        get_dict_item(context.thread(), dict, erase).is_exception_marker());
-    expect_missing_key(context.thread(), erase);
+    EXPECT_EQ(1u, dict.extract()->size());
+    EXPECT_TRUE(dict_contains(thread, dict.extract(), keep.raw_value()));
+    EXPECT_FALSE(dict_contains(thread, dict.extract(), erase.raw_value()));
+    EXPECT_EQ(Value::from_smi(1),
+              get_dict_item(thread, dict.extract(), keep.raw_value()));
+    EXPECT_TRUE(get_dict_item(thread, dict.extract(), erase.raw_value())
+                    .is_exception_marker());
+    expect_missing_key(thread, erase.raw_value());
 }
 
 TEST(DictKeywordStorage, CopyPreservesStringEntriesAndOwnsReferences)
@@ -3138,51 +3188,68 @@ TEST(DictKeywordStorage, UniqueMergeGrowsAndRetainsReferencesInOrder)
 TEST(Dict, CopyConstructorPreservesLiveEntriesOnly)
 {
     test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Dict *dict = context.thread()->make_object_raw<Dict>();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    Value first = make_string(context, L"first");
-    Value second = make_string(context, L"second");
+    StackRoot<TValue<String>> first(
+        thread, thread->make_object_value<String>(L"first"));
+    StackRoot<TValue<String>> second(
+        thread, thread->make_object_value<String>(L"second"));
 
-    set_dict_item(context.thread(), dict, first, Value::from_smi(10));
-    set_dict_item(context.thread(), dict, second, Value::from_smi(20));
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, first));
+    set_dict_item(thread, dict.extract(), first.raw_value(),
+                  Value::from_smi(10));
+    set_dict_item(thread, dict.extract(), second.raw_value(),
+                  Value::from_smi(20));
+    EXPECT_EQ(Value::None(),
+              del_dict_item(thread, dict.extract(), first.raw_value()));
 
-    Dict copy(context.thread()->class_for_native_layout(Dict::native_layout),
-              *dict);
+    Dict copy(thread->class_for_native_layout(Dict::native_layout),
+              *dict.extract());
 
     EXPECT_EQ(1u, copy.size());
-    EXPECT_FALSE(dict_contains(context.thread(), &copy, first));
-    EXPECT_TRUE(dict_contains(context.thread(), &copy, second));
+    EXPECT_FALSE(dict_contains(thread, &copy, first.raw_value()));
+    EXPECT_TRUE(dict_contains(thread, &copy, second.raw_value()));
     EXPECT_EQ(Value::from_smi(20),
-              get_dict_item(context.thread(), &copy, second));
+              get_dict_item(thread, &copy, second.raw_value()));
     EXPECT_TRUE(
-        get_dict_item(context.thread(), &copy, first).is_exception_marker());
-    expect_missing_key(context.thread(), first);
+        get_dict_item(thread, &copy, first.raw_value()).is_exception_marker());
+    expect_missing_key(thread, first.raw_value());
 }
 
 TEST(Dict, IteratorVisitsLiveEntriesInInsertionOrder)
 {
     test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Dict *dict = context.thread()->make_object_raw<Dict>();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    Value first = make_string(context, L"first");
-    Value second = make_string(context, L"second");
-    Value third = make_string(context, L"third");
-    Value fourth = make_string(context, L"fourth");
+    StackRoot<TValue<String>> first(
+        thread, thread->make_object_value<String>(L"first"));
+    StackRoot<TValue<String>> second(
+        thread, thread->make_object_value<String>(L"second"));
+    StackRoot<TValue<String>> third(
+        thread, thread->make_object_value<String>(L"third"));
+    StackRoot<TValue<String>> fourth(
+        thread, thread->make_object_value<String>(L"fourth"));
 
-    set_dict_item(context.thread(), dict, first, Value::from_smi(10));
-    set_dict_item(context.thread(), dict, second, Value::from_smi(20));
-    set_dict_item(context.thread(), dict, third, Value::from_smi(30));
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, first));
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, third));
-    set_dict_item(context.thread(), dict, fourth, Value::from_smi(40));
+    set_dict_item(thread, dict.extract(), first.raw_value(),
+                  Value::from_smi(10));
+    set_dict_item(thread, dict.extract(), second.raw_value(),
+                  Value::from_smi(20));
+    set_dict_item(thread, dict.extract(), third.raw_value(),
+                  Value::from_smi(30));
+    EXPECT_EQ(Value::None(),
+              del_dict_item(thread, dict.extract(), first.raw_value()));
+    EXPECT_EQ(Value::None(),
+              del_dict_item(thread, dict.extract(), third.raw_value()));
+    set_dict_item(thread, dict.extract(), fourth.raw_value(),
+                  Value::from_smi(40));
 
-    Value expected_keys[] = {second, fourth};
+    Value expected_keys[] = {second.raw_value(), fourth.raw_value()};
     Value expected_values[] = {Value::from_smi(20), Value::from_smi(40)};
     size_t idx = 0;
-    for(Dict::EntryView entry: *dict)
+    for(Dict::EntryView entry: *dict.extract())
     {
         ASSERT_LT(idx, 2u);
         EXPECT_EQ(expected_keys[idx], entry.key);
@@ -3195,79 +3262,84 @@ TEST(Dict, IteratorVisitsLiveEntriesInInsertionOrder)
 TEST(Dict, GrowCompactsDeletedEntriesAndPreservesLiveEntries)
 {
     test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Dict *dict = context.thread()->make_object_raw<Dict>();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    std::vector<Value> keys;
-    keys.reserve(16);
+    auto key = [&context](const wchar_t *prefix, int64_t idx) {
+        return make_string(context, (prefix + std::to_wstring(idx)).c_str());
+    };
+    auto deleted = [](int64_t idx) { return idx < 8 && idx % 2 == 0; };
+
+    // Lookups use fresh strings, but iteration must return the inserted keys.
+    StackRoot<TValue<Tuple>> expected_keys(
+        thread, thread->make_object_value<Tuple>(25));
+    size_t next = 0;
     for(int64_t idx = 0; idx < 16; ++idx)
     {
-        keys.push_back(
-            make_string(context, (L"key-" + std::to_wstring(idx)).c_str()));
-        set_dict_item(context.thread(), dict, keys.back(),
-                      Value::from_smi(idx));
+        Value original = key(L"key-", idx);
+        if(!deleted(idx))
+            expected_keys.extract()->initialize_item_unchecked(next++,
+                                                               original);
+        set_dict_item(thread, dict.extract(), original, Value::from_smi(idx));
     }
 
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, keys[0]));
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, keys[2]));
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, keys[4]));
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, keys[6]));
+    for(int64_t idx: {0, 2, 4, 6})
+        EXPECT_EQ(Value::None(),
+                  del_dict_item(thread, dict.extract(), key(L"key-", idx)));
 
-    std::vector<Value> new_keys;
-    new_keys.reserve(13);
     for(int64_t idx = 0; idx < 13; ++idx)
     {
-        new_keys.push_back(
-            make_string(context, (L"new-key-" + std::to_wstring(idx)).c_str()));
-        set_dict_item(context.thread(), dict, new_keys.back(),
+        Value added = key(L"new-key-", idx);
+        expected_keys.extract()->initialize_item_unchecked(next++, added);
+        set_dict_item(thread, dict.extract(), added,
                       Value::from_smi(100 + idx));
     }
 
-    EXPECT_EQ(25u, dict->size());
-    for(size_t idx = 0; idx < keys.size(); ++idx)
+    EXPECT_EQ(25u, dict.extract()->size());
+    for(int64_t idx = 0; idx < 16; ++idx)
     {
-        if(idx % 2 == 0 && idx < 8)
+        if(deleted(idx))
         {
-            EXPECT_FALSE(dict_contains(context.thread(), dict, keys[idx]));
+            EXPECT_FALSE(
+                dict_contains(thread, dict.extract(), key(L"key-", idx)));
             continue;
         }
-        EXPECT_EQ(Value::from_smi(static_cast<int64_t>(idx)),
-                  get_dict_item(context.thread(), dict, keys[idx]));
+        EXPECT_EQ(Value::from_smi(idx),
+                  get_dict_item(thread, dict.extract(), key(L"key-", idx)));
     }
-    for(size_t idx = 0; idx < new_keys.size(); ++idx)
+    for(int64_t idx = 0; idx < 13; ++idx)
     {
-        EXPECT_EQ(Value::from_smi(100 + static_cast<int64_t>(idx)),
-                  get_dict_item(context.thread(), dict, new_keys[idx]));
+        EXPECT_EQ(Value::from_smi(100 + idx),
+                  get_dict_item(thread, dict.extract(), key(L"new-key-", idx)));
     }
-
-    std::vector<Value> expected_keys = {keys[1],  keys[3],  keys[5],  keys[7],
-                                        keys[8],  keys[9],  keys[10], keys[11],
-                                        keys[12], keys[13], keys[14], keys[15]};
-    expected_keys.insert(expected_keys.end(), new_keys.begin(), new_keys.end());
 
     size_t idx = 0;
-    for(Dict::EntryView entry: *dict)
+    for(Dict::EntryView entry: *dict.extract())
     {
-        ASSERT_LT(idx, expected_keys.size());
-        EXPECT_EQ(expected_keys[idx], entry.key);
+        ASSERT_LT(idx, expected_keys.extract()->size());
+        EXPECT_EQ(expected_keys.extract()->item_unchecked(idx), entry.key);
         ++idx;
     }
-    EXPECT_EQ(expected_keys.size(), idx);
+    EXPECT_EQ(expected_keys.extract()->size(), idx);
 }
 
 TEST(Dict, EmptyIteratorEqualsEnd)
 {
     test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Dict *dict = context.thread()->make_object_raw<Dict>();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    EXPECT_EQ(dict->begin(), dict->end());
+    EXPECT_EQ(dict.extract()->begin(), dict.extract()->end());
 
-    Value key = make_string(context, L"key");
-    set_dict_item(context.thread(), dict, key, Value::from_smi(1));
-    EXPECT_EQ(Value::None(), del_dict_item(context.thread(), dict, key));
+    StackRoot<TValue<String>> key(thread,
+                                  thread->make_object_value<String>(L"key"));
+    set_dict_item(thread, dict.extract(), key.raw_value(), Value::from_smi(1));
+    EXPECT_EQ(Value::None(),
+              del_dict_item(thread, dict.extract(), key.raw_value()));
 
-    EXPECT_EQ(dict->begin(), dict->end());
+    EXPECT_EQ(dict.extract()->begin(), dict.extract()->end());
 }
 
 TEST(Dict, ViewIteratorsRemainInvalidAfterSizeIsRestored)
@@ -3301,28 +3373,34 @@ TEST(Dict, ViewIteratorsRemainInvalidAfterSizeIsRestored)
 TEST(Dict, ClearRemovesAllEntriesAndAllowsReuse)
 {
     test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    Dict *dict = context.thread()->make_object_raw<Dict>();
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
 
-    Value alpha = make_string(context, L"alpha");
-    Value beta = make_string(context, L"beta");
+    StackRoot<TValue<String>> alpha(
+        thread, thread->make_object_value<String>(L"alpha"));
+    StackRoot<TValue<String>> beta(thread,
+                                   thread->make_object_value<String>(L"beta"));
 
-    set_dict_item(context.thread(), dict, alpha, Value::from_smi(1));
-    set_dict_item(context.thread(), dict, beta, Value::from_smi(2));
-    dict->clear();
+    set_dict_item(thread, dict.extract(), alpha.raw_value(),
+                  Value::from_smi(1));
+    set_dict_item(thread, dict.extract(), beta.raw_value(), Value::from_smi(2));
+    dict.extract()->clear();
 
-    EXPECT_EQ(0u, dict->size());
-    EXPECT_TRUE(dict->empty());
-    EXPECT_FALSE(dict_contains(context.thread(), dict, alpha));
-    EXPECT_TRUE(
-        get_dict_item(context.thread(), dict, alpha).is_exception_marker());
-    expect_missing_key(context.thread(), alpha);
-    context.thread()->clear_pending_exception();
+    EXPECT_EQ(0u, dict.extract()->size());
+    EXPECT_TRUE(dict.extract()->empty());
+    EXPECT_FALSE(dict_contains(thread, dict.extract(), alpha.raw_value()));
+    EXPECT_TRUE(get_dict_item(thread, dict.extract(), alpha.raw_value())
+                    .is_exception_marker());
+    expect_missing_key(thread, alpha.raw_value());
+    thread->clear_pending_exception();
 
-    set_dict_item(context.thread(), dict, alpha, Value::from_smi(7));
-    EXPECT_EQ(1u, dict->size());
-    EXPECT_TRUE(dict_contains(context.thread(), dict, alpha));
-    EXPECT_EQ(Value::from_smi(7), get_dict_item(context.thread(), dict, alpha));
+    set_dict_item(thread, dict.extract(), alpha.raw_value(),
+                  Value::from_smi(7));
+    EXPECT_EQ(1u, dict.extract()->size());
+    EXPECT_TRUE(dict_contains(thread, dict.extract(), alpha.raw_value()));
+    EXPECT_EQ(Value::from_smi(7),
+              get_dict_item(thread, dict.extract(), alpha.raw_value()));
 }
 namespace
 {
