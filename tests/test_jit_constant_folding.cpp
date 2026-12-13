@@ -99,10 +99,11 @@ namespace cl::jit
     {
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
-        CodeObject *classes =
-            context.compile_file(L"class FloatSubclass(float):\n    pass\n");
+        StackHeapRoot<CodeObject> classes(
+            context.thread(),
+            context.compile_file(L"class FloatSubclass(float):\n    pass\n"));
         ASSERT_FALSE(context.thread()
-                         ->run_clovervm_code_object(classes)
+                         ->run_clovervm_code_object(classes.get())
                          .is_exception_marker());
         auto name =
             context.vm().get_or_create_interned_string_value(L"FloatSubclass");
