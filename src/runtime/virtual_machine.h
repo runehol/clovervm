@@ -177,12 +177,11 @@ namespace cl
         TValue<Function> membership_iter_fallback_function() const;
         TValue<Function> membership_acquired_iterator_function() const;
         TValue<Function> membership_sequence_fallback_function() const;
-        TValue<ModuleObject> global_builtins_module() const
+        Borrowed<TValue<ModuleObject>> global_builtins_module() const
         {
-            assert(global_builtins_module_ != nullptr);
-            return TValue<ModuleObject>::from_oop(global_builtins_module_);
+            return global_builtins_module_.borrow().unwrap();
         }
-        TValue<ModuleObject> sys_module() const;
+        Borrowed<TValue<ModuleObject>> sys_module() const;
         TValue<ClassObject> buffered_reader_class() const;
         TValue<ClassObject> buffered_writer_class() const;
         Borrowed<TValue<Dict>> imported_modules() const;
@@ -190,7 +189,8 @@ namespace cl
         void set_global_builtins_module(ModuleObject *module)
         {
             assert(module != nullptr);
-            global_builtins_module_ = module;
+            global_builtins_module_ = Optional<TValue<ModuleObject>>::some(
+                TValue<ModuleObject>::from_oop(module));
         }
 
         // Canonical builtin identities, independent of public module bindings.
@@ -492,6 +492,11 @@ namespace cl
         void install_bootstrap_string_class();
         void install_bootstrap_tuple_class(
             const std::vector<BuiltinClassDefinition> &builtin_classes);
+        Borrowed<TValue<ModuleObject>> builtin_implementation_module() const
+        {
+            return builtin_implementation_module_.borrow().unwrap();
+        }
+
         std::vector<BuiltinClassDefinition> initialize_builtin_types();
         void initialize_module_bootstrap(std::span<const std::wstring> argv);
         void initialize_builtins(std::span<const std::wstring> argv);
@@ -568,9 +573,9 @@ namespace cl
         Optional<TValue<Function>> membership_iter_fallback_function_;
         Optional<TValue<Function>> membership_acquired_iterator_function_;
         Optional<TValue<Function>> membership_sequence_fallback_function_;
-        ModuleObject *global_builtins_module_ = nullptr;
-        ModuleObject *builtin_implementation_module_ = nullptr;
-        ModuleObject *sys_module_ = nullptr;
+        Member<Optional<TValue<ModuleObject>>> global_builtins_module_;
+        Member<Optional<TValue<ModuleObject>>> builtin_implementation_module_;
+        Member<Optional<TValue<ModuleObject>>> sys_module_;
         Member<Optional<TValue<Dict>>> imported_modules_;
         std::unique_ptr<NativeLibraryHandleCache> native_library_handles_;
         bool fire_every_safepoint_for_testing_ = false;

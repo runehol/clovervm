@@ -519,9 +519,11 @@ namespace cl
                             vm->get_default_thread());
                         vm->exact_dict_general_shape_ = nullptr;
                     }
-                    vm->global_builtins_module_ = nullptr;
-                    vm->builtin_implementation_module_ = nullptr;
-                    vm->sys_module_ = nullptr;
+                    vm->global_builtins_module_ =
+                        Optional<TValue<ModuleObject>>::none();
+                    vm->builtin_implementation_module_ =
+                        Optional<TValue<ModuleObject>>::none();
+                    vm->sys_module_ = Optional<TValue<ModuleObject>>::none();
                     vm->imported_modules_ = Optional<TValue<Dict>>::none();
                     vm->retire_stable_objects();
                 }
@@ -576,9 +578,10 @@ namespace cl
             membership_sequence_fallback_function_ =
                 Optional<TValue<Function>>::none();
             exact_dict_general_shape_ = nullptr;
-            global_builtins_module_ = nullptr;
-            builtin_implementation_module_ = nullptr;
-            sys_module_ = nullptr;
+            global_builtins_module_ = Optional<TValue<ModuleObject>>::none();
+            builtin_implementation_module_ =
+                Optional<TValue<ModuleObject>>::none();
+            sys_module_ = Optional<TValue<ModuleObject>>::none();
             imported_modules_ = Optional<TValue<Dict>>::none();
             retire_stable_objects();
         }
@@ -590,8 +593,9 @@ namespace cl
         ThreadState::ActivationScope activation_scope(thread);
         // A failed script can leave a pending exception on this dying VM.
         thread->clear_pending_exception();
-        Value flush_streams = builtin_implementation_module_->get_own_property(
-            interned_string(L"_clover_flush_standard_streams"));
+        Value flush_streams =
+            builtin_implementation_module().extract()->get_own_property(
+                interned_string(L"_clover_flush_standard_streams"));
         assert(has_native_layout<Function>(flush_streams));
         Value result = thread->call_clovervm_function(
             TValue<Function>::from_value_assumed(flush_streams));
@@ -603,8 +607,9 @@ namespace cl
     {
         ThreadState *thread = get_default_thread();
         assert(!thread->has_pending_exception());
-        Value flush_streams = builtin_implementation_module_->get_own_property(
-            interned_string(L"_clover_flush_current_output_streams"));
+        Value flush_streams =
+            builtin_implementation_module().extract()->get_own_property(
+                interned_string(L"_clover_flush_current_output_streams"));
         assert(has_native_layout<Function>(flush_streams));
         Value result = thread->call_clovervm_function(
             TValue<Function>::from_value_assumed(flush_streams));
@@ -741,10 +746,9 @@ namespace cl
         }
     }
 
-    TValue<ModuleObject> VirtualMachine::sys_module() const
+    Borrowed<TValue<ModuleObject>> VirtualMachine::sys_module() const
     {
-        assert(sys_module_ != nullptr);
-        return TValue<ModuleObject>::from_oop(sys_module_);
+        return sys_module_.borrow().unwrap();
     }
 
     Borrowed<TValue<Dict>> VirtualMachine::imported_modules() const
@@ -1306,11 +1310,11 @@ namespace cl
         TValue<String> builtins_name =
             get_or_create_interned_string_value(L"builtins");
         TValue<String> empty_package = get_or_create_interned_string_value(L"");
-        ModuleObject *builtins_module = make_immortal_object_raw<ModuleObject>(
-            builtins_name, Value::not_present(), Value::None(),
-            empty_package.raw_value(), Value::None(), Value::None(),
-            Value::not_present());
-        global_builtins_module_ = builtins_module;
+        global_builtins_module_ = Optional<TValue<ModuleObject>>::some(
+            make_immortal_object_value<ModuleObject>(
+                builtins_name, Value::not_present(), Value::None(),
+                empty_package.raw_value(), Value::None(), Value::None(),
+                Value::not_present()));
         register_builtin_class(make_cell_class(this));
         register_builtin_class(make_function_class(this));
         register_builtin_class(make_bound_method_class(this));
@@ -1524,7 +1528,8 @@ namespace cl
     void VirtualMachine::initialize_module_bootstrap(
         std::span<const std::wstring> argv)
     {
-        TValue<ModuleObject> builtins_module = global_builtins_module();
+        Borrowed<TValue<ModuleObject>> builtins_module =
+            global_builtins_module();
 
         TValue<String> sys_name = get_or_create_interned_string_value(L"sys");
         TValue<String> builtins_name =
@@ -1566,10 +1571,11 @@ namespace cl
             sys_name.raw_value(), Value::from_oop(sys_loader),
             builtin_origin.raw_value(), Value::None(), Value::False(),
             empty_package.raw_value());
-        sys_module_ = make_immortal_object_raw<ModuleObject>(
-            sys_name, builtins_module.raw_value(), Value::None(),
-            empty_package.raw_value(), Value::from_oop(sys_loader),
-            Value::from_oop(sys_spec), Value::not_present());
+        sys_module_ = Optional<TValue<ModuleObject>>::some(
+            make_immortal_object_value<ModuleObject>(
+                sys_name, builtins_module.raw_value(), Value::None(),
+                empty_package.raw_value(), Value::from_oop(sys_loader),
+                Value::from_oop(sys_spec), Value::not_present()));
 
         imported_modules_ =
             Optional<TValue<Dict>>::some(make_immortal_object_value<Dict>());
@@ -1590,29 +1596,31 @@ namespace cl
         TValue<String> path_name = get_or_create_interned_string_value(L"path");
         bool installed_modules = unwrap_bootstrap_expected(
             active_vm(),
-            sys_module_->set_own_property(modules_name,
-                                          imported_modules().raw_value()),
+            sys_module().extract()->set_own_property(
+                modules_name, imported_modules().raw_value()),
             "installing module binding");
-        bool installed_path = unwrap_bootstrap_expected(
-            active_vm(),
-            sys_module_->set_own_property(path_name, Value::from_oop(path)),
-            "installing module binding");
+        bool installed_path =
+            unwrap_bootstrap_expected(active_vm(),
+                                      sys_module().extract()->set_own_property(
+                                          path_name, Value::from_oop(path)),
+                                      "installing module binding");
         assert(installed_modules);
         assert(installed_path);
         (void)installed_modules;
         (void)installed_path;
 
-        install_sys_static_attributes(this, sys_module_, argv);
+        install_sys_static_attributes(this, sys_module().extract(), argv);
 
         unwrap_bootstrap_expected(
             this,
             imported_modules().extract()->set_item_for_str(
-                get_default_thread(), sys_name, Value::from_oop(sys_module_)),
+                get_default_thread(), sys_name, sys_module().raw_value()),
             "installing sys module");
         unwrap_bootstrap_expected(
             this,
             imported_modules().extract()->set_item_for_str(
-                get_default_thread(), builtins_name,
+                get_default_thread(),
+                get_or_create_interned_string_value(L"builtins"),
                 builtins_module.raw_value()),
             "installing builtins module");
     }
@@ -1625,15 +1633,19 @@ namespace cl
 
         initialize_module_bootstrap(argv);
 
-        ModuleObject *builtins_module = global_builtins_module().extract();
+        Borrowed<TValue<ModuleObject>> builtins_module =
+            global_builtins_module();
         // This module is VM-owned but deliberately absent from import
         // discovery.
-        builtin_implementation_module_ = make_immortal_object_raw<ModuleObject>(
-            get_or_create_interned_string_value(L"_clover_builtin_impl"),
-            make_object_value<Dict>().raw_value(), Value::None(),
-            get_or_create_interned_string_value(L"").raw_value(), Value::None(),
-            Value::None(), Value::not_present());
-        ModuleObject *implementation_module = builtin_implementation_module_;
+        builtin_implementation_module_ = Optional<TValue<ModuleObject>>::some(
+            make_immortal_object_value<ModuleObject>(
+                get_or_create_interned_string_value(L"_clover_builtin_impl"),
+                make_object_value<Dict>().raw_value(), Value::None(),
+                get_or_create_interned_string_value(L"").raw_value(),
+                Value::None(), Value::None(), Value::not_present()));
+        Borrowed<TValue<ModuleObject>> implementation =
+            builtin_implementation_module();
+        ModuleObject *implementation_module = implementation.extract();
         auto install_implementation_binding = [&](TValue<String> name,
                                                   Value value) {
             bool installed = unwrap_bootstrap_expected(
@@ -1646,7 +1658,8 @@ namespace cl
 
         auto install_builtin_binding = [&](TValue<String> name, Value value) {
             bool installed = unwrap_bootstrap_expected(
-                active_vm(), builtins_module->set_own_property(name, value),
+                active_vm(),
+                builtins_module.extract()->set_own_property(name, value),
                 "installing module binding");
             assert(installed);
             (void)installed;
@@ -1683,7 +1696,8 @@ namespace cl
         range_defaults.extract()->initialize_item_unchecked(0, Value::None());
         range_defaults.extract()->initialize_item_unchecked(1, Value::None());
         const auto builtin_metadata =
-            NativeFunctionMetadata::for_builtin_module(*builtins_module);
+            NativeFunctionMetadata::for_builtin_module(
+                *builtins_module.extract());
         const auto range_method = with_defaults(
             builtin_intrinsic_method(L"range", builtin_range), range_defaults);
         ThreadState *thread = get_default_thread();
@@ -1818,7 +1832,7 @@ namespace cl
         for(const wchar_t *name: seed_names)
         {
             TValue<String> key = get_or_create_interned_string_value(name);
-            Value value = builtins_module->get_own_property(key);
+            Value value = builtins_module.extract()->get_own_property(key);
             assert(!value.is_not_present());
             install_implementation_binding(key, value);
         }
@@ -1841,6 +1855,7 @@ namespace cl
                 thread, "initializing trusted builtin_implementations.py");
         }
 
+        implementation_module = implementation.extract();
         Value enumerate_call = implementation_module->get_own_property(
             get_or_create_interned_string_value(L"_clover_enumerate_call"));
         if(!has_native_layout<Function>(enumerate_call))
@@ -2010,7 +2025,7 @@ namespace cl
             fatal("trusted _textio did not produce a module");
         Value wrapper = native_cast<ModuleObject>(result)->get_own_property(
             interned_string(L"TextIOWrapper"));
-        Value install_streams = implementation_module->get_own_property(
+        Value install_streams = implementation.extract()->get_own_property(
             interned_string(L"_clover_install_standard_streams"));
         if(!has_native_layout<ClassObject>(wrapper) ||
            !has_native_layout<Function>(install_streams))
@@ -2027,14 +2042,14 @@ namespace cl
     TValue<ClassObject> VirtualMachine::buffered_reader_class() const
     {
         return TValue<ClassObject>::from_value_assumed(
-            builtin_implementation_module_->get_own_property(
+            builtin_implementation_module().extract()->get_own_property(
                 interned_string(L"BufferedReader")));
     }
 
     TValue<ClassObject> VirtualMachine::buffered_writer_class() const
     {
         return TValue<ClassObject>::from_value_assumed(
-            builtin_implementation_module_->get_own_property(
+            builtin_implementation_module().extract()->get_own_property(
                 interned_string(L"BufferedWriter")));
     }
 

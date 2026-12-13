@@ -363,11 +363,10 @@ namespace cl
             VirtualMachine *machine = thread->get_machine();
             if(spec.name == L"sys" || spec.name == L"builtins")
             {
-                StackRoot<TValue<ModuleObject>> module(
-                    thread, spec.name == L"sys"
-                                ? machine->sys_module()
-                                : machine->global_builtins_module());
-                CL_TRY(publish_module(thread, name, module.borrow()));
+                Borrowed<TValue<ModuleObject>> module =
+                    spec.name == L"sys" ? machine->sys_module()
+                                        : machine->global_builtins_module();
+                CL_TRY(publish_module(thread, name, module));
                 return module.raw_value();
             }
             else if(spec.name == L"_random")

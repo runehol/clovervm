@@ -89,7 +89,7 @@ TEST(VMPersistentRoots, PopulatedCachesAreRootedAndReused)
     EXPECT_EQ(original_map, cached_errno_map.value().extract());
 }
 
-TEST(VMPersistentRoots, DictionaryBorrowsFollowPersistentSlotRewrites)
+TEST(VMPersistentRoots, DictionaryAndModuleBorrowsFollowPersistentSlotRewrites)
 {
     test::VmTestContext context;
     VirtualMachine &vm = context.vm();
@@ -98,8 +98,8 @@ TEST(VMPersistentRoots, DictionaryBorrowsFollowPersistentSlotRewrites)
     Expected<Borrowed<TValue<Dict>>> errno_map = vm.os_error_errno_map();
     ASSERT_FALSE(errno_map.has_exception());
 
-    auto check = [&](Borrowed<TValue<Dict>> view, Dict *replacement) {
-        Dict *original = view.extract();
+    auto check = [&]<typename T>(Borrowed<TValue<T>> view, T *replacement) {
+        T *original = view.extract();
         SavedRoots originals;
         vm.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
             if(slot.load_pointer() == original)
@@ -112,6 +112,8 @@ TEST(VMPersistentRoots, DictionaryBorrowsFollowPersistentSlotRewrites)
         restore_vm_roots(originals);
         EXPECT_EQ(original, view.extract());
     };
+    check(vm.global_builtins_module(), vm.sys_module().extract());
+    check(vm.sys_module(), vm.global_builtins_module().extract());
     check(modules, vm.make_immortal_object_raw<Dict>());
     check(errno_map.value(),
           context.thread()->make_object_value<Dict>().extract());
