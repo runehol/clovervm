@@ -353,14 +353,11 @@ class shlex:
 
     def __next__(self):
         self._stream_token_is_eof = None
-        get_token = self.get_token
-        token = get_token()
-        stream_eof = self._stream_token_is_eof
-        eof = bool(token == self.eof)
-        # An override can translate the scanner's token or EOF value.
-        if stream_eof is not None and stream_eof is not eof:
-            if getattr(get_token, "__func__", None) is shlex.get_token:
-                eof = stream_eof
+        token = self.get_token()
+        eof = self._stream_token_is_eof
+        if eof is None:
+            # Pushed tokens and indexed strings use the lexer sentinel.
+            eof = token == self.eof
         if eof:
             raise StopIteration
         return token
