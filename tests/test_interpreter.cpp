@@ -12468,6 +12468,8 @@ def caller():
 
 def moved_caller():
     pass
+inputs = (original, replacement)
+
 )")};
     ASSERT_FALSE(
         thread->run_clovervm_code_object(module.get()).is_exception_marker());
@@ -12476,6 +12478,8 @@ def moved_caller():
         return load_global_from_module_for_test(module.get(),
                                                 interned_string(name));
     };
+    StackRoot<TValue<Tuple>> inputs(
+        thread, TValue<Tuple>::from_value_assumed(global(L"inputs")));
     StackRoot<> operand(thread, global(L"operand"));
     StackRoot<> unused1(thread, Value::not_present());
     StackRoot<> unused2(thread, Value::not_present());
@@ -12484,12 +12488,11 @@ def moved_caller():
     {
         CodeObject *from;
         CodeObject *to;
-        Value original;
-        Value replacement;
+        Borrowed<TValue<Tuple>> inputs;
     } rewrite{
         global(L"caller").get_ptr<Function>()->code_object.extract(),
         global(L"moved_caller").get_ptr<Function>()->code_object.extract(),
-        global(L"original"), global(L"replacement")};
+        inputs.borrow()};
     const uint32_t offset = bytecode_length(Bytecode::Enter);
     ASSERT_NE(rewrite.from->interpreted_pc_for_offset(offset),
               rewrite.to->interpreted_pc_for_offset(offset));
@@ -12516,17 +12519,18 @@ def moved_caller():
         ASSERT_TRUE(selected.is_found());
         CodeObject *code = rewrite.from;
         const uint8_t *pc = code->interpreted_pc_for_offset(offset);
-        Value accumulator = rewrite.original;
+        Value accumulator = inputs.extract()->item_unchecked(0);
         context.vm().set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
                uint32_t, const PublishedFrameState &) {
                 auto &state = *static_cast<Rewrite *>(opaque);
+                Tuple *cells = state.inputs.extract();
                 thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                     HeapObject *object = slot.load_pointer();
                     if(object == state.from)
                         slot.rewrite_pointer(state.to);
-                    else if(object == state.original.as.ptr)
-                        slot.rewrite_pointer(state.replacement.as.ptr);
+                    else if(object == cells->item_unchecked(0).as.ptr)
+                        slot.rewrite_pointer(cells->item_unchecked(1).as.ptr);
                 });
             },
             &rewrite);
@@ -12537,7 +12541,7 @@ def moved_caller():
         EXPECT_EQ(test_case.outcome, result.outcome);
         EXPECT_EQ(rewrite.to, code);
         EXPECT_EQ(rewrite.to->interpreted_pc_for_offset(offset), pc);
-        EXPECT_EQ(rewrite.replacement, accumulator);
+        EXPECT_EQ(inputs.extract()->item_unchecked(1), accumulator);
         if(test_case.exception != nullptr)
         {
             EXPECT_TRUE(result.value.is_exception_marker());
@@ -12617,6 +12621,8 @@ def run():
     assert key + target
     target[key] = value
     return True
+inputs = (key, value, new_key, new_value)
+
 )"));
     ASSERT_NE(nullptr, module.get());
     ASSERT_FALSE(
@@ -12625,13 +12631,14 @@ def run():
         return load_global_from_module_for_test(module.get(),
                                                 interned_string(name));
     };
+    StackRoot<TValue<Tuple>> inputs(
+        thread, TValue<Tuple>::from_value_assumed(global(L"inputs")));
     struct Observation
     {
         TValue<String> callback;
-        Value key, value, new_key, new_value;
+        Borrowed<TValue<Tuple>> inputs;
         int bindings = 0;
-    } observed{interned_string(L"bind_arguments"), global(L"key"),
-               global(L"value"), global(L"new_key"), global(L"new_value")};
+    } observed{interned_string(L"bind_arguments"), inputs.borrow()};
     auto run = TValue<Function>::from_value_assumed(global(L"run"));
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
@@ -12642,14 +12649,15 @@ def run():
                 return;
 
             ++state.bindings;
+            Tuple *cells = state.inputs.extract();
             // Rewrite only native slots so the hook must reload its arguments
             // from the roots even when the frame still holds the old values.
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 HeapObject *object = slot.load_pointer();
-                if(object == state.key.as.ptr)
-                    slot.rewrite_pointer(state.new_key.as.ptr);
-                else if(object == state.value.as.ptr)
-                    slot.rewrite_pointer(state.new_value.as.ptr);
+                if(object == cells->item_unchecked(0).as.ptr)
+                    slot.rewrite_pointer(cells->item_unchecked(2).as.ptr);
+                else if(object == cells->item_unchecked(1).as.ptr)
+                    slot.rewrite_pointer(cells->item_unchecked(3).as.ptr);
             });
         },
         &observed);
@@ -12695,6 +12703,8 @@ replacement_y.marker = 9
 def retry(x, y):
     x += y
     return x
+inputs = (x, y, replacement_x, replacement_y)
+
 )")};
     ASSERT_FALSE(
         thread->run_clovervm_code_object(module.get()).is_exception_marker());
@@ -12702,35 +12712,31 @@ def retry(x, y):
         return load_global_from_module_for_test(module.get(),
                                                 interned_string(name));
     };
+    StackRoot<TValue<Tuple>> inputs(
+        thread, TValue<Tuple>::from_value_assumed(global(L"inputs")));
     auto retry = TValue<Function>::from_value_assumed(global(L"retry"));
     struct Observation
     {
         CodeObject *retry;
         TValue<String> callback;
-        Value x;
-        Value y;
-        Value replacement_x;
-        Value replacement_y;
+        Borrowed<TValue<Tuple>> inputs;
         Value *saved_y = nullptr;
         bool rewrote = false;
     } observed{retry.extract()->code_object.extract(),
-               interned_string(L"bind_retry"),
-               global(L"x"),
-               global(L"y"),
-               global(L"replacement_x"),
-               global(L"replacement_y")};
+               interned_string(L"bind_retry"), inputs.borrow()};
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value accumulator, Value *,
            CodeObject *code, uint32_t offset,
            const PublishedFrameState &record) {
             auto &state = *static_cast<Observation *>(opaque);
+            Tuple *cells = state.inputs.extract();
             if(code == state.retry &&
                accumulator.is_not_implemented_singleton() &&
                Bytecode(code->code[offset]) ==
                    Bytecode::CheckOperatorNotImplemented)
             {
                 state.saved_y = record.frame_low();
-                EXPECT_EQ(state.y, *state.saved_y);
+                EXPECT_EQ(cells->item_unchecked(1), *state.saved_y);
             }
             if(code->name.value() != state.callback ||
                offset != bytecode_length(Bytecode::Enter))
@@ -12739,25 +12745,25 @@ def retry(x, y):
             }
             ASSERT_NE(nullptr, state.saved_y);
             auto rewrite = [&](HeapReferenceSlot slot) {
-                if(slot.load_pointer() == state.x.as.ptr)
+                if(slot.load_pointer() == cells->item_unchecked(0).as.ptr)
                 {
-                    slot.rewrite_pointer(state.replacement_x.as.ptr);
+                    slot.rewrite_pointer(cells->item_unchecked(2).as.ptr);
                 }
-                else if(slot.load_pointer() == state.y.as.ptr)
+                else if(slot.load_pointer() == cells->item_unchecked(1).as.ptr)
                 {
-                    slot.rewrite_pointer(state.replacement_y.as.ptr);
+                    slot.rewrite_pointer(cells->item_unchecked(3).as.ptr);
                 }
             };
             visit_managed_frame_root_slots(*thread, record, rewrite);
             thread->visit_published_root_slots(rewrite);
             thread->visit_native_root_slots(rewrite);
-            EXPECT_EQ(state.replacement_y, *state.saved_y);
+            EXPECT_EQ(cells->item_unchecked(3), *state.saved_y);
             state.rewrote = true;
         },
         &observed);
     context.vm().set_fire_every_safepoint_for_testing(true);
     Value result =
-        thread->call_clovervm_function(retry, observed.x, observed.y);
+        thread->call_clovervm_function(retry, global(L"x"), global(L"y"));
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_TRUE(observed.rewrote);
     EXPECT_EQ(Value::from_smi(79), result);
@@ -13071,7 +13077,7 @@ struct TruthinessSafepointCheck
 {
     CodeObject *callback;
     CodeObject *caller;
-    Value receiver;
+    Borrowed<Value> receiver;
     bool saves_receiver;
     size_t observations = 0;
 };
@@ -13095,11 +13101,12 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
               fp + FrameHeaderSize + code->get_padded_n_parameters());
     EXPECT_LE(record.frame_low(), prefix - 2);
     EXPECT_EQ(Value::from_smi(int64_t(TruthResultKind::Bool)), prefix[0]);
-    EXPECT_EQ(check.saves_receiver ? check.receiver : Value::not_present(),
+    EXPECT_EQ(check.saves_receiver ? check.receiver.value()
+                                   : Value::not_present(),
               prefix[-1]);
-    EXPECT_EQ(check.receiver, prefix[-2]);
+    EXPECT_EQ(check.receiver.value(), prefix[-2]);
     auto roots = cl::test::collect_thread_roots(*thread);
-    EXPECT_TRUE(roots.contains(check.receiver.as.ptr));
+    EXPECT_TRUE(roots.contains(check.receiver.value().as.ptr));
     ++check.observations;
 }
 
@@ -13121,7 +13128,7 @@ TEST(Interpreter,
         context, Bytecode::ToBool, receiver.value());
     TruthinessSafepointCheck check{
         method.get_ptr<Function>()->code_object.extract(), caller,
-        receiver.value(), false};
+        receiver.borrow(), false};
     context.vm().set_safepoint_callback_for_testing(
         check_truthiness_callback_roots, &check);
     context.vm().set_fire_every_safepoint_for_testing(true);
@@ -13396,20 +13403,23 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
             Value::from_oop(context.thread()->class_of_value(receiver.value())),
             interned_string(L"__bool__"));
         ASSERT_TRUE(has_native_layout<Function>(method));
+        CodeObject *callback =
+            method.get_ptr<Function>()->code_object.extract();
         for(Bytecode opcode: {Bytecode::JumpIfTrue, Bytecode::JumpIfFalse})
         {
             CodeObject *caller = make_conditional_truthiness_code(
                 context, opcode, receiver.value());
-            TruthinessSafepointCheck check{
-                method.get_ptr<Function>()->code_object.extract(), caller,
-                receiver.value(), true};
+            TruthinessSafepointCheck check{callback, caller, receiver.borrow(),
+                                           true};
             context.vm().set_safepoint_callback_for_testing(
                 check_truthiness_callback_roots, &check);
             context.vm().set_fire_every_safepoint_for_testing(true);
-            EXPECT_EQ(receiver.value(),
-                      context.thread()->run_clovervm_code_object(caller));
-            EXPECT_EQ(receiver.value(),
-                      context.thread()->run_clovervm_code_object(caller));
+            for(int attempt = 0; attempt < 2; ++attempt)
+            {
+                Value result =
+                    context.thread()->run_clovervm_code_object(caller);
+                EXPECT_EQ(receiver.value(), result);
+            }
             EXPECT_GT(check.observations, 0u);
             context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
             std::string printed = fmt::to_string(*caller);
