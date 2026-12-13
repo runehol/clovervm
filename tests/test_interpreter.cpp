@@ -12265,6 +12265,14 @@ class Operand:
     __invert__ = PlainCallable()
 
 operand = Operand()
+original = object()
+replacement = object()
+
+def caller():
+    pass
+
+def moved_caller():
+    pass
 )")};
     ScopedRoot module_root(*context.thread(), HeapReferenceSlot(&module));
     ASSERT_FALSE(
@@ -12276,11 +12284,24 @@ operand = Operand()
     StackRoot<> operand(thread, global(L"operand"));
     StackRoot<> unused1(thread, Value::not_present());
     StackRoot<> unused2(thread, Value::not_present());
-    CodeObject *code = module;
-    Value *fp = prepare_native_return_wrapper_frame(thread, *code);
-    std::fill(code->interpreter_frame_low(fp), fp, Value::not_present());
-    const uint8_t *pc = code->interpreted_pc_for_offset(0);
-    Value accumulator = Value::from_smi(17);
+    // Model a moved caller with the same frame layout and a distinct PC base.
+    struct Rewrite
+    {
+        CodeObject *from;
+        CodeObject *to;
+        Value original;
+        Value replacement;
+    } rewrite{
+        global(L"caller").get_ptr<Function>()->code_object.extract(),
+        global(L"moved_caller").get_ptr<Function>()->code_object.extract(),
+        global(L"original"), global(L"replacement")};
+    const uint32_t offset = bytecode_length(Bytecode::Enter);
+    ASSERT_NE(rewrite.from->interpreted_pc_for_offset(offset),
+              rewrite.to->interpreted_pc_for_offset(offset));
+    Value *fp = prepare_native_return_wrapper_frame(thread, *rewrite.from);
+    std::fill(rewrite.from->interpreter_frame_low(fp), fp,
+              Value::not_present());
+    context.vm().set_fire_every_safepoint_for_testing(true);
 
     struct Case
     {
@@ -12298,12 +12319,30 @@ operand = Operand()
         auto selected = resolve_special_method_read_descriptor(
             operand.value(), interned_string(test_case.hook));
         ASSERT_TRUE(selected.is_found());
+        CodeObject *code = rewrite.from;
+        const uint8_t *pc = code->interpreted_pc_for_offset(offset);
+        Value accumulator = rewrite.original;
+        context.vm().set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
+               uint32_t, const PublishedFrameState &) {
+                auto &state = *static_cast<Rewrite *>(opaque);
+                thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                    HeapObject *object = slot.load_pointer();
+                    if(object == state.from)
+                        slot.rewrite_pointer(state.to);
+                    else if(object == state.original.as.ptr)
+                        slot.rewrite_pointer(state.replacement.as.ptr);
+                });
+            },
+            &rewrite);
         auto result = invoke_operator_candidate_slow(
             *thread, {fp, pc, code, accumulator}, selected, operand, unused1,
             unused2, OperatorOperandOrder::Normal, 0);
+        context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
         EXPECT_EQ(test_case.outcome, result.outcome);
-        EXPECT_EQ(code->interpreted_pc_for_offset(0), pc);
-        EXPECT_EQ(Value::from_smi(17), accumulator);
+        EXPECT_EQ(rewrite.to, code);
+        EXPECT_EQ(rewrite.to->interpreted_pc_for_offset(offset), pc);
+        EXPECT_EQ(rewrite.replacement, accumulator);
         if(test_case.exception != nullptr)
         {
             EXPECT_TRUE(result.value.is_exception_marker());

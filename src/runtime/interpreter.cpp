@@ -19,7 +19,6 @@
 #include "jit/aarch64_jit_entry.h"
 #include "jit/jit_code_object.h"
 #include "memory/root.h"
-#include "memory/scoped_root.h"
 #include "object_model/attr.h"
 #include "object_model/cell.h"
 #include "object_model/class_object.h"
@@ -523,6 +522,26 @@ namespace cl
                 result};
     }
 
+    template <typename Callback>
+    static auto
+    with_interpreter_reentry(ThreadState *thread, Value *fp, const uint8_t *&pc,
+                             CodeObject *&code_object, Value &accumulator,
+                             Callback &&callback)
+    {
+        const uint32_t offset = code_object->offset_for_interpreted_pc(pc);
+        StackHeapRoot<CodeObject> code_root(thread, code_object);
+        StackRoot<> accumulator_root(thread, accumulator);
+        // Outgoing call operands still occupy ordinary caller slots here.
+        // The native adapter starts below that live frame extent and restores
+        // this frontier on both normal and exceptional return.
+        publish_native_frame(thread, fp, code_object);
+        auto result = callback();
+        code_object = code_root.get();
+        accumulator = accumulator_root.value();
+        pc = code_root->interpreted_pc_for_offset(offset);
+        return result;
+    }
+
     NOINLINE OperatorCallResult invoke_operator_candidate_slow(
         ThreadState &thread, OperatorCallbackFrame frame,
         const AttributeReadDescriptor &selected, const StackRoot<> &operand0,
@@ -535,55 +554,32 @@ namespace cl
         assert(n_user_args <= 2);
         assert(order == OperatorOperandOrder::Normal || n_user_args != 0);
 
-        const uint32_t offset = frame.code->offset_for_interpreted_pc(frame.pc);
-        ScopedRoot code_root(thread, HeapReferenceSlot(&frame.code));
-        ScopedRoot accumulator_root(thread,
-                                    HeapReferenceSlot(&frame.accumulator));
-
-        publish_native_frame(&thread, frame.fp, frame.code);
-
         const bool reflected = order == OperatorOperandOrder::Reflected;
         const auto &receiver = reflected ? operand1 : operand0;
         const auto &argument = reflected ? operand0 : operand1;
-        OperatorCallResult result = bind_and_call_special_method(
-            thread, receiver.value(), selected, [&](Value hook) {
-                return thread.call_value_positional(
-                    hook, n_user_args, argument.value(), operand2.value());
+        return with_interpreter_reentry(
+            &thread, frame.fp, frame.pc, frame.code, frame.accumulator, [&] {
+                return bind_and_call_special_method(
+                    thread, receiver.value(), selected, [&](Value hook) {
+                        return thread.call_value_positional(hook, n_user_args,
+                                                            argument.value(),
+                                                            operand2.value());
+                    });
             });
-        frame.pc = frame.code->interpreted_pc_for_offset(offset);
-        return result;
-    }
-
-    template <typename Callback>
-    static auto
-    with_interpreter_reentry(ThreadState *thread, Value *fp, const uint8_t *&pc,
-                             CodeObject *&code_object, Value &accumulator,
-                             Callback &&callback)
-    {
-        const uint32_t offset = code_object->offset_for_interpreted_pc(pc);
-        ScopedRoot code_root(*thread, HeapReferenceSlot(&code_object));
-        ScopedRoot accumulator_root(*thread, HeapReferenceSlot(&accumulator));
-        // Outgoing call operands still occupy ordinary caller slots here.
-        // The native adapter starts below that live frame extent and restores
-        // this frontier on both normal and exceptional return.
-        publish_native_frame(thread, fp, code_object);
-        auto result = callback();
-        pc = code_object->interpreted_pc_for_offset(offset);
-        return result;
     }
 
     NOINLINE Value search_acquired_iterator_with_reentry(
         ThreadState &thread, OperatorCallbackFrame frame, Value iterator,
         Value needle)
     {
-        ScopedRoot iterator_root(thread, HeapReferenceSlot(&iterator));
-        ScopedRoot needle_root(thread, HeapReferenceSlot(&needle));
+        StackRoot<> iterator_root(&thread, iterator);
+        StackRoot<> needle_root(&thread, needle);
         return with_interpreter_reentry(
             &thread, frame.fp, frame.pc, frame.code, frame.accumulator, [&] {
                 return thread.call_clovervm_function(
                     thread.get_machine()
                         ->membership_acquired_iterator_function(),
-                    iterator, needle);
+                    iterator_root.value(), needle_root.value());
             });
     }
 

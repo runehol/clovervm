@@ -1154,6 +1154,10 @@ BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorReflected, "operator_reflected")
 BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorSetItem, "operator_setitem")
     ->Name("BM_OperatorDescriptorSetItem")
     ->Arg(100000);
+BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorMembership,
+                  "operator_membership")
+    ->Name("BM_OperatorDescriptorMembership")
+    ->Arg(100000);
 
 template <typename Program>
 static void BM_ClassAttributeWrite(benchmark::State &state)

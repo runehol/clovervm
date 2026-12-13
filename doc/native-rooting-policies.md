@@ -446,11 +446,6 @@ renames. Follow the [runtime instructions](../src/runtime/AGENTS.md).
   forced-reclamation fixtures and all 2,626 regular Debug tests passed.
   Compare [callable descriptor, setter and deleter benchmarks](../benchmark/descriptor_attributes.py)
   before and after the migration.
-- [ ] Classify each remaining ScopedRoot use by the cell read after re-entry.
-  Prefer an owned stack root for locals and reload through it. Use registered
-  borrowing where the original cell must be repaired and native map
-  allocation is acceptable. Use a pure view only when an independent
-  scanner already covers that exact cell.
 - [x] **4b.** In [run_generic_operator_step](../src/runtime/operator_walk.cpp),
   replace the temporary operand array with three named `StackRoot<>` locals
   in original operand order. Pass each by `const StackRoot<> &` to
@@ -466,11 +461,20 @@ renames. Follow the [runtime instructions](../src/runtime/AGENTS.md).
   tests and three forced-reclamation operator fixtures passed. Compare the
   [four operator descriptor benchmarks](../benchmark/descriptor_attributes.py)
   with direct item access and list assignment as controls.
-- [ ] Trace the interpreter callback frame, accumulator and code pointer
-  through nested calls. Verify resumed reads and any required write-back
-  with [interpreter rewrite tests](../tests/test_interpreter.cpp). Preserve
-  committed state, dispatch shape and allocation-free paths. Stop for a
-  design decision if a path needs in-place repair and cannot allocate.
+- [x] **4c.** Share allocation-free code and accumulator rooting in
+  [interpreter re-entry](../src/runtime/interpreter.cpp). Restore both
+  values and rebuild the PC from the rooted code and saved offset. Root
+  the iterator and needle on the stack. [Rewrite tests](../tests/test_interpreter.cpp)
+  passed for binding failure, call failure and normal return. All 2,627
+  regular Debug tests and the Release opcode frame check passed. The
+  [membership benchmark](../benchmark/descriptor_attributes.py) changed
+  by less than 0.3% in each order. Descriptor-backed binary throughput
+  fell 1.6% across pooled medians.
+- [ ] **4d.** Classify each remaining ScopedRoot use by the cell read after re-entry.
+  Prefer an owned stack root for locals and reload through it. Use registered
+  borrowing where the original cell must be repaired and native map
+  allocation is acceptable. Use a pure view only when an independent
+  scanner already covers that exact cell.
 - [ ] Convert remaining fixtures, remove the old chain, header and friend
   access, and update [ownership guidance](typed-handles-and-expected.md#ownership)
   and active repository instructions. Search for stale uses and includes.
@@ -485,8 +489,10 @@ renames. Follow the [runtime instructions](../src/runtime/AGENTS.md).
   check requires no migration of production extension API callers.
 - [ ] Format touched C++ files, run focused root, thread, interpreter and
   native module tests, then run `ninja -C build-debug all check` under the
-  shared build lock. Run relevant forced-reclamation fixtures separately
+  shared build lock. Run relevant forced-reclamation fixtures separately in Release
   because [the check target](../tests/CMakeLists.txt) excludes heavy suites.
+  The separate 4c run was parked. The three operator fixtures and membership
+  iterator fallback remain outstanding for final validation.
   Record results and any outstanding cases before marking the work complete.
 
 The plan leaves frame layout, persistent VM roots, the public C API,

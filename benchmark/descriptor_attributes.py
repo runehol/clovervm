@@ -222,3 +222,20 @@ def operator_setitem(n):
     for i in range(n):
         obj[key] = i
     return key.stored + 1
+
+
+def acquire_iterator():
+    return iter((1,))
+
+
+class MembershipContainer:
+    __iter__ = OperatorHook(acquire_iterator)
+
+
+def operator_membership(n):
+    container = MembershipContainer()
+    hits = 0
+    for i in range(n):
+        if 1 in container:
+            hits += 1
+    return hits
