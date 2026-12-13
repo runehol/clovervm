@@ -1,0 +1,232 @@
+# CloverLint
+
+| Field | Value |
+|---|---|
+| Document type | Tooling design |
+| Status | Proposed |
+| Implementation | C++20 and Clang LibTooling |
+| First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
+
+CloverLint checks whether native C++ code uses a managed reference after a
+call that could have moved its referent. It infers which functions may reach
+a safepoint and explains how each reported call reaches one. The analysis
+runs independently of the normal CloverVM build and requires no VM changes.
+
+## The first bug to find
+
+The [native dictionary probes](../../src/builtin_types/dict.cpp) receive a
+`Value key` by value. Their callers root the key, but each probe holds a
+snapshot. Consider a lookup for a NaN that collides with another key.
+
+1. The probe compares the first candidate with the lookup key. The candidate's
+   Python `__eq__` runs, a collection moves the NaN, and equality returns false.
+2. The collector updates the caller's root and the dictionary entry. The
+   probe's local copy still contains the old address.
+3. On the next iteration, the identity check reads that stale copy. Identity
+   matters here because a NaN compares unequal even to itself.
+
+The use appears **before** the invalidating call in source order. Detecting
+it requires following the loop backedge. The analyzer must find this hazard
+while Float is still allocated at stable addresses so we can audit a layout
+before enabling movement.
+
+## Architecture
+
+One executable runs two Clang passes over the compilation database. A graph
+analysis connects them. The driver retains the graph and results in memory
+and releases each translation unit's AST after visiting it.
+
+```text
+compile_commands.json
+    │
+    ├─ Pass 1   Extract call edges from Clang ASTs
+    │           Propagate safepoint effects from run_interpreter
+    │
+    └─ Pass 2   Check reference uses on each function's control-flow graph
+                Emit diagnostics with a witness path
+```
+
+All source lives under `tools/cloverlint/`.
+
+| Files | Responsibility |
+|---|---|
+| `CMakeLists.txt`, `main.cpp` | Independent build, command line, compilation database and pass orchestration |
+| `call_graph.h/.cpp` | Function identities, source locations and direct call edges |
+| `safepoint_analysis.h/.cpp` | Reverse reachability and witness paths |
+| `clover_types.h/.cpp` | Recognition of managed snapshots, immediate values and root accessors |
+| `stale_value_analysis.h/.cpp` | Control-flow analysis and diagnostics |
+| `tests/` | Positive and negative fixtures, including cross-translation-unit calls |
+
+### Pass 1 — Call graph
+
+Use Clang AST visitors to record direct calls, including member calls,
+overloaded operators and instantiated templates. Record an edge even when
+only the callee declaration is visible in the current translation unit.
+
+```cpp
+struct CallEdge
+{
+    FunctionId caller;
+    FunctionId callee;
+    SourceLocation location;
+};
+
+class CallGraph
+{
+public:
+    void add_function(FunctionId function);
+    void add_call(CallEdge edge);
+    std::span<const CallEdge> callers(FunctionId function) const;
+};
+```
+
+Use mangled names to distinguish overloads and join declarations to
+definitions across translation units. Include translation-unit identity for
+internal linkage. The graph owns its identifiers and source coordinates.
+Clang declaration pointers and source-manager offsets expire with the AST.
+
+### Safepoint propagation
+
+Seed the analysis with the declaration of
+[`cl::run_interpreter`](../../src/runtime/interpreter.h). Traverse incoming
+edges until no new callers are discovered. Record the edge that first
+established each caller's effect so diagnostics can reconstruct a finite
+path even through recursive call graphs.
+
+```cpp
+class SafepointAnalysis
+{
+public:
+    void analyze(const CallGraph &graph);
+    bool may_safepoint(FunctionId function) const;
+    std::vector<CallEdge> explain(FunctionId function) const;
+};
+```
+
+For the first deliverable,
+[`dict.cpp`](../../src/builtin_types/dict.cpp) and
+[`thread_state.cpp`](../../src/runtime/thread_state.cpp) supply the required
+definitions. The expected witness for one probe is
+
+```text
+Dict::find_entry_index_for_general_lookup
+  → ThreadState::test_equal
+  → ThreadState::call_clovervm_function
+  → ThreadState::call_clovervm_function_with_args
+  → ThreadState::call_value_positional
+  → ThreadState::call_value_with_positional_arguments
+  → cl::run_interpreter
+```
+
+Only the final function is configured. Equality, hashing and dictionary
+operations must acquire their effects through ordinary call edges.
+
+### Pass 2 — Reference validity
+
+Use Clang's control-flow graph to track snapshots at each program point.
+Follow the [native rooting contract](../../doc/native-rooting-policies.md).
+
+| Expression or type | Interpretation |
+|---|---|
+| `Value`, `TValue<Float>` | Potentially movable snapshot |
+| `TValue<SMI>` | Immediate, unaffected by collection |
+| `StackRoot<T>`, `RegisteredRoot<T>` | Owner of a writable GC-visible slot |
+| `Borrowed<T>` | View valid while its owner keeps the slot live and visible |
+| `.value()`, `.raw_value()`, `.extract()` on a live handle | Fresh snapshot at the point of the read |
+| Heap pointers, implicit `this`, interior references | Later coverage of pointers into potentially movable storage |
+| `Member<T>` | Later coverage of fields whose access depends on a valid owner |
+
+Start with valid parameters. A potentially safepointing call invalidates
+existing movable snapshots on paths that continue after the call. Evaluate
+the call arguments before applying that effect. A copy inherits its source's
+state. Reloading from a live slot replaces a stale snapshot with a valid one.
+
+At a join, a snapshot is potentially stale if it is stale on any reachable
+incoming path. Iterate to a fixed point over loop backedges, including
+retries and `continue`. Keep an invalidating call site for the diagnostic.
+Handle the GNU statement expression in [`CL_TRY`](../../src/util/result.h)
+so the successful path carries the effect and the failure path exits.
+
+```cpp
+StackRoot<Value> root(thread, value);
+Value before = root.value();
+CL_TRY(thread->test_equal(candidate.value(), before));
+use(before);       // Potentially stale
+use(root.value()); // Reloaded after re-entry
+```
+
+The initial analysis assumes valid handle lifetimes. Proving that a borrowed
+slot remains registered throughout its use is a separate problem.
+
+## Diagnostics
+
+Report the use, the invalidating call and the inferred path to the VM
+boundary. Example output for the lookup loop follows.
+
+```text
+dict.cpp:2316: warning: use of potentially stale managed value 'key'
+    if(entry.key == key)
+                    ^~~
+dict.cpp:2323: note: this call may reach a safepoint on a previous iteration
+    CL_TRY(thread->test_equal(candidate_key.value(), key));
+note: ThreadState::test_equal → ... → cl::run_interpreter
+```
+
+Report missing translation units, unresolved calls and unsupported constructs
+separately. A clean run covers only the paths and types analyzed.
+
+## Proposed build and invocation
+
+The optional tool uses its own LLVM and Clang development installation.
+For example, with Homebrew LLVM on macOS and a compilation database in
+`build-debug/`, the intended commands from the repository root are
+
+```sh
+cmake -S tools/cloverlint -B build-cloverlint -G Ninja \
+    -DCMAKE_PREFIX_PATH="$(brew --prefix llvm)"
+ninja -C build-cloverlint
+build-cloverlint/clover-lint -p build-debug
+build-cloverlint/clover-lint -p build-debug src/builtin_types/dict.cpp
+```
+
+A source filter restricts diagnostics. Pass 1 still needs the definitions
+in other translation units to establish the call chain.
+
+## Implementation plan
+
+Stages 1–3 form the first deliverable. Keep the production dictionary and
+Float allocation policy unchanged while establishing the regression.
+
+### 1. Tooling foundation
+
+- [ ] Build a standalone LibTooling executable and load the compilation database.
+- [ ] Parse the two initial translation units using their build flags.
+
+### 2. Function colouring
+
+- [ ] Resolve direct calls across translation units, overloads and templates.
+- [ ] Infer the full witness above with `cl::run_interpreter` as the sole seed.
+- [ ] Verify propagation terminates on a recursive fixture.
+
+### 3. Dictionary regression
+
+- [ ] Track tagged snapshots, immediates, roots and borrowed views through
+      branches, loops and `CL_TRY`.
+- [ ] Diagnose `key` in `find_entry_slot_for_general_insert`,
+      `find_entry_index_for_general_lookup` and `find_entry_slot_for_general_lookup`.
+- [ ] Verify that a fixture passing `live_key.borrow()` and reloading
+      `key.value()` on each iteration passes. Caching that value before the
+      loop must reproduce the warning.
+- [ ] Remove the seed in a control run and verify those diagnostics disappear.
+
+### 4. Broader VM coverage
+
+- [ ] Track raw heap pointers, implicit receivers, interior references and fields.
+- [ ] Model indirect calls and native dispatch tables.
+- [ ] Run across the VM and assess missed hazards and false positives.
+
+### 5. Continuous verification
+
+- [ ] Preserve confirmed hazards as regression fixtures.
+- [ ] Add optional build integration and introduce CI enforcement once
+      coverage and diagnostic quality are understood.
