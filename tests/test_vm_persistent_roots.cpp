@@ -1,6 +1,6 @@
 #include "builtin_types/dict.h"
-#include "builtin_types/float.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc_test_helpers.h"
 #include "memory/root.h"
 #include "object_model/function.h"
 #include "object_model/shape.h"
@@ -269,7 +269,7 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     auto attribute = vm.get_or_create_interned_string_value(L"trace_marker");
     ModuleObject *module =
         context.make_test_module_object(name, Value::from_oop(original));
-    Value child = thread.make_object_value<Float>(19.25).raw_value();
+    Value child = test::make_stable_test_code(thread).raw_value();
     auto stored = module->set_own_property(attribute, child);
     ASSERT_FALSE(stored.has_exception());
     ASSERT_TRUE(stored.value());

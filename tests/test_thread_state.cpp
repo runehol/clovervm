@@ -1,8 +1,8 @@
 #include "bytecode/code_object_builder.h"
+#include "gc_test_helpers.h"
 #include "memory/root.h"
 #include "test_helpers.h"
 
-#include "builtin_types/float.h"
 #include "builtin_types/list.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
@@ -127,15 +127,15 @@ namespace cl
         VirtualMachine vm;
         ThreadState *parent = vm.get_default_thread();
         ThreadState::ActivationScope active_parent(parent);
-        Float *first = parent->make_object_raw<Float>(1.0);
-        Float *second;
+        CodeObject *first = test::make_stable_test_code(*parent).extract();
+        CodeObject *second;
         String *text;
         RawArrayBacking *large;
         Shape *shape;
         {
             ThreadState *child = vm.make_new_thread();
             ThreadState::ActivationScope active_child(child);
-            second = child->make_object_raw<Float>(2.0);
+            second = test::make_stable_test_code(*child).extract();
             text = child->make_object_raw<String>(L"stable");
             large = child->make_internal_raw<RawArrayBacking>(DefaultSlabSize);
             large->bytes[DefaultSlabSize - 1] = 42;
@@ -162,7 +162,8 @@ namespace cl
         EXPECT_GT(slab->end() - slab->start(),
                   static_cast<ptrdiff_t>(DefaultSlabSize));
         EXPECT_EQ(0u, slab->stable_slot_index(reinterpret_cast<char *>(large)));
-        EXPECT_EQ(2.0, second->value());
+        EXPECT_EQ(vm.global_builtins_module().extract(),
+                  second->defining_module.extract());
         EXPECT_STREQ(L"stable", text->data);
         EXPECT_EQ(42, large->bytes[DefaultSlabSize - 1]);
         EXPECT_EQ(1u, shape->transition_count());

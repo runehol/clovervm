@@ -1,6 +1,7 @@
 #include "builtin_types/float.h"
 #include "builtin_types/list.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc_test_helpers.h"
 #include "memory/native_root_slots.h"
 #include "memory/root.h"
 #include "memory/root_policy.h"
@@ -595,12 +596,12 @@ TEST(Root, SafepointTraceTracksRegistrationLifetime)
                                           TValue<CodeObject>::from_oop(code));
 
     List *list = thread.make_object_raw<List>();
-    Value child = thread.make_object_value<Float>(19.25).raw_value();
+    Value child = test::make_stable_test_code(thread).raw_value();
     list->append(child);
     Value cell = Value::from_oop(list);
 
     List *unrooted_list = thread.make_object_raw<List>();
-    Value unrooted_child = thread.make_object_value<Float>(31.5).raw_value();
+    Value unrooted_child = test::make_stable_test_code(thread).raw_value();
     unrooted_list->append(unrooted_child);
 
     struct TraceExpectation

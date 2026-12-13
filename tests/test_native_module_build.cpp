@@ -10,6 +10,7 @@
 #include "bytecode/bytecode.h"
 #include "compiler/scope.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc_test_helpers.h"
 #include "import_system/import_system.h"
 #include "import_system/module_finder.h"
 #include "memory/managed_frame_roots.h"
@@ -94,7 +95,7 @@ run_import()
         CodeObject *layout;
         CodeObject *dict_set_item;
         CodeObject *dict_contains;
-        Float *replacement;
+        Borrowed<TValue<Float>> replacement;
         PublishedFrameState importer{};
         Value *import_hook_fp = nullptr;
         int initializer_polls = 0;
@@ -105,7 +106,7 @@ run_import()
         layout,
         builtin_dict_code(context.vm(), L"__setitem__"),
         builtin_dict_code(context.vm(), L"__contains__"),
-        replacement.extract()};
+        replacement.borrow()};
 
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *active_thread, Value, Value *fp,
@@ -190,7 +191,7 @@ run_import()
             }
             else
             {
-                EXPECT_EQ(Value::from_oop(observed.replacement), held);
+                EXPECT_EQ(observed.replacement.raw_value(), held);
             }
             for(Value *slot = initializer_low + 3; slot != initializer_fp;
                 ++slot)
@@ -215,15 +216,15 @@ run_import()
                         ++handle_visits;
                         if(observed.initializer_polls == 0)
                         {
-                            slot.rewrite_pointer(observed.replacement);
+                            slot.rewrite_pointer(
+                                observed.replacement.extract());
                         }
                     }
                 });
             EXPECT_TRUE(saw_module);
             EXPECT_TRUE(saw_importer_held);
             EXPECT_EQ(1u, handle_visits);
-            EXPECT_EQ(Value::from_oop(observed.replacement),
-                      initializer_low[0]);
+            EXPECT_EQ(observed.replacement.raw_value(), initializer_low[0]);
             ++observed.initializer_polls;
         },
         &observation);
@@ -420,13 +421,16 @@ run_import()
             if(obs.handle_slot == nullptr)
                 return;
             ++obs.observations;
-            EXPECT_TRUE(marks.is_marked(obs.handle_value.as.ptr));
+            auto *handle = test::trace_survivor(marks, obs.handle_value.as.ptr);
+            auto *child = test::trace_survivor(marks, obs.child.as.ptr);
+            ASSERT_NE(nullptr, handle);
+            ASSERT_NE(nullptr, child);
             EXPECT_TRUE(marks.is_marked(obs.importer_value.as.ptr));
-            EXPECT_TRUE(marks.is_marked(obs.child.as.ptr));
-            EXPECT_EQ(obs.handle_value, *obs.handle_slot);
+            EXPECT_EQ(handle, obs.handle_slot->as.ptr);
             EXPECT_EQ(obs.importer_value, *obs.importer_slot);
-            EXPECT_EQ(obs.child,
-                      obs.importer_value.get_ptr<List>()->item_unchecked(0));
+            EXPECT_EQ(
+                child,
+                obs.importer_value.get_ptr<List>()->item_unchecked(0).as.ptr);
         },
         &observed);
 
@@ -786,8 +790,8 @@ TEST(NativeModuleBuild, BorrowedHandlesFollowSlotRewritesAcrossReentry)
     ASSERT_FALSE(extension.has_exception());
     StackRoot<TValue<Float>> original(thread,
                                       thread->make_object_value<Float>(1.0));
-    StackRoot<TValue<Float>> replacement(thread,
-                                         thread->make_object_value<Float>(4.0));
+    StackRoot<TValue<CodeObject>> replacement(
+        thread, test::make_stable_test_code(*thread));
     EXPECT_EQ(replacement.raw_value(),
               thread->call_clovervm_function(
                   extension.value(), original.raw_value(), callback.value(),

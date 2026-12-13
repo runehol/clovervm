@@ -1,5 +1,6 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object_builder.h"
+#include "gc_test_helpers.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
 #include "test_helpers.h"
@@ -27,7 +28,7 @@ namespace
 
     struct AccumulatorRewrite
     {
-        Float *replacement;
+        CodeObject *replacement;
         bool rewrote = false;
     };
 
@@ -169,8 +170,8 @@ TEST(PublishedRoots, InterpreterResumesWithRewrittenAccumulator)
     test::VmTestContext context;
     ThreadState &thread = *context.thread();
     ThreadState::ActivationScope activation(&thread);
-    StackRoot<TValue<Float>> replacement(&thread,
-                                         thread.make_object_value<Float>(83.5));
+    StackRoot<TValue<CodeObject>> replacement(
+        &thread, test::make_stable_test_code(thread));
     CodeObject *code =
         context.compile_file(L"def value():\n    return 37.25\nvalue()\n");
     AccumulatorRewrite state{replacement.extract()};

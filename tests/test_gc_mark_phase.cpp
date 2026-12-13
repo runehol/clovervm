@@ -6,6 +6,7 @@
 #include "builtin_types/str.h"
 #include "gc/clover_heap_adapter.h"
 #include "gc/evacuation_sources.h"
+#include "gc_test_helpers.h"
 #include "memory/heap_constants.h"
 #include "memory/heap_construction.h"
 #include "memory/native_layout_descriptor.h"
@@ -220,15 +221,6 @@ TEST(GCMarkPhase, GeneratedGraphsMatchIndependentOracle)
     }
 }
 
-// Inspect the source only while the trace observer still has both heaps.
-static cl::HeapObject *survivor(const cl::gc::CloverHeapAdapter &marks,
-                                cl::HeapObject *source)
-{
-    if(auto *copy = marks.forwarded_to(source))
-        return copy;
-    return marks.is_marked(source) ? source : nullptr;
-}
-
 TEST(GCCloverHeapAdapter, OverflowSlotsRetainAliasesFromDepartedThread)
 {
     cl::test::VmTestContext context;
@@ -251,8 +243,8 @@ TEST(GCCloverHeapAdapter, OverflowSlotsRetainAliasesFromDepartedThread)
 
     cl::HeapObject *live_child = nullptr;
     ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
-        EXPECT_EQ(nullptr, survivor(marks, disconnected));
-        live_child = survivor(marks, child);
+        EXPECT_EQ(nullptr, cl::test::trace_survivor(marks, disconnected));
+        live_child = cl::test::trace_survivor(marks, child);
     }));
 
     ASSERT_NE(nullptr, live_child);
@@ -286,9 +278,9 @@ TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
     cl::HeapObject *name = nullptr;
     cl::HeapObject *live_constant = nullptr;
     ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
-        target = survivor(marks, cache_only.extract());
-        name = survivor(marks, keyword.extract());
-        live_constant = survivor(marks, constant.extract());
+        target = cl::test::trace_survivor(marks, cache_only.extract());
+        name = cl::test::trace_survivor(marks, keyword.extract());
+        live_constant = cl::test::trace_survivor(marks, constant.extract());
     }));
 
     ASSERT_NE(nullptr, target);
@@ -302,9 +294,9 @@ TEST(GCCloverHeapAdapter, CacheTargetsAreStrongUntilCleared)
 
     live_caches.clear();
     ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
-        EXPECT_EQ(nullptr, survivor(marks, target));
-        EXPECT_EQ(nullptr, survivor(marks, name));
-        live_constant = survivor(marks, live_constant);
+        EXPECT_EQ(nullptr, cl::test::trace_survivor(marks, target));
+        EXPECT_EQ(nullptr, cl::test::trace_survivor(marks, name));
+        live_constant = cl::test::trace_survivor(marks, live_constant);
     }));
     ASSERT_NE(nullptr, live_constant);
     auto retained = root.get()->constant_table.back().value();
@@ -329,7 +321,7 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
     cl::TValue<cl::CodeObject> code(
         cl::TValue<cl::CodeObject>::from_oop(program));
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
-    cl::Value constant = thread.make_object_value<cl::Float>(5.0).raw_value();
+    cl::Value constant = cl::test::make_stable_test_code(thread).raw_value();
     program->constant_table.emplace_back(constant);
 
     // The cache is the only tracing edge to this target.
@@ -765,8 +757,8 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
     auto *instance = thread.make_internal_raw<cl::Instance>(cls);
     cl::StackRoot<> cell(&thread, cl::Value::from_oop(instance));
 
-    cl::TValue<cl::Float> deleted(thread.make_object_value<cl::Float>(11.25));
-    cl::Value survivor = thread.make_object_value<cl::Float>(23.5).raw_value();
+    auto deleted = cl::test::make_stable_test_code(thread);
+    cl::Value survivor = cl::test::make_stable_test_code(thread).raw_value();
     ASSERT_TRUE(
         instance->set_own_property(first_name, deleted.raw_value()).value());
     ASSERT_TRUE(instance->set_own_property(second_name, survivor).value());
@@ -919,8 +911,8 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
     auto *list = thread.make_object_raw<cl::List>();
     list->reserve(2);
     const std::array values{
-        thread.make_object_value<cl::Float>(17.25).raw_value(),
-        thread.make_object_value<cl::Float>(29.5).raw_value()};
+        cl::test::make_stable_test_code(thread).raw_value(),
+        cl::test::make_stable_test_code(thread).raw_value()};
     for(cl::Value value: values)
         list->append(value);
 
@@ -1019,10 +1011,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
         vm.get_or_create_interned_string_value(L"fifth_spill")};
     std::array<cl::Value, names.size()> values{};
     auto add_property = [&](size_t index) {
-        values[index] =
-            thread
-                .make_object_value<cl::Float>(static_cast<double>(index) + 0.25)
-                .raw_value();
+        values[index] = cl::test::make_stable_test_code(thread).raw_value();
         return instance->set_own_property(names[index], values[index]).value();
     };
 
@@ -1124,9 +1113,9 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
 
     struct Observation
     {
-        Float *child;
+        CodeObject *child;
         bool marked = false;
-    } observation{thread->make_object_raw<Float>(3.25)};
+    } observation{test::make_stable_test_code(*thread).extract()};
     backing->set(65535, Value::from_oop(observation.child));
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const gc::CloverHeapAdapter &marks) {
@@ -1140,5 +1129,5 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
     ASSERT_TRUE(observation.marked);
     Value last = instance.extract()->overflow_storage.get()->get(65535);
     ASSERT_EQ(Value::from_oop(observation.child), last);
-    EXPECT_EQ(3.25, last.get_ptr<Float>()->value());
+    EXPECT_TRUE(has_native_layout<CodeObject>(last));
 }

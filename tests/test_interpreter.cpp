@@ -10017,117 +10017,111 @@ TEST(Interpreter, float_objects_have_builtin_class_and_string_methods)
     TValue<String> dunder_ge_name =
         test_context.vm().get_or_create_interned_string_value(L"__ge__");
 
-    Value str_result =
-        test_context.thread()->call_clovervm_method(value, dunder_str_name);
+    Value str_result = test_context.thread()->call_clovervm_method(
+        receiver.raw_value(), dunder_str_name);
     ASSERT_TRUE(has_native_layout<String>(str_result));
     EXPECT_TRUE(string_eq(
         TValue<String>::from_value_unchecked(str_result),
         test_context.vm().get_or_create_interned_string_value(L"1.5")));
 
-    Value repr_result =
-        test_context.thread()->call_clovervm_method(value, dunder_repr_name);
+    Value repr_result = test_context.thread()->call_clovervm_method(
+        receiver.raw_value(), dunder_repr_name);
     ASSERT_TRUE(has_native_layout<String>(repr_result));
     EXPECT_TRUE(string_eq(
         TValue<String>::from_value_unchecked(repr_result),
         test_context.vm().get_or_create_interned_string_value(L"1.5")));
 
-    auto expect_float_method_result = [&](Value receiver, TValue<String> name,
-                                          Value argument, double expected) {
+    auto expect_float_method_result = [&](TValue<String> name, Value argument,
+                                          double expected) {
         Value result = test_context.thread()->call_clovervm_method(
-            receiver, name, argument);
+            receiver.raw_value(), name, argument);
         ASSERT_TRUE(has_native_layout<Float>(result));
         EXPECT_DOUBLE_EQ(expected, result.get_ptr<Float>()->value());
     };
 
     Value equal_float = test_context.thread()->call_clovervm_method(
-        value, dunder_eq_name,
+        receiver.raw_value(), dunder_eq_name,
         test_context.thread()->make_object_value<Float>(1.5).raw_value());
     EXPECT_EQ(Value::True(), equal_float);
     StackRoot<TValue<Float>> one_receiver(
         test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.0));
-    Value one_value = one_receiver.raw_value();
-    EXPECT_EQ(Value::True(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_eq_name, Value::from_smi(1)));
     EXPECT_EQ(Value::True(), test_context.thread()->call_clovervm_method(
-                                 one_value, dunder_eq_name, Value::True()));
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(value, dunder_eq_name,
-                                                          Value::None()));
-    EXPECT_EQ(Value::False(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_ne_name, Value::from_smi(1)));
+                                 one_receiver.raw_value(), dunder_eq_name,
+                                 Value::from_smi(1)));
     EXPECT_EQ(Value::True(),
               test_context.thread()->call_clovervm_method(
-                  one_value, dunder_ne_name, Value::from_smi(2)));
+                  one_receiver.raw_value(), dunder_eq_name, Value::True()));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_eq_name, Value::None()));
     EXPECT_EQ(Value::False(), test_context.thread()->call_clovervm_method(
-                                  one_value, dunder_ne_name, Value::True()));
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(value, dunder_ne_name,
-                                                          Value::None()));
-    expect_float_method_result(value, dunder_add_name, Value::from_smi(2), 3.5);
-    expect_float_method_result(value, dunder_add_name, Value::True(), 2.5);
-    expect_float_method_result(value, dunder_radd_name, Value::from_smi(2),
-                               3.5);
-    expect_float_method_result(value, dunder_sub_name, Value::from_smi(2),
-                               -0.5);
-    expect_float_method_result(value, dunder_rsub_name, Value::from_smi(2),
-                               0.5);
-    expect_float_method_result(value, dunder_mul_name, Value::from_smi(2), 3.0);
-    expect_float_method_result(value, dunder_rmul_name, Value::from_smi(2),
-                               3.0);
-    expect_float_method_result(value, dunder_truediv_name, Value::from_smi(2),
-                               0.75);
-    expect_float_method_result(value, dunder_rtruediv_name, Value::from_smi(3),
-                               2.0);
-    expect_float_method_result(value, dunder_floordiv_name, Value::from_smi(1),
-                               1.0);
-    expect_float_method_result(value, dunder_rfloordiv_name, Value::from_smi(5),
-                               3.0);
-    expect_float_method_result(value, dunder_mod_name, Value::from_smi(1), 0.5);
-    expect_float_method_result(value, dunder_rmod_name, Value::from_smi(5),
-                               0.5);
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(
-                  value, dunder_add_name, Value::None()));
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(
-                  value, dunder_truediv_name, Value::None()));
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(
-                  value, dunder_floordiv_name, Value::None()));
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(
-                  value, dunder_mod_name, Value::None()));
-    EXPECT_EQ(Value::True(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_lt_name, Value::from_smi(2)));
-    EXPECT_EQ(Value::False(), test_context.thread()->call_clovervm_method(
-                                  one_value, dunder_lt_name, Value::True()));
-    EXPECT_EQ(Value::True(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_le_name, Value::from_smi(1)));
-    EXPECT_EQ(Value::False(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_le_name, Value::from_smi(0)));
-    EXPECT_EQ(Value::True(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_gt_name, Value::from_smi(0)));
-    EXPECT_EQ(Value::False(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_gt_name, Value::from_smi(1)));
+                                  one_receiver.raw_value(), dunder_ne_name,
+                                  Value::from_smi(1)));
     EXPECT_EQ(Value::True(), test_context.thread()->call_clovervm_method(
-                                 one_value, dunder_ge_name, Value::True()));
+                                 one_receiver.raw_value(), dunder_ne_name,
+                                 Value::from_smi(2)));
     EXPECT_EQ(Value::False(),
               test_context.thread()->call_clovervm_method(
-                  one_value, dunder_ge_name, Value::from_smi(2)));
+                  one_receiver.raw_value(), dunder_ne_name, Value::True()));
     EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(value, dunder_lt_name,
-                                                          Value::None()));
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_ne_name, Value::None()));
+    expect_float_method_result(dunder_add_name, Value::from_smi(2), 3.5);
+    expect_float_method_result(dunder_add_name, Value::True(), 2.5);
+    expect_float_method_result(dunder_radd_name, Value::from_smi(2), 3.5);
+    expect_float_method_result(dunder_sub_name, Value::from_smi(2), -0.5);
+    expect_float_method_result(dunder_rsub_name, Value::from_smi(2), 0.5);
+    expect_float_method_result(dunder_mul_name, Value::from_smi(2), 3.0);
+    expect_float_method_result(dunder_rmul_name, Value::from_smi(2), 3.0);
+    expect_float_method_result(dunder_truediv_name, Value::from_smi(2), 0.75);
+    expect_float_method_result(dunder_rtruediv_name, Value::from_smi(3), 2.0);
+    expect_float_method_result(dunder_floordiv_name, Value::from_smi(1), 1.0);
+    expect_float_method_result(dunder_rfloordiv_name, Value::from_smi(5), 3.0);
+    expect_float_method_result(dunder_mod_name, Value::from_smi(1), 0.5);
+    expect_float_method_result(dunder_rmod_name, Value::from_smi(5), 0.5);
     EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(value, dunder_ge_name,
-                                                          Value::None()));
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_add_name, Value::None()));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_truediv_name, Value::None()));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_floordiv_name, Value::None()));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_mod_name, Value::None()));
+    EXPECT_EQ(Value::True(), test_context.thread()->call_clovervm_method(
+                                 one_receiver.raw_value(), dunder_lt_name,
+                                 Value::from_smi(2)));
+    EXPECT_EQ(Value::False(),
+              test_context.thread()->call_clovervm_method(
+                  one_receiver.raw_value(), dunder_lt_name, Value::True()));
+    EXPECT_EQ(Value::True(), test_context.thread()->call_clovervm_method(
+                                 one_receiver.raw_value(), dunder_le_name,
+                                 Value::from_smi(1)));
+    EXPECT_EQ(Value::False(), test_context.thread()->call_clovervm_method(
+                                  one_receiver.raw_value(), dunder_le_name,
+                                  Value::from_smi(0)));
+    EXPECT_EQ(Value::True(), test_context.thread()->call_clovervm_method(
+                                 one_receiver.raw_value(), dunder_gt_name,
+                                 Value::from_smi(0)));
+    EXPECT_EQ(Value::False(), test_context.thread()->call_clovervm_method(
+                                  one_receiver.raw_value(), dunder_gt_name,
+                                  Value::from_smi(1)));
+    EXPECT_EQ(Value::True(),
+              test_context.thread()->call_clovervm_method(
+                  one_receiver.raw_value(), dunder_ge_name, Value::True()));
+    EXPECT_EQ(Value::False(), test_context.thread()->call_clovervm_method(
+                                  one_receiver.raw_value(), dunder_ge_name,
+                                  Value::from_smi(2)));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_lt_name, Value::None()));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_ge_name, Value::None()));
 }
 
 TEST(Interpreter, float_string_methods_format_special_values)
