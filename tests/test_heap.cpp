@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <gtest/gtest.h>
 #include <limits>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -365,6 +366,51 @@ TEST(StableSizeClass, SweepReusesOlderSlabAndReturnsEmptySlabs)
     (void)size_class.allocate();
     ASSERT_EQ(1u, collect_slabs().size());
     EXPECT_EQ(1u, pool.empty_slab_cache_size_for_testing());
+}
+
+TEST(AllocationPressure, RequestsOncePerBudgetCrossing)
+{
+    SafepointRequests requests;
+    AllocationPressure pressure(requests, 100);
+    pressure.account(99);
+    EXPECT_FALSE(requests.pending());
+    pressure.account(1);
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+
+    requests.clear();
+    pressure.account(100);
+    EXPECT_FALSE(requests.pending());
+    pressure.reset();
+    pressure.account(101);
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+
+    requests.clear();
+    pressure.set_budget(0);
+    pressure.account(100);
+    EXPECT_FALSE(requests.pending());
+}
+
+TEST(AllocationPressure, ConcurrentChargesShareOneBudget)
+{
+    constexpr size_t workers = 4;
+    constexpr size_t charges = 4096;
+    SafepointRequests requests;
+    AllocationPressure pressure(requests,
+                                workers * charges * DefaultSlabSize + 1);
+    std::array<std::thread, workers> threads;
+    for(auto &thread: threads)
+    {
+        thread = std::thread([&] {
+            for(size_t i = 0; i < charges; ++i)
+                pressure.account(DefaultSlabSize);
+        });
+    }
+    for(auto &thread: threads)
+        thread.join();
+
+    EXPECT_FALSE(requests.pending());
+    pressure.account(1);
+    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
 }
 
 TEST_F(StableHeapTest, ChargesAcquiredSlabsButNotReusedSlots)

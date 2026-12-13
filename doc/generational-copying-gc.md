@@ -180,14 +180,18 @@ unmarked stable object across all participating heaps before publishing any
 free slots. See the [heap design](gc-heap.md#stable-heap) for the bitmap
 protocol. The first tracing build uses this sweep without copying.
 
-### Stable heap allocation pressure
+### Allocation pressure
 
-The tracing build gives each VM a [4 MiB budget](../src/memory/allocation_pressure.h)
-for capacity acquired by its stable heaps between full collections.
-Charge regular slabs on acquisition from
-the pool, including cached slabs, and oversized mappings at their mapping
-size. Reusing a slot in an existing slab costs no budget. Exhaustion requests
-`Collection` at the next committed safepoint. Reset the budget after sweep.
+Each VM shares one [4 MiB budget](../src/memory/allocation_pressure.h)
+across its young and stable heaps. Charge the capacity of each slab acquired
+from the pool, including cached slabs and dedicated mappings. Allocations
+within a slab and acquisitions by the old and immortal heaps cost no budget.
+
+Each charge uses a relaxed atomic add on the VM's 64-bit byte count.
+Only the charge that crosses the budget requests `Collection` at the next
+committed safepoint. Safepoint requests handle publication separately.
+Reset the count after sweep and change the budget only while all mutators
+are quiescent. A zero budget disables pressure requests.
 
 For later tuning, Kirisame, Shenoy and Panchekha propose a square-root rule
 in [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455)

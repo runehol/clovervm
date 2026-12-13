@@ -226,6 +226,8 @@ bitmaps and repair weak links while leaving allocation state unchanged.
 - [x] **9b** Give each thread a VM-owned young heap and reserve one shared
   old heap for the collector. Charge young slab acquisitions to the VM budget.
   Keep every layout stable until evacuation and retirement are ready.
+- [x] **9b.1** Count slab charges atomically across threads sharing a VM.
+  Reset the counter while mutators are quiescent.
 - [ ] Admit the first movable layouts and execution paths. Verify writable
   roots, alias reloads, identity, hashing and raw-address contracts.
 - [ ] Audit in-progress JIT compilation for safepoints and replace the
@@ -883,7 +885,7 @@ dedicated oversized mappings. The VM owns each thread's stable heap and
 keeps it in the collection inventory after thread exit. Immortals use the
 VM's bump heap. Reachable code objects trace active cache fields strongly.
 
-**8g. Allocation pressure.** The tracing build uses a [fixed VM budget](generational-copying-gc.md#stable-heap-allocation-pressure)
+**8g. Allocation pressure.** The tracing build uses a [fixed VM budget](generational-copying-gc.md#allocation-pressure)
 of 4 MiB. Charge capacity on slab acquisition. At the next committed poll
 after exhaustion, collect and reset the budget. A bare poll preserves the
 remaining budget. Tests can force the first collection and re-arm the
