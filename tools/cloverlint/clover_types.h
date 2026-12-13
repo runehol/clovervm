@@ -5,6 +5,7 @@
 
 namespace clang
 {
+    class CallExpr;
     class CXXRecordDecl;
     class QualType;
     class Expr;
@@ -21,6 +22,7 @@ namespace cloverlint
     };
     ReferenceKind classify(clang::QualType type);
     bool is_heap_object(const clang::CXXRecordDecl *record);
+    bool returns_array_storage(const clang::CallExpr *call);
     bool is_snapshot_expression(const clang::Expr *expr);
 }  // namespace cloverlint
 #endif

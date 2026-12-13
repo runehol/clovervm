@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Stages 1–3, 4a and 4b implemented. Interior references and fields remain open. |
+| Status | Stages 1–3 and 4a–4c implemented. Field-sensitive tracking remains open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
@@ -136,7 +136,7 @@ Follow the [native rooting contract](../../doc/native-rooting-policies.md).
 | `.value()`, `.raw_value()`, `.extract()` on a live handle | Fresh snapshot at the point of the read |
 | `this` in methods of `cl::HeapObject` and its subclasses | Potentially movable snapshot on entry |
 | Raw pointers to `cl::HeapObject` and subclasses, including const pointees | Potentially movable snapshots |
-| Interior references | Later coverage of pointers into potentially movable storage |
+| Pointers and references into managed objects or array backing storage | Addresses that may become stale at a safepoint |
 | `Member<T>` | Later coverage of fields whose access depends on a valid owner |
 
 Start with valid parameters. A potentially safepointing call invalidates
@@ -154,6 +154,18 @@ field access or method calls. Rooting the receiver preserves a way to reload
 it. Only the reloaded pointer is fresh after a safepoint. The original
 `this` remains potentially stale, even when the current collector keeps
 that type stationary.
+
+Track interior addresses through field access, indexing, address-of,
+dereference, direct copies and pointer offsets. A write through an interior
+reference uses its address. Reassigning a pointer replaces its origin.
+After a safepoint, recompute the address from a freshly loaded owner.
+
+For [VM arrays](../../src/object_model/vm_array.h), distinguish the storage
+from the element value. `RawArray::operator[]` returns a reference into the
+backing object. `ValueArray::operator[]` returns a copy, even when a local
+`const auto &` extends the temporary's lifetime. Both arrays expose backing
+storage through `data()`, `begin()` and `end()`. Tracking individual managed
+fields inside a copied element belongs to Stage 4d.
 
 At a join, a snapshot is potentially stale if it is stale on any reachable
 incoming path. Iterate to a fixed point over loop backedges, including
@@ -251,7 +263,8 @@ the probes. The latter retained all three paths to the interpreter.
 The analysis follows direct calls in non-system function bodies. Indirect
 and virtual dispatch remain outside its coverage. Argument checks cover
 ordinary calls and function objects. Overloaded operators with distinct
-sequencing rules and general pointer aliases remain outside this check.
+sequencing rules, arbitrary helper functions returning interior addresses
+and general pointer aliases remain outside this check.
 
 ### Standalone tests
 
@@ -304,7 +317,9 @@ Float allocation policy unchanged while establishing the regression.
 - [x] 4b. Track raw heap pointer parameters, locals and copies. Verify loop
       backedges expose stale pointers in `update_from_dict`, `from_tuple_keys`
       and `from_list_keys`.
-- [ ] Track interior references and fields.
+- [x] 4c. Track pointers and references into managed fields and VM array
+      storage. Distinguish element copies from references into the backing.
+- [ ] 4d. Track individual managed fields in local aggregate copies.
 - [ ] Model indirect calls and native dispatch tables.
 - [ ] Run across the VM and assess missed hazards and false positives.
 

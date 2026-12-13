@@ -329,3 +329,120 @@ void reset_pointer(Dict *dict, DictView root)
     call_python();
     dict->size();  // expect: heap pointer 'dict'
 }
+
+namespace cl
+{
+    template <typename T> struct RawArray
+    {
+        T &operator[](int);
+        T *data();
+        T *begin();
+    };
+    template <typename T> struct ValueArray
+    {
+        const T operator[](int) const;
+        const T *data() const;
+    };
+    struct Entry
+    {
+        int index;
+        Value value;
+        void accept(int);
+    };
+    struct Table : Object
+    {
+        Entry field;
+        RawArray<int> slots;
+        ValueArray<Entry> entries;
+        int embedded[3];
+
+        void fields()
+        {
+            auto &member = field.value;
+            auto *ptr = &field.index;
+            auto &element = embedded[1];
+            call_python();
+            member = produce();  // expect: interior reference 'member'
+            use(member);         // expect: interior reference 'member'
+            *ptr = 3;            // expect: interior pointer 'ptr'
+            element++;           // expect: interior reference 'element'
+        }
+    };
+}  // namespace cl
+
+void interior(Table *table)
+{
+    auto *slot = &table->slots[0];
+    auto *copy = slot;
+    int &ref = *copy;
+    int &alias = ref;
+    auto &field = table->field;
+    int scalar = table->slots[1];
+    const auto &temporary = table->entries[0];
+    auto entry = table->entries[0];
+    const auto &backing = table->entries.data()[0];
+    call_python();
+    *slot = scalar;             // expect: interior pointer 'slot'
+    ++*copy;                    // expect: interior pointer 'copy'
+    alias = 1;                  // expect: interior reference 'alias'
+    field.accept(1);            // expect: interior reference 'field'
+    consume(backing.index, 1);  // expect: interior reference 'backing'
+    consume(temporary.index, entry.index);
+}
+
+void rebind(RawArray<int> &slots, bool condition)
+{
+    int local = 0;
+    auto *p = slots.data() + 1;
+    auto *q = slots.begin();
+    call_python();
+    if(condition)
+        p = &local;
+    *p = 1;  // expect: interior pointer 'p'
+    q = slots.data();
+    *q = 1;
+    p = &local;
+    call_python();
+    *p = 1;
+}
+
+void take(int *, int);
+void take(int, const int &);
+void interior_arguments(Table *table)
+{
+    take(&table->slots[0], call_python());  // expect: argument
+}
+void ref_argument(RawArray<int> &array)
+{
+    take(call_python(), array[0]);  // expect: argument
+}
+void interior_receiver(Table *table)
+{
+    table->field.accept(call_python());  // expect: receiver
+}
+void native_and_copy(ThreadState *thread, RawArray<int> &array)
+{
+    auto &native = thread->count;
+    consume(array[0], call_python());
+    native++;
+}
+
+void interior_loop(Table &owner, bool more)
+{
+    auto &index = owner.field.index;
+    while(more)
+    {
+        ++index;  // expect: interior reference 'index'
+        call_python();
+    }
+}
+
+void interior_reload(HeapRoot<Table, View> root)
+{
+    auto *index = &root.get()->field.index;
+    call_python();
+    auto *alias = index;  // expect: interior pointer 'index'
+    index = &root.get()->field.index;
+    ++*index;
+    ++*alias;  // expect: interior pointer 'alias'
+}

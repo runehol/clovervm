@@ -53,6 +53,23 @@ namespace cloverlint
         return false;
     }
 
+    bool returns_array_storage(const clang::CallExpr *call)
+    {
+        auto *method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(
+            call->getDirectCallee());
+        if(!method)
+            return false;
+        auto owner = method->getParent()->getQualifiedNameAsString();
+        if(owner != "cl::RawArray" && owner != "cl::ValueArray")
+            return false;
+        // RawArray returns elements by reference. ValueArray returns copies.
+        if(method->getReturnType()->isReferenceType())
+            return true;
+        auto name = method->getNameAsString();
+        return method->getReturnType()->isPointerType() &&
+               (name == "data" || name == "begin" || name == "end");
+    }
+
     bool is_snapshot_expression(const clang::Expr *expr)
     {
         if(auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(expr);

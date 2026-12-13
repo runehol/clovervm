@@ -67,12 +67,98 @@ namespace cloverlint
             return ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
         }
 
+        // No origin means native storage. A present origin uses the same
+        // witness as State::locals (nullptr while the address is fresh).
+        using Origin = std::optional<const CallExpr *>;
+        Origin pointee(const State &state, const Expr *expr);
+
+        Origin storage(const State &state, const Expr *expr)
+        {
+            expr = expr->IgnoreParenImpCasts();
+            if(!expr->isGLValue())
+                return std::nullopt;
+            if(auto *var = local(expr); var &&
+                                        var->getType()->isReferenceType() &&
+                                        state.locals.contains(var))
+                return state.locals.lookup(var);
+            if(auto *member = llvm::dyn_cast<MemberExpr>(expr))
+            {
+                auto *field =
+                    llvm::dyn_cast<FieldDecl>(member->getMemberDecl());
+                if(!field || field->getType()->isReferenceType())
+                    return std::nullopt;
+                return member->isArrow() ? pointee(state, member->getBase())
+                                         : storage(state, member->getBase());
+            }
+            if(auto *op = llvm::dyn_cast<UnaryOperator>(expr);
+               op && op->getOpcode() == UO_Deref)
+                return pointee(state, op->getSubExpr());
+            if(auto *sub = llvm::dyn_cast<ArraySubscriptExpr>(expr))
+                return pointee(state, sub->getBase());
+            if(auto *call = llvm::dyn_cast<CallExpr>(expr);
+               call && returns_array_storage(call))
+                return nullptr;
+            return std::nullopt;
+        }
+
+        Origin pointee(const State &state, const Expr *expr)
+        {
+            expr = expr->IgnoreParenImpCasts();
+            if(expr->getType()->isArrayType())
+                return storage(state, expr);
+            if(auto *var = local(expr); var &&
+                                        var->getType()->isPointerType() &&
+                                        state.locals.contains(var))
+                return state.locals.lookup(var);
+            if(auto *op = llvm::dyn_cast<UnaryOperator>(expr);
+               op && op->getOpcode() == UO_AddrOf)
+                return storage(state, op->getSubExpr());
+            if(auto *op = llvm::dyn_cast<BinaryOperator>(expr);
+               op && op->isAdditiveOp() && op->getType()->isPointerType())
+                return pointee(state, op->getLHS()->getType()->isPointerType()
+                                          ? op->getLHS()
+                                          : op->getRHS());
+            if(auto *call = llvm::dyn_cast<CallExpr>(expr);
+               call && !call->isGLValue() && returns_array_storage(call))
+                return nullptr;
+            if(expr->getType()->isPointerType() && is_snapshot_expression(expr))
+                return llvm::isa<CXXThisExpr>(expr) ? state.stale_this
+                                                    : nullptr;
+            return std::nullopt;
+        }
+
+        bool snapshot(const State &state, const Expr *expr)
+        {
+            if(is_snapshot_expression(expr))
+                return true;
+            if(expr->getType()->isPointerType() && pointee(state, expr))
+                return true;
+            return expr->isGLValue() && storage(state, expr).has_value();
+        }
+
         void store_snapshot(State &state, const VarDecl *target,
                             const Expr *source)
         {
-            if(!target || !target->hasLocalStorage() ||
-               classify(target->getType()) != ReferenceKind::Snapshot)
+            if(!target || !target->hasLocalStorage())
                 return;
+            auto type = target->getType();
+            if(classify(type) != ReferenceKind::Snapshot)
+            {
+                if(!type->isReferenceType() && !type->isPointerType())
+                    return;
+                if(!source)
+                {
+                    state.locals.erase(target);
+                    return;
+                }
+                auto origin = type->isReferenceType() ? storage(state, source)
+                                                      : pointee(state, source);
+                if(origin)
+                    state.locals[target] = *origin;
+                else
+                    state.locals.erase(target);
+                return;
+            }
 
             if(target->getType()->isPointerType() &&
                (!source || source->isNullPointerConstant(
@@ -91,20 +177,35 @@ namespace cloverlint
 
         struct Assignment
         {
-            const Expr *target;
+            const DeclRefExpr *target;
             const Expr *source;
         };
 
         std::optional<Assignment> assignment(const Stmt *stmt)
         {
+            const Expr *target;
+            const Expr *source;
             if(auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(stmt);
                op && op->getOperator() == OO_Equal)
-                return Assignment{op->getArg(0), op->getArg(1)};
-            if(auto *op = llvm::dyn_cast<BinaryOperator>(stmt);
-               op && op->getOpcode() == BO_Assign &&
-               op->getLHS()->getType()->isPointerType())
-                return Assignment{op->getLHS(), op->getRHS()};
-            return std::nullopt;
+            {
+                target = op->getArg(0);
+                source = op->getArg(1);
+            }
+            else if(auto *binary = llvm::dyn_cast<BinaryOperator>(stmt);
+                    binary && binary->getOpcode() == BO_Assign &&
+                    binary->getLHS()->getType()->isPointerType())
+            {
+                target = binary->getLHS();
+                source = binary->getRHS();
+            }
+            else
+                return std::nullopt;
+
+            // Writing through a reference uses its address, never rebinds it.
+            auto *ref = variable(target);
+            if(!ref || ref->getDecl()->getType()->isReferenceType())
+                return std::nullopt;
+            return Assignment{ref, source};
         }
 
         class FunctionCheck
@@ -154,7 +255,7 @@ namespace cloverlint
 
             // The CFG supplies one evaluation order. An ordinary argument can
             // also be evaluated before any sibling, even the one on its left.
-            void check_arguments(const CallExpr *call)
+            void check_arguments(const CallExpr *call, const State &state)
             {
                 auto args = call->arguments();
                 const Expr *receiver = nullptr;
@@ -176,7 +277,7 @@ namespace cloverlint
                     auto *op = llvm::dyn_cast<UnaryOperator>(
                         receiver->IgnoreParenImpCasts());
                     if(op && op->getOpcode() == UO_Deref &&
-                       is_snapshot_expression(op->getSubExpr()))
+                       snapshot(state, op->getSubExpr()))
                         receiver = op->getSubExpr();
                 }
 
@@ -185,12 +286,12 @@ namespace cloverlint
                     auto *cause = effect(arg);
                     if(!cause)
                         continue;
-                    if(receiver && is_snapshot_expression(receiver))
+                    if(receiver && snapshot(state, receiver))
                         warn(receiver, cause,
                              "receiver evaluated before a safepointing "
                              "argument");
                     for(auto *other: args)
-                        if(other != arg && is_snapshot_expression(other))
+                        if(other != arg && snapshot(state, other))
                             warn(other, cause,
                                  "argument that may be evaluated before a "
                                  "safepointing sibling");
@@ -239,10 +340,15 @@ namespace cloverlint
                         {
                             if(auto *cause = state.locals.lookup(local(ref)))
                             {
-                                std::string kind =
-                                    ref->getType()->isPointerType()
-                                        ? "heap pointer '"
-                                        : "managed value '";
+                                auto type = ref->getDecl()->getType();
+                                std::string kind = "managed value '";
+                                if(type->isReferenceType())
+                                    kind = "interior reference '";
+                                else if(type->isPointerType())
+                                    kind = classify(type) ==
+                                                   ReferenceKind::Snapshot
+                                               ? "heap pointer '"
+                                               : "interior pointer '";
                                 warn(ref, cause,
                                      kind + ref->getDecl()->getNameAsString() +
                                          "'");
@@ -252,7 +358,7 @@ namespace cloverlint
                     else if(auto *call = llvm::dyn_cast<CallExpr>(stmt))
                     {
                         if(phase == Phase::Diagnose)
-                            check_arguments(call);
+                            check_arguments(call, state);
                         if(evaluated_.contains(call))
                         {
                             if(managed_receiver_ && !state.stale_this)
@@ -303,8 +409,7 @@ namespace cloverlint
                                            ->IgnoreParenImpCasts()))
                                     members_[self] = member->getMemberDecl();
                             if(auto op = assignment(stmt))
-                                if(auto *lhs = variable(op->target))
-                                    writes_.insert(lhs);
+                                writes_.insert(op->target);
                             if(auto *call = llvm::dyn_cast<CallExpr>(stmt);
                                call && calls_.contains(call))
                                 evaluated_.insert(call);
@@ -320,8 +425,14 @@ namespace cloverlint
                 std::vector<State> inputs(cfg.getNumBlockIDs());
                 auto &entry = inputs[cfg.getEntry().getBlockID()];
                 for(auto *param: fn.parameters())
-                    if(classify(param->getType()) == ReferenceKind::Snapshot)
+                {
+                    auto type = param->getType();
+                    if(classify(type) == ReferenceKind::Snapshot ||
+                       (type->isReferenceType() &&
+                        is_heap_object(
+                            type->getPointeeType()->getAsCXXRecordDecl())))
                         entry.locals[param] = nullptr;
+                }
 
                 std::queue<const CFGBlock *> pending;
                 for(auto *block: blocks)
