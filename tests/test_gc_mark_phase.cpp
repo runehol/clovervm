@@ -863,8 +863,19 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
             ++state.polls;
             EXPECT_TRUE(marks.is_marked(state.middle));
             EXPECT_TRUE(marks.is_marked(state.cls));
-            EXPECT_TRUE(marks.is_marked(state.latent_name.extract()));
             EXPECT_TRUE(marks.is_marked(state.successor));
+            // Follow both names before the source heap is retired. Only the
+            // shape graph should keep these non-interned strings alive.
+            auto *latent =
+                cl::test::trace_survivor(marks, state.latent_name.extract());
+            auto *added =
+                cl::test::trace_survivor(marks, state.added_name.extract());
+            state.latent_name = state.middle->get_property_name(0);
+            state.added_name = state.successor->get_property_name(0);
+            ASSERT_NE(nullptr, latent);
+            ASSERT_NE(nullptr, added);
+            ASSERT_EQ(latent, state.latent_name.extract());
+            ASSERT_EQ(added, state.added_name.extract());
             EXPECT_EQ(state.retained, marks.is_marked(state.predecessor));
             EXPECT_EQ(state.retained ? state.predecessor : nullptr,
                       state.middle->get_previous_shape());
@@ -873,7 +884,6 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
                 state.middle
                     ->lookup_descriptor_including_latent(state.latent_name)
                     .is_latent());
-            EXPECT_EQ(state.latent_name, state.middle->get_property_name(0));
             EXPECT_EQ(state.successor,
                       state.middle->lookup_transition(
                           state.added_name, cl::ShapeTransitionVerb::Add));
