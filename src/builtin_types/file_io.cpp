@@ -167,6 +167,8 @@ namespace cl
                 TValue<Function>::from_value_assumed(bool_new),
                 Value::from_oop(bool_cls), closefd_value);
             CL_PROPAGATE_EXCEPTION(ownership);
+            source = retained_source.value();
+            mode_value = retained_mode.value();
             bool owns = ownership == Value::True();
             bool from_path = !is_intlike_value(source);
             int fd = -1;
