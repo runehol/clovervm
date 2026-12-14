@@ -7860,6 +7860,7 @@ TEST(Interpreter, builtin_intrinsic_method_defaults_are_used)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
+    CodeObject *code_obj = test_context.compile_file(L"Builtin.add3(5, 7)\n");
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"Builtin"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
@@ -7873,7 +7874,6 @@ TEST(Interpreter, builtin_intrinsic_method_defaults_are_used)
                                                   methods, std::size(methods))
                     .has_value());
 
-    CodeObject *code_obj = test_context.compile_file(L"Builtin.add3(5, 7)\n");
     store_global_to_module_for_test(test_context, code_obj, L"Builtin",
                                     Value::from_oop(cls));
 
@@ -10321,9 +10321,11 @@ TEST(Interpreter, negative_immediate_arithmetic_promotes_on_smi_overflow)
     ThreadState::ActivationScope activation_scope(context.thread());
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(L"<smi-overflow>");
-    auto module =
+    StackRoot<TValue<ModuleObject>> module(
+        context.thread(),
         TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value()));
+            name, context.vm().global_builtins_module().raw_value())));
+    context.vm().set_fire_every_safepoint_for_testing(true);
 
     // The frontend currently emits register operands for negative literals.
     const struct
@@ -10343,8 +10345,8 @@ TEST(Interpreter, negative_immediate_arithmetic_promotes_on_smi_overflow)
     for(const auto &test_case: cases)
     {
         SCOPED_TRACE(static_cast<int>(test_case.opcode));
-        CodeObjectBuilder builder(&context.vm(), nullptr, module, nullptr,
-                                  name);
+        CodeObjectBuilder builder(&context.vm(), nullptr, module.value(),
+                                  nullptr, name);
         uint8_t constant = static_cast<uint8_t>(
             builder.allocate_constant(Value::from_smi(test_case.lhs)).value());
         builder.emit_lda_constant(0, constant).value();
@@ -10368,17 +10370,19 @@ TEST(Interpreter, for_iter_exhausts_when_step_overshoots_smi_range)
     ThreadState::ActivationScope activation_scope(context.thread());
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(L"<range-overflow>");
-    auto module =
+    StackRoot<TValue<ModuleObject>> module(
+        context.thread(),
         TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value()));
+            name, context.vm().global_builtins_module().raw_value())));
+    context.vm().set_fire_every_safepoint_for_testing(true);
 
     for(int64_t step: {2, -2})
     {
         SCOPED_TRACE(step);
         int64_t stop = step > 0 ? value_smi_max : value_smi_min;
         int64_t start = stop - step / 2;
-        CodeObjectBuilder builder(&context.vm(), nullptr, module, nullptr,
-                                  name);
+        CodeObjectBuilder builder(&context.vm(), nullptr, module.value(),
+                                  nullptr, name);
         JumpTarget premature(&builder);
         JumpTarget exhausted(&builder);
         {
@@ -10584,12 +10588,17 @@ TEST(Interpreter, interactive_assignment_returns_none_and_persists_scope)
     ThreadState::ActivationScope active_thread(test_context.thread());
     TValue<String> module_name =
         test_context.vm().get_or_create_interned_string_value(L"<interactive>");
-    ModuleObject *module = test_context.make_test_module_object(
-        module_name, test_context.vm().global_builtins_module().raw_value());
+    StackRoot<TValue<ModuleObject>> module(
+        test_context.thread(),
+        TValue<ModuleObject>::from_oop(test_context.make_test_module_object(
+            module_name,
+            test_context.vm().global_builtins_module().raw_value())));
+    test_context.vm().set_fire_every_safepoint_for_testing(true);
 
     CodeObject *assignment =
         test_context.thread()
-            ->compile_in_module(L"x = 4\n", StartRule::Interactive, module,
+            ->compile_in_module(L"x = 4\n", StartRule::Interactive,
+                                module.extract(),
                                 LanguageMode::StandardsCompliant)
             .value();
     EXPECT_EQ(Value::None(),
@@ -10597,7 +10606,8 @@ TEST(Interpreter, interactive_assignment_returns_none_and_persists_scope)
 
     CodeObject *expression =
         test_context.thread()
-            ->compile_in_module(L"x + 1\n", StartRule::Interactive, module,
+            ->compile_in_module(L"x + 1\n", StartRule::Interactive,
+                                module.extract(),
                                 LanguageMode::StandardsCompliant)
             .value();
     EXPECT_EQ(Value::from_smi(5),
