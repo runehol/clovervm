@@ -6780,26 +6780,25 @@ def invoke(obj):
     Value first = global(L"first");
     StackHeapRoot<Shape> shape(context.thread(), first.get_ptr()->get_shape());
     ASSERT_EQ(shape.get(), global(L"second").get_ptr()->get_shape());
-    auto caches = [&]() -> auto & {
-        return invoke.extract()
-            ->code_object.extract()
-            ->inline_caches.keyword_call_caches;
-    };
-    ASSERT_EQ(1u, caches().size());
+    const auto &caches = invoke.extract()
+                             ->code_object.extract()
+                             ->inline_caches.keyword_call_caches;
+    ASSERT_EQ(1u, caches.size());
+    const KeywordCallInlineCache &cache = caches[0];
     context.vm().set_fire_every_safepoint_for_testing(true);
     EXPECT_EQ(Value::from_smi(13),
               context.thread()->call_clovervm_function(invoke.value(), first));
-    EXPECT_EQ(CallTargetGuardKind::ReceiverShape, caches()[0].guard.kind);
-    EXPECT_EQ(shape.get(), caches()[0].guard.identity);
-    ASSERT_NE(nullptr, caches()[0].guard.validity_cell);
-    EXPECT_EQ(ReceiverBinding::PrependCallable, caches()[0].receiver_binding);
-    const int8_t *destinations = caches()[0].keyword_dest_regs.get();
+    EXPECT_EQ(CallTargetGuardKind::ReceiverShape, cache.guard.kind);
+    EXPECT_EQ(shape.get(), cache.guard.identity);
+    ASSERT_NE(nullptr, cache.guard.validity_cell);
+    EXPECT_EQ(ReceiverBinding::PrependCallable, cache.receiver_binding);
+    const int8_t *destinations = cache.keyword_dest_regs.get();
     ASSERT_NE(nullptr, destinations);
 
     EXPECT_EQ(Value::from_smi(23), context.thread()->call_clovervm_function(
                                        invoke.value(), global(L"second")));
     // A miss allocates the replacement table before releasing this one.
-    EXPECT_EQ(destinations, caches()[0].keyword_dest_regs.get());
+    EXPECT_EQ(destinations, cache.keyword_dest_regs.get());
 }
 
 TEST(Interpreter, instance_call_forms_and_inherited_invalidation)
