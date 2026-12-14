@@ -2413,3 +2413,46 @@ void stable_result_still_safepoints(Value input)
     call_python();
     use(name);
 }
+
+void side_effect();
+
+void writable_init_capture()
+{
+    Value v = Value::None();
+    auto change = [&alias = v] { alias = produce(); };
+    change();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void writable_comma_alias()
+{
+    Value v = Value::None();
+    auto &alias = (side_effect(), v);
+    alias = produce();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void writable_comma_capture(bool choose)
+{
+    Value a = Value::None(), b = Value::True();
+    auto change = [&alias = (side_effect(), choose ? a : b)] {
+        alias = produce();
+    };
+    change();
+    call_python();
+    use(a);  // expect: managed value 'a'
+    use(b);  // expect: managed value 'b'
+}
+
+void readonly_aliases()
+{
+    Value v = Value::None();
+    auto read = [&alias = v] { use(alias); };
+    const auto &view = (side_effect(), v);
+    read();
+    use(view);
+    call_python();
+    use(v);
+}

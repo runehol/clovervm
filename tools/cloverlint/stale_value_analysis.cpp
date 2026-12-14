@@ -861,11 +861,16 @@ namespace cloverlint
 
             void expose(const Expr *expr)
             {
+                expr = copy_source(expr);
+                if(!expr)
+                    return;
                 if(auto *var = local(expr))
                     exposed_.insert(var);
+                else if(auto *op = llvm::dyn_cast<BinaryOperator>(expr);
+                        op && op->getOpcode() == BO_Comma)
+                    expose(op->getRHS());
                 else if(auto *choice =
-                            llvm::dyn_cast_or_null<ConditionalOperator>(
-                                copy_source(expr)))
+                            llvm::dyn_cast<ConditionalOperator>(expr))
                 {
                     expose(choice->getTrueExpr());
                     expose(choice->getFalseExpr());
@@ -891,13 +896,20 @@ namespace cloverlint
                             continue;
                         auto *var =
                             llvm::dyn_cast<VarDecl>(capture.getCapturedVar());
-                        if(var &&
-                           classify(var->getType()) ==
-                               ReferenceKind::Snapshot &&
-                           (lambda->getCallOperator()
+                        if(!var ||
+                           classify(var->getType().getNonReferenceType()) !=
+                               ReferenceKind::Snapshot)
+                            continue;
+                        if(!lambda->getCallOperator()
                                 ->getReturnType()
-                                ->isReferenceType() ||
-                            mutations.isMutated(var)))
+                                ->isReferenceType() &&
+                           !mutations.isMutated(var))
+                            continue;
+                        // The body uses the synthesized capture declaration,
+                        // but writes reach the local named by its initializer.
+                        if(var->isInitCapture())
+                            expose(var->getInit());
+                        else
                             exposed_.insert(var);
                     }
                 }
