@@ -63,6 +63,10 @@ rationale that remains clear from those sources.
 | D-0011 | Use compact transition programs across execution boundaries | Accepted |
 | D-0012 | Retain the native stack and use interpreter-aligned JIT context registers | Accepted |
 | D-0013 | Use common overflow storage for native builtin subclasses | Accepted |
+| D-0014 | Use fixed, disjoint interpreter frames | Accepted |
+| D-0015 | Use copying collection and add minor collections after full movement | Accepted |
+| D-0016 | Use CloverLint to check VM contracts | Accepted |
+| D-0017 | Verify detachable algorithms against executable models | Accepted |
 
 ## D-0001: Compile Whole Functions Rather Than Hot Traces
 
@@ -1014,3 +1018,127 @@ an alternative, or extension types need a different explicit storage contract.
 ### References
 
 - [Native Subtype Storage](native-subtype-storage.md)
+
+## D-0014: Use Fixed, Disjoint Interpreter Frames
+
+**Status:** Accepted
+
+**Recorded:** 2026-12-14
+
+Moving GC needs precise discovery of writable stack roots. Give each
+interpreted frame a fixed extent and place every outgoing callee frame at the
+same offset for a given caller. The walker can then identify tagged slots and
+skip raw frame links, return addresses, and padding regardless of which calls
+the caller has made. `Enter` eagerly initializes the callee's locals,
+temporaries, and continuation slots before its first safepoint poll. Together,
+these rules let the walker determine reference-capable slots from frame layout
+alone.
+
+The former convention reused the caller's outgoing argument window as callee
+parameter storage. That saved copies and stack space. We considered tracking
+slot validity with per-instruction interpreter stack maps, but control-flow
+joins made validity too difficult to reason about. Disjoint frames accept the
+measured cost in call-heavy interpreter workloads in exchange for predictable
+scanning. The interpreter copies arguments into callee-owned slots today.
+Compiled callers can choose a faster transfer mechanism as direct JIT-to-JIT
+calls develop.
+
+Revisit argument transfer when direct compiled calls are implemented and
+measured. Revisit interpreter slot tracking if initialization cost or retention
+from scanning initialized slots warrants the additional analysis.
+
+### References
+
+- [Callee-owned frames](callee-owned-frame-convention.md)
+- [Interpreter calling convention and measurements in PR #134](https://github.com/runehol/clovervm/pull/134)
+- [Published managed frames across native calls in PR #199](https://github.com/runehol/clovervm/pull/199)
+
+## D-0015: Use Copying Collection and Add Minor Collections After Full Movement
+
+**Status:** Accepted
+
+**Recorded:** 2026-12-14
+
+Python allocates heavily, and many objects die young. Deferred reference
+counting spent too much time traversing dead objects in high-garbage workloads,
+especially allocation-heavy floating-point benchmarks. Stable tracing still
+had to sweep storage. Copying collection follows live objects, copies movable
+survivors, and reclaims evacuated storage in bulk. Keep stable storage for
+objects that require a fixed address.
+
+Enable full stop-the-world movement before nursery-only collections. A full
+walk lets us validate relocation and reference repair independently of write
+barriers and gives us a reference for checking minor collections. Minor
+collections should start from roots and remembered owners, evacuating the
+nursery without traversing the entire heap.
+
+Movement makes rooting a C++ runtime contract. A movable reference that
+survives a safepoint must be kept in a writable cell the collector visits.
+Resume by reading the repaired cell. Rooting a copy can keep the referent alive
+while leaving a previously loaded pointer stale.
+
+We set aside incremental collection because its barriers and bookkeeping would
+complicate the design, and parallel collection to keep implementation and
+correctness reasoning simpler. Revisit either choice if pause measurements
+show that fast young collections alone cannot meet latency needs.
+
+### References
+
+- [GC design and staged rollout](generational-copying-gc.md#full-movement-before-generations)
+- [Native C++ rooting policies](native-rooting-policies.md)
+- [Tracing replaces deferred reference counting in PR #242](https://github.com/runehol/clovervm/pull/242)
+- [Moving allocation becomes the default in PR #273](https://github.com/runehol/clovervm/pull/273)
+
+## D-0016: Use CloverLint to Check VM Contracts
+
+**Status:** Accepted
+
+**Recorded:** 2026-12-14
+
+Use static analysis to check VM contracts across the growing C++ implementation.
+As migrations span more call paths and subsystems, CloverLint gives developers
+and AI agents diagnostics they can act on while making changes.
+
+The first check detects stale managed references across safepoints. It helps
+find cases where a reference needs to survive in a rooted cell and resumed code
+needs to reload from that cell. A future check could verify that every store
+requiring a generational write barrier has one, and could help insert barriers
+where the analysis can identify the right placement.
+
+Extend CloverLint when a cross-cutting VM contract can be expressed as an
+actionable check. A check can be useful even if it produces a few false
+positives. Evaluate it by the errors it catches and whether its diagnostics
+are practical to triage on real VM changes.
+
+### References
+
+- [CloverLint design](../tools/cloverlint/DESIGN.md)
+- [Initial safepoint analysis in PR #268](https://github.com/runehol/clovervm/pull/268)
+
+## D-0017: Verify Detachable Algorithms Against Executable Models
+
+**Status:** Accepted
+
+**Recorded:** 2026-12-14
+
+Give suitable algorithms an adapter boundary so the same implementation can
+run in CloverVM and against a test representation with few dependencies. Use
+C++ templates where they fit. For GC, the algorithm owns traversal and phase
+ordering. The production and test adapters supply heap operations.
+
+Give the C++ runner and an independently implemented Lean model a shared input
+and output format. Prove the relevant properties of the executable Lean model,
+then compare outputs on hand-built cases and inputs generated with Hypothesis.
+This lets us exercise random and edge-case inputs without constructing the
+corresponding state through the whole VM. The proof establishes properties of
+the model. Differential tests check agreement with C++ on the inputs exercised.
+
+During GC integration we found no implementation bugs in the collector
+algorithm itself. Consider the same approach for register allocation and
+materialization where an adapter and a compact test representation can expose
+the relevant invariants.
+
+### References
+
+- [Collector and heap adapter](gc-collector-heap-adapter.md)
+- [Executable GC models, proofs, and differential testing](../proofs/gc/README.md)

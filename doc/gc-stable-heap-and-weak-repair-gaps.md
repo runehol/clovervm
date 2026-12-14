@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Investigation |
 | Status | Proposed |
-| Implementation | The VM runs full tracing collections at stable addresses. Moving collections remain isolated. |
+| Implementation | Full stop-the-world copying collection is the VM default. Minor collections are pending. |
 | Scope | Weak target lifetime, stable allocation during tracing, and safe storage reuse |
 | Owning layers | The collector decides liveness and ordering. Layouts own invalidation and teardown. The allocator owns slot geometry and reuse. |
 | Validated against | Stable heap and real-layout collector tests (2026-12-12) |
@@ -16,8 +16,8 @@ and slot reuse (item 8). Item 1 records the former RC defect. The
 [tracing cache contract](generational-copying-gc.md#inline-cache-references)
 closes it and supersedes item 7.
 
-**Full movement (stage 9).** Scan weak units on all reachable owners.
-Repair surviving references before releasing any moving source slab.
+**Current production collector (stage 9).** Scan weak units on all reachable
+owners and repair surviving references before releasing moving source slabs.
 [Items 3 and 4](#3-distinguish-stable-immortal-and-moving-storage) cover
 placement and stable destinations during evacuation.
 

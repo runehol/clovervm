@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Investigation (architecture audit) |
 | Status | Accepted |
-| Implementation | Stable tracing and weak repair implemented. Moving collections remain isolated. |
+| Implementation | Full moving collection is the default. Four registered layouts remain stable. |
 | Scope | Managed-reference ownership, weak fields, and native storage for every registered native layout |
 | Owning layers | Runtime layouts supply cells. Memory management supplies liveness and forwarding decisions. |
 | Validated against | Stage 6 audit at `23374973` plus the `Bytes` descriptor test (2026-12-13) |
@@ -12,10 +12,9 @@
 
 This inventory follows `CL_NATIVE_LAYOUT_REGISTRY` in
 [`native_layout_registry.h`](../src/memory/native_layout_registry.h). It is a
-field/ownership audit, not permission to move every layout. Mutable roots,
-relocation safety, identity/hash policy, barriers, and collector integration
-remain separate stages in the
-[implementation plan](generational-copying-gc-implementation-plan.md).
+field and ownership audit. The layout registry records production mobility.
+The [implementation plan](generational-copying-gc-implementation-plan.md) tracks
+rooting, execution-path admission, and generational barriers.
 
 Every `Object`/`InlineSlotObject` subtype inherits strong shape and overflow
 storage cells. The table lists its additional cells. Typed SMI/bool count cells
@@ -106,7 +105,7 @@ cache units. Expanded-call keyword names are scanned once as owned fields.
 | Expanded call | Guard identity, optional guard validity cell and function. The binding plan owns its keyword names strongly. |
 | Operator | Pointer-valued shape keys, optional operand lookup cells, function and code object. The trusted handler is a native function pointer. |
 
-### Isolated weak repair
+### Weak repair
 
 The [tracing collector](../src/gc/tracing_collector.h) attempts repair while draining
 strong work. Targets outside the collection, forwarded movable targets and
@@ -169,14 +168,14 @@ inherited cells and SMI count and stops before the payload.
 [Iterator tests](../tests/test_bytes_iterator.cpp) cover the iterator's own
 extent and source liveness.
 
-## Remaining Relocation Prerequisites
+## Relocation Constraints and Follow-up
 
 - Native runtime roots, `CompilationUnit` storage, intern tables and compiler
-  state are not made precise or mutable by this heap-field audit. Root auditing
-  remains stage 4. Transient lookup results, views, and native borrows need
-  explicit lifetime/safepoint contracts rather than blanket weak treatment.
+  state have separate root contracts. Transient lookup results, views, and
+  native borrows must follow the lifetime and safepoint rules in the
+  [rooting policy](native-rooting-policies.md).
 - `ValueArray` and `HeapPtrArray` each own their backing exclusively. Growth
-  replaces the edge. The old backing keeps its original extent until sweep.
+  replaces the edge. The old backing keeps its original extent until reclamation.
 - `Instance` shape-derived sizing and lazy initialization remain unchanged.
   Future capacity shrinking is collector policy, not permission to scan or copy
   uninitialized tails.
@@ -186,6 +185,7 @@ extent and source liveness.
   hooks. [ThreadState::make_internal_raw](../src/runtime/thread_state.h) marks
   these layouts NonMoving before publication. Their native vectors, owned plans and external code storage
   require stable placement until there is a relocation strategy for them.
+- `HandleChunk` stays stable because native handles point into its slots.
 - File descriptors and any future finalization/native resource policy remain
   separate from tracing. Python finalizers, resurrection, Python weakrefs, and
   extension-owned opaque fields are not implemented here.
@@ -194,4 +194,5 @@ extent and source liveness.
 fake liveness maps with physically live targets and restore surviving
 substitutions before fixture teardown.
 [Isolated real-layout evacuation tests](../tests/test_gc_real_layout_evacuation.cpp)
-exercise forwarding and marks with external weak roots. The VM uses full stable tracing.
+exercise forwarding and marks with external weak roots. The VM uses full
+evacuation with stable sweep.

@@ -4,19 +4,17 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial |
+| Implementation | Moving and stable heaps serve production full collections. Minor collections are pending. |
 | Scope | Slab ownership, allocation, and storage reuse in the moving and stable heaps |
 | Owning layers | The heap owns mappings and allocation. The collector owns liveness, reference repair, and retirement. |
-| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
+| Validated against | Production movement at `79debe96` (2026-12-14) |
 | Supersedes | N/A |
 
-The [VM](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
-uses `StableHeap` for collectible objects and `BumpHeap` for immortals.
-
-[Full movement](generational-copying-gc.md#full-movement-before-generations)
-adds one young bump heap per thread and one shared old bump heap for
-survivors. The [collection policy](generational-copying-gc.md#heap-ownership-and-allocation)
-specifies which heaps supply sources and destinations at each stage.
+The VM uses one young bump heap per thread for movable collectible allocations
+and a shared old bump heap for survivors. Collectible layouts that require a
+fixed address use `StableHeap`. Immortals use a separate bump heap. The
+[collection policy](generational-copying-gc.md#heap-ownership-and-allocation)
+specifies which heaps supply sources and destinations.
 
 ## Shared slab allocator
 
@@ -87,7 +85,7 @@ charge the same allocation budget as stable slabs. Old and immortal slab
 acquisitions do not charge that budget. Keep accounting on the slab
 acquisition path so an ordinary cursor advance has no additional work.
 
-The isolated collector selects moving inputs by building a collection-local
+The collector selects moving inputs by building a collection-local
 [page index](../src/gc/evacuation_sources.cpp) from the chosen bump heaps.
 The caller supplies each source generation. Destination heaps stay outside
 the index, even when they contain objects of the same generation.

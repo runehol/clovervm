@@ -4,15 +4,16 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Shape predecessors use weak repair. Inline caches use strong slots. Production copying and weak remembered sets remain deferred. |
+| Implementation | Full moving collections repair shape predecessors. Inline caches use strong slots. Runtime weak remembered sets are pending. |
 | Scope | Enumerated weak repair units, early resolution, exact-unit deferral, and coordinated payload invalidation |
 | Owning layers | Layout/cache code enumerates units and owns reset semantics; the generic collector owns resolution phase and deferred scheduling |
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
 | Supersedes | Whole-owner deferral and the late-only owner-wide weak repair hooks |
 
 This is the weak-repair part of the
-[isolated collector/heap-adapter design](gc-collector-heap-adapter.md).
-It does not implement production weak-root or remembered-unit coverage.
+[collector and heap-adapter design](gc-collector-heap-adapter.md).
+Production uses it for weak units published by layouts. Remembered-unit
+coverage for minor collections remains future work.
 
 The [tracing cache decision](generational-copying-gc.md#inline-cache-references)
 supersedes weak repair for inline caches in both the VM and the isolated
@@ -123,7 +124,7 @@ queue contains only unresolved units, though a pathological workload may defer
 every unit. Its allocation failure follows the same fatal policy as other
 collector allocation.
 
-In the isolated implementation, `TracingCollector::drain()` scans strong slots and
+In the shared implementation, `TracingCollector::drain()` scans strong slots and
 enumerates weak units in destination objects. `add_weak_root()` accepts explicit
 weak roots or exact units supplied by an external provider. `finish()` drains
 remaining strong work, seals tracing, and runs late repair on the deferred
@@ -153,7 +154,7 @@ synthetic; real cache reset/ownership coverage is described below.
 layout descriptor's `visit_weak_units` function pointer. It replaces the old
 owner-wide repair hook without growing the descriptor. Layouts without weak
 units do not invoke the visitor. `CloverHeapAdapter::visit_weak_units()` delegates
-to this common entry point; it still has no production copying operations.
+to this common entry point during full collections.
 
 `Shape` enumerates one unit for its `previous_shape` field. The
 [layout tests](../tests/test_weak_reference_processing.cpp) verify deferral
