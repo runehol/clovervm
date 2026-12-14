@@ -12,8 +12,10 @@
 #include "test_helpers.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <limits>
 #include <string>
@@ -64,6 +66,33 @@ namespace
             cl::test::native_exception_message(exception).extract()->data);
     }
 }  // namespace
+
+TEST(BigInt, EvacuationPreservesSignAndTrailingDigits)
+{
+    test::VmTestContext context;
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    constexpr std::array<digit_t, 5> digits{0x12345678, 0, 0xffffffff, 7,
+                                            0x80000000};
+    StackRoot<TValue<BigInt>> number(
+        thread,
+        make_heap_bigint(
+            thread, TValue<ClassObject>::from_oop(context.vm().int_class()),
+            {digits.size(), -1, digits.data()}));
+    ASSERT_EQ(HeapGenerationState::Young, number.extract()->generation_state());
+    for(int round = 0; round < 2; ++round)
+    {
+        auto before = reinterpret_cast<uintptr_t>(number.extract());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_NE(before, reinterpret_cast<uintptr_t>(number.extract()));
+        EXPECT_EQ(HeapGenerationState::Old,
+                  number.extract()->generation_state());
+        auto view = number.extract()->view();
+        ASSERT_EQ(digits.size(), view.n_digits);
+        EXPECT_EQ(-1, view.signum);
+        EXPECT_TRUE(std::equal(digits.begin(), digits.end(), view.digits));
+    }
+}
 
 TEST(BigInt, SmiViewZeroViewIsCanonical) { expect_smi_view(0, 0, 0, 0, 0); }
 

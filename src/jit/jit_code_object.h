@@ -17,6 +17,7 @@ namespace cl::jit
     public:
         static constexpr NativeLayoutId native_layout =
             NativeLayoutId::JitCodeObject;
+        static constexpr Mobility mobility = Mobility::Stable;
 
         JitCodeObject(CodeSlice code,
                       MachineAddress interpreter_tail_entry_thunk,

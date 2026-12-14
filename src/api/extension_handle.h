@@ -32,6 +32,7 @@ namespace cl
     public:
         static constexpr NativeLayoutId native_layout =
             NativeLayoutId::HandleChunk;
+        static constexpr Mobility mobility = Mobility::Stable;
         static constexpr size_t CellCount = 32;
 
         HandleChunk() : HeapObject(native_layout)
@@ -47,6 +48,9 @@ namespace cl
         CL_DECLARE_STATIC_VALUE_SPAN(HandleChunk, slots, CellCount);
         CL_DECLARE_STATIC_OBJECT_SIZE(HandleChunk);
     };
+
+    // Native handles point directly into the chunk's slots.
+    static_assert(HandleChunk::mobility == Mobility::Stable);
 
     namespace native_handle_detail
     {

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <type_traits>
 
 namespace cl
 {
@@ -288,12 +289,17 @@ namespace cl
             return nullptr;
         }
 
-#define CL_DECLARE_NATIVE_LAYOUT(type, policy)                                 \
+#define CL_DECLARE_NATIVE_LAYOUT(type)                                         \
     template <> struct NativeLayoutTraits<type::native_layout>                 \
     {                                                                          \
         using object_type = type;                                              \
         static constexpr NativeLayoutId native_layout = type::native_layout;   \
         static constexpr const char *cpp_name = #type;                         \
+        static_assert(type::mobility == Mobility::Stable ||                    \
+                          (std::is_trivially_copyable_v<type> &&               \
+                           std::is_trivially_destructible_v<type> &&           \
+                           native_destroy_function<type>() == nullptr),        \
+                      #type " cannot be evacuated by byte copy");              \
         static constexpr NativeLayoutDescriptor descriptor = {                 \
             NativeLayoutReferenceDescriptorBuilder<type>::build(),             \
             NativeLayoutObjectSizeDescriptorBuilder<type>::build(),            \
@@ -369,7 +375,7 @@ namespace cl
             std::array<NativeLayoutDescriptor, native_layout_descriptor_count()>
                 descriptors{};
 
-#define CL_SET_NATIVE_LAYOUT_DESCRIPTOR(type, policy)                          \
+#define CL_SET_NATIVE_LAYOUT_DESCRIPTOR(type)                                  \
     descriptors[native_layout_index(type::native_layout)] =                    \
         NativeLayoutTraits<type::native_layout>::descriptor
             CL_NATIVE_LAYOUT_REGISTRY(CL_SET_NATIVE_LAYOUT_DESCRIPTOR);
@@ -430,7 +436,7 @@ namespace cl
         {
             switch(layout)
             {
-#define CL_VISIT_CUSTOM_STRONG_SLOTS(type, policy)                             \
+#define CL_VISIT_CUSTOM_STRONG_SLOTS(type)                                     \
     case type::native_layout:                                                  \
         return native_layout_descriptor_detail::visit_custom_strong_slots<     \
             type>(object, visitor)

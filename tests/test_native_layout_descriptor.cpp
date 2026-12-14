@@ -44,9 +44,12 @@ namespace
     class UnregisteredFloat : public Float
     {
     };
-    template <typename T>
-    concept HasLayoutMobility = requires { LayoutMobility<T>::value; };
-    static_assert(!HasLayoutMobility<UnregisteredFloat>);
+    static_assert(!IsRegisteredNativeLayout<UnregisteredFloat>::value);
+    static_assert(Float::mobility == Mobility::Movable);
+    static_assert(CodeObject::mobility == Mobility::Stable);
+    static_assert(jit::JitCodeObject::mobility == Mobility::Stable);
+    static_assert(Shape::mobility == Mobility::Stable);
+    static_assert(HandleChunk::mobility == Mobility::Stable);
 
     class CustomScannerTestObject : public HeapObject
     {
@@ -149,8 +152,8 @@ TEST(NativeLayoutDescriptor, ListUsesNativeStaticReferenceDescriptor)
 
 TEST(NativeLayoutDescriptor, UnifiedTablePreservesEveryRegisteredLayout)
 {
-#define CL_EXPECT_UNIFIED_DESCRIPTOR(type, policy)                             \
-    static_assert(LayoutMobility<type>::value == Mobility::policy);            \
+#define CL_EXPECT_UNIFIED_DESCRIPTOR(type)                                     \
+    static_assert(IsRegisteredNativeLayout<type>::value);                      \
     expect_unified_registered_descriptor<type>()
     CL_NATIVE_LAYOUT_REGISTRY(CL_EXPECT_UNIFIED_DESCRIPTOR);
 #undef CL_EXPECT_UNIFIED_DESCRIPTOR

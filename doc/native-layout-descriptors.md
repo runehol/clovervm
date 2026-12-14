@@ -595,11 +595,18 @@ extend this span or supply a custom scanner.
 
 ## Registration And Lookup
 
-Each entry in [the registry](../src/memory/native_layout_registry.h)
-pairs a concrete type with its collectible allocation policy, for example
-`V(Float, Stable)`. The registry generates `LayoutMobility<T>::value` for
-each exact type. There is no default or inherited policy. Allocation can
-check the policy at compile time without loading a runtime descriptor.
+Each entry in [the registry](../src/memory/native_layout_registry.h) names
+one concrete C++ type, for example `V(Float)`. Collectible allocation requires
+`IsRegisteredNativeLayout<T>::value` for the exact type. A derived C++ class
+must register separately even when it inherits layout metadata.
+
+[`HeapObject`](../src/object_model/heap_object.h) declares `mobility` as
+`Mobility::Movable` by default. `CodeObject`, `jit::JitCodeObject` and `Shape`
+declare `Mobility::Stable` because they require native destruction. `HandleChunk`
+also declares stable mobility because native handles point into its slots.
+Allocation selects the heap at compile time using `T::mobility`. The descriptor
+builder requires movable types to be trivially copyable and trivially
+destructible with no native destruction hook.
 
 The descriptor header includes [the concrete layout definitions](../src/memory/native_layout_types.h)
 and expands the same registry into `NativeLayoutTraits<type::native_layout>`

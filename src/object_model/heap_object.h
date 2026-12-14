@@ -9,11 +9,19 @@
 
 namespace cl
 {
+    enum class Mobility : uint8_t
+    {
+        Stable,
+        Movable,
+    };
+
     // Representation-level operations belong to the contained HeapHeader,
     // never to the complete HeapObject or any of its subclasses.
     class HeapObject
     {
     public:
+        static constexpr Mobility mobility = Mobility::Movable;
+
         HeapObject() : header_(NativeLayoutId::Invalid) {}
 
         explicit HeapObject(NativeLayoutId layout,

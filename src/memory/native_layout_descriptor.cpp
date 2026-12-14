@@ -70,7 +70,7 @@ namespace cl
     {
         switch(layout)
         {
-#define CL_VALIDATE_NATIVE_INLINE_CAPACITY(type, policy)                       \
+#define CL_VALIDATE_NATIVE_INLINE_CAPACITY(type)                               \
     case type::native_layout:                                                  \
         return inline_slot_capacity_is_valid<type>(capacity)
             CL_NATIVE_LAYOUT_REGISTRY(CL_VALIDATE_NATIVE_INLINE_CAPACITY);
