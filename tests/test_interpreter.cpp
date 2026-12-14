@@ -8060,15 +8060,18 @@ TEST(Interpreter,
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    CodeObject *code = context.compile_file(L"class Argument:\n"
-                                            L"    def __init__(self):\n"
-                                            L"        self.calls = 0\n"
-                                            L"    def __str__(self):\n"
-                                            L"        self.calls += 1\n"
-                                            L"        raise ValueError\n"
-                                            L"arg = Argument()\n");
-    ASSERT_FALSE(thread->run_clovervm_code_object(code).is_exception_marker());
-    Value arg = load_global_from_module_for_test(code, interned_string(L"arg"));
+    StackHeapRoot<CodeObject> code(
+        thread, context.compile_file(L"class Argument:\n"
+                                     L"    def __init__(self):\n"
+                                     L"        self.calls = 0\n"
+                                     L"    def __str__(self):\n"
+                                     L"        self.calls += 1\n"
+                                     L"        raise ValueError\n"
+                                     L"arg = Argument()\n"));
+    ASSERT_FALSE(
+        thread->run_clovervm_code_object(code.get()).is_exception_marker());
+    Value arg =
+        load_global_from_module_for_test(code.get(), interned_string(L"arg"));
     TValue<ClassObject> cls = TValue<ClassObject>::from_oop(
         thread->class_for_builtin_name(L"TypeError"));
     StackRoot<TValue<Exception>> exception(
@@ -8076,10 +8079,13 @@ TEST(Interpreter,
     EXPECT_EQ(Value::from_smi(0), load_attr(arg, interned_string(L"calls")));
     EXPECT_EQ(arg, exception.extract()->args.extract()->item_unchecked(0));
     EXPECT_FALSE(thread->has_pending_exception());
+    context.vm().set_fire_every_safepoint_for_testing(true);
     (void)thread->set_pending_exception_object(exception.value());
     EXPECT_EQ(L"TypeError: <exception str() failed>",
               format_pending_python_exception(thread));
-    EXPECT_EQ(Value::from_smi(1), load_attr(arg, interned_string(L"calls")));
+    Value argument = exception.extract()->args.extract()->item_unchecked(0);
+    EXPECT_EQ(Value::from_smi(1),
+              load_attr(argument, interned_string(L"calls")));
     ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
     EXPECT_EQ(exception.value(), thread->pending_exception_object());
     EXPECT_EQ(L"TypeError: <exception str() failed>",
@@ -10824,29 +10830,38 @@ TEST(Interpreter,
     Value function =
         context.vm().global_builtins_module().extract()->get_own_property(
             interned_string(L"len"));
-    ModuleObject *implementation = function.get_ptr<Function>()
-                                       ->code_object.extract()
-                                       ->get_defining_module()
-                                       .extract();
+    StackRoot<TValue<ModuleObject>> implementation(context.thread(),
+                                                   function.get_ptr<Function>()
+                                                       ->code_object.extract()
+                                                       ->get_defining_module());
     auto compiled = context.thread()->compile_in_module(
-        L"list\n", StartRule::File, implementation,
+        L"list\n", StartRule::File, implementation.extract(),
         LanguageMode::StandardsCompliant);
     ASSERT_FALSE(compiled.has_exception());
-    CodeObject *code = compiled.value();
-    Value original_list = Value::from_oop(context.vm().list_class());
-    EXPECT_EQ(original_list, context.thread()->run_clovervm_code_object(code));
-    EXPECT_EQ(original_list, context.thread()->run_clovervm_code_object(code));
-    ASSERT_TRUE(delete_module_global(implementation, interned_string(L"list")));
-    Value result = context.thread()->run_clovervm_code_object(code);
+    StackHeapRoot<CodeObject> code(context.thread(), compiled.value());
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    auto original_list = [&] {
+        return Value::from_oop(context.vm().list_class());
+    };
+    auto check_list = [&] {
+        Value result = context.thread()->run_clovervm_code_object(code.get());
+        EXPECT_EQ(original_list(), result);
+    };
+    check_list();
+    check_list();
+    ASSERT_TRUE(delete_module_global(implementation.extract(),
+                                     interned_string(L"list")));
+    Value result = context.thread()->run_clovervm_code_object(code.get());
     EXPECT_TRUE(result.is_exception_marker());
     ASSERT_TRUE(context.thread()->has_pending_exception());
     expect_thread_python_error(context.thread(), L"NameError",
                                L"name 'list' is not defined");
     context.thread()->clear_pending_exception();
-    ASSERT_TRUE(implementation
-                    ->set_own_property(interned_string(L"list"), original_list)
-                    .value());
-    EXPECT_EQ(original_list, context.thread()->run_clovervm_code_object(code));
+    ASSERT_TRUE(
+        implementation.extract()
+            ->set_own_property(interned_string(L"list"), original_list())
+            .value());
+    check_list();
 }
 
 TEST(Interpreter,
