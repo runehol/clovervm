@@ -77,21 +77,24 @@ workloads. Run them with:
 cmake --build build-release --target run_benchmark
 ```
 
-Snapshot measured on October 10, 2026 at commit `4371ac51`, on an Apple M4
-with 16 GB RAM and macOS 26.6.2. Release build with JIT disabled, compared
-with CPython 3.14.5. These are single-run measurements;
-[full suite output](benchmark/results/2026-10-10.txt) includes the remaining cases.
+Benchmark snapshot for `87581ae9`, measured on December 14, 2026 on an
+Apple M4 with 16 GB RAM and macOS 27.2.1. CloverVM ran in Release mode
+with JIT disabled.
+The [full suite output](benchmark/results/2026-12-14.txt) includes all 109
+cases from this single run. Ratios above 1.00x favor CloverVM.
 
-| Benchmark | Throughput | vs CPython 3.14.5 |
+| Benchmark | Throughput | vs CPython 3.15.2 |
 | --- | ---: | ---: |
-| Recursive Fibonacci | 147M calls/s | 2.83x |
-| While loop | 199M iters/s | 3.50x |
-| For loop | 344M iters/s | 4.59x |
-| Nested for loop | 256M iters/s | 6.16x |
-| Class instantiation with `__init__` | 43.5M objects/s | 2.18x |
-| Instance attribute read | 227M reads/s | 3.50x |
-| Instance attribute write | 226M writes/s | 3.79x |
-| Method call | 141M calls/s | 4.30x |
-| Function default parameter | 130M calls/s | 3.86x |
-| Pystone | 1.88M runs/s | 1.72x |
-| Pystone arithmetic | 1.07M runs/s | 2.20x |
+| Recursive Fibonacci | 134M calls/s | 2.30x |
+| While loop | 279M iters/s | 5.21x |
+| For loop | 350M iters/s | 5.17x |
+| Nested for loop | 257M iters/s | 6.46x |
+| Class instantiation with `__init__` | 39.2M objects/s | 2.17x |
+| Instance attribute read | 224M reads/s | 3.51x |
+| Instance attribute write | 232M writes/s | 4.28x |
+| Method call | 133M calls/s | 4.00x |
+| Function default parameter | 124M calls/s | 3.99x |
+| Pystone | 2.19M runs/s | 1.94x |
+| Pystone arithmetic | 1.8M runs/s | 3.46x |
+| N-body | 3.23M pair interactions/s | 0.879x |
+| Mandelbrot | 18.5M iters/s | 0.889x |
