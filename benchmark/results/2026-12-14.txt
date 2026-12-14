@@ -1,0 +1,142 @@
+CloverVM full benchmark suite
+Commit: ae8aaa74 (identical to main at 87581ae9 except for documentation)
+Machine: Apple M4 (Mac16,10), 16 GB RAM, macOS 27.2.1
+Build: Release, Ninja, CLOVERVM_ENABLE_JIT=OFF
+Command: cmake --build build-release --target run_benchmark
+Paths: The checkout prefix is abbreviated to a dot.
+
+[0/2] cd ./build-release/benchmark && /opt/homebrew/Frameworks/Python.framework/Versions/3.15/bin/python3.15 ./tools/check_opcode_frames.py --binary ./build-release/src/CMakeFiles/libclovervm_objects.dir/./runtime/interpreter.cpp.o --required-list ./benchmark/hot_path_opcode_handlers.txt --nm /usr/bin/nm --objdump /usr/bin/objdump --warn-only
+[1/2] cd ./build-release/benchmark && ./build-release/benchmark/bench_clovervm --benchmark_min_time=1s --benchmark_counters_tabular=true
+Unable to determine clock rate from sysctl: hw.cpufrequency: No such file or directory
+This does not affect benchmark measurements, only the metadata output.
+***WARNING*** Failed to set thread affinity. Estimated CPU frequency may be incorrect.
+2026-12-14T18:25:25+01:00
+Running ./build-release/benchmark/bench_clovervm
+Run on (10 X 24 MHz CPU s)
+CPU Caches:
+  L1 Data 64 KiB
+  L1 Instruction 128 KiB
+  L2 Unified 4096 KiB (x10)
+Load Average: 7.74, 4.03, 2.99
+CPython: CPython 3.15.2
+-------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations items_per_second     vs_cpp vs_cpython
+-------------------------------------------------------------------------------------------------------------------------------------------
+BM_RecursiveFibonacci/25                                     1810561 ns      1810528 ns          774       134.096M/s     0.0676        2.3
+BM_IterativeFibonacci/100000                                35825219 ns     35824538 ns           39       223.311M/s     0.0641       4.85
+BM_Mandelbrot/100                                           13680199 ns     13674078 ns          103       18.4521M/s     0.0235      0.889
+BM_WhileLoop/100000                                           358776 ns       358768 ns         4080       278.731M/s     0.0651       5.21
+BM_ForLoop/100000                                             285664 ns       285636 ns         4887       350.096M/s     0.0783       5.17
+BM_GetItemList/100000                                         637184 ns       636636 ns         2223       157.076M/s      0.112       4.46
+BM_GetItemTuple/100000                                        630134 ns       630122 ns         2216       158.699M/s      0.112       4.48
+BM_GetItemDictStringKeyed/100000                              809695 ns       809683 ns         1730       123.505M/s      7.21m       1.96
+BM_GetItemDictGeneral/100000                                 2187828 ns      2187781 ns          639       45.7084M/s      2.67m      0.722
+BM_GetItemStr/100000                                         1005486 ns      1005400 ns         1372       99.4629M/s     0.0223       1.76
+BM_GetItemUser/100000                                        1106298 ns      1106281 ns         1251       90.3929M/s     0.0634       3.54
+BM_GetSliceListNonstrided/100000                             5236971 ns      5236866 ns          269       19.0954M/s      0.249      0.834
+BM_GetSliceListGeneral/100000                                5438975 ns      5438852 ns          257       18.3862M/s          1      0.981
+BM_GetSliceTupleNonstrided/100000                            4138932 ns      4138818 ns          340       24.1615M/s     0.0117       1.02
+BM_GetSliceTupleGeneral/100000                               4245904 ns      4245804 ns          326       23.5527M/s     0.0111       1.12
+BM_GetSliceStrNonstrided/100000                              3644426 ns      3643338 ns          385       27.4474M/s     0.0134       1.17
+BM_GetSliceStrGeneral/100000                                 3801058 ns      3800978 ns          367        26.309M/s     0.0161        1.2
+BM_SetItemList/100000                                         660197 ns       660183 ns         2104       151.473M/s      0.104       2.87
+BM_SetItemDictStringKeyed/100000                              787908 ns       787892 ns         1761       126.921M/s     0.0144       1.92
+BM_SetItemDictGeneral/100000                                 2370224 ns      2370180 ns          594       42.1909M/s      4.72m      0.634
+BM_SetItemUser/100000                                        1209419 ns      1209394 ns         1158       82.6861M/s     0.0585       4.37
+BM_ForLoopSlowPath/100000                                     656289 ns       656276 ns         2163       152.375M/s     0.0353       2.38
+BM_NestedForLoop/100000                                      3892204 ns      3892122 ns          361       256.929M/s     0.0523       6.46
+BM_ExceptionBareHandlerNoRaise/100000                         486779 ns       486770 ns         2875       205.436M/s     0.0458       3.77
+BM_ExceptionTypedHandlerNoRaise/100000                        486387 ns       486378 ns         2881       205.602M/s     0.0458       3.76
+BM_ExceptionBareHandlerRaise/10000                            210780 ns       210776 ns         6626       47.4438M/s        612       2.75
+BM_ExceptionTypedHandlerRaise/10000                           228596 ns       228591 ns         6103       43.7462M/s        575       2.77
+BM_ClassInstantiationNoInit/100000                           1697134 ns      1697091 ns          839       58.9244M/s     0.0134       2.38
+BM_ClassInstantiationWithInit/100000                         2552032 ns      2551652 ns          554       39.1903M/s      9.03m       2.17
+BM_StrConstructorString/100000                               3259433 ns      3259371 ns          437       30.6808M/s      6.91m       0.67
+BM_StrConstructorInt/100000                                  4013779 ns      4013695 ns          348       24.9147M/s      0.165       1.05
+BM_FloatConstructorFloat/100000                              1480952 ns      1480924 ns          962       67.5254M/s     0.0168       1.43
+BM_FloatConstructorInt/100000                                2107930 ns      2107887 ns          664       47.4409M/s     0.0116       1.46
+BM_FloatConstructorString/100000                             2220790 ns      2220742 ns          631         45.03M/s      0.476       1.82
+BM_IntConstructorInt/100000                                  1170034 ns      1170005 ns         1197       85.4697M/s     0.0194       1.62
+BM_IntConstructorString/100000                               1503252 ns      1503221 ns          946       66.5238M/s     0.0151       2.15
+BM_InstanceAttributeAddMember/100000                         3455994 ns      3455919 ns          407       28.9359M/s     0.0144       2.27
+BM_InstanceAttributeAddAfterConstruction/100000              2702500 ns      2702441 ns          521       37.0036M/s     0.0185       2.41
+BM_InstanceAttributeRead/100000                               445784 ns       445775 ns         3139       224.328M/s     0.0507       3.51
+BM_ClassAttributeRead/100000                                  640566 ns       640555 ns         2188       156.115M/s     0.0361       2.66
+BM_InstanceAttributeWrite/100000                              431385 ns       431377 ns         3235       231.816M/s     0.0537       4.28
+---------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations items_per_second
+---------------------------------------------------------------------------------------------------------------------
+BM_MatchedAttributeRead/Slot/100000                           316113 ns       316106 ns         4499        316.35M/s
+BM_MatchedAttributeRead/Property/100000                      1221276 ns      1220048 ns         1187        81.964M/s
+BM_MatchedAttributeRead/PythonDescriptor/100000              8052473 ns      8052312 ns          170       12.4188M/s
+BM_MatchedAttributeWrite/Slot/100000                          295788 ns       295780 ns         4794       338.089M/s
+BM_MatchedAttributeWrite/Property/100000                     2034411 ns      2034370 ns          687       49.1553M/s
+BM_MatchedAttributeWrite/PythonDescriptor/100000             8625621 ns      8625457 ns          164       11.5936M/s
+BM_MatchedAttributeResetAndDelete/Slot/100000                 631782 ns       631769 ns         2240       158.286M/s
+BM_MatchedAttributeResetAndDelete/Property/100000            3926912 ns      3926829 ns          357       25.4658M/s
+BM_MatchedAttributeResetAndDelete/PythonDescriptor/100000    8983891 ns      8983727 ns          154       11.1312M/s
+BM_CallableDescriptor/100000                                20107161 ns     20106765 ns           68       4.97345M/s
+BM_MatchedAttributeWrite/CallableSetter/100000              18921099 ns     18920716 ns           74       5.28521M/s
+BM_MatchedAttributeResetAndDelete/CallableDeleter/100000    19888596 ns     19888113 ns           71       5.02813M/s
+BM_OperatorDescriptorUnary/100000                           12081745 ns     12081496 ns          115       8.27712M/s
+BM_OperatorDescriptorBinary/100000                          13261577 ns     13261292 ns          106       7.54074M/s
+BM_OperatorDescriptorReflected/100000                       13070343 ns     13070067 ns          105       7.65107M/s
+BM_OperatorDescriptorSetItem/100000                         12494160 ns     12493911 ns          112        8.0039M/s
+BM_OperatorDescriptorMembership/100000                      19815795 ns     19815239 ns           71       5.04662M/s
+-------------------------------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations items_per_second     vs_cpp vs_cpython
+-------------------------------------------------------------------------------------------------------------------------------------------
+BM_ClassAttributeWrite/100000                               16291224 ns     16290898 ns           88        6.1384M/s      1.36m      0.287
+BM_MethodCall/100000                                          751005 ns       750991 ns         1862       133.157M/s     0.0304          4
+BM_MethodKeywordCall/100000                                   967703 ns       967680 ns         1394        103.34M/s     0.0474       3.71
+BM_FunctionDefaultParameter/100000                            806507 ns       806489 ns         1795       123.994M/s     0.0292       3.99
+BM_ExpandedCallTupleDirect/100000                             851076 ns       851061 ns         1659         117.5M/s     0.0267       3.29
+BM_ExpandedCallTuple/100000                                  3943464 ns      3943381 ns          354       25.3589M/s      5.68m      0.812
+BM_ExpandedCallKeywords3Direct/100000                        1082114 ns      1082094 ns         1294       92.4134M/s     0.0209       3.98
+BM_ExpandedCallKeywords3/100000                              9950115 ns      9949841 ns          138       10.0504M/s      2.24m      0.851
+BM_ExpandedCallKeywords10Direct/100000                       2431668 ns      2431617 ns          575       41.1249M/s      9.01m        4.1
+BM_ExpandedCallKeywords10/100000                            22535397 ns     22534889 ns           63       4.43756M/s      1.01m      0.732
+BM_ExpandedCallCombined/100000                               7150189 ns      7150031 ns          194        13.986M/s      3.08m       1.11
+BM_ExpandedCallMixed/100000                                 11178663 ns     11178416 ns          125       8.94581M/s      2.03m       1.12
+BM_ExpandedCallCollectBoth/100000                            5206902 ns      5206795 ns          268       19.2057M/s      4.31m       1.95
+BM_ExpandedCallCollectAll/100000                            11479099 ns     11478800 ns          120       8.71171M/s      1.93m       1.09
+BM_ExpandedCallCollectRest/100000                           16319544 ns     16319165 ns           85       6.12776M/s       1.3m      0.734
+BM_ExpandedCallMethodFunction/100000                         5579671 ns      5579566 ns          251       17.9225M/s      4.03m       1.33
+BM_ExpandedCallMethod/100000                                 5716029 ns      5715914 ns          244        17.495M/s      3.93m       1.74
+BM_FunctionKeyword/100000                                    1040893 ns      1040874 ns         1355       96.0731M/s     0.0423       4.68
+BM_FunctionKeywordMixed/100000                                947159 ns       947142 ns         1483       105.581M/s     0.0479       4.94
+BM_FunctionKeywordDefault/100000                             1057421 ns      1057402 ns         1312       94.5714M/s     0.0445       4.52
+BM_FunctionKwargsCapture/100000                              7399021 ns      7398858 ns          190       13.5156M/s         3m      0.773
+BM_FunctionKwargsLookup/100000                               8995546 ns      8995335 ns          155       11.1169M/s      5.02m       1.06
+BM_FunctionKwargsMixed/100000                                7043890 ns      7043530 ns          200       14.1974M/s       6.5m       1.86
+BM_FunctionVarargs/100000                                    1905621 ns      1905584 ns          736       52.4773M/s     0.0117       2.15
+BM_FunctionVarargsWithPositional/100000                      1707454 ns      1707407 ns          819       58.5684M/s      0.013       2.16
+BM_GlobalRead/100000                                          296395 ns       296387 ns         4776       337.396M/s     0.0777       4.08
+BM_BuiltinLookup/100000                                      1904187 ns      1904138 ns          746       52.5172M/s     0.0118          1
+BM_GlobalWrite/100000                                         352659 ns       352579 ns         3946       283.624M/s     0.0823       7.76
+BM_GlobalCollectibleWrite/100000                              396897 ns       396887 ns         3539       251.961M/s     0.0611        9.4
+BM_GlobalAddDelete/100000                                    3731009 ns      3729378 ns          376       26.8141M/s      7.38m       1.42
+BM_FunctionDefaultVarargs/100000                             1582750 ns      1582718 ns          891       63.1824M/s      0.029       1.99
+BM_InstanceAttributeCollectibleWrite/100000                   489757 ns       489743 ns         2868       204.189M/s     0.0472       3.99
+BM_MethodCallClassAttributeWrite/100000                     20917468 ns     20917134 ns           67       4.78077M/s      1.04m      0.338
+BM_MemoryReclamation/100000                                  4279300 ns      4279191 ns          329       23.3689M/s     0.0104       3.26
+BM_NBody/100000                                            309331900 ns    309324600 ns            5       3.23285M/s       9.4m      0.879
+BM_PystoneLite/10000                                         1898339 ns      1898297 ns          741       5.26788M/s     0.0152       3.11
+BM_Pystone/10000                                             4569351 ns      4569258 ns          306       2.18854M/s     0.0332       1.94
+BM_PystoneArithmetic/10000                                   5569934 ns      5569800 ns          250        1.7954M/s     0.0325       3.46
+---------------------------------------------------------------------------------------------------------------------
+Benchmark                                                          Time             CPU   Iterations items_per_second
+---------------------------------------------------------------------------------------------------------------------
+BM_IntBaseFormatting/0                                        607446 ns       606904 ns         2323       16.4771M/s
+BM_IntBaseFormatting/1                                        481322 ns       481221 ns         2966       20.7805M/s
+BM_IntBaseFormatting/2                                        406867 ns       406802 ns         3360        24.582M/s
+BM_IntBaseFormatting/3                                       6682306 ns      6682163 ns          209       1.49652M/s
+BM_IntBaseFormatting/4                                       3267404 ns      3267332 ns          428        3.0606M/s
+BM_IntBaseFormatting/5                                       2178555 ns      2178510 ns          639       4.59029M/s
+BM_LocalEntryClears/0                                         101951 ns       101948 ns        10000       98.0888M/s
+BM_LocalEntryClears/1                                          70843 ns        70842 ns        19844        141.16M/s
+BM_LocalEntryClears/2                                          87864 ns        87862 ns        15916       113.814M/s
+BM_LocalEntryClears/3                                          71986 ns        71985 ns        19462       138.918M/s
+BM_LocalEntryClears/4                                          88059 ns        88058 ns        15850       113.562M/s
+BM_LocalEntryClears/5                                          98408 ns        98406 ns        14162        101.62M/s
+BM_LocalEntryClears/6                                          75457 ns        75455 ns        18610       132.529M/s
