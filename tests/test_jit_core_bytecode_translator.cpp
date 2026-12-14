@@ -1643,14 +1643,15 @@ namespace cl::jit
         fixture.code_builder.emit_lda_constant(0, constant).value();
         uint32_t conversion_pc = fixture.code_builder.emit_to_bool(0).value();
         fixture.code_builder.emit_return(0).value();
-        CodeObject *code = fixture.code_builder.finalize().value();
+        StackHeapRoot<CodeObject> code(fixture.context.thread(),
+                                       fixture.code_builder.finalize().value());
         auto selected = walk_operator_table<NotImplementedPolicy::ReturnValue>(
             fixture.context.thread(), OperatorDispatchTableId::Truthiness, 0,
             OperatorCacheability::CacheableDirectOnly, value.value(),
             Value::not_present(), Value::not_present());
         ASSERT_EQ(OperatorWalkStatus::CallTrustedHandler, selected.status);
         code->inline_caches.operator_caches[0] = selected.cache_entry;
-        CoreBytecodeTranslator translator(fixture.context.vm(), *code,
+        CoreBytecodeTranslator translator(fixture.context.vm(), *code.get(),
                                           fixture.graph_builder);
         ControlFlowGraph *graph = translator.translate();
         Block *entry = graph->normal_entry_block();

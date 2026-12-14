@@ -2,6 +2,7 @@
 #include "builtin_types/list.h"
 #include "builtin_types/range_iterator.h"
 #include "import_system/module_global.h"
+#include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -82,6 +83,14 @@ TEST(Attr, NonDataDescriptorReadDescriptorRunsAfterInstanceOwnProperty)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
+    StackHeapRoot<CodeObject> getter_code(
+        context.thread(),
+        context.compile_file(L"def __get__(self, obj, owner):\n"
+                             L"    return 42\n"));
+    ASSERT_FALSE(context.thread()
+                     ->run_clovervm_code_object(getter_code.get())
+                     .is_exception_marker());
+
     TValue<String> descriptor_cls_name(
         context.vm().get_or_create_interned_string_value(L"Descriptor"));
     TValue<String> owner_cls_name(
@@ -91,12 +100,6 @@ TEST(Attr, NonDataDescriptorReadDescriptorRunsAfterInstanceOwnProperty)
     TValue<String> get_name(
         context.vm().get_or_create_interned_string_value(L"__get__"));
 
-    CodeObject *getter_code =
-        context.compile_file(L"def __get__(self, obj, owner):\n"
-                             L"    return 42\n");
-    ASSERT_FALSE(context.thread()
-                     ->run_clovervm_code_object(getter_code)
-                     .is_exception_marker());
     Value getter = load_module_global(
         getter_code->get_defining_module().extract(), get_name);
     ASSERT_TRUE(has_native_layout<Function>(getter));
@@ -623,6 +626,8 @@ TEST(Attr, BuiltinInstancesExposeDunderClassThroughAttributeLookup)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
+    CodeObject *code = context.compile_file(L"def f():\n"
+                                            L"    return 1\n");
     TValue<String> dunder_class_name(
         context.vm().get_or_create_interned_string_value(L"__class__"));
 
@@ -630,11 +635,6 @@ TEST(Attr, BuiltinInstancesExposeDunderClassThroughAttributeLookup)
         context.vm().get_or_create_interned_string_value(L"hello"));
     List *list = context.thread()->make_object_raw<List>();
     Dict *dict = context.thread()->make_object_raw<Dict>();
-    CodeObject *code = context.thread()
-                           ->compile(L"def f():\n"
-                                     L"    return 1\n",
-                                     StartRule::File)
-                           .value();
     Function *function = context.thread()->make_object_raw<Function>(
         TValue<CodeObject>::from_oop(code), Optional<TValue<String>>::none());
     RangeIterator *range_iterator =
@@ -709,20 +709,19 @@ TEST(Attr, BuiltinInstancesRejectUnsupportedAttributeWrites)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    TValue<String> attr_name(
+    CodeObject *code = context.compile_file(L"def f():\n"
+                                            L"    return 1\n");
+    StackRoot<TValue<String>> attr_name(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"custom"));
-    TValue<String> dunder_class_name(
+    StackRoot<TValue<String>> dunder_class_name(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"__class__"));
 
     TValue<String> string_value(
         context.vm().get_or_create_interned_string_value(L"hello"));
     List *list = context.thread()->make_object_raw<List>();
     Dict *dict = context.thread()->make_object_raw<Dict>();
-    CodeObject *code = context.thread()
-                           ->compile(L"def f():\n"
-                                     L"    return 1\n",
-                                     StartRule::File)
-                           .value();
     Function *function = context.thread()->make_object_raw<Function>(
         TValue<CodeObject>::from_oop(code), Optional<TValue<String>>::none());
     RangeIterator *range_iterator =
@@ -730,16 +729,20 @@ TEST(Attr, BuiltinInstancesRejectUnsupportedAttributeWrites)
             TValue<SMI>::from_smi(0), TValue<SMI>::from_smi(3),
             TValue<SMI>::from_smi(1));
 
-    Value instances[] = {
-        string_value.raw_value(),  Value::from_oop(list),
-        Value::from_oop(dict),     Value::from_oop(code),
-        Value::from_oop(function), Value::from_oop(range_iterator),
+    StackRoot<Value> instances[] = {
+        {context.thread(), string_value.raw_value()},
+        {context.thread(), Value::from_oop(list)},
+        {context.thread(), Value::from_oop(dict)},
+        {context.thread(), Value::from_oop(code)},
+        {context.thread(), Value::from_oop(function)},
+        {context.thread(), Value::from_oop(range_iterator)},
     };
 
-    for(Value instance: instances)
+    for(const StackRoot<Value> &instance: instances)
     {
-        Value original_class = load_attr(instance, dunder_class_name);
-        ASSERT_FALSE(original_class.is_not_present());
+        StackRoot<Value> original_class(context.thread(),
+                                        load_attr(instance, dunder_class_name));
+        ASSERT_FALSE(original_class.value().is_not_present());
 
         EXPECT_FALSE(
             store_attr(instance, attr_name, Value::from_smi(99)).value());
@@ -750,7 +753,8 @@ TEST(Attr, BuiltinInstancesRejectUnsupportedAttributeWrites)
         EXPECT_TRUE(assigned.has_exception());
         EXPECT_TRUE(context.thread()->has_pending_exception());
         context.thread()->clear_pending_exception();
-        EXPECT_EQ(original_class, load_attr(instance, dunder_class_name));
+        EXPECT_EQ(original_class.value(),
+                  load_attr(instance, dunder_class_name));
     }
 }
 
@@ -759,20 +763,22 @@ TEST(Attr, BuiltinTypeObjectsRejectUnsupportedAttributeWrites)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    TValue<String> attr_name(
+    StackRoot<TValue<String>> attr_name(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"custom"));
-    Value builtin_types[] = {
-        Value::from_oop(context.vm().type_class()),
-        Value::from_oop(context.vm().object_class()),
-        Value::from_oop(context.vm().str_class()),
-        Value::from_oop(context.vm().list_class()),
-        Value::from_oop(context.vm().dict_class()),
-        Value::from_oop(context.vm().function_class()),
-        Value::from_oop(context.vm().code_class()),
-        Value::from_oop(context.vm().range_iterator_class()),
+    StackRoot<Value> builtin_types[] = {
+        {context.thread(), Value::from_oop(context.vm().type_class())},
+        {context.thread(), Value::from_oop(context.vm().object_class())},
+        {context.thread(), Value::from_oop(context.vm().str_class())},
+        {context.thread(), Value::from_oop(context.vm().list_class())},
+        {context.thread(), Value::from_oop(context.vm().dict_class())},
+        {context.thread(), Value::from_oop(context.vm().function_class())},
+        {context.thread(), Value::from_oop(context.vm().code_class())},
+        {context.thread(),
+         Value::from_oop(context.vm().range_iterator_class())},
     };
 
-    for(Value type: builtin_types)
+    for(const StackRoot<Value> &type: builtin_types)
     {
         EXPECT_FALSE(store_attr(type, attr_name, Value::from_smi(99)).value());
         EXPECT_EQ(Value::not_present(), load_attr(type, attr_name));
@@ -800,17 +806,19 @@ TEST(Attr, StoreAttrWritesInstanceOwnProperty)
 
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
-    TValue<String> attr_name(
+    StackRoot<TValue<String>> attr_name(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"value"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
         cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
-    Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
+    StackHeapRoot<Instance> instance(
+        context.thread(), context.thread()->make_internal_raw<Instance>(cls));
 
-    EXPECT_TRUE(
-        store_attr(Value::from_oop(instance), attr_name, Value::from_smi(9))
-            .value());
+    EXPECT_TRUE(store_attr(Value::from_oop(instance.get()), attr_name,
+                           Value::from_smi(9))
+                    .value());
     EXPECT_EQ(Value::from_smi(9),
-              load_attr(Value::from_oop(instance), attr_name));
+              load_attr(Value::from_oop(instance.get()), attr_name));
 }
 
 TEST(Attr, ReceiverSlotPlansExecuteAgainstCurrentReceiver)
@@ -862,14 +870,19 @@ TEST(Attr, StoreAttrWritesClassMember)
 
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
-    TValue<String> attr_name(
+    StackRoot<TValue<String>> attr_name(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"value"));
-    ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+    StackHeapRoot<ClassObject> cls(
+        context.thread(), context.thread()->make_internal_raw<ClassObject>(
+                              cls_name, 2, context.vm().object_class(),
+                              NativeLayoutId::Instance));
 
-    EXPECT_TRUE(store_attr(Value::from_oop(cls), attr_name, Value::from_smi(5))
-                    .value());
-    EXPECT_EQ(Value::from_smi(5), load_attr(Value::from_oop(cls), attr_name));
+    EXPECT_TRUE(
+        store_attr(Value::from_oop(cls.get()), attr_name, Value::from_smi(5))
+            .value());
+    EXPECT_EQ(Value::from_smi(5),
+              load_attr(Value::from_oop(cls.get()), attr_name));
 }
 
 TEST(Attr, ClassWriteDescriptorUsesMetaclassMroShapeAndContentsValidityCell)
@@ -1270,22 +1283,26 @@ TEST(Attr, ClassMetadataAttributesAreReadonly)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    TValue<String> cls_name(
+    StackRoot<TValue<String>> cls_name(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"Cls"));
     TValue<String> replacement_name(
         context.vm().get_or_create_interned_string_value(L"Replacement"));
-    TValue<String> dunder_name_name(
+    StackRoot<TValue<String>> dunder_name_name(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"__name__"));
-    ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+    StackHeapRoot<ClassObject> cls(
+        context.thread(), context.thread()->make_internal_raw<ClassObject>(
+                              cls_name, 2, context.vm().object_class(),
+                              NativeLayoutId::Instance));
 
     EXPECT_EQ(cls_name.raw_value(),
-              load_attr(Value::from_oop(cls), dunder_name_name));
-    EXPECT_FALSE(store_attr(Value::from_oop(cls), dunder_name_name,
+              load_attr(Value::from_oop(cls.get()), dunder_name_name));
+    EXPECT_FALSE(store_attr(Value::from_oop(cls.get()), dunder_name_name,
                             replacement_name.raw_value())
                      .value());
     EXPECT_EQ(cls_name.raw_value(),
-              load_attr(Value::from_oop(cls), dunder_name_name));
+              load_attr(Value::from_oop(cls.get()), dunder_name_name));
 }
 
 TEST(Attr, StoreAttrChangesDunderClassAndRejectsUnsupportedInlineValues)
@@ -1295,27 +1312,34 @@ TEST(Attr, StoreAttrChangesDunderClassAndRejectsUnsupportedInlineValues)
 
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
+    StackRoot<TValue<String>> dunder_class_name(
+        context.thread(),
+        context.vm().get_or_create_interned_string_value(L"__class__"));
+    StackHeapRoot<ClassObject> cls(
+        context.thread(), context.thread()->make_internal_raw<ClassObject>(
+                              cls_name, 2, context.vm().object_class(),
+                              NativeLayoutId::Instance));
+    StackHeapRoot<ClassObject> other_cls(
+        context.thread(), context.thread()->make_internal_raw<ClassObject>(
+                              cls_name, 2, context.vm().object_class(),
+                              NativeLayoutId::Instance));
+    StackHeapRoot<Instance> instance(
+        context.thread(),
+        context.thread()->make_internal_raw<Instance>(cls.get()));
+
+    EXPECT_TRUE(store_attr(Value::from_oop(instance.get()), dunder_class_name,
+                           Value::from_oop(other_cls.get()))
+                    .value());
+    EXPECT_EQ(Value::from_oop(other_cls.get()),
+              load_attr(Value::from_oop(instance.get()), dunder_class_name));
+    EXPECT_TRUE(store_attr(Value::from_oop(instance.get()), dunder_class_name,
+                           Value::from_oop(cls.get()))
+                    .value());
+    EXPECT_EQ(Value::from_oop(cls.get()),
+              load_attr(Value::from_oop(instance.get()), dunder_class_name));
+
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"value"));
-    TValue<String> dunder_class_name(
-        context.vm().get_or_create_interned_string_value(L"__class__"));
-    ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
-    ClassObject *other_cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
-    Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
-
-    EXPECT_TRUE(store_attr(Value::from_oop(instance), dunder_class_name,
-                           Value::from_oop(other_cls))
-                    .value());
-    EXPECT_EQ(Value::from_oop(other_cls),
-              load_attr(Value::from_oop(instance), dunder_class_name));
-    EXPECT_TRUE(store_attr(Value::from_oop(instance), dunder_class_name,
-                           Value::from_oop(cls))
-                    .value());
-    EXPECT_EQ(Value::from_oop(cls),
-              load_attr(Value::from_oop(instance), dunder_class_name));
-
     EXPECT_FALSE(
         store_attr(Value::from_smi(3), attr_name, Value::from_smi(7)).value());
 }
@@ -1324,6 +1348,11 @@ TEST(Attr, LoadMethodBindsSelfOnlyForClassFunctions)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
+
+    StackHeapRoot<CodeObject> method_code(
+        context.thread(), context.compile_file(L"def method(self):\n"
+                                               L"    return self\n"));
+    (void)context.thread()->run_clovervm_code_object(method_code.get());
 
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
@@ -1334,12 +1363,6 @@ TEST(Attr, LoadMethodBindsSelfOnlyForClassFunctions)
     TValue<String> own_name(
         context.vm().get_or_create_interned_string_value(L"own"));
 
-    CodeObject *method_code = context.thread()
-                                  ->compile(L"def method(self):\n"
-                                            L"    return self\n",
-                                            StartRule::File)
-                                  .value();
-    (void)context.thread()->run_clovervm_code_object(method_code);
     Value method_value = load_module_global(
         method_code->get_defining_module().extract(), method_name);
 
@@ -1375,6 +1398,13 @@ TEST(Attr, ClassFunctionMethodPlanInvalidatesOnClassContentsWrite)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
+    StackHeapRoot<CodeObject> method_code(
+        context.thread(), context.compile_file(L"def first(self):\n"
+                                               L"    return self\n"
+                                               L"def second(self):\n"
+                                               L"    return self\n"));
+    (void)context.thread()->run_clovervm_code_object(method_code.get());
+
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
     TValue<String> first_method_name(
@@ -1384,14 +1414,6 @@ TEST(Attr, ClassFunctionMethodPlanInvalidatesOnClassContentsWrite)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"method"));
 
-    CodeObject *method_code = context.thread()
-                                  ->compile(L"def first(self):\n"
-                                            L"    return self\n"
-                                            L"def second(self):\n"
-                                            L"    return self\n",
-                                            StartRule::File)
-                                  .value();
-    (void)context.thread()->run_clovervm_code_object(method_code);
     Value first_method = load_module_global(
         method_code->get_defining_module().extract(), first_method_name);
     Value second_method = load_module_global(
@@ -1539,19 +1561,23 @@ TEST(Attr, ClassMutationFailurePropagatesThroughOwnPropertyApis)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    TValue<String> name =
-        context.vm().get_or_create_interned_string_value(L"__class__");
-    ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        context.vm().get_or_create_interned_string_value(L"Owner"), 2,
-        context.vm().object_class(), NativeLayoutId::Instance);
-    Value replacement = Value::from_oop(context.vm().object_class());
+    StackRoot<TValue<String>> name(
+        context.thread(),
+        context.vm().get_or_create_interned_string_value(L"__class__"));
+    StackHeapRoot<ClassObject> cls(
+        context.thread(),
+        context.thread()->make_internal_raw<ClassObject>(
+            context.vm().get_or_create_interned_string_value(L"Owner"), 2,
+            context.vm().object_class(), NativeLayoutId::Instance));
+
     for(int operation = 0; operation < 3; ++operation)
     {
+        Value replacement = Value::from_oop(context.vm().object_class());
         Expected<bool> result =
             operation == 0 ? cls->set_own_property(name, replacement)
             : operation == 1
                 ? cls->set_existing_own_property(name, replacement)
-                : store_attr(Value::from_oop(cls), name, replacement);
+                : store_attr(Value::from_oop(cls.get()), name, replacement);
         ASSERT_TRUE(result.has_exception());
         ASSERT_TRUE(context.thread()->has_pending_exception());
         TValue<Exception> exception =

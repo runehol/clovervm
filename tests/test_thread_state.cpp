@@ -1,8 +1,8 @@
 #include "bytecode/code_object_builder.h"
+#include "gc_test_helpers.h"
 #include "memory/root.h"
 #include "test_helpers.h"
 
-#include "builtin_types/float.h"
 #include "builtin_types/list.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
@@ -43,6 +43,7 @@ namespace cl
     {
         CodeObject *target = nullptr;
         PublishedFrameState record;
+        const StackRoot<TValue<Function>> *expected_function = nullptr;
         uint32_t pc_offset = 0;
     };
 
@@ -58,6 +59,9 @@ namespace cl
         }
         recorder->pc_offset = pc_offset;
         recorder->record = scan_record;
+        if(recorder->expected_function)
+            EXPECT_EQ(recorder->expected_function->raw_value(),
+                      scan_record.accumulator_or_not_present);
     }
 
     static void
@@ -121,21 +125,21 @@ namespace cl
             vm.safepoint_requests().requested(SafepointAction::Collection));
     }
 
-    TEST(ThreadState, StableAllocationsOutliveTheirThread)
+    TEST(ThreadState, AllocationsOutliveTheirThread)
     {
         static_assert(!std::is_constructible_v<ThreadState, VirtualMachine *>);
         VirtualMachine vm;
         ThreadState *parent = vm.get_default_thread();
         ThreadState::ActivationScope active_parent(parent);
-        Float *first = parent->make_object_raw<Float>(1.0);
-        Float *second;
+        CodeObject *first = test::make_stable_test_code(*parent).extract();
+        CodeObject *second;
         String *text;
         RawArrayBacking *large;
         Shape *shape;
         {
             ThreadState *child = vm.make_new_thread();
             ThreadState::ActivationScope active_child(child);
-            second = child->make_object_raw<Float>(2.0);
+            second = test::make_stable_test_code(*child).extract();
             text = child->make_object_raw<String>(L"stable");
             large = child->make_internal_raw<RawArrayBacking>(DefaultSlabSize);
             large->bytes[DefaultSlabSize - 1] = 42;
@@ -149,7 +153,7 @@ namespace cl
         vm.pop_thread_for_testing();
 
         auto &pool = vm.get_slab_pool();
-        HeapObject *objects[] = {first, second, text, large, shape};
+        HeapObject *objects[] = {first, second, shape};
         for(auto *obj: objects)
         {
             ASSERT_TRUE(pool.contains_active_address_for_testing(obj));
@@ -158,11 +162,23 @@ namespace cl
         }
         EXPECT_NE(SlabAllocator::from_object(first),
                   SlabAllocator::from_object(second));
-        auto *slab = SlabAllocator::from_object(large);
-        EXPECT_GT(slab->end() - slab->start(),
-                  static_cast<ptrdiff_t>(DefaultSlabSize));
-        EXPECT_EQ(0u, slab->stable_slot_index(reinterpret_cast<char *>(large)));
-        EXPECT_EQ(2.0, second->value());
+        EXPECT_EQ(LayoutMobility<String>::value == Mobility::Stable,
+                  text->is_non_moving());
+        EXPECT_EQ(LayoutMobility<RawArrayBacking>::value == Mobility::Stable,
+                  large->is_non_moving());
+        if constexpr(LayoutMobility<String>::value == Mobility::Stable)
+            ASSERT_TRUE(pool.contains_active_address_for_testing(text));
+        if constexpr(LayoutMobility<RawArrayBacking>::value == Mobility::Stable)
+        {
+            ASSERT_TRUE(pool.contains_active_address_for_testing(large));
+            auto *slab = SlabAllocator::from_object(large);
+            EXPECT_GT(slab->end() - slab->start(),
+                      static_cast<ptrdiff_t>(DefaultSlabSize));
+            EXPECT_EQ(0u,
+                      slab->stable_slot_index(reinterpret_cast<char *>(large)));
+        }
+        EXPECT_EQ(vm.global_builtins_module().extract(),
+                  second->defining_module.extract());
         EXPECT_STREQ(L"stable", text->data);
         EXPECT_EQ(42, large->bytes[DefaultSlabSize - 1]);
         EXPECT_EQ(1u, shape->transition_count());
@@ -174,10 +190,10 @@ namespace cl
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
 
-        String *string = thread->make_object_raw<String>(L"stable");
-        EXPECT_FALSE(string->is_forwarded());
-        EXPECT_TRUE(string->is_non_moving());
-        EXPECT_EQ(HeapGenerationState::Old, string->generation_state());
+        CodeObject *code = test::make_stable_test_code(*thread).extract();
+        EXPECT_FALSE(code->is_forwarded());
+        EXPECT_TRUE(code->is_non_moving());
+        EXPECT_EQ(HeapGenerationState::Old, code->generation_state());
     }
 
     TEST(ThreadState, ReplacingPropertyAndArraySlotsStoresNewValue)
@@ -312,6 +328,7 @@ namespace cl
                         TValue<CodeObject>::from_oop(code),
                         Optional<TValue<String>>::none()));
         TargetSafepointRecorder recorder;
+        recorder.expected_function = &function;
         begin_recording_target_safepoints(context, &recorder, code);
 
         Value result = thread->call_clovervm_function(function.value());
@@ -320,8 +337,6 @@ namespace cl
         EXPECT_EQ(bytecode_length(Bytecode::Enter), recorder.pc_offset);
         EXPECT_NE(thread->clover_frame_sentinel(),
                   recorder.record.frame_pointer);
-        EXPECT_EQ(function.raw_value(),
-                  recorder.record.accumulator_or_not_present);
     }
 
     TEST(ThreadState, ReturnSafepointPublishesAccumulatorInCallerFrame)
@@ -463,15 +478,14 @@ namespace cl
         ASSERT_TRUE(has_native_layout<Tuple>(pair_value));
         StackRoot<TValue<Tuple>> pair_owner(
             thread, TValue<Tuple>::from_value_unchecked(pair_value));
-        Tuple *pair = pair_owner.extract();
 
-        Expected<bool> truthy =
-            thread->test_equal(pair->item_unchecked(0), Value::None());
+        Expected<bool> truthy = thread->test_equal(
+            pair_owner.extract()->item_unchecked(0), Value::None());
         ASSERT_FALSE(truthy.has_exception());
         EXPECT_TRUE(truthy.value());
 
-        Expected<bool> falsey =
-            thread->test_equal(pair->item_unchecked(1), Value::None());
+        Expected<bool> falsey = thread->test_equal(
+            pair_owner.extract()->item_unchecked(1), Value::None());
         ASSERT_FALSE(falsey.has_exception());
         EXPECT_FALSE(falsey.value());
         EXPECT_FALSE(thread->has_pending_exception());

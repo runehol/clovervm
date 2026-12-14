@@ -18,6 +18,7 @@
 #include "compiler/scope.h"
 #include "compiler/token_print.h"
 #include "compiler/tokenizer.h"
+#include "gc_test_helpers.h"
 #include "import_system/module_global.h"
 #include "memory/heap_constants.h"
 #include "memory/managed_frame_roots.h"
@@ -156,11 +157,12 @@ static Value native_weave_outer(ThreadState *thread, Value inner_function)
     const PublishedFrameState caller = thread->published_frame();
     EXPECT_TRUE(has_native_layout<CodeObject>(
         caller.active_code_object_or_not_present));
+    StackRoot<TValue<Function>> inner(
+        thread, TValue<Function>::from_value_assumed(inner_function));
     Value result = Value::None();
     for(int call = 0; call < 2; ++call)
     {
-        result = thread->call_clovervm_function(
-            TValue<Function>::from_value_assumed(inner_function));
+        result = thread->call_clovervm_function(inner.value());
         EXPECT_EQ(caller.frame_pointer,
                   thread->published_frame().frame_pointer);
         EXPECT_EQ(caller.active_code_object_or_not_present,
@@ -284,13 +286,14 @@ static Value load_global_from_module_for_test(CodeObject *code_object,
 static Value make_test_function(test::VmTestContext &test_context,
                                 const wchar_t *name, const wchar_t *source)
 {
-    CodeObject *code_object = test_context.compile_file(source);
-    (void)test_context.thread()->run_clovervm_code_object(code_object);
+    StackHeapRoot<CodeObject> code_object(test_context.thread(),
+                                          test_context.compile_file(source));
+    (void)test_context.thread()->run_clovervm_code_object(code_object.get());
 
     TValue<String> name_value(
         test_context.vm().get_or_create_interned_string_value(name));
     Value function_value =
-        load_global_from_module_for_test(code_object, name_value);
+        load_global_from_module_for_test(code_object.get(), name_value);
     assert(function_value.is_ptr());
     assert(function_value.get_ptr<Object>()->native_layout_id() ==
            NativeLayoutId::Function);
@@ -438,32 +441,41 @@ TEST(Interpreter, is_instance_of_known_class_follows_mro)
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
 
+    test_context.vm().set_fire_every_safepoint_for_testing(true);
     TValue<String> base_name(
         test_context.vm().get_or_create_interned_string_value(L"Base"));
     TValue<String> child_name(
         test_context.vm().get_or_create_interned_string_value(L"Child"));
     TValue<String> sibling_name(
         test_context.vm().get_or_create_interned_string_value(L"Sibling"));
-    ClassObject *base = test_context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, test_context.vm().object_class(),
-        NativeLayoutId::Instance);
+    StackHeapRoot<ClassObject> base(
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            base_name, 2, test_context.vm().object_class(),
+            NativeLayoutId::Instance));
     ClassObject *child = test_context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
-    ClassObject *sibling =
+        child_name, 2, base.get(), NativeLayoutId::Instance);
+    StackHeapRoot<ClassObject> sibling(
+        test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
             sibling_name, 2, test_context.vm().object_class(),
-            NativeLayoutId::Instance);
-    Instance *obj = test_context.thread()->make_internal_raw<Instance>(child);
+            NativeLayoutId::Instance));
+    StackHeapRoot<Instance> obj(
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<Instance>(child));
 
-    EXPECT_EQ(Value::True(), run_is_instance_of_known_class(
-                                 test_context, Value::from_oop(obj), child));
-    EXPECT_EQ(Value::True(), run_is_instance_of_known_class(
-                                 test_context, Value::from_oop(obj), base));
     EXPECT_EQ(Value::True(),
-              run_is_instance_of_known_class(test_context, Value::from_oop(obj),
-                                             test_context.vm().object_class()));
-    EXPECT_EQ(Value::False(), run_is_instance_of_known_class(
-                                  test_context, Value::from_oop(obj), sibling));
+              run_is_instance_of_known_class(
+                  test_context, Value::from_oop(obj.get()), child));
+    EXPECT_EQ(Value::True(),
+              run_is_instance_of_known_class(
+                  test_context, Value::from_oop(obj.get()), base.get()));
+    EXPECT_EQ(Value::True(), run_is_instance_of_known_class(
+                                 test_context, Value::from_oop(obj.get()),
+                                 test_context.vm().object_class()));
+    EXPECT_EQ(Value::False(),
+              run_is_instance_of_known_class(
+                  test_context, Value::from_oop(obj.get()), sibling.get()));
 }
 
 TEST(Interpreter, assert_statement_raises_assertion_error)
@@ -4170,47 +4182,45 @@ TEST(Interpreter, store_attr_caches_instance_add_transition)
 TEST(Interpreter, del_attr_deletes_instance_property_and_caches_plan)
 {
     test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
+    ThreadState *thread = test_context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
 
-    TValue<String> clear_name(
-        test_context.vm().get_or_create_interned_string_value(L"clear"));
-    TValue<String> cls_name(
-        test_context.vm().get_or_create_interned_string_value(L"Cls"));
-    TValue<String> value_name(
-        test_context.vm().get_or_create_interned_string_value(L"value"));
-
-    CodeObject *definition_code =
-        test_context.compile_file(L"def clear(obj):\n"
-                                  L"    del obj.value\n");
-    (void)test_context.thread()->run_clovervm_code_object(definition_code);
-    Value function_value =
-        load_global_from_module_for_test(definition_code, clear_name);
+    Value function_value = make_test_function(test_context, L"clear",
+                                              L"def clear(obj):\n"
+                                              L"    del obj.value\n");
     ASSERT_TRUE(has_native_layout<Function>(function_value));
-    CodeObject *function_code =
-        native_cast<Function>(function_value)->code_object.extract();
+    StackRoot<TValue<Function>> clear(
+        thread, TValue<Function>::from_value_assumed(function_value));
+    StackHeapRoot<CodeObject> call_code(
+        thread, test_context.compile_file(L"clear(obj)\n42\n"));
+    CodeObject *function_code = clear.extract()->code_object.extract();
     ASSERT_EQ(uint8_t(Bytecode::DelAttr),
               function_code->code[bytecode_length(Bytecode::Enter)]);
     ASSERT_TRUE(function_code->inline_caches.attribute_read_caches.empty());
     ASSERT_EQ(1u,
               function_code->inline_caches.attribute_mutation_caches.size());
 
-    ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, test_context.vm().object_class(),
-        NativeLayoutId::Instance);
-    Instance *first = test_context.thread()->make_internal_raw<Instance>(cls);
+    StackHeapRoot<ClassObject> cls(
+        thread,
+        thread->make_internal_raw<ClassObject>(interned_string(L"Cls"), 2,
+                                               test_context.vm().object_class(),
+                                               NativeLayoutId::Instance));
+    StackHeapRoot<Instance> first(
+        thread, thread->make_internal_raw<Instance>(cls.get()));
     ASSERT_TRUE(
-        first->set_own_property(value_name, Value::from_smi(7)).value());
+        first->set_own_property(interned_string(L"value"), Value::from_smi(7))
+            .value());
 
-    CodeObject *call_code = test_context.compile_file(L"clear(obj)\n"
-                                                      L"42\n");
-    store_global_to_module_for_test(test_context, call_code, L"clear",
-                                    function_value);
-    store_global_to_module_for_test(test_context, call_code, L"obj",
-                                    Value::from_oop(first));
+    store_global_to_module_for_test(test_context, call_code.get(), L"clear",
+                                    clear.value());
+    store_global_to_module_for_test(test_context, call_code.get(), L"obj",
+                                    Value::from_oop(first.get()));
     EXPECT_EQ(Value::from_smi(42),
-              test_context.thread()->run_clovervm_code_object(call_code));
-    EXPECT_TRUE(first->get_own_property(value_name).is_not_present());
+              thread->run_clovervm_code_object(call_code.get()));
+    EXPECT_TRUE(
+        first->get_own_property(interned_string(L"value")).is_not_present());
 
+    function_code = clear.extract()->code_object.extract();
     ASSERT_EQ(1u,
               function_code->inline_caches.attribute_mutation_caches.size());
     const AttributeMutationInlineCache &cache =
@@ -4222,47 +4232,45 @@ TEST(Interpreter, del_attr_deletes_instance_property_and_caches_plan)
     ASSERT_NE(nullptr, cache.lookup_validity_cell);
     EXPECT_TRUE(cache.lookup_validity_cell->is_valid());
 
-    Instance *second = test_context.thread()->make_internal_raw<Instance>(cls);
+    StackHeapRoot<Instance> second(
+        thread, thread->make_internal_raw<Instance>(cls.get()));
     ASSERT_TRUE(
-        second->set_own_property(value_name, Value::from_smi(8)).value());
-    store_global_to_module_for_test(test_context, call_code, L"obj",
-                                    Value::from_oop(second));
+        second->set_own_property(interned_string(L"value"), Value::from_smi(8))
+            .value());
+    store_global_to_module_for_test(test_context, call_code.get(), L"obj",
+                                    Value::from_oop(second.get()));
     EXPECT_EQ(Value::from_smi(42),
-              test_context.thread()->run_clovervm_code_object(call_code));
-    EXPECT_TRUE(second->get_own_property(value_name).is_not_present());
+              thread->run_clovervm_code_object(call_code.get()));
+    EXPECT_TRUE(
+        second->get_own_property(interned_string(L"value")).is_not_present());
 }
 
 TEST(Interpreter, del_attr_missing_attribute_raises_attribute_error)
 {
     test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
+    ThreadState *thread = test_context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
 
-    TValue<String> clear_name(
-        test_context.vm().get_or_create_interned_string_value(L"clear"));
-    TValue<String> cls_name(
-        test_context.vm().get_or_create_interned_string_value(L"Cls"));
-
-    CodeObject *definition_code =
-        test_context.compile_file(L"def clear(obj):\n"
-                                  L"    del obj.value\n");
-    (void)test_context.thread()->run_clovervm_code_object(definition_code);
-    Value function_value =
-        load_global_from_module_for_test(definition_code, clear_name);
+    Value function_value = make_test_function(test_context, L"clear",
+                                              L"def clear(obj):\n"
+                                              L"    del obj.value\n");
     ASSERT_TRUE(has_native_layout<Function>(function_value));
-
-    ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, test_context.vm().object_class(),
+    StackRoot<TValue<Function>> clear(
+        thread, TValue<Function>::from_value_assumed(function_value));
+    StackHeapRoot<CodeObject> call_code(
+        thread, test_context.compile_file(L"clear(obj)\n"));
+    ClassObject *cls = thread->make_internal_raw<ClassObject>(
+        interned_string(L"Cls"), 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
-    Instance *obj = test_context.thread()->make_internal_raw<Instance>(cls);
-    CodeObject *call_code = test_context.compile_file(L"clear(obj)\n");
-    store_global_to_module_for_test(test_context, call_code, L"clear",
-                                    function_value);
-    store_global_to_module_for_test(test_context, call_code, L"obj",
+    Instance *obj = thread->make_internal_raw<Instance>(cls);
+    store_global_to_module_for_test(test_context, call_code.get(), L"clear",
+                                    clear.value());
+    store_global_to_module_for_test(test_context, call_code.get(), L"obj",
                                     Value::from_oop(obj));
 
-    Value actual = test_context.thread()->run_clovervm_code_object(call_code);
+    Value actual = thread->run_clovervm_code_object(call_code.get());
     EXPECT_TRUE(actual.is_exception_marker());
-    expect_thread_python_error(test_context.thread(), L"AttributeError", L"");
+    expect_thread_python_error(thread, L"AttributeError", L"");
 }
 
 TEST(Interpreter, cached_class_read_reclassifies_replaced_class_attribute)
@@ -4427,6 +4435,7 @@ def read_bad(obj):
     ASSERT_FALSE(context.thread()
                      ->run_clovervm_code_object(code.get())
                      .is_exception_marker());
+    context.vm().set_fire_every_safepoint_for_testing(true);
     auto global = [&](const wchar_t *name) {
         return load_global_from_module_for_test(code.get(),
                                                 interned_string(name));
@@ -4465,9 +4474,10 @@ def read_bad(obj):
     ASSERT_TRUE(cache.matches(second.value()));
     ASSERT_EQ(AttributeReadPlanKind::NonDataDescriptorGet, cache.plan.kind);
     EXPECT_EQ(FunctionCallAdaptation::Defaultable, cache.plan.adaptation);
-    auto *cell = cache.lookup_validity_cell;
+    StackHeapRoot<ValidityCell> cell(context.thread(),
+                                     cache.lookup_validity_cell);
     EXPECT_EQ(Value::from_smi(42), read(second.value()));
-    EXPECT_EQ(cell, cache.lookup_validity_cell);
+    EXPECT_EQ(cell.get(), cache.lookup_validity_cell);
 
     auto name = interned_string(L"x");
     auto *first_object = first.value().get_ptr<Object>();
@@ -4476,7 +4486,8 @@ def read_bad(obj):
     EXPECT_EQ(Value::from_smi(9), read(first.value()));
     EXPECT_EQ(Value::from_smi(42), read(second.value()));
 
-    auto *base = native_cast<ClassObject>(global(L"Base"));
+    StackHeapRoot<ClassObject> base(context.thread(),
+                                    native_cast<ClassObject>(global(L"Base")));
     ASSERT_TRUE(base->set_own_property(name, Value::from_smi(57)).value());
     EXPECT_FALSE(cache.matches(second.value()));
     EXPECT_EQ(Value::from_smi(57), read(second.value()));
@@ -4780,6 +4791,7 @@ def store(obj, value):
     ASSERT_FALSE(context.thread()
                      ->run_clovervm_code_object(code.get())
                      .is_exception_marker());
+    context.vm().set_fire_every_safepoint_for_testing(true);
     auto global = [&](const wchar_t *name) {
         return load_global_from_module_for_test(code.get(),
                                                 interned_string(name));
@@ -4824,7 +4836,8 @@ def store(obj, value):
     EXPECT_EQ(Value::from_smi(43),
               second.value().get_ptr<Object>()->get_own_property(stored));
 
-    auto *base = native_cast<ClassObject>(global(L"Base"));
+    StackHeapRoot<ClassObject> base(context.thread(),
+                                    native_cast<ClassObject>(global(L"Base")));
     auto name = interned_string(L"x");
     ASSERT_TRUE(base->set_own_property(name, global(L"replacement")).value());
     EXPECT_FALSE(cache.matches(second.value()));
@@ -5049,6 +5062,7 @@ def erase(obj):
     ASSERT_FALSE(context.thread()
                      ->run_clovervm_code_object(code.get())
                      .is_exception_marker());
+    context.vm().set_fire_every_safepoint_for_testing(true);
     auto global = [&](const wchar_t *name) {
         return load_global_from_module_for_test(code.get(),
                                                 interned_string(name));
@@ -5094,7 +5108,8 @@ def erase(obj):
     EXPECT_EQ(Value::from_smi(42),
               second.value().get_ptr<Object>()->get_own_property(stored));
 
-    auto *base = native_cast<ClassObject>(global(L"Base"));
+    StackHeapRoot<ClassObject> base(context.thread(),
+                                    native_cast<ClassObject>(global(L"Base")));
     auto name = interned_string(L"x");
     ASSERT_TRUE(base->set_own_property(name, global(L"replacement")).value());
     EXPECT_FALSE(cache.matches(second.value()));
@@ -5462,7 +5477,7 @@ TEST(Interpreter, metaclass_descriptor_getter_receives_class_and_metaclass)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    CodeObject *code = context.compile_file(LR"(
+    StackHeapRoot<CodeObject> code(context.thread(), context.compile_file(LR"(
 class Descriptor:
     def __get__(self, obj, owner):
         return (self, obj, owner)
@@ -5477,16 +5492,15 @@ def read(obj):
 
 def read_dynamic(obj):
     return getattr(obj, "x")
-)");
-    ASSERT_FALSE(
-        context.thread()->run_clovervm_code_object(code).is_exception_marker());
-    Value descriptor =
-        load_global_from_module_for_test(code, interned_string(L"descriptor"));
-    Value read =
-        load_global_from_module_for_test(code, interned_string(L"read"));
-    ASSERT_TRUE(has_native_layout<Function>(read));
-    auto reader = TValue<Function>::from_value_assumed(read);
-
+)"));
+    ASSERT_FALSE(context.thread()
+                     ->run_clovervm_code_object(code.get())
+                     .is_exception_marker());
+    auto global = [&](const wchar_t *name) {
+        return load_global_from_module_for_test(code.get(),
+                                                interned_string(name));
+    };
+    context.vm().set_fire_every_safepoint_for_testing(true);
     StackHeapRoot<ClassObject> meta{
         context.thread(),
         context.thread()->make_internal_raw<ClassObject>(
@@ -5499,12 +5513,12 @@ def read_dynamic(obj):
             meta.get(), interned_string(L"C"), 2, context.vm().object_class(),
             NativeLayoutId::Instance)};
     ASSERT_TRUE(
-        meta->set_own_property(interned_string(L"x"), descriptor).value());
+        meta->set_own_property(interned_string(L"x"), global(L"descriptor"))
+            .value());
 
     for(const wchar_t *name: {L"read", L"read_dynamic"})
     {
-        Value function =
-            load_global_from_module_for_test(code, interned_string(name));
+        Value function = global(name);
         ASSERT_TRUE(has_native_layout<Function>(function));
         Value result = context.thread()->call_clovervm_function(
             TValue<Function>::from_value_assumed(function),
@@ -5512,21 +5526,22 @@ def read_dynamic(obj):
         ASSERT_TRUE(has_native_layout<Tuple>(result));
         const Tuple *arguments = native_cast<Tuple>(result);
         ASSERT_EQ(3u, arguments->size());
-        EXPECT_EQ(descriptor, arguments->item_unchecked(0));
+        EXPECT_EQ(global(L"descriptor"), arguments->item_unchecked(0));
         EXPECT_EQ(Value::from_oop(cls.get()), arguments->item_unchecked(1));
         EXPECT_EQ(Value::from_oop(meta.get()), arguments->item_unchecked(2));
     }
 
-    const auto &caches = reader.extract()
+    Value read = global(L"read");
+    ASSERT_TRUE(has_native_layout<Function>(read));
+    const auto &caches = read.get_ptr<Function>()
                              ->code_object.extract()
                              ->inline_caches.attribute_read_caches;
     ASSERT_EQ(1u, caches.size());
     EXPECT_EQ(nullptr, caches[0].lookup_validity_cell);
 
-    Value meta_method =
-        load_global_from_module_for_test(code, interned_string(L"meta_method"));
     ASSERT_TRUE(
-        meta->set_own_property(interned_string(L"x"), meta_method).value());
+        meta->set_own_property(interned_string(L"x"), global(L"meta_method"))
+            .value());
     AttributeReadDescriptor binding = resolve_attr_value_read_descriptor(
         Value::from_oop(cls.get()), interned_string(L"x"));
     EXPECT_EQ(AttributeReadPlanKind::BindFunctionReceiver, binding.plan.kind);
@@ -5534,14 +5549,13 @@ def read_dynamic(obj):
     EXPECT_FALSE(binding.is_cacheable());
     for(const wchar_t *name: {L"read", L"read_dynamic"})
     {
-        Value function =
-            load_global_from_module_for_test(code, interned_string(name));
+        Value function = global(name);
         Value result = context.thread()->call_clovervm_function(
             TValue<Function>::from_value_assumed(function),
             Value::from_oop(cls.get()));
         ASSERT_TRUE(has_native_layout<BoundMethod>(result));
         auto *bound = native_cast<BoundMethod>(result);
-        EXPECT_EQ(meta_method, bound->callable());
+        EXPECT_EQ(global(L"meta_method"), bound->callable());
         EXPECT_EQ(Value::from_oop(cls.get()), bound->receiver());
     }
 }
@@ -5772,21 +5786,22 @@ def read(obj):
         return load_global_from_module_for_test(module.get(),
                                                 interned_string(name));
     };
-    auto reader = TValue<Function>::from_value_assumed(global(L"read"));
+    StackRoot<TValue<Function>> reader(
+        thread, TValue<Function>::from_value_assumed(global(L"read")));
     auto &cache = reader.extract()
                       ->code_object.extract()
                       ->inline_caches.attribute_read_caches.at(0);
-    Value first = global(L"first");
-    Value second = global(L"second");
-    EXPECT_FALSE(cache.matches(first));
-    for(Value receiver: {first, second})
+    EXPECT_FALSE(cache.matches(global(L"first")));
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    for(const wchar_t *name: {L"first", L"second"})
     {
-        Value value = thread->call_clovervm_function(reader, receiver);
+        Value value =
+            thread->call_clovervm_function(reader.value(), global(name));
         ASSERT_TRUE(has_native_layout<BoundMethod>(value));
         auto *bound = native_cast<BoundMethod>(value);
         EXPECT_EQ(global(L"original"), bound->callable());
-        EXPECT_EQ(receiver, bound->receiver());
-        EXPECT_TRUE(cache.matches(second));
+        EXPECT_EQ(global(name), bound->receiver());
+        EXPECT_TRUE(cache.matches(global(L"second")));
         EXPECT_EQ(AttributeReadPlanKind::BindFunctionReceiver, cache.plan.kind);
         EXPECT_TRUE(has_native_layout<Function>(cache.plan.constant_or_getter));
     }
@@ -5817,35 +5832,40 @@ def read(obj):
         return load_global_from_module_for_test(code.get(),
                                                 interned_string(name));
     };
-    auto reader = TValue<Function>::from_value_assumed(global(L"read"));
-    Value receiver = global(L"o");
+    StackRoot<TValue<Function>> reader(
+        context.thread(),
+        TValue<Function>::from_value_assumed(global(L"read")));
+    StackRoot<> receiver(context.thread(), global(L"o"));
     auto &cache = reader.extract()
                       ->code_object.extract()
                       ->inline_caches.attribute_read_caches.at(0);
-    const auto getter =
-        context.thread()
+    auto getter = [&] {
+        return context.thread()
             ->class_for_native_layout(NativeLayoutId::StaticMethod)
             ->get_own_property(interned_string(L"__get__"));
+    };
     auto read = [&] {
-        return context.thread()->call_clovervm_function(reader, receiver);
+        return context.thread()->call_clovervm_function(reader.value(),
+                                                        receiver.value());
     };
 
-    EXPECT_FALSE(cache.matches(receiver));
+    EXPECT_FALSE(cache.matches(receiver.value()));
     context.vm().set_fire_every_safepoint_for_testing(true);
-    Value first = read();
-    ASSERT_TRUE(has_native_layout<List>(first));
-    ASSERT_TRUE(cache.matches(receiver));
+    StackRoot<> first(context.thread(), read());
+    ASSERT_TRUE(has_native_layout<List>(first.raw_value()));
+    ASSERT_TRUE(cache.matches(receiver.value()));
     EXPECT_EQ(AttributeReadPlanKind::StaticMethodGet, cache.plan.kind);
-    EXPECT_EQ(getter, cache.plan.constant_or_getter);
-    EXPECT_EQ(first, read());
+    EXPECT_EQ(getter(), cache.plan.constant_or_getter);
+    Value second = read();
+    EXPECT_EQ(first.raw_value(), second);
 
     auto *cls = native_cast<ClassObject>(global(L"C"));
     ASSERT_TRUE(
         cls->set_own_property(interned_string(L"value"), global(L"replacement"))
             .value());
-    EXPECT_FALSE(cache.matches(receiver));
+    EXPECT_FALSE(cache.matches(receiver.value()));
     EXPECT_EQ(Value::from_smi(42), read());
-    EXPECT_TRUE(cache.matches(receiver));
+    EXPECT_TRUE(cache.matches(receiver.value()));
 }
 
 TEST(Interpreter,
@@ -5879,35 +5899,36 @@ def read(obj):
         return load_global_from_module_for_test(code.get(),
                                                 interned_string(name));
     };
-    auto reader = TValue<Function>::from_value_assumed(global(L"read"));
-    Value receiver = global(L"o");
-    Value derived = global(L"Derived");
+    StackRoot<TValue<Function>> reader(
+        context.thread(),
+        TValue<Function>::from_value_assumed(global(L"read")));
+    StackRoot<> receiver(context.thread(), global(L"o"));
     auto &cache = reader.extract()
                       ->code_object.extract()
                       ->inline_caches.attribute_read_caches.at(0);
-    auto check_read = [&](Value expected_function) {
-        Value result =
-            context.thread()->call_clovervm_function(reader, receiver);
+    auto check_read = [&](const wchar_t *expected_function) {
+        Value result = context.thread()->call_clovervm_function(
+            reader.value(), receiver.value());
         ASSERT_TRUE(has_native_layout<BoundMethod>(result));
         auto *bound = native_cast<BoundMethod>(result);
-        EXPECT_EQ(expected_function, bound->callable());
-        EXPECT_EQ(derived, bound->receiver());
+        EXPECT_EQ(global(expected_function), bound->callable());
+        EXPECT_EQ(global(L"Derived"), bound->receiver());
     };
 
-    EXPECT_FALSE(cache.matches(receiver));
+    EXPECT_FALSE(cache.matches(receiver.value()));
     context.vm().set_fire_every_safepoint_for_testing(true);
-    check_read(global(L"original"));
-    ASSERT_TRUE(cache.matches(receiver));
+    check_read(L"original");
+    ASSERT_TRUE(cache.matches(receiver.value()));
     EXPECT_EQ(AttributeReadPlanKind::NonDataDescriptorGet, cache.plan.kind);
-    check_read(global(L"original"));
+    check_read(L"original");
 
     auto *base = native_cast<ClassObject>(global(L"Base"));
     ASSERT_TRUE(
         base->set_own_property(interned_string(L"f"), global(L"new_descriptor"))
             .value());
-    EXPECT_FALSE(cache.matches(receiver));
-    check_read(global(L"replacement"));
-    EXPECT_TRUE(cache.matches(receiver));
+    EXPECT_FALSE(cache.matches(receiver.value()));
+    check_read(L"replacement");
+    EXPECT_TRUE(cache.matches(receiver.value()));
 }
 
 TEST(Interpreter, instance_descriptor_getter_propagates_call_and_body_errors)
@@ -6040,55 +6061,64 @@ TEST(Interpreter, cached_class_chain_attribute_read_observes_mro_mutations)
     TValue<String> value_name(
         test_context.vm().get_or_create_interned_string_value(L"value"));
 
-    ClassObject *base = test_context.thread()->make_internal_raw<ClassObject>(
-        base_name, 4, test_context.vm().object_class(),
-        NativeLayoutId::Instance);
-    ClassObject *mid = test_context.thread()->make_internal_raw<ClassObject>(
-        mid_name, 4, base, NativeLayoutId::Instance);
-    ClassObject *leaf = test_context.thread()->make_internal_raw<ClassObject>(
-        leaf_name, 4, mid, NativeLayoutId::Instance);
-    Instance *obj = test_context.thread()->make_internal_raw<Instance>(leaf);
+    StackHeapRoot<ClassObject> base{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            base_name, 4, test_context.vm().object_class(),
+            NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> mid{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            mid_name, 4, base.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> leaf{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            leaf_name, 4, mid.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<Instance> obj{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<Instance>(leaf.get())};
 
     ASSERT_TRUE(base->set_own_property(value_name, Value::from_smi(1)).value());
 
-    CodeObject *read_code = test_context.compile_file(L"obj.value\n");
-    store_global_to_module_for_test(test_context, read_code, L"obj",
-                                    Value::from_oop(obj));
+    StackHeapRoot<CodeObject> read_code{
+        test_context.thread(), test_context.compile_file(L"obj.value\n")};
+    store_global_to_module_for_test(test_context, read_code.get(), L"obj",
+                                    Value::from_oop(obj.get()));
 
     EXPECT_EQ(Value::from_smi(1),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(base->set_own_property(value_name, Value::from_smi(2)).value());
     EXPECT_EQ(Value::from_smi(2),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(mid->set_own_property(value_name, Value::from_smi(3)).value());
     EXPECT_EQ(Value::from_smi(3),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(leaf->set_own_property(value_name, Value::from_smi(4)).value());
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(obj->set_own_property(value_name, Value::from_smi(5)).value());
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(base->set_own_property(value_name, Value::from_smi(6)).value());
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(obj->delete_own_property(value_name));
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(leaf->delete_own_property(value_name));
     EXPECT_EQ(Value::from_smi(3),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(mid->delete_own_property(value_name));
     EXPECT_EQ(Value::from_smi(6),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 }
 
 TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
@@ -6105,76 +6135,92 @@ TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
 
-    ClassObject *base = test_context.thread()->make_internal_raw<ClassObject>(
-        base_name, 4, test_context.vm().object_class(),
-        NativeLayoutId::Instance);
-    ClassObject *mid = test_context.thread()->make_internal_raw<ClassObject>(
-        mid_name, 4, base, NativeLayoutId::Instance);
-    ClassObject *leaf = test_context.thread()->make_internal_raw<ClassObject>(
-        leaf_name, 4, mid, NativeLayoutId::Instance);
-    Instance *obj = test_context.thread()->make_internal_raw<Instance>(leaf);
-    StackRoot<TValue<Instance>> obj_owner(test_context.thread(),
-                                          TValue<Instance>::from_oop(obj));
+    StackHeapRoot<ClassObject> base{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            base_name, 4, test_context.vm().object_class(),
+            NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> mid{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            mid_name, 4, base.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> leaf{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            leaf_name, 4, mid.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<Instance> obj{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<Instance>(leaf.get())};
 
     test_context.vm().safepoint_requests().request(
         cl::SafepointAction::Collection);
 
-    Value base_method_1 = make_test_function(test_context, L"base_method_1",
-                                             L"def base_method_1(self):\n"
-                                             L"    return 1\n");
-    Value base_method_2 = make_test_function(test_context, L"base_method_2",
-                                             L"def base_method_2(self):\n"
-                                             L"    return 2\n");
-    Value mid_method = make_test_function(test_context, L"mid_method",
-                                          L"def mid_method(self):\n"
-                                          L"    return 3\n");
-    Value leaf_method = make_test_function(test_context, L"leaf_method",
-                                           L"def leaf_method(self):\n"
-                                           L"    return 4\n");
-    Value own_method = make_test_function(test_context, L"own_method",
-                                          L"def own_method():\n"
-                                          L"    return 5\n");
+    StackRoot<> base_method_1(test_context.thread(),
+                              make_test_function(test_context, L"base_method_1",
+                                                 L"def base_method_1(self):\n"
+                                                 L"    return 1\n"));
+    StackRoot<> base_method_2(test_context.thread(),
+                              make_test_function(test_context, L"base_method_2",
+                                                 L"def base_method_2(self):\n"
+                                                 L"    return 2\n"));
+    StackRoot<> mid_method(test_context.thread(),
+                           make_test_function(test_context, L"mid_method",
+                                              L"def mid_method(self):\n"
+                                              L"    return 3\n"));
+    StackRoot<> leaf_method(test_context.thread(),
+                            make_test_function(test_context, L"leaf_method",
+                                               L"def leaf_method(self):\n"
+                                               L"    return 4\n"));
+    StackRoot<> own_method(test_context.thread(),
+                           make_test_function(test_context, L"own_method",
+                                              L"def own_method():\n"
+                                              L"    return 5\n"));
 
-    ASSERT_TRUE(base->set_own_property(method_name, base_method_1).value());
+    ASSERT_TRUE(
+        base->set_own_property(method_name, base_method_1.value()).value());
 
-    CodeObject *call_code = test_context.compile_file(L"obj.method()\n");
-    store_global_to_module_for_test(test_context, call_code, L"obj",
-                                    Value::from_oop(obj));
+    StackHeapRoot<CodeObject> call_code{
+        test_context.thread(), test_context.compile_file(L"obj.method()\n")};
+    store_global_to_module_for_test(test_context, call_code.get(), L"obj",
+                                    Value::from_oop(obj.get()));
 
     EXPECT_EQ(Value::from_smi(1),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
-    EXPECT_TRUE(base->set_own_property(method_name, base_method_2).value());
+    EXPECT_TRUE(
+        base->set_own_property(method_name, base_method_2.value()).value());
     EXPECT_EQ(Value::from_smi(2),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
-    EXPECT_TRUE(mid->set_own_property(method_name, mid_method).value());
+    EXPECT_TRUE(mid->set_own_property(method_name, mid_method.value()).value());
     EXPECT_EQ(Value::from_smi(3),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
-    EXPECT_TRUE(leaf->set_own_property(method_name, leaf_method).value());
+    EXPECT_TRUE(
+        leaf->set_own_property(method_name, leaf_method.value()).value());
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
-    EXPECT_TRUE(obj->set_own_property(method_name, own_method).value());
+    EXPECT_TRUE(obj->set_own_property(method_name, own_method.value()).value());
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
-    EXPECT_TRUE(base->set_own_property(method_name, base_method_1).value());
+    EXPECT_TRUE(
+        base->set_own_property(method_name, base_method_1.value()).value());
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
     EXPECT_TRUE(obj->delete_own_property(method_name));
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
     EXPECT_TRUE(leaf->delete_own_property(method_name));
     EXPECT_EQ(Value::from_smi(3),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 
     EXPECT_TRUE(mid->delete_own_property(method_name));
     EXPECT_EQ(Value::from_smi(1),
-              test_context.thread()->run_clovervm_code_object(call_code));
+              test_context.thread()->run_clovervm_code_object(call_code.get()));
 }
 
 TEST(Interpreter, cached_attribute_stores_invalidate_class_chain_reads)
@@ -6191,91 +6237,103 @@ TEST(Interpreter, cached_attribute_stores_invalidate_class_chain_reads)
     TValue<String> value_name(
         test_context.vm().get_or_create_interned_string_value(L"value"));
 
-    ClassObject *base = test_context.thread()->make_internal_raw<ClassObject>(
-        base_name, 4, test_context.vm().object_class(),
-        NativeLayoutId::Instance);
-    ClassObject *mid = test_context.thread()->make_internal_raw<ClassObject>(
-        mid_name, 4, base, NativeLayoutId::Instance);
-    ClassObject *leaf = test_context.thread()->make_internal_raw<ClassObject>(
-        leaf_name, 4, mid, NativeLayoutId::Instance);
-    Instance *obj = test_context.thread()->make_internal_raw<Instance>(leaf);
+    StackHeapRoot<ClassObject> base{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            base_name, 4, test_context.vm().object_class(),
+            NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> mid{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            mid_name, 4, base.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<ClassObject> leaf{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<ClassObject>(
+            leaf_name, 4, mid.get(), NativeLayoutId::Instance)};
+    StackHeapRoot<Instance> obj{
+        test_context.thread(),
+        test_context.thread()->make_internal_raw<Instance>(leaf.get())};
 
     ASSERT_TRUE(base->set_own_property(value_name, Value::from_smi(1)).value());
 
-    CodeObject *read_code = test_context.compile_file(L"obj.value\n");
-    store_global_to_module_for_test(test_context, read_code, L"obj",
-                                    Value::from_oop(obj));
+    StackHeapRoot<CodeObject> read_code{
+        test_context.thread(), test_context.compile_file(L"obj.value\n")};
+    store_global_to_module_for_test(test_context, read_code.get(), L"obj",
+                                    Value::from_oop(obj.get()));
     EXPECT_EQ(Value::from_smi(1),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
-    CodeObject *base_store_code =
+    StackHeapRoot<CodeObject> base_store_code{
+        test_context.thread(),
         test_context.compile_file(L"Base.value = new_value\n"
-                                  L"obj.value\n");
-    store_global_to_module_for_test(test_context, base_store_code, L"Base",
-                                    Value::from_oop(base));
-    store_global_to_module_for_test(test_context, base_store_code, L"obj",
-                                    Value::from_oop(obj));
+                                  L"obj.value\n")};
+    store_global_to_module_for_test(test_context, base_store_code.get(),
+                                    L"Base", Value::from_oop(base.get()));
+    store_global_to_module_for_test(test_context, base_store_code.get(), L"obj",
+                                    Value::from_oop(obj.get()));
 
-    store_global_to_module_for_test(test_context, base_store_code, L"new_value",
-                                    Value::from_smi(2));
+    store_global_to_module_for_test(test_context, base_store_code.get(),
+                                    L"new_value", Value::from_smi(2));
+    EXPECT_EQ(
+        Value::from_smi(2),
+        test_context.thread()->run_clovervm_code_object(base_store_code.get()));
     EXPECT_EQ(Value::from_smi(2),
-              test_context.thread()->run_clovervm_code_object(base_store_code));
-    EXPECT_EQ(Value::from_smi(2),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     CodeObject *mid_store_code =
         test_context.compile_file(L"Mid.value = new_value\n"
                                   L"obj.value\n");
     store_global_to_module_for_test(test_context, mid_store_code, L"Mid",
-                                    Value::from_oop(mid));
+                                    Value::from_oop(mid.get()));
     store_global_to_module_for_test(test_context, mid_store_code, L"obj",
-                                    Value::from_oop(obj));
+                                    Value::from_oop(obj.get()));
 
     store_global_to_module_for_test(test_context, mid_store_code, L"new_value",
                                     Value::from_smi(3));
     EXPECT_EQ(Value::from_smi(3),
               test_context.thread()->run_clovervm_code_object(mid_store_code));
     EXPECT_EQ(Value::from_smi(3),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     CodeObject *leaf_store_code =
         test_context.compile_file(L"Leaf.value = new_value\n"
                                   L"obj.value\n");
     store_global_to_module_for_test(test_context, leaf_store_code, L"Leaf",
-                                    Value::from_oop(leaf));
+                                    Value::from_oop(leaf.get()));
     store_global_to_module_for_test(test_context, leaf_store_code, L"obj",
-                                    Value::from_oop(obj));
+                                    Value::from_oop(obj.get()));
 
     store_global_to_module_for_test(test_context, leaf_store_code, L"new_value",
                                     Value::from_smi(4));
     EXPECT_EQ(Value::from_smi(4),
               test_context.thread()->run_clovervm_code_object(leaf_store_code));
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     CodeObject *self_store_code =
         test_context.compile_file(L"obj.value = new_value\n"
                                   L"obj.value\n");
     store_global_to_module_for_test(test_context, self_store_code, L"obj",
-                                    Value::from_oop(obj));
+                                    Value::from_oop(obj.get()));
 
     store_global_to_module_for_test(test_context, self_store_code, L"new_value",
                                     Value::from_smi(5));
     EXPECT_EQ(Value::from_smi(5),
               test_context.thread()->run_clovervm_code_object(self_store_code));
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
-    store_global_to_module_for_test(test_context, base_store_code, L"new_value",
-                                    Value::from_smi(6));
+    store_global_to_module_for_test(test_context, base_store_code.get(),
+                                    L"new_value", Value::from_smi(6));
+    EXPECT_EQ(
+        Value::from_smi(5),
+        test_context.thread()->run_clovervm_code_object(base_store_code.get()));
     EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(base_store_code));
-    EXPECT_EQ(Value::from_smi(5),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 
     EXPECT_TRUE(obj->delete_own_property(value_name));
     EXPECT_EQ(Value::from_smi(4),
-              test_context.thread()->run_clovervm_code_object(read_code));
+              test_context.thread()->run_clovervm_code_object(read_code.get()));
 }
 
 TEST(Interpreter, class_definition_rejects_non_class_base)
@@ -6626,69 +6684,76 @@ TEST(Interpreter, call_shape_hit_reuses_cached_target_until_cell_invalidates)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    CodeObject *module = context.compile_file(LR"(
+    StackHeapRoot<CodeObject> module(context.thread(), context.compile_file(LR"(
 def target(value):
     return value + 1
 def positional(f):
     return f(4)
 def keyword(f):
     return f(value=4)
-)");
+)"));
     ASSERT_FALSE(context.thread()
-                     ->run_clovervm_code_object(module)
+                     ->run_clovervm_code_object(module.get())
                      .is_exception_marker());
-    Value target =
-        load_global_from_module_for_test(module, interned_string(L"target"));
-    auto positional =
-        TValue<Function>::from_value_assumed(load_global_from_module_for_test(
-            module, interned_string(L"positional")));
-    auto keyword = TValue<Function>::from_value_assumed(
-        load_global_from_module_for_test(module, interned_string(L"keyword")));
-    auto &positional_caches = positional.extract()
-                                  ->code_object.extract()
-                                  ->inline_caches.function_call_caches;
-    auto &keyword_caches = keyword.extract()
-                               ->code_object.extract()
-                               ->inline_caches.keyword_call_caches;
-    ASSERT_EQ(1u, positional_caches.size());
-    ASSERT_EQ(1u, keyword_caches.size());
+    auto function = [&](const wchar_t *name) {
+        return TValue<Function>::from_value_assumed(
+            load_global_from_module_for_test(module.get(),
+                                             interned_string(name)));
+    };
+    StackRoot<TValue<Function>> target(context.thread(), function(L"target"));
+    context.vm().set_fire_every_safepoint_for_testing(true);
 
     // The resolver emits exact guards, so seed a shape guard to exercise
     // replay.
-    auto check_shape_replay = [&](TValue<Function> invoke, auto &cache) {
+    auto check_shape_replay = [&](Borrowed<TValue<Function>> invoke,
+                                  auto &cache) {
         EXPECT_EQ(CallTargetGuardKind::Empty, cache.guard.kind);
         auto call = [&] {
-            return context.thread()->call_clovervm_function(invoke, target);
+            return context.thread()->call_clovervm_function(invoke.value(),
+                                                            target.raw_value());
         };
         ASSERT_EQ(Value::from_smi(5), call());
-        ASSERT_EQ(target.get_ptr(), cache.guard.identity);
+        ASSERT_EQ(target.extract(), cache.guard.identity);
         EXPECT_EQ(CallTargetGuardKind::ExactCallable, cache.guard.kind);
 
         StackHeapRoot<ValidityCell> cell{
             context.thread(), context.thread()->make_internal_raw<ValidityCell>(
                                   ValidityCellDependencyMutability::Mutable)};
-        Shape *shape = target.get_ptr()->get_shape();
-        cache.guard = CallTargetGuard::receiver_shape(shape, cell.get());
+        StackHeapRoot<Shape> shape(context.thread(),
+                                   target.extract()->get_shape());
+        cache.guard = CallTargetGuard::receiver_shape(shape.get(), cell.get());
         ASSERT_EQ(Value::from_smi(5), call());
-        EXPECT_EQ(shape, cache.guard.identity);
+        EXPECT_EQ(shape.get(), cache.guard.identity);
         EXPECT_EQ(CallTargetGuardKind::ReceiverShape, cache.guard.kind);
 
         cell->invalidate();
         EXPECT_EQ(Value::from_smi(5), call());
-        EXPECT_EQ(target.get_ptr(), cache.guard.identity);
+        EXPECT_EQ(target.extract(), cache.guard.identity);
         EXPECT_EQ(CallTargetGuardKind::ExactCallable, cache.guard.kind);
         EXPECT_EQ(nullptr, cache.guard.validity_cell);
     };
 
-    check_shape_replay(positional, positional_caches[0]);
-    check_shape_replay(keyword, keyword_caches[0]);
+    StackRoot<TValue<Function>> positional(context.thread(),
+                                           function(L"positional"));
+    auto &positional_caches = positional.extract()
+                                  ->code_object.extract()
+                                  ->inline_caches.function_call_caches;
+    ASSERT_EQ(1u, positional_caches.size());
+    check_shape_replay(positional.borrow(), positional_caches[0]);
+
+    StackRoot<TValue<Function>> keyword(context.thread(), function(L"keyword"));
+    auto &keyword_caches = keyword.extract()
+                               ->code_object.extract()
+                               ->inline_caches.keyword_call_caches;
+    ASSERT_EQ(1u, keyword_caches.size());
+    check_shape_replay(keyword.borrow(), keyword_caches[0]);
 }
 
 TEST(Interpreter, instance_call_shape_hit_binds_the_current_receiver)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    CodeObject *module = context.compile_file(LR"(
+    StackHeapRoot<CodeObject> module(context.thread(), context.compile_file(LR"(
 class Base:
     def __call__(self, *, offset):
         return self.marker + offset
@@ -6701,35 +6766,39 @@ second.marker = 20
 
 def invoke(obj):
     return obj(offset=3)
-)");
+)"));
     ASSERT_FALSE(context.thread()
-                     ->run_clovervm_code_object(module)
+                     ->run_clovervm_code_object(module.get())
                      .is_exception_marker());
-    Value first =
-        load_global_from_module_for_test(module, interned_string(L"first"));
-    Value second =
-        load_global_from_module_for_test(module, interned_string(L"second"));
-    auto invoke = TValue<Function>::from_value_assumed(
-        load_global_from_module_for_test(module, interned_string(L"invoke")));
-    Shape *shape = first.get_ptr()->get_shape();
-    ASSERT_EQ(shape, second.get_ptr()->get_shape());
-    auto &caches = invoke.extract()
-                       ->code_object.extract()
-                       ->inline_caches.keyword_call_caches;
+    auto global = [&](const wchar_t *name) {
+        return load_global_from_module_for_test(module.get(),
+                                                interned_string(name));
+    };
+    StackRoot<TValue<Function>> invoke(
+        context.thread(),
+        TValue<Function>::from_value_assumed(global(L"invoke")));
+    Value first = global(L"first");
+    StackHeapRoot<Shape> shape(context.thread(), first.get_ptr()->get_shape());
+    ASSERT_EQ(shape.get(), global(L"second").get_ptr()->get_shape());
+    const auto &caches = invoke.extract()
+                             ->code_object.extract()
+                             ->inline_caches.keyword_call_caches;
     ASSERT_EQ(1u, caches.size());
+    const KeywordCallInlineCache &cache = caches[0];
+    context.vm().set_fire_every_safepoint_for_testing(true);
     EXPECT_EQ(Value::from_smi(13),
-              context.thread()->call_clovervm_function(invoke, first));
-    EXPECT_EQ(CallTargetGuardKind::ReceiverShape, caches[0].guard.kind);
-    EXPECT_EQ(shape, caches[0].guard.identity);
-    ASSERT_NE(nullptr, caches[0].guard.validity_cell);
-    EXPECT_EQ(ReceiverBinding::PrependCallable, caches[0].receiver_binding);
-    const int8_t *destinations = caches[0].keyword_dest_regs.get();
+              context.thread()->call_clovervm_function(invoke.value(), first));
+    EXPECT_EQ(CallTargetGuardKind::ReceiverShape, cache.guard.kind);
+    EXPECT_EQ(shape.get(), cache.guard.identity);
+    ASSERT_NE(nullptr, cache.guard.validity_cell);
+    EXPECT_EQ(ReceiverBinding::PrependCallable, cache.receiver_binding);
+    const int8_t *destinations = cache.keyword_dest_regs.get();
     ASSERT_NE(nullptr, destinations);
 
-    EXPECT_EQ(Value::from_smi(23),
-              context.thread()->call_clovervm_function(invoke, second));
+    EXPECT_EQ(Value::from_smi(23), context.thread()->call_clovervm_function(
+                                       invoke.value(), global(L"second")));
     // A miss allocates the replacement table before releasing this one.
-    EXPECT_EQ(destinations, caches[0].keyword_dest_regs.get());
+    EXPECT_EQ(destinations, cache.keyword_dest_regs.get());
 }
 
 TEST(Interpreter, instance_call_forms_and_inherited_invalidation)
@@ -7014,6 +7083,23 @@ TEST(Interpreter, every_safepoint_reclamation_reclaims_unrooted_object)
     ASSERT_NE(nullptr, g_every_safepoint_reclamation_target_address);
     EXPECT_FALSE(heap.contains_active_address_for_testing(
         g_every_safepoint_reclamation_target_address));
+}
+
+TEST(Interpreter, dict_literal_clears_accumulator_on_hash_failure)
+{
+    test::VmTestContext context;
+    // A bare handler at the end of a file returns the incoming accumulator.
+    Value result = context.run_file(LR"(
+class Key:
+    def __hash__(self):
+        raise ValueError
+try:
+    d = {Key(): float("1.5")}
+except:
+    pass
+)");
+    EXPECT_FALSE(context.thread()->has_pending_exception());
+    EXPECT_EQ(Value::None(), result);
 }
 
 TEST(Interpreter, dict_literal_survives_allocation_pressure_in_hash)
@@ -7323,36 +7409,41 @@ TEST(Interpreter, call_clovervm_function_overloads_call_managed_functions)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
+    test_context.vm().set_fire_every_safepoint_for_testing(true);
+    Value *caller_fp = test_context.thread()->clover_frame_frontier();
+
     Value zero = make_test_function(test_context, L"zero",
                                     L"def zero():\n"
                                     L"    return 7\n");
-    Value inc = make_test_function(test_context, L"inc",
-                                   L"def inc(a):\n"
-                                   L"    return a + 1\n");
-    Value add = make_test_function(test_context, L"add",
-                                   L"def add(a, b):\n"
-                                   L"    return a + b\n");
-    Value sum3 = make_test_function(test_context, L"sum3",
-                                    L"def sum3(a, b, c):\n"
-                                    L"    return a + b + c\n");
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
-
     EXPECT_EQ(Value::from_smi(7),
               test_context.thread()->call_clovervm_function(
                   TValue<Function>::from_value_assumed(zero)));
+
+    Value inc = make_test_function(test_context, L"inc",
+                                   L"def inc(a):\n"
+                                   L"    return a + 1\n");
     EXPECT_EQ(
         Value::from_smi(11),
         test_context.thread()->call_clovervm_function(
             TValue<Function>::from_value_assumed(inc), Value::from_smi(10)));
+
+    Value add = make_test_function(test_context, L"add",
+                                   L"def add(a, b):\n"
+                                   L"    return a + b\n");
     EXPECT_EQ(Value::from_smi(30),
               test_context.thread()->call_clovervm_function(
                   TValue<Function>::from_value_assumed(add),
                   Value::from_smi(10), Value::from_smi(20)));
+
+    Value sum3 = make_test_function(test_context, L"sum3",
+                                    L"def sum3(a, b, c):\n"
+                                    L"    return a + b + c\n");
     EXPECT_EQ(Value::from_smi(60),
               test_context.thread()->call_clovervm_function(
                   TValue<Function>::from_value_assumed(sum3),
                   Value::from_smi(10), Value::from_smi(20),
                   Value::from_smi(30)));
+
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
@@ -7398,6 +7489,9 @@ TEST(Interpreter, call_clovervm_method_binds_class_function_receiver)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
+    Value method = make_test_function(test_context, L"method",
+                                      L"def method(self, value):\n"
+                                      L"    return value + 5\n");
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"MethodSource"));
     TValue<String> method_name(
@@ -7405,18 +7499,14 @@ TEST(Interpreter, call_clovervm_method_binds_class_function_receiver)
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
         class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
-    Instance *instance =
-        test_context.thread()->make_internal_raw<Instance>(cls);
-    StackRoot<TValue<Instance>> instance_owner(
-        test_context.thread(), TValue<Instance>::from_oop(instance));
-    Value method = make_test_function(test_context, L"method",
-                                      L"def method(self, value):\n"
-                                      L"    return value + 5\n");
+    StackRoot<TValue<Instance>> instance(
+        test_context.thread(),
+        test_context.thread()->make_internal_value<Instance>(cls));
     ASSERT_TRUE(cls->set_own_property(method_name, method).value());
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
-        Value::from_oop(instance), method_name, Value::from_smi(37));
+        instance.raw_value(), method_name, Value::from_smi(37));
 
     EXPECT_EQ(Value::from_smi(42), actual);
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
@@ -7427,6 +7517,9 @@ TEST(Interpreter, call_clovervm_method_calls_unbound_own_function)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
+    Value method = make_test_function(test_context, L"method",
+                                      L"def method():\n"
+                                      L"    return 42\n");
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"MethodSource"));
     TValue<String> method_name(
@@ -7434,18 +7527,15 @@ TEST(Interpreter, call_clovervm_method_calls_unbound_own_function)
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
         class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
-    Instance *instance =
-        test_context.thread()->make_internal_raw<Instance>(cls);
-    StackRoot<TValue<Instance>> instance_owner(
-        test_context.thread(), TValue<Instance>::from_oop(instance));
-    Value method = make_test_function(test_context, L"method",
-                                      L"def method():\n"
-                                      L"    return 42\n");
-    ASSERT_TRUE(instance->set_own_property(method_name, method).value());
+    StackRoot<TValue<Instance>> instance(
+        test_context.thread(),
+        test_context.thread()->make_internal_value<Instance>(cls));
+    ASSERT_TRUE(
+        instance.extract()->set_own_property(method_name, method).value());
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
-        Value::from_oop(instance), method_name);
+        instance.raw_value(), method_name);
 
     EXPECT_EQ(Value::from_smi(42), actual);
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
@@ -7456,6 +7546,9 @@ TEST(Interpreter, call_clovervm_method_uses_function_call_adaptation)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
+    Value method = make_test_function(test_context, L"method",
+                                      L"def method(self, value=32):\n"
+                                      L"    return value + 10\n");
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"MethodSource"));
     TValue<String> method_name(
@@ -7463,18 +7556,14 @@ TEST(Interpreter, call_clovervm_method_uses_function_call_adaptation)
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
         class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
-    Instance *instance =
-        test_context.thread()->make_internal_raw<Instance>(cls);
-    StackRoot<TValue<Instance>> instance_owner(
-        test_context.thread(), TValue<Instance>::from_oop(instance));
-    Value method = make_test_function(test_context, L"method",
-                                      L"def method(self, value=32):\n"
-                                      L"    return value + 10\n");
+    StackRoot<TValue<Instance>> instance(
+        test_context.thread(),
+        test_context.thread()->make_internal_value<Instance>(cls));
     ASSERT_TRUE(cls->set_own_property(method_name, method).value());
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
-        Value::from_oop(instance), method_name);
+        instance.raw_value(), method_name);
 
     EXPECT_EQ(Value::from_smi(42), actual);
     EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
@@ -7485,6 +7574,16 @@ TEST(Interpreter, value_repr_uses_special_method_lookup)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
+    test_context.vm().set_fire_every_safepoint_for_testing(true);
+    StackRoot<TValue<Function>> class_repr(
+        test_context.thread(),
+        TValue<Function>::from_value_assumed(
+            make_test_function(test_context, L"class_repr",
+                               L"def class_repr(self):\n"
+                               L"    return 'class repr'\n")));
+    Value instance_repr = make_test_function(test_context, L"instance_repr",
+                                             L"def instance_repr():\n"
+                                             L"    return 'instance repr'\n");
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"ReprSource"));
     TValue<String> dunder_repr_name(
@@ -7492,21 +7591,16 @@ TEST(Interpreter, value_repr_uses_special_method_lookup)
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
         class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
-    Instance *instance =
-        test_context.thread()->make_internal_raw<Instance>(cls);
-    StackRoot<TValue<Instance>> instance_owner(
-        test_context.thread(), TValue<Instance>::from_oop(instance));
-    Value class_repr = make_test_function(test_context, L"class_repr",
-                                          L"def class_repr(self):\n"
-                                          L"    return 'class repr'\n");
-    Value instance_repr = make_test_function(test_context, L"instance_repr",
-                                             L"def instance_repr():\n"
-                                             L"    return 'instance repr'\n");
-    ASSERT_TRUE(cls->set_own_property(dunder_repr_name, class_repr).value());
-    ASSERT_TRUE(
-        instance->set_own_property(dunder_repr_name, instance_repr).value());
+    StackRoot<TValue<Instance>> instance(
+        test_context.thread(),
+        test_context.thread()->make_internal_value<Instance>(cls));
+    ASSERT_TRUE(cls->set_own_property(dunder_repr_name, class_repr.raw_value())
+                    .value());
+    ASSERT_TRUE(instance.extract()
+                    ->set_own_property(dunder_repr_name, instance_repr)
+                    .value());
 
-    Value actual = value_to_repr_string(Value::from_oop(instance));
+    Value actual = value_to_repr_string(instance.raw_value());
 
     ASSERT_FALSE(actual.is_exception_marker());
     ASSERT_TRUE(has_native_layout<String>(actual));
@@ -7652,9 +7746,9 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
             .has_exception());
     ASSERT_FALSE(
         dict->del_item_for_str(test_context.thread(), removed).has_exception());
-    expect_method_string(Value::from_oop(dict), dunder_repr_name,
+    expect_method_string(dict_owner.raw_value(), dunder_repr_name,
                          L"{'alpha': 1, 'beta': True}");
-    expect_method_string(Value::from_oop(dict), dunder_str_name,
+    expect_method_string(dict_owner.raw_value(), dunder_str_name,
                          L"{'alpha': 1, 'beta': True}");
 
     Dict *reordered_dict = test_context.thread()->make_object_raw<Dict>();
@@ -7765,6 +7859,7 @@ TEST(Interpreter, builtin_intrinsic_method_defaults_are_used)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
+    CodeObject *code_obj = test_context.compile_file(L"Builtin.add3(5, 7)\n");
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"Builtin"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
@@ -7778,7 +7873,6 @@ TEST(Interpreter, builtin_intrinsic_method_defaults_are_used)
                                                   methods, std::size(methods))
                     .has_value());
 
-    CodeObject *code_obj = test_context.compile_file(L"Builtin.add3(5, 7)\n");
     store_global_to_module_for_test(test_context, code_obj, L"Builtin",
                                     Value::from_oop(cls));
 
@@ -7965,15 +8059,18 @@ TEST(Interpreter,
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    CodeObject *code = context.compile_file(L"class Argument:\n"
-                                            L"    def __init__(self):\n"
-                                            L"        self.calls = 0\n"
-                                            L"    def __str__(self):\n"
-                                            L"        self.calls += 1\n"
-                                            L"        raise ValueError\n"
-                                            L"arg = Argument()\n");
-    ASSERT_FALSE(thread->run_clovervm_code_object(code).is_exception_marker());
-    Value arg = load_global_from_module_for_test(code, interned_string(L"arg"));
+    StackHeapRoot<CodeObject> code(
+        thread, context.compile_file(L"class Argument:\n"
+                                     L"    def __init__(self):\n"
+                                     L"        self.calls = 0\n"
+                                     L"    def __str__(self):\n"
+                                     L"        self.calls += 1\n"
+                                     L"        raise ValueError\n"
+                                     L"arg = Argument()\n"));
+    ASSERT_FALSE(
+        thread->run_clovervm_code_object(code.get()).is_exception_marker());
+    Value arg =
+        load_global_from_module_for_test(code.get(), interned_string(L"arg"));
     TValue<ClassObject> cls = TValue<ClassObject>::from_oop(
         thread->class_for_builtin_name(L"TypeError"));
     StackRoot<TValue<Exception>> exception(
@@ -7981,10 +8078,13 @@ TEST(Interpreter,
     EXPECT_EQ(Value::from_smi(0), load_attr(arg, interned_string(L"calls")));
     EXPECT_EQ(arg, exception.extract()->args.extract()->item_unchecked(0));
     EXPECT_FALSE(thread->has_pending_exception());
+    context.vm().set_fire_every_safepoint_for_testing(true);
     (void)thread->set_pending_exception_object(exception.value());
     EXPECT_EQ(L"TypeError: <exception str() failed>",
               format_pending_python_exception(thread));
-    EXPECT_EQ(Value::from_smi(1), load_attr(arg, interned_string(L"calls")));
+    Value argument = exception.extract()->args.extract()->item_unchecked(0);
+    EXPECT_EQ(Value::from_smi(1),
+              load_attr(argument, interned_string(L"calls")));
     ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
     EXPECT_EQ(exception.value(), thread->pending_exception_object());
     EXPECT_EQ(L"TypeError: <exception str() failed>",
@@ -8010,9 +8110,19 @@ raise TypeError(Argument())
     ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
     struct Observation
     {
-        TValue<Exception> original;
+        ExceptionObject *original;
         bool collected = false;
-    } observation{thread->pending_exception_object()};
+    } observation{thread->pending_exception_object().extract()};
+    // Follow the exception without supplying the root under test.
+    context.vm().set_safepoint_trace_observer_for_testing(
+        [](void *opaque, const gc::CloverHeapAdapter &marks) {
+            auto &state = *static_cast<Observation *>(opaque);
+            ASSERT_NE(nullptr, state.original);
+            state.original = static_cast<ExceptionObject *>(
+                test::trace_survivor(marks, state.original));
+            EXPECT_NE(nullptr, state.original);
+        },
+        &observation);
     context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
@@ -8025,7 +8135,7 @@ raise TypeError(Argument())
             EXPECT_FALSE(thread->has_pending_exception());
             bool rooted = false;
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
-                if(slot.load_pointer() == state.original.extract())
+                if(slot.load_pointer() == state.original)
                     rooted = true;
             });
             EXPECT_TRUE(rooted);
@@ -8034,9 +8144,11 @@ raise TypeError(Argument())
     EXPECT_EQ(L"TypeError: <exception str() failed>",
               format_pending_python_exception(thread));
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    context.vm().set_safepoint_trace_observer_for_testing(nullptr, nullptr);
     EXPECT_TRUE(observation.collected);
     ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
-    EXPECT_EQ(observation.original, thread->pending_exception_object());
+    EXPECT_EQ(observation.original,
+              thread->pending_exception_object().extract());
 }
 
 TEST(Interpreter, unhandled_pending_exception_reports_class_and_message)
@@ -8358,6 +8470,66 @@ TEST(Interpreter, user_code_cannot_use_clover_ternary_pow_as_intrinsic)
 TEST(Interpreter, globals_slotdict_excludes_builtin_fallbacks)
 {
     expect_python_error(L"globals()[\"len\"]\n", L"KeyError", L"");
+}
+
+TEST(Interpreter, main_module_reloads_after_sys_modules_equality)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    ASSERT_EQ(Value::True(), context.run_file(LR"(
+import sys
+class Key:
+    def __hash__(self): return hash('__main__')
+    def __eq__(self, other): return other == '__main__'
+del sys.modules['__main__']
+sys.modules[Key()] = None
+True
+)"));
+
+    StackRoot<TValue<ModuleObject>> replacement(
+        thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
+                    interned_string(L"replacement"),
+                    context.vm().global_builtins_module().raw_value())));
+    struct Rewrite
+    {
+        Borrowed<TValue<ModuleObject>> replacement;
+        TValue<String> callback;
+        TValue<String> name;
+        bool done = false;
+    } rewrite{replacement.borrow(), interned_string(L"__eq__"),
+              interned_string(L"__main__")};
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
+           uint32_t, const PublishedFrameState &) {
+            auto &state = *static_cast<Rewrite *>(opaque);
+            if(state.done || code->name.value() != state.callback)
+                return;
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                HeapObject *object = slot.load_pointer();
+                if(object &&
+                   object->native_layout_id() == NativeLayoutId::ModuleObject &&
+                   static_cast<ModuleObject *>(object)->get_name_binding() ==
+                       state.name.raw_value())
+                {
+                    slot.rewrite_pointer(state.replacement.extract());
+                    state.done = true;
+                }
+            });
+        },
+        &rewrite);
+    TValue<ModuleObject> module =
+        thread->make_main_module(Value::not_present());
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    context.vm().set_fire_every_safepoint_for_testing(false);
+    ASSERT_TRUE(rewrite.done);
+    EXPECT_EQ(replacement.value(), module);
+    Expected<Value> stored =
+        context.vm().imported_modules().extract()->get_item_for_str(
+            thread, rewrite.name);
+    ASSERT_FALSE(stored.has_exception());
+    EXPECT_EQ(replacement.raw_value(), stored.value());
 }
 
 TEST(Interpreter, main_module_file_sets_file_not_name)
@@ -9301,6 +9473,59 @@ assert Plain(Reentrant()) == "123"
     ASSERT_FALSE(result.is_exception_marker());
 }
 
+TEST(Interpreter, str_subclass_reloads_class_after_conversion)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    Value data = context.run_file(LR"(
+class Original(str): pass
+class Replacement(str): pass
+class Source:
+    def __str__(self):
+        return "converted"
+def build():
+    return str.__new__(Original, Source())
+(Original, Replacement, build)
+)");
+    ASSERT_TRUE(has_native_layout<Tuple>(data));
+    StackRoot<TValue<Tuple>> inputs(thread,
+                                    TValue<Tuple>::from_value_assumed(data));
+    struct Rewrite
+    {
+        Borrowed<TValue<Tuple>> inputs;
+        TValue<String> callback;
+        bool done = false;
+    } rewrite{inputs.borrow(), interned_string(L"__str__")};
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().set_safepoint_callback_for_testing(
+        [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
+           uint32_t offset, const PublishedFrameState &) {
+            auto &state = *static_cast<Rewrite *>(opaque);
+            if(state.done || code->name.value() != state.callback ||
+               offset != bytecode_length(Bytecode::Enter))
+                return;
+            Tuple *cells = state.inputs.extract();
+            thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
+                if(slot.load_pointer() == cells->item_unchecked(0).as.ptr)
+                {
+                    slot.rewrite_pointer(cells->item_unchecked(1).as.ptr);
+                    state.done = true;
+                }
+            });
+        },
+        &rewrite);
+    Value result =
+        thread->call_clovervm_function(TValue<Function>::from_value_assumed(
+            inputs.extract()->item_unchecked(2)));
+    context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+    context.vm().set_fire_every_safepoint_for_testing(false);
+    ASSERT_TRUE(rewrite.done);
+    ASSERT_TRUE(has_native_layout<String>(result));
+    EXPECT_EQ(inputs.extract()->item_unchecked(1).get_ptr<ClassObject>(),
+              result.get_ptr<String>()->get_shape()->get_class());
+}
+
 TEST(Interpreter, str_new_errors_invalidation_and_combined_boundary)
 {
     expect_python_error(L"str.__new__(int, 4)\n", L"TypeError",
@@ -9887,117 +10112,111 @@ TEST(Interpreter, float_objects_have_builtin_class_and_string_methods)
     TValue<String> dunder_ge_name =
         test_context.vm().get_or_create_interned_string_value(L"__ge__");
 
-    Value str_result =
-        test_context.thread()->call_clovervm_method(value, dunder_str_name);
+    Value str_result = test_context.thread()->call_clovervm_method(
+        receiver.raw_value(), dunder_str_name);
     ASSERT_TRUE(has_native_layout<String>(str_result));
     EXPECT_TRUE(string_eq(
         TValue<String>::from_value_unchecked(str_result),
         test_context.vm().get_or_create_interned_string_value(L"1.5")));
 
-    Value repr_result =
-        test_context.thread()->call_clovervm_method(value, dunder_repr_name);
+    Value repr_result = test_context.thread()->call_clovervm_method(
+        receiver.raw_value(), dunder_repr_name);
     ASSERT_TRUE(has_native_layout<String>(repr_result));
     EXPECT_TRUE(string_eq(
         TValue<String>::from_value_unchecked(repr_result),
         test_context.vm().get_or_create_interned_string_value(L"1.5")));
 
-    auto expect_float_method_result = [&](Value receiver, TValue<String> name,
-                                          Value argument, double expected) {
+    auto expect_float_method_result = [&](TValue<String> name, Value argument,
+                                          double expected) {
         Value result = test_context.thread()->call_clovervm_method(
-            receiver, name, argument);
+            receiver.raw_value(), name, argument);
         ASSERT_TRUE(has_native_layout<Float>(result));
         EXPECT_DOUBLE_EQ(expected, result.get_ptr<Float>()->value());
     };
 
     Value equal_float = test_context.thread()->call_clovervm_method(
-        value, dunder_eq_name,
+        receiver.raw_value(), dunder_eq_name,
         test_context.thread()->make_object_value<Float>(1.5).raw_value());
     EXPECT_EQ(Value::True(), equal_float);
     StackRoot<TValue<Float>> one_receiver(
         test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.0));
-    Value one_value = one_receiver.raw_value();
-    EXPECT_EQ(Value::True(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_eq_name, Value::from_smi(1)));
     EXPECT_EQ(Value::True(), test_context.thread()->call_clovervm_method(
-                                 one_value, dunder_eq_name, Value::True()));
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(value, dunder_eq_name,
-                                                          Value::None()));
-    EXPECT_EQ(Value::False(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_ne_name, Value::from_smi(1)));
+                                 one_receiver.raw_value(), dunder_eq_name,
+                                 Value::from_smi(1)));
     EXPECT_EQ(Value::True(),
               test_context.thread()->call_clovervm_method(
-                  one_value, dunder_ne_name, Value::from_smi(2)));
+                  one_receiver.raw_value(), dunder_eq_name, Value::True()));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_eq_name, Value::None()));
     EXPECT_EQ(Value::False(), test_context.thread()->call_clovervm_method(
-                                  one_value, dunder_ne_name, Value::True()));
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(value, dunder_ne_name,
-                                                          Value::None()));
-    expect_float_method_result(value, dunder_add_name, Value::from_smi(2), 3.5);
-    expect_float_method_result(value, dunder_add_name, Value::True(), 2.5);
-    expect_float_method_result(value, dunder_radd_name, Value::from_smi(2),
-                               3.5);
-    expect_float_method_result(value, dunder_sub_name, Value::from_smi(2),
-                               -0.5);
-    expect_float_method_result(value, dunder_rsub_name, Value::from_smi(2),
-                               0.5);
-    expect_float_method_result(value, dunder_mul_name, Value::from_smi(2), 3.0);
-    expect_float_method_result(value, dunder_rmul_name, Value::from_smi(2),
-                               3.0);
-    expect_float_method_result(value, dunder_truediv_name, Value::from_smi(2),
-                               0.75);
-    expect_float_method_result(value, dunder_rtruediv_name, Value::from_smi(3),
-                               2.0);
-    expect_float_method_result(value, dunder_floordiv_name, Value::from_smi(1),
-                               1.0);
-    expect_float_method_result(value, dunder_rfloordiv_name, Value::from_smi(5),
-                               3.0);
-    expect_float_method_result(value, dunder_mod_name, Value::from_smi(1), 0.5);
-    expect_float_method_result(value, dunder_rmod_name, Value::from_smi(5),
-                               0.5);
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(
-                  value, dunder_add_name, Value::None()));
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(
-                  value, dunder_truediv_name, Value::None()));
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(
-                  value, dunder_floordiv_name, Value::None()));
-    EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(
-                  value, dunder_mod_name, Value::None()));
-    EXPECT_EQ(Value::True(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_lt_name, Value::from_smi(2)));
-    EXPECT_EQ(Value::False(), test_context.thread()->call_clovervm_method(
-                                  one_value, dunder_lt_name, Value::True()));
-    EXPECT_EQ(Value::True(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_le_name, Value::from_smi(1)));
-    EXPECT_EQ(Value::False(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_le_name, Value::from_smi(0)));
-    EXPECT_EQ(Value::True(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_gt_name, Value::from_smi(0)));
-    EXPECT_EQ(Value::False(),
-              test_context.thread()->call_clovervm_method(
-                  one_value, dunder_gt_name, Value::from_smi(1)));
+                                  one_receiver.raw_value(), dunder_ne_name,
+                                  Value::from_smi(1)));
     EXPECT_EQ(Value::True(), test_context.thread()->call_clovervm_method(
-                                 one_value, dunder_ge_name, Value::True()));
+                                 one_receiver.raw_value(), dunder_ne_name,
+                                 Value::from_smi(2)));
     EXPECT_EQ(Value::False(),
               test_context.thread()->call_clovervm_method(
-                  one_value, dunder_ge_name, Value::from_smi(2)));
+                  one_receiver.raw_value(), dunder_ne_name, Value::True()));
     EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(value, dunder_lt_name,
-                                                          Value::None()));
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_ne_name, Value::None()));
+    expect_float_method_result(dunder_add_name, Value::from_smi(2), 3.5);
+    expect_float_method_result(dunder_add_name, Value::True(), 2.5);
+    expect_float_method_result(dunder_radd_name, Value::from_smi(2), 3.5);
+    expect_float_method_result(dunder_sub_name, Value::from_smi(2), -0.5);
+    expect_float_method_result(dunder_rsub_name, Value::from_smi(2), 0.5);
+    expect_float_method_result(dunder_mul_name, Value::from_smi(2), 3.0);
+    expect_float_method_result(dunder_rmul_name, Value::from_smi(2), 3.0);
+    expect_float_method_result(dunder_truediv_name, Value::from_smi(2), 0.75);
+    expect_float_method_result(dunder_rtruediv_name, Value::from_smi(3), 2.0);
+    expect_float_method_result(dunder_floordiv_name, Value::from_smi(1), 1.0);
+    expect_float_method_result(dunder_rfloordiv_name, Value::from_smi(5), 3.0);
+    expect_float_method_result(dunder_mod_name, Value::from_smi(1), 0.5);
+    expect_float_method_result(dunder_rmod_name, Value::from_smi(5), 0.5);
     EXPECT_EQ(Value::NotImplemented(),
-              test_context.thread()->call_clovervm_method(value, dunder_ge_name,
-                                                          Value::None()));
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_add_name, Value::None()));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_truediv_name, Value::None()));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_floordiv_name, Value::None()));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_mod_name, Value::None()));
+    EXPECT_EQ(Value::True(), test_context.thread()->call_clovervm_method(
+                                 one_receiver.raw_value(), dunder_lt_name,
+                                 Value::from_smi(2)));
+    EXPECT_EQ(Value::False(),
+              test_context.thread()->call_clovervm_method(
+                  one_receiver.raw_value(), dunder_lt_name, Value::True()));
+    EXPECT_EQ(Value::True(), test_context.thread()->call_clovervm_method(
+                                 one_receiver.raw_value(), dunder_le_name,
+                                 Value::from_smi(1)));
+    EXPECT_EQ(Value::False(), test_context.thread()->call_clovervm_method(
+                                  one_receiver.raw_value(), dunder_le_name,
+                                  Value::from_smi(0)));
+    EXPECT_EQ(Value::True(), test_context.thread()->call_clovervm_method(
+                                 one_receiver.raw_value(), dunder_gt_name,
+                                 Value::from_smi(0)));
+    EXPECT_EQ(Value::False(), test_context.thread()->call_clovervm_method(
+                                  one_receiver.raw_value(), dunder_gt_name,
+                                  Value::from_smi(1)));
+    EXPECT_EQ(Value::True(),
+              test_context.thread()->call_clovervm_method(
+                  one_receiver.raw_value(), dunder_ge_name, Value::True()));
+    EXPECT_EQ(Value::False(), test_context.thread()->call_clovervm_method(
+                                  one_receiver.raw_value(), dunder_ge_name,
+                                  Value::from_smi(2)));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_lt_name, Value::None()));
+    EXPECT_EQ(Value::NotImplemented(),
+              test_context.thread()->call_clovervm_method(
+                  receiver.raw_value(), dunder_ge_name, Value::None()));
 }
 
 TEST(Interpreter, float_string_methods_format_special_values)
@@ -10101,9 +10320,11 @@ TEST(Interpreter, negative_immediate_arithmetic_promotes_on_smi_overflow)
     ThreadState::ActivationScope activation_scope(context.thread());
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(L"<smi-overflow>");
-    auto module =
+    StackRoot<TValue<ModuleObject>> module(
+        context.thread(),
         TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value()));
+            name, context.vm().global_builtins_module().raw_value())));
+    context.vm().set_fire_every_safepoint_for_testing(true);
 
     // The frontend currently emits register operands for negative literals.
     const struct
@@ -10123,8 +10344,8 @@ TEST(Interpreter, negative_immediate_arithmetic_promotes_on_smi_overflow)
     for(const auto &test_case: cases)
     {
         SCOPED_TRACE(static_cast<int>(test_case.opcode));
-        CodeObjectBuilder builder(&context.vm(), nullptr, module, nullptr,
-                                  name);
+        CodeObjectBuilder builder(&context.vm(), nullptr, module.value(),
+                                  nullptr, name);
         uint8_t constant = static_cast<uint8_t>(
             builder.allocate_constant(Value::from_smi(test_case.lhs)).value());
         builder.emit_lda_constant(0, constant).value();
@@ -10148,17 +10369,19 @@ TEST(Interpreter, for_iter_exhausts_when_step_overshoots_smi_range)
     ThreadState::ActivationScope activation_scope(context.thread());
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(L"<range-overflow>");
-    auto module =
+    StackRoot<TValue<ModuleObject>> module(
+        context.thread(),
         TValue<ModuleObject>::from_oop(context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value()));
+            name, context.vm().global_builtins_module().raw_value())));
+    context.vm().set_fire_every_safepoint_for_testing(true);
 
     for(int64_t step: {2, -2})
     {
         SCOPED_TRACE(step);
         int64_t stop = step > 0 ? value_smi_max : value_smi_min;
         int64_t start = stop - step / 2;
-        CodeObjectBuilder builder(&context.vm(), nullptr, module, nullptr,
-                                  name);
+        CodeObjectBuilder builder(&context.vm(), nullptr, module.value(),
+                                  nullptr, name);
         JumpTarget premature(&builder);
         JumpTarget exhausted(&builder);
         {
@@ -10364,12 +10587,17 @@ TEST(Interpreter, interactive_assignment_returns_none_and_persists_scope)
     ThreadState::ActivationScope active_thread(test_context.thread());
     TValue<String> module_name =
         test_context.vm().get_or_create_interned_string_value(L"<interactive>");
-    ModuleObject *module = test_context.make_test_module_object(
-        module_name, test_context.vm().global_builtins_module().raw_value());
+    StackRoot<TValue<ModuleObject>> module(
+        test_context.thread(),
+        TValue<ModuleObject>::from_oop(test_context.make_test_module_object(
+            module_name,
+            test_context.vm().global_builtins_module().raw_value())));
+    test_context.vm().set_fire_every_safepoint_for_testing(true);
 
     CodeObject *assignment =
         test_context.thread()
-            ->compile_in_module(L"x = 4\n", StartRule::Interactive, module,
+            ->compile_in_module(L"x = 4\n", StartRule::Interactive,
+                                module.extract(),
                                 LanguageMode::StandardsCompliant)
             .value();
     EXPECT_EQ(Value::None(),
@@ -10377,7 +10605,8 @@ TEST(Interpreter, interactive_assignment_returns_none_and_persists_scope)
 
     CodeObject *expression =
         test_context.thread()
-            ->compile_in_module(L"x + 1\n", StartRule::Interactive, module,
+            ->compile_in_module(L"x + 1\n", StartRule::Interactive,
+                                module.extract(),
                                 LanguageMode::StandardsCompliant)
             .value();
     EXPECT_EQ(Value::from_smi(5),
@@ -10610,29 +10839,38 @@ TEST(Interpreter,
     Value function =
         context.vm().global_builtins_module().extract()->get_own_property(
             interned_string(L"len"));
-    ModuleObject *implementation = function.get_ptr<Function>()
-                                       ->code_object.extract()
-                                       ->get_defining_module()
-                                       .extract();
+    StackRoot<TValue<ModuleObject>> implementation(context.thread(),
+                                                   function.get_ptr<Function>()
+                                                       ->code_object.extract()
+                                                       ->get_defining_module());
     auto compiled = context.thread()->compile_in_module(
-        L"list\n", StartRule::File, implementation,
+        L"list\n", StartRule::File, implementation.extract(),
         LanguageMode::StandardsCompliant);
     ASSERT_FALSE(compiled.has_exception());
-    CodeObject *code = compiled.value();
-    Value original_list = Value::from_oop(context.vm().list_class());
-    EXPECT_EQ(original_list, context.thread()->run_clovervm_code_object(code));
-    EXPECT_EQ(original_list, context.thread()->run_clovervm_code_object(code));
-    ASSERT_TRUE(delete_module_global(implementation, interned_string(L"list")));
-    Value result = context.thread()->run_clovervm_code_object(code);
+    StackHeapRoot<CodeObject> code(context.thread(), compiled.value());
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    auto original_list = [&] {
+        return Value::from_oop(context.vm().list_class());
+    };
+    auto check_list = [&] {
+        Value result = context.thread()->run_clovervm_code_object(code.get());
+        EXPECT_EQ(original_list(), result);
+    };
+    check_list();
+    check_list();
+    ASSERT_TRUE(delete_module_global(implementation.extract(),
+                                     interned_string(L"list")));
+    Value result = context.thread()->run_clovervm_code_object(code.get());
     EXPECT_TRUE(result.is_exception_marker());
     ASSERT_TRUE(context.thread()->has_pending_exception());
     expect_thread_python_error(context.thread(), L"NameError",
                                L"name 'list' is not defined");
     context.thread()->clear_pending_exception();
-    ASSERT_TRUE(implementation
-                    ->set_own_property(interned_string(L"list"), original_list)
-                    .value());
-    EXPECT_EQ(original_list, context.thread()->run_clovervm_code_object(code));
+    ASSERT_TRUE(
+        implementation.extract()
+            ->set_own_property(interned_string(L"list"), original_list())
+            .value());
+    check_list();
 }
 
 TEST(Interpreter,
@@ -11264,18 +11502,20 @@ TEST(
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    CodeObject *code = context.compile_file(LR"(
+    StackHeapRoot<CodeObject> code(context.thread(), context.compile_file(LR"(
 class Base: pass
 class C(Base): pass
 value = C()
 def length(self): raise AssertionError
 def boolean(self): raise AssertionError
 def other_boolean(self): raise AssertionError
-)");
-    ASSERT_FALSE(
-        context.thread()->run_clovervm_code_object(code).is_exception_marker());
-    Value receiver =
-        load_global_from_module_for_test(code, interned_string(L"value"));
+)"));
+    ASSERT_FALSE(context.thread()
+                     ->run_clovervm_code_object(code.get())
+                     .is_exception_marker());
+    StackRoot<> receiver(context.thread(),
+                         load_global_from_module_for_test(
+                             code.get(), interned_string(L"value")));
     // Store the entry in a CodeObject so callable/cell roots follow production
     // ownership.
     code->inline_caches.operator_caches.emplace_back();
@@ -11287,11 +11527,12 @@ def other_boolean(self): raise AssertionError
     const TruthResultKind expected[] = {
         TruthResultKind::Length, TruthResultKind::Bool, TruthResultKind::Bool,
         TruthResultKind::Length, TruthResultKind::Bool};
-    cache = walk_truthiness_for_test(context, receiver).cache_entry;
+    cache = walk_truthiness_for_test(context, receiver.value()).cache_entry;
     ASSERT_FALSE(cache.trusted_handler.is_null());
+    context.vm().set_fire_every_safepoint_for_testing(true);
     for(size_t idx = 0; idx < std::size(mutations); ++idx)
     {
-        ASSERT_TRUE(cache.matches_unary(receiver));
+        ASSERT_TRUE(cache.matches_unary(receiver.value()));
         auto change = context.thread()->compile_in_module(
             mutations[idx], StartRule::File,
             code->get_defining_module().extract(),
@@ -11300,14 +11541,14 @@ def other_boolean(self): raise AssertionError
         ASSERT_FALSE(context.thread()
                          ->run_clovervm_code_object(change.value())
                          .is_exception_marker());
-        EXPECT_FALSE(cache.matches_unary(receiver));
-        auto selected = walk_truthiness_for_test(context, receiver);
+        EXPECT_FALSE(cache.matches_unary(receiver.value()));
+        auto selected = walk_truthiness_for_test(context, receiver.value());
         EXPECT_EQ(expected[idx], selected.cache_entry.truth_result_kind);
         EXPECT_EQ(idx == 4 ? OperatorWalkStatus::CallTrustedHandler
                            : OperatorWalkStatus::CallUntrustedFunction,
                   selected.status);
         cache = selected.cache_entry;
-        EXPECT_TRUE(cache.matches_unary(receiver));
+        EXPECT_TRUE(cache.matches_unary(receiver.value()));
     }
 }
 
@@ -11665,61 +11906,70 @@ with_property = WithProperty()
         thread, thread->make_object_value<Function>(
                     TValue<CodeObject>::from_oop(test.code),
                     Optional<TValue<String>>::none()));
+    auto cache =
+        [](TValue<Function> loader) -> const AttributeReadInlineCache & {
+        return loader.extract()
+            ->code_object.extract()
+            ->inline_caches.attribute_read_caches[0];
+    };
     auto check_pair = [&](Value base, Value callable, Value receiver) {
-        EXPECT_EQ(callable, thread->call_clovervm_function(load.value(), base,
-                                                           Value::False()));
-        EXPECT_EQ(receiver, thread->call_clovervm_function(load.value(), base,
-                                                           Value::True()));
+        StackRoot<Value> target(thread, base);
+        StackRoot<Value> expected_callable(thread, callable);
+        StackRoot<Value> expected_receiver(thread, receiver);
+        Value actual_callable = thread->call_clovervm_function(
+            load.value(), target.value(), Value::False());
+        EXPECT_EQ(expected_callable.value(), actual_callable);
+        Value actual_receiver = thread->call_clovervm_function(
+            load.value(), target.value(), Value::True());
+        EXPECT_EQ(expected_receiver.value(), actual_receiver);
     };
 
-    Value function = global(L"function");
     Value instance = global(L"instance");
-    Value child = global(L"Child");
-    check_pair(instance, function, instance);
-    EXPECT_TRUE(
-        test.code->inline_caches.attribute_read_caches[0].matches(instance));
-    check_pair(global(L"shadow"), function, Value::not_present());
+    check_pair(instance, global(L"function"), instance);
+    EXPECT_TRUE(cache(load.value()).matches(global(L"instance")));
+    check_pair(global(L"shadow"), global(L"function"), Value::not_present());
     check_pair(global(L"own_wrapper"), global(L"static_wrapper"),
                Value::not_present());
-    Value static_base = global(L"static");
-    check_pair(static_base, function, Value::not_present());
+    check_pair(global(L"static"), global(L"function"), Value::not_present());
 
-    auto &cache = test.code->inline_caches.attribute_read_caches[0];
-    ASSERT_TRUE(cache.matches(static_base));
-    EXPECT_EQ(AttributeReadPlanKind::StaticMethodGet, cache.plan.kind);
-    check_pair(child, function, Value::not_present());
+    ASSERT_TRUE(cache(load.value()).matches(global(L"static")));
+    EXPECT_EQ(AttributeReadPlanKind::StaticMethodGet,
+              cache(load.value()).plan.kind);
+    check_pair(global(L"Child"), global(L"function"), Value::not_present());
 
-    ASSERT_TRUE(cache.matches(child));
-    auto *base = native_cast<ClassObject>(global(L"Base"));
-    Shape *shape = base->get_shape();
-    auto method_name = interned_string(L"method");
-    ASSERT_TRUE(
-        base->set_own_property(method_name, global(L"wrapped")).value());
-    EXPECT_EQ(shape, base->get_shape());
-    EXPECT_FALSE(cache.matches(child));
-    for(Value receiver: {child, instance})
+    ASSERT_TRUE(cache(load.value()).matches(global(L"Child")));
+    auto base = [&] { return native_cast<ClassObject>(global(L"Base")); };
+    auto set_method = [&](Value value) {
+        return base()
+            ->set_own_property(interned_string(L"method"), value)
+            .value();
+    };
+    Shape *shape = base()->get_shape();
+    ASSERT_TRUE(set_method(global(L"wrapped")));
+    EXPECT_EQ(shape, base()->get_shape());
+    EXPECT_FALSE(cache(load.value()).matches(global(L"Child")));
+    for(const wchar_t *receiver: {L"Child", L"instance"})
     {
-        Value result = thread->call_clovervm_function(load.value(), receiver,
-                                                      Value::False());
+        Value result = thread->call_clovervm_function(
+            load.value(), global(receiver), Value::False());
         ASSERT_TRUE(has_native_layout<BoundMethod>(result));
-        auto *bound = native_cast<BoundMethod>(result);
-        EXPECT_EQ(function, bound->callable());
-        EXPECT_EQ(child, bound->receiver());
+        BoundMethod *bound = native_cast<BoundMethod>(result);
+        EXPECT_EQ(global(L"function"), bound->callable());
+        EXPECT_EQ(global(L"Child"), bound->receiver());
         EXPECT_EQ(Value::not_present(),
-                  thread->call_clovervm_function(load.value(), receiver,
+                  thread->call_clovervm_function(load.value(), global(receiver),
                                                  Value::True()));
     }
-    EXPECT_FALSE(cache.matches(child));
+    EXPECT_FALSE(cache(load.value()).matches(global(L"Child")));
 
-    ASSERT_TRUE(base->set_own_property(method_name, Value::None()).value());
-    check_pair(child, Value::None(), Value::not_present());
-    ASSERT_TRUE(
-        base->set_own_property(method_name, Value::NotImplemented()).value());
-    check_pair(child, Value::NotImplemented(), Value::not_present());
+    ASSERT_TRUE(set_method(Value::None()));
+    check_pair(global(L"Child"), Value::None(), Value::not_present());
+    ASSERT_TRUE(set_method(Value::NotImplemented()));
+    check_pair(global(L"Child"), Value::NotImplemented(), Value::not_present());
 
-    ASSERT_TRUE(base->set_own_property(method_name, function).value());
-    check_pair(child, function, Value::not_present());
-    EXPECT_TRUE(cache.matches(child));
+    ASSERT_TRUE(set_method(global(L"function")));
+    check_pair(global(L"Child"), global(L"function"), Value::not_present());
+    EXPECT_TRUE(cache(load.value()).matches(global(L"Child")));
 
     auto name =
         context.vm().get_or_create_interned_string_value(L"<attribute-load>");
@@ -11727,7 +11977,8 @@ with_property = WithProperty()
         &context.vm(), nullptr, context.vm().global_builtins_module(),
         thread->make_internal_raw<Scope>(nullptr), name);
     attr_builder.configure_positional_function(1);
-    uint8_t attr_name = attr_builder.allocate_constant(method_name).value();
+    uint8_t attr_name =
+        attr_builder.allocate_constant(interned_string(L"method")).value();
     attr_builder.emit_load_attr(0, 0, attr_name).value();
     attr_builder.emit_return(0).value();
     CodeObject *attr_code = attr_builder.finalize().value();
@@ -11736,32 +11987,34 @@ with_property = WithProperty()
                     TValue<CodeObject>::from_oop(attr_code),
                     Optional<TValue<String>>::none()));
 
-    Value mutable_protocol = global(L"MutableProtocol");
-    Value candidate = global(L"candidate");
-    check_pair(mutable_protocol, candidate, Value::not_present());
-    EXPECT_FALSE(cache.matches(mutable_protocol));
+    check_pair(global(L"MutableProtocol"), global(L"candidate"),
+               Value::not_present());
+    EXPECT_FALSE(cache(load.value()).matches(global(L"MutableProtocol")));
     for(int i = 0; i < 2; ++i)
     {
-        EXPECT_EQ(candidate, thread->call_clovervm_function(load_attr.value(),
-                                                            mutable_protocol));
+        Value result = thread->call_clovervm_function(
+            load_attr.value(), global(L"MutableProtocol"));
+        EXPECT_EQ(global(L"candidate"), result);
     }
-    EXPECT_FALSE(attr_code->inline_caches.attribute_read_caches[0].matches(
-        mutable_protocol));
+    EXPECT_FALSE(cache(load_attr.value()).matches(global(L"MutableProtocol")));
     EXPECT_EQ(Value::None(), thread->call_clovervm_function(
                                  TValue<Function>::from_value_assumed(
                                      global(L"install_getter"))));
-    check_pair(mutable_protocol, Value::from_smi(42), Value::not_present());
-    EXPECT_EQ(Value::from_smi(42), thread->call_clovervm_function(
-                                       load_attr.value(), mutable_protocol));
+    check_pair(global(L"MutableProtocol"), Value::from_smi(42),
+               Value::not_present());
+    EXPECT_EQ(Value::from_smi(42),
+              thread->call_clovervm_function(load_attr.value(),
+                                             global(L"MutableProtocol")));
 
-    Value with_property = global(L"with_property");
-    check_pair(with_property, Value::from_smi(7), Value::not_present());
-    ASSERT_TRUE(cache.matches(with_property));
+    check_pair(global(L"with_property"), Value::from_smi(7),
+               Value::not_present());
+    ASSERT_TRUE(cache(load.value()).matches(global(L"with_property")));
     EXPECT_EQ(Value::None(), thread->call_clovervm_function(
                                  TValue<Function>::from_value_assumed(
                                      global(L"replace_property_getter"))));
-    EXPECT_TRUE(cache.matches(with_property));
-    check_pair(with_property, Value::from_smi(8), Value::not_present());
+    EXPECT_TRUE(cache(load.value()).matches(global(L"with_property")));
+    check_pair(global(L"with_property"), Value::from_smi(8),
+               Value::not_present());
 
     MethodLoadTestCode none_test =
         make_method_load_test_code(context, L"__str__");
@@ -11892,9 +12145,9 @@ failing = Failing()
     EXPECT_EQ(Value::from_smi(42),
               thread->call_clovervm_function(load.value(), global(L"outer"),
                                              Value::False()));
-    EXPECT_EQ(global(L"failure"),
-              thread->call_clovervm_function(load.value(), global(L"failing"),
-                                             Value::False()));
+    Value failure = thread->call_clovervm_function(
+        load.value(), global(L"failing"), Value::False());
+    EXPECT_EQ(global(L"failure"), failure);
     EXPECT_FALSE(thread->has_pending_exception());
 }
 
@@ -12007,6 +12260,7 @@ class ClassMethod:
                                                 interned_string(name));
     };
 
+    context.vm().set_fire_every_safepoint_for_testing(true);
     for(Bytecode opcode:
         {Bytecode::CallMethodPositional, Bytecode::CallMethodKeyword})
     {
@@ -12042,11 +12296,12 @@ class ClassMethod:
 
         auto check_call = [&](Value base, Value first, int32_t second,
                               uint32_t cache_count) {
+            StackRoot<> expected(thread, first);
             Value result = thread->call_clovervm_function(call.value(), base);
             ASSERT_TRUE(has_native_layout<Tuple>(result));
             auto *tuple = native_cast<Tuple>(result);
             ASSERT_EQ(3u, tuple->size());
-            EXPECT_EQ(first, tuple->item_unchecked(0));
+            EXPECT_EQ(expected.value(), tuple->item_unchecked(0));
             EXPECT_EQ(Value::from_smi(second), tuple->item_unchecked(1));
             EXPECT_EQ(Value::from_smi(keyword ? 13 : 0),
                       tuple->item_unchecked(2));
@@ -12056,17 +12311,17 @@ class ClassMethod:
                     : test.code->inline_caches.function_call_caches[0].n_args;
             EXPECT_EQ(cache_count, cached_count);
         };
-        Value bound = global(L"bound");
-        Value plain = global(L"plain");
-        Value holder = global(L"holder");
+        StackRoot<> bound(thread, global(L"bound"));
+        StackRoot<> plain(thread, global(L"plain"));
+        StackRoot<> holder(thread, global(L"holder"));
+        check_call(bound.value(), bound.value(), 7, 2);
+        check_call(bound.value(), bound.value(), 7, 2);
+        check_call(plain.value(), Value::from_smi(7), 99, 1);
+        check_call(plain.value(), Value::from_smi(7), 99, 1);
+        check_call(bound.value(), bound.value(), 7, 2);
+        check_call(holder.value(), global(L"callable_value"), 7, 1);
+        check_call(holder.value(), global(L"callable_value"), 7, 1);
         Value cls = global(L"ClassMethod");
-        check_call(bound, bound, 7, 2);
-        check_call(bound, bound, 7, 2);
-        check_call(plain, Value::from_smi(7), 99, 1);
-        check_call(plain, Value::from_smi(7), 99, 1);
-        check_call(bound, bound, 7, 2);
-        check_call(holder, global(L"callable_value"), 7, 1);
-        check_call(holder, global(L"callable_value"), 7, 1);
         check_call(cls, cls, 7, 1);
     }
 }
@@ -12096,6 +12351,7 @@ def plain_keyword(*, flag):
                                                 interned_string(name));
     };
 
+    context.vm().set_fire_every_safepoint_for_testing(true);
     for(Bytecode opcode:
         {Bytecode::CallMethodPositional, Bytecode::CallMethodKeyword})
     {
@@ -12106,12 +12362,12 @@ def plain_keyword(*, flag):
             thread, thread->make_object_value<Function>(
                         TValue<CodeObject>::from_oop(test.code),
                         Optional<TValue<String>>::none()));
-        Value bound = global(keyword ? L"bound_keyword" : L"bound_positional");
-        Value plain = global(keyword ? L"plain_keyword" : L"plain_positional");
+        StackRoot<> bound(
+            thread, global(keyword ? L"bound_keyword" : L"bound_positional"));
         for(int i = 0; i < 2; ++i)
         {
-            Value result = thread->call_clovervm_function(call.value(), bound,
-                                                          Value::None());
+            Value result = thread->call_clovervm_function(
+                call.value(), bound.value(), Value::None());
             if(keyword)
             {
                 ASSERT_TRUE(has_native_layout<Tuple>(result));
@@ -12125,6 +12381,7 @@ def plain_keyword(*, flag):
                 EXPECT_EQ(Value::None(), result);
             }
         }
+        Value plain = global(keyword ? L"plain_keyword" : L"plain_positional");
         EXPECT_EQ(Value::from_smi(keyword ? 13 : 11),
                   thread->call_clovervm_function(call.value(), plain,
                                                  Value::not_present()));
@@ -12149,10 +12406,11 @@ second = Receiver()
 )")};
     ASSERT_FALSE(
         thread->run_clovervm_code_object(module.get()).is_exception_marker());
-    Value first = load_global_from_module_for_test(module.get(),
-                                                   interned_string(L"first"));
-    Value second = load_global_from_module_for_test(module.get(),
-                                                    interned_string(L"second"));
+    StackRoot<> first(thread, load_global_from_module_for_test(
+                                  module.get(), interned_string(L"first")));
+    StackRoot<> second(thread, load_global_from_module_for_test(
+                                   module.get(), interned_string(L"second")));
+    context.vm().set_fire_every_safepoint_for_testing(true);
 
     struct TestCase
     {
@@ -12174,14 +12432,15 @@ second = Receiver()
                         Optional<TValue<String>>::none()));
         const KeywordCallInlineCache &cache =
             test.code->inline_caches.keyword_call_caches[0];
-        for(Value receiver: {first, second, first})
+        for(Borrowed<Value> receiver:
+            {first.borrow(), second.borrow(), first.borrow()})
         {
             Value result =
-                thread->call_clovervm_function(call.value(), receiver);
+                thread->call_clovervm_function(call.value(), receiver.value());
             ASSERT_TRUE(has_native_layout<Tuple>(result));
             auto *tuple = native_cast<Tuple>(result);
             ASSERT_EQ(5u, tuple->size());
-            EXPECT_EQ(receiver, tuple->item_unchecked(0));
+            EXPECT_EQ(receiver.value(), tuple->item_unchecked(0));
             EXPECT_EQ(Value::from_smi(7), tuple->item_unchecked(1));
             EXPECT_EQ(Value::from_smi(8), tuple->item_unchecked(2));
             EXPECT_EQ(Value::from_smi(13), tuple->item_unchecked(3));
@@ -12278,6 +12537,8 @@ def caller():
 
 def moved_caller():
     pass
+inputs = (original, replacement)
+
 )")};
     ASSERT_FALSE(
         thread->run_clovervm_code_object(module.get()).is_exception_marker());
@@ -12286,6 +12547,8 @@ def moved_caller():
         return load_global_from_module_for_test(module.get(),
                                                 interned_string(name));
     };
+    StackRoot<TValue<Tuple>> inputs(
+        thread, TValue<Tuple>::from_value_assumed(global(L"inputs")));
     StackRoot<> operand(thread, global(L"operand"));
     StackRoot<> unused1(thread, Value::not_present());
     StackRoot<> unused2(thread, Value::not_present());
@@ -12294,12 +12557,11 @@ def moved_caller():
     {
         CodeObject *from;
         CodeObject *to;
-        Value original;
-        Value replacement;
+        Borrowed<TValue<Tuple>> inputs;
     } rewrite{
         global(L"caller").get_ptr<Function>()->code_object.extract(),
         global(L"moved_caller").get_ptr<Function>()->code_object.extract(),
-        global(L"original"), global(L"replacement")};
+        inputs.borrow()};
     const uint32_t offset = bytecode_length(Bytecode::Enter);
     ASSERT_NE(rewrite.from->interpreted_pc_for_offset(offset),
               rewrite.to->interpreted_pc_for_offset(offset));
@@ -12326,17 +12588,18 @@ def moved_caller():
         ASSERT_TRUE(selected.is_found());
         CodeObject *code = rewrite.from;
         const uint8_t *pc = code->interpreted_pc_for_offset(offset);
-        Value accumulator = rewrite.original;
+        Value accumulator = inputs.extract()->item_unchecked(0);
         context.vm().set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
                uint32_t, const PublishedFrameState &) {
                 auto &state = *static_cast<Rewrite *>(opaque);
+                Tuple *cells = state.inputs.extract();
                 thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                     HeapObject *object = slot.load_pointer();
                     if(object == state.from)
                         slot.rewrite_pointer(state.to);
-                    else if(object == state.original.as.ptr)
-                        slot.rewrite_pointer(state.replacement.as.ptr);
+                    else if(object == cells->item_unchecked(0).as.ptr)
+                        slot.rewrite_pointer(cells->item_unchecked(1).as.ptr);
                 });
             },
             &rewrite);
@@ -12347,7 +12610,7 @@ def moved_caller():
         EXPECT_EQ(test_case.outcome, result.outcome);
         EXPECT_EQ(rewrite.to, code);
         EXPECT_EQ(rewrite.to->interpreted_pc_for_offset(offset), pc);
-        EXPECT_EQ(rewrite.replacement, accumulator);
+        EXPECT_EQ(inputs.extract()->item_unchecked(1), accumulator);
         if(test_case.exception != nullptr)
         {
             EXPECT_TRUE(result.value.is_exception_marker());
@@ -12427,6 +12690,8 @@ def run():
     assert key + target
     target[key] = value
     return True
+inputs = (key, value, new_key, new_value)
+
 )"));
     ASSERT_NE(nullptr, module.get());
     ASSERT_FALSE(
@@ -12435,13 +12700,14 @@ def run():
         return load_global_from_module_for_test(module.get(),
                                                 interned_string(name));
     };
+    StackRoot<TValue<Tuple>> inputs(
+        thread, TValue<Tuple>::from_value_assumed(global(L"inputs")));
     struct Observation
     {
         TValue<String> callback;
-        Value key, value, new_key, new_value;
+        Borrowed<TValue<Tuple>> inputs;
         int bindings = 0;
-    } observed{interned_string(L"bind_arguments"), global(L"key"),
-               global(L"value"), global(L"new_key"), global(L"new_value")};
+    } observed{interned_string(L"bind_arguments"), inputs.borrow()};
     auto run = TValue<Function>::from_value_assumed(global(L"run"));
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
@@ -12452,14 +12718,15 @@ def run():
                 return;
 
             ++state.bindings;
+            Tuple *cells = state.inputs.extract();
             // Rewrite only native slots so the hook must reload its arguments
             // from the roots even when the frame still holds the old values.
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 HeapObject *object = slot.load_pointer();
-                if(object == state.key.as.ptr)
-                    slot.rewrite_pointer(state.new_key.as.ptr);
-                else if(object == state.value.as.ptr)
-                    slot.rewrite_pointer(state.new_value.as.ptr);
+                if(object == cells->item_unchecked(0).as.ptr)
+                    slot.rewrite_pointer(cells->item_unchecked(2).as.ptr);
+                else if(object == cells->item_unchecked(1).as.ptr)
+                    slot.rewrite_pointer(cells->item_unchecked(3).as.ptr);
             });
         },
         &observed);
@@ -12505,6 +12772,8 @@ replacement_y.marker = 9
 def retry(x, y):
     x += y
     return x
+inputs = (x, y, replacement_x, replacement_y)
+
 )")};
     ASSERT_FALSE(
         thread->run_clovervm_code_object(module.get()).is_exception_marker());
@@ -12512,35 +12781,31 @@ def retry(x, y):
         return load_global_from_module_for_test(module.get(),
                                                 interned_string(name));
     };
+    StackRoot<TValue<Tuple>> inputs(
+        thread, TValue<Tuple>::from_value_assumed(global(L"inputs")));
     auto retry = TValue<Function>::from_value_assumed(global(L"retry"));
     struct Observation
     {
         CodeObject *retry;
         TValue<String> callback;
-        Value x;
-        Value y;
-        Value replacement_x;
-        Value replacement_y;
+        Borrowed<TValue<Tuple>> inputs;
         Value *saved_y = nullptr;
         bool rewrote = false;
     } observed{retry.extract()->code_object.extract(),
-               interned_string(L"bind_retry"),
-               global(L"x"),
-               global(L"y"),
-               global(L"replacement_x"),
-               global(L"replacement_y")};
+               interned_string(L"bind_retry"), inputs.borrow()};
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value accumulator, Value *,
            CodeObject *code, uint32_t offset,
            const PublishedFrameState &record) {
             auto &state = *static_cast<Observation *>(opaque);
+            Tuple *cells = state.inputs.extract();
             if(code == state.retry &&
                accumulator.is_not_implemented_singleton() &&
                Bytecode(code->code[offset]) ==
                    Bytecode::CheckOperatorNotImplemented)
             {
                 state.saved_y = record.frame_low();
-                EXPECT_EQ(state.y, *state.saved_y);
+                EXPECT_EQ(cells->item_unchecked(1), *state.saved_y);
             }
             if(code->name.value() != state.callback ||
                offset != bytecode_length(Bytecode::Enter))
@@ -12549,25 +12814,25 @@ def retry(x, y):
             }
             ASSERT_NE(nullptr, state.saved_y);
             auto rewrite = [&](HeapReferenceSlot slot) {
-                if(slot.load_pointer() == state.x.as.ptr)
+                if(slot.load_pointer() == cells->item_unchecked(0).as.ptr)
                 {
-                    slot.rewrite_pointer(state.replacement_x.as.ptr);
+                    slot.rewrite_pointer(cells->item_unchecked(2).as.ptr);
                 }
-                else if(slot.load_pointer() == state.y.as.ptr)
+                else if(slot.load_pointer() == cells->item_unchecked(1).as.ptr)
                 {
-                    slot.rewrite_pointer(state.replacement_y.as.ptr);
+                    slot.rewrite_pointer(cells->item_unchecked(3).as.ptr);
                 }
             };
             visit_managed_frame_root_slots(*thread, record, rewrite);
             thread->visit_published_root_slots(rewrite);
             thread->visit_native_root_slots(rewrite);
-            EXPECT_EQ(state.replacement_y, *state.saved_y);
+            EXPECT_EQ(cells->item_unchecked(3), *state.saved_y);
             state.rewrote = true;
         },
         &observed);
     context.vm().set_fire_every_safepoint_for_testing(true);
     Value result =
-        thread->call_clovervm_function(retry, observed.x, observed.y);
+        thread->call_clovervm_function(retry, global(L"x"), global(L"y"));
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_TRUE(observed.rewrote);
     EXPECT_EQ(Value::from_smi(79), result);
@@ -12881,7 +13146,7 @@ struct TruthinessSafepointCheck
 {
     CodeObject *callback;
     CodeObject *caller;
-    Value receiver;
+    Borrowed<Value> receiver;
     bool saves_receiver;
     size_t observations = 0;
 };
@@ -12905,11 +13170,12 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
               fp + FrameHeaderSize + code->get_padded_n_parameters());
     EXPECT_LE(record.frame_low(), prefix - 2);
     EXPECT_EQ(Value::from_smi(int64_t(TruthResultKind::Bool)), prefix[0]);
-    EXPECT_EQ(check.saves_receiver ? check.receiver : Value::not_present(),
+    EXPECT_EQ(check.saves_receiver ? check.receiver.value()
+                                   : Value::not_present(),
               prefix[-1]);
-    EXPECT_EQ(check.receiver, prefix[-2]);
+    EXPECT_EQ(check.receiver.value(), prefix[-2]);
     auto roots = cl::test::collect_thread_roots(*thread);
-    EXPECT_TRUE(roots.contains(check.receiver.as.ptr));
+    EXPECT_TRUE(roots.contains(check.receiver.value().as.ptr));
     ++check.observations;
 }
 
@@ -12931,7 +13197,7 @@ TEST(Interpreter,
         context, Bytecode::ToBool, receiver.value());
     TruthinessSafepointCheck check{
         method.get_ptr<Function>()->code_object.extract(), caller,
-        receiver.value(), false};
+        receiver.borrow(), false};
     context.vm().set_safepoint_callback_for_testing(
         check_truthiness_callback_roots, &check);
     context.vm().set_fire_every_safepoint_for_testing(true);
@@ -13206,20 +13472,23 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
             Value::from_oop(context.thread()->class_of_value(receiver.value())),
             interned_string(L"__bool__"));
         ASSERT_TRUE(has_native_layout<Function>(method));
+        CodeObject *callback =
+            method.get_ptr<Function>()->code_object.extract();
         for(Bytecode opcode: {Bytecode::JumpIfTrue, Bytecode::JumpIfFalse})
         {
             CodeObject *caller = make_conditional_truthiness_code(
                 context, opcode, receiver.value());
-            TruthinessSafepointCheck check{
-                method.get_ptr<Function>()->code_object.extract(), caller,
-                receiver.value(), true};
+            TruthinessSafepointCheck check{callback, caller, receiver.borrow(),
+                                           true};
             context.vm().set_safepoint_callback_for_testing(
                 check_truthiness_callback_roots, &check);
             context.vm().set_fire_every_safepoint_for_testing(true);
-            EXPECT_EQ(receiver.value(),
-                      context.thread()->run_clovervm_code_object(caller));
-            EXPECT_EQ(receiver.value(),
-                      context.thread()->run_clovervm_code_object(caller));
+            for(int attempt = 0; attempt < 2; ++attempt)
+            {
+                Value result =
+                    context.thread()->run_clovervm_code_object(caller);
+                EXPECT_EQ(receiver.value(), result);
+            }
             EXPECT_GT(check.observations, 0u);
             context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
             std::string printed = fmt::to_string(*caller);
@@ -13963,26 +14232,31 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        CodeObject *module = context.compile_file(
-            is_init ? L"class Target:\n"
-                      L"    def __init__(self, value=71): pass\n"
-                      L"def invoke(): return Target()\n"
-                    : L"class Target:\n"
-                      L"    def __new__(cls, value=71): return cls, value\n"
-                      L"def invoke(): return Target()\n");
-        ASSERT_FALSE(
-            thread->run_clovervm_code_object(module).is_exception_marker());
-        Value cls_value = load_global_from_module_for_test(
-            module, interned_string(L"Target"));
-        auto invoke = TValue<Function>::from_value_assumed(
-            load_global_from_module_for_test(module,
-                                             interned_string(L"invoke")));
-        auto *cls = native_cast<ClassObject>(cls_value);
-        ASSERT_FALSE(
-            thread->call_clovervm_function(invoke).is_exception_marker());
-        ASSERT_NE(nullptr, cls->current_constructor_thunk());
+        StackHeapRoot<CodeObject> module(
+            thread,
+            context.compile_file(
+                is_init ? L"class Target:\n"
+                          L"    def __init__(self, value=71): pass\n"
+                          L"def invoke(): return Target()\n"
+                        : L"class Target:\n"
+                          L"    def __new__(cls, value=71): return cls, value\n"
+                          L"def invoke(): return Target()\n"));
+        ASSERT_FALSE(thread->run_clovervm_code_object(module.get())
+                         .is_exception_marker());
+        StackRoot<TValue<ClassObject>> cls(
+            thread, TValue<ClassObject>::from_value_assumed(
+                        load_global_from_module_for_test(
+                            module.get(), interned_string(L"Target"))));
+        StackRoot<TValue<Function>> invoke(
+            thread, TValue<Function>::from_value_assumed(
+                        load_global_from_module_for_test(
+                            module.get(), interned_string(L"invoke"))));
+        context.vm().set_fire_every_safepoint_for_testing(true);
+        ASSERT_FALSE(thread->call_clovervm_function(invoke.value())
+                         .is_exception_marker());
+        ASSERT_NE(nullptr, cls.extract()->current_constructor_thunk());
         CodeObject *plain_thunk =
-            cls->current_constructor_thunk()->code_object.extract();
+            cls.extract()->current_constructor_thunk()->code_object.extract();
 
         // Exact instruction bytes for the two existing two-parameter thunks.
         std::vector<uint8_t> expected =
@@ -14055,7 +14329,8 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
             builder.emit_lda_none(0).value();
         }
         builder.emit_return(0).value();
-        CodeObject *target_code = builder.finalize().value();
+        StackHeapRoot<CodeObject> target_code(thread,
+                                              builder.finalize().value());
         StackRoot<TValue<Tuple>> closure(thread,
                                          thread->make_object_value<Tuple>(1));
         auto cell = thread->make_object_value<Cell>(Value::from_smi(37));
@@ -14065,17 +14340,18 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         defaults.extract()->initialize_item_unchecked(0, Value::from_smi(73));
         StackRoot<TValue<Function>> target(
             thread, thread->make_object_value<Function>(
-                        TValue<CodeObject>::from_oop(target_code),
+                        TValue<CodeObject>::from_oop(target_code.get()),
                         Optional<TValue<String>>::none(),
                         Optional<TValue<Tuple>>::some(defaults.value()),
                         Optional<TValue<Tuple>>::some(closure.value())));
-        ASSERT_TRUE(store_attr(cls_value, method, target.raw_value()).value());
+        ASSERT_TRUE(
+            store_attr(cls.raw_value(), method, target.raw_value()).value());
 
-        Value result = thread->call_clovervm_function(invoke);
+        Value result = thread->call_clovervm_function(invoke.value());
         ASSERT_FALSE(result.is_exception_marker());
         if(is_init)
         {
-            ASSERT_EQ(cls, thread->class_of_value(result));
+            ASSERT_EQ(cls.extract(), thread->class_of_value(result));
             result = load_attr(result, captured_name);
         }
         ASSERT_TRUE(has_native_layout<Tuple>(result));
@@ -14085,17 +14361,17 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         EXPECT_EQ(Value::from_smi(73), fields->item_unchecked(1));
         if(!is_init)
         {
-            EXPECT_EQ(cls_value, fields->item_unchecked(2));
+            EXPECT_EQ(cls.raw_value(), fields->item_unchecked(2));
         }
 
-        ASSERT_NE(nullptr, cls->current_constructor_thunk());
+        ASSERT_NE(nullptr, cls.extract()->current_constructor_thunk());
         CodeObject *closure_thunk =
-            cls->current_constructor_thunk()->code_object.extract();
+            cls.extract()->current_constructor_thunk()->code_object.extract();
         expected.insert(expected.begin() + (is_init ? 12 : 9),
                         {uint8_t(Bytecode::LdaConstant), 2});
         EXPECT_EQ(expected, closure_thunk->code);
         ASSERT_EQ(3u, closure_thunk->constant_table.size());
-        EXPECT_EQ(Value::from_oop(target_code),
+        EXPECT_EQ(Value::from_oop(target_code.get()),
                   closure_thunk->constant_table[1].value());
         EXPECT_EQ(target.raw_value(), closure_thunk->constant_table[2].value());
     }

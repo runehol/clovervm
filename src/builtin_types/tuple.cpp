@@ -100,19 +100,21 @@ namespace cl
                 L"TypeError", L"tuple.__repr__ expects a tuple receiver");
         }
 
-        Tuple *tuple = self.get_ptr<Tuple>();
+        StackRoot<TValue<Tuple>> tuple(thread,
+                                       TValue<Tuple>::from_value_assumed(self));
+        const size_t count = tuple.extract()->size();
         StringBuilder builder;
         builder.append_char(L'(');
-        for(size_t idx = 0; idx < tuple->size(); ++idx)
+        for(size_t idx = 0; idx < count; ++idx)
         {
             if(idx != 0)
             {
                 builder.append_c_str(L", ");
             }
             CL_PROPAGATE_EXCEPTION(
-                builder.append_repr(tuple->item_unchecked(idx)));
+                builder.append_repr(tuple.extract()->item_unchecked(idx)));
         }
-        if(tuple->size() == 1)
+        if(count == 1)
         {
             builder.append_char(L',');
         }

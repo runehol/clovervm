@@ -1,4 +1,5 @@
 #include "gc/clover_heap_adapter.h"
+#include "gc_test_helpers.h"
 #include "import_system/module_global.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
@@ -113,7 +114,9 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
             auto &state = *static_cast<Observation *>(opaque);
             ++state.polls;
             EXPECT_TRUE(marks.is_marked(state.canonical));
-            EXPECT_TRUE(marks.is_marked(state.mro));
+            ASSERT_NE(nullptr, state.mro);
+            state.mro = test::trace_survivor(marks, state.mro);
+            ASSERT_NE(nullptr, state.mro);
             EXPECT_FALSE(marks.is_marked(state.unrelated));
         },
         &observed);
@@ -125,7 +128,9 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
     EXPECT_EQ(Value::from_smi(42), result);
     EXPECT_TRUE(builtins->get_own_property(name).is_not_present());
     EXPECT_EQ(canonical, vm.builtin_class_by_name(name));
-    EXPECT_EQ(mro, canonical->get_mro_value());
+    ASSERT_NE(nullptr, observed.mro);
+    EXPECT_EQ(Value::from_oop(static_cast<Tuple *>(observed.mro)),
+              canonical->get_mro_value());
 }
 
 TEST(BuiltinClassRoots, FollowsOutgoingReferencesAndHandlesCycles)

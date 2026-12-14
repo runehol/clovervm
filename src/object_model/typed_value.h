@@ -242,6 +242,7 @@ namespace cl
         };
 
     public:
+        using value_type = T;
         using semantic_type = typename T::semantic_type;
 
         static_assert(!std::is_same_v<semantic_type, None>);

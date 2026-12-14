@@ -500,29 +500,32 @@ namespace cl
                                              loader, spec, file);
     }
 
-    ModuleObject *ThreadState::make_main_module(Value file)
+    TValue<ModuleObject> ThreadState::make_main_module(Value file)
     {
         ActivationScope activation_scope(this);
 
-        TValue<String> main_name =
-            machine->get_or_create_interned_string_value(L"__main__");
-        ModuleObject *module = make_module_object(
-            main_name, machine->global_builtins_module().raw_value(),
-            Value::None(), Value::None(), Value::None(), Value::None(), file);
+        StackRoot<TValue<String>> main_name(
+            this, machine->get_or_create_interned_string_value(L"__main__"));
+        StackRoot<TValue<ModuleObject>> module(
+            this,
+            TValue<ModuleObject>::from_oop(make_module_object(
+                main_name.value(),
+                machine->global_builtins_module().raw_value(), Value::None(),
+                Value::None(), Value::None(), Value::None(), file)));
 
-        Expected<void> stored =
-            machine->imported_modules().extract()->set_item_for_str(
-                this, main_name, Value::from_oop(module));
+        Expected<void> stored = Dict::set_item(
+            this, machine->imported_modules(), main_name.borrow().raw_borrow(),
+            module.borrow().raw_borrow());
         assert(!stored.has_exception());
         (void)stored;
-        return module;
+        return module.value();
     }
 
     Expected<CodeObject *> ThreadState::compile(const wchar_t *str,
                                                 StartRule start_rule)
     {
-        ModuleObject *module = make_main_module(Value::not_present());
-        return compile_in_module(str, start_rule, module,
+        TValue<ModuleObject> module = make_main_module(Value::not_present());
+        return compile_in_module(str, start_rule, module.extract(),
                                  LanguageMode::StandardsCompliant);
     }
 
@@ -534,8 +537,8 @@ namespace cl
 
         Value file =
             machine->get_or_create_interned_string_value(main_file).raw_value();
-        ModuleObject *module = make_main_module(file);
-        return compile_in_module(str, start_rule, module,
+        TValue<ModuleObject> module = make_main_module(file);
+        return compile_in_module(str, start_rule, module.extract(),
                                  LanguageMode::StandardsCompliant);
     }
 

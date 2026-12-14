@@ -310,7 +310,7 @@ namespace cl::jit
 
             test::VmTestContext context_;
             ThreadState::ActivationScope activation_scope_;
-            ModuleObject *module_ = nullptr;
+            StackHeapRoot<ModuleObject> module_{context_.thread()};
         };
 
     }  // namespace
@@ -1687,10 +1687,10 @@ def run():
     {
         struct Observation
         {
-            CodeObject *code = nullptr;
-            Value reader = Value::not_present();
+            CodeObject *code;
+            StackRoot<Value> reader;
             bool observed = false;
-        } observation;
+        };
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
 def make(value):
@@ -1712,12 +1712,11 @@ second_read = second[0]
         CodeObject *code = fixture.code_object(L"first_read");
         ASSERT_EQ(code, fixture.code_object(L"second_read"));
         ASSERT_FALSE(fixture.is_jit_compiled(L"first_read"));
-        ModuleObject *module = code->get_defining_module().extract();
-        Value original = module->get_own_property(interned_string(L"original"));
-        Value other = module->get_own_property(interned_string(L"other"));
-        Value replacement =
-            module->get_own_property(interned_string(L"replacement"));
-        observation.code = code;
+        auto global = [code](const wchar_t *name) {
+            return code->get_defining_module().extract()->get_own_property(
+                interned_string(name));
+        };
+        Observation observation{code, {fixture.thread(), Value::not_present()}};
         VirtualMachine *machine = fixture.thread()->get_machine();
         // The native entry adapter can poll before calling the reader.
         machine->set_fire_every_safepoint_for_testing(true);
@@ -1731,34 +1730,38 @@ second_read = second[0]
                     state.observed = true;
                     EXPECT_EQ(static_cast<uint8_t>(Bytecode::CopyFreeVars),
                               current->code[pc_offset]);
-                    EXPECT_EQ(state.reader, accumulator);
-                    EXPECT_EQ(state.reader, record.accumulator_or_not_present);
+                    EXPECT_EQ(state.reader.value(), accumulator);
+                    EXPECT_EQ(state.reader.value(),
+                              record.accumulator_or_not_present);
                 }
             },
             &observation);
 
-        auto check_read = [&](const wchar_t *name, Value expected) {
+        auto check_read = [&](const wchar_t *name,
+                              const wchar_t *expected_name) {
             SCOPED_TRACE(name);
-            observation.reader =
-                module->get_own_property(interned_string(name));
+            StackRoot<Value> expected(fixture.thread(), global(expected_name));
+            observation.reader = global(name);
             observation.observed = false;
-            EXPECT_EQ(expected, fixture.call(name));
+            Value result = fixture.call(name);
+            EXPECT_EQ(expected.value(), result);
             EXPECT_TRUE(observation.observed);
             EXPECT_FALSE(fixture.thread()->has_pending_exception());
         };
-        check_read(L"first_read", original);
+        check_read(L"first_read", L"original");
 
         ASSERT_TRUE(fixture.jit_compile(L"first_read"));
         ASSERT_TRUE(fixture.is_jit_compiled(L"second_read"));
         // The interpreted entry poll and compiled side exit both resume at
         // CopyFreeVars.
-        check_read(L"first_read", original);
-        check_read(L"second_read", other);
+        check_read(L"first_read", L"original");
+        check_read(L"second_read", L"other");
 
-        ASSERT_EQ(Value::None(), fixture.call(L"first_write", replacement));
+        ASSERT_EQ(Value::None(),
+                  fixture.call(L"first_write", global(L"replacement")));
         EXPECT_FALSE(fixture.is_jit_compiled(L"first_write"));
-        check_read(L"first_read", replacement);
-        check_read(L"second_read", other);
+        check_read(L"first_read", L"replacement");
+        check_read(L"second_read", L"other");
         machine->set_safepoint_callback_for_testing(nullptr, nullptr);
     }
 
@@ -1867,25 +1870,22 @@ def run(): return reduce(subtract, [10, 2, 3])
         {
             CodeObject *code;
             uint32_t copy_pc;
-            Value expected;
+            Borrowed<TValue<Function>> expected;
             bool observed = false;
         };
-        Observation observation{code, copy_pc, Value::not_present()};
         context.vm().set_fire_every_safepoint_for_testing(true);
-        context.vm().set_safepoint_callback_for_testing(
-            [](void *opaque, ThreadState *, Value accumulator, Value *,
-               CodeObject *current, uint32_t pc_offset,
-               const PublishedFrameState &record) {
-                auto &state = *static_cast<Observation *>(opaque);
-                if(current == state.code && pc_offset == state.copy_pc)
-                {
-                    state.observed = true;
-                    EXPECT_EQ(state.expected, accumulator);
-                    EXPECT_EQ(state.expected,
-                              record.accumulator_or_not_present);
-                }
-            },
-            &observation);
+        auto observe = [](void *opaque, ThreadState *, Value accumulator,
+                          Value *, CodeObject *current, uint32_t pc_offset,
+                          const PublishedFrameState &record) {
+            auto &state = *static_cast<Observation *>(opaque);
+            if(current == state.code && pc_offset == state.copy_pc)
+            {
+                state.observed = true;
+                EXPECT_EQ(state.expected.raw_value(), accumulator);
+                EXPECT_EQ(state.expected.raw_value(),
+                          record.accumulator_or_not_present);
+            }
+        };
 
         auto make_function = [&](int64_t captured) {
             auto cell =
@@ -1903,13 +1903,14 @@ def run(): return reduce(subtract, [10, 2, 3])
             {{thread, make_function(13)}, {thread, make_function(73)}}};
         for(size_t index = 0; index < functions.size(); ++index)
         {
-            observation.expected = functions[index].raw_value();
-            observation.observed = false;
+            Observation observation{code, copy_pc, functions[index].borrow()};
+            context.vm().set_safepoint_callback_for_testing(observe,
+                                                            &observation);
             EXPECT_EQ(Value::from_smi(index == 0 ? 13 : 73),
                       thread->call_clovervm_function(functions[index].value()));
+            context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
             EXPECT_TRUE(observation.observed);
         }
-        context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     }
 
     TEST(AArch64Execution, SideExitPollPreservesCallerRootsAndOperatorRetry)
@@ -2029,7 +2030,7 @@ def run(fail):
         struct Observation
         {
             CodeObject *code;
-            Value target;
+            StackRoot<TValue<Function>> target;
             bool observed = false;
         };
         PythonJitExecutionFixture fixture;
@@ -2045,9 +2046,11 @@ def probe():
 )");
         ASSERT_TRUE(fixture.jit_compile(L"contains_impl"));
         CodeObject *code = fixture.code_object(L"contains_impl");
+        Value target = code->get_defining_module().extract()->get_own_property(
+            interned_string(L"contains_impl"));
         Observation observation{
-            code, code->get_defining_module().extract()->get_own_property(
-                      interned_string(L"contains_impl"))};
+            code,
+            {fixture.thread(), TValue<Function>::from_value_assumed(target)}};
         fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
             true);
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
@@ -2061,8 +2064,9 @@ def probe():
                     return;
                 }
                 state.observed = true;
-                EXPECT_EQ(state.target, accumulator);
-                EXPECT_EQ(state.target, record.accumulator_or_not_present);
+                EXPECT_EQ(state.target.raw_value(), accumulator);
+                EXPECT_EQ(state.target.raw_value(),
+                          record.accumulator_or_not_present);
             },
             &observation);
 
@@ -2721,8 +2725,10 @@ def replace_equal():
             fixture.call(L"negate", operand.value().raw_value()));
         ASSERT_TRUE(has_native_layout<Float>(negated.raw_value()));
         EXPECT_DOUBLE_EQ(-2.5, negated.raw_value().get_ptr<Float>()->value());
-        EXPECT_EQ(operand.value().raw_value(),
-                  fixture.call(L"positive", operand.value().raw_value()));
+        fixture.thread()->get_machine()->safepoint_requests().request(
+            SafepointAction::Collection);
+        Value positive = fixture.call(L"positive", operand.raw_value());
+        EXPECT_EQ(operand.raw_value(), positive);
     }
 
     TEST(AArch64Execution,
@@ -2779,35 +2785,35 @@ def replace_equal():
             fixture.thread(), fixture.thread()->make_object_value<Float>(2.5));
         StackRoot<TValue<Float>> rhs(
             fixture.thread(), fixture.thread()->make_object_value<Float>(1.25));
-        Value lhs_value = lhs.value().raw_value();
-        Value rhs_value = rhs.value().raw_value();
 
-        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs_value,
-                                               rhs_value, Value::True()));
-        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs_value,
-                                               rhs_value, Value::False()));
-        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs_value, rhs_value,
-                                              Value::True()));
-        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs_value, rhs_value,
-                                              Value::False()));
+        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs.raw_value(),
+                                               rhs.raw_value(), Value::True()));
+        EXPECT_EQ(Value::False(),
+                  fixture.call(L"distinct", lhs.raw_value(), rhs.raw_value(),
+                               Value::False()));
+        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
+                                              rhs.raw_value(), Value::True()));
+        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
+                                              rhs.raw_value(), Value::False()));
 
         Observer distinct_observer;
         ASSERT_TRUE(fixture.jit_compile(
             L"distinct", JitCompilerOptions{&distinct_observer}));
         EXPECT_EQ(2u, distinct_observer.converted_parameter_count);
-        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs_value,
-                                               rhs_value, Value::True()));
-        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs_value,
-                                               rhs_value, Value::False()));
+        EXPECT_EQ(Value::False(), fixture.call(L"distinct", lhs.raw_value(),
+                                               rhs.raw_value(), Value::True()));
+        EXPECT_EQ(Value::False(),
+                  fixture.call(L"distinct", lhs.raw_value(), rhs.raw_value(),
+                               Value::False()));
 
         Observer aliased_observer;
         ASSERT_TRUE(fixture.jit_compile(L"aliased",
                                         JitCompilerOptions{&aliased_observer}));
         EXPECT_EQ(0u, aliased_observer.converted_parameter_count);
-        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs_value, rhs_value,
-                                              Value::True()));
-        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs_value, rhs_value,
-                                              Value::False()));
+        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
+                                              rhs.raw_value(), Value::True()));
+        EXPECT_EQ(Value::True(), fixture.call(L"aliased", lhs.raw_value(),
+                                              rhs.raw_value(), Value::False()));
     }
 
     TEST(AArch64Execution, ResumesInterpreterForStringAdditionSideExit)

@@ -23,10 +23,12 @@
 #include "memory/bump_heap.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
+#include "memory/root.h"
 #include "memory/safepoint_requests.h"
 #include "memory/slab_pool.h"
 #include "object_model/class_object.h"
 #include "object_model/heap_ptr.h"
+#include "object_model/member.h"
 #include "object_model/shape_key.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
@@ -158,7 +160,7 @@ namespace cl
         }
 
         Value get_range_builtin() const { return range_builtin; }
-        [[nodiscard]] Expected<TValue<Dict>> os_error_errno_map();
+        [[nodiscard]] Expected<Borrowed<TValue<Dict>>> os_error_errno_map();
         TValue<Function> hash_value_helper_function() const;
         TValue<Function> test_equal_helper_function() const;
         TValue<Function> ordering_helper_function(OrderingOp operation) const;
@@ -175,20 +177,20 @@ namespace cl
         TValue<Function> membership_iter_fallback_function() const;
         TValue<Function> membership_acquired_iterator_function() const;
         TValue<Function> membership_sequence_fallback_function() const;
-        TValue<ModuleObject> global_builtins_module() const
+        Borrowed<TValue<ModuleObject>> global_builtins_module() const
         {
-            assert(global_builtins_module_ != nullptr);
-            return TValue<ModuleObject>::from_oop(global_builtins_module_);
+            return global_builtins_module_.borrow().unwrap();
         }
-        TValue<ModuleObject> sys_module() const;
+        Borrowed<TValue<ModuleObject>> sys_module() const;
         TValue<ClassObject> buffered_reader_class() const;
         TValue<ClassObject> buffered_writer_class() const;
-        TValue<Dict> imported_modules() const;
+        Borrowed<TValue<Dict>> imported_modules() const;
         NativeLibraryHandleCache &native_library_handle_cache();
         void set_global_builtins_module(ModuleObject *module)
         {
             assert(module != nullptr);
-            global_builtins_module_ = module;
+            global_builtins_module_ = Optional<TValue<ModuleObject>>::some(
+                TValue<ModuleObject>::from_oop(module));
         }
 
         // Canonical builtin identities, independent of public module bindings.
@@ -490,6 +492,11 @@ namespace cl
         void install_bootstrap_string_class();
         void install_bootstrap_tuple_class(
             const std::vector<BuiltinClassDefinition> &builtin_classes);
+        Borrowed<TValue<ModuleObject>> builtin_implementation_module() const
+        {
+            return builtin_implementation_module_.borrow().unwrap();
+        }
+
         std::vector<BuiltinClassDefinition> initialize_builtin_types();
         void initialize_module_bootstrap(std::span<const std::wstring> argv);
         void initialize_builtins(std::span<const std::wstring> argv);
@@ -547,8 +554,7 @@ namespace cl
             clover_function_entry_adapters = {};
         CodeObject *native_module_initializer_layout_ = nullptr;
         Value range_builtin;
-        Optional<TValue<Dict>> os_error_errno_map_{
-            Optional<TValue<Dict>>::none()};
+        Member<Optional<TValue<Dict>>> os_error_errno_map_;
         Optional<TValue<Function>> hash_value_helper_function_;
         Optional<TValue<Function>> test_equal_helper_function_;
         std::array<Optional<TValue<Function>>, 4> ordering_helper_functions_;
@@ -567,10 +573,10 @@ namespace cl
         Optional<TValue<Function>> membership_iter_fallback_function_;
         Optional<TValue<Function>> membership_acquired_iterator_function_;
         Optional<TValue<Function>> membership_sequence_fallback_function_;
-        ModuleObject *global_builtins_module_ = nullptr;
-        ModuleObject *builtin_implementation_module_ = nullptr;
-        ModuleObject *sys_module_ = nullptr;
-        Dict *imported_modules_ = nullptr;
+        Member<Optional<TValue<ModuleObject>>> global_builtins_module_;
+        Member<Optional<TValue<ModuleObject>>> builtin_implementation_module_;
+        Member<Optional<TValue<ModuleObject>>> sys_module_;
+        Member<Optional<TValue<Dict>>> imported_modules_;
         std::unique_ptr<NativeLibraryHandleCache> native_library_handles_;
         bool fire_every_safepoint_for_testing_ = false;
         SafepointCallbackForTesting safepoint_callback_for_testing_ = nullptr;

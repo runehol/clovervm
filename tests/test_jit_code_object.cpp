@@ -1,5 +1,6 @@
 #include "bytecode/code_object.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc_test_helpers.h"
 #include "jit/code_cache.h"
 #include "jit/jit_code_object.h"
 #include "jit/jit_config.h"
@@ -94,23 +95,13 @@ namespace cl::jit
                 published.code(), test_interpreter_tail_entry_thunk(),
                 published.constant_pool(), published.tagged_value_count(),
                 published.encoded_code_size(), 0));
-        struct Observation
-        {
-            JitCodeObject *code;
-            String *constant;
-            bool visited = false;
-        } state{root.get(), child.extract()};
-        context.vm().set_safepoint_trace_observer_for_testing(
-            [](void *opaque, const gc::CloverHeapAdapter &marks) {
-                auto &observation = *static_cast<Observation *>(opaque);
-                observation.visited = true;
-                EXPECT_TRUE(marks.is_marked(observation.code));
-                EXPECT_TRUE(marks.is_marked(observation.constant));
-            },
-            &state);
-        EXPECT_TRUE(context.collect_at_safepoint());
-        context.vm().set_safepoint_trace_observer_for_testing(nullptr, nullptr);
-        EXPECT_TRUE(state.visited);
+        ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+            EXPECT_TRUE(marks.is_marked(root.get()));
+            HeapObject *constant = test::trace_survivor(marks, child.extract());
+            ASSERT_NE(nullptr, constant);
+            ASSERT_EQ(1u, root->tagged_values().size());
+            EXPECT_EQ(constant, root->tagged_values()[0].as.ptr);
+        }));
     }
 
     TEST(JitCodeObject, IsPublishedIntoCodeObjectSeparately)
@@ -166,15 +157,18 @@ namespace cl::jit
             thread, thread->make_object_value<String>(L"raw"));
         PublishedCode published =
             publish_test_code(thread->code_cache(), child.raw_value());
-        JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
-            published.code(), test_interpreter_tail_entry_thunk(),
-            published.constant_pool(), 0, published.encoded_code_size(), 0);
+        StackHeapRoot<JitCodeObject> jit_code(
+            thread, thread->make_internal_raw<JitCodeObject>(
+                        published.code(), test_interpreter_tail_entry_thunk(),
+                        published.constant_pool(), 0,
+                        published.encoded_code_size(), 0));
         size_t cells = 0;
-        visit_strong_reference_slots(jit_code,
+        visit_strong_reference_slots(jit_code.get(),
                                      [&](HeapReferenceSlot) { ++cells; });
         EXPECT_EQ(0u, cells);
+        const int64_t original_bits = child.raw_value().as.integer;
         ASSERT_TRUE(context.collect_at_safepoint());
-        EXPECT_EQ(child.raw_value(), published.tagged_values()[0]);
+        EXPECT_EQ(original_bits, published.tagged_values()[0].as.integer);
     }
 
     TEST(JitCodeObject, TracesOnlyTheTaggedPoolPrefix)
@@ -201,29 +195,33 @@ namespace cl::jit
         pool[1] = retained.value();
         ASSERT_TRUE(thread->code_cache().publish(allocation));
 
-        JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
-            allocation.code, test_interpreter_tail_entry_thunk(),
-            allocation.constant_pool(), 1, allocation.encoded_code_size(), 0);
+        StackHeapRoot<JitCodeObject> jit_code(
+            thread, thread->make_internal_raw<JitCodeObject>(
+                        allocation.code, test_interpreter_tail_entry_thunk(),
+                        allocation.constant_pool(), 1,
+                        allocation.encoded_code_size(), 0));
 
         TValue<String> replacement(
             thread->make_object_value<String>(L"replacement"));
         size_t cells = 0;
-        visit_strong_reference_slots(jit_code, [&](HeapReferenceSlot slot) {
-            ++cells;
-            EXPECT_EQ(string, slot.load_pointer());
-            slot.rewrite_pointer(replacement.extract());
-        });
+        visit_strong_reference_slots(
+            jit_code.get(), [&](HeapReferenceSlot slot) {
+                ++cells;
+                EXPECT_EQ(string, slot.load_pointer());
+                slot.rewrite_pointer(replacement.extract());
+            });
         EXPECT_EQ(1u, cells);
         EXPECT_EQ(replacement.raw_value(), pool[0]);
         // The untagged suffix deliberately contains pointer-looking bits.
         EXPECT_EQ(retained.value(), pool[1]);
-        visit_strong_reference_slots(jit_code, [&](HeapReferenceSlot slot) {
-            slot.rewrite_pointer(string);
-        });
+        visit_strong_reference_slots(
+            jit_code.get(),
+            [&](HeapReferenceSlot slot) { slot.rewrite_pointer(string); });
+        const int64_t original_bits = retained.value().as.integer;
         ASSERT_TRUE(context.collect_at_safepoint());
 
         EXPECT_EQ(retained.value(), pool[0]);
-        EXPECT_EQ(retained.value(), pool[1]);
+        EXPECT_EQ(original_bits, pool[1].as.integer);
     }
 
 }  // namespace cl::jit

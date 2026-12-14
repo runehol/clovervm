@@ -156,15 +156,18 @@ namespace cl
             Value number = args->item_unchecked(0);
             if(is_intlike_value(number))
             {
-                TValue<Dict> mapping =
+                StackRoot<> retained_number(thread, number);
+                Borrowed<TValue<Dict>> mapping =
                     CL_TRY(thread->get_machine()->os_error_errno_map());
                 // Use the same semantic lookup as Python dictionaries. In
                 // particular, even an unknown or huge int-subclass errno must
                 // run __hash__, and matching keys may run __eq__ and __bool__.
-                Dict::ItemResult result = CL_TRY(
-                    mapping.extract()->get_item_if_present(thread, number));
+                Dict::ItemResult result = CL_TRY(Dict::get_item_if_present(
+                    thread, mapping, retained_number.borrow()));
                 if(result.found)
                     return result.value;
+                return Value::from_oop(
+                    thread->class_for_native_layout(NativeLayoutId::OSError));
             }
         }
         return cls_value;
@@ -249,21 +252,21 @@ namespace cl
                          TValue<String> message, Value filename,
                          Value filename2)
     {
+        size_t count = !filename2.is_none() ? 5 : !filename.is_none() ? 3 : 2;
         StackRoot<TValue<String>> retained_message(thread, message);
         StackRoot<Value> retained_filename(thread, filename);
         StackRoot<Value> retained_filename2(thread, filename2);
         StackRoot<Value> number(
             thread, CL_TRY(int_value_from_int64(thread, error_number)));
-        TValue<Dict> mapping =
+        Borrowed<TValue<Dict>> mapping =
             CL_TRY(thread->get_machine()->os_error_errno_map());
-        Dict::ItemResult selected = CL_TRY(
-            mapping.extract()->get_item_if_present(thread, number.value()));
+        Dict::ItemResult selected =
+            CL_TRY(Dict::get_item_if_present(thread, mapping, number.borrow()));
         TValue<ClassObject> cls =
             selected.found
                 ? TValue<ClassObject>::from_value_assumed(selected.value)
                 : TValue<ClassObject>::from_oop(
                       thread->class_for_native_layout(NativeLayoutId::OSError));
-        size_t count = !filename2.is_none() ? 5 : !filename.is_none() ? 3 : 2;
         StackRoot<TValue<Tuple>> args(thread,
                                       thread->make_object_value<Tuple>(count));
         args.extract()->initialize_item_unchecked(0, number.value());
@@ -300,6 +303,7 @@ namespace cl
     static Value native_os_error_new(ThreadState *thread, Value cls, Value args,
                                      Value kwargs)
     {
+        StackRoot<> retained_args(thread, args);
         StackRoot<Value> selected(
             thread, prepare_os_error_new(thread, cls, args, kwargs));
         CL_PROPAGATE_EXCEPTION(selected.value());
@@ -307,8 +311,8 @@ namespace cl
             thread, allocate_default_os_error(
                         thread, TValue<ClassObject>::from_value_assumed(
                                     selected.value())));
-        CL_PROPAGATE_EXCEPTION(
-            finish_os_error_new(thread, object.raw_value(), args));
+        CL_PROPAGATE_EXCEPTION(finish_os_error_new(thread, object.raw_value(),
+                                                   retained_args.value()));
         return object.raw_value();
     }
 

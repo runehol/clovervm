@@ -2,6 +2,7 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/string_builder.h"
 #include "builtin_types/tuple.h"
+#include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
@@ -106,9 +107,10 @@ namespace cl
 
     static Value native_slice_repr(ThreadState *thread, Value self)
     {
-        (void)thread;
-        TValue<Slice> slice = CL_TRY(TValue<Slice>::from_value_or_raise(
-            self, L"TypeError", L"slice.__repr__ expects a slice receiver"));
+        StackRoot<TValue<Slice>> slice(
+            thread, CL_TRY(TValue<Slice>::from_value_or_raise(
+                        self, L"TypeError",
+                        L"slice.__repr__ expects a slice receiver")));
         StringBuilder builder;
         builder.append_c_str(L"slice(");
         CL_PROPAGATE_EXCEPTION(builder.append_repr(slice.extract()->start));

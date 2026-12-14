@@ -963,7 +963,8 @@ TEST(Shape, InstanceRejectsStoreToReadOnlyDescriptor)
     Shape *shape_with_readonly =
         cls->get_instance_root_shape()->derive_transition(
             a_name, ShapeTransitionVerb::Add, flags);
-    Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
+    StackHeapRoot<Instance> instance(
+        context.thread(), context.thread()->make_internal_raw<Instance>(cls));
     instance->set_shape(shape_with_readonly);
     StorageLocation location =
         shape_with_readonly->resolve_present_property(a_name);
@@ -974,7 +975,7 @@ TEST(Shape, InstanceRejectsStoreToReadOnlyDescriptor)
         instance->set_own_property(a_name, Value::from_smi(9)).value());
     EXPECT_EQ(Value::from_smi(7), instance->get_own_property(a_name));
     EXPECT_FALSE(
-        store_attr(Value::from_oop(instance), a_name, Value::from_smi(9))
+        store_attr(Value::from_oop(instance.get()), a_name, Value::from_smi(9))
             .value());
     EXPECT_EQ(Value::from_smi(7), instance->get_own_property(a_name));
 

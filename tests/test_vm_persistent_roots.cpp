@@ -1,6 +1,6 @@
 #include "builtin_types/dict.h"
-#include "builtin_types/float.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc_test_helpers.h"
 #include "memory/root.h"
 #include "object_model/function.h"
 #include "object_model/shape.h"
@@ -74,18 +74,49 @@ TEST(VMPersistentRoots, PopulatedCachesAreRootedAndReused)
     auto adapter =
         vm.clover_function_entry_adapter(MaxCloverFunctionEntryAdapterArgs);
     ASSERT_FALSE(adapter.has_exception());
-    auto errno_map = vm.os_error_errno_map();
+    Expected<Borrowed<TValue<Dict>>> errno_map = vm.os_error_errno_map();
     ASSERT_FALSE(errno_map.has_exception());
     EXPECT_TRUE(vm_has_root(vm, adapter.value()));
-    EXPECT_TRUE(vm_has_root(vm, errno_map.value().extract()));
+    auto *original_map = errno_map.value().extract();
+    EXPECT_TRUE(vm_has_root(vm, original_map));
 
     auto cached_adapter =
         vm.clover_function_entry_adapter(MaxCloverFunctionEntryAdapterArgs);
     ASSERT_FALSE(cached_adapter.has_exception());
-    auto cached_errno_map = vm.os_error_errno_map();
+    Expected<Borrowed<TValue<Dict>>> cached_errno_map = vm.os_error_errno_map();
     ASSERT_FALSE(cached_errno_map.has_exception());
     EXPECT_EQ(adapter.value(), cached_adapter.value());
-    EXPECT_EQ(errno_map.value(), cached_errno_map.value());
+    EXPECT_EQ(original_map, cached_errno_map.value().extract());
+}
+
+TEST(VMPersistentRoots, DictionaryAndModuleBorrowsFollowPersistentSlotRewrites)
+{
+    test::VmTestContext context;
+    VirtualMachine &vm = context.vm();
+    ThreadState::ActivationScope activation(context.thread());
+    Borrowed<TValue<Dict>> modules = vm.imported_modules();
+    Expected<Borrowed<TValue<Dict>>> errno_map = vm.os_error_errno_map();
+    ASSERT_FALSE(errno_map.has_exception());
+
+    auto check = [&]<typename T>(Borrowed<TValue<T>> view, T *replacement) {
+        T *original = view.extract();
+        SavedRoots originals;
+        vm.visit_persistent_root_slots([&](HeapReferenceSlot slot) {
+            if(slot.load_pointer() == original)
+            {
+                originals.emplace_back(slot, original);
+                slot.rewrite_pointer(replacement);
+            }
+        });
+        EXPECT_EQ(replacement, view.extract());
+        restore_vm_roots(originals);
+        EXPECT_EQ(original, view.extract());
+    };
+    check(vm.global_builtins_module(), vm.sys_module().extract());
+    check(vm.sys_module(), vm.global_builtins_module().extract());
+    check(modules, vm.make_immortal_object_raw<Dict>());
+    check(errno_map.value(),
+          context.thread()->make_object_value<Dict>().extract());
 }
 
 TEST(VMPersistentRoots, CachedHelperRewritesAreGetterVisibleAndRCNeutral)
@@ -238,7 +269,7 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     auto attribute = vm.get_or_create_interned_string_value(L"trace_marker");
     ModuleObject *module =
         context.make_test_module_object(name, Value::from_oop(original));
-    Value child = thread.make_object_value<Float>(19.25).raw_value();
+    Value child = test::make_stable_test_code(thread).raw_value();
     auto stored = module->set_own_property(attribute, child);
     ASSERT_FALSE(stored.has_exception());
     ASSERT_TRUE(stored.value());
@@ -249,15 +280,17 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
         HeapObject *child;
         bool installed;
         unsigned polls = 0;
-    };
-    auto check_at_poll = [&]([[maybe_unused]] bool installed) {
-        TraceExpectation expected{module, child.as.ptr, installed};
+    } expected{module, child.as.ptr, true};
+    auto check_at_poll = [&] {
+        expected.polls = 0;
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &marks) {
                 auto &state = *static_cast<TraceExpectation *>(opaque);
-                if(++state.polls != 1)
+                if(++state.polls != 1 && (!state.installed || !state.module))
                     return;
-                EXPECT_EQ(state.installed, marks.is_marked(state.module));
+                state.module = static_cast<ModuleObject *>(
+                    test::trace_survivor(marks, state.module));
+                EXPECT_EQ(state.installed, state.module != nullptr);
                 EXPECT_EQ(state.installed, marks.is_marked(state.child));
             },
             &expected);
@@ -269,10 +302,12 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     };
 
     vm.set_global_builtins_module(module);
-    check_at_poll(true);
-    EXPECT_EQ(module, vm.global_builtins_module().extract());
-    EXPECT_EQ(child, module->get_own_property(attribute));
+    check_at_poll();
+    ASSERT_NE(nullptr, expected.module);
+    ASSERT_EQ(expected.module, vm.global_builtins_module().extract());
+    EXPECT_EQ(child, expected.module->get_own_property(attribute));
 
     vm.set_global_builtins_module(original);
-    check_at_poll(false);
+    expected.installed = false;
+    check_at_poll();
 }

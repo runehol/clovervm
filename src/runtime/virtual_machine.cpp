@@ -310,26 +310,25 @@ namespace cl
                                 Value locals, Value fromlist, Value level)
     {
         (void)locals;
-        (void)fromlist;
 
         if(!has_native_layout<String>(name))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"__import__ name must be str");
         }
 
         if(!level.is_smi())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"__import__ level must be int");
         }
 
-        auto import_error = [](const wchar_t *message) {
-            return active_thread()->set_pending_builtin_exception_string(
-                L"ImportError", message);
+        auto import_error = [thread](const wchar_t *message) {
+            return thread->set_pending_builtin_exception_string(L"ImportError",
+                                                                message);
         };
 
-        auto globals_item = [](Value globals_arg, TValue<String> key) {
+        auto globals_item = [thread](Value globals_arg, TValue<String> key) {
             if(has_native_layout<SlotDict>(globals_arg))
             {
                 return globals_arg.get_ptr<SlotDict>()->get_item(
@@ -338,11 +337,10 @@ namespace cl
             if(has_native_layout<Dict>(globals_arg))
             {
                 Expected<Value> result =
-                    globals_arg.get_ptr<Dict>()->get_item_for_str(
-                        active_thread(), key);
+                    globals_arg.get_ptr<Dict>()->get_item_for_str(thread, key);
                 if(result.has_exception())
                 {
-                    active_thread()->clear_pending_exception();
+                    thread->clear_pending_exception();
                     return Value::not_present();
                 }
                 return result.value();
@@ -351,45 +349,36 @@ namespace cl
         };
 
         auto resolve_relative_name =
-            [&](TValue<String> relative_name,
+            [&](Borrowed<TValue<String>> relative_name,
                 int64_t relative_level) -> Optional<TValue<String>> {
-            if(relative_level == 0)
-            {
-                return Optional<TValue<String>>::some(relative_name);
-            }
-
+            StackRoot<> retained_globals(thread, globals);
             TValue<String> package_key =
-                active_thread()
-                    ->get_machine()
-                    ->get_or_create_interned_string_value(L"__package__");
-            Value package_value = globals_item(globals, package_key);
+                thread->get_machine()->get_or_create_interned_string_value(
+                    L"__package__");
+            Value package_value =
+                globals_item(retained_globals.value(), package_key);
             if(package_value.is_none() || package_value.is_not_present())
             {
                 TValue<String> spec_key =
-                    active_thread()
-                        ->get_machine()
-                        ->get_or_create_interned_string_value(L"__spec__");
-                Value spec_value = globals_item(globals, spec_key);
-                if(has_native_layout<ModuleSpecObject>(spec_value))
+                    thread->get_machine()->get_or_create_interned_string_value(
+                        L"__spec__");
+                Value spec_value =
+                    globals_item(retained_globals.value(), spec_key);
+                package_value =
+                    has_native_layout<ModuleSpecObject>(spec_value)
+                        ? spec_value.get_ptr<ModuleSpecObject>()->parent.value()
+                        : Value::not_present();
+                if(!has_native_layout<String>(package_value))
                 {
-                    Value parent =
-                        spec_value.get_ptr<ModuleSpecObject>()->parent;
-                    if(has_native_layout<String>(parent))
-                    {
-                        package_value = parent;
-                    }
-                }
-            }
-            if(!has_native_layout<String>(package_value))
-            {
-                if(!package_value.is_none() && !package_value.is_not_present())
-                {
-                    (void)active_thread()->set_pending_builtin_exception_string(
-                        L"TypeError", L"package must be a string");
+                    import_error(L"attempted relative import with no known "
+                                 L"parent package");
                     return Optional<TValue<String>>::none();
                 }
-                import_error(
-                    L"attempted relative import with no known parent package");
+            }
+            else if(!has_native_layout<String>(package_value))
+            {
+                (void)thread->set_pending_builtin_exception_string(
+                    L"TypeError", L"package must be a string");
                 return Optional<TValue<String>>::none();
             }
 
@@ -414,7 +403,7 @@ namespace cl
                 package.resize(dot);
             }
 
-            std::wstring tail = string_as_wchar_t(relative_name);
+            std::wstring tail = string_as_wchar_t(relative_name.value());
             std::wstring absolute_name = package;
             if(!tail.empty())
             {
@@ -422,9 +411,8 @@ namespace cl
                 absolute_name += tail;
             }
             return Optional<TValue<String>>::some(
-                active_thread()
-                    ->get_machine()
-                    ->get_or_create_interned_string_value(absolute_name));
+                thread->get_machine()->get_or_create_interned_string_value(
+                    absolute_name));
         };
 
         if(level.get_smi() < 0)
@@ -432,15 +420,25 @@ namespace cl
             return import_error(L"level must be >= 0");
         }
 
-        Optional<TValue<String>> maybe_module_name = resolve_relative_name(
-            TValue<String>::from_value_assumed(name), level.get_smi());
-        if(!maybe_module_name.has_value())
+        StackRoot<TValue<String>> module_name(
+            thread, TValue<String>::from_value_assumed(name));
+        StackRoot<> retained_fromlist(thread, fromlist);
+        if(level.get_smi() > 0)
         {
-            return Value::exception_marker();
+            Optional<TValue<String>> resolved =
+                resolve_relative_name(module_name.borrow(), level.get_smi());
+            if(!resolved.has_value())
+                return Value::exception_marker();
+            module_name = resolved.value();
         }
 
-        TValue<String> module_name = maybe_module_name.value();
-        Value imported = import_module_absolute(active_thread(), module_name);
+        Value imported = import_module_absolute(thread, module_name.value());
+        if(imported.is_exception_marker())
+            return imported;
+
+        // Module execution can change the contents of a list passed as
+        // fromlist.
+        fromlist = retained_fromlist.value();
         bool wants_leaf_module = !fromlist.is_none();
         if(has_native_layout<Tuple>(fromlist))
         {
@@ -450,12 +448,12 @@ namespace cl
         {
             wants_leaf_module = fromlist.get_ptr<List>()->size() != 0;
         }
-        if(imported.is_exception_marker() || wants_leaf_module)
+        if(wants_leaf_module)
         {
             return imported;
         }
 
-        std::wstring full_name = string_as_wchar_t(module_name);
+        std::wstring full_name = string_as_wchar_t(module_name.value());
         size_t dot = full_name.find(L'.');
         if(dot == std::wstring::npos)
         {
@@ -463,13 +461,12 @@ namespace cl
         }
 
         TValue<String> top_name =
-            active_thread()->get_machine()->get_or_create_interned_string_value(
+            thread->get_machine()->get_or_create_interned_string_value(
                 full_name.substr(0, dot));
-        return CL_TRY(active_thread()
-                          ->get_machine()
+        return CL_TRY(thread->get_machine()
                           ->imported_modules()
                           .extract()
-                          ->get_item_for_str(active_thread(), top_name));
+                          ->get_item_for_str(thread, top_name));
     }
 
     VirtualMachine::VirtualMachine(std::span<const std::wstring> argv)
@@ -519,10 +516,12 @@ namespace cl
                             vm->get_default_thread());
                         vm->exact_dict_general_shape_ = nullptr;
                     }
-                    vm->global_builtins_module_ = nullptr;
-                    vm->builtin_implementation_module_ = nullptr;
-                    vm->sys_module_ = nullptr;
-                    vm->imported_modules_ = nullptr;
+                    vm->global_builtins_module_ =
+                        Optional<TValue<ModuleObject>>::none();
+                    vm->builtin_implementation_module_ =
+                        Optional<TValue<ModuleObject>>::none();
+                    vm->sys_module_ = Optional<TValue<ModuleObject>>::none();
+                    vm->imported_modules_ = Optional<TValue<Dict>>::none();
                     vm->retire_stable_objects();
                 }
             }
@@ -576,10 +575,11 @@ namespace cl
             membership_sequence_fallback_function_ =
                 Optional<TValue<Function>>::none();
             exact_dict_general_shape_ = nullptr;
-            global_builtins_module_ = nullptr;
-            builtin_implementation_module_ = nullptr;
-            sys_module_ = nullptr;
-            imported_modules_ = nullptr;
+            global_builtins_module_ = Optional<TValue<ModuleObject>>::none();
+            builtin_implementation_module_ =
+                Optional<TValue<ModuleObject>>::none();
+            sys_module_ = Optional<TValue<ModuleObject>>::none();
+            imported_modules_ = Optional<TValue<Dict>>::none();
             retire_stable_objects();
         }
     }
@@ -590,8 +590,9 @@ namespace cl
         ThreadState::ActivationScope activation_scope(thread);
         // A failed script can leave a pending exception on this dying VM.
         thread->clear_pending_exception();
-        Value flush_streams = builtin_implementation_module_->get_own_property(
-            interned_string(L"_clover_flush_standard_streams"));
+        Value flush_streams =
+            builtin_implementation_module().extract()->get_own_property(
+                interned_string(L"_clover_flush_standard_streams"));
         assert(has_native_layout<Function>(flush_streams));
         Value result = thread->call_clovervm_function(
             TValue<Function>::from_value_assumed(flush_streams));
@@ -603,8 +604,9 @@ namespace cl
     {
         ThreadState *thread = get_default_thread();
         assert(!thread->has_pending_exception());
-        Value flush_streams = builtin_implementation_module_->get_own_property(
-            interned_string(L"_clover_flush_current_output_streams"));
+        Value flush_streams =
+            builtin_implementation_module().extract()->get_own_property(
+                interned_string(L"_clover_flush_current_output_streams"));
         assert(has_native_layout<Function>(flush_streams));
         Value result = thread->call_clovervm_function(
             TValue<Function>::from_value_assumed(flush_streams));
@@ -741,16 +743,14 @@ namespace cl
         }
     }
 
-    TValue<ModuleObject> VirtualMachine::sys_module() const
+    Borrowed<TValue<ModuleObject>> VirtualMachine::sys_module() const
     {
-        assert(sys_module_ != nullptr);
-        return TValue<ModuleObject>::from_oop(sys_module_);
+        return sys_module_.borrow().unwrap();
     }
 
-    TValue<Dict> VirtualMachine::imported_modules() const
+    Borrowed<TValue<Dict>> VirtualMachine::imported_modules() const
     {
-        assert(imported_modules_ != nullptr);
-        return TValue<Dict>::from_oop(imported_modules_);
+        return imported_modules_.borrow().unwrap();
     }
 
     Expected<CodeObject *>
@@ -1307,11 +1307,11 @@ namespace cl
         TValue<String> builtins_name =
             get_or_create_interned_string_value(L"builtins");
         TValue<String> empty_package = get_or_create_interned_string_value(L"");
-        ModuleObject *builtins_module = make_immortal_object_raw<ModuleObject>(
-            builtins_name, Value::not_present(), Value::None(),
-            empty_package.raw_value(), Value::None(), Value::None(),
-            Value::not_present());
-        global_builtins_module_ = builtins_module;
+        global_builtins_module_ = Optional<TValue<ModuleObject>>::some(
+            make_immortal_object_value<ModuleObject>(
+                builtins_name, Value::not_present(), Value::None(),
+                empty_package.raw_value(), Value::None(), Value::None(),
+                Value::not_present()));
         register_builtin_class(make_cell_class(this));
         register_builtin_class(make_function_class(this));
         register_builtin_class(make_bound_method_class(this));
@@ -1525,7 +1525,8 @@ namespace cl
     void VirtualMachine::initialize_module_bootstrap(
         std::span<const std::wstring> argv)
     {
-        TValue<ModuleObject> builtins_module = global_builtins_module();
+        Borrowed<TValue<ModuleObject>> builtins_module =
+            global_builtins_module();
 
         TValue<String> sys_name = get_or_create_interned_string_value(L"sys");
         TValue<String> builtins_name =
@@ -1567,12 +1568,14 @@ namespace cl
             sys_name.raw_value(), Value::from_oop(sys_loader),
             builtin_origin.raw_value(), Value::None(), Value::False(),
             empty_package.raw_value());
-        sys_module_ = make_immortal_object_raw<ModuleObject>(
-            sys_name, builtins_module.raw_value(), Value::None(),
-            empty_package.raw_value(), Value::from_oop(sys_loader),
-            Value::from_oop(sys_spec), Value::not_present());
+        sys_module_ = Optional<TValue<ModuleObject>>::some(
+            make_immortal_object_value<ModuleObject>(
+                sys_name, builtins_module.raw_value(), Value::None(),
+                empty_package.raw_value(), Value::from_oop(sys_loader),
+                Value::from_oop(sys_spec), Value::not_present()));
 
-        imported_modules_ = make_immortal_object_raw<Dict>();
+        imported_modules_ =
+            Optional<TValue<Dict>>::some(make_immortal_object_value<Dict>());
 
         TValue<String> current_directory =
             get_or_create_interned_string_value(L"");
@@ -1590,30 +1593,33 @@ namespace cl
         TValue<String> path_name = get_or_create_interned_string_value(L"path");
         bool installed_modules = unwrap_bootstrap_expected(
             active_vm(),
-            sys_module_->set_own_property(modules_name,
-                                          Value::from_oop(imported_modules_)),
+            sys_module().extract()->set_own_property(
+                modules_name, imported_modules().raw_value()),
             "installing module binding");
-        bool installed_path = unwrap_bootstrap_expected(
-            active_vm(),
-            sys_module_->set_own_property(path_name, Value::from_oop(path)),
-            "installing module binding");
+        bool installed_path =
+            unwrap_bootstrap_expected(active_vm(),
+                                      sys_module().extract()->set_own_property(
+                                          path_name, Value::from_oop(path)),
+                                      "installing module binding");
         assert(installed_modules);
         assert(installed_path);
         (void)installed_modules;
         (void)installed_path;
 
-        install_sys_static_attributes(this, sys_module_, argv);
+        install_sys_static_attributes(this, sys_module().extract(), argv);
 
         unwrap_bootstrap_expected(
             this,
-            imported_modules_->set_item_for_str(get_default_thread(), sys_name,
-                                                Value::from_oop(sys_module_)),
+            imported_modules().extract()->set_item_for_str(
+                get_default_thread(), sys_name, sys_module().raw_value()),
             "installing sys module");
-        unwrap_bootstrap_expected(this,
-                                  imported_modules_->set_item_for_str(
-                                      get_default_thread(), builtins_name,
-                                      builtins_module.raw_value()),
-                                  "installing builtins module");
+        unwrap_bootstrap_expected(
+            this,
+            imported_modules().extract()->set_item_for_str(
+                get_default_thread(),
+                get_or_create_interned_string_value(L"builtins"),
+                builtins_module.raw_value()),
+            "installing builtins module");
     }
 
     void VirtualMachine::initialize_builtins(std::span<const std::wstring> argv)
@@ -1624,15 +1630,19 @@ namespace cl
 
         initialize_module_bootstrap(argv);
 
-        ModuleObject *builtins_module = global_builtins_module().extract();
+        Borrowed<TValue<ModuleObject>> builtins_module =
+            global_builtins_module();
         // This module is VM-owned but deliberately absent from import
         // discovery.
-        builtin_implementation_module_ = make_immortal_object_raw<ModuleObject>(
-            get_or_create_interned_string_value(L"_clover_builtin_impl"),
-            make_object_value<Dict>().raw_value(), Value::None(),
-            get_or_create_interned_string_value(L"").raw_value(), Value::None(),
-            Value::None(), Value::not_present());
-        ModuleObject *implementation_module = builtin_implementation_module_;
+        builtin_implementation_module_ = Optional<TValue<ModuleObject>>::some(
+            make_immortal_object_value<ModuleObject>(
+                get_or_create_interned_string_value(L"_clover_builtin_impl"),
+                make_object_value<Dict>().raw_value(), Value::None(),
+                get_or_create_interned_string_value(L"").raw_value(),
+                Value::None(), Value::None(), Value::not_present()));
+        Borrowed<TValue<ModuleObject>> implementation =
+            builtin_implementation_module();
+        ModuleObject *implementation_module = implementation.extract();
         auto install_implementation_binding = [&](TValue<String> name,
                                                   Value value) {
             bool installed = unwrap_bootstrap_expected(
@@ -1645,7 +1655,8 @@ namespace cl
 
         auto install_builtin_binding = [&](TValue<String> name, Value value) {
             bool installed = unwrap_bootstrap_expected(
-                active_vm(), builtins_module->set_own_property(name, value),
+                active_vm(),
+                builtins_module.extract()->set_own_property(name, value),
                 "installing module binding");
             assert(installed);
             (void)installed;
@@ -1682,7 +1693,8 @@ namespace cl
         range_defaults.extract()->initialize_item_unchecked(0, Value::None());
         range_defaults.extract()->initialize_item_unchecked(1, Value::None());
         const auto builtin_metadata =
-            NativeFunctionMetadata::for_builtin_module(*builtins_module);
+            NativeFunctionMetadata::for_builtin_module(
+                *builtins_module.extract());
         const auto range_method = with_defaults(
             builtin_intrinsic_method(L"range", builtin_range), range_defaults);
         ThreadState *thread = get_default_thread();
@@ -1817,7 +1829,7 @@ namespace cl
         for(const wchar_t *name: seed_names)
         {
             TValue<String> key = get_or_create_interned_string_value(name);
-            Value value = builtins_module->get_own_property(key);
+            Value value = builtins_module.extract()->get_own_property(key);
             assert(!value.is_not_present());
             install_implementation_binding(key, value);
         }
@@ -1840,6 +1852,7 @@ namespace cl
                 thread, "initializing trusted builtin_implementations.py");
         }
 
+        implementation_module = implementation.extract();
         Value enumerate_call = implementation_module->get_own_property(
             get_or_create_interned_string_value(L"_clover_enumerate_call"));
         if(!has_native_layout<Function>(enumerate_call))
@@ -2009,7 +2022,7 @@ namespace cl
             fatal("trusted _textio did not produce a module");
         Value wrapper = native_cast<ModuleObject>(result)->get_own_property(
             interned_string(L"TextIOWrapper"));
-        Value install_streams = implementation_module->get_own_property(
+        Value install_streams = implementation.extract()->get_own_property(
             interned_string(L"_clover_install_standard_streams"));
         if(!has_native_layout<ClassObject>(wrapper) ||
            !has_native_layout<Function>(install_streams))
@@ -2026,14 +2039,14 @@ namespace cl
     TValue<ClassObject> VirtualMachine::buffered_reader_class() const
     {
         return TValue<ClassObject>::from_value_assumed(
-            builtin_implementation_module_->get_own_property(
+            builtin_implementation_module().extract()->get_own_property(
                 interned_string(L"BufferedReader")));
     }
 
     TValue<ClassObject> VirtualMachine::buffered_writer_class() const
     {
         return TValue<ClassObject>::from_value_assumed(
-            builtin_implementation_module_->get_own_property(
+            builtin_implementation_module().extract()->get_own_property(
                 interned_string(L"BufferedWriter")));
     }
 
@@ -2111,15 +2124,16 @@ namespace cl
         return membership_acquired_iterator_function_.value();
     }
 
-    Expected<TValue<Dict>> VirtualMachine::os_error_errno_map()
+    Expected<Borrowed<TValue<Dict>>> VirtualMachine::os_error_errno_map()
     {
-        if(!os_error_errno_map_.has_value())
+        if(os_error_errno_map_.value().is_none())
         {
             TValue<Dict> mapping =
                 CL_TRY(make_os_error_errno_map(active_thread()));
             os_error_errno_map_ = Optional<TValue<Dict>>::some(mapping);
         }
-        return Expected<TValue<Dict>>::ok(os_error_errno_map_.value());
+        return Expected<Borrowed<TValue<Dict>>>::ok(
+            os_error_errno_map_.borrow().unwrap());
     }
 
     TValue<Function> VirtualMachine::hash_value_helper_function() const

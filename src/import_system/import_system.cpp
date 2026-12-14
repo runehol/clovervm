@@ -87,11 +87,23 @@ namespace cl
             (void)stored;
         }
 
-        void remove_imported_module(ThreadState *thread, TValue<String> name)
+        Expected<void> publish_module(ThreadState *thread,
+                                      Borrowed<TValue<String>> name,
+                                      Borrowed<TValue<ModuleObject>> module)
         {
-            Dict *modules = thread->get_machine()->imported_modules().extract();
-            CL_SWALLOW_EXCEPTION(thread,
-                                 modules->del_item_for_str(thread, name));
+            Borrowed<TValue<Dict>> modules =
+                thread->get_machine()->imported_modules();
+            return Dict::set_item(thread, modules, name.raw_borrow(),
+                                  module.raw_borrow());
+        }
+
+        void remove_imported_module(ThreadState *thread,
+                                    Borrowed<TValue<String>> name)
+        {
+            Borrowed<TValue<Dict>> modules =
+                thread->get_machine()->imported_modules();
+            CL_SWALLOW_EXCEPTION(
+                thread, Dict::del_item(thread, modules, name.raw_borrow()));
         }
 
         Value set_module_not_found(ThreadState *thread,
@@ -104,20 +116,19 @@ namespace cl
                 L"ModuleNotFoundError", string_value(thread, message));
         }
 
-        Value get_cached_module(ThreadState *thread, TValue<String> name)
+        Value get_cached_module(ThreadState *thread,
+                                Borrowed<TValue<String>> name)
         {
-            Dict *modules = thread->get_machine()->imported_modules().extract();
-            if(!CL_TRY(modules->contains_for_str(thread, name)))
-            {
+            Borrowed<TValue<Dict>> modules =
+                thread->get_machine()->imported_modules();
+            Dict::ItemResult item = CL_TRY(
+                Dict::get_item_if_present(thread, modules, name.raw_borrow()));
+            if(!item.found)
                 return Value::not_present();
-            }
-
-            Value module = CL_TRY(modules->get_item_for_str(thread, name));
-            if(module == Value::None())
-            {
-                return set_module_not_found(thread, string_to_wstring(name));
-            }
-            return module;
+            if(item.value.is_none())
+                return set_module_not_found(thread,
+                                            string_to_wstring(name.value()));
+            return item.value;
         }
 
         Value set_not_a_package(ThreadState *thread,
@@ -346,35 +357,35 @@ namespace cl
         }
 
         Value load_builtin_module(ThreadState *thread, const ModuleSpec &spec,
-                                  TValue<String> name)
+                                  Borrowed<TValue<String>> name)
         {
             assert(spec.kind == ModuleSpecKind::Builtin);
             VirtualMachine *machine = thread->get_machine();
-            Value module = Value::not_present();
-            if(spec.name == L"sys")
+            if(spec.name == L"sys" || spec.name == L"builtins")
             {
-                module = machine->sys_module().raw_value();
-            }
-            else if(spec.name == L"builtins")
-            {
-                module = machine->global_builtins_module().raw_value();
+                Borrowed<TValue<ModuleObject>> module =
+                    spec.name == L"sys" ? machine->sys_module()
+                                        : machine->global_builtins_module();
+                CL_TRY(publish_module(thread, name, module));
+                return module.raw_value();
             }
             else if(spec.name == L"_random")
             {
                 StackRoot<TValue<ModuleObject>> random(
-                    thread, create_module_from_spec(thread, spec, name));
+                    thread,
+                    create_module_from_spec(thread, spec, name.value()));
                 (void)random.extract()->delete_own_property(
                     interned_string(thread, L"__file__"));
                 CL_PROPAGATE_EXCEPTION(
                     install_random_engine_functions(thread, random.extract()));
-                CL_TRY(machine->imported_modules().extract()->set_item_for_str(
-                    thread, name, random.raw_value()));
+                CL_TRY(publish_module(thread, name, random.borrow()));
                 return random.raw_value();
             }
             else if(spec.name == L"_io")
             {
                 StackRoot<TValue<ModuleObject>> io(
-                    thread, create_module_from_spec(thread, spec, name));
+                    thread,
+                    create_module_from_spec(thread, spec, name.value()));
                 // Builtins have an origin, but no filesystem __file__.
                 (void)io.extract()->delete_own_property(
                     interned_string(thread, L"__file__"));
@@ -421,48 +432,38 @@ namespace cl
                 CL_TRY(io.extract()->set_own_property(
                     interned_string(thread, decode.name),
                     decode_function.raw_value()));
-                CL_TRY(machine->imported_modules().extract()->set_item_for_str(
-                    thread, name, io.raw_value()));
+                CL_TRY(publish_module(thread, name, io.borrow()));
                 return io.raw_value();
             }
             else
             {
                 return set_module_not_found(thread, spec.name);
             }
-
-            CL_TRY(machine->imported_modules().extract()->set_item_for_str(
-                thread, name, module));
-            return module;
         }
 
         Value module_from_sys_modules_after_exec(ThreadState *thread,
-                                                 TValue<String> name)
+                                                 Borrowed<TValue<String>> name)
         {
-            Dict *modules = thread->get_machine()->imported_modules().extract();
-            if(!CL_TRY(modules->contains_for_str(thread, name)))
+            Value module = get_cached_module(thread, name);
+            if(module.is_not_present())
             {
                 return thread->set_pending_builtin_exception_string(
                     L"ImportError",
                     L"loader removed module from sys.modules during import");
             }
-
-            Value module = CL_TRY(modules->get_item_for_str(thread, name));
-            if(module == Value::None())
-            {
-                return set_module_not_found(thread, string_to_wstring(name));
-            }
             return module;
         }
 
         Value exec_source_module(ThreadState *thread, const ModuleSpec &spec,
-                                 TValue<String> name, ModuleObject *module,
+                                 Borrowed<TValue<String>> name,
+                                 ModuleObject *module,
                                  const wchar_t *embedded_source)
         {
             bool remove_module_on_exit = true;
             struct RemoveImportedModuleOnExit
             {
                 ThreadState *thread;
-                TValue<String> name;
+                Borrowed<TValue<String>> name;
                 bool *enabled;
 
                 ~RemoveImportedModuleOnExit()
@@ -507,48 +508,45 @@ namespace cl
         }
 
         Value load_source_module(ThreadState *thread, const ModuleSpec &spec,
-                                 TValue<String> name,
+                                 Borrowed<TValue<String>> name,
                                  const wchar_t *embedded_source = nullptr)
         {
-            Dict *modules = thread->get_machine()->imported_modules().extract();
             StackRoot<TValue<ModuleObject>> module(
-                thread, create_module_from_spec(thread, spec, name));
-            CL_TRY(modules->set_item_for_str(thread, name, module.raw_value()));
+                thread, create_module_from_spec(thread, spec, name.value()));
+            CL_TRY(publish_module(thread, name, module.borrow()));
             return exec_source_module(thread, spec, name, module.extract(),
                                       embedded_source);
         }
 
         Value load_namespace_module(ThreadState *thread, const ModuleSpec &spec,
-                                    TValue<String> name)
+                                    Borrowed<TValue<String>> name)
         {
-            Dict *modules = thread->get_machine()->imported_modules().extract();
             StackRoot<TValue<ModuleObject>> module(
-                thread, create_module_from_spec(thread, spec, name));
-            CL_TRY(modules->set_item_for_str(thread, name, module.raw_value()));
+                thread, create_module_from_spec(thread, spec, name.value()));
+            CL_TRY(publish_module(thread, name, module.borrow()));
             return module.raw_value();
         }
 
         Value load_native_extension_module(ThreadState *thread,
                                            const ModuleSpec &spec,
-                                           TValue<String> name)
+                                           Borrowed<TValue<String>> name)
         {
-            Dict *modules = thread->get_machine()->imported_modules().extract();
             StackRoot<TValue<ModuleObject>> module(
-                thread, create_module_from_spec(thread, spec, name));
-            CL_TRY(modules->set_item_for_str(thread, name, module.raw_value()));
+                thread, create_module_from_spec(thread, spec, name.value()));
+            CL_TRY(publish_module(thread, name, module.borrow()));
 
             Value result =
                 exec_native_extension_module(thread, spec, module.extract());
             if(result.is_exception_marker())
             {
                 remove_imported_module(thread, name);
-                return result;
+                return Value::exception_marker();
             }
             return module_from_sys_modules_after_exec(thread, name);
         }
 
         Value load_from_spec(ThreadState *thread, const ModuleSpec &spec,
-                             TValue<String> name)
+                             Borrowed<TValue<String>> name)
         {
             switch(spec.kind)
             {
@@ -613,27 +611,31 @@ namespace cl
                                     const std::wstring &full_name,
                                     const std::wstring &leaf_name, List *path)
         {
-            TValue<String> name = interned_string(thread, full_name);
-            Value cached = get_cached_module(thread, name);
+            StackRoot<TValue<String>> name(thread,
+                                           interned_string(thread, full_name));
+            StackHeapRoot<List> search_path(thread, path);
+            Value cached = get_cached_module(thread, name.borrow());
             if(!cached.is_not_present())
             {
                 return cached;
             }
 
-            std::optional<ModuleSpec> spec =
-                find_module_spec(thread, full_name, leaf_name, path);
+            std::optional<ModuleSpec> spec = find_module_spec(
+                thread, full_name, leaf_name, search_path.get());
             if(!spec.has_value())
             {
                 return Value::not_present();
             }
 
-            return load_from_spec(thread, *spec, name);
+            return load_from_spec(thread, *spec, name.borrow());
         }
 
-        Value load_package_child(ThreadState *thread, ModuleObject *package,
-                                 TValue<String> name)
+        Value load_package_child(ThreadState *thread,
+                                 Borrowed<TValue<ModuleObject>> parent,
+                                 Borrowed<TValue<String>> name)
         {
-            Value imported = package->get_own_property(name);
+            ModuleObject *package = parent.extract();
+            Value imported = package->get_own_property(name.value());
             if(!imported.is_not_present())
             {
                 return imported;
@@ -651,10 +653,10 @@ namespace cl
             std::wstring child_name = string_to_wstring(
                 TValue<String>::from_value_assumed(package_name));
             child_name += L".";
-            child_name += string_to_wstring(name);
+            std::wstring leaf_name = string_to_wstring(name.value());
+            child_name += leaf_name;
             StackRoot<Value> child(
-                thread, load_module_from_path(thread, child_name,
-                                              string_to_wstring(name),
+                thread, load_module_from_path(thread, child_name, leaf_name,
                                               package_path.get_ptr<List>()));
             if(child.value().is_exception_marker() ||
                child.value().is_not_present())
@@ -662,8 +664,8 @@ namespace cl
                 return child.value();
             }
 
-            bool stored =
-                CL_TRY(package->set_own_property(name, child.value()));
+            bool stored = CL_TRY(parent.extract()->set_own_property(
+                name.value(), child.value()));
             assert(stored);
             (void)stored;
             return child.value();
@@ -691,8 +693,9 @@ namespace cl
             .trusted_clover_extensions = true,
             .submodule_search_locations = {},
         };
-        return load_source_module(thread, spec,
-                                  interned_string(thread, spec.name), source);
+        StackRoot<TValue<String>> name(thread,
+                                       interned_string(thread, spec.name));
+        return load_source_module(thread, spec, name.borrow(), source);
     }
 
     Value import_module_absolute(ThreadState *thread, TValue<String> name)
@@ -731,18 +734,17 @@ namespace cl
             std::wstring parent_name = current_name;
             current_name += L".";
             current_name += components[component_idx];
-            StackRoot<Value> path(thread,
-                                  package_path(thread, current.value(),
-                                               current_name, parent_name));
-            if(path.value().is_exception_marker())
+            Value path = package_path(thread, current.value(), current_name,
+                                      parent_name);
+            if(path.is_exception_marker())
             {
-                return path.value();
+                return path;
             }
 
             StackRoot<Value> child(
                 thread, load_module_from_path(thread, current_name,
                                               components[component_idx],
-                                              path.value().get_ptr<List>()));
+                                              path.get_ptr<List>()));
             if(child.value().is_not_present())
             {
                 return set_module_not_found(thread, current_name);
@@ -798,11 +800,15 @@ namespace cl
         {
             return set_cannot_import_name(thread, module, name);
         }
-        ModuleObject *module_object = module.get_ptr<ModuleObject>();
-        Value imported = load_package_child(thread, module_object, name);
+        StackRoot<TValue<ModuleObject>> parent(
+            thread, TValue<ModuleObject>::from_value_assumed(module));
+        StackRoot<TValue<String>> child_name(thread, name);
+        Value imported =
+            load_package_child(thread, parent.borrow(), child_name.borrow());
         if(imported.is_not_present())
         {
-            return set_cannot_import_name(thread, module, name);
+            return set_cannot_import_name(thread, parent.raw_value(),
+                                          child_name.value());
         }
         return imported;
     }
@@ -866,7 +872,7 @@ namespace cl
                                 names.extract()->item_unchecked(i)));
                 StackRoot<Value> imported(
                     thread,
-                    load_package_child(thread, source.extract(), name.value()));
+                    load_package_child(thread, source.borrow(), name.borrow()));
                 if(imported.value().is_not_present())
                 {
                     return set_missing_star_export(thread, source.raw_value(),

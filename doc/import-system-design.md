@@ -160,7 +160,11 @@ is no known parent package context, import fails before searching for a module.
 
 ### 2. Check `sys.modules`
 
-The first real lookup is `sys.modules[absolute_name]`.
+The first real lookup is `sys.modules[absolute_name]`. Both this check and
+the check after module execution use a single `Dict::get_item_if_present`
+call. A separate membership test would repeat equality callbacks on a hit.
+The loader roots the name and nullable search path across the first lookup.
+Publication, execution and failure cleanup borrow the rooted name.
 
 Cases:
 

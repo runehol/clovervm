@@ -10,6 +10,7 @@
 #include "bytecode/bytecode.h"
 #include "compiler/scope.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc_test_helpers.h"
 #include "import_system/import_system.h"
 #include "import_system/module_finder.h"
 #include "memory/managed_frame_roots.h"
@@ -94,7 +95,7 @@ run_import()
         CodeObject *layout;
         CodeObject *dict_set_item;
         CodeObject *dict_contains;
-        Float *replacement;
+        Borrowed<TValue<Float>> replacement;
         PublishedFrameState importer{};
         Value *import_hook_fp = nullptr;
         int initializer_polls = 0;
@@ -105,7 +106,7 @@ run_import()
         layout,
         builtin_dict_code(context.vm(), L"__setitem__"),
         builtin_dict_code(context.vm(), L"__contains__"),
-        replacement.extract()};
+        replacement.borrow()};
 
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *active_thread, Value, Value *fp,
@@ -190,7 +191,7 @@ run_import()
             }
             else
             {
-                EXPECT_EQ(Value::from_oop(observed.replacement), held);
+                EXPECT_EQ(observed.replacement.raw_value(), held);
             }
             for(Value *slot = initializer_low + 3; slot != initializer_fp;
                 ++slot)
@@ -215,15 +216,15 @@ run_import()
                         ++handle_visits;
                         if(observed.initializer_polls == 0)
                         {
-                            slot.rewrite_pointer(observed.replacement);
+                            slot.rewrite_pointer(
+                                observed.replacement.extract());
                         }
                     }
                 });
             EXPECT_TRUE(saw_module);
             EXPECT_TRUE(saw_importer_held);
             EXPECT_EQ(1u, handle_visits);
-            EXPECT_EQ(Value::from_oop(observed.replacement),
-                      initializer_low[0]);
+            EXPECT_EQ(observed.replacement.raw_value(), initializer_low[0]);
             ++observed.initializer_polls;
         },
         &observation);
@@ -245,15 +246,14 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
     StackRoot<TValue<ModuleObject>> replacement(
         thread, TValue<ModuleObject>::from_oop(context.make_test_module_object(
                     name, context.vm().global_builtins_module().raw_value())));
-    auto *replacement_module = replacement.extract();
     struct Observation
     {
         test::VmTestContext &context;
         TValue<String> name;
-        ModuleObject *replacement;
+        Borrowed<TValue<ModuleObject>> replacement;
         CodeObject *dict_set_item;
         bool rewrote = false;
-    } observation{context, name, replacement_module,
+    } observation{context, name, replacement.borrow(),
                   builtin_dict_code(context.vm(), L"__setitem__")};
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *code,
@@ -271,7 +271,7 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
                 *thread, record, [&](HeapReferenceSlot slot) {
                     if(slot.load_pointer() == original.as.ptr)
                     {
-                        slot.rewrite_pointer(observed.replacement);
+                        slot.rewrite_pointer(observed.replacement.extract());
                         ++frame_cells;
                     }
                 });
@@ -280,7 +280,7 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 if(slot.load_pointer() == original.as.ptr)
                 {
-                    slot.rewrite_pointer(observed.replacement);
+                    slot.rewrite_pointer(observed.replacement.extract());
                     ++owning_cells;
                 }
             });
@@ -295,18 +295,19 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
 
     ASSERT_TRUE(observation.rewrote);
     ASSERT_TRUE(has_native_layout<ModuleObject>(result));
-    EXPECT_EQ(sys_modules_get(context, name), result);
-    EXPECT_NE(replacement.raw_value(), result);
+    StackRoot<TValue<ModuleObject>> imported(
+        thread, TValue<ModuleObject>::from_value_assumed(result));
+    Value cached = sys_modules_get(context, name);
+    EXPECT_EQ(cached, imported.raw_value());
+    EXPECT_NE(replacement.raw_value(), imported.raw_value());
     auto answer = context.vm().get_or_create_interned_string_value(L"answer");
-    EXPECT_TRUE(result.get_ptr<ModuleObject>()
-                    ->get_own_property(answer)
-                    .is_not_present());
+    EXPECT_TRUE(imported.extract()->get_own_property(answer).is_not_present());
     EXPECT_EQ(Value::from_smi(42),
-              replacement_module->get_own_property(answer));
+              replacement.extract()->get_own_property(answer));
     auto answer_func =
         context.vm().get_or_create_interned_string_value(L"answer_func");
     EXPECT_TRUE(has_native_layout<Function>(
-        replacement_module->get_own_property(answer_func)));
+        replacement.extract()->get_own_property(answer_func)));
 }
 
 TEST(NativeModuleBuild, SafepointTraceReadsSuspendedRootsBeforeReclamation)
@@ -413,20 +414,26 @@ run_import()
             auto &obs = *static_cast<Observation *>(opaque);
             if(obs.first != nullptr)
             {
-                EXPECT_FALSE(marks.is_marked(obs.first));
-                EXPECT_FALSE(marks.is_marked(obs.second));
+                EXPECT_EQ(nullptr, test::trace_survivor(marks, obs.first));
+                EXPECT_EQ(nullptr, test::trace_survivor(marks, obs.second));
                 obs.first = obs.second = nullptr;
             }
             if(obs.handle_slot == nullptr)
                 return;
             ++obs.observations;
-            EXPECT_TRUE(marks.is_marked(obs.handle_value.as.ptr));
-            EXPECT_TRUE(marks.is_marked(obs.importer_value.as.ptr));
-            EXPECT_TRUE(marks.is_marked(obs.child.as.ptr));
-            EXPECT_EQ(obs.handle_value, *obs.handle_slot);
-            EXPECT_EQ(obs.importer_value, *obs.importer_slot);
-            EXPECT_EQ(obs.child,
-                      obs.importer_value.get_ptr<List>()->item_unchecked(0));
+            HeapObject *handle =
+                test::trace_survivor(marks, obs.handle_value.as.ptr);
+            HeapObject *child = test::trace_survivor(marks, obs.child.as.ptr);
+            ASSERT_NE(nullptr, handle);
+            ASSERT_NE(nullptr, child);
+            HeapObject *importer =
+                test::trace_survivor(marks, obs.importer_value.as.ptr);
+            ASSERT_NE(nullptr, importer);
+            EXPECT_EQ(handle, obs.handle_slot->as.ptr);
+            ASSERT_EQ(importer, obs.importer_slot->as.ptr);
+            EXPECT_EQ(
+                child,
+                obs.importer_slot->get_ptr<List>()->item_unchecked(0).as.ptr);
         },
         &observed);
 
@@ -483,30 +490,33 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
     EXPECT_EQ(publication.frame_pointer,
               context.thread()->published_frame().frame_pointer);
     ASSERT_TRUE(has_native_layout<ModuleObject>(imported));
-    ModuleObject *module = imported.get_ptr<ModuleObject>();
+    StackRoot<TValue<ModuleObject>> module(
+        context.thread(), TValue<ModuleObject>::from_value_assumed(imported));
 
     TValue<String> answer_name =
         context.vm().get_or_create_interned_string_value(L"answer");
-    EXPECT_EQ(Value::from_smi(42), module->get_own_property(answer_name));
+    EXPECT_EQ(Value::from_smi(42),
+              module.extract()->get_own_property(answer_name));
     TValue<String> greeting_name =
         context.vm().get_or_create_interned_string_value(L"greeting");
-    Value greeting = module->get_own_property(greeting_name);
+    Value greeting = module.extract()->get_own_property(greeting_name);
     ASSERT_TRUE(has_native_layout<String>(greeting));
     EXPECT_EQ(std::wstring(L"hello \u03bb"),
               std::wstring(
                   string_view(TValue<String>::from_value_assumed(greeting))));
     TValue<String> nothing_name =
         context.vm().get_or_create_interned_string_value(L"nothing");
-    EXPECT_EQ(Value::None(), module->get_own_property(nothing_name));
+    EXPECT_EQ(Value::None(), module.extract()->get_own_property(nothing_name));
     TValue<String> overflow_init_name =
         context.vm().get_or_create_interned_string_value(
             L"overflow_init_value");
-    Value overflow_init = module->get_own_property(overflow_init_name);
+    Value overflow_init =
+        module.extract()->get_own_property(overflow_init_name);
     ASSERT_TRUE(has_native_layout<Float>(overflow_init));
     EXPECT_DOUBLE_EQ(4.5, overflow_init.get_ptr<Float>()->value());
     TValue<String> answer_func_name =
         context.vm().get_or_create_interned_string_value(L"answer_func");
-    Value answer_func = module->get_own_property(answer_func_name);
+    Value answer_func = module.extract()->get_own_property(answer_func_name);
     ASSERT_TRUE(has_native_layout<Function>(answer_func));
     CodeObject *answer_code =
         answer_func.get_ptr<Function>()->code_object.extract();
@@ -523,7 +533,8 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     TValue<String> identity_func_name =
         context.vm().get_or_create_interned_string_value(L"identity_func");
-    Value identity_func = module->get_own_property(identity_func_name);
+    Value identity_func =
+        module.extract()->get_own_property(identity_func_name);
     ASSERT_TRUE(has_native_layout<Function>(identity_func));
     EXPECT_EQ(Value::from_smi(123),
               context.thread()->call_clovervm_function(
@@ -532,26 +543,27 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     TValue<String> is_identical_name =
         context.vm().get_or_create_interned_string_value(L"is_identical");
-    Value is_identical = module->get_own_property(is_identical_name);
+    Value is_identical = module.extract()->get_own_property(is_identical_name);
     ASSERT_TRUE(has_native_layout<Function>(is_identical));
-    TValue<Function> is_identical_function =
-        TValue<Function>::from_value_assumed(is_identical);
+    StackRoot<TValue<Function>> is_identical_function(
+        context.thread(), TValue<Function>::from_value_assumed(is_identical));
     Value same_string =
         context.vm().get_or_create_interned_string_value(L"same").raw_value();
     EXPECT_EQ(Value::from_smi(1),
               context.thread()->call_clovervm_function(
-                  is_identical_function, same_string, same_string));
+                  is_identical_function.value(), same_string, same_string));
     Value first_string =
         context.thread()->make_object_value<String>(L"same").raw_value();
     Value second_string =
         context.thread()->make_object_value<String>(L"same").raw_value();
     EXPECT_EQ(Value::from_smi(0),
               context.thread()->call_clovervm_function(
-                  is_identical_function, first_string, second_string));
+                  is_identical_function.value(), first_string, second_string));
 
     TValue<String> double_constant_name =
         context.vm().get_or_create_interned_string_value(L"double_constant");
-    Value double_constant = module->get_own_property(double_constant_name);
+    Value double_constant =
+        module.extract()->get_own_property(double_constant_name);
     ASSERT_TRUE(has_native_layout<Function>(double_constant));
     Value double_constant_result = context.thread()->call_clovervm_function(
         TValue<Function>::from_value_assumed(double_constant));
@@ -560,20 +572,22 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     TValue<String> float_plus_one_name =
         context.vm().get_or_create_interned_string_value(L"float_plus_one");
-    Value float_plus_one = module->get_own_property(float_plus_one_name);
+    Value float_plus_one =
+        module.extract()->get_own_property(float_plus_one_name);
     ASSERT_TRUE(has_native_layout<Function>(float_plus_one));
+    StackRoot<TValue<Function>> plus_one(
+        context.thread(), TValue<Function>::from_value_assumed(float_plus_one));
     Value smi_float_result = context.thread()->call_clovervm_function(
-        TValue<Function>::from_value_assumed(float_plus_one),
-        Value::from_smi(2));
+        plus_one.value(), Value::from_smi(2));
     ASSERT_TRUE(has_native_layout<Float>(smi_float_result));
     EXPECT_DOUBLE_EQ(3.0, smi_float_result.get_ptr<Float>()->value());
     Value float_float_result = context.thread()->call_clovervm_function(
-        TValue<Function>::from_value_assumed(float_plus_one),
+        plus_one.value(),
         context.thread()->make_object_value<Float>(2.5).raw_value());
     ASSERT_TRUE(has_native_layout<Float>(float_float_result));
     EXPECT_DOUBLE_EQ(3.5, float_float_result.get_ptr<Float>()->value());
     Value non_float_result = context.thread()->call_clovervm_function(
-        TValue<Function>::from_value_assumed(float_plus_one), Value::None());
+        plus_one.value(), Value::None());
     EXPECT_TRUE(non_float_result.is_exception_marker());
     ASSERT_EQ(PendingExceptionKind::Object,
               context.thread()->pending_exception_kind());
@@ -587,7 +601,7 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     TValue<String> tuple2_name =
         context.vm().get_or_create_interned_string_value(L"tuple2");
-    Value tuple2 = module->get_own_property(tuple2_name);
+    Value tuple2 = module.extract()->get_own_property(tuple2_name);
     ASSERT_TRUE(has_native_layout<Function>(tuple2));
     Value tuple2_result = context.thread()->call_clovervm_function(
         TValue<Function>::from_value_assumed(tuple2), Value::from_smi(5),
@@ -600,7 +614,7 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     TValue<String> tuple3_name =
         context.vm().get_or_create_interned_string_value(L"tuple3");
-    Value tuple3 = module->get_own_property(tuple3_name);
+    Value tuple3 = module.extract()->get_own_property(tuple3_name);
     ASSERT_TRUE(has_native_layout<Function>(tuple3));
     Value tuple3_result = context.thread()->call_clovervm_function(
         TValue<Function>::from_value_assumed(tuple3), Value::from_smi(1),
@@ -614,7 +628,7 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     TValue<String> empty_tuple_name =
         context.vm().get_or_create_interned_string_value(L"empty_tuple");
-    Value empty_tuple = module->get_own_property(empty_tuple_name);
+    Value empty_tuple = module.extract()->get_own_property(empty_tuple_name);
     ASSERT_TRUE(has_native_layout<Function>(empty_tuple));
     Value empty_tuple_result = context.thread()->call_clovervm_function(
         TValue<Function>::from_value_assumed(empty_tuple));
@@ -623,7 +637,7 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     TValue<String> bad_tuple_name =
         context.vm().get_or_create_interned_string_value(L"bad_tuple");
-    Value bad_tuple = module->get_own_property(bad_tuple_name);
+    Value bad_tuple = module.extract()->get_own_property(bad_tuple_name);
     ASSERT_TRUE(has_native_layout<Function>(bad_tuple));
     Value bad_tuple_result = context.thread()->call_clovervm_function(
         TValue<Function>::from_value_assumed(bad_tuple));
@@ -643,7 +657,7 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
                                  auto... args) {
         TValue<String> sum_name =
             context.vm().get_or_create_interned_string_value(function_name);
-        Value sum = module->get_own_property(sum_name);
+        Value sum = module.extract()->get_own_property(sum_name);
         ASSERT_TRUE(has_native_layout<Function>(sum));
         Value sum_result = context.thread()->call_clovervm_function(
             TValue<Function>::from_value_assumed(sum), args...);
@@ -666,7 +680,8 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
                       Value::from_smi(5), Value::from_smi(6),
                       Value::from_smi(7));
 
-    EXPECT_EQ(imported, sys_modules_get(context, name));
+    Value cached = sys_modules_get(context, name);
+    EXPECT_EQ(module.raw_value(), cached);
 }
 
 TEST(NativeModuleBuild, BooleanFactoriesReturnExactSingletons)
@@ -709,10 +724,10 @@ namespace
             return count;
         };
         const size_t roots = native_root_count();
-        auto input = borrow_handle(argument);
+        Borrowed<> input = borrow_handle(argument);
         auto fixed = allocate_handle(
             ctx, thread->make_object_value<Float>(2.0).raw_value());
-        auto local = borrow_handle(fixed);
+        Borrowed<> local = borrow_handle(fixed);
         // The last frame cell links the first overflow chunk.
         constexpr size_t capacity =
             native_handle_detail::frame_handle_cell_count - 1;
@@ -720,7 +735,7 @@ namespace
             allocate_handle(ctx, Value::None());
         auto overflow = allocate_handle(
             ctx, thread->make_object_value<Float>(3.0).raw_value());
-        auto extra = borrow_handle(overflow);
+        Borrowed<> extra = borrow_handle(overflow);
         EXPECT_EQ(roots, native_root_count());
 
         struct Rewrite
@@ -763,9 +778,10 @@ namespace
             return allocate_handle(ctx, result);
 
         EXPECT_EQ(roots, native_root_count());
-        EXPECT_EQ(rewrite.replacement, input.value());
-        EXPECT_EQ(rewrite.replacement, local.value());
-        EXPECT_EQ(rewrite.replacement, extra.value());
+        Value expected = resolve_handle(replacement);
+        EXPECT_EQ(expected, input.value());
+        EXPECT_EQ(expected, local.value());
+        EXPECT_EQ(expected, extra.value());
         EXPECT_EQ(resolve_handle(argument), input.value());
         EXPECT_EQ(resolve_handle(fixed), local.value());
         EXPECT_EQ(resolve_handle(overflow), extra.value());
@@ -786,8 +802,8 @@ TEST(NativeModuleBuild, BorrowedHandlesFollowSlotRewritesAcrossReentry)
     ASSERT_FALSE(extension.has_exception());
     StackRoot<TValue<Float>> original(thread,
                                       thread->make_object_value<Float>(1.0));
-    StackRoot<TValue<Float>> replacement(thread,
-                                         thread->make_object_value<Float>(4.0));
+    StackRoot<TValue<CodeObject>> replacement(
+        thread, test::make_stable_test_code(*thread));
     EXPECT_EQ(replacement.raw_value(),
               thread->call_clovervm_function(
                   extension.value(), original.raw_value(), callback.value(),
@@ -1138,16 +1154,22 @@ def contains_entry():
             .extract()
             ->get_own_property(intern(name));
     };
-    Value original = global(L"original");
-    Value replacement = global(L"replacement");
-    Value replacement_key = global(L"replacement_key");
-    Value replacement_value = global(L"replacement_value");
-    using Rewrite = std::pair<Value, Value>;
+    StackRoot<TValue<Dict>> original(
+        thread, TValue<Dict>::from_value_assumed(global(L"original")));
+    StackRoot<TValue<Dict>> replacement(
+        thread, TValue<Dict>::from_value_assumed(global(L"replacement")));
+    StackRoot<> key(thread, global(L"key"));
+    StackRoot<> replacement_key(thread, global(L"replacement_key"));
+    StackRoot<> value(thread, global(L"value"));
+    StackRoot<> replacement_value(thread, global(L"replacement_value"));
+    using Rewrite = std::pair<Borrowed<>, Borrowed<>>;
     const std::array hash_rewrites{
-        Rewrite{original, replacement},
-        Rewrite{global(L"key"), replacement_key},
-        Rewrite{global(L"value"), replacement_value}};
-    const std::array equality_rewrites{Rewrite{replacement, original}};
+        Rewrite{original.borrow().raw_borrow(),
+                replacement.borrow().raw_borrow()},
+        Rewrite{key.borrow(), replacement_key.borrow()},
+        Rewrite{value.borrow(), replacement_value.borrow()}};
+    const std::array equality_rewrites{Rewrite{
+        replacement.borrow().raw_borrow(), original.borrow().raw_borrow()}};
     struct Observation
     {
         TValue<String> callback;
@@ -1168,9 +1190,9 @@ def contains_entry():
                 *thread, record, [&](HeapReferenceSlot slot) {
                     for(const auto &[from, to]: observed.rewrites)
                     {
-                        if(slot.load_pointer() == from.as.ptr)
+                        if(slot.load_pointer() == from.value().as.ptr)
                         {
-                            slot.rewrite_pointer(to.as.ptr);
+                            slot.rewrite_pointer(to.value().as.ptr);
                             break;
                         }
                     }
@@ -1184,18 +1206,18 @@ def contains_entry():
     };
     EXPECT_EQ(Value::None(), run(L"set_entry"));
     EXPECT_TRUE(observation.fired);
-    EXPECT_EQ(1u, original.get_ptr<Dict>()->size());
-    EXPECT_EQ(2u, replacement.get_ptr<Dict>()->size());
+    EXPECT_EQ(1u, original.extract()->size());
+    EXPECT_EQ(2u, replacement.extract()->size());
 
     observation = {intern(L"rewrite_equal"), equality_rewrites};
     EXPECT_EQ(Value::from_smi(0), run(L"contains_entry"));
     EXPECT_TRUE(observation.fired);
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
-    auto stored = replacement.get_ptr<Dict>()->get_item_if_present(
-        thread, replacement_key);
+    auto stored = Dict::get_item_if_present(thread, replacement.borrow(),
+                                            replacement_key.borrow());
     ASSERT_FALSE(stored.has_exception());
     EXPECT_TRUE(stored.value().found);
-    EXPECT_EQ(replacement_value, stored.value().value);
+    EXPECT_EQ(replacement_value.value(), stored.value().value);
 }
 
 TEST(NativeModuleBuild, DictionaryCApiRestartsAfterEqualityMutation)

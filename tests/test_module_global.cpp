@@ -37,7 +37,7 @@ static std::wstring module_global_pending_python_error(ThreadState *thread)
 }
 
 template <typename EmitBody>
-static CodeObject *
+static StackHeapRoot<CodeObject>
 make_module_global_test_code(test::VmTestContext &context, ModuleObject *module,
                              const wchar_t *code_name, EmitBody emit_body)
 {
@@ -47,7 +47,8 @@ make_module_global_test_code(test::VmTestContext &context, ModuleObject *module,
                               TValue<ModuleObject>::from_oop(module), nullptr,
                               name);
     emit_body(builder);
-    return builder.finalize().value();
+    return StackHeapRoot<CodeObject>(context.thread(),
+                                     builder.finalize().value());
 }
 
 static uint8_t allocate_name_constant(CodeObjectBuilder &builder,
@@ -378,13 +379,15 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalReadsModuleSlot)
         context.vm().get_or_create_interned_string_value(L"module");
     TValue<String> global_name =
         context.vm().get_or_create_interned_string_value(L"value");
-    ModuleObject *module = context.make_test_module_object(
-        module_name, context.vm().global_builtins_module().raw_value());
+    StackHeapRoot<ModuleObject> module(
+        context.thread(),
+        context.make_test_module_object(
+            module_name, context.vm().global_builtins_module().raw_value()));
     ASSERT_TRUE(
         module->set_own_property(global_name, Value::from_smi(42)).value());
 
-    CodeObject *code = make_module_global_test_code(
-        context, module, L"<module-global-load-test>",
+    StackHeapRoot<CodeObject> code = make_module_global_test_code(
+        context, module.get(), L"<module-global-load-test>",
         [&](CodeObjectBuilder &builder) {
             uint8_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
@@ -392,12 +395,12 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalReadsModuleSlot)
         });
 
     EXPECT_EQ(Value::from_smi(42),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     ASSERT_EQ(1u, code->inline_caches.module_global_read_caches.size());
     const ModuleGlobalReadInlineCache &cache =
         code->inline_caches.module_global_read_caches[0];
     EXPECT_TRUE(cache.matches());
-    EXPECT_EQ(module, cache.slot.storage_owner);
+    EXPECT_EQ(module.get(), cache.slot.storage_owner);
 }
 
 TEST(ModuleGlobalBytecode, LoadModuleGlobalReadsBuiltinsAfterModuleMiss)
@@ -413,13 +416,15 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalReadsBuiltinsAfterModuleMiss)
         context.vm().get_or_create_interned_string_value(L"value");
     ModuleObject *module = context.make_test_module_object(
         module_name, context.vm().global_builtins_module().raw_value());
-    ModuleObject *builtins = context.make_test_module_object(
-        builtins_name, context.vm().global_builtins_module().raw_value());
+    StackHeapRoot<ModuleObject> builtins(
+        context.thread(),
+        context.make_test_module_object(
+            builtins_name, context.vm().global_builtins_module().raw_value()));
     ASSERT_TRUE(
         builtins->set_own_property(global_name, Value::from_smi(7)).value());
-    module->set_builtins_binding(Value::from_oop(builtins));
+    module->set_builtins_binding(Value::from_oop(builtins.get()));
 
-    CodeObject *code = make_module_global_test_code(
+    StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module, L"<module-global-builtin-test>",
         [&](CodeObjectBuilder &builder) {
             uint8_t name_idx = allocate_name_constant(builder, global_name);
@@ -428,12 +433,12 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalReadsBuiltinsAfterModuleMiss)
         });
 
     EXPECT_EQ(Value::from_smi(7),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     ASSERT_EQ(1u, code->inline_caches.module_global_read_caches.size());
     const ModuleGlobalReadInlineCache &cache =
         code->inline_caches.module_global_read_caches[0];
     EXPECT_TRUE(cache.matches());
-    EXPECT_EQ(builtins, cache.slot.storage_owner);
+    EXPECT_EQ(builtins.get(), cache.slot.storage_owner);
 }
 
 TEST(ModuleGlobalBytecode, LoadModuleGlobalMissingNameRaisesNameError)
@@ -448,7 +453,7 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalMissingNameRaisesNameError)
     ModuleObject *module = context.make_test_module_object(
         module_name, context.vm().global_builtins_module().raw_value());
 
-    CodeObject *code = make_module_global_test_code(
+    StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module, L"<module-global-missing-load-test>",
         [&](CodeObjectBuilder &builder) {
             uint8_t name_idx = allocate_name_constant(builder, global_name);
@@ -456,7 +461,7 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalMissingNameRaisesNameError)
             builder.emit_return(0).value();
         });
 
-    Value result = context.thread()->run_clovervm_code_object(code);
+    Value result = context.thread()->run_clovervm_code_object(code.get());
 
     EXPECT_TRUE(result.is_exception_marker());
     ASSERT_EQ(1u, code->inline_caches.module_global_read_caches.size());
@@ -475,11 +480,13 @@ TEST(ModuleGlobalBytecode, StoreModuleGlobalWritesModuleSlot)
         context.vm().get_or_create_interned_string_value(L"module");
     TValue<String> global_name =
         context.vm().get_or_create_interned_string_value(L"value");
-    ModuleObject *module = context.make_test_module_object(
-        module_name, context.vm().global_builtins_module().raw_value());
+    StackHeapRoot<ModuleObject> module(
+        context.thread(),
+        context.make_test_module_object(
+            module_name, context.vm().global_builtins_module().raw_value()));
 
-    CodeObject *code = make_module_global_test_code(
-        context, module, L"<module-global-store-test>",
+    StackHeapRoot<CodeObject> code = make_module_global_test_code(
+        context, module.get(), L"<module-global-store-test>",
         [&](CodeObjectBuilder &builder) {
             uint8_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_smi(0, 11).value();
@@ -489,23 +496,23 @@ TEST(ModuleGlobalBytecode, StoreModuleGlobalWritesModuleSlot)
         });
 
     EXPECT_EQ(Value::from_smi(11),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     EXPECT_EQ(Value::from_smi(11), module->get_own_property(global_name));
     ASSERT_EQ(1u, code->inline_caches.module_global_mutation_caches.size());
     EXPECT_FALSE(
         code->inline_caches.module_global_mutation_caches[0].matches());
 
     EXPECT_EQ(Value::from_smi(11),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     const ModuleGlobalMutationInlineCache &cache =
         code->inline_caches.module_global_mutation_caches[0];
     EXPECT_TRUE(cache.matches());
-    EXPECT_EQ(module, cache.store_existing.storage_owner);
+    EXPECT_EQ(module.get(), cache.store_existing.storage_owner);
 
     ASSERT_TRUE(
         module->set_own_property(global_name, Value::from_smi(5)).value());
     EXPECT_EQ(Value::from_smi(11),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     EXPECT_EQ(Value::from_smi(11), module->get_own_property(global_name));
 }
 
@@ -520,18 +527,22 @@ TEST(ModuleGlobalBytecode, DeleteModuleGlobalDeletesModuleSlot)
         context.vm().get_or_create_interned_string_value(L"builtins");
     TValue<String> global_name =
         context.vm().get_or_create_interned_string_value(L"value");
-    ModuleObject *module = context.make_test_module_object(
-        module_name, context.vm().global_builtins_module().raw_value());
-    ModuleObject *builtins = context.make_test_module_object(
-        builtins_name, context.vm().global_builtins_module().raw_value());
+    StackHeapRoot<ModuleObject> module(
+        context.thread(),
+        context.make_test_module_object(
+            module_name, context.vm().global_builtins_module().raw_value()));
+    StackHeapRoot<ModuleObject> builtins(
+        context.thread(),
+        context.make_test_module_object(
+            builtins_name, context.vm().global_builtins_module().raw_value()));
     ASSERT_TRUE(
         module->set_own_property(global_name, Value::from_smi(1)).value());
     ASSERT_TRUE(
         builtins->set_own_property(global_name, Value::from_smi(2)).value());
-    module->set_builtins_binding(Value::from_oop(builtins));
+    module->set_builtins_binding(Value::from_oop(builtins.get()));
 
-    CodeObject *code = make_module_global_test_code(
-        context, module, L"<module-global-delete-test>",
+    StackHeapRoot<CodeObject> code = make_module_global_test_code(
+        context, module.get(), L"<module-global-delete-test>",
         [&](CodeObjectBuilder &builder) {
             uint8_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_del_global(0, name_idx).value();
@@ -540,14 +551,14 @@ TEST(ModuleGlobalBytecode, DeleteModuleGlobalDeletesModuleSlot)
         });
 
     EXPECT_EQ(Value::from_smi(2),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     EXPECT_TRUE(module->get_own_property(global_name).is_not_present());
     EXPECT_EQ(Value::from_smi(2), builtins->get_own_property(global_name));
     ASSERT_EQ(1u, code->inline_caches.module_global_read_caches.size());
     const ModuleGlobalReadInlineCache &cache =
         code->inline_caches.module_global_read_caches[0];
     EXPECT_TRUE(cache.matches());
-    EXPECT_EQ(builtins, cache.slot.storage_owner);
+    EXPECT_EQ(builtins.get(), cache.slot.storage_owner);
 }
 
 TEST(ModuleGlobalBytecode, DeleteModuleGlobalMissingNameRaisesNameError)
@@ -562,7 +573,7 @@ TEST(ModuleGlobalBytecode, DeleteModuleGlobalMissingNameRaisesNameError)
     ModuleObject *module = context.make_test_module_object(
         module_name, context.vm().global_builtins_module().raw_value());
 
-    CodeObject *code = make_module_global_test_code(
+    StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module, L"<module-global-missing-delete-test>",
         [&](CodeObjectBuilder &builder) {
             uint8_t name_idx = allocate_name_constant(builder, global_name);
@@ -570,7 +581,7 @@ TEST(ModuleGlobalBytecode, DeleteModuleGlobalMissingNameRaisesNameError)
             builder.emit_return(0).value();
         });
 
-    Value result = context.thread()->run_clovervm_code_object(code);
+    Value result = context.thread()->run_clovervm_code_object(code.get());
 
     EXPECT_TRUE(result.is_exception_marker());
     EXPECT_STREQ(L"NameError: name 'not_present' is not defined",
@@ -587,13 +598,15 @@ TEST(ModuleGlobalBytecode, CachedLoadReadsReboundModuleValue)
         context.vm().get_or_create_interned_string_value(L"module");
     TValue<String> global_name =
         context.vm().get_or_create_interned_string_value(L"value");
-    ModuleObject *module = context.make_test_module_object(
-        module_name, context.vm().global_builtins_module().raw_value());
+    StackHeapRoot<ModuleObject> module(
+        context.thread(),
+        context.make_test_module_object(
+            module_name, context.vm().global_builtins_module().raw_value()));
     ASSERT_TRUE(
         module->set_own_property(global_name, Value::from_smi(1)).value());
 
-    CodeObject *code = make_module_global_test_code(
-        context, module, L"<module-global-cached-rebind-test>",
+    StackHeapRoot<CodeObject> code = make_module_global_test_code(
+        context, module.get(), L"<module-global-cached-rebind-test>",
         [&](CodeObjectBuilder &builder) {
             uint8_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
@@ -601,13 +614,14 @@ TEST(ModuleGlobalBytecode, CachedLoadReadsReboundModuleValue)
         });
 
     EXPECT_EQ(Value::from_smi(1),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     ASSERT_TRUE(code->inline_caches.module_global_read_caches[0].matches());
 
-    ASSERT_TRUE(store_module_global(module, global_name, Value::from_smi(2)));
+    ASSERT_TRUE(
+        store_module_global(module.get(), global_name, Value::from_smi(2)));
 
     EXPECT_EQ(Value::from_smi(2),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     EXPECT_TRUE(code->inline_caches.module_global_read_caches[0].matches());
 }
 
@@ -622,18 +636,22 @@ TEST(ModuleGlobalBytecode, CachedModuleLoadInvalidatesAndRevealsBuiltin)
         context.vm().get_or_create_interned_string_value(L"builtins");
     TValue<String> global_name =
         context.vm().get_or_create_interned_string_value(L"value");
-    ModuleObject *module = context.make_test_module_object(
-        module_name, context.vm().global_builtins_module().raw_value());
-    ModuleObject *builtins = context.make_test_module_object(
-        builtins_name, context.vm().global_builtins_module().raw_value());
+    StackHeapRoot<ModuleObject> module(
+        context.thread(),
+        context.make_test_module_object(
+            module_name, context.vm().global_builtins_module().raw_value()));
+    StackHeapRoot<ModuleObject> builtins(
+        context.thread(),
+        context.make_test_module_object(
+            builtins_name, context.vm().global_builtins_module().raw_value()));
     ASSERT_TRUE(
         module->set_own_property(global_name, Value::from_smi(1)).value());
     ASSERT_TRUE(
         builtins->set_own_property(global_name, Value::from_smi(2)).value());
-    module->set_builtins_binding(Value::from_oop(builtins));
+    module->set_builtins_binding(Value::from_oop(builtins.get()));
 
-    CodeObject *code = make_module_global_test_code(
-        context, module, L"<module-global-cached-delete-test>",
+    StackHeapRoot<CodeObject> code = make_module_global_test_code(
+        context, module.get(), L"<module-global-cached-delete-test>",
         [&](CodeObjectBuilder &builder) {
             uint8_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
@@ -641,17 +659,17 @@ TEST(ModuleGlobalBytecode, CachedModuleLoadInvalidatesAndRevealsBuiltin)
         });
 
     EXPECT_EQ(Value::from_smi(1),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     ValidityCell *module_cell =
         code->inline_caches.module_global_read_caches[0].lookup_validity_cell;
-    ASSERT_TRUE(delete_module_global(module, global_name));
+    ASSERT_TRUE(delete_module_global(module.get(), global_name));
     EXPECT_FALSE(module_cell->is_valid());
 
     EXPECT_EQ(Value::from_smi(2),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     EXPECT_TRUE(code->inline_caches.module_global_read_caches[0].matches());
     EXPECT_EQ(
-        builtins,
+        builtins.get(),
         code->inline_caches.module_global_read_caches[0].slot.storage_owner);
 }
 
@@ -668,13 +686,15 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadReadsReboundBuiltinsValue)
         context.vm().get_or_create_interned_string_value(L"value");
     ModuleObject *module = context.make_test_module_object(
         module_name, context.vm().global_builtins_module().raw_value());
-    ModuleObject *builtins = context.make_test_module_object(
-        builtins_name, context.vm().global_builtins_module().raw_value());
+    StackHeapRoot<ModuleObject> builtins(
+        context.thread(),
+        context.make_test_module_object(
+            builtins_name, context.vm().global_builtins_module().raw_value()));
     ASSERT_TRUE(
         builtins->set_own_property(global_name, Value::from_smi(1)).value());
-    module->set_builtins_binding(Value::from_oop(builtins));
+    module->set_builtins_binding(Value::from_oop(builtins.get()));
 
-    CodeObject *code = make_module_global_test_code(
+    StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module, L"<module-global-cached-builtin-rebind-test>",
         [&](CodeObjectBuilder &builder) {
             uint8_t name_idx = allocate_name_constant(builder, global_name);
@@ -683,13 +703,14 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadReadsReboundBuiltinsValue)
         });
 
     EXPECT_EQ(Value::from_smi(1),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     ASSERT_TRUE(code->inline_caches.module_global_read_caches[0].matches());
 
-    ASSERT_TRUE(store_module_global(builtins, global_name, Value::from_smi(2)));
+    ASSERT_TRUE(
+        store_module_global(builtins.get(), global_name, Value::from_smi(2)));
 
     EXPECT_EQ(Value::from_smi(2),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     EXPECT_TRUE(code->inline_caches.module_global_read_caches[0].matches());
 }
 
@@ -706,15 +727,17 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
         context.vm().get_or_create_interned_string_value(L"second_builtins");
     TValue<String> global_name =
         context.vm().get_or_create_interned_string_value(L"value");
-    ModuleObject *module = context.make_test_module_object(
-        module_name, context.vm().global_builtins_module().raw_value());
+    StackHeapRoot<ModuleObject> module(
+        context.thread(),
+        context.make_test_module_object(
+            module_name, context.vm().global_builtins_module().raw_value()));
     ModuleObject *first_builtins = context.make_test_module_object(
         first_builtins_name, context.vm().global_builtins_module().raw_value());
-    ModuleObject *second_builtins = context.make_test_module_object(
-        second_builtins_name,
-        context.vm().global_builtins_module().raw_value());
-    StackRoot<TValue<ModuleObject>> second_builtins_owner(
-        context.thread(), TValue<ModuleObject>::from_oop(second_builtins));
+    StackHeapRoot<ModuleObject> second_builtins(
+        context.thread(),
+        context.make_test_module_object(
+            second_builtins_name,
+            context.vm().global_builtins_module().raw_value()));
     context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
     ASSERT_TRUE(
         first_builtins->set_own_property(global_name, Value::from_smi(1))
@@ -724,8 +747,8 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
             .value());
     module->set_builtins_binding(Value::from_oop(first_builtins));
 
-    CodeObject *code = make_module_global_test_code(
-        context, module, L"<module-global-cached-builtin-reassign-test>",
+    StackHeapRoot<CodeObject> code = make_module_global_test_code(
+        context, module.get(), L"<module-global-cached-builtin-reassign-test>",
         [&](CodeObjectBuilder &builder) {
             uint8_t name_idx = allocate_name_constant(builder, global_name);
             builder.emit_lda_global(0, name_idx).value();
@@ -733,17 +756,17 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
         });
 
     EXPECT_EQ(Value::from_smi(1),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     ValidityCell *builtins_cell =
         code->inline_caches.module_global_read_caches[0].lookup_validity_cell;
 
-    module->set_builtins_binding(Value::from_oop(second_builtins));
+    module->set_builtins_binding(Value::from_oop(second_builtins.get()));
     EXPECT_FALSE(builtins_cell->is_valid());
 
     EXPECT_EQ(Value::from_smi(2),
-              context.thread()->run_clovervm_code_object(code));
+              context.thread()->run_clovervm_code_object(code.get()));
     EXPECT_TRUE(code->inline_caches.module_global_read_caches[0].matches());
     EXPECT_EQ(
-        second_builtins,
+        second_builtins.get(),
         code->inline_caches.module_global_read_caches[0].slot.storage_owner);
 }

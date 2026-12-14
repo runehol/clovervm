@@ -46,17 +46,18 @@ namespace cl
                 L"TypeError", L"list.__repr__ expects a list receiver");
         }
 
-        List *list = self.get_ptr<List>();
+        StackRoot<TValue<List>> list(thread,
+                                     TValue<List>::from_value_assumed(self));
         StringBuilder builder;
         builder.append_char(L'[');
-        for(size_t idx = 0; idx < list->size(); ++idx)
+        for(size_t idx = 0; idx < list.extract()->size(); ++idx)
         {
             if(idx != 0)
             {
                 builder.append_c_str(L", ");
             }
             CL_PROPAGATE_EXCEPTION(
-                builder.append_repr(list->item_unchecked(idx)));
+                builder.append_repr(list.extract()->item_unchecked(idx)));
         }
         builder.append_char(L']');
         return builder.finish();

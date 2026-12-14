@@ -12,6 +12,7 @@
 #include "builtin_types/tuple_iterator.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
+#include "gc_test_helpers.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/slab_pool.h"
 #include "native_handle_test_helpers.h"
@@ -889,15 +890,13 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    Float *frame_float = nullptr;
-    Float *overflow_float = nullptr;
     {
         test::NativeHandleRootRegion root_region(thread);
         clover_context handle_context = root_region.make_context();
 
-        frame_float = thread->make_object_value<Float>(1.5).extract();
+        auto frame_code = test::make_stable_test_code(*thread);
         clover_handle frame_handle =
-            allocate_handle(&handle_context, Value::from_oop(frame_float));
+            allocate_handle(&handle_context, frame_code.raw_value());
 
         for(size_t idx = 1;
             idx < native_handle_detail::frame_handle_cell_count - 1; ++idx)
@@ -910,17 +909,18 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
               native_handle_detail::frame_handle_cell_count - 1);
         ASSERT_TRUE(chunk_value.is_collectible_ptr());
 
-        overflow_float = thread->make_object_value<Float>(2.5).extract();
+        auto overflow_code = test::make_stable_test_code(*thread);
         clover_handle overflow_handle =
-            allocate_handle(&handle_context, Value::from_oop(overflow_float));
+            allocate_handle(&handle_context, overflow_code.raw_value());
 
         ASSERT_TRUE(context.collect_at_safepoint());
 
-        EXPECT_EQ(Value::from_oop(frame_float), resolve_handle(frame_handle));
-        EXPECT_EQ(Value::from_oop(overflow_float),
-                  resolve_handle(overflow_handle));
-        EXPECT_DOUBLE_EQ(1.5, frame_float->value());
-        EXPECT_DOUBLE_EQ(2.5, overflow_float->value());
+        EXPECT_EQ(frame_code.raw_value(), resolve_handle(frame_handle));
+        EXPECT_EQ(overflow_code.raw_value(), resolve_handle(overflow_handle));
+        EXPECT_TRUE(
+            has_native_layout<CodeObject>(resolve_handle(frame_handle)));
+        EXPECT_TRUE(
+            has_native_layout<CodeObject>(resolve_handle(overflow_handle)));
     }
 }
 

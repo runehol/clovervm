@@ -8,6 +8,7 @@
 #include "compiler/codegen.h"
 #include "compiler/parser.h"
 #include "compiler/scope.h"
+#include "memory/root.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "object_model/value_string.h"
@@ -92,7 +93,8 @@ namespace cl
     {
         ThreadState *thr = vm.get_default_thread();
         ThreadState::ActivationScope active_thread(thr);
-        ModuleObject *module = thr->make_main_module(Value::not_present());
+        StackRoot<TValue<ModuleObject>> module(
+            thr, thr->make_main_module(Value::not_present()));
 
         std::wstring source_buffer;
         bool suite_waiting_for_blank_line = false;
@@ -128,8 +130,8 @@ namespace cl
             {
                 CompileContinuationInfo compile_continuation_info;
                 Expected<CodeObject *> code_obj = thr->compile_in_module(
-                    source_buffer.c_str(), StartRule::Interactive, module,
-                    LanguageMode::StandardsCompliant,
+                    source_buffer.c_str(), StartRule::Interactive,
+                    module.extract(), LanguageMode::StandardsCompliant,
                     &compile_continuation_info);
                 if(code_obj.has_exception())
                 {
@@ -152,7 +154,7 @@ namespace cl
 
             CompileContinuationInfo compile_continuation_info;
             Expected<CodeObject *> code_obj = thr->compile_in_module(
-                source_buffer.c_str(), StartRule::Interactive, module,
+                source_buffer.c_str(), StartRule::Interactive, module.extract(),
                 LanguageMode::StandardsCompliant, &compile_continuation_info);
             if(code_obj.has_exception())
             {

@@ -1,6 +1,7 @@
 #ifndef CL_MEMBER_H
 #define CL_MEMBER_H
 
+#include "memory/borrowed_fwd.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/typed_value.h"
 #include <type_traits>
@@ -27,6 +28,14 @@ namespace cl
             value_ = value;
             return *this;
         }
+
+        // The owner must keep this cell traced and at a fixed address
+        // through the last use of the view, including across safepoints.
+        [[nodiscard]] Borrowed<T> borrow() const &
+        {
+            return Borrowed<T>(&value_);
+        }
+        Borrowed<T> borrow() const && = delete;
 
         T value() const { return value_; }
         T operator*() const { return value(); }

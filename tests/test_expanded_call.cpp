@@ -443,10 +443,11 @@ holder.method = callable_value
         return context.thread()->call_clovervm_function(caller(), base,
                                                         input(1), input(2));
     };
-    Value bound = input(0);
-    for(Value base: {bound, bound, input(3), input(3), bound})
+    constexpr size_t bound = 0;
+    constexpr size_t plain = 3;
+    for(size_t index: {bound, bound, plain, plain, bound})
     {
-        Value result = invoke(base);
+        Value result = invoke(input(index));
         ASSERT_TRUE(has_native_layout<Tuple>(result));
         auto *values = native_cast<Tuple>(result);
         ASSERT_EQ(2u, values->size());
@@ -454,10 +455,10 @@ holder.method = callable_value
         Value collected = values->item_unchecked(0);
         ASSERT_TRUE(has_native_layout<Tuple>(collected));
         auto *args = native_cast<Tuple>(collected);
-        if(base == bound)
+        if(index == bound)
         {
             ASSERT_EQ(2u, args->size());
-            EXPECT_EQ(bound, args->item_unchecked(0));
+            EXPECT_EQ(input(bound), args->item_unchecked(0));
             EXPECT_EQ(Value::from_smi(7), args->item_unchecked(1));
         }
         else
@@ -467,7 +468,7 @@ holder.method = callable_value
         EXPECT_EQ(input(6), Value::from_oop(cache().function));
         EXPECT_EQ(ReceiverBinding::None, cache().receiver_binding);
         ASSERT_NE(nullptr, cache().binding_plan);
-        EXPECT_EQ(base == bound ? 2u : 1u,
+        EXPECT_EQ(index == bound ? 2u : 1u,
                   cache().binding_plan->positional_count);
     }
 

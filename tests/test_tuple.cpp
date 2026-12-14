@@ -118,12 +118,6 @@ def fail(source):
 (build, fail)
 )PY"));
     ASSERT_TRUE(has_native_layout<Tuple>(functions.value()));
-    Tuple *pair = native_cast<Tuple>(functions.value());
-    TValue<Function> build =
-        TValue<Function>::from_value_assumed(pair->item_unchecked(0));
-    TValue<Function> fail =
-        TValue<Function>::from_value_assumed(pair->item_unchecked(1));
-
     StackRoot<TValue<String>> child(
         thread, thread->make_object_value<String>(L"owned payload"));
     StackRoot<Value> result(thread, Value::None());
@@ -133,6 +127,8 @@ def fail(source):
         source.extract()->initialize_item_unchecked(0, child.raw_value());
         context.vm().safepoint_requests().request(
             cl::SafepointAction::Collection);
+        TValue<Function> build = TValue<Function>::from_value_assumed(
+            native_cast<Tuple>(functions.value())->item_unchecked(0));
         result = thread->call_clovervm_function(build, source.raw_value());
         ASSERT_TRUE(has_native_layout<Tuple>(result.value()));
         Tuple *tuple = native_cast<Tuple>(result.value());
@@ -140,6 +136,8 @@ def fail(source):
         EXPECT_EQ(Tuple::allocation_size_for(1), object_size_in_bytes(tuple));
         EXPECT_EQ(child.raw_value(), tuple->item_unchecked(0));
 
+        TValue<Function> fail = TValue<Function>::from_value_assumed(
+            native_cast<Tuple>(functions.value())->item_unchecked(1));
         EXPECT_TRUE(thread->call_clovervm_function(fail, source.raw_value())
                         .is_exception_marker());
         thread->clear_pending_exception();

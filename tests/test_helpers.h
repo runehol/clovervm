@@ -20,11 +20,8 @@
 namespace cl::test
 {
 
-    inline ThreadState &compiler_thread()
-    {
-        static VirtualMachine vm;
-        return *vm.get_default_thread();
-    }
+    // Available between GoogleTest's global environment setup and teardown.
+    ThreadState &compiler_thread();
 
     inline TValue<String> native_exception_message(TValue<Exception> exception)
     {

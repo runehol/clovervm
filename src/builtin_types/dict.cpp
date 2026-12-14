@@ -171,20 +171,28 @@ namespace cl
                 L"TypeError", L"dict.__repr__ expects a dict receiver");
         }
 
-        Dict *dict = self.get_ptr<Dict>();
+        StackRoot<TValue<Dict>> owner(thread,
+                                      TValue<Dict>::from_value_assumed(self));
+        Dict *dict = owner.extract();
         StringBuilder builder;
         builder.append_char(L'{');
         bool first = true;
-        for(Dict::EntryView entry: *dict)
+        for(size_t idx = 0; idx < dict->entry_storage_size(); ++idx)
         {
+            Dict::EntryView entry;
+            if(!dict->entry_at(idx, entry))
+                continue;
             if(!first)
             {
                 builder.append_c_str(L", ");
             }
             first = false;
+            // The key's repr can replace or remove this entry.
+            StackRoot<> value(thread, entry.value);
             CL_PROPAGATE_EXCEPTION(builder.append_repr(entry.key));
             builder.append_c_str(L": ");
-            CL_PROPAGATE_EXCEPTION(builder.append_repr(entry.value));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(value.value()));
+            dict = owner.extract();
         }
         builder.append_char(L'}');
         return builder.finish();

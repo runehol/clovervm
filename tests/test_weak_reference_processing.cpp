@@ -1,6 +1,7 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc_test_helpers.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
 #include "object_model/function.h"
@@ -248,24 +249,34 @@ TEST(CallTargetGuard, InvalidGuardMissesUntilReplaced)
     EXPECT_FALSE(call.guard.matches(callable));
 
     ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
-        EXPECT_TRUE(marks.is_marked(old_cell));
-        EXPECT_TRUE(marks.is_marked(old_function));
+        old_cell =
+            static_cast<ValidityCell *>(test::trace_survivor(marks, old_cell));
+        old_function =
+            static_cast<Function *>(test::trace_survivor(marks, old_function));
     }));
+    ASSERT_NE(nullptr, old_cell);
+    ASSERT_NE(nullptr, old_function);
     auto &guard = owner.get()->inline_caches.function_call_caches.back().guard;
-    EXPECT_FALSE(guard.matches(callable));
+    ASSERT_EQ(old_cell, guard.validity_cell);
+    ASSERT_EQ(old_function, guard.identity);
+    EXPECT_FALSE(guard.matches(Value::from_oop(old_function)));
 
-    auto *new_function = make_function();
-    auto *new_cell = make_cell();
+    Function *new_function = make_function();
+    ValidityCell *new_cell = make_cell();
     guard = CallTargetGuard::exact(new_function, new_cell);
     ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
-        EXPECT_FALSE(marks.is_marked(old_cell));
-        EXPECT_FALSE(marks.is_marked(old_function));
-        EXPECT_TRUE(marks.is_marked(new_cell));
-        EXPECT_TRUE(marks.is_marked(new_function));
+        EXPECT_EQ(nullptr, test::trace_survivor(marks, old_cell));
+        EXPECT_EQ(nullptr, test::trace_survivor(marks, old_function));
+        new_cell =
+            static_cast<ValidityCell *>(test::trace_survivor(marks, new_cell));
+        new_function =
+            static_cast<Function *>(test::trace_survivor(marks, new_function));
     }));
-    EXPECT_TRUE(
-        owner.get()->inline_caches.function_call_caches.back().guard.matches(
-            Value::from_oop(new_function)));
+    ASSERT_NE(nullptr, new_cell);
+    ASSERT_NE(nullptr, new_function);
+    ASSERT_EQ(new_cell, guard.validity_cell);
+    ASSERT_EQ(new_function, guard.identity);
+    EXPECT_TRUE(guard.matches(Value::from_oop(new_function)));
 }
 
 TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
