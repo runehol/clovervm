@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | The VM runs full tracing collections at stable addresses. Moving collections remain isolated. |
+| Implementation | Full stop-the-world copying collection is the VM default. Minor collections are pending. |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
+| Validated against | Production movement at `79debe96` (2026-12-14) |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
 CloverVM introduces movement before generations. The
@@ -23,18 +23,24 @@ minor collections start relying on store barriers.
 | 11. Expansion | Admit more layouts and execution paths | Verify each new source of references and remove transitional machinery |
 
 Tracing governs object lifetime in every build. Full VM collections evacuate
-young and old heaps and sweep stable heaps. All production layouts still
-allocate on stable or immortal storage. Tests construct movable objects
-directly to exercise promotion and repeated movement at VM safepoints.
+all young heaps and the current old heap into a fresh old heap and sweep stable
+heaps. Collectible allocations for 49 of the 53 registered layouts start on the
+young heap. `CodeObject`, `jit::JitCodeObject`, and `Shape` stay stable for native
+destruction. `HandleChunk` stays stable because native handles point into its
+slots. Immortal allocation is separate.
+
+Young and old currently describe allocation and survivor placement. Every VM
+collection traverses the full reachable graph. Minor collections and runtime
+remembered-owner barriers are stage 10 work.
 
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
 
 This design supersedes the earlier non-moving generational mark-sweep direction.
-The implemented groundwork includes layout/slot queries, partial mutable roots,
-the transitional header, raw copying storage, strong tracing and weak repair,
-and a standalone remembered-owner set with consuming handoff. See the
-implementation plan for the remaining layout and execution admission gates.
+The VM uses writable roots, layout-based slot enumeration, byte copying, and
+strong and weak reference repair. The remembered-owner set and young-only
+collection are exercised in isolation. See the implementation plan for the
+remaining runtime integration work.
 
 The target design allows ordinary VM objects to move, so it is incompatible with a collector
 strategy that preserves raw addresses for all managed objects. Raw-address
@@ -269,8 +275,8 @@ frontier even though processed objects leave the queue.
 Destination storage grows by acquiring slabs without relocating earlier copies.
 Each object is copied and forwarded independently. Overflow storage is reached
 through the owner's ordinary strong reference, with no adjacency guarantee.
-Co-placement of owner and backing storage is deferred until production
-collection works and its locality benefit can be measured. Young-only and full
+Co-placement of owner and backing storage remains a possible locality
+optimization. Young-only and full
 moving-source selections use the same single-object evacuation contract.
 See the [adapter design](gc-collector-heap-adapter.md) for the concrete contract.
 
@@ -598,17 +604,11 @@ incoming-reference index or general reference indirection scheme. See the
 
 ### Hashing and Float Identity Decision
 
-Relocation must also preserve identity-derived hashes used by containers. The
-current NaN hash uses the object address and needs a relocation-safe policy
-before objects can move. One open alternative is PyPy-style NaN bit-pattern
-hashing; finite-float hashing must still agree with equal integers. Adopting
-NaN bit-pattern hashing alone would let distinct NaNs with identical bits share
-a hash, potentially creating collision-heavy dictionaries. PyPy also treats
-builtin floats with matching bit patterns as identical under `is`, changing
-`id()` and container behavior. Whether to change hashing alone, adopt those
-identity semantics too, or preserve per-object identity hashing is undecided.
-These are separate decisions; no float identity change is implied here. See
-[PyPy's float identity semantics](https://doc.pypy.org/en/latest/cpython_differences.html#object-identity-of-primitive-values-is-and-id).
+Relocation must preserve hashes used by containers. CloverVM uses a
+location-independent canonical hash for NaNs. Distinct NaN objects can remain
+distinct keys despite the shared hash. Finite-float hashing still agrees with
+equal integers. The general representation of Python object identity remains
+a separate decision.
 
 ### PyPy Shadow Reservation Option
 

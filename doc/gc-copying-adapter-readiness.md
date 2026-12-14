@@ -4,8 +4,8 @@
 |---|---|
 | Document type | Investigation |
 | Status | Proposed |
-| Implementation | Partial; copying/storage/classification/destination components and real-layout tests implemented; production copying remains disabled |
-| Scope | Production adapter prerequisites and bounded preparatory slices, not permission to move runtime objects |
+| Implementation | Full evacuation is active in production. This investigation records the preparatory work. |
+| Scope | Historical adapter prerequisites and preparatory slices, with current runtime status |
 | Owning layers | Memory owns header and allocation; layouts own extents and copy admission; runtime owns roots and lifetime; `src/gc/` owns traversal |
 | Validated against | Storage and lifetime at `2453651c` (2026-12-13) |
 | Supersedes | N/A; proposals below require their own implementation reviews |
@@ -18,20 +18,16 @@ placement, tracing lifetime authority, or the managed frame contract.
 
 ## Bottom Line
 
-[CloverHeapAdapter](../src/gc/clover_heap_adapter.h) supports stable
-marking and isolated evacuation with real headers, forwarding, stable marks
-and weak repair. The VM still needs runtime source selection, layout
-admission and ownership of moving destinations before enabling relocation.
+The production VM now uses [CloverHeapAdapter](../src/gc/clover_heap_adapter.h)
+to evacuate all young and old sources into a fresh old heap, repair strong and
+weak references, and sweep stable heaps. [PR #273](https://github.com/runehol/clovervm/pull/273)
+made young allocation the default for 49 of 53 registered layouts.
 
-Raw byte copying, source containment, borrowed destination storage, and
-real-layout evacuation tests are implemented in isolation.
-The standalone strong remembered set also has reset and consuming handoff tests.
-These are isolated components, not production copying or runtime barriers. The
+The standalone remembered set and young-only evacuation have test coverage.
+Runtime generational barriers and minor collections are still pending. The
 [implementation plan](generational-copying-gc-implementation-plan.md#current-stopping-point-and-forward-route)
-records the stopping point and major integration gates.
-Retired backing contents are not a prerequisite: after the tracing cutover
-they are unreachable garbage, not objects the copying traversal must inspect.
-These preparatory changes do not require a nursery or physical relocation.
+tracks the remaining work. The preparatory checkpoints and their test results
+below describe the state at the time of the investigation.
 
 ## What Exists, and What It Does Not Establish
 
@@ -368,19 +364,17 @@ to finish before retiring dead storage and publishing the scratch bitmap.
 It checks that the dead slot becomes reusable and the new copy survives.
 `FullSweepsExistingAndFreshSlabsAcrossCollections` follows the slab
 backpointer to mark participating slots. Fresh regular and oversized slabs
-retain their installed bits and join the next collection. Production evacuation remains disabled.
+retain their installed bits and join the next collection.
 These fixtures do not establish moving root coverage, remembered-set
 discovery or admission of oversized objects.
 
-## Lifetime and Roots Still Block Production Activation
+## Runtime Lifetime and Root Contracts
 
-The [production collector](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing)
-runs full non-generational collections at stable addresses. It completes weak
-repair and native teardown before reuse. Stage 9 adds evacuation of moving
-inputs while preserving full traversal and stable sweep. A forwarded source
-must be abandoned without destroying the resources transferred to its copy.
-Stage 10 adds remembered coverage and full-collection retirement of recorded
-owners.
+The [production collector](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
+runs full non-generational collections with evacuation and stable sweep. It
+completes weak repair and stable native teardown before reuse. Movable layouts
+permit byte copying and have no native destruction hook. Stage 10 will add
+remembered coverage and full-collection retirement of recorded owners.
 
 The [managed frame walker](../src/memory/managed_frame_roots.h) visits
 initialized tagged cells in linked frames and skips raw metadata. The
@@ -410,11 +404,13 @@ Weak repair follows forwarding for moving sources and queries `is_alive()`
 for selected non-moving targets. Immortals always survive. Stable targets
 need a mark by the end of strong closure.
 Weak references to uncollected targets survive without scheduling scans.
-Full tracing follows strong edges to immortal owners once per collection. The VM already
-uses this traversal and stable sweep. Production movement additionally
-requires selecting and retiring source spaces safely.
+Full tracing follows strong edges to immortal owners once per collection. The
+VM selects the moving source spaces and retires them after reference repair.
 
 ## Follow-Up Slices Proposed for Review
+
+This is the original preparatory sequence. Full movement is now active
+(slices 5c and 6). Slice 7 remains open.
 
 1. **Collection selection in the synthetic heap (implemented).** Exercise old
    owners with young backing, young owners with old backing, repeated references,

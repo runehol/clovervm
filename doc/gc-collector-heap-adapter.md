@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Partial; isolated collector and CloverVM weak-unit enumeration implemented; production copying and weak remembered-set integration not implemented |
+| Implementation | The VM uses the shared collector for full evacuation and stable sweep. Young-only collection and remembered sets are exercised in isolation. |
 | Scope | One collector algorithm instantiated against a test heap and CloverVM |
 | Owning layers | `src/gc/` owns traversal and the CloverVM adapter; memory layouts own slot enumeration; tests own the synthetic heap |
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
@@ -28,12 +28,11 @@ Neither adapter may hide graph traversal in a `trace_object()` or
 `evacuate_reachable_graph()` operation.
 
 No virtual heap hierarchy, policy matrix, configurable collector strategies, or
-elaborate concept machinery is needed. The same template body must run in both
-instantiations. Sketches below omit includes and ordinary boilerplate; the
-source headers are authoritative for the implemented APIs. The mark phase,
-isolated evacuation traversal, and CloverVM weak-unit enumeration are
-implemented. Production copying-adapter wiring and weak remembered integration
-remain separate review gates; the sketches do not imply runtime activation.
+elaborate concept machinery is needed. Both instantiations run the same
+template body. The VM uses it to evacuate all young and old heaps, repair
+references, and prepare stable marks for sweep. The runtime still needs
+remembered-owner publication and barriers before enabling minor collections.
+The sketches below record the design and its implementation stages.
 
 ## First Slice: Non-Moving Strong Closure
 
@@ -295,9 +294,8 @@ separately testable CloverVM placement decision selects the destination, then
 header preparation using borrowed persistent spaces. Neither a destination enum
 nor a placement aggregate is part of the generic collector interface. Real
 destination tests exercise this implementation independently of the synthetic
-heap; placement-policy and adapter integration tests remain necessary when
-those pieces are introduced. No production copying is wired up by the
-destination component alone.
+heap. In production, the VM selects all moving sources and routes movable
+survivors into a fresh old heap.
 
 ```cpp
 void enqueue_once(Object *object)
@@ -469,9 +467,9 @@ barriers remain unwired.
 
 ## Evacuation Implementation Stages
 
-These record the bounded implementation sequence, not permission to enable
-CloverVM movement. Slices 1–4 are implemented; slice 5 has preparatory groundwork
-but no production copying adapter. The mark phase remains usable.
+These record the preparatory sequence that led to the production full collector.
+The [implementation plan](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
+records the runtime cutover and remaining work.
 
 1. **Single-object copying and forwarding in the test heap.** Extend
    `tests/gc_test_heap.h` with explicit normal/forwarded source state, a
@@ -539,7 +537,7 @@ The shared algorithm lives in `src/gc/strong_marker.h` and the production
 adapter in `src/gc/clover_heap_adapter.h`, under `cl::gc`. Existing memory
 primitives remain in `src/memory/`. Test-only representation and instrumentation
 live in `tests/gc_test_heap.h`, with coverage in `tests/test_gc_mark_phase.cpp`.
-No separate library target or production collector hook is introduced.
+This checkpoint introduced no separate library target or runtime hook.
 
 Working-tree verification on 2026-10-31, based on `7ce87175`: all seven focused
 mark/adapter tests passed. After switching the pending worklist to a deque,
