@@ -128,7 +128,6 @@ class SafepointAnalysis
 public:
     explicit SafepointAnalysis(const CallGraph &graph);
     bool may_safepoint(FunctionId function) const;
-    bool preserves_freshness(FunctionId function, unsigned parameter) const;
     std::vector<CallEdge> explain(FunctionId function) const;
 };
 ```
@@ -151,19 +150,41 @@ Dict::find_entry_index_for_general_lookup
 Only the final function is configured. Equality, hashing and dictionary
 operations must acquire their effects through ordinary call edges.
 
-### Freshness across calls
+### Trusted writebacks
 
-For each mutable `Value &` or managed `T *&` parameter, ask whether a fresh
-slot on entry stays fresh on every return, including pending-exception
-returns. Walk backward from the CFG exit. A reload from a root or borrowed
-view discharges that path. A fast path can return the original value if it
-never reaches a safepoint. An unrecognized final write blocks the proof.
+A safepointing call invalidates every live snapshot by default. A small
+table in [stale_value_analysis.cpp](stale_value_analysis.cpp) identifies
+interpreter operations that keep particular slots valid across re-entry.
+The call still reaches a safepoint. Its arguments, other locals and copies
+of the preserved slots are checked normally. An already stale input stays
+stale.
 
-Record each intervening call by function ID and, for direct forwarding,
-the callee's parameter index. After safepoint propagation, infer guarantees
-to a fixed point. Every call that may safepoint must itself preserve the
-forwarded slot. This lets wrappers inherit the guarantee across translation
-units. It never repairs an already stale input or protects a separate copy.
+For example, `with_interpreter_reentry` roots `code_object` and
+`accumulator` and reloads both after the callback. The operator walk
+instead passes two references inside `OperatorCallbackFrame`. Its
+implementation updates the corresponding fields in `OperatorWalkCallbacks`.
+Only the named slots are trusted.
+
+`enter_exact_property_fget` and the positional and keyword variants of
+`enter_generic_call` for functions and methods preserve both `code_object`
+and `accumulator`. Slow resolution reloads both before propagating an
+error. Cache setup failures leave both slots intact. Successful frame
+entry assigns both in `invoke_function_at_new_fp`. Each of the four
+template specializations is listed separately so new variants need review.
+
+Contracts require a unique declaration family for the qualified name and
+arity. Overloads of the same arity disable preservation. We also check
+the names and types of preserved parameters or fields. A slot must
+resolve to a single binding in that contract. Review the normal and
+exceptional returns before adding an entry. Changes to a listed
+function's implementation require checking its contract again. CloverLint
+does not verify these promises.
+
+Interprocedural analysis stops at safepoint reachability. An unlisted
+helper that repairs its arguments can cause extra warnings. A helper that
+copies a stale value without reaching a safepoint can leave a subsequent
+use of the destination undiagnosed. Local assignments and reloads still
+use the CFG.
 
 ### Pass 2 — Reference validity
 
@@ -182,10 +203,18 @@ Follow the [native rooting contract](../../doc/native-rooting-policies.md).
 | Pointers and references into managed objects or array backing storage | Addresses that may become stale at a safepoint |
 | `Member<T>` | Later coverage of fields whose access depends on a valid owner |
 
+Direct calls to the inline `cl::Value` factories `from_smi`, `True`, `False`,
+`None`, `NotImplemented`, `Ellipsis` and `not_present` produce non-moving
+arguments. Their subexpressions still participate in safepoint checks.
+
 Start with valid parameters. A potentially safepointing call invalidates
 existing movable snapshots on paths that continue after the call. Evaluate
 the call arguments before applying that effect. A copy inherits its source's
-state. Reloading from a live slot replaces a stale snapshot with a valid one.
+state. Resolve a local field through the same storage on both sides of an
+assignment. For example, if `alias` refers to `record`, copying
+`alias.key` to itself preserves any warning on `record.key`. Reading
+untracked storage cannot clear an existing warning. Reloading from a live
+root replaces a stale snapshot with a valid one.
 
 Track raw heap pointer parameters and automatic locals by their resolved type,
 including `auto *`. Direct copies inherit the source witness, including copies
@@ -211,14 +240,15 @@ storage through `data()`, `begin()` and `end()`.
 
 Track each direct snapshot field of a local record or by-value parameter
 using the variable declaration and field declaration together. A whole
-record copy preserves the individual witnesses. Reloading `entry.key`
+record copy preserves the individual witnesses. An assignment from an
+unknown record source preserves existing stale fields. Reloading `entry.key`
 refreshes only that field. A stale `entry.value` remains stale and
 `entry.hash` is an immediate `TValue<SMI>`. Report the stale field at its
 direct use. When a braced aggregate initializer can safepoint, fields
 initialized by earlier clauses retain that invalidation even though the
-CFG records the declaration after the whole list. Nested records and
-field accesses inside called methods remain
-outside this analysis.
+CFG records the declaration or assignment after the whole list. The same
+rule applies when assigning through a local record reference. Nested
+records and field accesses inside called methods remain outside this analysis.
 
 At a join, a snapshot is potentially stale if it is stale on any reachable
 incoming path. Iterate to a fixed point over loop backedges, including

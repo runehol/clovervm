@@ -248,10 +248,7 @@ namespace cloverlint
                             if(auto site = call_site(stmt))
                                 record(fn, caller, flow, *site);
 
-                if constexpr(std::is_same_v<Pass, Collect>)
-                    collect_reference_requirements(fn, *caller, flow,
-                                                   pass_.graph);
-                else if constexpr(std::is_same_v<Pass, Check>)
+                if constexpr(std::is_same_v<Pass, Check>)
                     if(!flow.calls.empty())
                         check_function(fn, flow, pass_.graph, pass_.analysis);
             }
@@ -294,8 +291,10 @@ namespace cloverlint
                     if(!id)
                         return;
                     if constexpr(std::is_same_v<Pass, Check>)
+                    {
                         if(!pass_.analysis.may_safepoint(*id))
                             return;
+                    }
                     if(flow.calls.try_emplace(site.expr, *id).second)
                     {
                         if constexpr(std::is_same_v<Pass, Collect>)

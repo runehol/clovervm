@@ -10,6 +10,9 @@
 #include <clang/Analysis/CFG.h>
 #include <clang/Basic/SourceManager.h>
 #include <llvm/ADT/DenseSet.h>
+#include <llvm/ADT/STLExtras.h>
+#include <llvm/ADT/SmallVector.h>
+#include <llvm/Support/raw_ostream.h>
 
 #include <optional>
 #include <queue>
@@ -23,6 +26,39 @@ namespace cloverlint
     {
         using namespace clang;
 
+        // Start at the entry. A block's first incoming state must reach its
+        // successors even when it contains no tracked slots.
+        template <typename Facts, typename Transfer>
+        void propagate(const FunctionCFG &flow, std::vector<Facts> &inputs,
+                       const Transfer &transfer)
+        {
+            std::queue<const CFGBlock *> pending;
+            llvm::DenseSet<const CFGBlock *> reached;
+            auto *entry = &flow.cfg->getEntry();
+            reached.insert(entry);
+            pending.push(entry);
+            while(!pending.empty())
+            {
+                auto *block = pending.front();
+                pending.pop();
+                Facts state = inputs[block->getBlockID()];
+                transfer(*block, state);
+                if(block->hasNoReturnElement())
+                    continue;
+                for(const CFGBlock *succ: block->succs())
+                {
+                    if(!succ)
+                        continue;
+                    auto &input = inputs[succ->getBlockID()];
+                    if(reached.insert(succ).second)
+                        input = state;
+                    else if(!merge(input, state))
+                        continue;
+                    pending.push(succ);
+                }
+            }
+        }
+
         using FieldSlot = std::pair<const VarDecl *, const FieldDecl *>;
 
         // A null witness means the local holds a valid snapshot. Absent
@@ -31,6 +67,7 @@ namespace cloverlint
         {
             llvm::DenseMap<const VarDecl *, const Expr *> locals;
             llvm::DenseMap<FieldSlot, const Expr *> fields;
+            llvm::DenseMap<const Expr *, const Expr *> temporaries;
             const Expr *stale_this = nullptr;
         };
 
@@ -56,6 +93,7 @@ namespace cloverlint
         {
             bool changed = merge_slots(input.locals, incoming.locals);
             changed |= merge_slots(input.fields, incoming.fields);
+            changed |= merge_slots(input.temporaries, incoming.temporaries);
             if(!input.stale_this && incoming.stale_this)
             {
                 input.stale_this = incoming.stale_this;
@@ -64,18 +102,17 @@ namespace cloverlint
             return changed;
         }
 
-        template <typename Map> void invalidate(Map &slots, const Expr *call)
-        {
-            for(auto &entry: slots)
-                if(!entry.second)
-                    entry.second = call;
-        }
-
         const Expr *copy_source(const Expr *expr)
         {
             if(!expr)
                 return nullptr;
             expr = expr->IgnoreParenImpCasts();
+            if(auto *tmp = llvm::dyn_cast<MaterializeTemporaryExpr>(expr))
+                return copy_source(tmp->getSubExpr());
+            if(auto *cast = llvm::dyn_cast<ExplicitCastExpr>(expr);
+               cast && (cast->getCastKind() == CK_ConstructorConversion ||
+                        cast->getCastKind() == CK_NoOp))
+                return copy_source(cast->getSubExpr());
             if(auto *ctor = llvm::dyn_cast<CXXConstructExpr>(expr);
                ctor && ctor->getConstructor()->isCopyOrMoveConstructor())
                 return copy_source(ctor->getArg(0));
@@ -96,8 +133,14 @@ namespace cloverlint
             return ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
         }
 
-        std::optional<FieldSlot> field_slot(const Expr *expr)
+        using Slot = FieldSlot;
+        std::optional<Slot> resolved_slot(const Expr *expr, unsigned depth = 0);
+
+        std::optional<Slot> local_slot(const Expr *expr)
         {
+            if(auto slot = resolved_slot(expr))
+                return slot;
+            // Direct fields of non-aggregate locals are tracked too.
             auto *member =
                 llvm::dyn_cast_or_null<MemberExpr>(copy_source(expr));
             if(!member || member->isArrow())
@@ -111,13 +154,29 @@ namespace cloverlint
             return FieldSlot{owner, field};
         }
 
-        const Expr *witness(const State &state, const Expr *source)
+        const Expr *witness(const State &state, const Expr *source,
+                            const Expr *previous = nullptr)
         {
-            if(auto slot = field_slot(source))
-                return state.fields.lookup(*slot);
-            if(source && llvm::isa<CXXThisExpr>(source->IgnoreParenImpCasts()))
+            if(!source)
+                return nullptr;
+            if(auto slot = local_slot(source))
+            {
+                if(slot->second)
+                {
+                    auto it = state.fields.find(*slot);
+                    return it == state.fields.end() ? previous : it->second;
+                }
+                auto it = state.locals.find(slot->first);
+                return it == state.locals.end() ? previous : it->second;
+            }
+            source = copy_source(source);
+            if(llvm::isa<CXXThisExpr>(source))
                 return state.stale_this;
-            return state.locals.lookup(local(source));
+            if(auto *var = local(source); var && state.locals.contains(var))
+                return state.locals.lookup(var);
+            // Newly produced values (including root reloads) start fresh.
+            // An untracked storage read cannot prove a stale slot repaired.
+            return source->isPRValue() ? nullptr : previous;
         }
 
         const Expr *effect(const FunctionCFG &flow, const Stmt *stmt)
@@ -135,84 +194,172 @@ namespace cloverlint
             return nullptr;
         }
 
-        void store_field(State &state, FieldSlot slot, const Expr *source)
+        const Expr *unwrap_initializer(const Expr *expr)
+        {
+            if(auto *init = llvm::dyn_cast_or_null<CXXDefaultInitExpr>(expr))
+                return init->getExpr();
+            return expr;
+        }
+
+        const InitListExpr *semantic_initializers(const Expr *expr)
+        {
+            auto *list = llvm::dyn_cast_or_null<InitListExpr>(
+                copy_source(unwrap_initializer(expr)));
+            if(list && list->getSemanticForm())
+                return list->getSemanticForm();
+            return list;
+        }
+
+        struct FieldInitializer
+        {
+            const FieldDecl *field;
+            const Expr *value;
+            unsigned index;
+        };
+
+        template <typename Visit>
+        void for_each_field_initializer(const RecordDecl &record,
+                                        const InitListExpr *list,
+                                        const Visit &visit)
+        {
+            auto *cxx = llvm::dyn_cast<CXXRecordDecl>(&record);
+            unsigned index = cxx ? cxx->getNumBases() : 0;
+            for(auto *field: record.fields())
+            {
+                if(field->isUnnamedBitField())
+                    continue;
+                visit(FieldInitializer{field,
+                                       list && index < list->getNumInits()
+                                           ? list->getInit(index)
+                                           : nullptr,
+                                       index});
+                ++index;
+            }
+        }
+
+        // Keep the evaluated value until the destination consumes it. Later
+        // clauses may change its source or cross a safepoint on another block.
+        struct InitializerReads
+        {
+            llvm::DenseSet<const Expr *> reads;
+
+            void collect(const Expr *source)
+            {
+                auto *list = semantic_initializers(source);
+                if(!list)
+                    return;
+                auto *record = list->getType()->getAsCXXRecordDecl();
+                if(!record || record->isUnion())
+                    return;
+                for_each_field_initializer(
+                    *record->getDefinition(), list, [&](FieldInitializer init) {
+                        if(init.value && classify(init.field->getType()) ==
+                                             ReferenceKind::Snapshot)
+                            reads.insert(copy_source(init.value));
+                    });
+            }
+
+            template <typename Facts, typename Read>
+            void capture(const Stmt *stmt, Facts &state, const Read &read) const
+            {
+                if(auto *expr = llvm::dyn_cast<Expr>(stmt);
+                   expr && reads.contains(expr))
+                    state.temporaries[expr] = read(expr);
+            }
+        };
+
+        template <typename Facts, typename Value>
+        Value consume_initializer(Facts &state, const Expr *source,
+                                  Value fallback)
+        {
+            auto it = state.temporaries.find(copy_source(source));
+            if(it == state.temporaries.end())
+                return fallback;
+            auto value = std::move(it->second);
+            state.temporaries.erase(it);
+            return value;
+        }
+
+        void store_field(State &state, FieldSlot slot, const Expr *source,
+                         const Expr *previous = nullptr)
         {
             if(slot.second->getType()->isPointerType() && source &&
                source->isNullPointerConstant(slot.first->getASTContext(),
                                              Expr::NPC_ValueDependentIsNotNull))
                 state.fields.erase(slot);
             else
-                state.fields[slot] = witness(state, source);
+                state.fields[slot] = witness(state, source, previous);
         }
 
-        void store_fields(const FunctionCFG &flow, State &state,
-                          const VarDecl *target, const Expr *source)
+        // Local references name the same record on either side of a copy.
+        const VarDecl *local_record(const Expr *expr)
+        {
+            auto *var = local(expr);
+            for(unsigned depth = 0; var && depth < 8; ++depth)
+            {
+                if(!var->hasLocalStorage())
+                    break;
+                if(!var->getType()->isReferenceType())
+                    return var->getType()->isRecordType() ? var : nullptr;
+                var = local(var->getInit());
+            }
+            return nullptr;
+        }
+
+        enum class StoreKind
+        {
+            Initialize,
+            Assign
+        };
+
+        void store_fields(State &state, const VarDecl *target,
+                          const Expr *source, StoreKind kind)
         {
             auto *record = target->getType()->getAsCXXRecordDecl();
             if(!record || !record->hasDefinition() || record->isUnion())
                 return;
             // A direct record copy preserves each field's witness. For a
             // new aggregate, Clang lists base initializers before fields.
-            auto *from = local(source);
+            auto *from = local_record(source);
             const bool copying =
-                from && from->hasLocalStorage() &&
-                !from->getType()->isReferenceType() &&
-                from->getType()->getAsCXXRecordDecl() == record;
-            auto *list =
-                llvm::dyn_cast_or_null<InitListExpr>(copy_source(source));
-            if(list && list->getSemanticForm())
-                list = list->getSemanticForm();
-            const Expr *later_call = nullptr;
-            unsigned later_index = 0;
-            if(list)
-            {
-                // The CFG applies the declaration after evaluating the whole
-                // list. A call in a later initializer can already have aged
-                // an earlier field by the time its slot is added to State.
-                for(unsigned i = list->getNumInits(); i > 0; --i)
-                    if((later_call = effect(flow, list->getInit(i - 1))))
+                from && from->getType()->getAsCXXRecordDecl() == record;
+            auto *list = semantic_initializers(source);
+            for_each_field_initializer(
+                *record->getDefinition(), list, [&](FieldInitializer init) {
+                    if(classify(init.field->getType()) !=
+                       ReferenceKind::Snapshot)
+                        return;
+                    FieldSlot dest{target, init.field};
+                    if(copying)
                     {
-                        later_index = i - 1;
-                        break;
+                        auto it = state.fields.find({from, init.field});
+                        if(it == state.fields.end())
+                            state.fields.erase(dest);
+                        else
+                            state.fields[dest] = it->second;
                     }
-            }
-            unsigned index = record->getDefinition()->getNumBases();
-            for(auto *field: record->getDefinition()->fields())
-            {
-                if(field->isUnnamedBitField())
-                    continue;
-                const Expr *init = list && index < list->getNumInits()
-                                       ? list->getInit(index)
-                                       : nullptr;
-                ++index;
-                if(classify(field->getType()) != ReferenceKind::Snapshot)
-                    continue;
-                FieldSlot dest{target, field};
-                if(copying)
-                {
-                    auto it = state.fields.find({from, field});
-                    if(it == state.fields.end())
-                        state.fields.erase(dest);
+                    else if(kind == StoreKind::Assign && !list)
+                    {
+                        // An unknown record may populate an empty slot, but
+                        // cannot prove that a stale field was repaired.
+                        state.fields.try_emplace(dest, nullptr);
+                    }
                     else
-                        state.fields[dest] = it->second;
-                }
-                else
-                {
-                    store_field(state, dest, init);
-                    if(later_call && index - 1 < later_index)
+                    {
+                        store_field(state, dest, init.value);
                         if(auto it = state.fields.find(dest);
-                           it != state.fields.end() && !it->second)
-                            it->second = later_call;
-                }
-            }
+                           it != state.fields.end())
+                            it->second = consume_initializer(state, init.value,
+                                                             it->second);
+                    }
+                });
         }
 
-        bool snapshot_reference(const VarDecl *var)
+        bool writable_snapshot_reference(QualType type)
         {
-            if(!var || !llvm::isa<ParmVarDecl>(var) ||
-               !var->getType()->isLValueReferenceType())
+            if(!type->isLValueReferenceType())
                 return false;
-            auto type = var->getType()->getPointeeType();
+            type = type->getPointeeType();
             if(type.isConstQualified())
                 return false;
             if(type->isPointerType())
@@ -221,33 +368,258 @@ namespace cloverlint
             return record && record->getQualifiedNameAsString() == "cl::Value";
         }
 
-        // A direct, unambiguous binding is the only way a callee can
-        // preserve this slot. Passing a copy does not repair the original.
-        std::optional<unsigned> forwarded_parameter(const CallSite &site,
-                                                    const VarDecl *var)
+        bool snapshot_reference(const VarDecl *var)
         {
-            // Reloading a field through a local reference cannot repair
-            // the reference's own address inside a movable object.
-            if(var->getType()->isReferenceType() && !snapshot_reference(var))
+            return var && llvm::isa<ParmVarDecl>(var) &&
+                   writable_snapshot_reference(var->getType());
+        }
+
+        const CXXRecordDecl *direct_record(QualType type)
+        {
+            if(type->isPointerType() || type->isLValueReferenceType())
+                type = type->getPointeeType();
+            auto *record = type->getAsCXXRecordDecl();
+            if(!record || !(record = record->getDefinition()) ||
+               !record->isAggregate() || record->isUnion() ||
+               record->getNumBases() != 0 || is_heap_object(record))
+                return nullptr;
+            return record;
+        }
+
+        std::optional<FieldInitializer>
+        field_initializer(const InitListExpr *list, const FieldDecl &field)
+        {
+            std::optional<FieldInitializer> result;
+            if(list)
+                for_each_field_initializer(
+                    *field.getParent(), list, [&](FieldInitializer init) {
+                        if(init.field == &field && init.value)
+                            result = init;
+                    });
+            return result;
+        }
+
+        std::optional<Slot> reference_binding(FieldInitializer init,
+                                              unsigned depth = 0)
+        {
+            if(!init.field->getType()->isReferenceType())
                 return std::nullopt;
-            const auto *callee = site.callee;
-            const auto *method = llvm::dyn_cast<CXXMethodDecl>(callee);
-            unsigned offset = llvm::isa<CXXOperatorCallExpr>(site.expr) &&
-                                      method &&
-                                      method->isImplicitObjectMemberFunction()
-                                  ? 1
-                                  : 0;
-            std::optional<unsigned> result;
-            for(unsigned i = 0;
-                i < callee->getNumParams() && i + offset < site.args.size();
+            return resolved_slot(unwrap_initializer(init.value), depth + 1);
+        }
+
+        std::optional<Slot> record_slot(const Expr *arg, const FieldDecl *field,
+                                        unsigned depth)
+        {
+            // Reference members of a temporary bind directly to their
+            // initializer. Value members of a temporary cannot write back.
+            if(depth > 8)
+                return std::nullopt;
+            if(auto init =
+                   field_initializer(semantic_initializers(arg), *field))
+            {
+                if(writable_snapshot_reference(field->getType()))
+                    return reference_binding(*init, depth);
+                return std::nullopt;
+            }
+            const Expr *record = copy_source(arg);
+            if(auto *op = llvm::dyn_cast_or_null<UnaryOperator>(record);
+               op &&
+               (op->getOpcode() == UO_AddrOf || op->getOpcode() == UO_Deref))
+                record = op->getSubExpr();
+            // A null owner denotes this function's implicit object.
+            if(llvm::isa_and_nonnull<CXXThisExpr>(record) &&
+               direct_record(record->getType()) == field->getParent())
+                return Slot{nullptr, field};
+            auto *var = local(record);
+            auto *type = var ? direct_record(var->getType()) : nullptr;
+            if(!var || !var->hasLocalStorage() || !type ||
+               type->getCanonicalDecl() !=
+                   field->getParent()->getCanonicalDecl())
+                return std::nullopt;
+            if(!llvm::isa<ParmVarDecl>(var))
+            {
+                if(var->getType()->isReferenceType())
+                {
+                    // References to external records own the field facts
+                    // seeded at declaration. Local aliases share their owner.
+                    if(local(var->getInit()) ||
+                       writable_snapshot_reference(field->getType()))
+                        return record_slot(var->getInit(), field, depth + 1);
+                    return Slot{var, field};
+                }
+                if(var->getType()->isPointerType())
+                    return std::nullopt;
+            }
+            if(writable_snapshot_reference(field->getType()) &&
+               !llvm::isa<ParmVarDecl>(var))
+            {
+                if(auto init = field_initializer(
+                       semantic_initializers(var->getInit()), *field))
+                    return reference_binding(*init, depth);
+                if(local(var->getInit()) != var)
+                    return record_slot(var->getInit(), field, depth + 1);
+                return std::nullopt;
+            }
+            return Slot{var, field};
+        }
+
+        std::optional<Slot> resolved_slot(const Expr *expr, unsigned depth)
+        {
+            if(auto *var = local(expr);
+               var && var->hasLocalStorage() &&
+               (snapshot_reference(var) ||
+                classify(var->getType()) == ReferenceKind::Snapshot))
+                return Slot{var, nullptr};
+            auto *member =
+                llvm::dyn_cast_or_null<MemberExpr>(copy_source(expr));
+            auto *field =
+                member ? llvm::dyn_cast<FieldDecl>(member->getMemberDecl())
+                       : nullptr;
+            if(field && (writable_snapshot_reference(field->getType()) ||
+                         classify(field->getType()) == ReferenceKind::Snapshot))
+                return record_slot(member->getBase(), field, depth + 1);
+            return std::nullopt;
+        }
+
+        // Only these slots survive a safepointing call with their incoming
+        // validity. Each contract covers every return, including errors.
+        enum class Preserves
+        {
+            Frame,
+            Operands,
+            FrameFields,
+            CallbackFields
+        };
+        struct Contract
+        {
+            llvm::StringLiteral function;
+            unsigned arity;
+            Preserves slots;
+        };
+        constexpr Contract contracts[] = {
+            {"cl::with_interpreter_reentry", 6, Preserves::Frame},
+            {"cl::call_special_method_with_reentry", 7, Preserves::Frame},
+            {"cl::resolve_call_with_reentry", 6, Preserves::Frame},
+            {"cl::invoke_descriptor_mutation", 7, Preserves::Frame},
+            {"cl::enter_expanded_call", 6, Preserves::Frame},
+            {"cl::enter_exact_property_fget", 8, Preserves::Frame},
+            {"cl::enter_generic_call<cl::Bytecode::CallPositional>", 6,
+             Preserves::Frame},
+            {"cl::enter_generic_call<cl::Bytecode::CallMethodPositional>", 6,
+             Preserves::Frame},
+            {"cl::enter_generic_call<cl::Bytecode::CallKeyword>", 6,
+             Preserves::Frame},
+            {"cl::enter_generic_call<cl::Bytecode::CallMethodKeyword>", 6,
+             Preserves::Frame},
+            {"cl::dispatch_cached_direct_binary_operator", 11,
+             Preserves::Frame},
+            {"cl::dispatch_cached_direct_ternary_operator", 12,
+             Preserves::Frame},
+            {"cl::dispatch_cached_reflectable_binary_operator", 12,
+             Preserves::Frame},
+            {"cl::dispatch_cached_reflectable_ternary_operator", 13,
+             Preserves::Frame},
+            {"cl::dispatch_cached_membership_operator", 10, Preserves::Frame},
+            {"cl::dispatch_cached_unary_operator", 10, Preserves::Frame},
+            {"cl::dispatch_binary_operator_from_continuation", 8,
+             Preserves::Frame},
+            {"cl::dispatch_ternary_operator_from_continuation", 8,
+             Preserves::Frame},
+            {"cl::run_generic_operator_step", 9, Preserves::Operands},
+            {"cl::walk_operator_table", 8, Preserves::FrameFields},
+            {"cl::walk_operator_table_impl", 8, Preserves::CallbackFields},
+        };
+
+        bool matches_slot(llvm::StringRef name, QualType type)
+        {
+            auto *record = type->isPointerType()
+                               ? type->getPointeeType()->getAsCXXRecordDecl()
+                               : type->getAsCXXRecordDecl();
+            if(!record)
+                return false;
+            if(name == "code_object" || name == "code")
+                return type->isPointerType() &&
+                       record->getQualifiedNameAsString() == "cl::CodeObject";
+            return !type->isPointerType() &&
+                   record->getQualifiedNameAsString() == "cl::Value";
+        }
+
+        using PreservedSlots = llvm::SmallVector<Slot, 3>;
+        PreservedSlots preserved_slots(const CallSite &site)
+        {
+            auto *fn = site.callee;
+            if(!fn || llvm::isa<CXXMethodDecl>(fn))
+                return {};
+            auto name = fn->getQualifiedNameAsString();
+            if(name == "cl::enter_generic_call")
+            {
+                name.clear();
+                llvm::raw_string_ostream out(name);
+                fn->getNameForDiagnostic(
+                    out, fn->getASTContext().getPrintingPolicy(), true);
+            }
+            auto *contract = llvm::find_if(contracts, [&](const Contract &c) {
+                return c.function == name && c.arity == fn->getNumParams();
+            });
+            if(contract == std::end(contracts))
+                return {};
+            // The contract key must identify just one declaration family.
+            unsigned matches = 0;
+            for(auto *decl: fn->getDeclContext()->lookup(fn->getDeclName()))
+            {
+                auto *candidate = llvm::dyn_cast<FunctionDecl>(decl);
+                if(auto *tmpl = llvm::dyn_cast<FunctionTemplateDecl>(decl))
+                    candidate = tmpl->getTemplatedDecl();
+                if(candidate && candidate->getNumParams() == contract->arity)
+                    ++matches;
+            }
+            if(matches != 1)
+                return {};
+            PreservedSlots result;
+            for(unsigned i = 0; i < fn->getNumParams() && i < site.args.size();
                 ++i)
             {
-                if(!snapshot_reference(callee->getParamDecl(i)) ||
-                   local(site.args[i + offset]) != var)
+                auto *param = fn->getParamDecl(i);
+                auto type = param->getType();
+                auto key = param->getName();
+                auto *arg = site.args[i];
+                if(snapshot_reference(param))
+                {
+                    auto group = contract->slots;
+                    bool selected =
+                        (group == Preserves::Frame &&
+                         (key == "accumulator" || key == "code_object")) ||
+                        (group == Preserves::Operands &&
+                         (key == "operand0" || key == "operand1" ||
+                          key == "operand2"));
+                    if(selected && matches_slot(key, type->getPointeeType()))
+                        if(auto slot = resolved_slot(arg))
+                            result.push_back(*slot);
                     continue;
-                if(result)
-                    return std::nullopt;
-                result = i;
+                }
+                auto *record = direct_record(type);
+                if(!record)
+                    continue;
+                bool frame = contract->slots == Preserves::FrameFields &&
+                             key == "frame" && type->isRecordType() &&
+                             record->getQualifiedNameAsString() ==
+                                 "cl::OperatorCallbackFrame";
+                bool callbacks = contract->slots == Preserves::CallbackFields &&
+                                 key == "callbacks" && type->isPointerType() &&
+                                 record->getQualifiedNameAsString() ==
+                                     "cl::OperatorWalkCallbacks";
+                if(!frame && !callbacks)
+                    continue;
+                for(auto *field: record->fields())
+                    if((field->getName() == "code" ||
+                        field->getName() == "accumulator") &&
+                       matches_slot(field->getName(),
+                                    field->getType().getNonReferenceType()) &&
+                       (frame ? writable_snapshot_reference(field->getType())
+                              : classify(field->getType()) ==
+                                    ReferenceKind::Snapshot))
+                        if(auto slot = record_slot(arg, field, 0))
+                            result.push_back(*slot);
             }
             return result;
         }
@@ -321,8 +693,9 @@ namespace cloverlint
             return expr->isGLValue() && storage(state, expr).has_value();
         }
 
-        void store_snapshot(const FunctionCFG &flow, State &state,
-                            const VarDecl *target, const Expr *source)
+        void store_snapshot(State &state, const VarDecl *target,
+                            const Expr *source, StoreKind store,
+                            const Expr *previous = nullptr)
         {
             if(!target || !target->hasLocalStorage())
                 return;
@@ -336,7 +709,7 @@ namespace cloverlint
                     return;
                 if(!type->isReferenceType() && !type->isPointerType())
                 {
-                    store_fields(flow, state, target, source);
+                    store_fields(state, target, source, store);
                     return;
                 }
                 if(!source)
@@ -362,7 +735,7 @@ namespace cloverlint
                 return;
             }
 
-            state.locals[target] = witness(state, source);
+            state.locals[target] = witness(state, source, previous);
         }
 
         struct Assignment
@@ -391,77 +764,22 @@ namespace cloverlint
             else
                 return std::nullopt;
 
-            if(field_slot(target))
+            if(llvm::isa<MemberExpr>(target->IgnoreParenImpCasts()) &&
+               local_slot(target))
                 return Assignment{target->IgnoreParenImpCasts(), source};
 
             // Writing through a reference uses its address, never rebinds it.
             auto *ref = variable(target);
             if(!ref || (ref->getDecl()->getType()->isReferenceType() &&
-                        !snapshot_reference(local(ref))))
+                        !snapshot_reference(local(ref)) && !local_record(ref)))
                 return std::nullopt;
             return Assignment{ref, source};
-        }
-
-        bool root_reload(const Expr *expr)
-        {
-            auto *call = llvm::dyn_cast<CXXMemberCallExpr>(
-                expr->IgnoreUnlessSpelledInSource());
-            if(!call || !call->getMethodDecl() ||
-               classify(call->getObjectType()) != ReferenceKind::Handle)
-                return false;
-            auto name = call->getMethodDecl()->getNameAsString();
-            return name == "value" || name == "raw_value" || name == "get" ||
-                   name == "extract";
-        }
-
-        // Walk backwards from all returns. A root reload cuts off the path:
-        // no earlier call on it can leave the output stale. Keep only stable
-        // function and parameter identities after releasing the AST.
-        void collect_parameter(const FunctionCFG &flow,
-                               const ParmVarDecl *param,
-                               ReferenceRequirements &requirements)
-        {
-            llvm::DenseSet<const CFGBlock *> visited;
-            std::vector<const CFGBlock *> pending{&flow.cfg->getExit()};
-            while(!pending.empty())
-            {
-                auto *block = pending.back();
-                pending.pop_back();
-                if(!visited.insert(block).second || block->hasNoReturnElement())
-                    continue;
-                bool assigned = false;
-                for(auto it = block->rbegin(); it != block->rend(); ++it)
-                {
-                    auto *stmt = flow.statement(*it);
-                    if(!stmt)
-                        continue;
-                    if(auto op = assignment(stmt);
-                       op && local(op->target) == param)
-                    {
-                        if(!root_reload(op->source))
-                            requirements.unknown_write = true;
-                        assigned = true;
-                        break;
-                    }
-                    if(auto site = call_site(stmt))
-                    {
-                        auto found = flow.calls.find(site->expr);
-                        if(found != flow.calls.end())
-                            requirements.calls.push_back(
-                                {found->second,
-                                 forwarded_parameter(*site, param)});
-                    }
-                }
-                if(!assigned)
-                    for(const CFGBlock *pred: block->preds())
-                        if(pred && flow.reachable.contains(pred))
-                            pending.push_back(pred);
-            }
         }
 
         class FunctionCheck
         {
             const FunctionCFG &flow_;
+            InitializerReads reads_;
             const CallGraph &graph_;
             const SafepointAnalysis &analysis_;
             DiagnosticsEngine &diagnostics_;
@@ -555,13 +873,16 @@ namespace cloverlint
                     auto *stmt = flow_.statement(element);
                     if(!stmt)
                         continue;
+                    reads_.capture(stmt, state, [&](const Expr *expr) {
+                        return witness(state, expr);
+                    });
                     if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
                     {
                         for(auto *d: decl->decls())
                         {
                             if(auto *var = llvm::dyn_cast<VarDecl>(d))
-                                store_snapshot(flow_, state, var,
-                                               var->getInit());
+                                store_snapshot(state, var, var->getInit(),
+                                               StoreKind::Initialize);
                         }
                     }
                     else if(auto *self = llvm::dyn_cast<CXXThisExpr>(stmt))
@@ -583,12 +904,23 @@ namespace cloverlint
                     {
                         if(phase != Phase::Diagnose || writes_.contains(member))
                             continue;
-                        if(auto slot = field_slot(member))
-                            if(auto *cause = state.fields.lookup(*slot))
+                        auto slot = local_slot(member);
+                        if(!slot || !slot->first)
+                            continue;
+                        if(auto *cause = witness(state, member))
+                        {
+                            auto name = slot->first->getNameAsString();
+                            if(slot->second)
                                 warn(member, cause,
-                                     "managed field '" +
-                                         slot->first->getNameAsString() + "." +
+                                     "managed field '" + name + "." +
                                          slot->second->getNameAsString() + "'");
+                            else
+                                warn(member, cause,
+                                     (member->getType()->isPointerType()
+                                          ? "heap pointer '"
+                                          : "managed value '") +
+                                         name + "'");
+                        }
                     }
                     else if(auto *ref = llvm::dyn_cast<DeclRefExpr>(stmt))
                     {
@@ -620,28 +952,41 @@ namespace cloverlint
                             check_arguments(*site, state);
                         if(flow_.calls.contains(call))
                         {
+                            for(auto &[expr, cause]: state.temporaries)
+                                if(expr != call && !cause)
+                                    cause = call;
                             if(managed_receiver_ && !state.stale_this)
                                 state.stale_this = call;
-                            auto id = flow_.calls.at(call);
+                            auto preserved = preserved_slots(*site);
                             for(auto &[var, cause]: state.locals)
-                            {
-                                if(cause)
-                                    continue;
-                                auto index = forwarded_parameter(*site, var);
-                                if(!index ||
-                                   !analysis_.preserves_freshness(id, *index))
+                                if(!cause &&
+                                   llvm::count(preserved, Slot{var, nullptr}) !=
+                                       1)
                                     cause = call;
-                            }
-                            invalidate(state.fields, call);
+                            for(auto &[field, cause]: state.fields)
+                                if(!cause && llvm::count(preserved, field) != 1)
+                                    cause = call;
                         }
                     }
                     if(auto op = assignment(stmt))
                     {
-                        if(auto slot = field_slot(op->target))
-                            store_field(state, *slot, op->source);
+                        auto slot = local_slot(op->target);
+                        // Only assignments have a previous witness. A
+                        // declaration in a loop creates a new local on every
+                        // iteration.
+                        if(slot && slot->first && slot->second)
+                            store_field(state, *slot, op->source,
+                                        state.fields.lookup(*slot));
                         else
-                            store_snapshot(flow_, state, local(op->target),
-                                           op->source);
+                        {
+                            auto *target =
+                                slot ? slot->first : local(op->target);
+                            if(auto *owner = local_record(op->target))
+                                target = owner;
+                            store_snapshot(state, target, op->source,
+                                           StoreKind::Assign,
+                                           state.locals.lookup(target));
+                        }
                     }
                 }
             }
@@ -695,8 +1040,17 @@ namespace cloverlint
                                        member->getBase()
                                            ->IgnoreParenImpCasts()))
                                     members_[self] = member->getMemberDecl();
-                            if(auto op = assignment(stmt))
+                            if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
+                            {
+                                for(auto *d: decl->decls())
+                                    if(auto *var = llvm::dyn_cast<VarDecl>(d))
+                                        reads_.collect(var->getInit());
+                            }
+                            else if(auto op = assignment(stmt))
+                            {
                                 writes_.insert(op->target);
+                                reads_.collect(op->source);
+                            }
                         }
                     }
                 }
@@ -717,40 +1071,20 @@ namespace cloverlint
                             type->getPointeeType()->getAsCXXRecordDecl())))
                         entry.locals[param] = nullptr;
                     else if(kind == ReferenceKind::Untracked)
-                        store_fields(flow_, entry, param, nullptr);
+                        store_fields(entry, param, nullptr,
+                                     StoreKind::Initialize);
                 }
 
-                std::queue<const CFGBlock *> pending;
-                for(auto *block: blocks)
-                    pending.push(block);
-                while(!pending.empty())
-                {
-                    auto *block = pending.front();
-                    pending.pop();
-                    State state = inputs[block->getBlockID()];
-                    transfer(*block, state, Phase::Propagate);
-                    for(const CFGBlock *succ: block->succs())
-                        if(succ && merge(inputs[succ->getBlockID()], state))
-                            pending.push(succ);
-                }
+                propagate(flow_, inputs,
+                          [&](const CFGBlock &block, State &state) {
+                              transfer(block, state, Phase::Propagate);
+                          });
                 for(auto *block: blocks)
                     transfer(*block, inputs[block->getBlockID()],
                              Phase::Diagnose);
             }
         };
     }  // namespace
-
-    void collect_reference_requirements(clang::FunctionDecl &function,
-                                        FunctionId id, const FunctionCFG &flow,
-                                        CallGraph &graph)
-    {
-        for(unsigned i = 0; i < function.getNumParams(); ++i)
-        {
-            auto *param = function.getParamDecl(i);
-            if(snapshot_reference(param))
-                collect_parameter(flow, param, graph.requirements({id, i}));
-        }
-    }
 
     void check_function(clang::FunctionDecl &function, const FunctionCFG &flow,
                         const CallGraph &graph,

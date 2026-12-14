@@ -11,6 +11,14 @@ namespace cl
 
     struct Value
     {
+        static Value from_smi(int);
+        static Value True();
+        static Value False();
+        static Value None();
+        static Value NotImplemented();
+        static Value Ellipsis();
+        static Value not_present();
+        static Value from_oop(Float *);
         void consume(int);
         bool operator==(Value) const;
     };
@@ -480,8 +488,10 @@ void field_reloads(ProbeEntry entry, Borrowed<Value> root, DictView live)
     use(entry.value);  // expect: managed field 'entry.value'
     copy = entry;
     use(copy.value);  // expect: managed field 'copy.value'
+    // Unknown record assignments preserve the previous state of each field.
     copy = read_entry();
-    use(copy.value);
+    use(copy.key);
+    use(copy.value);  // expect: managed field 'copy.value'
 }
 
 void field_sources(Borrowed<Value> root)
@@ -550,6 +560,8 @@ void mixed_paths(bool failed, Value value)
     use(value);  // expect: managed value 'value'
 }
 
+// Unlisted calls invalidate snapshots even when their bodies reload the
+// outputs.
 void maybe_reload(bool slow, Value &value);
 void reload_value(Value &value)
 {
@@ -564,8 +576,8 @@ void forwarded(Value value, bool slow)
 {
     auto copy = value;
     wrapper(value, slow);
-    use(value);
-    use(copy);  // expect: managed value 'copy'
+    use(value);  // expect: managed value 'value'
+    use(copy);   // expect: managed value 'copy'
 }
 
 void reload_pair(Dict *&code, Value &acc)
@@ -580,8 +592,8 @@ void reload_pair(Dict *&code, Value &acc)
 void pair_caller(Dict *code, Value acc)
 {
     reload_pair(code, acc);
-    code->size();
-    use(acc);
+    code->size();  // expect: heap pointer 'code'
+    use(acc);      // expect: managed value 'acc'
 }
 
 void partial(Dict *&code, Value &acc, bool failed)
@@ -598,8 +610,8 @@ void partial(Dict *&code, Value &acc, bool failed)
 void partial_caller(Dict *code, Value acc, bool failed)
 {
     partial(code, acc, failed);
-    code->size();
-    use(acc);  // expect: managed value 'acc'
+    code->size();  // expect: heap pointer 'code'
+    use(acc);      // expect: managed value 'acc'
 }
 
 void late_call(Value &value)
@@ -652,13 +664,13 @@ void read_before_reload(Value &value)
 void loop_reload(Value &value, bool more)
 {
     while(more)
-        read_before_reload(value);
+        read_before_reload(value);  // expect: managed value 'value'
 }
 
 void loop_caller(Value value, bool more)
 {
     loop_reload(value, more);
-    use(value);
+    use(value);  // expect: managed value 'value'
 }
 
 struct Reenter
@@ -711,7 +723,7 @@ void construct_repair(Value &value) { Repair repair(value); }
 void repaired_caller(Value value)
 {
     construct_repair(value);
-    use(value);
+    use(value);  // expect: managed value 'value'
 }
 
 void unevaluated()
@@ -863,4 +875,1344 @@ int lambda_spec_fallback(Value globals)
         return package;
     };
     return resolve_relative_name();
+}
+
+// Returning from a callback can repair a copy which is then written back
+// through reference members. Neither the names nor the field order matter.
+struct OutputReferences
+{
+    Value &tagged;
+    Dict *&pointer;
+};
+struct CallbackStorage
+{
+    Dict *pointer;
+    Value tagged;
+};
+
+void restore_outputs(OutputReferences refs)
+{
+    StackRoot<Value> value_root(refs.tagged);
+    StackHeapRoot<Dict> pointer_root(refs.pointer);
+    call_python();
+    refs.tagged = value_root.value();
+    refs.pointer = pointer_root.get();
+}
+
+void call_through_pointer(CallbackStorage *storage)
+{
+    OutputReferences refs{storage->tagged, storage->pointer};
+    restore_outputs(refs);
+}
+
+void copy_then_write_back(OutputReferences out, bool skip_tagged)
+{
+    CallbackStorage storage{out.pointer, out.tagged};
+    call_through_pointer(&storage);
+    out.pointer = storage.pointer;  // expect: managed field 'storage.pointer'
+    if(!skip_tagged)
+        out.tagged = storage.tagged;  // expect: managed field 'storage.tagged'
+}
+
+void both_outputs(Value value, Dict *ptr)
+{
+    CallbackStorage storage{ptr, value};
+    call_through_pointer(&storage);
+    use(storage.tagged);      // expect: managed field 'storage.tagged'
+    storage.pointer->size();  // expect: managed field 'storage.pointer'
+}
+
+void partial_output(Value value, Dict *ptr, bool skip)
+{
+    copy_then_write_back({value, ptr}, skip);
+    ptr->size();  // expect: heap pointer 'ptr'
+    use(value);   // expect: managed value 'value'
+}
+
+struct ValueOutput
+{
+    Value &record;
+};
+
+void ambiguous_output(ValueOutput first, ValueOutput second)
+{
+    StackRoot<Value> root(first.record);
+    call_python();
+    first.record = root.value();
+}
+
+void ambiguous_caller(Value value)
+{
+    ambiguous_output({value}, {value});
+    use(value);  // expect: managed value 'value'
+}
+
+void write_through_unmodeled_alias(CallbackStorage *storage)
+{
+    Value before = storage->tagged;
+    auto *alias = storage;
+    call_through_pointer(storage);
+    alias->tagged = before;  // expect: managed value 'before'
+}
+
+void unmodeled_alias_caller(Value value, Dict *ptr)
+{
+    CallbackStorage storage{ptr, value};
+    write_through_unmodeled_alias(&storage);
+    use(storage.tagged);  // expect: managed field 'storage.tagged'
+}
+
+void overwrite_callback_storage(CallbackStorage &storage)
+{
+    CallbackStorage previous = storage;
+    call_through_pointer(&storage);
+    storage = previous;
+}
+
+void whole_record_writeback_caller(Value value, Dict *ptr)
+{
+    CallbackStorage storage{ptr, value};
+    overwrite_callback_storage(storage);
+    use(storage.tagged);  // expect: managed field 'storage.tagged'
+}
+
+Value fresh();
+
+void write_output(Value &acc, bool hit)
+{
+    if(hit)
+    {
+        acc = fresh();
+        return;
+    }
+    StackRoot<Value> root(acc);
+    call_python();
+    acc = root.value();
+}
+
+void use_output(Value acc, bool hit)
+{
+    write_output(acc, hit);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void write_stale_output(Value &acc)
+{
+    Value stale = acc;
+    call_python();
+    acc = stale;  // expect: managed value 'stale'
+}
+
+void use_stale_output(Value acc)
+{
+    write_stale_output(acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void write_aliased_output(Value &acc)
+{
+    Value &alias = acc;
+    call_python();
+    alias = fresh();  // expect: interior reference 'alias'
+}
+
+void use_aliased_output(Value acc)
+{
+    write_aliased_output(acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void write_before_safepoint(Value &acc)
+{
+    acc = fresh();
+    call_python();
+}
+
+void use_output_after_safepoint(Value acc)
+{
+    write_before_safepoint(acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void write_after_safepoint(Value &acc)
+{
+    call_python();
+    acc = fresh();
+}
+
+void use_output_with_safepoint_prefix(Value acc)
+{
+    write_after_safepoint(acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void overwrite_reloaded_copy_through_reference(Value &out)
+{
+    Value copy = out;
+    Value &alias = copy;
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    alias = out;  // expect: managed value 'out'
+    out = copy;   // expect: managed value 'copy'
+}
+
+void use_reference_aliased_copy(Value out)
+{
+    overwrite_reloaded_copy_through_reference(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void overwrite_reloaded_copy_through_pointer(Value &out)
+{
+    Value copy = out;
+    Value *alias = &copy;
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    *alias = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_pointer_aliased_copy(Value out)
+{
+    overwrite_reloaded_copy_through_pointer(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void write_unaliased_copy(Value &out)
+{
+    Value copy = out;
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    out = copy;
+}
+
+void use_unaliased_copy(Value out)
+{
+    write_unaliased_copy(out);
+    use(out);  // expect: managed value 'out'
+}
+
+struct WritebackRecord
+{
+    Value tagged;
+    int status;
+};
+
+void writeback_after_later_initializer(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{root.value(), call_python()};
+    out = copy.tagged;  // expect: managed field 'copy.tagged'
+}
+
+void use_writeback_after_later_initializer(Value out)
+{
+    writeback_after_later_initializer(out);
+    use(out);  // expect: managed value 'out'
+}
+
+struct ReverseWritebackRecord
+{
+    int status;
+    Value tagged;
+};
+
+void aggregate_assignment_order(StackRoot<Value> &root)
+{
+    WritebackRecord record{root.value(), 0};
+    auto &alias = record;
+    record = {root.value(), call_python()};
+    use(record.tagged);  // expect: managed field 'record.tagged'
+    record = {root.value(), 0};
+    use(record.tagged);
+    alias = {root.value(), call_python()};
+    use(record.tagged);  // expect: managed field 'record.tagged'
+    alias = {root.value(), 0};
+    use(record.tagged);
+
+    ReverseWritebackRecord reverse{0, root.value()};
+    auto &reverse_alias = reverse;
+    reverse = {call_python(), root.value()};
+    use(reverse.tagged);
+    reverse_alias = {call_python(), root.value()};
+    use(reverse.tagged);
+}
+
+void writeback_after_earlier_initializer(Value &out)
+{
+    StackRoot<Value> root(out);
+    ReverseWritebackRecord copy{call_python(), root.value()};
+    out = copy.tagged;
+}
+
+void use_writeback_after_earlier_initializer(Value out)
+{
+    writeback_after_earlier_initializer(out);
+    use(out);  // expect: managed value 'out'
+}
+
+struct NestedWritebackReference
+{
+    struct
+    {
+        Value &tagged;
+    } refs;
+};
+
+void writeback_after_nested_alias(Value &out)
+{
+    Value copy = out;
+    NestedWritebackReference alias{{copy}};
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    alias.refs.tagged = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_writeback_after_nested_alias(Value out)
+{
+    writeback_after_nested_alias(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void writeback_after_unrelated_nested_alias(Value &out)
+{
+    Value copy = out;
+    Value unrelated = out;
+    NestedWritebackReference alias{{unrelated}};
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    alias.refs.tagged = root.value();
+    out = copy;
+}
+
+void use_writeback_after_unrelated_nested_alias(Value out)
+{
+    writeback_after_unrelated_nested_alias(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void write_through_capture(Value &out)
+{
+    Value copy = out;
+    auto overwrite = [&] { copy = out; };
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    overwrite();
+    out = copy;
+}
+
+void write_through_init_capture(Value &out)
+{
+    Value copy = out;
+    auto overwrite = [&alias = copy, &out] { alias = out; };
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    overwrite();
+    out = copy;
+}
+
+void write_private_capture(Value &out)
+{
+    Value copy = out;
+    auto overwrite = [copy, &out]() mutable { copy = out; };
+    StackRoot<Value> root(out);
+    call_python();
+    copy = root.value();
+    overwrite();
+    out = copy;
+}
+
+void read_reference_capture(Value &out)
+{
+    auto read = [&out] { use(out); };
+    read();
+    StackRoot<Value> root(out);
+    call_python();
+    out = root.value();
+}
+
+void capture_outputs(Value implicit, Value init, Value private_copy, Value read)
+{
+    write_through_capture(implicit);
+    use(implicit);  // expect: managed value 'implicit'
+    init = fresh();
+    write_through_init_capture(init);
+    use(init);  // expect: managed value 'init'
+    private_copy = fresh();
+    write_private_capture(private_copy);
+    use(private_copy);  // expect: managed value 'private_copy'
+    read = fresh();
+    read_reference_capture(read);
+    use(read);  // expect: managed value 'read'
+}
+
+void overwrite_after_field_copy(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    WritebackRecord copy{out,  // expect: managed value 'out'
+                         (out = root.value(), 0)};
+    out = copy.tagged;  // expect: managed field 'copy.tagged'
+}
+
+void overwrite_before_field_copy(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    ReverseWritebackRecord copy{(out = root.value(), 0), out};
+    out = copy.tagged;
+}
+
+void overwrite_on_branches(Value &out, bool first)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    WritebackRecord copy{out,  // expect: managed value 'out'
+                         first ? (out = root.value(), 1)
+                               : (out = root.value(), 2)};
+    out = copy.tagged;  // expect: managed field 'copy.tagged'
+}
+
+void use_field_outputs(Value after, Value before, Value branched, bool first)
+{
+    overwrite_after_field_copy(after);
+    use(after);  // expect: managed value 'after'
+    before = fresh();
+    overwrite_before_field_copy(before);
+    use(before);  // expect: managed value 'before'
+    branched = fresh();
+    overwrite_on_branches(branched, first);
+    use(branched);  // expect: managed value 'branched'
+}
+
+void conditional_loop_writeback(Value &out, int count, bool skip)
+{
+    StackRoot<Value> root(out);
+    while(count-- > 0)
+    {
+        call_python();
+        if(!skip)
+            out = root.value();
+    }
+}
+
+void use_loop_writeback(Value out, int count, bool skip)
+{
+    conditional_loop_writeback(out, count, skip);
+    use(out);  // expect: managed value 'out'
+}
+
+void safe_loop_writeback(Value &out, int count)
+{
+    StackRoot<Value> root(out);
+    while(count-- > 0)
+    {
+        call_python();
+        out = root.value();
+    }
+}
+
+void use_safe_loop_writeback(Value out, int count)
+{
+    safe_loop_writeback(out, count);
+    use(out);  // expect: managed value 'out'
+}
+
+struct RecordReference
+{
+    WritebackRecord &record;
+};
+
+struct RecordPointer
+{
+    WritebackRecord *record;
+};
+
+void write_via_record_member(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    RecordReference alias{copy};
+    call_python();
+    copy.tagged = root.value();
+    alias.record.tagged = out;  // expect: managed value 'out'
+    out = copy.tagged;
+}
+
+void write_via_record_pointer(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    RecordPointer alias{&copy};
+    call_python();
+    copy.tagged = root.value();
+    alias.record->tagged = out;  // expect: managed value 'out'
+    out = copy.tagged;
+}
+
+void write_via_record_capture(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    auto overwrite = [&] { copy.tagged = out; };
+    call_python();
+    copy.tagged = root.value();
+    overwrite();
+    out = copy.tagged;
+}
+
+void write_via_record_local(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    auto &alias = copy;
+    call_python();
+    copy.tagged = root.value();
+    alias.tagged = out;  // expect: managed value 'out'
+    out = copy.tagged;   // expect: managed field 'copy.tagged'
+}
+
+void check_record_writers(Value out)
+{
+    write_via_record_member(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    write_via_record_pointer(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    write_via_record_capture(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    write_via_record_local(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void independent_storage(Value &out)
+{
+    struct Pair
+    {
+        Value first;
+        Value second;
+    };
+    struct Copy
+    {
+        Pair record;
+    };
+    struct View
+    {
+        const Pair &record;
+    };
+    StackRoot<Value> root(out);
+    Pair pair{out, out};
+    Copy other{pair};
+    View view{pair};
+    Value &sibling = pair.second;
+    call_python();
+    pair.first = root.value();
+    other.record.first = root.value();
+    sibling = root.value();
+    out = pair.first;
+}
+
+void check_independent_storage(Value out)
+{
+    independent_storage(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void overwrite_value(Value &dst, Value src) { dst = src; }
+void forward_overwrite(Value &dst, Value src);
+
+void write_stale_argument(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    call_python();
+    copy = root.value();
+    overwrite_value(copy, out);  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_stale_argument(Value out)
+{
+    write_stale_argument(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void forwarded_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    call_python();
+    copy = root.value();
+    forward_overwrite(copy, out);  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_forwarded_write(Value out)
+{
+    forwarded_write(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void maybe_write(Value &dst, Value src, bool write)
+{
+    if(write)
+        dst = src;
+}
+
+void conditional_write(Value &out, bool write)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    Value copy = root.value();
+    maybe_write(copy, out, write);  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_conditional_write(Value out, bool write)
+{
+    conditional_write(out, write);
+    use(out);  // expect: managed value 'out'
+}
+
+struct Retained
+{
+    Value &slot;
+    explicit Retained(Value &v) : slot(v) {}
+};
+
+void retain_then_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    Retained alias(copy);
+    call_python();
+    copy = root.value();
+    alias.slot = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_retained(Value out)
+{
+    retain_then_write(out);
+    use(out);  // expect: managed value 'out'
+}
+
+struct Inspect
+{
+    explicit Inspect(Value &v) { use(v); }
+};
+
+void read_only(Value &v) { use(v); }
+
+void safe_writes(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    Inspect inspect(copy);
+    call_python();
+    copy = root.value();
+    read_only(copy);
+    forward_overwrite(copy, root.value());
+    out = copy;
+}
+
+void use_safe_writes(Value out)
+{
+    safe_writes(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void unknown_writer(Value &dst);
+
+void escape_through_opaque_call(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    unknown_writer(copy);
+    call_python();
+    copy = root.value();
+    out = copy;
+}
+
+void use_opaque_call(Value out)
+{
+    escape_through_opaque_call(out);
+    use(out);  // expect: managed value 'out'
+}
+
+Value identity_value(Value value) { return value; }
+
+void write_returned_value(Value &out)
+{
+    call_python();
+    out = identity_value(out);  // expect: managed value 'out'
+}
+
+void use_returned_value(Value out)
+{
+    write_returned_value(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void recursive_write(Value &dst, Value src, int depth)
+{
+    if(depth)
+        recursive_write(dst, src, depth - 1);
+    else
+        dst = src;
+}
+
+void write_through_recursion(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    Value copy = root.value();
+    recursive_write(copy, out, 2);  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_recursive_write(Value out)
+{
+    write_through_recursion(out);
+    use(out);  // expect: managed value 'out'
+}
+
+Value &expose(Value &v) { return v; }
+
+void expose_then_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    Value &alias = expose(copy);
+    call_python();
+    copy = root.value();
+    alias = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void use_exposed(Value out)
+{
+    expose_then_write(out);
+    use(out);  // expect: managed value 'out'
+}
+
+WritebackRecord *expose_record(WritebackRecord &record) { return &record; }
+
+void returned_address(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    auto *alias = expose_record(copy);
+    call_python();
+    copy.tagged = root.value();
+    alias->tagged = out;  // expect: managed value 'out'
+    out = copy.tagged;
+}
+
+void use_returned_address(Value out)
+{
+    returned_address(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void assign_snapshot(Value &dst, Value src, int) { dst = src; }
+void assign_reverse(Value &dst, int, Value src) { dst = src; }
+
+void conflicting_arguments(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    assign_snapshot(out,  // expect: managed value 'out'
+                    out,  // expect: managed value 'out'
+                    (out = root.value(), 0));
+}
+
+void reversed_arguments(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    assign_reverse(out,  // expect: managed value 'out'
+                   (out = root.value(), 0), out);
+}
+
+void disjoint_arguments(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value other = out;
+    call_python();
+    Value copy = root.value();
+    assign_snapshot(copy, copy, (other = root.value(), 0));
+    out = copy;
+}
+
+void use_argument_snapshot(Value a)
+{
+    conflicting_arguments(a);
+    use(a);  // expect: managed value 'a'
+}
+void use_reverse_snapshot(Value b)
+{
+    reversed_arguments(b);
+    use(b);  // expect: managed value 'b'
+}
+void use_disjoint_snapshot(Value c)
+{
+    disjoint_arguments(c);
+    use(c);  // expect: managed value 'c'
+}
+
+int reload_argument(Value &dst, StackRoot<Value> &root)
+{
+    dst = root.value();
+    return 0;
+}
+
+void indirect_sibling(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    Value copy = out;                            // expect: managed value 'out'
+    assign_reverse(out,                          // expect: managed value 'out'
+                   reload_argument(copy, root),  // expect: managed value 'copy'
+                   copy);                        // expect: managed value 'copy'
+}
+
+void use_indirect_sibling(Value out)
+{
+    indirect_sibling(out);
+    use(out);  // expect: managed value 'out'
+}
+
+void unescaped_record(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord copy{out, 0};
+    WritebackRecord independent{out, 0};
+    auto *alias = expose_record(independent);
+    call_python();
+    copy.tagged = root.value();
+    alias->tagged = root.value();
+    out = copy.tagged;
+}
+
+void use_unescaped_record(Value out)
+{
+    unescaped_record(out);
+    use(out);  // expect: managed value 'out'
+}
+
+// Braced arguments have a specified order. The second argument is copied
+// before the third reloads its source.
+struct OrderedAssignment
+{
+    OrderedAssignment(Value &dst, Value src, int) { dst = src; }
+};
+
+void ordered_snapshot(Value &out)
+{
+    StackRoot<Value> root(out);
+    call_python();
+    OrderedAssignment result{out,  // expect: managed value 'out'
+                             out,  // expect: managed value 'out'
+                             (out = root.value(), 0)};
+}
+
+void use_ordered_snapshot(Value out)
+{
+    ordered_snapshot(out);
+    use(out);  // expect: managed value 'out'
+}
+
+struct OtherFactory
+{
+    static Value None();
+};
+
+void consume(Value, Value);
+
+void inline_values(Float *ptr)
+{
+    consume(Value::from_smi(42), call_python());
+    consume(call_python(), cl::Value::from_smi(7));
+    consume(Value::True(), call_python());
+    consume(call_python(), Value::False());
+    consume(Value::None(), call_python());
+    consume(call_python(), Value::NotImplemented());
+    consume(Value::Ellipsis(), call_python());
+    consume(call_python(), Value::not_present());
+    consume(Value::from_oop(ptr), call_python());        // expect: argument
+    consume(call_python(), OtherFactory::None());        // expect: argument
+    consume(produce(), Value::from_smi(call_python()));  // expect: argument
+}
+
+struct RefView
+{
+    Value &tagged;
+    void overwrite(Value v) { tagged = v; }
+    void overwrite_const(Value v) const { tagged = v; }
+    void forward(Value v) const { overwrite_const(v); }
+    void observe() const { use(tagged); }
+};
+
+void overwrite_view(const RefView &view, Value v) { view.tagged = v; }
+
+void const_view_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    const RefView &alias = refs;
+    call_python();
+    copy = root.value();
+    alias.tagged = out;  // expect: managed value 'out'
+    out = copy;          // expect: managed value 'copy'
+}
+
+void receiver_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    call_python();
+    copy = root.value();
+    refs.overwrite(out);  // expect: managed value 'out'
+    out = copy;
+}
+
+void const_receiver_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    const RefView &alias = refs;
+    call_python();
+    copy = root.value();
+    alias.forward(out);  // expect: managed value 'out'
+    out = copy;
+}
+
+void explicit_view_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    call_python();
+    copy = root.value();
+    overwrite_view(refs, out);  // expect: managed value 'out'
+    out = copy;
+}
+
+void check_view_writes(Value out)
+{
+    const_view_write(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    receiver_write(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    const_receiver_write(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    explicit_view_write(out);
+    use(out);  // expect: managed value 'out'
+}
+
+struct ConstFields
+{
+    Value stable;
+    mutable Value writable;
+    void overwrite(Value v) const { writable = v; }
+};
+
+void mutable_field_write(Value &out)
+{
+    StackRoot<Value> root(out);
+    ConstFields fields{out, out};
+    const auto &view = fields;
+    call_python();
+    fields.writable = root.value();
+    view.overwrite(out);  // expect: managed value 'out'
+    out = fields.writable;
+}
+
+void inspect_view(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    const auto &alias = refs;
+    call_python();
+    copy = root.value();
+    alias.observe();
+    out = copy;
+}
+
+void independent_field(Value &out)
+{
+    StackRoot<Value> root(out);
+    ConstFields fields{out, out};
+    const auto &view = fields;
+    call_python();
+    fields.stable = root.value();
+    view.overwrite(out);  // expect: managed value 'out'
+    out = fields.stable;
+}
+
+void check_view_controls(Value out)
+{
+    mutable_field_write(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    inspect_view(out);
+    use(out);                // expect: managed value 'out'
+    independent_field(out);  // expect: managed value 'out'
+    use(out);                // expect: managed value 'out'
+}
+
+void replace_through_view(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord record{out, 0};
+    WritebackRecord &alias = record;
+    WritebackRecord stale{out, 0};
+    call_python();
+    record.tagged = root.value();
+    alias = stale;
+    out = record.tagged;  // expect: managed field 'record.tagged'
+}
+
+const RefView &forward_view(const RefView &ref)
+{
+    const auto &alias = ref;
+    return alias;
+}
+
+void returned_view(Value &out)
+{
+    StackRoot<Value> root(out);
+    Value copy = out;
+    RefView refs{copy};
+    const auto &alias = forward_view(refs);
+    call_python();
+    copy = root.value();
+    alias.tagged = out;  // expect: managed value 'out'
+    out = copy;
+}
+
+void discard_assignment(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord record{out, 0};
+    WritebackRecord other{out, 0};
+    record = other;
+    call_python();
+    record.tagged = root.value();
+    out = record.tagged;
+}
+
+void retain_assignment(Value &out)
+{
+    StackRoot<Value> root(out);
+    WritebackRecord record{out, 0};
+    WritebackRecord other{out, 0};
+    auto &alias = (record = other);
+    call_python();
+    record.tagged = root.value();
+    alias.tagged = out;  // expect: managed value 'out'
+    out = record.tagged;
+}
+
+void check_record_aliases(Value out)
+{
+    replace_through_view(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    returned_view(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    retain_assignment(out);
+    use(out);  // expect: managed value 'out'
+    out = fresh();
+    discard_assignment(out);
+    use(out);  // expect: managed value 'out'
+}
+
+namespace cl
+{
+    struct CodeObject : Object
+    {
+    };
+    enum class Bytecode
+    {
+        CallPositional,
+        CallMethodPositional,
+        CallKeyword,
+        CallMethodKeyword,
+        Unlisted
+    };
+
+    template <Bytecode Op>
+    void enter_generic_call(Value &accumulator, int, int, int, int,
+                            CodeObject *&code_object)
+    {
+        call_python();
+    }
+
+    void enter_exact_property_fget(int, int, int, int, CodeObject *&code_object,
+                                   Value &accumulator, Value getter, int)
+    {
+        call_python();
+    }
+
+    void resolve_call_with_reentry(int, int, int, CodeObject *&code_object,
+                                   Value &accumulator, Value)
+    {
+        call_python();
+    }
+    void resolve_call_with_reentry(Value &accumulator) { call_python(); }
+
+    struct OperatorCallbackFrame
+    {
+        CodeObject *&code;
+        Value &accumulator;
+    };
+    void walk_operator_table(int, int, int, int, int, int, int,
+                             OperatorCallbackFrame frame)
+    {
+        call_python();
+    }
+    struct OperatorWalkCallbacks
+    {
+        CodeObject *code;
+        Value accumulator;
+        Value other;
+    };
+    void walk_operator_table_impl(int, int, int, int, int, int, int,
+                                  OperatorWalkCallbacks *callbacks)
+    {
+        call_python();
+    }
+    void run_generic_operator_step(int, int, int, int, int, int,
+                                   Value &operand0, Value &operand1,
+                                   Value &operand2)
+    {
+        call_python();
+    }
+}  // namespace cl
+
+void preserved_frame(CodeObject *code, Value acc, Value other)
+{
+    resolve_call_with_reentry(0, 0, 0, code, acc, other);
+    code->size();
+    use(acc);
+    use(other);  // expect: managed value 'other'
+    walk_operator_table(0, 0, 0, 0, 0, 0, 0, {code, acc});
+    code->size();
+    use(acc);
+    resolve_call_with_reentry(acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void preserved_fields(CodeObject *code, Value acc)
+{
+    OperatorWalkCallbacks slots{code, acc, acc};
+    walk_operator_table_impl(0, 0, 0, 0, 0, 0, 0, &slots);
+    slots.code->size();
+    use(slots.accumulator);
+    use(slots.other);  // expect: managed field 'slots.other'
+    use(acc);          // expect: managed value 'acc'
+}
+
+void specific_instantiations(CodeObject *code, Value acc)
+{
+    Value copy = acc;
+    enter_generic_call<Bytecode::CallPositional>(acc, 0, 0, 0, 0, code);
+    code->size();
+    use(acc);
+    use(copy);  // expect: managed value 'copy'
+    enter_generic_call<Bytecode::CallMethodPositional>(acc, 0, 0, 0, 0, code);
+    code->size();
+    use(acc);
+    enter_generic_call<Bytecode::CallKeyword>(acc, 0, 0, 0, 0, code);
+    code->size();
+    use(acc);
+    enter_generic_call<Bytecode::CallMethodKeyword>(acc, 0, 0, 0, 0, code);
+    code->size();
+    use(acc);
+    enter_generic_call<Bytecode::Unlisted>(acc, 0, 0, 0, 0, code);
+    code->size();  // expect: heap pointer 'code'
+    use(acc);      // expect: managed value 'acc'
+}
+
+void property_frame(CodeObject *code, Value acc, Value getter)
+{
+    auto *saved = code;
+    enter_exact_property_fget(0, 0, 0, 0, code, acc, getter, 0);
+    code->size();
+    use(acc);
+    use(getter);    // expect: managed value 'getter'
+    saved->size();  // expect: heap pointer 'saved'
+}
+
+void repeated_binding(Value a, Value b)
+{
+    run_generic_operator_step(0, 0, 0, 0, 0, 0, a, b, a);
+    use(a);  // expect: managed value 'a'
+    use(b);
+}
+
+void already_stale(CodeObject *code, Value acc)
+{
+    call_python();
+    resolve_call_with_reentry(0, 0, 0, code,  // expect: heap pointer 'code'
+                              acc,            // expect: managed value 'acc'
+                              fresh());
+    use(acc);  // expect: managed value 'acc'
+}
+
+namespace cl
+{
+    void enter_expanded_call(int, int, int, int, Value accumulator, int)
+    {
+        call_python();
+    }
+}  // namespace cl
+
+void copy_is_not_a_binding(Value original)
+{
+    enter_expanded_call(0, 0, 0, 0, original, 0);
+    use(original);  // expect: managed value 'original'
+}
+
+void distinct_operands(Value a, Value b, Value c)
+{
+    Value copy = a;
+    run_generic_operator_step(0, 0, 0, 0, 0, 0, a, b, c);
+    use(a);
+    use(b);
+    use(c);
+    use(copy);  // expect: managed value 'copy'
+}
+
+void alias_self_assignment(Value value)
+{
+    WritebackRecord record{value, 0};
+    WritebackRecord &alias = record;
+    call_python();
+    alias.tagged = alias.tagged;  // expect: managed field 'record.tagged'
+    use(record.tagged);           // expect: managed field 'record.tagged'
+}
+
+void alias_copy(Value value, StackRoot<Value> &root)
+{
+    WritebackRecord src{value, 0}, dst{value, 0};
+    const auto &read = src;
+    auto &write = dst;
+    call_python();
+    write.tagged = root.value();
+    use(dst.tagged);
+    write.tagged = read.tagged;  // expect: managed field 'src.tagged'
+    use(dst.tagged);             // expect: managed field 'dst.tagged'
+    Value copied = read.tagged;  // expect: managed field 'src.tagged'
+    use(copied);                 // expect: managed value 'copied'
+    write.tagged = root.value();
+    use(write.tagged);
+    use(dst.tagged);
+    use(src.tagged);  // expect: managed field 'src.tagged'
+}
+
+void unknown_alias_source(Value value, WritebackRecord *unknown)
+{
+    WritebackRecord record{value, 0};
+    auto &alias = record;
+    call_python();
+    record = *unknown;
+    use(record.tagged);  // expect: managed field 'record.tagged'
+    alias.tagged = unknown->tagged;
+    use(record.tagged);  // expect: managed field 'record.tagged'
+}
+
+void redeclared_in_loop(Value *values, int count)
+{
+    for(int i = 0; i < count; ++i)
+    {
+        Value current = values[i];
+        use(current);
+        call_python();
+        use(current);  // expect: managed value 'current'
+    }
+}
+
+namespace cl
+{
+    void invoke_descriptor_mutation(int, int, int, int, int, int,
+                                    Value &accumulator)
+    {
+        call_python();
+    }
+    void invoke_descriptor_mutation(double, int, int, int, int, int,
+                                    Value &accumulator)
+    {
+        call_python();
+    }
+}  // namespace cl
+
+void ambiguous_contract(Value acc)
+{
+    invoke_descriptor_mutation(0., 0, 0, 0, 0, 0, acc);
+    use(acc);  // expect: managed value 'acc'
+}
+
+void whole_record_alias(Value value, StackRoot<Value> &root)
+{
+    WritebackRecord src{value, 0}, dst{value, 0};
+    const auto &read = src;
+    auto &write = dst;
+    call_python();
+    auto copy = read;
+    use(copy.tagged);  // expect: managed field 'copy.tagged'
+    WritebackRecord repaired{root.value(), 0};
+    write = repaired;
+    use(dst.tagged);
+    write = read;
+    use(dst.tagged);  // expect: managed field 'dst.tagged'
+    src = read;
+    use(src.tagged);  // expect: managed field 'src.tagged'
+}
+
+void explicit_copy(Value value, WritebackRecord *unknown,
+                   StackRoot<Value> &root)
+{
+    WritebackRecord record{value, 0};
+    call_python();
+    record.tagged = static_cast<Value>(unknown->tagged);
+    use(record.tagged);  // expect: managed field 'record.tagged'
+    record.tagged = static_cast<Value>(root.value());
+    use(record.tagged);
+}
+
+void unknown_record_assignment(Value value, bool choose, StackRoot<Value> &root)
+{
+    WritebackRecord direct{value, 0}, record{value, 0};
+    auto &alias = record;
+    call_python();
+    direct = choose ? WritebackRecord(direct) : WritebackRecord(direct);
+    use(direct.tagged);  // expect: managed field 'direct.tagged'
+    alias = choose ? WritebackRecord(record) : WritebackRecord(record);
+    use(record.tagged);  // expect: managed field 'record.tagged'
+
+    direct = {root.value(), 0};
+    alias = direct;
+    use(direct.tagged);
+    use(record.tagged);
 }

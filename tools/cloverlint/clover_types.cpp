@@ -70,13 +70,32 @@ namespace cloverlint
                (name == "data" || name == "begin" || name == "end");
     }
 
+    // These factories encode the entire result in the tagged word.
+    // Only the result is immediate. The arguments still need checking.
+    static bool is_inline_value(const clang::Expr *expr)
+    {
+        auto *call = llvm::dyn_cast<clang::CallExpr>(
+            expr->IgnoreUnlessSpelledInSource());
+        if(!call)
+            return false;
+        auto *method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(
+            call->getDirectCallee());
+        if(!method || !method->isStatic() || !method->getIdentifier() ||
+           method->getParent()->getQualifiedNameAsString() != "cl::Value")
+            return false;
+        auto name = method->getName();
+        return name == "from_smi" || name == "True" || name == "False" ||
+               name == "None" || name == "NotImplemented" ||
+               name == "Ellipsis" || name == "not_present";
+    }
+
     bool is_snapshot_expression(const clang::Expr *expr)
     {
         if(auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(expr);
            cast && cast->getCastKind() == clang::CK_NullToPointer)
             return false;
         if(classify(expr->getType()) == ReferenceKind::Snapshot)
-            return true;
+            return !is_inline_value(expr);
 
         // A freshly extracted pointer can outlive its slot's contents even
         // within one expression. Do not classify arbitrary native pointers.
