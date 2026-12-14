@@ -39,9 +39,10 @@ of each function definition alongside its graph ID. The live AST is released
 at the end of the translation unit.
 
 Once global safepoint propagation finishes, the driver opens one saved AST
-at a time and asks Clang for the definitions marked as potentially
-safepointing. Clang deserializes the requested bodies and their dependencies
-as needed. When LLVM provides Zstandard, CloverLint compresses each AST on
+at a time. Reference validity selects potentially safepointing functions.
+[Stage 5](#function-selection) will also select functions that may store
+managed references. Clang deserializes the requested bodies and their
+dependencies as needed. When LLVM provides Zstandard, CloverLint compresses each AST on
 disk and decompresses the selected file into memory before opening it.
 The saved ASTs are temporary and removed when the process
 exits normally. The `--explain` and indirect call inventory paths only
@@ -328,6 +329,178 @@ inherits that guarantee. For sibling arguments, a local written in the
 same call cannot rely on its final value. Stability does not imply
 lifetime beyond the owning VM.
 
+## Generational write barriers (proposed)
+
+**Diagnose a mutator store to a traced heap slot if an unremembered old
+owner and a young child can coincide.** A direct assignment is valid when
+CloverLint can exclude that combination. Scalar fields and stack-local
+wrappers create no heap edge. An alias into traced storage can create one.
+
+The owner is the object whose scanner visits the destination slot. The
+[generational collector](../../doc/generational-copying-gc.md#generational-barriers-and-minor-collection)
+scans remembered owners during a minor collection. One record covers all
+of that owner's traced slots until the collector clears the record.
+
+### Mutator API
+
+Use an inline C++20 template for an ordinary field store. Overload it for
+[`Member<T>`](../../src/object_model/member.h) and
+[`MemberHeapPtr<T>`](../../src/object_model/heap_ptr.h). Pass a pointer
+to the member so the helper derives the slot from the owner it checks.
+The class can form a pointer to its private field without granting the
+helper friendship.
+
+```cpp
+enum class BarrierStrategy { OwnerFirst, ChildFirst, OwnerOnly };
+
+// Illustrative tagged overload. The pointer overload takes T * as the child.
+template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
+          class Owner, class T>
+inline void barrier_store(ThreadState *thread, Owner *owner,
+                          Member<T> Owner::*field,
+                          std::type_identity_t<T> value)
+{
+    ensure_write_barrier<strategy>(thread, owner, value);
+    owner->*field = value;
+}
+```
+
+Evaluate the child once. Convert it to the slot's type before checking it.
+The barrier and assignment must neither safepoint nor re-enter the VM.
+Keep the usual argument-evaluation and stale-reference checks at the call
+site. A barrier cannot repair an already stale argument.
+
+```cpp
+barrier_store(thread, this, &Object::name_, name);
+barrier_store<BarrierStrategy::ChildFirst>(thread, this, &Object::next_, next);
+
+// Several stores of the same child.
+ensure_write_barrier(thread, this, a);
+first_ = a;
+second_ = a;
+
+// Several different children, with no intervening safepoint.
+ensure_write_barrier(thread, backing);
+for(size_t i = 0; i < count; ++i)
+    elements[i] = values[i];
+```
+
+### Strategies and ordering
+
+Select the strategy with `if constexpr` in the shared pre-store helper.
+The two-argument overload `ensure_write_barrier(thread, owner)` performs
+the owner-only check. The child-taking overload and `barrier_store` default
+to `OwnerFirst`. All strategies use the same recording operation.
+
+| Strategy | Fast exit | Guarantee on return |
+|---|---|---|
+| `OwnerFirst` | Skip child decoding if the owner is young or already remembered. Otherwise skip inline, null and old children. | This owner and child are safe together. |
+| `ChildFirst` | Skip the owner check for an inline, null or old child. Otherwise check the owner. | Same pair guarantee. |
+| `OwnerOnly` | Skip young and already remembered owners. Never inspect the child. | Any child is safe for this owner. |
+
+Choose the check order from measured workloads. `OwnerOnly` can trade
+extra remembered-set scanning for fewer checks. It requires no assumption
+about the child's age. When recording is necessary, the owner is exactly
+`Old`. Call `record_unremembered_owner` once to append it and transition
+it to `OldRemembered`.
+
+The existing [`RememberedSet::record_store`](../../src/gc/remembered_set.h)
+has an **after-store** contract. Keep that ordering distinct. The proposed
+helpers establish safety **before** writing. A later call to `record_store`
+does not by itself justify an earlier unchecked write.
+
+### Function selection
+
+During the existing Pass 1 walk of reachable CFG blocks, record three
+facts alongside each indexed definition. Does it form a managed value,
+form a heap object pointer, or access a traced slot? Include implicit
+operations such as aggregate copies. Treat bulk writes that could touch
+traced storage as candidate slot accesses even when the destination type
+has been erased. When uncertain, include the function.
+
+Pass 2 loads the union of definitions selected by the enabled analyses.
+Skip a serialized translation unit only if no analysis selects a body in
+it. Share the loaded body and `FunctionCFG` when both analyses apply.
+
+| Analysis | Selection rule |
+|---|---|
+| Reference validity | The function may reach a safepoint. |
+| Write barriers | Any of the three Pass 1 facts holds, regardless of safepoint reachability. |
+
+A leaf setter can create an old-to-young edge without calling Python.
+Selection only determines which bodies to inspect. A diagnostic still
+requires a store to a traced slot.
+
+### CloverLint analysis
+
+Run a separate forward fixed-point analysis over `FunctionCFG`, sharing
+the call graph's safepoint summaries with reference validity.
+
+Track a set of possible states per value identity and a set of guaranteed
+safe (owner, child) pairs. At each traced store, warn when all three hold.
+
+1. The owner may be `Old` (unremembered).
+2. The child may be `Young`.
+3. No fact excludes that pairing on the current path.
+
+Seed facts from the allocation route and representation.
+
+| Source | Possible states |
+|---|---|
+| Null, SMI or another inline value | `Immediate` |
+| Fresh nursery allocation through [`ThreadState`](../../src/runtime/thread_state.h) | `Young` |
+| Fresh stable or immortal allocation | `Old` |
+| Existing object known to reside in stable storage | `Old`, `OldRemembered` |
+| Unknown parameter, result or field load | All type-permitted states, including `Immediate` for nullable or tagged values |
+
+An immortal object can own a young edge. Its address stability says
+nothing about its fields. Refine states on generation tests. Copies and
+identity-preserving conversions share facts. Reassignment rebinds the
+destination while other copies retain the original identity. Invalidate
+bindings that an unknown write through an alias could replace.
+
+- **Owner-only check.** Replace `Old` with `OldRemembered`, preserving
+  other states. Every alias of the owner benefits.
+- **Conditional check.** Record the safe pair. If `Old` and `Young` can
+  coincide, add `OldRemembered` to the owner's possibilities. Retain
+  `Old` when the child might be non-young. A definitely young child
+  establishes the owner-wide guarantee. After a check for `a`, a store
+  of `b` still needs proof unless it denotes the same child or the owner
+  is already safe for every child.
+- **Combined store.** Apply the selected check and then validate the
+  store against the same owner and converted child. Recognize explicit
+  helper contracts. Do not infer effects from arbitrary function names.
+
+At joins, union possible states and intersect guaranteed pairs after
+matching identities on incoming edges. Iterate loop backedges to a fixed
+point. A new allocation on the next iteration must not inherit a previous
+object's guarantee merely because both came from the same source line.
+
+### Effects of a safepointing call
+
+A minor collection promotes young survivors to `Old` and clears remembered
+records. A call that may safepoint can also skip collection or mutate an
+object after promotion, making it `OldRemembered` before returning.
+
+| State before the call | Possible states of the same identity on return |
+|---|---|
+| `Immediate` | `Immediate` |
+| `Young` | `Young`, `Old`, `OldRemembered` |
+| `Old` | `Old`, `OldRemembered` |
+| `OldRemembered` | `Old`, `OldRemembered` |
+
+For a set of incoming states, take the union of the corresponding rows.
+An old object stays old, but its remembered status can change in either
+direction. Discard pair guarantees across the call. Apply the updated
+states to every alias and to reloads from roots holding the same object.
+If the call may replace the rooted value, use the possible states of the
+replacement too. Reference validity checks stale snapshots independently.
+
+For example, a fresh nursery owner can receive a young child directly.
+After a safepointing call, reloading that owner from a root restores a
+valid reference. Storing a newly allocated young child now needs a barrier
+unless another fact excludes an unremembered old owner.
+
 ## Diagnostics
 
 Report the use, the invalidating call and the inferred path to the VM
@@ -476,25 +649,24 @@ Float allocation policy unchanged while establishing the regression.
 
 ### 5. Write barriers
 
-**A mutator store to a traced heap slot must go through a barrier-aware
-path.** Check the destination slot and its owning object independently of
-safepoint reachability. A scalar write on a heap object creates no managed
-edge. A write through an alias can create one.
+Follow the [proposed store contract](#generational-write-barriers-proposed).
 
-- [ ] 5a. Once the barrier API is agreed, check direct stores to traced
-      [`Member<T>`](../../src/object_model/member.h) and
-      [`MemberHeapPtr<T>`](../../src/object_model/heap_ptr.h) fields. Diagnose
-      bypasses and accept stores through the agreed API for that owner and
-      slot. Test scalar fields and stack-local wrappers as negative cases.
-- [ ] 5b. Follow [list](../../src/builtin_types/list.h) element stores through
+- [ ] 5a. Index store candidates and check direct traced field stores,
+      including initialization and copy assignment. Test a translation
+      unit with only leaf setters, allocation provenance, scalar fields
+      and stack-local wrappers.
+- [ ] 5b. Model both barrier effects and all three strategies. Test wrong
+      owners, different children, definitely young children, aliases,
+      reassignment, branch joins, loops and root reloads across calls.
+      Cover promotion followed by mutation and cleared remembered records.
+- [ ] 5c. Recognize reviewed wrapper contracts. Verify that an unknown
+      helper cannot establish a guarantee.
+- [ ] 5d. Follow [list](../../src/builtin_types/list.h) stores through
       [`ValueArray<Value>`](../../src/object_model/vm_array.h) into the
       [traced backing span](../../src/object_model/vm_array_backing.h).
-      Cover aliased writes, append and bulk copies during growth. Test that
-      the barrier covers the destination range on the correct owner.
-
-Growth creates two distinct obligations. The new `ValueArrayBacking` owns
-the copied element slots. The list owns the slot receiving the new backing
-pointer. A barrier for one store cannot justify the other.
+      Check aliased writes, append and bulk copies. During growth the
+      backing owns the copied elements and the list owns the backing
+      pointer. Prove safety separately for both destinations.
 
 ### 6. Continuous verification
 
