@@ -2489,12 +2489,124 @@ void parenthesized_initializer_order(StackRoot<Value> &root)
     use(after.tagged);
 }
 
+void representation_writes(Object *object)
+{
+    Value direct = Value::None(), pointer = Value::None(), ref = Value::None();
+    direct.as.ptr = object;
+    auto *address = &pointer.as.ptr;
+    *address = object;
+    auto &alias = ref.as.ptr;
+    alias = object;
+    call_python();
+    use(direct);   // expect: managed value 'direct'
+    use(pointer);  // expect: managed value 'pointer'
+    use(ref);      // expect: managed value 'ref'
+}
+
+void representation_read()
+{
+    Value v = Value::None();
+    (void)v.as.integer;
+    call_python();
+    use(v);
+}
+
+void assignment_result_alias()
+{
+    Value v = Value::None();
+    auto &alias = (v = Value::None());
+    alias = produce();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void capture_parenthesized_view()
+{
+    Value v = Value::None();
+    auto change = [&] {
+        RefView view(v);
+        view.overwrite(produce());
+    };
+    change();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void braced_value_copies()
+{
+    Value v = Value::True();
+    call_python();
+    Value array[] = {v};
+    WritebackRecord record{v, 0};
+    record.tagged = produce();
+    array[0] = produce();
+    call_python();
+    use(v);
+}
+
 namespace stability_edges
 {
     struct Binding
     {
         Value &slot;
     };
+
+    void private_and_shared_captures()
+    {
+        Value a = Value::None(), b = Value::None();
+        [a, &b]() mutable {
+            a = produce();
+            b = produce();
+            call_python();
+            use(a);  // expect: managed value 'a'
+        }();
+        call_python();
+        use(a);
+        use(b);  // expect: managed value 'b'
+    }
+
+    void capture_initializer_write()
+    {
+        Value v = Value::None();
+        auto f = [copy = (mutate(v), v)] { use(copy); };
+        f();
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void standalone_writes(bool flag, int n)
+    {
+        Value a = Value::None(), b = Value::None();
+        if(flag)
+            a = Value::True();
+        else
+            b = produce();
+        for(int i = 0; i < n; ++i)
+            a = Value::False();
+        switch(n)
+        {
+            case 1:
+                a = Value::True();
+                break;
+            default:
+                a = Value::None();
+        }
+        call_python();
+        use(a);
+        use(b);  // expect: managed value 'b'
+    }
+
+    void unevaluated_writes()
+    {
+        Value a = Value::None(), b = Value::None(), c = Value::None();
+        (void)sizeof(a = produce());
+        (void) noexcept(mutate(b));
+        using T = decltype(mutate(c));
+        call_python();
+        use(a);
+        use(b);
+        use(c);
+    }
 
     void structured_bindings()
     {

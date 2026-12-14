@@ -13,7 +13,7 @@ add_executable(clover-lint main.cpp collect_calls.cpp
 target_compile_features(clover-lint PRIVATE cxx_std_20)
 target_include_directories(clover-lint SYSTEM PRIVATE
     ${LLVM_INCLUDE_DIRS} ${CLANG_INCLUDE_DIRS})
-target_link_libraries(clover-lint PRIVATE cloverlint_analysis clang-cpp LLVM)
+target_link_libraries(clover-lint PRIVATE cloverlint_analysis clangTidyUtils clang-cpp LLVM)
 
 # LibTooling otherwise looks for builtin headers relative to clover-lint.
 execute_process(

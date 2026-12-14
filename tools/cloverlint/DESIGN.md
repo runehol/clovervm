@@ -317,7 +317,12 @@ the usual safepoint checks.
 
 Carry this fact through copies and known identity conversions. Intersect
 facts at joins, replace them on assignment and withhold them from locals
-exposed to indirect writes. A conditional needs two stable alternatives.
+exposed to indirect writes. Use clang-tidy's read-only reference filter
+to identify potential writes. Exclude unevaluated uses and writes to a
+lambda's private copy. Capture initializers and reference captures still
+count. The CFG handles standalone assignments with or without braces.
+A reference to an assignment result can still change the destination
+later. A conditional needs two stable alternatives.
 A free function with just one direct return of a trusted factory result
 inherits that guarantee. For sibling arguments, a local written in the
 same call cannot rely on its final value. Stability does not imply
@@ -341,7 +346,8 @@ separately. A clean run covers only the paths and types analyzed.
 
 ## Build and invocation
 
-The optional tool uses its own LLVM and Clang development installation.
+The optional tool uses LLVM and Clang development libraries, including
+the clang-tidy headers and the `clangTidyUtils` CMake target.
 For example, with Homebrew LLVM on macOS and a compilation database in
 `build-debug/`, the intended commands from the repository root are
 
