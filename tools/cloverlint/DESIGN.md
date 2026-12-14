@@ -244,8 +244,9 @@ record copy preserves the individual witnesses. An assignment from an
 unknown record source preserves existing stale fields. Reloading `entry.key`
 refreshes only that field. A stale `entry.value` remains stale and
 `entry.hash` is an immediate `TValue<SMI>`. Report the stale field at its
-direct use. When a braced aggregate initializer can safepoint, fields
-initialized by earlier clauses retain that invalidation even though the
+direct use. Braced and parenthesized aggregates share the same field
+mapping for reference bindings and snapshot reads. Earlier clauses retain
+invalidation from later safepoints even though the
 CFG records the declaration or assignment after the whole list. The same
 rule applies when assigning through a local record reference. Nested
 records and field accesses inside called methods remain outside this analysis.

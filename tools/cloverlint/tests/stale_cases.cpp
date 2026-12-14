@@ -2456,3 +2456,30 @@ void readonly_aliases()
     call_python();
     use(v);
 }
+
+void parenthesized_reference_field()
+{
+    Value v = Value::None();
+    RefView view(v);
+    view.overwrite(produce());
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void parenthesized_value_field()
+{
+    Value v = Value::None();
+    WritebackRecord copy(v, 0);
+    copy.tagged = produce();
+    call_python();
+    use(v);
+    use(copy.tagged);  // expect: managed field 'copy.tagged'
+}
+
+void parenthesized_initializer_order(StackRoot<Value> &root)
+{
+    WritebackRecord before(root.value(), call_python());
+    use(before.tagged);  // expect: managed field 'before.tagged'
+    ReverseWritebackRecord after(call_python(), root.value());
+    use(after.tagged);
+}

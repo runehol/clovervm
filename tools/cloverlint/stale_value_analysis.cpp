@@ -208,13 +208,47 @@ namespace cloverlint
             return expr;
         }
 
-        const InitListExpr *semantic_initializers(const Expr *expr)
+        struct AggregateInitializers
         {
-            auto *list = llvm::dyn_cast_or_null<InitListExpr>(
+            const CXXRecordDecl *record;
+            llvm::ArrayRef<Expr *> values;
+        };
+
+        // Keep an empty aggregate distinct from an unmodeled expression.
+        std::optional<AggregateInitializers>
+        aggregate_initializers(const Stmt *stmt)
+        {
+            const Expr *expr;
+            llvm::ArrayRef<Expr *> values;
+            if(auto *list = llvm::dyn_cast_or_null<InitListExpr>(stmt))
+            {
+                if(auto *semantic = list->getSemanticForm())
+                    list = semantic;
+                expr = list;
+                values = list->inits();
+            }
+            else if(auto *list =
+                        llvm::dyn_cast_or_null<CXXParenListInitExpr>(stmt))
+            {
+                expr = list;
+                values = list->getInitExprs();
+            }
+            else
+                return std::nullopt;
+
+            auto *record = expr->getType().isNull()
+                               ? nullptr
+                               : expr->getType()->getAsCXXRecordDecl();
+            if(!record || record->isUnion() || !record->hasDefinition())
+                return std::nullopt;
+            return AggregateInitializers{record->getDefinition(), values};
+        }
+
+        std::optional<AggregateInitializers>
+        semantic_initializers(const Expr *expr)
+        {
+            return aggregate_initializers(
                 copy_source(unwrap_initializer(expr)));
-            if(list && list->getSemanticForm())
-                return list->getSemanticForm();
-            return list;
         }
 
         struct FieldInitializer
@@ -225,9 +259,10 @@ namespace cloverlint
         };
 
         template <typename Visit>
-        void for_each_field_initializer(const RecordDecl &record,
-                                        const InitListExpr *list,
-                                        const Visit &visit)
+        void for_each_field_initializer(
+            const RecordDecl &record,
+            const std::optional<AggregateInitializers> &list,
+            const Visit &visit)
         {
             auto *cxx = llvm::dyn_cast<CXXRecordDecl>(&record);
             unsigned index = cxx ? cxx->getNumBases() : 0;
@@ -236,8 +271,8 @@ namespace cloverlint
                 if(field->isUnnamedBitField())
                     continue;
                 visit(FieldInitializer{field,
-                                       list && index < list->getNumInits()
-                                           ? list->getInit(index)
+                                       list && index < list->values.size()
+                                           ? list->values[index]
                                            : nullptr,
                                        index});
                 ++index;
@@ -252,14 +287,11 @@ namespace cloverlint
 
             void collect(const Expr *source)
             {
-                auto *list = semantic_initializers(source);
+                auto list = semantic_initializers(source);
                 if(!list)
                     return;
-                auto *record = list->getType()->getAsCXXRecordDecl();
-                if(!record || record->isUnion())
-                    return;
                 for_each_field_initializer(
-                    *record->getDefinition(), list, [&](FieldInitializer init) {
+                    *list->record, list, [&](FieldInitializer init) {
                         if(init.value && classify(init.field->getType()) ==
                                              ReferenceKind::Snapshot)
                             reads.insert(copy_source(init.value));
@@ -330,7 +362,7 @@ namespace cloverlint
             auto *from = local_record(source);
             const bool copying =
                 from && from->getType()->getAsCXXRecordDecl() == record;
-            auto *list = semantic_initializers(source);
+            auto list = semantic_initializers(source);
             for_each_field_initializer(
                 *record->getDefinition(), list, [&](FieldInitializer init) {
                     if(classify(init.field->getType()) !=
@@ -394,7 +426,8 @@ namespace cloverlint
         }
 
         std::optional<FieldInitializer>
-        field_initializer(const InitListExpr *list, const FieldDecl &field)
+        field_initializer(const std::optional<AggregateInitializers> &list,
+                          const FieldDecl &field)
         {
             std::optional<FieldInitializer> result;
             if(list)
@@ -913,16 +946,12 @@ namespace cloverlint
                             exposed_.insert(var);
                     }
                 }
-                if(auto *list = llvm::dyn_cast<InitListExpr>(stmt);
-                   list && !list->getType().isNull())
-                    if(auto *record = list->getType()->getAsCXXRecordDecl();
-                       record && !record->isUnion())
-                        for_each_field_initializer(
-                            *record->getDefinition(), list,
-                            [&](FieldInitializer init) {
-                                if(init.field->getType()->isReferenceType())
-                                    expose(init.value);
-                            });
+                if(auto list = aggregate_initializers(stmt))
+                    for_each_field_initializer(
+                        *list->record, list, [&](FieldInitializer init) {
+                            if(init.field->getType()->isReferenceType())
+                                expose(init.value);
+                        });
                 auto site = call_site(stmt);
                 if(!site)
                     return;
