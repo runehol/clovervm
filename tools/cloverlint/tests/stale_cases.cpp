@@ -4,6 +4,7 @@ void dispatch(int);
 namespace cl
 {
     struct SMI;
+    struct Object;
     struct Float
     {
         void consume(int);
@@ -11,6 +12,11 @@ namespace cl
 
     struct Value
     {
+        union
+        {
+            Object *ptr;
+            long integer;
+        } as;
         static Value from_smi(int);
         static Value True();
         static Value False();
@@ -18,12 +24,17 @@ namespace cl
         static Value NotImplemented();
         static Value Ellipsis();
         static Value not_present();
+        static Value exception_marker();
         static Value from_oop(Float *);
+        static Value from_oop(Object *);
         void consume(int);
         bool operator==(Value) const;
     };
     template <typename T> struct TValue
     {
+        T *extract() const;
+        Value raw_value() const;
+        static TValue from_oop(T *);
     };
     struct StackOwned;
     struct View;
@@ -1742,6 +1753,7 @@ void consume(Value, Value);
 
 void inline_values(Float *ptr)
 {
+    consume(Value::exception_marker(), call_python());
     consume(Value::from_smi(42), call_python());
     consume(call_python(), cl::Value::from_smi(7));
     consume(Value::True(), call_python());
@@ -2216,3 +2228,485 @@ void unknown_record_assignment(Value value, bool choose, StackRoot<Value> &root)
     use(direct.tagged);
     use(record.tagged);
 }
+
+namespace cl
+{
+    struct String : Object
+    {
+        Value child;
+    };
+    struct VirtualMachine
+    {
+        String *get_or_create_interned_string_raw(int);
+        TValue<String> get_or_create_interned_string_value(int);
+        template <typename T> T *make_immortal_internal_raw();
+        template <typename T> TValue<T> make_immortal_internal_value();
+        template <typename T> T *make_immortal_object_raw();
+        template <typename T> TValue<T> make_immortal_object_value();
+        TValue<Object> sys_module();
+        Borrowed<TValue<Dict>> imported_modules();
+        TValue<Object> global_builtins_module();
+    };
+    TValue<String> interned_string(int)
+    {
+        call_python();
+        return {};
+    }
+}  // namespace cl
+void use(TValue<String>);
+void use(String *);
+void consume(TValue<String>, int);
+void mutate(Value &);
+String *ordinary_string();
+
+TValue<String> module_name(VirtualMachine &vm, int i)
+{
+    return vm.get_or_create_interned_string_value(i);
+}
+
+void stable_names(VirtualMachine &vm, StackRoot<TValue<String>> &root)
+{
+    auto name = module_name(vm, 1);
+    auto raw = name.extract();
+    Value copy = TValue<String>::from_oop(raw).raw_value();
+    Value tagged = Value::from_oop(raw);
+    auto interned = interned_string(2);
+    auto ptr = vm.get_or_create_interned_string_raw(3);
+    auto first = vm.make_immortal_internal_raw<String>();
+    auto second = vm.make_immortal_internal_value<String>();
+    auto third = vm.make_immortal_object_raw<String>();
+    auto fourth = vm.make_immortal_object_value<String>();
+    auto sys = vm.sys_module().extract();
+    auto modules = vm.imported_modules().value().extract();
+    auto builtin = vm.global_builtins_module().raw_value();
+    auto movable = ordinary_string();
+    auto child = first->child;
+    call_python();
+    use(name);
+    use(raw);
+    use(copy);
+    use(tagged);
+    use(interned);
+    use(ptr);
+    use(first);
+    use(second);
+    use(third);
+    use(fourth);
+    sys->size();
+    modules->size();
+    use(builtin);  // expect: managed value 'builtin'
+    use(movable);  // expect: heap pointer 'movable'
+    use(child);    // expect: managed value 'child'
+    consume(name, call_python());
+    consume(interned_string(3), call_python());
+    consume(first->child, call_python());              // expect: argument
+    consume(root.value().raw_value(), call_python());  // expect: argument
+    consume(produce(),                                 // expect: argument
+            interned_string(call_python()).raw_value());
+    ptr = ordinary_string();
+    call_python();
+    use(ptr);  // expect: heap pointer 'ptr'
+}
+
+void stable_immediate(bool flag, Value input)
+{
+    Value small = Value::from_smi(-3);
+    Value copy = small;
+    Value expected = flag ? Value::True() : Value::False();
+    Value mixed = flag ? input : Value::None();
+    Value both, either;
+    if(flag)
+    {
+        both = small;
+        either = input;
+    }
+    else
+    {
+        both = Value::None();
+        either = small;
+    }
+    consume(copy, call_python());
+    consume(call_python(), small);
+    use(expected);
+    use(both);
+    use(mixed);   // expect: managed value 'mixed'
+    use(either);  // expect: managed value 'either'
+    copy = produce();
+    call_python();
+    use(copy);  // expect: managed value 'copy'
+    copy = Value::None();
+    call_python();
+    use(copy);
+}
+
+void mutable_stability()
+{
+    Value v = Value::None();
+    Value alias_target = Value::True();
+    auto &alias = alias_target;
+    alias = produce();
+    mutate(v);
+    call_python();
+    use(v);             // expect: managed value 'v'
+    use(alias_target);  // expect: managed value 'alias_target'
+}
+
+void stable_loop(bool repeat)
+{
+    Value v = Value::True();
+    while(repeat)
+    {
+        call_python();
+        use(v);  // expect: managed value 'v'
+        v = produce();
+    }
+}
+
+void stable_address()
+{
+    Value v = Value::True();
+    auto *p = &v;
+    *p = produce();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void stable_ref_member()
+{
+    Value v = Value::None();
+    RefView view{v};
+    view.overwrite(produce());
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void partial_assignment(Value input, bool choose)
+{
+    Value v = Value::None();
+    (choose ? v : input) = produce();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void sibling_overwrite(Value v)
+{
+    consume(v, (v = Value::None(), call_python()));  // expect: argument
+}
+
+void stable_lambda()
+{
+    Value captured = Value::None();
+    auto change = [&] { captured = produce(); };
+    change();
+    call_python();
+    use(captured);  // expect: managed value 'captured'
+}
+
+void readonly_capture(VirtualMachine &vm)
+{
+    auto name = vm.get_or_create_interned_string_value(1);
+    auto read = [&] { use(name); };
+    read();
+    call_python();
+    use(name);
+}
+
+void stable_result_still_safepoints(Value input)
+{
+    auto name = interned_string(1);
+    use(input);  // expect: managed value 'input'
+    call_python();
+    use(name);
+}
+
+void side_effect();
+
+void writable_init_capture()
+{
+    Value v = Value::None();
+    auto change = [&alias = v] { alias = produce(); };
+    change();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void writable_comma_alias()
+{
+    Value v = Value::None();
+    auto &alias = (side_effect(), v);
+    alias = produce();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void writable_comma_capture(bool choose)
+{
+    Value a = Value::None(), b = Value::True();
+    auto change = [&alias = (side_effect(), choose ? a : b)] {
+        alias = produce();
+    };
+    change();
+    call_python();
+    use(a);  // expect: managed value 'a'
+    use(b);  // expect: managed value 'b'
+}
+
+void readonly_aliases()
+{
+    Value v = Value::None();
+    auto read = [&alias = v] { use(alias); };
+    const auto &view = (side_effect(), v);
+    read();
+    use(view);
+    call_python();
+    use(v);
+}
+
+void parenthesized_reference_field()
+{
+    Value v = Value::None();
+    RefView view(v);
+    view.overwrite(produce());
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void parenthesized_value_field()
+{
+    Value v = Value::None();
+    WritebackRecord copy(v, 0);
+    copy.tagged = produce();
+    call_python();
+    use(v);
+    use(copy.tagged);  // expect: managed field 'copy.tagged'
+}
+
+void parenthesized_initializer_order(StackRoot<Value> &root)
+{
+    WritebackRecord before(root.value(), call_python());
+    use(before.tagged);  // expect: managed field 'before.tagged'
+    ReverseWritebackRecord after(call_python(), root.value());
+    use(after.tagged);
+}
+
+void representation_writes(Object *object)
+{
+    Value direct = Value::None(), pointer = Value::None(), ref = Value::None();
+    direct.as.ptr = object;
+    auto *address = &pointer.as.ptr;
+    *address = object;
+    auto &alias = ref.as.ptr;
+    alias = object;
+    call_python();
+    use(direct);   // expect: managed value 'direct'
+    use(pointer);  // expect: managed value 'pointer'
+    use(ref);      // expect: managed value 'ref'
+}
+
+void representation_read()
+{
+    Value v = Value::None();
+    (void)v.as.integer;
+    call_python();
+    use(v);
+}
+
+void assignment_result_alias()
+{
+    Value v = Value::None();
+    auto &alias = (v = Value::None());
+    alias = produce();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void capture_parenthesized_view()
+{
+    Value v = Value::None();
+    auto change = [&] {
+        RefView view(v);
+        view.overwrite(produce());
+    };
+    change();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void braced_value_copies()
+{
+    Value v = Value::True();
+    call_python();
+    Value array[] = {v};
+    WritebackRecord record{v, 0};
+    record.tagged = produce();
+    array[0] = produce();
+    call_python();
+    use(v);
+}
+
+namespace stability_edges
+{
+    struct Binding
+    {
+        Value &slot;
+    };
+
+    void private_and_shared_captures()
+    {
+        Value a = Value::None(), b = Value::None();
+        [a, &b]() mutable {
+            a = produce();
+            b = produce();
+            call_python();
+            use(a);  // expect: managed value 'a'
+        }();
+        call_python();
+        use(a);
+        use(b);  // expect: managed value 'b'
+    }
+
+    void capture_initializer_write()
+    {
+        Value v = Value::None();
+        auto f = [copy = (mutate(v), v)] { use(copy); };
+        f();
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void standalone_writes(bool flag, int n)
+    {
+        Value a = Value::None(), b = Value::None();
+        if(flag)
+            a = Value::True();
+        else
+            b = produce();
+        for(int i = 0; i < n; ++i)
+            a = Value::False();
+        switch(n)
+        {
+            case 1:
+                a = Value::True();
+                break;
+            default:
+                a = Value::None();
+        }
+        call_python();
+        use(a);
+        use(b);  // expect: managed value 'b'
+    }
+
+    void unevaluated_writes()
+    {
+        Value a = Value::None(), b = Value::None(), c = Value::None();
+        (void)sizeof(a = produce());
+        (void) noexcept(mutate(b));
+        using T = decltype(mutate(c));
+        call_python();
+        use(a);
+        use(b);
+        use(c);
+    }
+
+    void structured_bindings()
+    {
+        Value a = Value::None(), b = Value::None();
+        auto [alias] = Binding{a};
+        auto [copy, status] = WritebackRecord{b, 0};
+        alias = produce();
+        copy = produce();
+        call_python();
+        use(a);  // expect: managed value 'a'
+        use(b);
+    }
+
+    void pointer_to_member(Object *object)
+    {
+        Value v = Value::None();
+        auto field = &Value::as;
+        (v.*field).ptr = object;
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void pointer_to_assignment()
+    {
+        Value v = Value::None();
+        auto assign =
+            static_cast<Value &(Value::*)(const Value &)>(&Value::operator=);
+        (v.*assign)(produce());
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void generic_pack()
+    {
+        Value a = Value::None(), b = Value::None();
+        []<class... Ts>(Ts &...slots) { ((slots = produce()), ...); }(a, b);
+        call_python();
+        use(a);  // expect: managed value 'a'
+        use(b);  // expect: managed value 'b'
+    }
+
+    void escaped_return()
+    {
+        Value v = Value::None();
+        auto borrow = [&]() -> decltype(auto) { return (v); };
+        borrow() = produce();
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void nested_capture()
+    {
+        Value v = Value::None();
+        auto make_change = [&] {
+            return [view = RefView(v)] { view.overwrite_const(produce()); };
+        };
+        make_change()();
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void designated_reference()
+    {
+        Value v = Value::None();
+        RefView{.tagged = v}.overwrite(produce());
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    struct OnExit
+    {
+        Value &slot;
+        ~OnExit() { slot = produce(); }
+    };
+
+    void destructor_write()
+    {
+        Value v = Value::None();
+        {
+            OnExit guard{v};
+        }
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void conditional_alias(bool choose)
+    {
+        Value a = Value::None(), b = Value::True();
+        auto *slot = &(choose ? a : b);
+        *slot = produce();
+        call_python();
+        use(a);  // expect: managed value 'a'
+        use(b);  // expect: managed value 'b'
+    }
+
+    void assignment_through_pointer_result(VirtualMachine &vm)
+    {
+        auto *name = vm.get_or_create_interned_string_raw(1);
+        (name = vm.get_or_create_interned_string_raw(2)) = ordinary_string();
+        call_python();
+        use(name);  // expect: heap pointer 'name'
+    }
+}  // namespace stability_edges

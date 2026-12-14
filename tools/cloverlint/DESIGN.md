@@ -244,8 +244,9 @@ record copy preserves the individual witnesses. An assignment from an
 unknown record source preserves existing stale fields. Reloading `entry.key`
 refreshes only that field. A stale `entry.value` remains stale and
 `entry.hash` is an immediate `TValue<SMI>`. Report the stale field at its
-direct use. When a braced aggregate initializer can safepoint, fields
-initialized by earlier clauses retain that invalidation even though the
+direct use. Braced and parenthesized aggregates share the same field
+mapping for reference bindings and snapshot reads. Earlier clauses retain
+invalidation from later safepoints even though the
 CFG records the declaration or assignment after the whole list. The same
 rule applies when assigning through a local record reference. Nested
 records and field accesses inside called methods remain outside this analysis.
@@ -305,6 +306,28 @@ The outer call's own effect starts after argument evaluation. A fresh
 return value does not span the call that produced it. Passing a live
 borrowed view keeps the slot accessible throughout evaluation.
 
+### Non-moving results
+
+A local snapshot is stable only if every incoming path proves it. Recognize
+immediate factories, VM immortal allocation and interning, and the fixed
+sys module and imported modules dictionary. A replaceable VM slot, an
+arbitrary root reload or a field of an immortal object gives no such proof.
+Only the result is stable. Calls, arguments and receivers still undergo
+the usual safepoint checks.
+
+Carry this fact through copies and known identity conversions. Intersect
+facts at joins, replace them on assignment and withhold them from locals
+exposed to indirect writes. Use clang-tidy's read-only reference filter
+to identify potential writes. Exclude unevaluated uses and writes to a
+lambda's private copy. Capture initializers and reference captures still
+count. The CFG handles standalone assignments with or without braces.
+A reference to an assignment result can still change the destination
+later. A conditional needs two stable alternatives.
+A free function with just one direct return of a trusted factory result
+inherits that guarantee. For sibling arguments, a local written in the
+same call cannot rely on its final value. Stability does not imply
+lifetime beyond the owning VM.
+
 ## Diagnostics
 
 Report the use, the invalidating call and the inferred path to the VM
@@ -323,7 +346,8 @@ separately. A clean run covers only the paths and types analyzed.
 
 ## Build and invocation
 
-The optional tool uses its own LLVM and Clang development installation.
+The optional tool uses LLVM and Clang development libraries, including
+the clang-tidy headers and the `clangTidyUtils` CMake target.
 For example, with Homebrew LLVM on macOS and a compilation database in
 `build-debug/`, the intended commands from the repository root are
 

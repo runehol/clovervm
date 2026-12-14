@@ -4,13 +4,17 @@
 #include "function_cfg.h"
 #include "safepoint_analysis.h"
 
+#include <clang-tidy/utils/DeclRefExprUtils.h>
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/ASTLambda.h>
 #include <clang/AST/ExprCXX.h>
+#include <clang/AST/ParentMapContext.h>
+#include <clang/Analysis/Analyses/ExprMutationAnalyzer.h>
 #include <clang/Analysis/CFG.h>
 #include <clang/Basic/SourceManager.h>
 #include <llvm/ADT/DenseSet.h>
 #include <llvm/ADT/STLExtras.h>
+#include <llvm/ADT/SetOperations.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Support/raw_ostream.h>
 
@@ -68,6 +72,7 @@ namespace cloverlint
             llvm::DenseMap<const VarDecl *, const Expr *> locals;
             llvm::DenseMap<FieldSlot, const Expr *> fields;
             llvm::DenseMap<const Expr *, const Expr *> temporaries;
+            llvm::DenseSet<const VarDecl *> stable;
             const Expr *stale_this = nullptr;
         };
 
@@ -94,6 +99,10 @@ namespace cloverlint
             bool changed = merge_slots(input.locals, incoming.locals);
             changed |= merge_slots(input.fields, incoming.fields);
             changed |= merge_slots(input.temporaries, incoming.temporaries);
+            // Unlike a stale witness, stability needs proof on every path.
+            auto count = input.stable.size();
+            llvm::set_intersect(input.stable, incoming.stable);
+            changed |= count != input.stable.size();
             if(!input.stale_this && incoming.stale_this)
             {
                 input.stale_this = incoming.stale_this;
@@ -201,13 +210,47 @@ namespace cloverlint
             return expr;
         }
 
-        const InitListExpr *semantic_initializers(const Expr *expr)
+        struct AggregateInitializers
         {
-            auto *list = llvm::dyn_cast_or_null<InitListExpr>(
+            const CXXRecordDecl *record;
+            llvm::ArrayRef<Expr *> values;
+        };
+
+        // Keep an empty aggregate distinct from an unmodeled expression.
+        std::optional<AggregateInitializers>
+        aggregate_initializers(const Stmt *stmt)
+        {
+            const Expr *expr;
+            llvm::ArrayRef<Expr *> values;
+            if(auto *list = llvm::dyn_cast_or_null<InitListExpr>(stmt))
+            {
+                if(auto *semantic = list->getSemanticForm())
+                    list = semantic;
+                expr = list;
+                values = list->inits();
+            }
+            else if(auto *list =
+                        llvm::dyn_cast_or_null<CXXParenListInitExpr>(stmt))
+            {
+                expr = list;
+                values = list->getInitExprs();
+            }
+            else
+                return std::nullopt;
+
+            auto *record = expr->getType().isNull()
+                               ? nullptr
+                               : expr->getType()->getAsCXXRecordDecl();
+            if(!record || record->isUnion() || !record->hasDefinition())
+                return std::nullopt;
+            return AggregateInitializers{record->getDefinition(), values};
+        }
+
+        std::optional<AggregateInitializers>
+        semantic_initializers(const Expr *expr)
+        {
+            return aggregate_initializers(
                 copy_source(unwrap_initializer(expr)));
-            if(list && list->getSemanticForm())
-                return list->getSemanticForm();
-            return list;
         }
 
         struct FieldInitializer
@@ -218,9 +261,10 @@ namespace cloverlint
         };
 
         template <typename Visit>
-        void for_each_field_initializer(const RecordDecl &record,
-                                        const InitListExpr *list,
-                                        const Visit &visit)
+        void for_each_field_initializer(
+            const RecordDecl &record,
+            const std::optional<AggregateInitializers> &list,
+            const Visit &visit)
         {
             auto *cxx = llvm::dyn_cast<CXXRecordDecl>(&record);
             unsigned index = cxx ? cxx->getNumBases() : 0;
@@ -229,8 +273,8 @@ namespace cloverlint
                 if(field->isUnnamedBitField())
                     continue;
                 visit(FieldInitializer{field,
-                                       list && index < list->getNumInits()
-                                           ? list->getInit(index)
+                                       list && index < list->values.size()
+                                           ? list->values[index]
                                            : nullptr,
                                        index});
                 ++index;
@@ -245,14 +289,11 @@ namespace cloverlint
 
             void collect(const Expr *source)
             {
-                auto *list = semantic_initializers(source);
+                auto list = semantic_initializers(source);
                 if(!list)
                     return;
-                auto *record = list->getType()->getAsCXXRecordDecl();
-                if(!record || record->isUnion())
-                    return;
                 for_each_field_initializer(
-                    *record->getDefinition(), list, [&](FieldInitializer init) {
+                    *list->record, list, [&](FieldInitializer init) {
                         if(init.value && classify(init.field->getType()) ==
                                              ReferenceKind::Snapshot)
                             reads.insert(copy_source(init.value));
@@ -323,7 +364,7 @@ namespace cloverlint
             auto *from = local_record(source);
             const bool copying =
                 from && from->getType()->getAsCXXRecordDecl() == record;
-            auto *list = semantic_initializers(source);
+            auto list = semantic_initializers(source);
             for_each_field_initializer(
                 *record->getDefinition(), list, [&](FieldInitializer init) {
                     if(classify(init.field->getType()) !=
@@ -387,7 +428,8 @@ namespace cloverlint
         }
 
         std::optional<FieldInitializer>
-        field_initializer(const InitListExpr *list, const FieldDecl &field)
+        field_initializer(const std::optional<AggregateInitializers> &list,
+                          const FieldDecl &field)
         {
             std::optional<FieldInitializer> result;
             if(list)
@@ -684,8 +726,49 @@ namespace cloverlint
             return std::nullopt;
         }
 
-        bool snapshot(const State &state, const Expr *expr)
+        bool writes_local(const Stmt *stmt, const VarDecl *var);
+
+        bool stable_result(const State &state, const Expr *expr,
+                           const Expr *call_context = nullptr)
         {
+            expr = copy_source(expr);
+            if(!expr)
+                return false;
+            if(classify(expr->getType()) == ReferenceKind::Immediate)
+                return true;
+            if(auto *var = local(expr))
+                return state.stable.contains(var) &&
+                       !writes_local(call_context, var);
+            if(auto *choice = llvm::dyn_cast<ConditionalOperator>(expr))
+                return stable_result(state, choice->getTrueExpr(),
+                                     call_context) &&
+                       stable_result(state, choice->getFalseExpr(),
+                                     call_context);
+            auto *call = llvm::dyn_cast<CallExpr>(expr);
+            if(!call)
+                return false;
+            if(has_stable_result(call))
+                return true;
+            if(auto *source = identity_source(call))
+                return stable_result(state, source, call_context);
+            // Accept a single direct factory return, never a wrapper name.
+            auto *fn = call->getDirectCallee();
+            if(!fn || llvm::isa<CXXMethodDecl>(fn) || !fn->hasBody())
+                return false;
+            auto *body = llvm::dyn_cast_or_null<CompoundStmt>(fn->getBody());
+            if(!body || body->size() != 1)
+                return false;
+            auto *ret = llvm::dyn_cast<ReturnStmt>(body->body_front());
+            auto *inner = ret ? llvm::dyn_cast_or_null<CallExpr>(
+                                    copy_source(ret->getRetValue()))
+                              : nullptr;
+            return inner && has_stable_result(inner);
+        }
+
+        bool snapshot(const State &state, const Expr *expr, const Expr *call)
+        {
+            if(stable_result(state, expr, call))
+                return false;
             if(is_snapshot_expression(expr))
                 return true;
             if(expr->getType()->isPointerType() && pointee(state, expr))
@@ -693,9 +776,143 @@ namespace cloverlint
             return expr->isGLValue() && storage(state, expr).has_value();
         }
 
+        // Check only candidates with a stable source, once per function.
+        class StableUses
+        {
+            const FunctionDecl &fn;
+            llvm::DenseSet<const Expr *> handled;
+            llvm::DenseMap<const VarDecl *, bool> cache;
+
+            // Check the child position, since a condition may consume the
+            // assignment result and a case label may also contain expressions.
+            static bool is_statement_position(const Stmt *parent,
+                                              const Stmt *stmt)
+            {
+                if(auto *branch = llvm::dyn_cast<IfStmt>(parent))
+                    return branch->getThen() == stmt ||
+                           branch->getElse() == stmt;
+                if(auto *loop = llvm::dyn_cast<ForStmt>(parent))
+                    return loop->getBody() == stmt || loop->getInc() == stmt ||
+                           loop->getInit() == stmt;
+                if(auto *loop = llvm::dyn_cast<CXXForRangeStmt>(parent))
+                    return loop->getBody() == stmt;
+                if(auto *loop = llvm::dyn_cast<WhileStmt>(parent))
+                    return loop->getBody() == stmt;
+                if(auto *loop = llvm::dyn_cast<DoStmt>(parent))
+                    return loop->getBody() == stmt;
+                if(auto *label = llvm::dyn_cast<SwitchCase>(parent))
+                    return label->getSubStmt() == stmt;
+                return llvm::isa<CompoundStmt, LabelStmt>(parent);
+            }
+
+            bool read_only(const VarDecl &var) const
+            {
+                namespace refs = clang::tidy::utils::decl_ref_expr;
+                auto &ctx = fn.getASTContext();
+                auto &body = *fn.getBody();
+                auto reads =
+                    refs::constReferenceDeclRefExprs(var, body, ctx, 0);
+                for(auto *ref: refs::allDeclRefExprs(var, body, ctx))
+                {
+                    if(reads.contains(ref) || handled.contains(ref) ||
+                       ExprMutationAnalyzer::isUnevaluated(ref, ctx))
+                        continue;
+                    // A braced initializer can have both a syntactic and a
+                    // semantic parent. A by-value copy still only reads it.
+                    if(refs::isCopyConstructorArgument(*ref, fn, ctx))
+                        continue;
+                    auto parents = ctx.getParents(*ref);
+                    if(parents.size() != 1)
+                        return false;
+                    // Ordinary captures use the same declaration in the
+                    // body. An init-capture introduces a separate binding.
+                    if(parents[0].get<LambdaExpr>())
+                        continue;
+                    auto *alias = parents[0].get<VarDecl>();
+                    if(!alias || !alias->isInitCapture())
+                        return false;
+                    auto owners = ctx.getParents(*alias);
+                    auto *lambda = owners.size() == 1
+                                       ? owners[0].get<LambdaExpr>()
+                                       : nullptr;
+                    if(!lambda || !refs::isOnlyUsedAsConst(
+                                      *alias, *lambda->getBody(), ctx, 0))
+                        return false;
+                }
+                return true;
+            }
+
+        public:
+            explicit StableUses(const FunctionDecl &fn) : fn(fn) {}
+
+            bool allows(const VarDecl *var)
+            {
+                auto [it, inserted] = cache.try_emplace(var, false);
+                if(inserted)
+                    it->second = read_only(*var);
+                return it->second;
+            }
+
+            // Clang reuses the outer declaration for references to the
+            // closure's private copy. Its initializer still runs outside.
+            void record_copies(const LambdaExpr &lambda)
+            {
+                namespace refs = clang::tidy::utils::decl_ref_expr;
+                for(const auto &capture: lambda.captures())
+                {
+                    if(capture.getCaptureKind() != LCK_ByCopy ||
+                       !capture.capturesVariable())
+                        continue;
+                    auto *var =
+                        llvm::dyn_cast<VarDecl>(capture.getCapturedVar());
+                    if(!var || var->isInitCapture() ||
+                       classify(var->getType()) != ReferenceKind::Snapshot)
+                        continue;
+                    for(auto *ref: refs::allDeclRefExprs(
+                            *var, *lambda.getBody(), fn.getASTContext()))
+                        handled.insert(ref);
+                }
+            }
+
+            void record_binding(const VarDecl *var)
+            {
+                auto type = var->getType();
+                if(type->isReferenceType() &&
+                   type->getPointeeType().isConstQualified() && var->hasInit())
+                {
+                    // Follow the binding itself, without exempting any side
+                    // effects that precede it in the initializer.
+                    auto *bound = var->getInit()
+                                      ->IgnoreParenImpCasts()
+                                      ->skipRValueSubobjectAdjustments();
+                    handled.insert(bound->IgnoreParenImpCasts());
+                }
+            }
+
+            void record_assignment(const Stmt *stmt, const Expr *target)
+            {
+                auto *ref = llvm::dyn_cast<DeclRefExpr>(target);
+                if(!ref)
+                    return;
+                auto &ctx = ref->getDecl()->getASTContext();
+                auto parents = ctx.getParents(*stmt);
+                if(parents.size() == 1)
+                    if(auto *cleanup = parents[0].get<ExprWithCleanups>())
+                    {
+                        stmt = cleanup;
+                        parents = ctx.getParents(*cleanup);
+                    }
+                if(parents.size() != 1)
+                    return;
+                auto *outer = parents[0].get<Stmt>();
+                if(outer && is_statement_position(outer, stmt))
+                    handled.insert(ref);
+            }
+        };
+
         void store_snapshot(State &state, const VarDecl *target,
                             const Expr *source, StoreKind store,
-                            const Expr *previous = nullptr)
+                            StableUses &uses, const Expr *previous = nullptr)
         {
             if(!target || !target->hasLocalStorage())
                 return;
@@ -726,6 +943,14 @@ namespace cloverlint
                 return;
             }
 
+            if(!target->getType()->isReferenceType() &&
+               stable_result(state, source) && uses.allows(target))
+            {
+                state.stable.insert(target);
+                state.locals[target] = nullptr;
+                return;
+            }
+            state.stable.erase(target);
             if(type->isPointerType() &&
                (!source || source->isNullPointerConstant(
                                target->getASTContext(),
@@ -776,6 +1001,19 @@ namespace cloverlint
             return Assignment{ref, source};
         }
 
+        // The state at a call already includes assignments in its arguments.
+        // A sibling may have read the old value before those assignments.
+        bool writes_local(const Stmt *stmt, const VarDecl *var)
+        {
+            if(!stmt)
+                return false;
+            if(auto op = assignment(stmt); op && local(op->target) == var)
+                return true;
+            return llvm::any_of(stmt->children(), [&](const Stmt *child) {
+                return writes_local(child, var);
+            });
+        }
+
         class FunctionCheck
         {
             const FunctionCFG &flow_;
@@ -785,6 +1023,7 @@ namespace cloverlint
             DiagnosticsEngine &diagnostics_;
             llvm::DenseSet<const Expr *> writes_;
             llvm::DenseSet<unsigned> reported_;
+            StableUses uses_;
 
             bool managed_receiver_ = false;
             llvm::DenseMap<const CXXThisExpr *, const ValueDecl *> members_;
@@ -836,7 +1075,7 @@ namespace cloverlint
                     auto *op = llvm::dyn_cast<UnaryOperator>(
                         receiver->IgnoreParenImpCasts());
                     if(op && op->getOpcode() == UO_Deref &&
-                       snapshot(state, op->getSubExpr()))
+                       snapshot(state, op->getSubExpr(), call))
                         receiver = op->getSubExpr();
                 }
 
@@ -845,7 +1084,7 @@ namespace cloverlint
                     auto *cause = effect(flow_, arg);
                     if(!cause)
                         continue;
-                    if(receiver && snapshot(state, receiver))
+                    if(receiver && snapshot(state, receiver, call))
                         warn(receiver, cause,
                              "receiver evaluated before a safepointing "
                              "argument");
@@ -853,7 +1092,7 @@ namespace cloverlint
                     {
                         if(ordered && other == arg)
                             break;
-                        if(other != arg && snapshot(state, other))
+                        if(other != arg && snapshot(state, other, call))
                             warn(other, cause,
                                  "argument that may be evaluated before a "
                                  "safepointing sibling");
@@ -882,7 +1121,7 @@ namespace cloverlint
                         {
                             if(auto *var = llvm::dyn_cast<VarDecl>(d))
                                 store_snapshot(state, var, var->getInit(),
-                                               StoreKind::Initialize);
+                                               StoreKind::Initialize, uses_);
                         }
                     }
                     else if(auto *self = llvm::dyn_cast<CXXThisExpr>(stmt))
@@ -959,7 +1198,7 @@ namespace cloverlint
                                 state.stale_this = call;
                             auto preserved = preserved_slots(*site);
                             for(auto &[var, cause]: state.locals)
-                                if(!cause &&
+                                if(!cause && !state.stable.contains(var) &&
                                    llvm::count(preserved, Slot{var, nullptr}) !=
                                        1)
                                     cause = call;
@@ -984,7 +1223,7 @@ namespace cloverlint
                             if(auto *owner = local_record(op->target))
                                 target = owner;
                             store_snapshot(state, target, op->source,
-                                           StoreKind::Assign,
+                                           StoreKind::Assign, uses_,
                                            state.locals.lookup(target));
                         }
                     }
@@ -992,11 +1231,12 @@ namespace cloverlint
             }
 
         public:
-            FunctionCheck(const FunctionCFG &flow, const CallGraph &graph,
+            FunctionCheck(const FunctionDecl &fn, const FunctionCFG &flow,
+                          const CallGraph &graph,
                           const SafepointAnalysis &analysis,
                           DiagnosticsEngine &diagnostics)
                 : flow_(flow), graph_(graph), analysis_(analysis),
-                  diagnostics_(diagnostics)
+                  diagnostics_(diagnostics), uses_(fn)
             {
             }
 
@@ -1040,15 +1280,21 @@ namespace cloverlint
                                        member->getBase()
                                            ->IgnoreParenImpCasts()))
                                     members_[self] = member->getMemberDecl();
-                            if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
+                            if(auto *lambda = llvm::dyn_cast<LambdaExpr>(stmt))
+                                uses_.record_copies(*lambda);
+                            else if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
                             {
                                 for(auto *d: decl->decls())
                                     if(auto *var = llvm::dyn_cast<VarDecl>(d))
+                                    {
                                         reads_.collect(var->getInit());
+                                        uses_.record_binding(var);
+                                    }
                             }
                             else if(auto op = assignment(stmt))
                             {
                                 writes_.insert(op->target);
+                                uses_.record_assignment(stmt, op->target);
                                 reads_.collect(op->source);
                             }
                         }
@@ -1091,7 +1337,7 @@ namespace cloverlint
                         const SafepointAnalysis &analysis)
     {
         auto &context = function.getASTContext();
-        FunctionCheck(flow, graph, analysis, context.getDiagnostics())
+        FunctionCheck(function, flow, graph, analysis, context.getDiagnostics())
             .run(function);
     }
 }  // namespace cloverlint
