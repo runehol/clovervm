@@ -305,6 +305,23 @@ The outer call's own effect starts after argument evaluation. A fresh
 return value does not span the call that produced it. Passing a live
 borrowed view keeps the slot accessible throughout evaluation.
 
+### Non-moving results
+
+A local snapshot is stable only if every incoming path proves it. Recognize
+immediate factories, VM immortal allocation and interning, and the fixed
+sys module and imported modules dictionary. A replaceable VM slot, an
+arbitrary root reload or a field of an immortal object gives no such proof.
+Only the result is stable. Calls, arguments and receivers still undergo
+the usual safepoint checks.
+
+Carry this fact through copies and known identity conversions. Intersect
+facts at joins, replace them on assignment and withhold them from locals
+exposed to indirect writes. A conditional needs two stable alternatives.
+A free function with just one direct return of a trusted factory result
+inherits that guarantee. For sibling arguments, a local written in the
+same call cannot rely on its final value. Stability does not imply
+lifetime beyond the owning VM.
+
 ## Diagnostics
 
 Report the use, the invalidating call and the inferred path to the VM

@@ -70,23 +70,63 @@ namespace cloverlint
                (name == "data" || name == "begin" || name == "end");
     }
 
-    // These factories encode the entire result in the tagged word.
-    // Only the result is immediate. The arguments still need checking.
-    static bool is_inline_value(const clang::Expr *expr)
+    // Trust the result only. Argument evaluation and the call itself can
+    // still invalidate other snapshots.
+    bool has_stable_result(const clang::CallExpr *call)
     {
-        auto *call = llvm::dyn_cast<clang::CallExpr>(
-            expr->IgnoreUnlessSpelledInSource());
-        if(!call)
+        auto *fn = call->getDirectCallee();
+        if(!fn || !fn->getIdentifier())
             return false;
-        auto *method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(
-            call->getDirectCallee());
-        if(!method || !method->isStatic() || !method->getIdentifier() ||
-           method->getParent()->getQualifiedNameAsString() != "cl::Value")
-            return false;
+        auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(fn);
+        if(!method)
+            return fn->getQualifiedNameAsString() == "cl::interned_string";
+        auto owner = method->getParent()->getQualifiedNameAsString();
         auto name = method->getName();
+        if(owner == "cl::VirtualMachine")
+            return name == "get_or_create_interned_string_raw" ||
+                   name == "get_or_create_interned_string_value" ||
+                   name == "make_immortal_internal_raw" ||
+                   name == "make_immortal_internal_value" ||
+                   name == "make_immortal_object_raw" ||
+                   name == "make_immortal_object_value" ||
+                   name == "sys_module" || name == "imported_modules";
+        if(!method->isStatic() ||
+           (owner != "cl::Value" && owner != "cl::TValue"))
+            return false;
         return name == "from_smi" || name == "True" || name == "False" ||
                name == "None" || name == "NotImplemented" ||
-               name == "Ellipsis" || name == "not_present";
+               name == "Ellipsis" || name == "not_present" ||
+               name == "exception_marker";
+    }
+
+    const clang::Expr *identity_source(const clang::CallExpr *call)
+    {
+        auto *method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(
+            call->getDirectCallee());
+        if(!method || !method->getIdentifier())
+            return nullptr;
+        auto owner = method->getParent()->getQualifiedNameAsString();
+        auto name = method->getName();
+        if(owner == "cl::Root")
+        {
+            // A view is stable only if the VM accessor supplying it is
+            // itself trusted. Arbitrary root snapshots are movable.
+            if(auto *member = llvm::dyn_cast<clang::CXXMemberCallExpr>(call);
+               member &&
+               (name == "extract" || name == "raw_value" || name == "value"))
+                return member->getImplicitObjectArgument();
+            return nullptr;
+        }
+        if(owner != "cl::Value" && owner != "cl::TValue")
+            return nullptr;
+        if(method->isStatic() && call->getNumArgs() == 1 &&
+           (name == "from_oop" || name == "from_value_assumed" ||
+            name == "from_value_unchecked"))
+            return call->getArg(0);
+        if(auto *member = llvm::dyn_cast<clang::CXXMemberCallExpr>(call);
+           member && (name == "extract" || name == "raw_value"))
+            return member->getImplicitObjectArgument();
+        return nullptr;
     }
 
     bool is_snapshot_expression(const clang::Expr *expr)
@@ -95,7 +135,7 @@ namespace cloverlint
            cast && cast->getCastKind() == clang::CK_NullToPointer)
             return false;
         if(classify(expr->getType()) == ReferenceKind::Snapshot)
-            return !is_inline_value(expr);
+            return true;
 
         // A freshly extracted pointer can outlive its slot's contents even
         // within one expression. Do not classify arbitrary native pointers.

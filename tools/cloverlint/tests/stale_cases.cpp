@@ -4,6 +4,7 @@ void dispatch(int);
 namespace cl
 {
     struct SMI;
+    struct Object;
     struct Float
     {
         void consume(int);
@@ -18,12 +19,17 @@ namespace cl
         static Value NotImplemented();
         static Value Ellipsis();
         static Value not_present();
+        static Value exception_marker();
         static Value from_oop(Float *);
+        static Value from_oop(Object *);
         void consume(int);
         bool operator==(Value) const;
     };
     template <typename T> struct TValue
     {
+        T *extract() const;
+        Value raw_value() const;
+        static TValue from_oop(T *);
     };
     struct StackOwned;
     struct View;
@@ -1742,6 +1748,7 @@ void consume(Value, Value);
 
 void inline_values(Float *ptr)
 {
+    consume(Value::exception_marker(), call_python());
     consume(Value::from_smi(42), call_python());
     consume(call_python(), cl::Value::from_smi(7));
     consume(Value::True(), call_python());
@@ -2215,4 +2222,194 @@ void unknown_record_assignment(Value value, bool choose, StackRoot<Value> &root)
     alias = direct;
     use(direct.tagged);
     use(record.tagged);
+}
+
+namespace cl
+{
+    struct String : Object
+    {
+        Value child;
+    };
+    struct VirtualMachine
+    {
+        String *get_or_create_interned_string_raw(int);
+        TValue<String> get_or_create_interned_string_value(int);
+        template <typename T> T *make_immortal_internal_raw();
+        template <typename T> TValue<T> make_immortal_internal_value();
+        template <typename T> T *make_immortal_object_raw();
+        template <typename T> TValue<T> make_immortal_object_value();
+        TValue<Object> sys_module();
+        Borrowed<TValue<Dict>> imported_modules();
+        TValue<Object> global_builtins_module();
+    };
+    TValue<String> interned_string(int)
+    {
+        call_python();
+        return {};
+    }
+}  // namespace cl
+void use(TValue<String>);
+void use(String *);
+void consume(TValue<String>, int);
+void mutate(Value &);
+String *ordinary_string();
+
+TValue<String> module_name(VirtualMachine &vm, int i)
+{
+    return vm.get_or_create_interned_string_value(i);
+}
+
+void stable_names(VirtualMachine &vm, StackRoot<TValue<String>> &root)
+{
+    auto name = module_name(vm, 1);
+    auto raw = name.extract();
+    Value copy = TValue<String>::from_oop(raw).raw_value();
+    Value tagged = Value::from_oop(raw);
+    auto interned = interned_string(2);
+    auto ptr = vm.get_or_create_interned_string_raw(3);
+    auto first = vm.make_immortal_internal_raw<String>();
+    auto second = vm.make_immortal_internal_value<String>();
+    auto third = vm.make_immortal_object_raw<String>();
+    auto fourth = vm.make_immortal_object_value<String>();
+    auto sys = vm.sys_module().extract();
+    auto modules = vm.imported_modules().value().extract();
+    auto builtin = vm.global_builtins_module().raw_value();
+    auto movable = ordinary_string();
+    auto child = first->child;
+    call_python();
+    use(name);
+    use(raw);
+    use(copy);
+    use(tagged);
+    use(interned);
+    use(ptr);
+    use(first);
+    use(second);
+    use(third);
+    use(fourth);
+    sys->size();
+    modules->size();
+    use(builtin);  // expect: managed value 'builtin'
+    use(movable);  // expect: heap pointer 'movable'
+    use(child);    // expect: managed value 'child'
+    consume(name, call_python());
+    consume(interned_string(3), call_python());
+    consume(first->child, call_python());              // expect: argument
+    consume(root.value().raw_value(), call_python());  // expect: argument
+    consume(produce(),                                 // expect: argument
+            interned_string(call_python()).raw_value());
+    ptr = ordinary_string();
+    call_python();
+    use(ptr);  // expect: heap pointer 'ptr'
+}
+
+void stable_immediate(bool flag, Value input)
+{
+    Value small = Value::from_smi(-3);
+    Value copy = small;
+    Value expected = flag ? Value::True() : Value::False();
+    Value mixed = flag ? input : Value::None();
+    Value both, either;
+    if(flag)
+    {
+        both = small;
+        either = input;
+    }
+    else
+    {
+        both = Value::None();
+        either = small;
+    }
+    consume(copy, call_python());
+    consume(call_python(), small);
+    use(expected);
+    use(both);
+    use(mixed);   // expect: managed value 'mixed'
+    use(either);  // expect: managed value 'either'
+    copy = produce();
+    call_python();
+    use(copy);  // expect: managed value 'copy'
+    copy = Value::None();
+    call_python();
+    use(copy);
+}
+
+void mutable_stability()
+{
+    Value v = Value::None();
+    Value alias_target = Value::True();
+    auto &alias = alias_target;
+    alias = produce();
+    mutate(v);
+    call_python();
+    use(v);             // expect: managed value 'v'
+    use(alias_target);  // expect: managed value 'alias_target'
+}
+
+void stable_loop(bool repeat)
+{
+    Value v = Value::True();
+    while(repeat)
+    {
+        call_python();
+        use(v);  // expect: managed value 'v'
+        v = produce();
+    }
+}
+
+void stable_address()
+{
+    Value v = Value::True();
+    auto *p = &v;
+    *p = produce();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void stable_ref_member()
+{
+    Value v = Value::None();
+    RefView view{v};
+    view.overwrite(produce());
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void partial_assignment(Value input, bool choose)
+{
+    Value v = Value::None();
+    (choose ? v : input) = produce();
+    call_python();
+    use(v);  // expect: managed value 'v'
+}
+
+void sibling_overwrite(Value v)
+{
+    consume(v, (v = Value::None(), call_python()));  // expect: argument
+}
+
+void stable_lambda()
+{
+    Value captured = Value::None();
+    auto change = [&] { captured = produce(); };
+    change();
+    call_python();
+    use(captured);  // expect: managed value 'captured'
+}
+
+void readonly_capture(VirtualMachine &vm)
+{
+    auto name = vm.get_or_create_interned_string_value(1);
+    auto read = [&] { use(name); };
+    read();
+    call_python();
+    use(name);
+}
+
+void stable_result_still_safepoints(Value input)
+{
+    auto name = interned_string(1);
+    use(input);  // expect: managed value 'input'
+    call_python();
+    use(name);
 }
