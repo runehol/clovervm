@@ -1,5 +1,5 @@
 CloverVM full benchmark suite
-Commit: ae8aaa74 (identical to main at 87581ae9 except for documentation)
+Source revision: 87581ae9
 Machine: Apple M4 (Mac16,10), 16 GB RAM, macOS 27.2.1
 Build: Release, Ninja, CLOVERVM_ENABLE_JIT=OFF
 Command: cmake --build build-release --target run_benchmark

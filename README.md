@@ -77,9 +77,9 @@ workloads. Run them with:
 cmake --build build-release --target run_benchmark
 ```
 
-Measured on December 14, 2026 on an Apple M4 with 16 GB RAM and macOS
-27.2.1. The measured commit `ae8aaa74` differs from `87581ae9` on `main`
-only in documentation. CloverVM ran in Release mode with JIT disabled.
+Benchmark snapshot for `87581ae9`, measured on December 14, 2026 on an
+Apple M4 with 16 GB RAM and macOS 27.2.1. CloverVM ran in Release mode
+with JIT disabled.
 The [full suite output](benchmark/results/2026-12-14.txt) includes all 109
 cases from this single run. Ratios above 1.00x favor CloverVM.
 
