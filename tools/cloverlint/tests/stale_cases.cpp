@@ -12,6 +12,11 @@ namespace cl
 
     struct Value
     {
+        union
+        {
+            Object *ptr;
+            long integer;
+        } as;
         static Value from_smi(int);
         static Value True();
         static Value False();
@@ -2483,3 +2488,113 @@ void parenthesized_initializer_order(StackRoot<Value> &root)
     ReverseWritebackRecord after(call_python(), root.value());
     use(after.tagged);
 }
+
+namespace stability_edges
+{
+    struct Binding
+    {
+        Value &slot;
+    };
+
+    void structured_bindings()
+    {
+        Value a = Value::None(), b = Value::None();
+        auto [alias] = Binding{a};
+        auto [copy, status] = WritebackRecord{b, 0};
+        alias = produce();
+        copy = produce();
+        call_python();
+        use(a);  // expect: managed value 'a'
+        use(b);
+    }
+
+    void pointer_to_member(Object *object)
+    {
+        Value v = Value::None();
+        auto field = &Value::as;
+        (v.*field).ptr = object;
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void pointer_to_assignment()
+    {
+        Value v = Value::None();
+        auto assign =
+            static_cast<Value &(Value::*)(const Value &)>(&Value::operator=);
+        (v.*assign)(produce());
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void generic_pack()
+    {
+        Value a = Value::None(), b = Value::None();
+        []<class... Ts>(Ts &...slots) { ((slots = produce()), ...); }(a, b);
+        call_python();
+        use(a);  // expect: managed value 'a'
+        use(b);  // expect: managed value 'b'
+    }
+
+    void escaped_return()
+    {
+        Value v = Value::None();
+        auto borrow = [&]() -> decltype(auto) { return (v); };
+        borrow() = produce();
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void nested_capture()
+    {
+        Value v = Value::None();
+        auto make_change = [&] {
+            return [view = RefView(v)] { view.overwrite_const(produce()); };
+        };
+        make_change()();
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void designated_reference()
+    {
+        Value v = Value::None();
+        RefView{.tagged = v}.overwrite(produce());
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    struct OnExit
+    {
+        Value &slot;
+        ~OnExit() { slot = produce(); }
+    };
+
+    void destructor_write()
+    {
+        Value v = Value::None();
+        {
+            OnExit guard{v};
+        }
+        call_python();
+        use(v);  // expect: managed value 'v'
+    }
+
+    void conditional_alias(bool choose)
+    {
+        Value a = Value::None(), b = Value::True();
+        auto *slot = &(choose ? a : b);
+        *slot = produce();
+        call_python();
+        use(a);  // expect: managed value 'a'
+        use(b);  // expect: managed value 'b'
+    }
+
+    void assignment_through_pointer_result(VirtualMachine &vm)
+    {
+        auto *name = vm.get_or_create_interned_string_raw(1);
+        (name = vm.get_or_create_interned_string_raw(2)) = ordinary_string();
+        call_python();
+        use(name);  // expect: heap pointer 'name'
+    }
+}  // namespace stability_edges
