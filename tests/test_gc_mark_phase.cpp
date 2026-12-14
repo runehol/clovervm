@@ -908,7 +908,10 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
             auto &state = *static_cast<Observation *>(opaque);
             ++state.polls;
             EXPECT_TRUE(marks.is_marked(state.middle));
-            EXPECT_TRUE(marks.is_marked(state.cls));
+            state.cls = static_cast<cl::ClassObject *>(
+                cl::test::trace_survivor(marks, state.cls));
+            ASSERT_NE(nullptr, state.cls);
+            EXPECT_EQ(state.cls, state.middle->get_class());
             EXPECT_TRUE(marks.is_marked(state.successor));
             // Follow both names before the source heap is retired. Only the
             // shape graph should keep these non-interned strings alive.
@@ -1006,9 +1009,15 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
         [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
             auto &state = *static_cast<Observation *>(opaque);
             ++state.polls;
-            EXPECT_TRUE(marks.is_marked(state.list));
-            EXPECT_TRUE(marks.is_marked(state.replacement));
-            EXPECT_FALSE(marks.is_marked(state.retired));
+            state.list = static_cast<cl::List *>(
+                cl::test::trace_survivor(marks, state.list));
+            state.replacement = static_cast<cl::ValueArrayBacking *>(
+                cl::test::trace_survivor(marks, state.replacement));
+            ASSERT_NE(nullptr, state.list);
+            ASSERT_NE(nullptr, state.replacement);
+            if(state.polls == 1)
+                EXPECT_EQ(nullptr,
+                          cl::test::trace_survivor(marks, state.retired));
             ASSERT_EQ(state.values.size(), state.list->size());
             for(size_t index = 0; index < state.values.size(); ++index)
             {
@@ -1037,7 +1046,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
 
     EXPECT_EQ(cl::Value::from_smi(42), result);
     EXPECT_GT(observation.polls, 0u);
-    EXPECT_EQ(list, cell.get());
+    EXPECT_EQ(observation.list, cell.get());
 }
 
 TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
@@ -1055,8 +1064,8 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
     auto class_name = vm.get_or_create_interned_string_value(L"OverflowTrace");
     auto *cls = thread.make_internal_raw<cl::ClassObject>(
         class_name, 1, vm.object_class(), cl::NativeLayoutId::Instance);
-    auto *instance = thread.make_internal_raw<cl::Instance>(cls);
-    cl::StackHeapRoot<cl::Instance> cell(&thread, instance);
+    cl::StackHeapRoot<cl::Instance> cell(
+        &thread, thread.make_internal_raw<cl::Instance>(cls));
 
     const std::array names{
         vm.get_or_create_interned_string_value(L"inline_property"),
@@ -1068,7 +1077,9 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
     std::array<cl::Value, names.size()> values{};
     auto add_property = [&](size_t index) {
         values[index] = cl::test::make_stable_test_code(thread).raw_value();
-        return instance->set_own_property(names[index], values[index]).value();
+        return cell.get()
+            ->set_own_property(names[index], values[index])
+            .value();
     };
 
     struct Observation
@@ -1081,17 +1092,22 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
     };
     auto check_at_poll = [&](size_t property_count,
                              cl::OverflowSlots *retired) {
-        Observation observation{instance, instance->overflow_storage.get(),
+        Observation observation{cell.get(), cell.get()->overflow_storage.get(),
                                 retired,
                                 std::span(values).first(property_count)};
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
                 auto &state = *static_cast<Observation *>(opaque);
                 ++state.polls;
-                EXPECT_TRUE(marks.is_marked(state.instance));
-                EXPECT_TRUE(marks.is_marked(state.backing));
-                if(state.retired != nullptr)
-                    EXPECT_FALSE(marks.is_marked(state.retired));
+                state.instance = static_cast<cl::Instance *>(
+                    cl::test::trace_survivor(marks, state.instance));
+                state.backing = static_cast<cl::OverflowSlots *>(
+                    cl::test::trace_survivor(marks, state.backing));
+                ASSERT_NE(nullptr, state.instance);
+                ASSERT_NE(nullptr, state.backing);
+                if(state.polls == 1 && state.retired != nullptr)
+                    EXPECT_EQ(nullptr,
+                              cl::test::trace_survivor(marks, state.retired));
                 EXPECT_EQ(state.backing,
                           state.instance->overflow_storage.get());
                 EXPECT_EQ(state.values.size() - 1, state.backing->get_size());
@@ -1105,32 +1121,34 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_EQ(cl::Value::from_smi(42), result);
         EXPECT_GT(observation.polls, 0u);
-        EXPECT_EQ(instance, cell.get());
+        EXPECT_EQ(observation.instance, cell.get());
         for(size_t index = 0; index < property_count; ++index)
-            EXPECT_EQ(values[index], instance->get_own_property(names[index]));
+            EXPECT_EQ(values[index],
+                      cell.get()->get_own_property(names[index]));
     };
 
     ASSERT_TRUE(add_property(0));
-    ASSERT_EQ(nullptr, instance->overflow_storage.get());
+    ASSERT_EQ(nullptr, cell.get()->overflow_storage.get());
     ASSERT_TRUE(add_property(1));
     // Keep the first backing allocated across replacement for the negative mark
     // check.
-    cl::OverflowSlots *first(instance->overflow_storage.get());
+    cl::OverflowSlots *first(cell.get()->overflow_storage.get());
     ASSERT_NE(nullptr, first);
     ASSERT_EQ(4u, first->get_capacity());
     check_at_poll(2, nullptr);
+    first = cell.get()->overflow_storage.get();
 
     for(size_t index = 2; index < 5; ++index)
     {
         ASSERT_TRUE(add_property(index));
-        ASSERT_EQ(first, instance->overflow_storage.get());
+        ASSERT_EQ(first, cell.get()->overflow_storage.get());
     }
     ASSERT_TRUE(add_property(5));
-    cl::OverflowSlots *replacement = instance->overflow_storage.get();
+    cl::OverflowSlots *replacement = cell.get()->overflow_storage.get();
     ASSERT_NE(nullptr, replacement);
     ASSERT_NE(first, replacement);
     ASSERT_EQ(8u, replacement->get_capacity());
-    EXPECT_EQ(1u, instance->property_slot_count());
+    EXPECT_EQ(1u, cell.get()->property_slot_count());
     check_at_poll(names.size(), first);
 }
 
