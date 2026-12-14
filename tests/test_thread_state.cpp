@@ -162,21 +162,8 @@ namespace cl
         }
         EXPECT_NE(SlabAllocator::from_object(first),
                   SlabAllocator::from_object(second));
-        EXPECT_EQ(LayoutMobility<String>::value == Mobility::Stable,
-                  text->is_non_moving());
-        EXPECT_EQ(LayoutMobility<RawArrayBacking>::value == Mobility::Stable,
-                  large->is_non_moving());
-        if constexpr(LayoutMobility<String>::value == Mobility::Stable)
-            ASSERT_TRUE(pool.contains_active_address_for_testing(text));
-        if constexpr(LayoutMobility<RawArrayBacking>::value == Mobility::Stable)
-        {
-            ASSERT_TRUE(pool.contains_active_address_for_testing(large));
-            auto *slab = SlabAllocator::from_object(large);
-            EXPECT_GT(slab->end() - slab->start(),
-                      static_cast<ptrdiff_t>(DefaultSlabSize));
-            EXPECT_EQ(0u,
-                      slab->stable_slot_index(reinterpret_cast<char *>(large)));
-        }
+        EXPECT_FALSE(text->is_non_moving());
+        EXPECT_FALSE(large->is_non_moving());
         EXPECT_EQ(vm.global_builtins_module().extract(),
                   second->defining_module.extract());
         EXPECT_STREQ(L"stable", text->data);

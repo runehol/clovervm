@@ -953,10 +953,12 @@ act on evacuated storage. Header repacking is independent of this gate.
 ### 9. Enable Full Moving Collection
 
 **9a. Layout mobility.** The [registry](../src/memory/native_layout_registry.h)
-assigns each concrete C++ type an explicit `Stable` or `Movable` policy.
-Collectible allocation checks that choice at compile time. Python subclasses
-sharing a C++ layout share its policy. Audit the entire layout before changing
-its entry, starting with `Float`. Immortal allocation stays separate.
+lists the concrete C++ types eligible for collectible allocation. Each type
+inherits `Mobility::Movable` from `HeapObject` unless it declares stable
+mobility. Audit the entire layout for native ownership and address stability
+before registering it. Collectible allocation checks registration and selects
+the heap at compile time. Python subclasses sharing a C++ layout share its
+policy. Immortal allocation stays separate.
 
 **9b. Heap ownership and allocation.** Follow the [heap ownership design](generational-copying-gc.md#heap-ownership-and-allocation).
 The VM owns all young heaps and one old heap. Each thread borrows its young

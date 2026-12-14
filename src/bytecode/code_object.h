@@ -548,6 +548,7 @@ namespace cl
 
         static constexpr NativeLayoutId native_layout =
             NativeLayoutId::CodeObject;
+        static constexpr Mobility mobility = Mobility::Stable;
 
         CodeObject(ClassObject *cls, const CompilationUnit *_compilation_unit,
                    TValue<ModuleObject> _defining_module, Scope *_local_scope,

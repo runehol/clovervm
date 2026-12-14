@@ -86,6 +86,7 @@ namespace cl
     {
     public:
         static constexpr NativeLayoutId native_layout = NativeLayoutId::Shape;
+        static constexpr Mobility mobility = Mobility::Stable;
 
         class Transition
         {

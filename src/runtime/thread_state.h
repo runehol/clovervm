@@ -327,7 +327,8 @@ namespace cl
         {
             static_assert(std::is_base_of_v<HeapObject, T>);
             static_assert(HasNativeObjectSize<T>::value);
-            if constexpr(LayoutMobility<T>::value == Mobility::Movable)
+            static_assert(IsRegisteredNativeLayout<T>::value);
+            if constexpr(T::mobility == Mobility::Movable)
             {
                 T *obj = construct_object<T>(*young_heap_,
                                              std::forward<Args>(args)...);
