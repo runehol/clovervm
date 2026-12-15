@@ -31,6 +31,20 @@ records after strong tracing and weak repair. A possible collection ends
 the caller's right to rely on a previous check. An owner may have been
 promoted or its record cleared.
 
+## Allocation metadata and relocation
+
+Mutators must never copy allocation metadata between heap objects.
+Generation and remembered-set membership belong to the individual
+allocation. Copying an `OldRemembered` header would let a destination
+skip its next barrier even though the set contains only the source.
+Copy payload fields under the ordinary store rules.
+
+Only the collector may relocate whole objects between heaps. After
+[copying the object bytes](../src/memory/heap_object_copy.h), the
+[collector](../src/gc/evacuation_destinations.cpp) establishes the
+destination's generation and mobility and is responsible for any required
+remembered-set bookkeeping before mutators resume.
+
 ## Ordinary allocation contract
 
 The proposed [`HeapHeader`](../src/object_model/heap_header.h) starts

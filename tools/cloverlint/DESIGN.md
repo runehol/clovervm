@@ -112,11 +112,25 @@ Clang declaration pointers and source-manager offsets expire with the AST.
 
 ### Safepoint propagation
 
-Seed the analysis with the declaration of
+The current implementation seeds the analysis with the declaration of
 [`cl::run_interpreter`](../../src/runtime/interpreter.h). Traverse incoming
 edges until no new callers are discovered. Record the edge that first
 established each caller's effect so diagnostics can reconstruct a finite
 path even through recursive call graphs.
+
+**Proposed rule for both analyses.** Every evaluated indirect call may
+safepoint unless an explicit, reviewed contract proves that every possible
+target at that site is safe. This includes function pointers, calls
+through member pointers and virtual dispatch. Inventory filters only
+control reporting and grant no exemptions.
+
+Record the call site as a safepoint in its enclosing function and propagate
+the effect to callers through the existing graph. End the diagnostic path
+at the indirect call when the target is unknown. Reference validity checks
+snapshots across that site. The write-barrier analysis applies the
+[ordinary safepoint transfer](#effects-of-a-safepointing-call), including
+loss of pair guarantees. Even an owner with a stable address can lose its
+remembered record.
 
 Both passes skip direct call edges to functions Clang identifies as
 `[[noreturn]]`. A safepoint during fatal error reporting cannot invalidate
@@ -340,6 +354,12 @@ The [generational write barrier contract](../../doc/generational-write-barriers.
 defines ownership, allocation guarantees and the effects of each helper.
 CloverLint checks those guarantees independently of reference validity.
 
+CloverLint assumes mutators preserve the
+[allocation metadata invariant](../../doc/generational-write-barriers.md#allocation-metadata-and-relocation).
+Collector relocation and destination header repair are outside this
+analysis. Copies of payload fields into traced slots remain subject to
+the store check.
+
 ### Function selection
 
 During the existing Pass 1 walk of reachable CFG blocks, record three
@@ -423,6 +443,18 @@ to the following effects.
 - **Combined store.** Apply the selected check and then validate the
   store against the same owner and converted child. Recognize explicit
   helper contracts. Do not infer effects from arbitrary function names.
+
+When a check may record an owner, conservatively treat every other
+tracked identity that may be `Old` as a possible alias. Add
+`OldRemembered` to its possibilities and retain `Old`. Only definite
+aliases share the checked owner's stronger guarantees. A possible alias
+inherits neither an owner-wide guarantee nor a safe pair.
+
+For example, suppose a branch establishes that `p` is exactly `Old`.
+After `ensure_write_barrier(thread, q)`, a test of `p` for `OldRemembered`
+can succeed if `p == q`. Keep that branch reachable. If `p != q`, an
+unchecked young store through `p` can still be unsafe. Apply the same
+widening when a non-safepointing helper may remember an unknown owner.
 
 At joins, union possible states and intersect guaranteed pairs after
 matching identities on incoming edges. Iterate loop backedges to a fixed
@@ -542,7 +574,7 @@ snapshots after `test_equal`. Expect all three paths and no stale receiver
 or key warnings in these probes. Removing either reload should bring back
 warnings for that snapshot in each probe.
 
-The analysis follows direct calls in non-system function bodies. Indirect
+The current analysis follows direct calls in non-system bodies. Indirect
 and virtual dispatch remain outside its coverage. Argument checks cover
 ordinary calls and function objects. Overloaded operators with distinct
 sequencing rules, arbitrary helper functions returning interior addresses
@@ -604,7 +636,10 @@ Float allocation policy unchanged while establishing the regression.
 - [x] 4d. Track individual managed fields in local aggregate copies. Verify
       independent reloads, whole-record copies, branches and loop backedges.
 - [x] 4e.1. Inventory indirect calls outside interpreter dispatch.
-- [ ] Model indirect calls that can lead from native code back into Python.
+- [ ] 4e.2. Apply the [indirect call rule](#safepoint-propagation).
+      Test a callback, a virtual call, propagation through a direct wrapper
+      and a reviewed non-safepointing control. Verify that a callback can
+      invalidate both a snapshot and an earlier owner-only check.
 - [ ] Run across the VM and assess missed hazards and false positives.
 
 ### 5. Write barriers
@@ -623,6 +658,8 @@ Follow the [proposed analysis](#generational-write-barriers-proposed).
 - [ ] 5b. Model both barrier effects and all three strategies. Test wrong
       owners, different children, definitely young children, aliases,
       reassignment, branch joins, loops and root reloads across calls.
+      Test that a possible alias keeps the remembered branch reachable
+      while an unchecked young store through that alias still warns.
       Cover promotion followed by mutation and cleared remembered records.
 - [ ] 5c. Recognize reviewed wrapper contracts. Verify that an unknown
       helper cannot establish a guarantee.
