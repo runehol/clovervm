@@ -336,78 +336,9 @@ owner and a young child can coincide.** A direct assignment is valid when
 CloverLint can exclude that combination. Scalar fields and stack-local
 wrappers create no heap edge. An alias into traced storage can create one.
 
-The owner is the object whose scanner visits the destination slot. The
-[generational collector](../../doc/generational-copying-gc.md#generational-barriers-and-minor-collection)
-scans remembered owners during a minor collection. One record covers all
-of that owner's traced slots until the collector clears the record.
-
-### Mutator API
-
-Use an inline C++20 template for an ordinary field store. Overload it for
-[`Member<T>`](../../src/object_model/member.h) and
-[`MemberHeapPtr<T>`](../../src/object_model/heap_ptr.h). Pass a pointer
-to the member so the helper derives the slot from the owner it checks.
-The class can form a pointer to its private field without granting the
-helper friendship.
-
-```cpp
-enum class BarrierStrategy { OwnerFirst, ChildFirst, OwnerOnly };
-
-// Illustrative tagged overload. The pointer overload takes T * as the child.
-template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
-          class Owner, class T>
-inline void barrier_store(ThreadState *thread, Owner *owner,
-                          Member<T> Owner::*field,
-                          std::type_identity_t<T> value)
-{
-    ensure_write_barrier<strategy>(thread, owner, value);
-    owner->*field = value;
-}
-```
-
-Evaluate the child once. Convert it to the slot's type before checking it.
-The barrier and assignment must neither safepoint nor re-enter the VM.
-Keep the usual argument-evaluation and stale-reference checks at the call
-site. A barrier cannot repair an already stale argument.
-
-```cpp
-barrier_store(thread, this, &Object::name_, name);
-barrier_store<BarrierStrategy::ChildFirst>(thread, this, &Object::next_, next);
-
-// Several stores of the same child.
-ensure_write_barrier(thread, this, a);
-first_ = a;
-second_ = a;
-
-// Several different children, with no intervening safepoint.
-ensure_write_barrier(thread, backing);
-for(size_t i = 0; i < count; ++i)
-    elements[i] = values[i];
-```
-
-### Strategies and ordering
-
-Select the strategy with `if constexpr` in the shared pre-store helper.
-The two-argument overload `ensure_write_barrier(thread, owner)` performs
-the owner-only check. The child-taking overload and `barrier_store` default
-to `OwnerFirst`. All strategies use the same recording operation.
-
-| Strategy | Fast exit | Guarantee on return |
-|---|---|---|
-| `OwnerFirst` | Skip child decoding if the owner is young or already remembered. Otherwise skip inline, null and old children. | This owner and child are safe together. |
-| `ChildFirst` | Skip the owner check for an inline, null or old child. Otherwise check the owner. | Same pair guarantee. |
-| `OwnerOnly` | Skip young and already remembered owners. Never inspect the child. | Any child is safe for this owner. |
-
-Choose the check order from measured workloads. `OwnerOnly` can trade
-extra remembered-set scanning for fewer checks. It requires no assumption
-about the child's age. When recording is necessary, the owner is exactly
-`Old`. Call `record_unremembered_owner` once to append it and transition
-it to `OldRemembered`.
-
-The existing [`RememberedSet::record_store`](../../src/gc/remembered_set.h)
-has an **after-store** contract. Keep that ordering distinct. The proposed
-helpers establish safety **before** writing. A later call to `record_store`
-does not by itself justify an earlier unchecked write.
+The [generational write barrier contract](../../doc/generational-write-barriers.md)
+defines ownership, allocation guarantees and the effects of each helper.
+CloverLint checks those guarantees independently of reference validity.
 
 ### Function selection
 
@@ -431,7 +362,7 @@ A leaf setter can create an old-to-young edge without calling Python.
 Selection only determines which bodies to inspect. A diagnostic still
 requires a store to a traced slot.
 
-### CloverLint analysis
+### Generation and identity tracking
 
 Run a separate forward fixed-point analysis over `FunctionCFG`, sharing
 the call graph's safepoint summaries with reference validity.
@@ -443,15 +374,32 @@ safe (owner, child) pairs. At each traced store, warn when all three hold.
 2. The child may be `Young`.
 3. No fact excludes that pairing on the current path.
 
-Seed facts from the allocation route and representation.
+Seed facts from the allocation route and representation. Read
+`may_initialize_young_references` from the concrete type using the
+[allocator's default](../../doc/generational-write-barriers.md#ordinary-allocation-contract).
 
 | Source | Possible states |
 |---|---|
 | Null, SMI or another inline value | `Immediate` |
-| Fresh nursery allocation through [`ThreadState`](../../src/runtime/thread_state.h) | `Young` |
-| Fresh stable or immortal allocation | `Old` |
+| Fresh ordinary allocation, placement unknown, trait true | `Young`, `OldRemembered` |
+| Fresh ordinary allocation, placement unknown, trait false | `Young`, `Old` |
+| Fresh ordinary allocation proven to use nursery storage | `Young` |
+| Fresh ordinary allocation proven stable, trait true | `OldRemembered` |
+| Fresh ordinary allocation proven stable, trait false | `Old` |
+| Explicit immortal allocation without a remembering guarantee | `Old` or `OldRemembered` |
 | Existing object known to reside in stable storage | `Old`, `OldRemembered` |
 | Unknown parameter, result or field load | All type-permitted states, including `Immediate` for nullable or tagged values |
+
+Apply these allocation facts only to recognized fresh results. With the default
+trait, both placements permit direct initialization until a possible
+safepoint. With the exemption, retain `Old` whenever stable placement is
+possible. Check subsequent writes even when the caller is still initializing
+the object. If the concrete type is unknown, union the possible outcomes.
+
+When the fresh result is itself stored as a child, check the destination
+independently. If nursery placement is possible, the child may be young.
+A conditional barrier for that child proves only the pair safe unless a
+separate fact establishes `Young`.
 
 An immortal object can own a young edge. Its address stability says
 nothing about its fields. Refine states on generation tests. Copies and
@@ -459,8 +407,13 @@ identity-preserving conversions share facts. Reassignment rebinds the
 destination while other copies retain the original identity. Invalidate
 bindings that an unknown write through an alias could replace.
 
+### Barrier effects
+
+Map the [pre-store helpers](../../doc/generational-write-barriers.md#strategies-and-ordering)
+to the following effects.
+
 - **Owner-only check.** Replace `Old` with `OldRemembered`, preserving
-  other states. Every alias of the owner benefits.
+  other states. Every definite alias of the owner benefits.
 - **Conditional check.** Record the safe pair. If `Old` and `Young` can
   coincide, add `OldRemembered` to the owner's possibilities. Retain
   `Old` when the child might be non-young. A definitely young child
@@ -496,10 +449,12 @@ states to every alias and to reloads from roots holding the same object.
 If the call may replace the rooted value, use the possible states of the
 replacement too. Reference validity checks stale snapshots independently.
 
-For example, a fresh nursery owner can receive a young child directly.
-After a safepointing call, reloading that owner from a root restores a
-valid reference. Storing a newly allocated young child now needs a barrier
-unless another fact excludes an unremembered old owner.
+With the default trait, an ordinary owner of unknown placement starts
+in `{Young, OldRemembered}`.
+After a possible safepoint its state is `{Young, Old, OldRemembered}`.
+A nursery survivor may have been promoted and a stable owner may have lost
+its remembered record. Even after reloading the owner from a root, a store
+of a potentially young child needs a new proof.
 
 ## Diagnostics
 
@@ -513,6 +468,11 @@ dict.cpp:2316: warning: potentially stale managed value 'key'
 dict.cpp:2323: note: call may reach a safepoint here via cl::ThreadState::test_equal → … → cl::run_interpreter
     CL_TRY(thread->test_equal(candidate_key.value(), key));
 ```
+
+For a proposed write-barrier diagnostic, point to the store and identify
+the owner and child. Explain why the owner may be unremembered and the
+child may be young. If a safepoint invalidated a prior guarantee, cite
+that call. A leaf setter can need a barrier without any invalidating call.
 
 Report missing translation units, unresolved calls and unsupported constructs
 separately. A clean run covers only the paths and types analyzed.
@@ -649,12 +609,17 @@ Float allocation policy unchanged while establishing the regression.
 
 ### 5. Write barriers
 
-Follow the [proposed store contract](#generational-write-barriers-proposed).
+Follow the [proposed analysis](#generational-write-barriers-proposed).
 
 - [ ] 5a. Index store candidates and check direct traced field stores,
       including initialization and copy assignment. Test a translation
-      unit with only leaf setters, allocation provenance, scalar fields
-      and stack-local wrappers.
+      unit with only leaf setters, scalar fields and stack-local wrappers.
+      Cover both trait values, both ordinary placements and their union.
+      Accept direct initialization under the default guarantee and test
+      its loss at a safepoint. For an exempt string, accept the old shape
+      and flag an unchecked young overflow pointer when the string may
+      be old. Test the fresh result as a child of an unrelated old owner
+      and keep immortal allocations outside the ordinary contract.
 - [ ] 5b. Model both barrier effects and all three strategies. Test wrong
       owners, different children, definitely young children, aliases,
       reassignment, branch joins, loops and root reloads across calls.
@@ -664,9 +629,9 @@ Follow the [proposed store contract](#generational-write-barriers-proposed).
 - [ ] 5d. Follow [list](../../src/builtin_types/list.h) stores through
       [`ValueArray<Value>`](../../src/object_model/vm_array.h) into the
       [traced backing span](../../src/object_model/vm_array_backing.h).
-      Check aliased writes, append and bulk copies. During growth the
-      backing owns the copied elements and the list owns the backing
-      pointer. Prove safety separately for both destinations.
+      Check aliased writes, append and bulk copies. Verify that protecting
+      only one of the [two destinations during growth](../../doc/generational-write-barriers.md#backing-storage-and-bulk-stores)
+      still reports an unsafe store to the other.
 
 ### 6. Continuous verification
 
