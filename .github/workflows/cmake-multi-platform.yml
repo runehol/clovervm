@@ -59,6 +59,37 @@ jobs:
     - name: Build
       run: cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }} --parallel 2
 
+    - name: Build Lean GC proofs
+      if: matrix.build_type == 'Debug'
+      uses: leanprover/lean-action@v1
+      with:
+        lake-package-directory: proofs/gc
+        auto-config: "false"
+        build: "true"
+
+    - name: Run GC differential checks
+      if: matrix.build_type == 'Debug'
+      shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/gc-venv"
+        python="$RUNNER_TEMP/gc-venv/bin/python"
+        "$python" -m pip install -r tests/gc_differential/requirements.txt
+
+        runners=(
+          --cpp build/tests/gc_differential/gc_cpp
+          --lean proofs/gc/.lake/build/bin/gc_lean
+        )
+
+        "$python" tests/gc_differential/compare.py "${runners[@]}" \
+          --algorithm evacuate --collection full \
+          tests/gc_differential/fixtures/before.json
+
+        "$python" tests/gc_differential/campaign.py "${runners[@]}" \
+          --algorithm both --collection full --examples 20 --max-objects 12 --seed 132
+
+        "$python" tests/gc_differential/campaign.py "${runners[@]}" \
+          --algorithm evacuate --collection young --examples 20 --max-objects 12 --seed 132
+
     - name: Test
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
       # The full label includes both regular and Heavy tests.
