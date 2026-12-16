@@ -94,8 +94,13 @@ VirtualMachine
 ├── young_heaps     BumpHeap per thread    ← movable allocations
 ├── stable_heaps    StableHeap per thread  ← stable allocations
 ├── old_heap        one shared BumpHeap    ← collector copies only
-└── immortal heap   one shared BumpHeap    ← immortal allocations
+└── immortal heap   one shared BumpHeap    ← canonical interned objects
 ```
+
+Under the proposed [bootstrap policy](generational-write-barriers.md#vm-bootstrap),
+the VM allocates through the ordinary heaps and runs a full collection at
+the end of initialization. Only [intern stores](generational-write-barriers.md#immortal-allocation)
+allocate in immortal storage.
 
 Thread exit removes the thread's roots. The VM keeps its heaps in the
 collection inventory so references from other threads and VM roots still

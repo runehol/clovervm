@@ -323,12 +323,20 @@ borrowed view keeps the slot accessible throughout evaluation.
 
 ### Non-moving results
 
-A local snapshot is stable only if every incoming path proves it. Recognize
-immediate factories, VM immortal allocation and interning, and the fixed
-sys module and imported modules dictionary. A replaceable VM slot, an
+A local snapshot is stable only if every incoming path proves it. The
+current implementation recognizes immediate factories, VM immortal
+allocation and interning, and the fixed sys module and imported modules
+dictionary. A replaceable VM slot, an
 arbitrary root reload or a field of an immortal object gives no such proof.
 Only the result is stable. Calls, arguments and receivers still undergo
 the usual safepoint checks.
+
+When adopting the [bootstrap policy](../../doc/generational-write-barriers.md#vm-bootstrap),
+remove the stability assumptions for `sys_module()` and `imported_modules()`
+and retire the generic immortal factory entries. A persistent VM root keeps
+its referent alive but a full collection can move it. Check snapshots across
+the post-bootstrap collection accordingly. Keep the guarantee for canonical
+interned results.
 
 Carry this fact through copies and known identity conversions. Intersect
 facts at joins, replace them on assignment and withhold them from locals
@@ -406,7 +414,7 @@ Seed facts from the allocation route and representation. Read
 | Fresh ordinary allocation proven to use nursery storage | `Young` |
 | Fresh ordinary allocation proven stable, trait true | `OldRemembered` |
 | Fresh ordinary allocation proven stable, trait false | `Old` |
-| Explicit immortal allocation without a remembering guarantee | `Old` or `OldRemembered` |
+| Canonical interned result | `Old` or `OldRemembered` |
 | Existing object known to reside in stable storage | `Old`, `OldRemembered` |
 | Unknown parameter, result or field load | All type-permitted states, including `Immediate` for nullable or tagged values |
 
@@ -654,7 +662,7 @@ Follow the [proposed analysis](#generational-write-barriers-proposed).
       its loss at a safepoint. For an exempt string, accept the old shape
       and flag an unchecked young overflow pointer when the string may
       be old. Test the fresh result as a child of an unrelated old owner
-      and keep immortal allocations outside the ordinary contract.
+      and keep interned results outside the ordinary allocation contract.
 - [ ] 5b. Model both barrier effects and all three strategies. Test wrong
       owners, different children, definitely young children, aliases,
       reassignment, branch joins, loops and root reloads across calls.

@@ -11,8 +11,8 @@
 | Supersedes | N/A |
 
 The [remembered set](../src/gc/remembered_set.h) already supports recording
-and clearing owners. The construction protocol and pre-store helpers below
-are proposed. [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers-proposed)
+and clearing owners. The construction protocol, bootstrap policy and
+pre-store helpers below are proposed. [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers-proposed)
 describes how to check this contract statically.
 
 ## Store invariant
@@ -83,23 +83,47 @@ storage needs a barrier, even before the first collection.
 `Mobility` constrains placement. A movable type permits nursery allocation
 but does not require it. A future allocator could place a large instance
 directly in stable storage under the same contract. Size thresholds and
-large-object routing are deferred. Explicit immortal allocation follows
-the separate publication rule below.
+large-object routing are deferred.
+
+## VM bootstrap
+
+Use ordinary allocation throughout bootstrap, including Python code that
+runs during initialization. Movable objects start in the nursery and types
+that require stable addresses use stable storage. The usual store rules
+apply throughout. VM ownership alone grants no exemption. For example,
+`sys.path` and its backing use ordinary allocation even if the list is
+expected to live until teardown.
+
+After successful initialization, release temporary bootstrap roots and
+ensure every persistent VM reference is visible to the collector in a
+slot it can update. Run one
+[full collection](generational-copying-gc.md#full-movement-before-generations)
+before handing control to the embedder or running user code. This reclaims
+temporary bootstrap garbage, promotes surviving nursery objects, repairs
+references and sweeps unreachable stable objects. Retire remembered records
+as part of full collection so normal execution starts with an empty nursery
+and empty remembered sets. Reload movable references from their roots.
 
 ## Immortal allocation
 
-[Immortal allocation](../src/runtime/virtual_machine.h) guarantees storage
-lifetime. An immortal object can still point into the nursery. Finalize
-its header as old and non-moving before publication. If construction can
-leave a young edge, remember the owner before a minor collection can see
-it, or prove that no such edge remains. The ordinary allocator's default
-remembering guarantee does not apply.
+Reserve immortal storage for canonical objects allocated by an intern
+store. Keep the allocation primitive private to the interning path and
+remove the [generic VM factories](../src/runtime/virtual_machine.h) from
+the public interface. The rule applies during bootstrap and afterwards,
+including native module registration.
 
-An interned string can skip recording under the construction exemption.
-In contrast, constructing the immortal `sys.path` list with a nonzero
-size can allocate a young backing. Even if every element is immortal,
-the list still owns a pointer to that young backing. Subsequent writes
-follow the same store rules as writes to other old owners.
+Strings are the first such objects. Within a VM, every immortal string
+with the same contents must have the same address. After a pointer mismatch,
+[`string_eq`](../src/builtin_types/str.h) can therefore return false when
+both operands carry the immortal tag. Constructing a duplicate through a
+generic allocator would make that comparison incorrect.
+
+Finalize interned objects as old and non-moving before publication.
+Interned strings qualify for the construction exemption. A future intern
+store for another type must define its canonical key and ensure any young
+edges are covered at publication. Immortal owners still participate in
+tracing and repair of outgoing references. Later stores follow the same
+rules as for other old owners.
 
 ## Mutator API
 
