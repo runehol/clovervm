@@ -126,6 +126,29 @@ namespace cloverlint
             return fn->getQualifiedNameAsString() == "cl::" + name.str();
         }
 
+        bool owner_barrier(const CallExpr *call)
+        {
+            auto *fn = call->getDirectCallee();
+            if(!fn || !fn->getIdentifier() ||
+               fn->getName() != "ensure_write_barrier" ||
+               fn->getQualifiedNameAsString() != "cl::ensure_write_barrier" ||
+               fn->getNumParams() != 2 || fn->isVariadic() ||
+               fn->getTemplatedKind() != FunctionDecl::TK_NonTemplate ||
+               !fn->getReturnType()->isVoidType())
+                return false;
+            auto pointer_to = [&](unsigned index, llvm::StringRef name) {
+                auto type = fn->getParamDecl(index)->getType();
+                if(!type->isPointerType())
+                    return false;
+                auto pointee = type->getPointeeType();
+                auto *record = pointee->getAsCXXRecordDecl();
+                return record && !pointee.hasQualifiers() &&
+                       record->getQualifiedNameAsString() == name;
+            };
+            return pointer_to(0, "cl::ThreadState") &&
+                   pointer_to(1, "cl::HeapObject");
+        }
+
         struct Fact
         {
             Generations possible = unknown;
@@ -136,7 +159,26 @@ namespace cloverlint
         // every incoming path survive, with the union of their possibilities.
         struct State
         {
+            // The implicit receiver has no VarDecl. Give it the same join
+            // and safepoint rules as every other local binding.
+            static constexpr const VarDecl *receiver = nullptr;
             llvm::DenseMap<const VarDecl *, Fact> locals;
+
+            void remember(const VarDecl *owner, Fact fact)
+            {
+                if((fact.possible & old).any())
+                {
+                    // Other old bindings might alias the owner. Only the
+                    // checked binding can exclude unremembered old.
+                    for(auto &[var, other]: locals)
+                        if((other.possible & old).any())
+                            other.possible |= remembered;
+                    fact.possible = (fact.possible & ~old) | remembered;
+                }
+                fact.lost_at = nullptr;
+                locals[owner] = fact;
+            }
+
             void safepoint(const Expr *call)
             {
                 for(auto &[var, fact]: locals)
@@ -189,6 +231,8 @@ namespace cloverlint
             if(type->isNullPtrType() ||
                classify(type) == ReferenceKind::Immediate)
                 return {immediate};
+            if(llvm::isa<CXXThisExpr>(expr))
+                return state.locals.lookup(State::receiver);
             if(auto *ref = llvm::dyn_cast<DeclRefExpr>(expr))
                 if(auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl()))
                     if(auto it = state.locals.find(var);
@@ -277,6 +321,21 @@ namespace cloverlint
                     state.locals[var] = fact;
             }
 
+            void check_owner(State &state, const Expr *arg)
+            {
+                auto *base = arg->IgnoreParenImpCasts();
+                if(llvm::isa<CXXThisExpr>(base))
+                    state.remember(State::receiver, evaluate(state, base));
+                else if(auto *ref = llvm::dyn_cast<DeclRefExpr>(base))
+                {
+                    auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl());
+                    if(var && var->getDeclContext() == &fn &&
+                       var->hasLocalStorage() &&
+                       var->getType()->isPointerType() && uses.allows(var))
+                        state.remember(var, evaluate(state, base));
+                }
+            }
+
             void diagnose(const State &state, const MemberExpr *target,
                           const Expr *value)
             {
@@ -332,6 +391,9 @@ namespace cloverlint
                     if(auto *expr = llvm::dyn_cast<Expr>(stmt);
                        expr && flow.barrier_safepoints.contains(expr))
                         state.safepoint(expr);
+                    if(auto *call = llvm::dyn_cast<CallExpr>(stmt);
+                       call && owner_barrier(call))
+                        check_owner(state, call->getArg(1));
                     if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
                     {
                         for(auto *d: decl->decls())

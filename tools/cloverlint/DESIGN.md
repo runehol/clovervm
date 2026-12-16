@@ -401,9 +401,12 @@ placements when routing is unknown. If that route changes, update this
 classification with the allocator. A missing trait on a known heap class
 uses the proposed default. Unknown concrete types get no such guarantee.
 
-The first slice tracks local generation sets. Helper effects, identity
-relations, generation tests, backing storage and bulk writes remain later
-work. A standalone pre-store check therefore cannot yet suppress a warning.
+Stage 5b.1 recognizes the two-argument `cl::ensure_write_barrier` on
+`this` and tracked local pointers, including parameters. The guarantee
+must hold on every incoming path. Rebinding the pointer replaces its
+facts, and a possible safepoint can invalidate the guarantee. Conditional
+checks, combined stores, alias relationships, generation tests, backing
+storage and bulk writes remain later work.
 
 ### Generation and identity tracking
 
