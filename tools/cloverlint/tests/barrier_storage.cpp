@@ -1,7 +1,12 @@
+extern "C" void *memcpy(void *, const void *, decltype(sizeof(0)));
+extern "C" void *memmove(void *, const void *, decltype(sizeof(0)));
 namespace std
 {
+    using ::memcpy;
+    using ::memmove;
+    template <class T, class A, class B, class C> T *construct_at(T *, A, B, C);
     template <class T> T *construct_at(T *, const T &);
-}
+}  // namespace std
 namespace cl
 {
     struct HeapObject
@@ -163,5 +168,86 @@ namespace cl
     {
         stack[1] = child;
         raw->bytes[0] = 42;
+    }
+    struct Entry
+    {
+        Value key;
+        Value value;
+        int hash;
+    };
+    namespace unrelated
+    {
+        void memcpy(void *, const void *, decltype(sizeof(0)));
+    }
+
+    void unprotected(ValueArrayBacking *a, Value Entry::*member, Value key,
+                     Value value, const Entry *source, unsigned count)
+    {
+        auto *p = reinterpret_cast<Entry *>(a->elements);
+        p->*member = value;  // warn
+        p[1].*member = key;  // warn
+        p->value = value;    // warn
+        p->*member = Value::None();
+        p->hash = 42;
+        std::construct_at(p, key, value, 0);                       // warn
+        std::construct_at(p, *source);                             // warn
+        std::memcpy(p, source, sizeof(Entry));                     // warn
+        std::memmove(p + 1, p, count);                             // warn
+        __builtin___memcpy_chk(p, source, count, sizeof(Entry));   // warn
+        __builtin___memmove_chk(p, source, count, sizeof(Entry));  // warn
+        constexpr unsigned empty = 0;
+        std::memcpy(p, source, empty);
+        std::memmove(p, source, 0);
+        unrelated::memcpy(p, source, count);
+        std::memcpy(&value, a->elements, sizeof(value));
+    }
+
+    void conditional(ThreadState *thread, ValueArrayBacking *a, Value key,
+                     Value child, const Entry *source)
+    {
+        auto *p = reinterpret_cast<Entry *>(a->elements);
+        ensure_write_barrier(thread, a, child);
+        p->*(&Entry::value) = child;
+        (*p).*(&Entry::key) = key;              // warn
+        std::construct_at(p, key, child, 0);    // warn
+        std::memcpy(p, source, sizeof(Entry));  // warn
+        std::memmove(p, p + 1, sizeof(Entry));  // warn
+    }
+
+    void protected_stores(ThreadState *thread, ValueArrayBacking *a, Value key,
+                          Value child, const Entry *source)
+    {
+        auto *p = reinterpret_cast<Entry *>(a->elements);
+        ensure_write_barrier(thread, a);
+        p->*(&Entry::value) = child;
+        (*p).*(&Entry::key) = key;
+        std::construct_at(p, key, child, 0);
+        std::memcpy(p, source, sizeof(Entry));
+        std::memmove(p, p + 1, sizeof(Entry));
+        run_interpreter();                      // witness
+        p->*(&Entry::value) = child;            // warn
+        std::construct_at(p, key, child, 0);    // warn
+        std::memcpy(p, source, sizeof(Entry));  // warn
+        std::memmove(p, p + 1, sizeof(Entry));  // warn
+    }
+
+    void fresh(ThreadState *thread, Value key, Value child, const Entry *source)
+    {
+        auto *a = thread->make_internal_raw<ValueArrayBacking>();
+        auto *p = reinterpret_cast<Entry *>(a->elements);
+        p->*(&Entry::value) = child;
+        std::construct_at(p, key, child, 0);
+        std::memcpy(p, source, sizeof(Entry));
+        std::memmove(p, p + 1, sizeof(Entry));
+    }
+
+    void bytes(ThreadState *thread, RawArrayBacking *raw, Value value,
+               const void *src)
+    {
+        std::memcpy(raw->bytes, src, 1);
+        ensure_write_barrier(thread, raw, value);
+        std::memmove(raw->bytes, src, 1);
+        ensure_write_barrier(thread, raw);
+        std::memcpy(raw->bytes, src, 1);
     }
 }  // namespace cl

@@ -6,6 +6,7 @@
 #include <bitset>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/PrettyPrinter.h>
+#include <clang/Basic/Builtins.h>
 #include <llvm/ADT/DenseSet.h>
 #include <llvm/Support/raw_ostream.h>
 #include <optional>
@@ -459,20 +460,59 @@ namespace cloverlint
         struct Write
         {
             const Expr *target;
+            // No single child can justify an aggregate or range write.
             const Expr *value;
             AddressKind kind = AddressKind::Storage;
         };
 
+        std::optional<Write> pointer_write(const CallExpr *call)
+        {
+            auto *callee = call->getDirectCallee();
+            if(!callee || !callee->getIdentifier() || !call->getNumArgs())
+                return std::nullopt;
+            auto *dest = call->getArg(0);
+            if(callee->getName() == "construct_at" &&
+               callee->isInStdNamespace() && dest->getType()->isPointerType())
+            {
+                auto type = dest->getType()->getPointeeType();
+                auto kind = classify(type);
+                if(kind == ReferenceKind::Snapshot && call->getNumArgs() == 2)
+                    return Write{dest, call->getArg(1), AddressKind::Pointee};
+                // An entry can install multiple references, even when
+                // copied from a single constructor argument.
+                if(type->isRecordType() && kind == ReferenceKind::Untracked)
+                    return Write{dest, nullptr, AddressKind::Pointee};
+                return std::nullopt;
+            }
+
+            // Include fortified libc calls. Their fourth argument is the
+            // destination bound, not the number of bytes written.
+            if(call->getNumArgs() < 3)
+                return std::nullopt;
+            switch(callee->getMemoryFunctionKind())
+            {
+                case Builtin::BImemcpy:
+                case Builtin::BImemmove:
+                case Builtin::BI__builtin_memcpy:
+                case Builtin::BI__builtin_memmove:
+                case Builtin::BI__builtin___memcpy_chk:
+                case Builtin::BI__builtin___memmove_chk:
+                    break;
+                default:
+                    return std::nullopt;
+            }
+            auto count = call->getArg(2)->getIntegerConstantExpr(
+                callee->getASTContext());
+            if(count && count->isZero())
+                return std::nullopt;
+            return Write{dest, nullptr, AddressKind::Pointee};
+        }
+
         std::optional<Write> write(const Stmt *stmt)
         {
-            if(auto *call = llvm::dyn_cast<CallExpr>(stmt);
-               call && call->getNumArgs() == 2)
-                if(auto *callee = call->getDirectCallee();
-                   callee && callee->getIdentifier() &&
-                   callee->getName() == "construct_at" &&
-                   callee->isInStdNamespace())
-                    return Write{call->getArg(0), call->getArg(1),
-                                 AddressKind::Pointee};
+            if(auto *call = llvm::dyn_cast<CallExpr>(stmt))
+                if(auto op = pointer_write(call))
+                    return op;
             if(auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(stmt);
                op && op->getOperator() == OO_Equal && op->getNumArgs() == 2)
                 return Write{op->getArg(0)->IgnoreParenImpCasts(),
@@ -699,6 +739,9 @@ namespace cloverlint
                    slot(op.target->getType()))
                     if(auto *field = llvm::dyn_cast<MemberExpr>(op.target))
                         return diagnose_field(state, field, op.value);
+                if(op.kind == AddressKind::Storage &&
+                   op.target->getType()->isArithmeticType())
+                    return;
                 auto span = origin(state, {op.target, op.kind});
                 if(!span)
                     return;
@@ -717,9 +760,9 @@ namespace cloverlint
                    llvm::isa<CXXConstructorDecl>(fn))
                     return;
                 if((owner.possible & old).none() ||
-                   (evaluate(state, value).possible & young).none())
+                   (value && (evaluate(state, value).possible & young).none()))
                     return;
-                if(!state.safe_pairs.empty())
+                if(value && !state.safe_pairs.empty())
                 {
                     auto source = binding(value);
                     if(dest && source &&
@@ -728,14 +771,30 @@ namespace cloverlint
                 }
                 auto &ctx = fn.getASTContext();
                 auto &diag = ctx.getDiagnostics();
-                auto warning = diag.getCustomDiagID(
-                    DiagnosticsEngine::Warning,
-                    "missing write barrier for '%0': owner may be unremembered "
-                    "old and '%1' may be young");
-                std::string child;
-                llvm::raw_string_ostream out(child);
-                value->printPretty(out, nullptr, ctx.getPrintingPolicy());
-                diag.Report(location, warning) << label << child;
+                if(!value)
+                {
+                    auto warning = diag.getCustomDiagID(
+                        DiagnosticsEngine::Warning,
+                        "missing write barrier for '%0': owner may be "
+                        "unremembered old and the store may include young "
+                        "references in %1");
+                    std::string context;
+                    llvm::raw_string_ostream out(context);
+                    fn.getNameForDiagnostic(out, ctx.getPrintingPolicy(), true);
+                    diag.Report(location, warning) << label << context;
+                }
+                else
+                {
+                    auto warning =
+                        diag.getCustomDiagID(DiagnosticsEngine::Warning,
+                                             "missing write barrier for '%0': "
+                                             "owner may be unremembered "
+                                             "old and '%1' may be young");
+                    std::string child;
+                    llvm::raw_string_ostream out(child);
+                    value->printPretty(out, nullptr, ctx.getPrintingPolicy());
+                    diag.Report(location, warning) << label << child;
+                }
                 if(owner.lost_at)
                 {
                     auto note = diag.getCustomDiagID(

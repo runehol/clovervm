@@ -34,6 +34,11 @@ namespace cloverlint
             {
                 if(!expr->isGLValue())
                     return std::nullopt;
+                if(auto *op = llvm::dyn_cast<BinaryOperator>(expr);
+                   op && op->isPtrMemOp())
+                    return Address(op->getLHS(), op->getOpcode() == BO_PtrMemI
+                                                     ? AddressKind::Pointee
+                                                     : AddressKind::Storage);
                 if(auto *member = llvm::dyn_cast<MemberExpr>(expr))
                 {
                     auto *field =

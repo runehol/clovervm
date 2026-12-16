@@ -415,7 +415,7 @@ Stage 5b.3 recognizes the four-argument `cl::barrier_store` overloads. The insta
 pointer-to-member type must tie the field to the owner and match the
 converted child type. The call establishes the same guarantee as the
 corresponding standalone check, using the fourth argument as the child.
-General alias relationships, generation tests and bulk writes remain later work.
+General alias relationships and generation tests remain later work.
 
 For the [embedded field overloads](../../doc/generational-write-barriers.md#embedded-fields),
 recognize the exact five-argument `cl::barrier_store` signatures. The
@@ -445,8 +445,14 @@ in `ValueArray` and `HeapPtrArray` return traced storage with an unknown
 backing identity. A bare `Value *` and raw byte storage supply no such
 evidence.
 
-Follow pointer copies, casts between pointers, address arithmetic and
-indexing to assignments and single-value `std::construct_at` calls.
+Follow pointer copies, casts between pointers, address arithmetic,
+indexing and pointer-to-member expressions (`.*` and `->*`). For a
+single managed value, check the exact child against the backing owner.
+A record constructed in traced storage by `std::construct_at` may install
+multiple references, even when copied from one argument. Require
+owner-wide safety for such records and for `memcpy` and `memmove` into
+traced storage. Skip copies whose byte count is provably zero.
+
 A join keeps a possible traced destination, losing the owner proof
 when owners disagree. Rebinding the owner also loses the proof.
 The [growth regression](tests/barrier_storage.cpp) checks element
@@ -748,6 +754,9 @@ Follow the [proposed analysis](#generational-write-barriers-proposed).
       and lookalike helpers with mismatched field or payload types.
 - [x] 5d.5. Check embedded backing assignments and individual writes
       through pointers into dynamically traced arrays.
+- [x] 5d.6. Check pointer-to-member writes, aggregate construction and
+      bulk copies into traced storage. Cover pair and owner guarantees,
+      fresh allocation, safepoints and raw byte destinations.
 - [ ] 5d. Follow [list](../../src/builtin_types/list.h) stores through
       [`ValueArray<Value>`](../../src/object_model/vm_array.h) into the
       [traced backing span](../../src/object_model/vm_array_backing.h).

@@ -1,5 +1,8 @@
 execute_process(COMMAND "${TOOL}" -p "${FIXTURE}"
     ERROR_VARIABLE diagnostics OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+if(diagnostics MATCHES "can't format argument")
+    message(FATAL_ERROR "Unrendered diagnostic argument in ${FIXTURE}")
+endif()
 file(READ "${SOURCE}" contents)
 string(REPLACE ";" " " contents "${contents}")
 string(REPLACE "\n" ";" lines "${contents}")
