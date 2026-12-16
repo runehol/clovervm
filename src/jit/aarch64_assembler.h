@@ -717,11 +717,11 @@ namespace cl::jit
 
         template <
             aarch64_detail::GPRAddSubImmediateDestinationOperand Destination>
-        void emit_arithmetic_imm12(
-            ArithmeticOp operation, Destination destination,
-            GPRRegisterOrSP<aarch64_detail::gpr_width<Destination>> source,
-            uint16_t immediate,
-            AddImmediateShift shift = AddImmediateShift::None)
+        void
+        emit_arithmetic_imm12(ArithmeticOp operation, Destination destination,
+                              GPRRegisterOrSP<Destination::width> source,
+                              uint16_t immediate,
+                              AddImmediateShift shift = AddImmediateShift::None)
         {
             constexpr GPRWidth Width = aarch64_detail::gpr_width<Destination>;
             GPRAddSubImmediateDestination<Width> encoded_destination(
@@ -744,12 +744,12 @@ namespace cl::jit
         }
 
         template <aarch64_detail::GPRRegisterOrZeroOperand Destination>
-        void emit_arithmetic_reg(
-            ArithmeticOp operation, Destination destination,
-            GPRRegisterOrZero<aarch64_detail::gpr_width<Destination>> source1,
-            GPRRegisterOrZero<aarch64_detail::gpr_width<Destination>> source2,
-            ArithmeticShift shift = ArithmeticShift::Lsl,
-            uint8_t shift_amount = 0)
+        void emit_arithmetic_reg(ArithmeticOp operation,
+                                 Destination destination,
+                                 GPRRegisterOrZero<Destination::width> source1,
+                                 GPRRegisterOrZero<Destination::width> source2,
+                                 ArithmeticShift shift = ArithmeticShift::Lsl,
+                                 uint8_t shift_amount = 0)
         {
             constexpr GPRWidth Width = aarch64_detail::gpr_width<Destination>;
             GPRRegisterOrZero<Width> encoded_destination(destination);
@@ -861,12 +861,12 @@ namespace cl::jit
         }
 
         template <aarch64_detail::GPRRegisterOrZeroOperand Destination>
-        void emit_logical_reg(
-            LogicalOp operation, Destination destination,
-            GPRRegisterOrZero<aarch64_detail::gpr_width<Destination>> source1,
-            GPRRegisterOrZero<aarch64_detail::gpr_width<Destination>> source2,
-            InvertMode invert = InvertMode::Normal,
-            LogicalShift shift = LogicalShift::Lsl, uint8_t shift_amount = 0)
+        void emit_logical_reg(LogicalOp operation, Destination destination,
+                              GPRRegisterOrZero<Destination::width> source1,
+                              GPRRegisterOrZero<Destination::width> source2,
+                              InvertMode invert = InvertMode::Normal,
+                              LogicalShift shift = LogicalShift::Lsl,
+                              uint8_t shift_amount = 0)
         {
             constexpr GPRWidth Width = aarch64_detail::gpr_width<Destination>;
             GPRRegisterOrZero<Width> encoded_destination(destination);
@@ -934,9 +934,8 @@ namespace cl::jit
         template <aarch64_detail::GPRRegisterOrZeroOperand Destination>
         void emit_conditional_select(
             AArch64Condition condition, Destination destination,
-            GPRRegisterOrZero<aarch64_detail::gpr_width<Destination>> when_true,
-            GPRRegisterOrZero<aarch64_detail::gpr_width<Destination>>
-                when_false)
+            GPRRegisterOrZero<Destination::width> when_true,
+            GPRRegisterOrZero<Destination::width> when_false)
         {
             constexpr GPRWidth Width = aarch64_detail::gpr_width<Destination>;
             GPRRegisterOrZero<Width> encoded_destination(destination);
