@@ -508,6 +508,31 @@ namespace cloverlint
             return Write{dest, nullptr, AddressKind::Pointee};
         }
 
+        // A direct assignment to a local Value's pointer payload replaces
+        // the tagged value. Leave writes through aliases and heap slots alone.
+        const Expr *assignment_target(const Expr *lhs)
+        {
+            auto *target = lhs->IgnoreParenImpCasts();
+            auto *ptr = llvm::dyn_cast<MemberExpr>(target);
+            if(!ptr || ptr->isArrow() ||
+               ptr->getMemberDecl()->getName() != "ptr")
+                return target;
+            auto *as = llvm::dyn_cast<MemberExpr>(
+                ptr->getBase()->IgnoreParenImpCasts());
+            if(!as || as->isArrow() || as->getMemberDecl()->getName() != "as")
+                return target;
+            auto *ref = llvm::dyn_cast<DeclRefExpr>(
+                as->getBase()->IgnoreParenImpCasts());
+            auto *var = ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+            if(!var || !var->hasLocalStorage() ||
+               var->getType()->isReferenceType())
+                return target;
+            auto *record = var->getType()->getAsCXXRecordDecl();
+            if(record && record->getQualifiedNameAsString() == "cl::Value")
+                return ref;
+            return target;
+        }
+
         std::optional<Write> write(const Stmt *stmt)
         {
             if(auto *call = llvm::dyn_cast<CallExpr>(stmt))
@@ -525,8 +550,25 @@ namespace cloverlint
                     call->getArg(0)};
             if(auto *op = llvm::dyn_cast<BinaryOperator>(stmt);
                op && op->getOpcode() == BO_Assign)
-                return Write{op->getLHS()->IgnoreParenImpCasts(), op->getRHS()};
+                return Write{assignment_target(op->getLHS()), op->getRHS()};
             return std::nullopt;
+        }
+
+        // These cursors start in frame roots but can later point into a
+        // HandleChunk. A bare pointer does not establish a particular owner.
+        bool handle_cursor(const MemberExpr *member)
+        {
+            auto *field = llvm::dyn_cast<FieldDecl>(member->getMemberDecl());
+            if(!field ||
+               (field->getName() != "handle_chunk_next" &&
+                field->getName() != "handle_chunk_end") ||
+               !field->getType()->isPointerType())
+                return false;
+            auto *element = payload(field->getType());
+            return field->getParent()->getQualifiedNameAsString() ==
+                       "clover_context" &&
+                   element &&
+                   element->getQualifiedNameAsString() == "cl::Value";
         }
 
         class StoreCheck
@@ -568,6 +610,17 @@ namespace cloverlint
                                 if(auto it = state.spans.find(var);
                                    it != state.spans.end())
                                     return it->second;
+                        if(auto *member = llvm::dyn_cast<MemberExpr>(expr);
+                           member && handle_cursor(member))
+                            return StorageOrigin{};
+                        if(auto *op = llvm::dyn_cast<UnaryOperator>(expr);
+                           op && op->isIncrementDecrementOp() &&
+                           op->getType()->isPointerType())
+                        {
+                            address =
+                                Address(op->getSubExpr(), AddressKind::Pointee);
+                            continue;
+                        }
                         if(auto *cast = llvm::dyn_cast<ExplicitCastExpr>(expr);
                            cast && cast->getType()->isPointerType() &&
                            cast->getSubExpr()->getType()->isPointerType())

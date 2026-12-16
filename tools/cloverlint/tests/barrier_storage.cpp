@@ -16,10 +16,16 @@ namespace cl
     {
         using semantic_type = Value;
         static Value None();
+        union
+        {
+            HeapObject *ptr;
+            long long integer;
+        } as;
     };
     enum class Mobility
     {
-        Movable
+        Movable,
+        Stable
     };
     enum class ReferenceKind
     {
@@ -315,5 +321,47 @@ namespace cl
         owner->inline_slot_base()[0] = child;
         native->inline_slot_base()[0] = child;
         native->slot_value_base()[0] = child;
+    }
+}  // namespace cl
+
+struct clover_context
+{
+    cl::Value *handle_chunk_next;
+    cl::Value *handle_chunk_end;
+    cl::Value *frame;
+};
+
+namespace cl
+{
+    struct HandleChunk : HeapObject
+    {
+        static constexpr auto mobility = Mobility::Stable;
+    };
+    void allocate(clover_context *ctx, Value value)
+    {
+        Value *slot = ctx->handle_chunk_next++;
+        *slot = value;  // warn
+        *ctx->handle_chunk_next = Value::None();
+        *ctx->frame = value;
+    }
+    void link(ThreadState *thread, clover_context *ctx, HeapObject *unknown)
+    {
+        auto *chunk = thread->make_internal_raw<HandleChunk>();
+        Value link;
+        link.as.ptr = chunk;
+        *ctx->handle_chunk_end = link;
+        link.as.ptr = thread->make_internal_raw<ValueArrayBacking>();
+        *ctx->handle_chunk_end = link;  // warn
+        link.as.ptr = chunk;
+        link.as.ptr = unknown;
+        *ctx->handle_chunk_end = link;  // warn
+    }
+    struct OtherContext
+    {
+        Value *handle_chunk_next;
+    };
+    void unrelated_cursor(OtherContext *other, Value value)
+    {
+        *other->handle_chunk_next++ = value;
     }
 }  // namespace cl
