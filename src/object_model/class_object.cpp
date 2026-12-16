@@ -754,7 +754,7 @@ namespace cl
         }
     }
 
-    void ClassObject::attach_mro_validity_cell(ValidityCell *cell) const
+    void ClassObject::attach_mro_validity_cell(ValidityCell *cell)
     {
         assert(cell != nullptr);
         assert(cell->is_valid());
@@ -772,7 +772,7 @@ namespace cl
             }
         }
 
-        attached_cells.push_back(cell);
+        attached_cells.push_back(this, cell);
     }
 
     void ClassObject::compact_attached_validity_cells()
@@ -789,7 +789,7 @@ namespace cl
             ++dst;
         }
         if(dst != cells.size())
-            cells.resize(dst);
+            cells.resize(this, dst);
     }
 
     void ClassObject::invalidate_lookup_validity_cells()

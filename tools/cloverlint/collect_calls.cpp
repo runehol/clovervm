@@ -36,11 +36,17 @@ namespace cloverlint
 {
     namespace
     {
+        struct Definition
+        {
+            FunctionId id;
+            const clang::FunctionDecl *decl;
+            StoreCandidates stores;
+        };
+
         struct Collect
         {
             CallGraph &graph;
-            std::vector<std::pair<FunctionId, const clang::FunctionDecl *>>
-                *definitions = nullptr;
+            std::vector<Definition> *definitions = nullptr;
             std::optional<FunctionId> function(std::string key,
                                                const clang::FunctionDecl *decl)
             {
@@ -53,6 +59,7 @@ namespace cloverlint
         {
             const CallGraph &graph;
             const SafepointAnalysis &analysis;
+            const SafepointAnalysis &barrier_analysis;
 
             std::optional<FunctionId> function(const std::string &key,
                                                const clang::FunctionDecl *)
@@ -220,18 +227,20 @@ namespace cloverlint
                 else if constexpr(std::is_same_v<Pass, Collect>)
                 {
                     auto id = function(fn);
+                    auto stores = process(*fn, id);
                     if(pass_.definitions)
-                        pass_.definitions->emplace_back(*id, fn);
-                    process(*fn, id);
+                        pass_.definitions->push_back({*id, fn, stores});
                 }
                 // Still visit nested declarations, including lambda call
                 // operators.
                 return Base::TraverseDecl(fn);
             }
 
-            void process(clang::FunctionDecl &fn,
-                         std::optional<FunctionId> caller)
+            StoreCandidates process(clang::FunctionDecl &fn,
+                                    std::optional<FunctionId> caller,
+                                    Selection selected = {})
             {
+                StoreCandidates stores;
                 FunctionCFG flow(fn);
                 if(!flow.cfg)
                 {
@@ -240,17 +249,27 @@ namespace cloverlint
                         clang::DiagnosticsEngine::Error,
                         "CloverLint could not build control flow for %0");
                     diagnostics.Report(fn.getLocation(), id) << &fn;
-                    return;
+                    return {};
                 }
                 for(auto *block: flow.reachable)
                     for(const auto &element: *block)
                         if(auto *stmt = flow.statement(element))
+                        {
+                            if constexpr(std::is_same_v<Pass, Collect>)
+                                if(pass_.definitions)
+                                    stores.observe(stmt);
                             if(auto site = call_site(stmt))
                                 record(fn, caller, flow, *site);
+                        }
 
                 if constexpr(std::is_same_v<Pass, Check>)
-                    if(!flow.calls.empty())
+                {
+                    if(selected.references && !flow.calls.empty())
                         check_function(fn, flow, pass_.graph, pass_.analysis);
+                    if(selected.barriers)
+                        check_write_barriers(fn, flow);
+                }
+                return stores;
             }
 
             void record(const clang::FunctionDecl &fn,
@@ -285,13 +304,23 @@ namespace cloverlint
                 else
                 {
                     // The arguments of a noreturn call still have CFG elements.
-                    if(indirect || callee->isNoReturn())
+                    if(indirect)
+                    {
+                        if constexpr(std::is_same_v<Pass, Collect>)
+                            pass_.graph.mark_indirect(*caller);
+                        else
+                            flow.barrier_safepoints.insert(site.expr);
+                        return;
+                    }
+                    if(callee->isNoReturn())
                         return;
                     auto id = function(callee);
                     if(!id)
                         return;
                     if constexpr(std::is_same_v<Pass, Check>)
                     {
+                        if(pass_.barrier_analysis.may_safepoint(*id))
+                            flow.barrier_safepoints.insert(site.expr);
                         if(!pass_.analysis.may_safepoint(*id))
                             return;
                     }
@@ -333,8 +362,7 @@ namespace cloverlint
 
             void HandleTranslationUnit(clang::ASTContext &context) override
             {
-                std::vector<std::pair<FunctionId, const clang::FunctionDecl *>>
-                    definitions;
+                std::vector<Definition> definitions;
                 Consumer<Collect>(Collect{graph_, &definitions})
                     .HandleTranslationUnit(context);
                 if(definitions.empty() ||
@@ -354,7 +382,7 @@ namespace cloverlint
                     return;
                 }
                 SavedTranslationUnit unit{path_, {}};
-                for(auto [id, decl]: definitions)
+                for(auto [id, decl, stores]: definitions)
                 {
                     if(!getWriter().wasDeclEmitted(decl))
                     {
@@ -362,7 +390,7 @@ namespace cloverlint
                         return;
                     }
                     unit.definitions.push_back(
-                        {id, getWriter().getDeclID(decl)});
+                        {id, getWriter().getDeclID(decl), stores});
                 }
                 llvm::ArrayRef<uint8_t> bytes(
                     reinterpret_cast<const uint8_t *>(getPCH().data()),
@@ -564,15 +592,21 @@ namespace cloverlint
     }
 
     int check_saved_asts(const SavedASTs &asts, const CallGraph &graph,
-                         const SafepointAnalysis &analysis)
+                         const SafepointAnalysis &analysis, Selection enabled)
     {
+        // Until reference validity adopts indirect calls, only the store
+        // analysis propagates them through the direct call graph.
+        SafepointAnalysis barriers(graph, graph.indirect_callers());
         clang::PCHContainerOperations ops;
         for(auto &unit: asts.units)
         {
-            auto eligible = [&](const IndexedDefinition &entry) {
-                return analysis.may_safepoint(entry.function);
+            auto select = [&](const IndexedDefinition &entry) {
+                return Selection{
+                    .references = enabled.references &&
+                                  analysis.may_safepoint(entry.function),
+                    .barriers = enabled.barriers && entry.stores.any()};
             };
-            if(std::ranges::none_of(unit.definitions, eligible))
+            if(std::ranges::none_of(unit.definitions, &Selection::any, select))
                 continue;
             auto fs = ast_filesystem(unit);
             if(!fs)
@@ -599,12 +633,13 @@ namespace cloverlint
             auto &context = ast->getASTContext();
             diagnostics->getClient()->BeginSourceFile(context.getLangOpts(),
                                                       &ast->getPreprocessor());
-            Check pass{graph, analysis};
+            Check pass{graph, analysis, barriers};
             CallGraphVisitor<Check> visitor(pass, context);
             bool complete = true;
             for(const auto &entry: unit.definitions)
             {
-                if(!eligible(entry))
+                auto selected = select(entry);
+                if(!selected.any())
                     continue;
                 auto *decl = reader->GetLocalDeclAs<clang::FunctionDecl>(
                     module, entry.decl);
@@ -616,7 +651,7 @@ namespace cloverlint
                     complete = false;
                     break;
                 }
-                visitor.process(*decl, entry.function);
+                visitor.process(*decl, entry.function, selected);
             }
             diagnostics->getClient()->EndSourceFile();
             if(!complete || diagnostics->hasErrorOccurred())

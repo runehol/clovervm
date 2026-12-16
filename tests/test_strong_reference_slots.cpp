@@ -63,7 +63,7 @@ TEST(StrongReferenceSlots, CodeObjectVisitsMemberCellsAndTracingCacheSlots)
     code->overflow_storage = overflow;
     code->lexical_qualname = Optional<TValue<String>>::some(name);
     code->docstring = Optional<TValue<String>>(name);
-    code->function_keyword_remap.add(name, 7);
+    code->function_keyword_remap.add(code, name, 7);
     code->constant_table.reserve(12);
     code->constant_table.emplace_back(name.raw_value());
     code->constant_table.emplace_back(name.raw_value());
@@ -145,8 +145,8 @@ TEST(StrongReferenceSlots, RewritesArrayBackingHandlesWithoutVisitingElements)
     TValue<String> other(thread->make_object_value<String>(L"second"));
     auto &original_remap = code->function_keyword_remap;
     auto &new_remap = replacement->function_keyword_remap;
-    original_remap.add(name, 7);
-    new_remap.add(other, 9);
+    original_remap.add(code.get(), name, 7);
+    new_remap.add(replacement, other, 9);
     HeapObject *old_names =
         array_backing(original_remap.keyword_bindable_names);
     HeapObject *old_indexes =

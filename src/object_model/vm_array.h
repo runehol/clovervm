@@ -1,6 +1,7 @@
 #ifndef CL_VM_ARRAY_H
 #define CL_VM_ARRAY_H
 
+#include "gc/write_barrier.h"
 #include "object_model/heap_ptr.h"
 #include "object_model/member.h"
 #include "object_model/object.h"
@@ -96,11 +97,14 @@ namespace cl
         {
         }
 
-        explicit RawArray(size_t count) : RawArray() { resize(count); }
-
-        RawArray(size_t count, const T &value) : RawArray()
+        RawArray(HeapObject *owner, size_t count) : RawArray()
         {
-            resize(count, value);
+            resize(owner, count);
+        }
+
+        RawArray(HeapObject *owner, size_t count, const T &value) : RawArray()
+        {
+            resize(owner, count, value);
         }
 
         RawArray(const RawArray &) = delete;
@@ -191,7 +195,7 @@ namespace cl
 
         void clear() { set_size(0); }
 
-        void reserve(size_t new_capacity)
+        void reserve(HeapObject *owner, size_t new_capacity)
         {
             size_t requested_capacity =
                 detail::checked_array_size(new_capacity);
@@ -200,8 +204,10 @@ namespace cl
                 return;
             }
 
-            Backing *new_backing = make_internal_raw<Backing>(
-                storage_size_for_capacity(requested_capacity));
+            size_t storage_size = storage_size_for_capacity(requested_capacity);
+            auto *thread = active_thread();
+            Backing *new_backing =
+                thread->make_internal_raw<Backing>(storage_size);
             T *new_data = storage_data(new_backing);
             size_t current_size = size();
             for(size_t idx = 0; idx < current_size; ++idx)
@@ -209,15 +215,16 @@ namespace cl
                 std::construct_at(new_data + idx, (*this)[idx]);
             }
 
-            // TODO(write-barrier): Remember the containing object if it
-            // acquires a young backing while old.
-            backing = new_backing;
+            barrier_store(thread, owner, this, &RawArray::backing, new_backing);
             set_capacity(requested_capacity);
         }
 
-        void resize(size_t new_size) { resize(new_size, T()); }
+        void resize(HeapObject *owner, size_t new_size)
+        {
+            resize(owner, new_size, T());
+        }
 
-        void resize(size_t new_size, const T &value)
+        void resize(HeapObject *owner, size_t new_size, const T &value)
         {
             size_t requested_size = detail::checked_array_size(new_size);
             size_t current_size = size();
@@ -227,7 +234,7 @@ namespace cl
                 return;
             }
 
-            reserve(requested_size);
+            reserve(owner, requested_size);
             T *storage = storage_data();
             while(current_size < requested_size)
             {
@@ -237,10 +244,10 @@ namespace cl
             set_size(current_size);
         }
 
-        void assign(size_t count, const T &value)
+        void assign(HeapObject *owner, size_t count, const T &value)
         {
             size_t requested_size = detail::checked_array_size(count);
-            reserve(requested_size);
+            reserve(owner, requested_size);
             T *storage = storage_data();
             for(size_t idx = 0; idx < requested_size; ++idx)
             {
@@ -249,9 +256,9 @@ namespace cl
             set_size(requested_size);
         }
 
-        void copy_from(const RawArray<T> &other)
+        void copy_from(HeapObject *owner, const RawArray<T> &other)
         {
-            resize(other.size());
+            resize(owner, other.size());
             for(size_t idx = 0; idx < other.size(); ++idx)
             {
                 set(idx, other[idx]);
@@ -264,12 +271,14 @@ namespace cl
             data()[idx] = value;
         }
 
-        template <typename... Args> T &emplace_back(Args &&...args)
+        template <typename... Args>
+        T &emplace_back(HeapObject *owner, Args &&...args)
         {
             size_t current_size = size();
             if(current_size == capacity())
             {
-                reserve(detail::grown_capacity(capacity(), current_size + 1));
+                reserve(owner,
+                        detail::grown_capacity(capacity(), current_size + 1));
             }
 
             std::construct_at(storage_data() + current_size,
@@ -278,7 +287,10 @@ namespace cl
             return back();
         }
 
-        void push_back(const T &value) { emplace_back(value); }
+        void push_back(HeapObject *owner, const T &value)
+        {
+            emplace_back(owner, value);
+        }
 
     private:
         void set_size(size_t new_size)
@@ -363,11 +375,15 @@ namespace cl
         {
         }
 
-        explicit ValueArray(size_t count) : ValueArray() { resize(count); }
-
-        ValueArray(size_t count, const T &value) : ValueArray()
+        ValueArray(HeapObject *owner, size_t count) : ValueArray()
         {
-            resize(count, value);
+            resize(owner, count);
+        }
+
+        ValueArray(HeapObject *owner, size_t count, const T &value)
+            : ValueArray()
+        {
+            resize(owner, count, value);
         }
 
         ValueArray(const ValueArray &) = delete;
@@ -376,17 +392,18 @@ namespace cl
         ValueArray &operator=(ValueArray &&) = delete;
 
         // Transfer storage between heap-owned arrays without copying elements.
-        void swap(ValueArray &other)
+        void swap(HeapObject *owner, ValueArray &other, HeapObject *other_owner)
         {
             Backing *saved_backing = backing.get();
             auto saved_size = size_value.value();
             auto saved_capacity = capacity_value.value();
-            // TODO(write-barrier): Check both containing objects for
-            // old-to-young backing references after the swap.
-            backing = other.backing;
+            auto *thread = active_thread();
+            barrier_store(thread, owner, this, &ValueArray::backing,
+                          other.backing.get());
             size_value = other.size_value;
             capacity_value = other.capacity_value;
-            other.backing = saved_backing;
+            barrier_store(thread, other_owner, &other, &ValueArray::backing,
+                          saved_backing);
             other.size_value = saved_size;
             other.capacity_value = saved_capacity;
         }
@@ -448,7 +465,7 @@ namespace cl
             set_size(0);
         }
 
-        void reserve(size_t new_capacity)
+        void reserve(HeapObject *owner, size_t new_capacity)
         {
             size_t requested_capacity =
                 detail::checked_array_size(new_capacity);
@@ -457,11 +474,12 @@ namespace cl
                 return;
             }
 
-            Backing *new_backing = make_internal_raw<Backing>(
-                value_cell_count_for_capacity(requested_capacity));
-            std::memset(new_backing->elements, 0,
-                        sizeof(Value) *
-                            value_cell_count_for_capacity(requested_capacity));
+            size_t cell_count =
+                value_cell_count_for_capacity(requested_capacity);
+            auto *thread = active_thread();
+            Backing *new_backing =
+                thread->make_internal_raw<Backing>(cell_count);
+            std::memset(new_backing->elements, 0, sizeof(Value) * cell_count);
 
             T *new_data = storage_data(new_backing);
             size_t current_size = size();
@@ -472,19 +490,18 @@ namespace cl
                 std::construct_at(new_data + idx, (*this)[idx]);
             }
 
-            // TODO(write-barrier): Remember the containing object if it
-            // acquires a young backing while old.
-            backing = new_backing;
+            barrier_store(thread, owner, this, &ValueArray::backing,
+                          new_backing);
             set_capacity(requested_capacity);
         }
 
-        void resize(size_t new_size)
+        void resize(HeapObject *owner, size_t new_size)
         {
             static_assert(std::is_default_constructible_v<T>);
-            resize(new_size, T());
+            resize(owner, new_size, T());
         }
 
-        void resize(size_t new_size, const T &value)
+        void resize(HeapObject *owner, size_t new_size, const T &value)
         {
             size_t requested_size = detail::checked_array_size(new_size);
             size_t current_size = size();
@@ -495,7 +512,7 @@ namespace cl
                 return;
             }
 
-            reserve(requested_size);
+            reserve(owner, requested_size);
             while(current_size < requested_size)
             {
                 // TODO(write-barrier): Remember the ValueArrayBacking for
@@ -514,9 +531,9 @@ namespace cl
             std::construct_at(storage_data() + idx, value);
         }
 
-        void copy_from(const ValueArray<T> &other)
+        void copy_from(HeapObject *owner, const ValueArray<T> &other)
         {
-            resize(other.size());
+            resize(owner, other.size());
             for(size_t idx = 0; idx < other.size(); ++idx)
             {
                 set(idx, other[idx]);
@@ -532,12 +549,14 @@ namespace cl
             element->*member = value;
         }
 
-        template <typename... Args> const T emplace_back(Args &&...args)
+        template <typename... Args>
+        const T emplace_back(HeapObject *owner, Args &&...args)
         {
             size_t current_size = size();
             if(current_size == capacity())
             {
-                reserve(detail::grown_capacity(capacity(), current_size + 1));
+                reserve(owner,
+                        detail::grown_capacity(capacity(), current_size + 1));
             }
 
             // TODO(write-barrier): Remember the ValueArrayBacking for
@@ -548,7 +567,10 @@ namespace cl
             return *slot;
         }
 
-        void push_back(const T &value) { emplace_back(value); }
+        void push_back(HeapObject *owner, const T &value)
+        {
+            emplace_back(owner, value);
+        }
 
     private:
         static Value *element_cells(T *element)
@@ -658,7 +680,10 @@ namespace cl
         {
         }
 
-        explicit HeapPtrArray(size_t count) : HeapPtrArray() { resize(count); }
+        HeapPtrArray(HeapObject *owner, size_t count) : HeapPtrArray()
+        {
+            resize(owner, count);
+        }
 
         HeapPtrArray(const HeapPtrArray &) = delete;
         HeapPtrArray &operator=(const HeapPtrArray &) = delete;
@@ -712,7 +737,7 @@ namespace cl
             set_size(0);
         }
 
-        void reserve(size_t new_capacity)
+        void reserve(HeapObject *owner, size_t new_capacity)
         {
             size_t requested_capacity =
                 detail::checked_array_size(new_capacity);
@@ -721,8 +746,9 @@ namespace cl
                 return;
             }
 
+            auto *thread = active_thread();
             Backing *new_backing =
-                make_internal_raw<Backing>(requested_capacity);
+                thread->make_internal_raw<Backing>(requested_capacity);
             std::memset(new_backing->elements, 0,
                         sizeof(HeapObject *) * requested_capacity);
 
@@ -735,13 +761,12 @@ namespace cl
                 new_data[idx] = data()[idx];
             }
 
-            // TODO(write-barrier): Remember the containing object if it
-            // acquires a young backing while old.
-            backing = new_backing;
+            barrier_store(thread, owner, this, &HeapPtrArray::backing,
+                          new_backing);
             set_capacity(requested_capacity);
         }
 
-        void resize(size_t new_size)
+        void resize(HeapObject *owner, size_t new_size)
         {
             size_t requested_size = detail::checked_array_size(new_size);
             size_t current_size = size();
@@ -752,7 +777,7 @@ namespace cl
                 return;
             }
 
-            reserve(requested_size);
+            reserve(owner, requested_size);
             while(current_size < requested_size)
             {
                 mutable_non_empty_data()[current_size] = nullptr;
@@ -769,12 +794,13 @@ namespace cl
             mutable_non_empty_data()[idx] = value;
         }
 
-        void push_back(T *value)
+        void push_back(HeapObject *owner, T *value)
         {
             size_t current_size = size();
             if(current_size == capacity())
             {
-                reserve(detail::grown_capacity(capacity(), current_size + 1));
+                reserve(owner,
+                        detail::grown_capacity(capacity(), current_size + 1));
             }
 
             // TODO(write-barrier): Remember the HeapPtrArrayBacking on an

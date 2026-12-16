@@ -29,7 +29,7 @@ namespace cl
 
         size_t size() const { return items.size(); }
         bool empty() const { return items.empty(); }
-        void reserve(size_t capacity) { items.reserve(capacity); }
+        void reserve(size_t capacity) { items.reserve(this, capacity); }
         void clear()
         {
             if(!empty())
@@ -53,7 +53,7 @@ namespace cl
         {
             value.assert_not_vm_sentinel();
             sort_mutated_ = true;
-            items.push_back(value);
+            items.push_back(this, value);
         }
         [[nodiscard]] TValue<List> copy() const;
         [[nodiscard]] TValue<Tuple> to_tuple(ThreadState *thread) const;
@@ -82,6 +82,8 @@ namespace cl
         size_t wrap_index(int64_t py_idx) const;
         [[nodiscard]] Value check_index(size_t idx) const;
         size_t normalize_insertion_index(int64_t py_idx) const;
+
+        void swap_items(List *other) { items.swap(this, other->items, other); }
 
         ValueArray<Value> items;
         // Successful writes set this even if their net size change is zero.

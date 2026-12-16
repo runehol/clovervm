@@ -78,7 +78,7 @@ namespace cl
         {
             return attached_dependent_lookup_validity_cells.size();
         }
-        void attach_dependent_lookup_validity_cell(ValidityCell *cell) const;
+        void attach_dependent_lookup_validity_cell(ValidityCell *cell);
         void invalidate_module_builtins_binding_validity_cell();
         void invalidate_module_lookup_validity_cells();
 
@@ -96,8 +96,7 @@ namespace cl
             [module_extra_inline_attribute_slot_count];
         mutable MemberHeapPtr<ValidityCell> module_globals_validity_cell;
         mutable MemberHeapPtr<ValidityCell> module_builtins_validity_cell;
-        mutable HeapPtrArray<ValidityCell>
-            attached_dependent_lookup_validity_cells;
+        HeapPtrArray<ValidityCell> attached_dependent_lookup_validity_cells;
 
     public:
         CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(

@@ -473,7 +473,7 @@ namespace cl
 
     List::List(ClassObject *cls, size_t size) : Object(cls, native_layout)
     {
-        items.resize(size, Value::not_present());
+        items.resize(this, size, Value::not_present());
     }
 
     BuiltinClassDefinition make_list_class(VirtualMachine *vm)
@@ -670,7 +670,7 @@ namespace cl
         StackRoot<TValue<Function>> sort_items_owner(thread, sort_items);
         StackRoot<TValue<List>> original(thread,
                                          thread->make_object_value<List>());
-        self.extract()->items.swap(original.extract()->items);
+        self.extract()->swap_items(original.extract());
         bool enclosing_mutated = self.extract()->sort_mutated_;
         self.extract()->sort_mutated_ = false;
 
@@ -683,7 +683,7 @@ namespace cl
         bool mutated = self.extract()->sort_mutated_;
         // Callback-created contents are discarded, with their backing left in
         // the temporary list until the next collection.
-        self.extract()->items.swap(original.extract()->items);
+        self.extract()->swap_items(original.extract());
         self.extract()->sort_mutated_ = enclosing_mutated || mutated;
         if(result.is_exception_marker())
             return result;
@@ -717,7 +717,7 @@ namespace cl
         sort_mutated_ = true;
 
         size_t old_size = size();
-        items.resize(old_size + 1, Value::None());
+        items.resize(this, old_size + 1, Value::None());
         for(size_t shift_idx = old_size; shift_idx > idx; --shift_idx)
         {
             items.set(shift_idx, items[shift_idx - 1]);
@@ -736,7 +736,7 @@ namespace cl
         {
             items.set(shift_idx, items[shift_idx + 1]);
         }
-        items.resize(old_size - 1);
+        items.resize(this, old_size - 1);
         return removed;
     }
 

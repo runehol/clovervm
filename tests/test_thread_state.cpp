@@ -199,13 +199,12 @@ namespace cl
         ASSERT_TRUE(
             list->set_own_property(name, Value::from_oop(property)).value());
         auto location = list->get_shape()->resolve_present_property(name);
-        ValueArray<Value> cells;
-        cells.push_back(Value::from_oop(element));
+        list->append(Value::from_oop(element));
 
         list->write_storage_location(location, value);
-        cells.set(0, value);
+        list->set_item_unchecked(0, value);
         EXPECT_EQ(value, list->read_storage_location(location));
-        EXPECT_EQ(value, cells[0]);
+        EXPECT_EQ(value, list->item_unchecked(0));
     }
 
     TEST(ThreadState, ExactContainerShapesAreCachedForBootstrapAndNewThreads)

@@ -48,7 +48,8 @@ namespace cl
             thread, CL_TRY(receiver(self, binary_case_name<Mode>())));
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(source.extract()->size());
+        result.extract()->items.resize(result.extract(),
+                                       source.extract()->size());
         // Both allocations are complete before acquiring either payload
         // pointer.
         transform_binary_case<Mode>(source.extract()->items.data(),
@@ -197,6 +198,7 @@ namespace cl
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"negative count");
             array.extract()->items.resize(
+                array.extract(),
                 CL_TRY(checked_size(static_cast<size_t>(count))));
             return Value::True();
         }
@@ -212,7 +214,8 @@ namespace cl
             return Value::False();
         // Called only with a fresh, private destination, never self-aliasing.
         assert(self != source);
-        array.extract()->items.resize(CL_TRY(checked_size(bytes.size())));
+        array.extract()->items.resize(array.extract(),
+                                      CL_TRY(checked_size(bytes.size())));
         std::copy(bytes.begin(), bytes.end(), array.extract()->items.data());
         return Value::True();
     }
@@ -238,7 +241,7 @@ namespace cl
         auto array = CL_TRY(receiver(self, L"append"));
         uint8_t byte = CL_TRY(byte_value(item));
         (void)CL_TRY(checked_size(array.extract()->size() + 1));
-        array.extract()->items.push_back(byte);
+        array.extract()->items.push_back(array.extract(), byte);
         return Value::None();
     }
 
@@ -272,7 +275,7 @@ namespace cl
             pos = std::max<int64_t>(0, pos + static_cast<int64_t>(old_size));
         size_t offset = std::min(static_cast<size_t>(pos), old_size);
         (void)CL_TRY(checked_size(old_size + 1));
-        array.extract()->items.push_back(byte);
+        array.extract()->items.push_back(array.extract(), byte);
         for(size_t n = old_size; n > offset; --n)
             array.extract()->items[n] = array.extract()->items[n - 1];
         array.extract()->items[offset] = byte;
@@ -295,7 +298,8 @@ namespace cl
                                             CL_TRY(receiver(self, L"copy")));
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(source.extract()->size());
+        result.extract()->items.resize(result.extract(),
+                                       source.extract()->size());
         // Acquire storage only after allocation; no Python callbacks or
         // safepoints occur during this copy.
         for(size_t n = 0; n < source.extract()->size(); ++n)
@@ -314,7 +318,8 @@ namespace cl
     {
         auto slice = CL_TRY(slice_indices(index, array.extract()->size()));
         auto result = thread->make_object_value<ByteArray>();
-        result.extract()->items.resize(slice.selected_sequence_length);
+        result.extract()->items.resize(result.extract(),
+                                       slice.selected_sequence_length);
         int64_t pos = slice.start;
         for(size_t n = 0; n < slice.selected_sequence_length;
             ++n, pos += slice.step)
@@ -387,7 +392,7 @@ namespace cl
             else
                 array->items[dest++] = array->items[pos];
         }
-        array->items.resize(dest);
+        array->items.resize(array, dest);
     }
 
     static Value replace_slice(ThreadState *thread, TValue<ByteArray> array,
@@ -433,9 +438,11 @@ namespace cl
         if(new_size > old_size)
         {
             if(new_size > array.extract()->items.capacity())
-                array.extract()->items.reserve(detail::grown_capacity(
-                    array.extract()->items.capacity(), new_size));
-            array.extract()->items.resize(new_size);
+                array.extract()->items.reserve(
+                    array.extract(),
+                    detail::grown_capacity(array.extract()->items.capacity(),
+                                           new_size));
+            array.extract()->items.resize(array.extract(), new_size);
             for(size_t pos = old_size; pos > start + removed; --pos)
                 array.extract()->items[pos - 1 - removed + count] =
                     array.extract()->items[pos - 1];
@@ -445,7 +452,7 @@ namespace cl
             for(size_t pos = start + removed; pos < old_size; ++pos)
                 array.extract()->items[pos - removed + count] =
                     array.extract()->items[pos];
-            array.extract()->items.resize(new_size);
+            array.extract()->items.resize(array.extract(), new_size);
         }
         for(size_t n = 0; n < count; ++n)
             array.extract()->items[start + n] = source_bytes()[n];
@@ -470,9 +477,11 @@ namespace cl
             return Value::True();
         size_t new_size = CL_TRY(checked_size(old_size + count));
         if(new_size > array.extract()->items.capacity())
-            array.extract()->items.reserve(detail::grown_capacity(
-                array.extract()->items.capacity(), new_size));
-        array.extract()->items.resize(new_size);
+            array.extract()->items.reserve(
+                array.extract(),
+                detail::grown_capacity(array.extract()->items.capacity(),
+                                       new_size));
+        array.extract()->items.resize(array.extract(), new_size);
         // Obtain pointers only after growth. Self-extension copies the old
         // prefix to the disjoint new suffix, with no allocation or safepoint
         // between pointer acquisition and the completed copy.
@@ -532,7 +541,7 @@ namespace cl
         size_t pos = CL_TRY(position(array.extract(), index));
         for(size_t n = pos + 1; n < old_size; ++n)
             array.extract()->items[n - 1] = array.extract()->items[n];
-        array.extract()->items.resize(old_size - 1);
+        array.extract()->items.resize(array.extract(), old_size - 1);
         return Value::None();
     }
 
@@ -666,7 +675,7 @@ namespace cl
         StackRoot<TValue<ByteArray>> owner(thread, source);
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(piece.size);
+        result.extract()->items.resize(result.extract(), piece.size);
         // Reacquire payloads after allocation; no callbacks, resizing of the
         // source, or safepoints occur while these pointers are in use.
         if(piece.size != 0)
@@ -718,7 +727,7 @@ namespace cl
                 L"OverflowError", L"padded bytearray exceeds storage limit");
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(plan->size);
+        result.extract()->items.resize(result.extract(), plan->size);
         // Allocation is complete. Reacquire payloads before the native
         // fill; no callbacks, mutation or safepoints occur while borrowed.
         write_padding(
@@ -825,7 +834,7 @@ namespace cl
 
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(plan->size);
+        result.extract()->items.resize(result.extract(), plan->size);
         // Allocation is complete. Reacquire both payloads before the native
         // fill.
         auto written = expand_tabs<TabPass::Write>(

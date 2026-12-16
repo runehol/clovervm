@@ -11,6 +11,8 @@
 #include <llvm/ADT/SetVector.h>
 #include <memory>
 #include <optional>
+#include <queue>
+#include <vector>
 
 namespace cloverlint
 {
@@ -44,9 +46,44 @@ namespace cloverlint
         llvm::SetVector<const clang::CFGBlock *> reachable;
         llvm::DenseMap<const clang::Expr *, FunctionId> calls;
 
+        llvm::DenseSet<const clang::Expr *> barrier_safepoints;
+
     private:
         llvm::DenseSet<const clang::Stmt *> unevaluated_;
         void exclude(const clang::Stmt *stmt);
     };
+    // Start at the entry. A block's first incoming state must reach its
+    // successors even when it contains no tracked slots.
+    template <typename Facts, typename Transfer>
+    void propagate(const FunctionCFG &flow, std::vector<Facts> &inputs,
+                   const Transfer &transfer)
+    {
+        std::queue<const clang::CFGBlock *> pending;
+        llvm::DenseSet<const clang::CFGBlock *> reached;
+        auto *entry = &flow.cfg->getEntry();
+        reached.insert(entry);
+        pending.push(entry);
+        while(!pending.empty())
+        {
+            auto *block = pending.front();
+            pending.pop();
+            Facts state = inputs[block->getBlockID()];
+            transfer(*block, state);
+            if(block->hasNoReturnElement())
+                continue;
+            for(const clang::CFGBlock *succ: block->succs())
+            {
+                if(!succ)
+                    continue;
+                auto &input = inputs[succ->getBlockID()];
+                if(reached.insert(succ).second)
+                    input = state;
+                else if(!merge(input, state))
+                    continue;
+                pending.push(succ);
+            }
+        }
+    }
+
 }  // namespace cloverlint
 #endif

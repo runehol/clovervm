@@ -100,8 +100,13 @@ VirtualMachine
 ├── young_heaps     BumpHeap per thread    ← movable allocations
 ├── stable_heaps    StableHeap per thread  ← stable allocations
 ├── old_heap        one shared BumpHeap    ← collector copies only
-└── immortal heap   one shared BumpHeap    ← immortal allocations
+└── immortal heap   one shared BumpHeap    ← canonical interned objects
 ```
+
+Under the proposed [bootstrap policy](generational-write-barriers.md#vm-bootstrap),
+the VM allocates through the ordinary heaps and runs a full collection at
+the end of initialization. Only [intern stores](generational-write-barriers.md#immortal-allocation)
+allocate in immortal storage.
 
 Thread exit removes the thread's roots. The VM keeps its heaps in the
 collection inventory so references from other threads and VM roots still
@@ -447,21 +452,10 @@ with old-to-old references to other promoted young survivors. New old-to-young
 references after the collection are created by later heap stores and recorded by
 the write barrier.
 
-The baseline write barrier is object-level:
-
-```cpp
-if(owner->generation_state == HeapGenerationState::Old &&
-   child_is_young(child)) {
-    thread->remembered_set.push_back(owner);
-    owner->generation_state = HeapGenerationState::OldRemembered;
-}
-```
-
-If the owner is already `OldRemembered`, the barrier does nothing. The
-`Old -> OldRemembered` transition is the duplicate-entry guard.
-
-Remembered sets store old objects that may contain references into the nursery,
-including stable-heap participants. They never store nursery objects.
+The [generational write barrier contract](generational-write-barriers.md)
+defines how allocators publish new owners and how mutators protect direct
+and bulk stores. Recording an old owner once covers all its traced slots.
+The `Old` to `OldRemembered` transition prevents duplicate entries.
 
 Each `ThreadState` should own a remembered set. That keeps ordinary barriers
 lock-free in the common case: a mutator records old-to-young stores in its own

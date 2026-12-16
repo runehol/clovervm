@@ -267,7 +267,7 @@ namespace cl
         {
             int32_t idx = static_cast<int32_t>(entries.size());
             hash_table[hash_idx] = idx;
-            entries.emplace_back(key, value, hash);
+            entries.emplace_back(this, key, value, hash);
             ++n_valid_entries;
         }
         void write_existing(int32_t entry_idx, Value value)

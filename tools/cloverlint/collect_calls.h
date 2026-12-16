@@ -2,6 +2,7 @@
 #define CL_CLOVERLINT_COLLECT_CALLS_H
 
 #include "call_graph.h"
+#include "write_barrier_analysis.h"
 
 #include <clang/AST/DeclID.h>
 #include <string>
@@ -15,10 +16,18 @@ namespace clang::tooling
 
 namespace cloverlint
 {
+    struct Selection
+    {
+        bool references = false;
+        bool barriers = false;
+        bool any() const { return references || barriers; }
+    };
+
     struct IndexedDefinition
     {
         FunctionId function;
         clang::LocalDeclID decl;
+        StoreCandidates stores;
     };
 
     struct SavedTranslationUnit
@@ -47,6 +56,6 @@ namespace cloverlint
                               SavedASTs &asts,
                               const std::unordered_set<std::string> &filter);
     int check_saved_asts(const SavedASTs &asts, const CallGraph &graph,
-                         const SafepointAnalysis &analysis);
+                         const SafepointAnalysis &analysis, Selection enabled);
 }  // namespace cloverlint
 #endif

@@ -2,14 +2,14 @@
 
 #include "clover_types.h"
 #include "function_cfg.h"
+#include "pointer_provenance.h"
 #include "safepoint_analysis.h"
 
-#include <clang-tidy/utils/DeclRefExprUtils.h>
+#include "stable_uses.h"
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/ASTLambda.h>
 #include <clang/AST/ExprCXX.h>
 #include <clang/AST/ParentMapContext.h>
-#include <clang/Analysis/Analyses/ExprMutationAnalyzer.h>
 #include <clang/Analysis/CFG.h>
 #include <clang/Basic/SourceManager.h>
 #include <llvm/ADT/DenseSet.h>
@@ -19,7 +19,6 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include <optional>
-#include <queue>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,39 +28,6 @@ namespace cloverlint
     namespace
     {
         using namespace clang;
-
-        // Start at the entry. A block's first incoming state must reach its
-        // successors even when it contains no tracked slots.
-        template <typename Facts, typename Transfer>
-        void propagate(const FunctionCFG &flow, std::vector<Facts> &inputs,
-                       const Transfer &transfer)
-        {
-            std::queue<const CFGBlock *> pending;
-            llvm::DenseSet<const CFGBlock *> reached;
-            auto *entry = &flow.cfg->getEntry();
-            reached.insert(entry);
-            pending.push(entry);
-            while(!pending.empty())
-            {
-                auto *block = pending.front();
-                pending.pop();
-                Facts state = inputs[block->getBlockID()];
-                transfer(*block, state);
-                if(block->hasNoReturnElement())
-                    continue;
-                for(const CFGBlock *succ: block->succs())
-                {
-                    if(!succ)
-                        continue;
-                    auto &input = inputs[succ->getBlockID()];
-                    if(reached.insert(succ).second)
-                        input = state;
-                    else if(!merge(input, state))
-                        continue;
-                    pending.push(succ);
-                }
-            }
-        }
 
         using FieldSlot = std::pair<const VarDecl *, const FieldDecl *>;
 
@@ -109,23 +75,6 @@ namespace cloverlint
                 changed = true;
             }
             return changed;
-        }
-
-        const Expr *copy_source(const Expr *expr)
-        {
-            if(!expr)
-                return nullptr;
-            expr = expr->IgnoreParenImpCasts();
-            if(auto *tmp = llvm::dyn_cast<MaterializeTemporaryExpr>(expr))
-                return copy_source(tmp->getSubExpr());
-            if(auto *cast = llvm::dyn_cast<ExplicitCastExpr>(expr);
-               cast && (cast->getCastKind() == CK_ConstructorConversion ||
-                        cast->getCastKind() == CK_NoOp))
-                return copy_source(cast->getSubExpr());
-            if(auto *ctor = llvm::dyn_cast<CXXConstructExpr>(expr);
-               ctor && ctor->getConstructor()->isCopyOrMoveConstructor())
-                return copy_source(ctor->getArg(0));
-            return expr;
         }
 
         const DeclRefExpr *variable(const Expr *expr)
@@ -669,58 +618,26 @@ namespace cloverlint
         // No origin means native storage. A present origin uses the same
         // witness as State::locals (nullptr while the address is fresh).
         using Origin = std::optional<const Expr *>;
-        Origin pointee(const State &state, const Expr *expr);
-
-        Origin storage(const State &state, const Expr *expr)
+        Origin address_origin(const State &state, Address address)
         {
-            expr = expr->IgnoreParenImpCasts();
-            if(!expr->isGLValue())
+            while(auto base = address.base())
+                address = *base;
+            auto *expr = address.expr;
+            bool storage = address.kind == AddressKind::Storage;
+            if(storage && !expr->isGLValue())
                 return std::nullopt;
-            if(auto *var = local(expr); var &&
-                                        var->getType()->isReferenceType() &&
-                                        state.locals.contains(var))
+            if(auto *var = local(expr);
+               var &&
+               (storage ? var->getType()->isReferenceType()
+                        : var->getType()->isPointerType()) &&
+               state.locals.contains(var))
                 return state.locals.lookup(var);
-            if(auto *member = llvm::dyn_cast<MemberExpr>(expr))
-            {
-                auto *field =
-                    llvm::dyn_cast<FieldDecl>(member->getMemberDecl());
-                if(!field || field->getType()->isReferenceType())
-                    return std::nullopt;
-                return member->isArrow() ? pointee(state, member->getBase())
-                                         : storage(state, member->getBase());
-            }
-            if(auto *op = llvm::dyn_cast<UnaryOperator>(expr);
-               op && op->getOpcode() == UO_Deref)
-                return pointee(state, op->getSubExpr());
-            if(auto *sub = llvm::dyn_cast<ArraySubscriptExpr>(expr))
-                return pointee(state, sub->getBase());
             if(auto *call = llvm::dyn_cast<CallExpr>(expr);
-               call && returns_array_storage(call))
+               call && (storage || !call->isGLValue()) &&
+               returns_array_storage(call))
                 return nullptr;
-            return std::nullopt;
-        }
-
-        Origin pointee(const State &state, const Expr *expr)
-        {
-            expr = expr->IgnoreParenImpCasts();
-            if(expr->getType()->isArrayType())
-                return storage(state, expr);
-            if(auto *var = local(expr); var &&
-                                        var->getType()->isPointerType() &&
-                                        state.locals.contains(var))
-                return state.locals.lookup(var);
-            if(auto *op = llvm::dyn_cast<UnaryOperator>(expr);
-               op && op->getOpcode() == UO_AddrOf)
-                return storage(state, op->getSubExpr());
-            if(auto *op = llvm::dyn_cast<BinaryOperator>(expr);
-               op && op->isAdditiveOp() && op->getType()->isPointerType())
-                return pointee(state, op->getLHS()->getType()->isPointerType()
-                                          ? op->getLHS()
-                                          : op->getRHS());
-            if(auto *call = llvm::dyn_cast<CallExpr>(expr);
-               call && !call->isGLValue() && returns_array_storage(call))
-                return nullptr;
-            if(expr->getType()->isPointerType() && is_snapshot_expression(expr))
+            if(!storage && expr->getType()->isPointerType() &&
+               is_snapshot_expression(expr))
                 return llvm::isa<CXXThisExpr>(expr) ? state.stale_this
                                                     : nullptr;
             return std::nullopt;
@@ -771,144 +688,15 @@ namespace cloverlint
                 return false;
             if(is_snapshot_expression(expr))
                 return true;
-            if(expr->getType()->isPointerType() && pointee(state, expr))
+            if(expr->getType()->isPointerType() &&
+               address_origin(state, {expr, AddressKind::Pointee}))
                 return true;
-            return expr->isGLValue() && storage(state, expr).has_value();
+            return expr->isGLValue() &&
+                   address_origin(state, {expr, AddressKind::Storage})
+                       .has_value();
         }
 
-        // Check only candidates with a stable source, once per function.
-        class StableUses
-        {
-            const FunctionDecl &fn;
-            llvm::DenseSet<const Expr *> handled;
-            llvm::DenseMap<const VarDecl *, bool> cache;
-
-            // Check the child position, since a condition may consume the
-            // assignment result and a case label may also contain expressions.
-            static bool is_statement_position(const Stmt *parent,
-                                              const Stmt *stmt)
-            {
-                if(auto *branch = llvm::dyn_cast<IfStmt>(parent))
-                    return branch->getThen() == stmt ||
-                           branch->getElse() == stmt;
-                if(auto *loop = llvm::dyn_cast<ForStmt>(parent))
-                    return loop->getBody() == stmt || loop->getInc() == stmt ||
-                           loop->getInit() == stmt;
-                if(auto *loop = llvm::dyn_cast<CXXForRangeStmt>(parent))
-                    return loop->getBody() == stmt;
-                if(auto *loop = llvm::dyn_cast<WhileStmt>(parent))
-                    return loop->getBody() == stmt;
-                if(auto *loop = llvm::dyn_cast<DoStmt>(parent))
-                    return loop->getBody() == stmt;
-                if(auto *label = llvm::dyn_cast<SwitchCase>(parent))
-                    return label->getSubStmt() == stmt;
-                return llvm::isa<CompoundStmt, LabelStmt>(parent);
-            }
-
-            bool read_only(const VarDecl &var) const
-            {
-                namespace refs = clang::tidy::utils::decl_ref_expr;
-                auto &ctx = fn.getASTContext();
-                auto &body = *fn.getBody();
-                auto reads =
-                    refs::constReferenceDeclRefExprs(var, body, ctx, 0);
-                for(auto *ref: refs::allDeclRefExprs(var, body, ctx))
-                {
-                    if(reads.contains(ref) || handled.contains(ref) ||
-                       ExprMutationAnalyzer::isUnevaluated(ref, ctx))
-                        continue;
-                    // A braced initializer can have both a syntactic and a
-                    // semantic parent. A by-value copy still only reads it.
-                    if(refs::isCopyConstructorArgument(*ref, fn, ctx))
-                        continue;
-                    auto parents = ctx.getParents(*ref);
-                    if(parents.size() != 1)
-                        return false;
-                    // Ordinary captures use the same declaration in the
-                    // body. An init-capture introduces a separate binding.
-                    if(parents[0].get<LambdaExpr>())
-                        continue;
-                    auto *alias = parents[0].get<VarDecl>();
-                    if(!alias || !alias->isInitCapture())
-                        return false;
-                    auto owners = ctx.getParents(*alias);
-                    auto *lambda = owners.size() == 1
-                                       ? owners[0].get<LambdaExpr>()
-                                       : nullptr;
-                    if(!lambda || !refs::isOnlyUsedAsConst(
-                                      *alias, *lambda->getBody(), ctx, 0))
-                        return false;
-                }
-                return true;
-            }
-
-        public:
-            explicit StableUses(const FunctionDecl &fn) : fn(fn) {}
-
-            bool allows(const VarDecl *var)
-            {
-                auto [it, inserted] = cache.try_emplace(var, false);
-                if(inserted)
-                    it->second = read_only(*var);
-                return it->second;
-            }
-
-            // Clang reuses the outer declaration for references to the
-            // closure's private copy. Its initializer still runs outside.
-            void record_copies(const LambdaExpr &lambda)
-            {
-                namespace refs = clang::tidy::utils::decl_ref_expr;
-                for(const auto &capture: lambda.captures())
-                {
-                    if(capture.getCaptureKind() != LCK_ByCopy ||
-                       !capture.capturesVariable())
-                        continue;
-                    auto *var =
-                        llvm::dyn_cast<VarDecl>(capture.getCapturedVar());
-                    if(!var || var->isInitCapture() ||
-                       classify(var->getType()) != ReferenceKind::Snapshot)
-                        continue;
-                    for(auto *ref: refs::allDeclRefExprs(
-                            *var, *lambda.getBody(), fn.getASTContext()))
-                        handled.insert(ref);
-                }
-            }
-
-            void record_binding(const VarDecl *var)
-            {
-                auto type = var->getType();
-                if(type->isReferenceType() &&
-                   type->getPointeeType().isConstQualified() && var->hasInit())
-                {
-                    // Follow the binding itself, without exempting any side
-                    // effects that precede it in the initializer.
-                    auto *bound = var->getInit()
-                                      ->IgnoreParenImpCasts()
-                                      ->skipRValueSubobjectAdjustments();
-                    handled.insert(bound->IgnoreParenImpCasts());
-                }
-            }
-
-            void record_assignment(const Stmt *stmt, const Expr *target)
-            {
-                auto *ref = llvm::dyn_cast<DeclRefExpr>(target);
-                if(!ref)
-                    return;
-                auto &ctx = ref->getDecl()->getASTContext();
-                auto parents = ctx.getParents(*stmt);
-                if(parents.size() == 1)
-                    if(auto *cleanup = parents[0].get<ExprWithCleanups>())
-                    {
-                        stmt = cleanup;
-                        parents = ctx.getParents(*cleanup);
-                    }
-                if(parents.size() != 1)
-                    return;
-                auto *outer = parents[0].get<Stmt>();
-                if(outer && is_statement_position(outer, stmt))
-                    handled.insert(ref);
-            }
-        };
+        using detail::StableUses;
 
         void store_snapshot(State &state, const VarDecl *target,
                             const Expr *source, StoreKind store,
@@ -934,8 +722,10 @@ namespace cloverlint
                     state.locals.erase(target);
                     return;
                 }
-                auto origin = type->isReferenceType() ? storage(state, source)
-                                                      : pointee(state, source);
+                auto origin =
+                    type->isReferenceType()
+                        ? address_origin(state, {source, AddressKind::Storage})
+                        : address_origin(state, {source, AddressKind::Pointee});
                 if(origin)
                     state.locals[target] = *origin;
                 else

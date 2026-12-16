@@ -34,6 +34,11 @@ namespace cloverlint
         std::optional<FunctionId>
         find_function(const std::string &identity) const;
         void add_call(CallEdge edge);
+        void mark_indirect(FunctionId caller) { indirect_.push_back(caller); }
+        std::span<const FunctionId> indirect_callers() const
+        {
+            return indirect_;
+        }
         size_t size() const { return functions_.size(); }
         const std::string &name(FunctionId id) const
         {
@@ -52,6 +57,7 @@ namespace cloverlint
         };
         std::unordered_map<std::string, FunctionId> ids_;
         std::vector<Function> functions_;
+        std::vector<FunctionId> indirect_;
     };
 }  // namespace cloverlint
 

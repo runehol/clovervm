@@ -42,14 +42,16 @@ namespace cl
     }
 
     Dict::Dict(ClassObject *cls)
-        : Object(cls, native_layout), hash_table(min_table_size, not_present),
-          n_valid_entries(0), table_generation_(TValue<SMI>::from_smi(0))
+        : Object(cls, native_layout),
+          hash_table(this, min_table_size, not_present), n_valid_entries(0),
+          table_generation_(TValue<SMI>::from_smi(0))
     {
     }
 
     Dict::Dict(ClassObject *cls, const Dict &other)
-        : Object(cls, native_layout), hash_table(min_table_size, not_present),
-          n_valid_entries(0), table_generation_(TValue<SMI>::from_smi(0))
+        : Object(cls, native_layout),
+          hash_table(this, min_table_size, not_present), n_valid_entries(0),
+          table_generation_(TValue<SMI>::from_smi(0))
     {
         ThreadState *thread = active_thread();
         if(!is_exact_dict_string_key_shape(thread, &other))
@@ -2781,7 +2783,7 @@ namespace cl
             }
             idx = entries.size();
             *entry = idx;
-            entries.emplace_back(key.raw_value(), value, hash);
+            entries.emplace_back(this, key.raw_value(), value, hash);
             ++n_valid_entries;
         }
         else
@@ -2849,8 +2851,8 @@ namespace cl
         // make one that's twice the size
         size_t new_size = hash_table.size() * 2;
         increment_table_generation();
-        hash_table.resize(0);
-        hash_table.resize(new_size, -1);
+        hash_table.resize(this, 0);
+        hash_table.resize(this, new_size, -1);
 
         size_t write_idx = 0;
         for(size_t read_idx = 0; read_idx < entries.size(); ++read_idx)
@@ -2875,8 +2877,9 @@ namespace cl
             hash_table[hash_idx] = static_cast<int32_t>(write_idx);
             ++write_idx;
         }
-        entries.resize(write_idx, Entry(Value::not_present(), Value::None(),
-                                        TValue<SMI>::from_smi(0)));
+        entries.resize(this, write_idx,
+                       Entry(Value::not_present(), Value::None(),
+                             TValue<SMI>::from_smi(0)));
         assert(entries.size() == n_valid_entries);
     }
 

@@ -80,7 +80,7 @@ namespace cl
         }
         for(uint32_t idx = 0; idx < n_keyword_parameter_names; ++idx)
         {
-            builder.function_keyword_remap().add(
+            builder.add_keyword_binding(
                 vm->get_or_create_interned_string_value(
                     keyword_parameter_names[idx]),
                 static_cast<uint16_t>(first_keyword_parameter_index + idx));

@@ -23,6 +23,10 @@ int main(int argc, const char **argv)
         cli::desc("Directory containing compile_commands.json"));
     cli::list<std::string> sources(cli::Positional, cli::cat(category),
                                    cli::desc("[source files...]"));
+    cli::opt<bool> stale("stale-values", cli::cat(category),
+                         cli::desc("Check stale values across safepoints"));
+    cli::opt<bool> barriers("write-barriers", cli::cat(category),
+                            cli::desc("Check stores to traced heap slots"));
     cli::opt<bool> indirect(
         "indirect-calls", cli::cat(category),
         cli::desc("Inventory indirect calls outside interpreter dispatch"));
@@ -30,8 +34,18 @@ int main(int argc, const char **argv)
         "explain", cli::cat(category),
         cli::desc("Show shortest paths for a qualified function name"));
     cli::HideUnrelatedOptions(category);
-    cli::ParseCommandLineOptions(argc, argv, "CloverLint safepoint analysis\n");
+    cli::ParseCommandLineOptions(argc, argv,
+                                 "CloverLint GC checks (default: both)\n");
 
+    const bool defaults = !stale && !barriers;
+    if(!defaults && (indirect || !explain.empty()))
+    {
+        llvm::errs() << "clover-lint: check selectors cannot be combined with "
+                        "--indirect-calls or --explain\n";
+        return 1;
+    }
+    cloverlint::Selection enabled{.references = defaults || stale,
+                                  .barriers = defaults || barriers};
     if(indirect && !explain.empty())
     {
         llvm::errs() << "clover-lint: --indirect-calls and --explain are "
@@ -94,28 +108,29 @@ int main(int argc, const char **argv)
                 : cloverlint::collect_calls(tool, graph))
         return status;
     cloverlint::SafepointAnalysis analysis(graph);
-    for(cloverlint::FunctionId id = 0; id < graph.size(); ++id)
-    {
-        if(!analysis.may_safepoint(id) ||
-           (!explain.empty() && graph.name(id) != explain.getValue()))
-            continue;
-        auto path = analysis.explain(id);
-        if(path.empty() ||
-           (!filter.empty() && !filter.contains(path.front().location.file)))
-            continue;
-        llvm::outs() << graph.name(id) << " may reach a safepoint\n";
-        if(!explain.empty())
+    if(enabled.references)
+        for(cloverlint::FunctionId id = 0; id < graph.size(); ++id)
         {
-            for(const auto &edge: path)
+            if(!analysis.may_safepoint(id) ||
+               (!explain.empty() && graph.name(id) != explain.getValue()))
+                continue;
+            auto path = analysis.explain(id);
+            if(path.empty() || (!filter.empty() &&
+                                !filter.contains(path.front().location.file)))
+                continue;
+            llvm::outs() << graph.name(id) << " may reach a safepoint\n";
+            if(!explain.empty())
             {
-                auto &loc = edge.location;
-                llvm::outs()
-                    << "  " << loc.file << ':' << loc.line << ':' << loc.column
-                    << " -> " << graph.name(edge.callee) << '\n';
+                for(const auto &edge: path)
+                {
+                    auto &loc = edge.location;
+                    llvm::outs() << "  " << loc.file << ':' << loc.line << ':'
+                                 << loc.column << " -> "
+                                 << graph.name(edge.callee) << '\n';
+                }
             }
         }
-    }
     if(!explain.empty())
         return 0;
-    return cloverlint::check_saved_asts(*asts, graph, analysis);
+    return cloverlint::check_saved_asts(*asts, graph, analysis, enabled);
 }
