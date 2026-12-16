@@ -409,9 +409,14 @@ facts, and a possible safepoint can invalidate the guarantee.
 Stage 5b.2 recognizes all three strategies on the standalone child-taking
 overloads. A pair is keyed by the two checked bindings. Rebinding either
 one drops that pair. At a join only pairs proved on every incoming path
-survive. A possible safepoint clears all pairs. Combined stores, alias
-relationships, generation tests, backing storage and bulk writes remain
-later work.
+survive. A possible safepoint clears all pairs.
+
+Stage 5b.3 recognizes both `cl::barrier_store` overloads. The instantiated
+pointer-to-member type must tie the field to the owner and match the
+converted child type. The call establishes the same guarantee as the
+corresponding standalone check, using the fourth argument as the child.
+Alias relationships, generation tests, backing storage and bulk writes
+remain later work.
 
 ### Generation and identity tracking
 

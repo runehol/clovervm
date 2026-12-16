@@ -129,20 +129,71 @@ namespace cloverlint
 
         enum class BarrierEffect
         {
-            None,
             Owner,
             Pair
         };
 
-        BarrierEffect barrier_effect(const CallExpr *call)
+        struct BarrierContract
+        {
+            BarrierEffect effect;
+            unsigned owner;
+            std::optional<unsigned> child;
+        };
+
+        bool tagged_child(QualType type)
+        {
+            auto *record = type->getAsCXXRecordDecl();
+            return record &&
+                   (classify(type) != ReferenceKind::Untracked ||
+                    record->getQualifiedNameAsString() == "cl::Optional");
+        }
+
+        // Match the instantiated signature. The field must belong to Owner
+        // and the converted child must have the slot's payload type.
+        bool matches_store(const FunctionDecl *fn,
+                           const TemplateArgumentList &args)
+        {
+            if(fn->getNumParams() != 4 || args.size() != 3 ||
+               args.get(1).getKind() != TemplateArgument::Type ||
+               args.get(2).getKind() != TemplateArgument::Type)
+                return false;
+            auto &ctx = fn->getASTContext();
+            auto owner = args.get(1).getAsType();
+            auto *field =
+                fn->getParamDecl(2)->getType()->getAs<MemberPointerType>();
+            if(!field || !is_heap_object(owner->getAsCXXRecordDecl()) ||
+               !ctx.hasSameType(fn->getParamDecl(1)->getType(),
+                                ctx.getPointerType(owner)) ||
+               owner->getAsCXXRecordDecl()->getCanonicalDecl() !=
+                   field->getMostRecentCXXRecordDecl()->getCanonicalDecl())
+                return false;
+            auto member = field->getPointeeType();
+            auto *spec =
+                llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+                    member->getAsCXXRecordDecl());
+            auto payload = args.get(2).getAsType();
+            if(!spec || !slot(member) || member.hasQualifiers() ||
+               spec->getTemplateArgs().size() != 1 ||
+               spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type ||
+               !ctx.hasSameType(spec->getTemplateArgs()[0].getAsType(),
+                                payload))
+                return false;
+            auto child = fn->getParamDecl(3)->getType();
+            if(spec->getName() == "MemberHeapPtr")
+                return is_heap_object(payload->getAsCXXRecordDecl()) &&
+                       ctx.hasSameType(child, ctx.getPointerType(payload));
+            return tagged_child(payload) && ctx.hasSameType(child, payload);
+        }
+
+        std::optional<BarrierContract> barrier_contract(const CallExpr *call)
         {
             auto *fn = call->getDirectCallee();
             if(!fn || !fn->getIdentifier() ||
-               fn->getName() != "ensure_write_barrier" ||
-               fn->getQualifiedNameAsString() != "cl::ensure_write_barrier" ||
+               (fn->getName() != "ensure_write_barrier" &&
+                fn->getName() != "barrier_store") ||
                fn->getNumParams() < 2 || fn->isVariadic() ||
                !fn->getReturnType()->isVoidType())
-                return BarrierEffect::None;
+                return std::nullopt;
             auto pointer_to = [&](unsigned index, llvm::StringRef name) {
                 auto type = fn->getParamDecl(index)->getType();
                 if(!type->isPointerType())
@@ -152,41 +203,47 @@ namespace cloverlint
                 return record && !pointee.hasQualifiers() &&
                        record->getQualifiedNameAsString() == name;
             };
-            if(!pointer_to(0, "cl::ThreadState") ||
-               !pointer_to(1, "cl::HeapObject"))
-                return BarrierEffect::None;
-            if(fn->getNumParams() == 2 &&
-               fn->getTemplatedKind() == FunctionDecl::TK_NonTemplate)
-                return BarrierEffect::Owner;
-
+            if(!pointer_to(0, "cl::ThreadState"))
+                return std::nullopt;
+            auto name = fn->getQualifiedNameAsString();
             auto *args = fn->getTemplateSpecializationArgs();
-            if(fn->getNumParams() != 3 || !args || args->size() == 0)
-                return BarrierEffect::None;
-            // The pointer overload takes HeapObject*. The tagged overload
-            // deduces a second template argument for the child passed by value.
-            if(args->size() == 1)
+            unsigned child;
+            if(name == "cl::barrier_store")
             {
-                if(!pointer_to(2, "cl::HeapObject"))
-                    return BarrierEffect::None;
+                if(!args || !matches_store(fn, *args))
+                    return std::nullopt;
+                child = 3;
+            }
+            else if(name == "cl::ensure_write_barrier" &&
+                    pointer_to(1, "cl::HeapObject"))
+            {
+                if(fn->getNumParams() == 2 &&
+                   fn->getTemplatedKind() == FunctionDecl::TK_NonTemplate)
+                    return BarrierContract{BarrierEffect::Owner, 1,
+                                           std::nullopt};
+                if(fn->getNumParams() != 3 || !args || args->size() == 0)
+                    return std::nullopt;
+                auto type = fn->getParamDecl(2)->getType();
+                if(args->size() == 1)
+                {
+                    if(!pointer_to(2, "cl::HeapObject"))
+                        return std::nullopt;
+                }
+                else if(args->size() != 2 ||
+                        args->get(1).getKind() != TemplateArgument::Type ||
+                        !fn->getASTContext().hasSameType(
+                            type, args->get(1).getAsType()) ||
+                        !tagged_child(type))
+                    return std::nullopt;
+                child = 2;
             }
             else
-            {
-                auto type = fn->getParamDecl(2)->getType();
-                auto *record = type->getAsCXXRecordDecl();
-                if(args->size() != 2 ||
-                   args->get(1).getKind() != TemplateArgument::Type ||
-                   !fn->getASTContext().hasSameType(type,
-                                                    args->get(1).getAsType()) ||
-                   !record ||
-                   (classify(type) == ReferenceKind::Untracked &&
-                    record->getQualifiedNameAsString() != "cl::Optional"))
-                    return BarrierEffect::None;
-            }
+                return std::nullopt;
 
             // Read the strategy by name, independent of enum ordinals.
             const auto &arg = args->get(0);
             if(arg.getKind() != TemplateArgument::Integral)
-                return BarrierEffect::None;
+                return std::nullopt;
             auto *strategy = arg.getIntegralType()->getAsEnumDecl();
             if(strategy &&
                strategy->getQualifiedNameAsString() == "cl::BarrierStrategy")
@@ -194,12 +251,14 @@ namespace cloverlint
                     if(item->getInitVal() == arg.getAsIntegral())
                     {
                         if(item->getName() == "OwnerOnly")
-                            return BarrierEffect::Owner;
+                            return BarrierContract{BarrierEffect::Owner, 1,
+                                                   child};
                         if(item->getName() == "OwnerFirst" ||
                            item->getName() == "ChildFirst")
-                            return BarrierEffect::Pair;
+                            return BarrierContract{BarrierEffect::Pair, 1,
+                                                   child};
                     }
-            return BarrierEffect::None;
+            return std::nullopt;
         }
 
         using Binding = const VarDecl *;
@@ -407,16 +466,17 @@ namespace cloverlint
 
             void apply_barrier(State &state, const CallExpr *call)
             {
-                auto effect = barrier_effect(call);
-                if(effect == BarrierEffect::None)
+                auto contract = barrier_contract(call);
+                if(!contract)
                     return;
-                auto *base = call->getArg(1);
+                auto effect = contract->effect;
+                auto *base = call->getArg(contract->owner);
                 auto owner = binding(base);
                 if(!owner)
                     return;
                 if(effect == BarrierEffect::Pair)
                 {
-                    auto *value = call->getArg(2);
+                    auto *value = call->getArg(*contract->child);
                     // Keep the pair even when a stronger fact on this path
                     // would be lost at a later join.
                     if(auto key = binding(value))

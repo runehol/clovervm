@@ -63,6 +63,73 @@ namespace cl
         void ensure_write_barrier(ThreadState *, HeapObject *);
     }
 
+    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
+              class Owner, class T>
+    void barrier_store(ThreadState *, Owner *, Member<T> Owner::*, T);
+    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
+              class Owner, class T>
+    void barrier_store(ThreadState *, Owner *, MemberHeapPtr<T> Owner::*, T *);
+
+    struct PrivateOwner : HeapObject
+    {
+        void update(ThreadState *thread, Value a, Value b)
+        {
+            barrier_store(thread, this, &PrivateOwner::first, a);
+            second = a;
+            second = b;  // warn
+            barrier_store<BarrierStrategy::OwnerOnly>(thread, this,
+                                                      &PrivateOwner::first, a);
+            second = b;
+            run_interpreter();
+            second = a;  // warn
+        }
+
+    private:
+        Member<Value> first, second;
+    };
+
+    void combined(ThreadState *thread, Node *owner, Node *other, Node *child)
+    {
+        barrier_store<BarrierStrategy::ChildFirst>(thread, owner, &Node::next,
+                                                   child);
+        owner->next = child;
+        owner->next = other;  // warn
+        other->next = child;  // warn
+        run_interpreter();
+        owner->next = child;  // warn
+        Node *fresh = thread->make_internal_raw<Nursery>();
+        barrier_store(thread, owner, &Node::next, fresh);
+        owner->next = other;
+    }
+
+    // Same argument positions, but the field belongs to a different owner.
+    template <BarrierStrategy strategy, class Owner, class T>
+    void barrier_store(ThreadState *, Owner *, MemberHeapPtr<T> Node::*, T *);
+    namespace unrelated
+    {
+        template <BarrierStrategy strategy, class Owner, class T>
+        void barrier_store(ThreadState *, Owner *, MemberHeapPtr<T> Owner::*,
+                           T *);
+    }
+
+    // The owner matches, but the fourth parameter is not the field payload.
+    template <BarrierStrategy strategy, class Owner, class T>
+    void barrier_store(ThreadState *, Owner *, MemberHeapPtr<T> Owner::*, int);
+
+    void lookalikes(ThreadState *thread, Stable *owner, Node *other,
+                    Node *child)
+    {
+        barrier_store<BarrierStrategy::OwnerOnly>(thread, owner, &Node::next,
+                                                  child);
+        owner->next = child;  // warn
+        barrier_store<BarrierStrategy::OwnerOnly>(thread, other, &Node::next,
+                                                  42);
+        other->next = child;  // warn
+        unrelated::barrier_store<BarrierStrategy::OwnerOnly>(
+            thread, other, &Node::next, child);
+        other->next = child;  // warn
+    }
+
     void Node::set(ThreadState *thread, Node *child)
     {
         ensure_write_barrier(thread, this);
