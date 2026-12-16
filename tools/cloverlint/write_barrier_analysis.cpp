@@ -148,23 +148,27 @@ namespace cloverlint
                     record->getQualifiedNameAsString() == "cl::Optional");
         }
 
-        // Match the instantiated signature. The field must belong to Owner
-        // and the converted child must have the slot's payload type.
+        // The final three parameters always describe the object containing
+        // the field, the member pointer and the converted child. Only the
+        // four-argument form uses the heap owner as the field's container.
         bool matches_store(const FunctionDecl *fn,
                            const TemplateArgumentList &args)
         {
-            if(fn->getNumParams() != 4 || args.size() != 3 ||
+            if(args.size() != 3 ||
                args.get(1).getKind() != TemplateArgument::Type ||
                args.get(2).getKind() != TemplateArgument::Type)
                 return false;
             auto &ctx = fn->getASTContext();
-            auto owner = args.get(1).getAsType();
-            auto *field =
-                fn->getParamDecl(2)->getType()->getAs<MemberPointerType>();
-            if(!field || !is_heap_object(owner->getAsCXXRecordDecl()) ||
-               !ctx.hasSameType(fn->getParamDecl(1)->getType(),
-                                ctx.getPointerType(owner)) ||
-               owner->getAsCXXRecordDecl()->getCanonicalDecl() !=
+            auto container = args.get(1).getAsType();
+            auto *record = container->getAsCXXRecordDecl();
+            unsigned index = fn->getNumParams() - 3;
+            auto *field = fn->getParamDecl(index + 1)
+                              ->getType()
+                              ->getAs<MemberPointerType>();
+            if(!field || !record || (index == 1 && !is_heap_object(record)) ||
+               !ctx.hasSameType(fn->getParamDecl(index)->getType(),
+                                ctx.getPointerType(container)) ||
+               record->getCanonicalDecl() !=
                    field->getMostRecentCXXRecordDecl()->getCanonicalDecl())
                 return false;
             auto member = field->getPointeeType();
@@ -178,7 +182,7 @@ namespace cloverlint
                !ctx.hasSameType(spec->getTemplateArgs()[0].getAsType(),
                                 payload))
                 return false;
-            auto child = fn->getParamDecl(3)->getType();
+            auto child = fn->getParamDecl(index + 2)->getType();
             if(spec->getName() == "MemberHeapPtr")
                 return is_heap_object(payload->getAsCXXRecordDecl()) &&
                        ctx.hasSameType(child, ctx.getPointerType(payload));
@@ -210,9 +214,13 @@ namespace cloverlint
             unsigned child;
             if(name == "cl::barrier_store")
             {
+                if(fn->getNumParams() != 4 &&
+                   !(fn->getNumParams() == 5 &&
+                     pointer_to(1, "cl::HeapObject")))
+                    return std::nullopt;
                 if(!args || !matches_store(fn, *args))
                     return std::nullopt;
-                child = 3;
+                child = fn->getNumParams() - 1;
             }
             else if(name == "cl::ensure_write_barrier" &&
                     pointer_to(1, "cl::HeapObject"))

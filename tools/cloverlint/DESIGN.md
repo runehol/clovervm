@@ -411,12 +411,22 @@ overloads. A pair is keyed by the two checked bindings. Rebinding either
 one drops that pair. At a join only pairs proved on every incoming path
 survive. A possible safepoint clears all pairs.
 
-Stage 5b.3 recognizes both `cl::barrier_store` overloads. The instantiated
+Stage 5b.3 recognizes the four-argument `cl::barrier_store` overloads. The instantiated
 pointer-to-member type must tie the field to the owner and match the
 converted child type. The call establishes the same guarantee as the
 corresponding standalone check, using the fourth argument as the child.
 Alias relationships, generation tests, backing storage and bulk writes
 remain later work.
+
+For the [embedded field overloads](../../doc/generational-write-barriers.md#embedded-fields),
+recognize the exact five-argument `cl::barrier_store` signatures. The
+second argument must be a `HeapObject *`. The third argument points to
+the embedded type that declares the fourth argument's member. Check that
+the fifth argument matches the converted payload of `Member<T>` or
+`MemberHeapPtr<T>`. Apply the existing strategy to the second and fifth
+arguments. Only the heap owner receives the guarantee. The debug assertion
+checks physical containment, so CloverLint need not reconstruct a path
+through nested structures. Unknown helpers establish no guarantee.
 
 ### Generation and identity tracking
 
@@ -697,8 +707,9 @@ Follow the [proposed analysis](#generational-write-barriers-proposed).
       Test that a possible alias keeps the remembered branch reachable
       while an unchecked young store through that alias still warns.
       Cover promotion followed by mutation and cleared remembered records.
-- [ ] 5c. Recognize reviewed wrapper contracts. Verify that an unknown
-      helper cannot establish a guarantee.
+- [x] 5d.1. Recognize the embedded `barrier_store` overloads. Test both
+      slot types, nested structures, the owner and child argument positions,
+      and lookalike helpers with mismatched field or payload types.
 - [ ] 5d. Follow [list](../../src/builtin_types/list.h) stores through
       [`ValueArray<Value>`](../../src/object_model/vm_array.h) into the
       [traced backing span](../../src/object_model/vm_array_backing.h).

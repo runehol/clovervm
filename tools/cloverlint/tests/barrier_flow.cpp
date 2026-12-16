@@ -70,6 +70,68 @@ namespace cl
               class Owner, class T>
     void barrier_store(ThreadState *, Owner *, MemberHeapPtr<T> Owner::*, T *);
 
+    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
+              class Embedded, class T>
+    void barrier_store(ThreadState *, HeapObject *, Embedded *,
+                       Member<T> Embedded::*, T);
+    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
+              class Embedded, class T>
+    void barrier_store(ThreadState *, HeapObject *, Embedded *,
+                       MemberHeapPtr<T> Embedded::*, T *);
+
+    struct Fields
+    {
+        Member<Value> value;
+        MemberHeapPtr<Node> backing;
+    };
+
+    struct NestedOwner : Node
+    {
+        struct Remap
+        {
+            Fields fields;
+        } remap;
+        Member<Value> value;
+
+        void update(ThreadState *thread, Node *a, Node *b, Value x, Value y)
+        {
+            barrier_store(thread, this, &remap.fields, &Fields::value, x);
+            value = x;
+            value = y;  // warn
+            barrier_store<BarrierStrategy::ChildFirst>(
+                thread, this, &remap.fields, &Fields::backing, a);
+            next = a;
+            next = b;     // warn
+            b->next = a;  // warn
+            barrier_store<BarrierStrategy::OwnerOnly>(
+                thread, this, &remap.fields, &Fields::backing, a);
+            next = b;
+            run_interpreter();
+            next = a;  // warn
+        }
+    };
+
+    // Same name and arity, but the member belongs to a different type
+    // or the child does not match the field's payload.
+    template <BarrierStrategy strategy, class Embedded, class T>
+    void barrier_store(ThreadState *, HeapObject *, Embedded *,
+                       MemberHeapPtr<T> Node::*, T *);
+    template <BarrierStrategy strategy, class Embedded, class T>
+    void barrier_store(ThreadState *, HeapObject *, Embedded *,
+                       MemberHeapPtr<T> Embedded::*, int);
+
+    void embedded_lookalikes(ThreadState *thread, NestedOwner *owner,
+                             Node *child)
+    {
+        auto *fields = &owner->remap.fields;
+        barrier_store<BarrierStrategy::OwnerOnly>(thread, owner, fields,
+                                                  &Node::next, child);
+        owner->next = child;  // warn
+        barrier_store<BarrierStrategy::OwnerOnly>(thread, owner, fields,
+                                                  &Fields::backing, 42);
+        owner->next = child;  // warn
+    }
+
     struct PrivateOwner : HeapObject
     {
         void update(ThreadState *thread, Value a, Value b)
