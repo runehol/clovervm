@@ -570,6 +570,17 @@ build-cloverlint/clover-lint -p build-debug
 build-cloverlint/clover-lint -p build-debug src/builtin_types/dict.cpp
 ```
 
+By default both checks run. Use `--write-barriers` for store diagnostics
+alone or `--stale-values` for reference validity alone. Specifying both
+runs both. The barrier check still uses safepoint information to model
+promotion, but omits the safepoint listing. The selectors apply only to
+diagnostic runs, so omit them with `--explain` and `--indirect-calls`.
+
+```sh
+build-cloverlint/clover-lint -p build-debug --write-barriers
+build-cloverlint/clover-lint -p build-debug --stale-values
+```
+
 Pass 1 reads the entire database to find definitions across translation
 units. File arguments select translation units for Pass 2. Warnings include
 an invalidating call site and its path to the VM entry point. To inspect a

@@ -16,6 +16,13 @@ namespace clang::tooling
 
 namespace cloverlint
 {
+    struct Selection
+    {
+        bool references = false;
+        bool barriers = false;
+        bool any() const { return references || barriers; }
+    };
+
     struct IndexedDefinition
     {
         FunctionId function;
@@ -49,6 +56,6 @@ namespace cloverlint
                               SavedASTs &asts,
                               const std::unordered_set<std::string> &filter);
     int check_saved_asts(const SavedASTs &asts, const CallGraph &graph,
-                         const SafepointAnalysis &analysis);
+                         const SafepointAnalysis &analysis, Selection enabled);
 }  // namespace cloverlint
 #endif

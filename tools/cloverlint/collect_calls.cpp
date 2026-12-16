@@ -55,13 +55,6 @@ namespace cloverlint
             }
         };
 
-        struct Selection
-        {
-            bool references = false;
-            bool barriers = false;
-            bool any() const { return references || barriers; }
-        };
-
         struct Check
         {
             const CallGraph &graph;
@@ -599,7 +592,7 @@ namespace cloverlint
     }
 
     int check_saved_asts(const SavedASTs &asts, const CallGraph &graph,
-                         const SafepointAnalysis &analysis)
+                         const SafepointAnalysis &analysis, Selection enabled)
     {
         // Until reference validity adopts indirect calls, only the store
         // analysis propagates them through the direct call graph.
@@ -608,9 +601,10 @@ namespace cloverlint
         for(auto &unit: asts.units)
         {
             auto select = [&](const IndexedDefinition &entry) {
-                return Selection{.references =
-                                     analysis.may_safepoint(entry.function),
-                                 .barriers = entry.stores.any()};
+                return Selection{
+                    .references = enabled.references &&
+                                  analysis.may_safepoint(entry.function),
+                    .barriers = enabled.barriers && entry.stores.any()};
             };
             if(std::ranges::none_of(unit.definitions, &Selection::any, select))
                 continue;
