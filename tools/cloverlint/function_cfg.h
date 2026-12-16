@@ -46,6 +46,8 @@ namespace cloverlint
         llvm::SetVector<const clang::CFGBlock *> reachable;
         llvm::DenseMap<const clang::Expr *, FunctionId> calls;
 
+        llvm::DenseSet<const clang::Expr *> barrier_safepoints;
+
     private:
         llvm::DenseSet<const clang::Stmt *> unevaluated_;
         void exclude(const clang::Stmt *stmt);

@@ -11,7 +11,9 @@ namespace cloverlint
     class SafepointAnalysis
     {
     public:
-        explicit SafepointAnalysis(const CallGraph &graph);
+        explicit SafepointAnalysis(
+            const CallGraph &graph,
+            std::span<const FunctionId> extra_seeds = {});
         bool may_safepoint(FunctionId id) const { return reachable_[id]; }
         std::vector<CallEdge> explain(FunctionId id) const;
 

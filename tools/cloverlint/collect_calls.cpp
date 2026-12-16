@@ -66,6 +66,7 @@ namespace cloverlint
         {
             const CallGraph &graph;
             const SafepointAnalysis &analysis;
+            const SafepointAnalysis &barrier_analysis;
 
             std::optional<FunctionId> function(const std::string &key,
                                                const clang::FunctionDecl *)
@@ -310,13 +311,23 @@ namespace cloverlint
                 else
                 {
                     // The arguments of a noreturn call still have CFG elements.
-                    if(indirect || callee->isNoReturn())
+                    if(indirect)
+                    {
+                        if constexpr(std::is_same_v<Pass, Collect>)
+                            pass_.graph.mark_indirect(*caller);
+                        else
+                            flow.barrier_safepoints.insert(site.expr);
+                        return;
+                    }
+                    if(callee->isNoReturn())
                         return;
                     auto id = function(callee);
                     if(!id)
                         return;
                     if constexpr(std::is_same_v<Pass, Check>)
                     {
+                        if(pass_.barrier_analysis.may_safepoint(*id))
+                            flow.barrier_safepoints.insert(site.expr);
                         if(!pass_.analysis.may_safepoint(*id))
                             return;
                     }
@@ -590,6 +601,9 @@ namespace cloverlint
     int check_saved_asts(const SavedASTs &asts, const CallGraph &graph,
                          const SafepointAnalysis &analysis)
     {
+        // Until reference validity adopts indirect calls, only the store
+        // analysis propagates them through the direct call graph.
+        SafepointAnalysis barriers(graph, graph.indirect_callers());
         clang::PCHContainerOperations ops;
         for(auto &unit: asts.units)
         {
@@ -625,7 +639,7 @@ namespace cloverlint
             auto &context = ast->getASTContext();
             diagnostics->getClient()->BeginSourceFile(context.getLangOpts(),
                                                       &ast->getPreprocessor());
-            Check pass{graph, analysis};
+            Check pass{graph, analysis, barriers};
             CallGraphVisitor<Check> visitor(pass, context);
             bool complete = true;
             for(const auto &entry: unit.definitions)

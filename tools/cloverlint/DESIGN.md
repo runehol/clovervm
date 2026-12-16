@@ -3,14 +3,14 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Stages 1–3 and 4a–4d implemented. Indirect call resolution and VM-wide validation remain open. |
+| Status | Stages 1–3, 4a–4d and 5a implemented. Indirect call resolution and VM-wide validation remain open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
 CloverLint checks whether native C++ code uses a managed reference after a
 call that could have moved its referent. It infers which functions may reach
-a safepoint and explains how each reported call reaches one. The analysis
-runs independently of the normal CloverVM build and requires no VM changes.
+a safepoint and explains how each reported call reaches one. It also checks direct stores to traced heap fields for missing generational barriers.
+The tool runs independently of the normal CloverVM build and requires no VM changes.
 
 ## The first bug to find
 
@@ -69,7 +69,9 @@ All source lives under `tools/cloverlint/`.
 | `call_graph.h/.cpp` | Function identities, source locations and direct call edges |
 | `safepoint_analysis.h/.cpp` | Reverse reachability and witness paths |
 | `clover_types.h/.cpp` | Recognition of managed snapshots, immediate values and root accessors |
-| `stale_value_analysis.h/.cpp` | Control-flow analysis and diagnostics |
+| `stale_value_analysis.h/.cpp` | Reference validity and stale-use diagnostics |
+| `stable_uses.h` | Shared checks for local bindings exposed to unmodeled writes |
+| `write_barrier_analysis.h/.cpp` | Store candidates, generation sets and direct field diagnostics |
 | `tests/` | Positive and negative fixtures, including cross-translation-unit calls |
 
 ### Pass 1 — Call graph
@@ -118,7 +120,7 @@ edges until no new callers are discovered. Record the edge that first
 established each caller's effect so diagnostics can reconstruct a finite
 path even through recursive call graphs.
 
-**Proposed rule for both analyses.** Every evaluated indirect call may
+**Implemented for stores and proposed for reference validity.** Every evaluated indirect call may
 safepoint unless an explicit, reviewed contract proves that every possible
 target at that site is safe. This includes function pointers, calls
 through member pointers and virtual dispatch. Inventory filters only
@@ -390,6 +392,19 @@ A leaf setter can create an old-to-young edge without calling Python.
 Selection only determines which bodies to inspect. A diagnostic still
 requires a store to a traced slot.
 
+Stage 5a checks direct assignments to `Member` and `MemberHeapPtr` fields,
+including wrapper copies. The constructor's own initialization is private.
+Stores through another receiver during construction still need proof.
+The analysis models the proposed allocator guarantee even while the runtime
+checks are empty. It uses today's nursery route for movable types and both
+placements when routing is unknown. If that route changes, update this
+classification with the allocator. A missing trait on a known heap class
+uses the proposed default. Unknown concrete types get no such guarantee.
+
+The first slice tracks local generation sets. Helper effects, identity
+relations, generation tests, backing storage and bulk writes remain later
+work. A standalone pre-store check therefore cannot yet suppress a warning.
+
 ### Generation and identity tracking
 
 Run a separate forward fixed-point analysis over `FunctionCFG`, sharing
@@ -654,7 +669,7 @@ Float allocation policy unchanged while establishing the regression.
 
 Follow the [proposed analysis](#generational-write-barriers-proposed).
 
-- [ ] 5a. Index store candidates and check direct traced field stores,
+- [x] 5a. Index store candidates and check direct traced field stores,
       including initialization and copy assignment. Test a translation
       unit with only leaf setters, scalar fields and stack-local wrappers.
       Cover both trait values, both ordinary placements and their union.

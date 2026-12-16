@@ -1,7 +1,8 @@
 #include "write_barrier_analysis.h"
 #include "clover_types.h"
+#include "stable_uses.h"
 
-#include <clang/AST/ASTContext.h>
+#include <bitset>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/PrettyPrinter.h>
 #include <llvm/Support/raw_ostream.h>
@@ -39,6 +40,200 @@ namespace cloverlint
             return record;
         }
 
+        // The contract is expressed by constexpr members. Inspect the concrete
+        // type, including inherited placement policy, without running VM code.
+        const Expr *property(const CXXRecordDecl *record, llvm::StringRef name)
+        {
+            if(!record || !record->hasDefinition())
+                return nullptr;
+            record = record->getDefinition();
+            auto &ctx = record->getASTContext();
+            for(auto *decl: record->lookup(&ctx.Idents.get(name)))
+                if(auto *var = llvm::dyn_cast<VarDecl>(decl);
+                   var && var->isConstexpr())
+                    return var->getInit();
+            for(const auto &base: record->bases())
+                if(auto *value =
+                       property(base.getType()->getAsCXXRecordDecl(), name))
+                    return value;
+            return nullptr;
+        }
+
+        enum class Placement
+        {
+            Nursery,
+            Stable,
+            Either
+        };
+
+        Placement placement(const CXXRecordDecl *record)
+        {
+            auto *expr = property(record, "mobility");
+            auto *ref =
+                expr ? llvm::dyn_cast<DeclRefExpr>(expr->IgnoreParenImpCasts())
+                     : nullptr;
+            if(ref && llvm::isa<EnumConstantDecl>(ref->getDecl()))
+            {
+                auto name = ref->getDecl()->getQualifiedNameAsString();
+                if(name == "cl::Mobility::Stable")
+                    return Placement::Stable;
+                // Today's ThreadState routes movable objects to the nursery.
+                if(name == "cl::Mobility::Movable")
+                    return Placement::Nursery;
+            }
+            return Placement::Either;
+        }
+
+        using Generations = std::bitset<4>;
+        constexpr Generations immediate{1}, young{2}, old{4}, remembered{8};
+        const Generations unknown = immediate | young | old | remembered;
+
+        Generations fresh(const CXXRecordDecl *record)
+        {
+            if(!record || !record->hasDefinition() || !is_heap_object(record))
+                return young | old | remembered;
+            auto where = placement(record);
+            if(where == Placement::Nursery)
+                return young;
+            Generations stable = remembered;
+            if(auto *trait =
+                   property(record, "may_initialize_young_references"))
+            {
+                bool value;
+                if(!trait->EvaluateAsBooleanCondition(value,
+                                                      record->getASTContext()))
+                    stable |= old;
+                else if(!value)
+                    stable = old;
+            }
+            return where == Placement::Stable ? stable : stable | young;
+        }
+
+        bool allocation(const FunctionDecl *fn)
+        {
+            if(!fn || !fn->getIdentifier() ||
+               !fn->getTemplateSpecializationArgs())
+                return false;
+            auto name = fn->getName();
+            if(name != "make_internal_raw" && name != "make_internal_value" &&
+               name != "make_object_raw" && name != "make_object_value" &&
+               name != "make_object_raw_with_initial_shape" &&
+               name != "make_object_value_with_initial_shape")
+                return false;
+            if(auto *method = llvm::dyn_cast<CXXMethodDecl>(fn))
+                return method->getParent()->getQualifiedNameAsString() ==
+                       "cl::ThreadState";
+            return fn->getQualifiedNameAsString() == "cl::" + name.str();
+        }
+
+        struct Fact
+        {
+            Generations possible = unknown;
+            const Expr *lost_at = nullptr;
+        };
+
+        // Missing bindings have no proof. At joins only bindings present on
+        // every incoming path survive, with the union of their possibilities.
+        struct State
+        {
+            llvm::DenseMap<const VarDecl *, Fact> locals;
+            void safepoint(const Expr *call)
+            {
+                for(auto &[var, fact]: locals)
+                {
+                    auto &states = fact.possible;
+                    if((states & (young | old | remembered)).none())
+                        continue;
+                    if((states & old).none())
+                        fact.lost_at = call;
+                    states |= old | remembered;
+                }
+            }
+        };
+
+        bool merge(State &input, const State &incoming)
+        {
+            bool changed = false;
+            llvm::SmallVector<const VarDecl *> forget;
+            for(auto &[var, fact]: input.locals)
+            {
+                auto it = incoming.locals.find(var);
+                if(it == incoming.locals.end())
+                {
+                    forget.push_back(var);
+                    continue;
+                }
+                auto &other = it->second;
+                auto joined = fact.possible | other.possible;
+                if(joined != fact.possible)
+                {
+                    if((fact.possible & old).none())
+                        fact.lost_at = other.lost_at;
+                    fact.possible = joined;
+                    changed = true;
+                }
+            }
+            for(auto *var: forget)
+                input.locals.erase(var);
+            return changed || !forget.empty();
+        }
+
+        Fact evaluate(const State &state, const Expr *expr)
+        {
+            if(!expr)
+                return {};
+            expr = copy_source(expr);
+            if(auto *cleanup = llvm::dyn_cast<ExprWithCleanups>(expr))
+                return evaluate(state, cleanup->getSubExpr());
+            auto type = expr->getType();
+            if(type->isNullPtrType() ||
+               classify(type) == ReferenceKind::Immediate)
+                return {immediate};
+            if(auto *ref = llvm::dyn_cast<DeclRefExpr>(expr))
+                if(auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl()))
+                    if(auto it = state.locals.find(var);
+                       it != state.locals.end())
+                        return it->second;
+            if(auto *cond = llvm::dyn_cast<ConditionalOperator>(expr))
+                return {evaluate(state, cond->getTrueExpr()).possible |
+                        evaluate(state, cond->getFalseExpr()).possible};
+            // Dereferencing a pointer-to-pointer reads a different identity.
+            if(auto *op = llvm::dyn_cast<UnaryOperator>(expr);
+               op && op->getOpcode() == UO_Deref &&
+               is_heap_object(type->getAsCXXRecordDecl()))
+                return evaluate(state, op->getSubExpr());
+            if(auto *call = llvm::dyn_cast<CallExpr>(expr))
+            {
+                auto *fn = call->getDirectCallee();
+                if(auto *method = llvm::dyn_cast_or_null<CXXMethodDecl>(fn);
+                   method && method->isStatic() && method->getIdentifier() &&
+                   method->getName() == "none" &&
+                   method->getParent()->getQualifiedNameAsString() ==
+                       "cl::Optional")
+                    return {immediate};
+                if(allocation(fn))
+                    return {fresh(payload(type))};
+                if(has_stable_result(call))
+                {
+                    auto *method = llvm::dyn_cast<CXXMethodDecl>(fn);
+                    if(method && method->isStatic() &&
+                       (method->getParent()->getQualifiedNameAsString() ==
+                            "cl::Value" ||
+                        method->getParent()->getQualifiedNameAsString() ==
+                            "cl::TValue"))
+                        return {immediate};
+                    return {old | remembered};
+                }
+                if(auto *source = identity_source(call))
+                    return evaluate(state, source);
+            }
+            if(auto *record = payload(type);
+               record && is_heap_object(record) &&
+               placement(record) == Placement::Stable)
+                return {old | remembered | immediate};
+            return {};
+        }
+
         struct Write
         {
             const Expr *target;
@@ -67,7 +262,23 @@ namespace cloverlint
         {
             const FunctionDecl &fn;
             const FunctionCFG &flow;
-            void diagnose(const MemberExpr *target, const Expr *value)
+            detail::StableUses uses;
+
+            void bind(State &state, const VarDecl *var, const Expr *value)
+            {
+                if(!var || !var->hasLocalStorage() ||
+                   var->getType()->isReferenceType() ||
+                   classify(var->getType()) != ReferenceKind::Snapshot)
+                    return;
+                auto fact = evaluate(state, value);
+                if(fact.possible == unknown || !uses.allows(var))
+                    state.locals.erase(var);
+                else
+                    state.locals[var] = fact;
+            }
+
+            void diagnose(const State &state, const MemberExpr *target,
+                          const Expr *value)
             {
                 auto *field =
                     llvm::dyn_cast<FieldDecl>(target->getMemberDecl());
@@ -86,6 +297,10 @@ namespace cloverlint
                        var && var->hasLocalStorage() &&
                        var->getType()->isRecordType())
                         return;
+                auto owner = evaluate(state, base);
+                if((owner.possible & old).none() ||
+                   (evaluate(state, value).possible & young).none())
+                    return;
                 auto &ctx = fn.getASTContext();
                 auto &diag = ctx.getDiagnostics();
                 auto warning = diag.getCustomDiagID(
@@ -97,22 +312,75 @@ namespace cloverlint
                 value->printPretty(out, nullptr, ctx.getPrintingPolicy());
                 diag.Report(target->getMemberLoc(), warning)
                     << field->getQualifiedNameAsString() << child;
+                if(owner.lost_at)
+                {
+                    auto note = diag.getCustomDiagID(
+                        DiagnosticsEngine::Note,
+                        "possible safepoint here can promote the owner or "
+                        "clear its remembered state");
+                    diag.Report(owner.lost_at->getExprLoc(), note);
+                }
+            }
+
+            void transfer(const CFGBlock &block, State &state, bool report)
+            {
+                for(const auto &element: block)
+                {
+                    auto *stmt = flow.statement(element);
+                    if(!stmt)
+                        continue;
+                    if(auto *expr = llvm::dyn_cast<Expr>(stmt);
+                       expr && flow.barrier_safepoints.contains(expr))
+                        state.safepoint(expr);
+                    if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
+                    {
+                        for(auto *d: decl->decls())
+                            if(auto *var = llvm::dyn_cast<VarDecl>(d))
+                                bind(state, var, var->getInit());
+                    }
+                    else if(auto op = write(stmt))
+                    {
+                        if(auto *ref = llvm::dyn_cast<DeclRefExpr>(op->target))
+                            bind(state, llvm::dyn_cast<VarDecl>(ref->getDecl()),
+                                 op->value);
+                        else if(report)
+                            if(auto *target =
+                                   llvm::dyn_cast<MemberExpr>(op->target))
+                                diagnose(state, target, op->value);
+                    }
+                }
             }
 
         public:
             StoreCheck(const FunctionDecl &fn, const FunctionCFG &flow)
-                : fn(fn), flow(flow)
+                : fn(fn), flow(flow), uses(fn)
             {
             }
             void run()
             {
+                bool has_store = false;
                 for(auto *block: flow.reachable)
                     for(const auto &element: *block)
                         if(auto *stmt = flow.statement(element))
                             if(auto op = write(stmt))
-                                if(auto *target =
-                                       llvm::dyn_cast<MemberExpr>(op->target))
-                                    diagnose(target, op->value);
+                            {
+                                uses.record_assignment(stmt, op->target);
+                                if(llvm::isa<MemberExpr>(op->target) &&
+                                   slot(op->target->getType()))
+                                    has_store = true;
+                            }
+                if(!has_store)
+                    return;
+                std::vector<State> inputs(flow.cfg->getNumBlockIDs());
+                propagate(flow, inputs,
+                          [&](const CFGBlock &block, State &state) {
+                              transfer(block, state, false);
+                          });
+                for(auto *block: flow.reachable)
+                {
+                    auto state = inputs[block->getBlockID()];
+                    transfer(*block, state, true);
+                }
             }
         };
     }  // namespace

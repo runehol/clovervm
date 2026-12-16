@@ -5,7 +5,8 @@
 
 namespace cloverlint
 {
-    SafepointAnalysis::SafepointAnalysis(const CallGraph &graph)
+    SafepointAnalysis::SafepointAnalysis(
+        const CallGraph &graph, std::span<const FunctionId> extra_seeds)
         : reachable_(graph.size()), witness_(graph.size())
     {
         std::queue<FunctionId> pending;
@@ -18,6 +19,12 @@ namespace cloverlint
             }
         }
 
+        for(auto id: extra_seeds)
+            if(!reachable_[id])
+            {
+                reachable_[id] = true;
+                pending.push(id);
+            }
         // The first edge reaching a caller gives a shortest path to the seed.
         while(!pending.empty())
         {
