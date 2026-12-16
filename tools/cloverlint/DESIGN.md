@@ -3,14 +3,15 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Stages 1–3, 4a–4d and 5a implemented. Indirect call resolution and VM-wide validation remain open. |
+| Status | Standalone reference validity and write-barrier checks implemented. CI integration remains open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
-CloverLint checks whether native C++ code uses a managed reference after a
-call that could have moved its referent. It infers which functions may reach
-a safepoint and explains how each reported call reaches one. It also checks direct stores to traced heap fields for missing generational barriers.
-The tool runs independently of the normal CloverVM build and requires no VM changes.
+CloverLint checks native C++ code for stale references across safepoints
+and missing generational write barriers on traced heap stores. Both checks
+share the initial call graph and can [run independently](#build-and-invocation).
+The store analysis models the allocator and barrier contracts before
+minor collections are enabled.
 
 ## The first bug to find
 
@@ -51,12 +52,11 @@ need the initial parse and create no AST files.
 ```text
 compile_commands.json
     │
-    ├─ Pass 1   Extract call edges from reachable control-flow blocks
-    │           Propagate safepoint effects from run_interpreter
+    ├─ Pass 1   Index reachable calls and candidate stores
+    │           Propagate safepoint effects for each check
     │
-    └─ Pass 2   Load indexed definitions from serialized ASTs
-                Check reference uses on their control-flow graphs
-                Emit diagnostics with a witness path
+    └─ Pass 2   Load selected definitions from serialized ASTs
+                Check reference validity and traced stores on shared CFGs
 ```
 
 All source lives under `tools/cloverlint/`.
@@ -71,7 +71,8 @@ All source lives under `tools/cloverlint/`.
 | `clover_types.h/.cpp` | Recognition of managed snapshots, immediate values and root accessors |
 | `stale_value_analysis.h/.cpp` | Reference validity and stale-use diagnostics |
 | `stable_uses.h` | Shared checks for local bindings exposed to unmodeled writes |
-| `write_barrier_analysis.h/.cpp` | Store candidates, generation sets and direct field diagnostics |
+| `pointer_provenance.h` | Shared address traversal for lvalues and pointers |
+| `write_barrier_analysis.h/.cpp` | Store candidates, generation sets, barrier effects and traced destinations |
 | `tests/` | Positive and negative fixtures, including cross-translation-unit calls |
 
 ### Pass 1 — Call graph
@@ -128,8 +129,8 @@ control reporting and grant no exemptions.
 
 Record the call site as a safepoint in its enclosing function and propagate
 the effect to callers through the existing graph. End the diagnostic path
-at the indirect call when the target is unknown. Reference validity checks
-snapshots across that site. The write-barrier analysis applies the
+at the indirect call when the target is unknown. Reference validity still
+uses direct reachability from the interpreter seed. The write-barrier analysis applies the
 [ordinary safepoint transfer](#effects-of-a-safepointing-call), including
 loss of pair guarantees. Even an owner with a stable address can lose its
 remembered record.
@@ -353,7 +354,7 @@ inherits that guarantee. For sibling arguments, a local written in the
 same call cannot rely on its final value. Stability does not imply
 lifetime beyond the owning VM.
 
-## Generational write barriers (proposed)
+## Generational write barriers
 
 **Diagnose a mutator store to a traced heap slot if an unremembered old
 owner and a young child can coincide.** A direct assignment is valid when
@@ -459,6 +460,24 @@ The [growth regression](tests/barrier_storage.cpp) checks element
 initialization and publication independently, including a safepoint
 that invalidates the fresh allocation guarantee.
 
+### Property slots and extension handles
+
+`Object::inline_slot_base()` and `InlineSlotObject::inline_slot_base()`
+identify the receiver as the owner. For `OverflowSlots::slot_value_base()`,
+the overflow object owns the slots. When the two paths join, the pointer
+still reaches traced storage but loses its owner identity. Branch-local
+barriers can therefore be insufficient to prove a shared store safe.
+
+The [extension handle cursors](../../src/api/extension_handle.h)
+`clover_context::handle_chunk_next` and `handle_chunk_end` start in frame
+roots and can advance into heap chunks. Treat both as potentially traced,
+including a slot selected with post-increment. This can warn on a store
+that happens to target a frame. For a local `Value`, assigning `as.ptr`
+replaces its generation facts with those of the assigned pointer.
+[Linking a chunk](../../src/api/extension_handle.cpp) is safe because a
+stable `HandleChunk` cannot be young. Storing an arbitrary handle value
+has no such guarantee.
+
 ### Generation and identity tracking
 
 Run a separate forward fixed-point analysis over `FunctionCFG`, sharing
@@ -499,10 +518,12 @@ A conditional barrier for that child proves only the pair safe unless a
 separate fact establishes `Young`.
 
 An immortal object can own a young edge. Its address stability says
-nothing about its fields. Refine states on generation tests. Copies and
-identity-preserving conversions share facts. Reassignment rebinds the
-destination while other copies retain the original identity. Invalidate
-bindings that an unknown write through an alias could replace.
+nothing about its fields. Copies can carry generation facts, but a
+subsequent barrier only proves safety for the checked bindings.
+Reassignment invalidates pairs involving the rebound variable. Bindings
+exposed to unmodeled writes lose their proofs. General alias equivalence,
+generation-test refinement and tracking identities through root reloads
+remain deferred.
 
 ### Barrier effects
 
@@ -510,7 +531,7 @@ Map the [pre-store helpers](../../doc/generational-write-barriers.md#strategies-
 to the following effects.
 
 - **Owner-only check.** Replace `Old` with `OldRemembered`, preserving
-  other states. Every definite alias of the owner benefits.
+  other states for the checked owner.
 - **Conditional check.** Record the safe pair. If `Old` and `Young` can
   coincide, add `OldRemembered` to the owner's possibilities. Retain
   `Old` when the child might be non-young. A definitely young child
@@ -523,15 +544,8 @@ to the following effects.
 
 When a check may record an owner, conservatively treat every other
 tracked identity that may be `Old` as a possible alias. Add
-`OldRemembered` to its possibilities and retain `Old`. Only definite
-aliases share the checked owner's stronger guarantees. A possible alias
+`OldRemembered` to its possibilities and retain `Old`. A possible alias
 inherits neither an owner-wide guarantee nor a safe pair.
-
-For example, suppose a branch establishes that `p` is exactly `Old`.
-After `ensure_write_barrier(thread, q)`, a test of `p` for `OldRemembered`
-can succeed if `p == q`. Keep that branch reachable. If `p != q`, an
-unchecked young store through `p` can still be unsafe. Apply the same
-widening when a non-safepointing helper may remember an unknown owner.
 
 At joins, union possible states and intersect guaranteed pairs after
 matching identities on incoming edges. Iterate loop backedges to a fixed
@@ -553,10 +567,10 @@ object after promotion, making it `OldRemembered` before returning.
 
 For a set of incoming states, take the union of the corresponding rows.
 An old object stays old, but its remembered status can change in either
-direction. Discard pair guarantees across the call. Apply the updated
-states to every alias and to reloads from roots holding the same object.
-If the call may replace the rooted value, use the possible states of the
-replacement too. Reference validity checks stale snapshots independently.
+direction. Discard pair guarantees and update tracked local generation
+facts across the call. A root reload without a known identity starts
+with the possibilities allowed by its type. Reference validity checks
+stale snapshots independently.
 
 With the default trait, an ordinary owner of unknown placement starts
 in `{Young, OldRemembered}`.
@@ -578,13 +592,15 @@ dict.cpp:2323: note: call may reach a safepoint here via cl::ThreadState::test_e
     CL_TRY(thread->test_equal(candidate_key.value(), key));
 ```
 
-For a proposed write-barrier diagnostic, point to the store and identify
-the owner and child. Explain why the owner may be unremembered and the
-child may be young. If a safepoint invalidated a prior guarantee, cite
-that call. A leaf setter can need a barrier without any invalidating call.
+Write-barrier warnings identify a field or traced element and explain
+the possible old-to-young edge. A note can identify the safepoint that
+lost an owner-wide guarantee. A leaf setter needs no invalidating call.
+Header definitions and template instantiations can report the same source
+location repeatedly. Keep the raw log when comparing specializations.
 
-Report missing translation units, unresolved calls and unsupported constructs
-separately. A clean run covers only the paths and types analyzed.
+A clean scan only covers recognized destinations. In particular, the
+analysis does not derive traced slots from arbitrary custom scanners such
+as the descriptor-name visitor in [Shape](../../src/object_model/shape.h).
 
 ## Build and invocation
 
@@ -679,7 +695,9 @@ exercises the executable on a separate two-file compilation database.
 Fixtures cover overloads, internal linkage, lambda call operators, template
 specializations, discarded branches and driver failures. The stale-value
 fixture checks the line and kind of each warning, rejects extra warnings
-and runs again without the interpreter seed. GoogleTest is
+and runs again without the interpreter seed. The barrier fixtures check
+expected store locations and safepoint notes, reject extra warnings and
+compare the separate checks against combined output. GoogleTest is
 fetched when testing is enabled. Use `-DBUILD_TESTING=OFF` for a tool-only
 build. CloverLint changes do not require the VM test suite.
 
@@ -728,41 +746,50 @@ Float allocation policy unchanged while establishing the regression.
       Test a callback, a virtual call, propagation through a direct wrapper
       and a reviewed non-safepointing control. Verify that a callback can
       invalidate both a snapshot and an earlier owner-only check.
-- [ ] Run across the VM and assess missed hazards and false positives.
+- [ ] Reassess VM stale-value diagnostics after enabling indirect calls for reference validity.
 
 ### 5. Write barriers
 
-Follow the [proposed analysis](#generational-write-barriers-proposed).
+See [generational write barriers](#generational-write-barriers) for the
+implemented checks and their assumptions.
 
-- [x] 5a. Index store candidates and check direct traced field stores,
-      including initialization and copy assignment. Test a translation
-      unit with only leaf setters, scalar fields and stack-local wrappers.
-      Cover both trait values, both ordinary placements and their union.
-      Accept direct initialization under the default guarantee and test
-      its loss at a safepoint. For an exempt string, accept the old shape
-      and flag an unchecked young overflow pointer when the string may
-      be old. Test the fresh result as a child of an unrelated old owner
-      and keep interned results outside the ordinary allocation contract.
-- [ ] 5b. Model both barrier effects and all three strategies. Test wrong
-      owners, different children, definitely young children, aliases,
-      reassignment, branch joins, loops and root reloads across calls.
-      Test that a possible alias keeps the remembered branch reachable
-      while an unchecked young store through that alias still warns.
-      Cover promotion followed by mutation and cleared remembered records.
-- [x] 5d.1. Recognize the embedded `barrier_store` overloads. Test both
-      slot types, nested structures, the owner and child argument positions,
-      and lookalike helpers with mismatched field or payload types.
-- [x] 5d.5. Check embedded backing assignments and individual writes
-      through pointers into dynamically traced arrays.
-- [x] 5d.6. Check pointer-to-member writes, aggregate construction and
-      bulk copies into traced storage. Cover pair and owner guarantees,
-      fresh allocation, safepoints and raw byte destinations.
-- [ ] 5d. Follow [list](../../src/builtin_types/list.h) stores through
-      [`ValueArray<Value>`](../../src/object_model/vm_array.h) into the
-      [traced backing span](../../src/object_model/vm_array_backing.h).
-      Check aliased writes, append and bulk copies. Verify that protecting
-      only one of the [two destinations during growth](../../doc/generational-write-barriers.md#backing-storage-and-bulk-stores)
-      still reports an unsafe store to the other.
+- [x] 5a. Index store candidates independently of safepoint reachability.
+      Check direct traced fields, fresh allocation and loss of safety at
+      a possible collection, including indirect calls.
+- [x] 5b. Model owner-wide and conditional checks and all three strategies.
+      Test wrong owners, different children, young-child strengthening,
+      reassignment, joins, loops and intervening safepoints.
+- [x] 5d.1. Recognize embedded `barrier_store` overloads. Verify both slot
+      types, nested structures, argument positions and lookalike helpers.
+- [x] 5d.2–5d.4. Pass the containing owner through backing replacement in
+      [ValueArray, RawArray and HeapPtrArray](../../src/object_model/vm_array.h).
+      Protect both destinations of a backing swap.
+- [x] 5d.5. Check embedded backing assignments and writes through traced
+      element pointers. Test the [two growth destinations](../../doc/generational-write-barriers.md#backing-storage-and-bulk-stores)
+      independently in the [storage fixture](tests/barrier_storage.cpp).
+- [x] 5d.6. Check member pointers, aggregate construction, `memcpy` and
+      `memmove`. Exclude raw byte destinations and proven empty copies.
+- [x] 5d.7. Model inline and overflow properties with conservative joins.
+- [x] 5d.8. Recognize extension handle cursors and test stable links
+      against movable and unknown children.
+- [x] Compare the barrier-only VM scan with the previous 41 store sites.
+
+At `fbc01112`, `--write-barriers` reported 656 warnings at 44 distinct
+source locations across 155 VM C++ translation units. All previous
+locations remained. The three additions were handle allocation, inline
+property initialization and the joined inline/overflow property store.
+Each location still needs individual triage.
+
+The scan excluded assembly inputs. For Clang 23 template deduction,
+the compilation commands for `aarch64_assembler.cpp` and
+`aarch64_cfg_emitter.cpp` selected a scan-only copy of
+`aarch64_assembler.h` with dependent source register types wrapped in
+`std::type_identity_t`. The runtime header was unchanged.
+
+Deferred analysis includes general alias and root identity tracking,
+generation tests, custom scanners and branch-specific guarantees after
+different owners join. Helper effects use explicit contracts. Runtime
+barrier insertion and collector policy remain separate work.
 
 ### 6. Continuous verification
 

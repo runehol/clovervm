@@ -16,7 +16,7 @@ currently skip generation checks and recording. Both direct and embedded
 `barrier_store` overloads perform the requested store. Debug builds check
 containment for embedded fields. Minor collections require
 the barrier effects described below. The construction protocol and
-bootstrap policy remain proposed. [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers-proposed)
+bootstrap policy remain proposed. [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers)
 describes how to check this contract statically.
 
 ## Store invariant
