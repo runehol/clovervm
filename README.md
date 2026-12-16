@@ -68,6 +68,27 @@ ninja -C build-release all
 On native AArch64 builds, add `-DCLOVERVM_ENABLE_JIT=ON` to the CMake command to
 enable JIT tiering. It is disabled by default.
 
+## Advisory clang-tidy
+
+After configuring the Debug build, run the seven checks in
+[`.clang-tidy`](.clang-tidy) against the CMake compilation database:
+
+```sh
+python3 tools/run_clang_tidy.py
+```
+
+The pass scans first-party C++ sources, reports repeated header warnings once,
+and exits successfully when there are only advisory findings. A failed
+analysis, including a Clang parse error, produces a nonzero exit status.
+Use `--clang-tidy /path/to/clang-tidy` to select an LLVM installation.
+
+To include the standalone [CloverLint build](tools/cloverlint/DESIGN.md), configure
+it with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` and pass both build directories:
+
+```sh
+python3 tools/run_clang_tidy.py build-debug build-cloverlint
+```
+
 ## Benchmarking
 
 Google Benchmark microbenchmarks compare CloverVM and CPython on the same

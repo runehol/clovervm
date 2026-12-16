@@ -1,0 +1,11 @@
+Checks: >
+  -*,
+  bugprone-assert-side-effect,
+  bugprone-dangling-handle,
+  bugprone-inaccurate-erase,
+  bugprone-raw-memory-call-on-non-trivial-type,
+  bugprone-suspicious-memset-usage,
+  bugprone-unused-raii,
+  bugprone-use-after-move
+WarningsAsErrors: ''
+SystemHeaders: false
