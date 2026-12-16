@@ -1014,6 +1014,8 @@ TEST(BumpHeap, SlabVisitorFollowsMoveAndRelease)
     std::vector<SlabAllocator *> visited;
     auto record = [&](SlabAllocator &slab) { visited.push_back(&slab); };
     BumpHeap moved(std::move(heap));
+    // The moved-from heap has no slabs to visit.
+    // NOLINTNEXTLINE(bugprone-use-after-move)
     heap.visit_slabs(record);
     EXPECT_TRUE(visited.empty());
 
@@ -1094,6 +1096,8 @@ TEST(BumpHeap, MoveAssignmentReturnsTheDestinationsOldSlabs)
         EXPECT_EQ(1u, destination_pool.empty_slab_cache_size_for_testing());
         EXPECT_EQ(old_destination_slab, destination_pool.acquire_slab());
         EXPECT_EQ(0u, source_pool.empty_slab_cache_size_for_testing());
+        // The moved-from heap has zero reserved bytes.
+        // NOLINTNEXTLINE(bugprone-use-after-move)
         EXPECT_EQ(0u, source.bytes_reserved_for_testing());
         source.release_slabs();
 
