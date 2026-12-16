@@ -4057,7 +4057,7 @@ namespace cl
             ++pos_or_kw_idx)
         {
             int32_t parameter_node_idx = pos_or_kw[pos_or_kw_idx];
-            fun_obj.function_keyword_remap().add(
+            fun_obj.add_keyword_binding(
                 ast_string_constant(av, parameter_node_idx),
                 static_cast<uint16_t>(posonly.size() + pos_or_kw_idx));
         }
@@ -4067,7 +4067,7 @@ namespace cl
         for(uint32_t kwonly_idx = 0; kwonly_idx < kwonly.size(); ++kwonly_idx)
         {
             int32_t parameter_node_idx = kwonly[kwonly_idx];
-            fun_obj.function_keyword_remap().add(
+            fun_obj.add_keyword_binding(
                 ast_string_constant(av, parameter_node_idx),
                 static_cast<uint16_t>(first_kwonly_idx + kwonly_idx));
         }

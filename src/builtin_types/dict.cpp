@@ -2781,7 +2781,7 @@ namespace cl
             }
             idx = entries.size();
             *entry = idx;
-            entries.emplace_back(key.raw_value(), value, hash);
+            entries.emplace_back(this, key.raw_value(), value, hash);
             ++n_valid_entries;
         }
         else
@@ -2875,8 +2875,9 @@ namespace cl
             hash_table[hash_idx] = static_cast<int32_t>(write_idx);
             ++write_idx;
         }
-        entries.resize(write_idx, Entry(Value::not_present(), Value::None(),
-                                        TValue<SMI>::from_smi(0)));
+        entries.resize(this, write_idx,
+                       Entry(Value::not_present(), Value::None(),
+                             TValue<SMI>::from_smi(0)));
         assert(entries.size() == n_valid_entries);
     }
 

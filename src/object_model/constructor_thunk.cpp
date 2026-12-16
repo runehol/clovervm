@@ -91,7 +91,7 @@ namespace cl
             {
                 continue;
             }
-            code.function_keyword_remap().add(
+            code.add_keyword_binding(
                 TValue<String>::from_value_assumed(
                     source_code->function_keyword_remap.name_at(remap_idx)),
                 uint16_t(source_parameter_idx - 1));

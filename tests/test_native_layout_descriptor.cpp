@@ -1476,10 +1476,18 @@ TEST(NativeLayoutDescriptor, ValueArrayBackingStoresLargeCellCount)
 
 TEST(NativeLayoutDescriptor, ValueArrayRejectsBackingCellCountOutsideSmiRange)
 {
-    ValueArray<TwoValueCells> array;
+    // The cell count must overflow before allocation or publication.
+    struct Owner : HeapObject
+    {
+        Owner() : HeapObject(NativeLayoutId::TestOnly) {}
+        ValueArray<TwoValueCells> array;
+    } owner;
 
     EXPECT_DEATH(
-        { array.reserve(static_cast<size_t>(value_smi_max) / 2 + 1); },
+        {
+            owner.array.reserve(&owner,
+                                static_cast<size_t>(value_smi_max) / 2 + 1);
+        },
         "VM value array backing cell count exceeds SMI range");
 }
 

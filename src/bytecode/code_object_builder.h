@@ -272,10 +272,10 @@ namespace cl
             return code_obj->function_signature;
         }
 
-        FunctionKeywordRemap &function_keyword_remap()
+        void add_keyword_binding(TValue<String> name, uint16_t parameter_idx)
         {
             assert_not_finalized();
-            return code_obj->function_keyword_remap;
+            code_obj->function_keyword_remap.add(code_obj, name, parameter_idx);
         }
 
         uint32_t get_padded_n_parameters() const

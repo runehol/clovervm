@@ -65,7 +65,7 @@ namespace cl
     int32_t Scope::allocate_named_slot(TValue<String> key)
     {
         int32_t slot_idx = slot_names.size();
-        slot_names.emplace_back(key.raw_value());
+        slot_names.emplace_back(this, key.raw_value());
         append_entry(slot_idx);
         return slot_idx;
     }
@@ -111,7 +111,7 @@ namespace cl
     {
         for(size_t i = 0; i < n_slots; ++i)
         {
-            slot_names.emplace_back(Value::None());
+            slot_names.emplace_back(this, Value::None());
         }
     }
 
