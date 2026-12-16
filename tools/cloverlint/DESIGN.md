@@ -404,9 +404,14 @@ uses the proposed default. Unknown concrete types get no such guarantee.
 Stage 5b.1 recognizes the two-argument `cl::ensure_write_barrier` on
 `this` and tracked local pointers, including parameters. The guarantee
 must hold on every incoming path. Rebinding the pointer replaces its
-facts, and a possible safepoint can invalidate the guarantee. Conditional
-checks, combined stores, alias relationships, generation tests, backing
-storage and bulk writes remain later work.
+facts, and a possible safepoint can invalidate the guarantee.
+
+Stage 5b.2 recognizes all three strategies on the standalone child-taking
+overloads. A pair is keyed by the two checked bindings. Rebinding either
+one drops that pair. At a join only pairs proved on every incoming path
+survive. A possible safepoint clears all pairs. Combined stores, alias
+relationships, generation tests, backing storage and bulk writes remain
+later work.
 
 ### Generation and identity tracking
 

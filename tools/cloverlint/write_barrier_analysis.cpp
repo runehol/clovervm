@@ -5,6 +5,7 @@
 #include <bitset>
 #include <clang/AST/DeclTemplate.h>
 #include <clang/AST/PrettyPrinter.h>
+#include <llvm/ADT/DenseSet.h>
 #include <llvm/Support/raw_ostream.h>
 #include <optional>
 #include <string>
@@ -126,16 +127,22 @@ namespace cloverlint
             return fn->getQualifiedNameAsString() == "cl::" + name.str();
         }
 
-        bool owner_barrier(const CallExpr *call)
+        enum class BarrierEffect
+        {
+            None,
+            Owner,
+            Pair
+        };
+
+        BarrierEffect barrier_effect(const CallExpr *call)
         {
             auto *fn = call->getDirectCallee();
             if(!fn || !fn->getIdentifier() ||
                fn->getName() != "ensure_write_barrier" ||
                fn->getQualifiedNameAsString() != "cl::ensure_write_barrier" ||
-               fn->getNumParams() != 2 || fn->isVariadic() ||
-               fn->getTemplatedKind() != FunctionDecl::TK_NonTemplate ||
+               fn->getNumParams() < 2 || fn->isVariadic() ||
                !fn->getReturnType()->isVoidType())
-                return false;
+                return BarrierEffect::None;
             auto pointer_to = [&](unsigned index, llvm::StringRef name) {
                 auto type = fn->getParamDecl(index)->getType();
                 if(!type->isPointerType())
@@ -145,9 +152,58 @@ namespace cloverlint
                 return record && !pointee.hasQualifiers() &&
                        record->getQualifiedNameAsString() == name;
             };
-            return pointer_to(0, "cl::ThreadState") &&
-                   pointer_to(1, "cl::HeapObject");
+            if(!pointer_to(0, "cl::ThreadState") ||
+               !pointer_to(1, "cl::HeapObject"))
+                return BarrierEffect::None;
+            if(fn->getNumParams() == 2 &&
+               fn->getTemplatedKind() == FunctionDecl::TK_NonTemplate)
+                return BarrierEffect::Owner;
+
+            auto *args = fn->getTemplateSpecializationArgs();
+            if(fn->getNumParams() != 3 || !args || args->size() == 0)
+                return BarrierEffect::None;
+            // The pointer overload takes HeapObject*. The tagged overload
+            // deduces a second template argument for the child passed by value.
+            if(args->size() == 1)
+            {
+                if(!pointer_to(2, "cl::HeapObject"))
+                    return BarrierEffect::None;
+            }
+            else
+            {
+                auto type = fn->getParamDecl(2)->getType();
+                auto *record = type->getAsCXXRecordDecl();
+                if(args->size() != 2 ||
+                   args->get(1).getKind() != TemplateArgument::Type ||
+                   !fn->getASTContext().hasSameType(type,
+                                                    args->get(1).getAsType()) ||
+                   !record ||
+                   (classify(type) == ReferenceKind::Untracked &&
+                    record->getQualifiedNameAsString() != "cl::Optional"))
+                    return BarrierEffect::None;
+            }
+
+            // Read the strategy by name, independent of enum ordinals.
+            const auto &arg = args->get(0);
+            if(arg.getKind() != TemplateArgument::Integral)
+                return BarrierEffect::None;
+            auto *strategy = arg.getIntegralType()->getAsEnumDecl();
+            if(strategy &&
+               strategy->getQualifiedNameAsString() == "cl::BarrierStrategy")
+                for(auto *item: strategy->enumerators())
+                    if(item->getInitVal() == arg.getAsIntegral())
+                    {
+                        if(item->getName() == "OwnerOnly")
+                            return BarrierEffect::Owner;
+                        if(item->getName() == "OwnerFirst" ||
+                           item->getName() == "ChildFirst")
+                            return BarrierEffect::Pair;
+                    }
+            return BarrierEffect::None;
         }
+
+        using Binding = const VarDecl *;
+        using Pair = std::pair<Binding, Binding>;
 
         struct Fact
         {
@@ -161,10 +217,11 @@ namespace cloverlint
         {
             // The implicit receiver has no VarDecl. Give it the same join
             // and safepoint rules as every other local binding.
-            static constexpr const VarDecl *receiver = nullptr;
-            llvm::DenseMap<const VarDecl *, Fact> locals;
+            static constexpr Binding receiver = nullptr;
+            llvm::DenseMap<Binding, Fact> locals;
+            llvm::DenseSet<Pair> safe_pairs;
 
-            void remember(const VarDecl *owner, Fact fact)
+            void remember(Binding owner, Fact fact, BarrierEffect effect)
             {
                 if((fact.possible & old).any())
                 {
@@ -173,14 +230,18 @@ namespace cloverlint
                     for(auto &[var, other]: locals)
                         if((other.possible & old).any())
                             other.possible |= remembered;
-                    fact.possible = (fact.possible & ~old) | remembered;
+                    fact.possible |= remembered;
+                    if(effect == BarrierEffect::Owner)
+                        fact.possible &= ~old;
                 }
-                fact.lost_at = nullptr;
+                if(effect == BarrierEffect::Owner)
+                    fact.lost_at = nullptr;
                 locals[owner] = fact;
             }
 
             void safepoint(const Expr *call)
             {
+                safe_pairs.clear();
                 for(auto &[var, fact]: locals)
                 {
                     auto &states = fact.possible;
@@ -195,7 +256,8 @@ namespace cloverlint
 
         bool merge(State &input, const State &incoming)
         {
-            bool changed = false;
+            bool changed = input.safe_pairs.remove_if(
+                [&](Pair pair) { return !incoming.safe_pairs.contains(pair); });
             llvm::SmallVector<const VarDecl *> forget;
             for(auto &[var, fact]: input.locals)
             {
@@ -311,8 +373,13 @@ namespace cloverlint
             void bind(State &state, const VarDecl *var, const Expr *value)
             {
                 if(!var || !var->hasLocalStorage() ||
-                   var->getType()->isReferenceType() ||
-                   classify(var->getType()) != ReferenceKind::Snapshot)
+                   var->getType()->isReferenceType())
+                    return;
+                // Pair proofs also cover tagged types without generation facts.
+                state.safe_pairs.remove_if([&](Pair pair) {
+                    return pair.first == var || pair.second == var;
+                });
+                if(classify(var->getType()) != ReferenceKind::Snapshot)
                     return;
                 auto fact = evaluate(state, value);
                 if(fact.possible == unknown || !uses.allows(var))
@@ -321,19 +388,46 @@ namespace cloverlint
                     state.locals[var] = fact;
             }
 
-            void check_owner(State &state, const Expr *arg)
+            // A present null binding denotes this. An absent binding has
+            // no reusable identity (for example a field load).
+            std::optional<Binding> binding(const Expr *expr)
             {
-                auto *base = arg->IgnoreParenImpCasts();
+                auto *base = copy_source(expr);
                 if(llvm::isa<CXXThisExpr>(base))
-                    state.remember(State::receiver, evaluate(state, base));
-                else if(auto *ref = llvm::dyn_cast<DeclRefExpr>(base))
+                    return State::receiver;
+                auto *ref = llvm::dyn_cast<DeclRefExpr>(base);
+                auto *var =
+                    ref ? llvm::dyn_cast<VarDecl>(ref->getDecl()) : nullptr;
+                if(!var || var->getDeclContext() != &fn ||
+                   !var->hasLocalStorage() ||
+                   var->getType()->isReferenceType() || !uses.allows(var))
+                    return std::nullopt;
+                return var;
+            }
+
+            void apply_barrier(State &state, const CallExpr *call)
+            {
+                auto effect = barrier_effect(call);
+                if(effect == BarrierEffect::None)
+                    return;
+                auto *base = call->getArg(1);
+                auto owner = binding(base);
+                if(!owner)
+                    return;
+                if(effect == BarrierEffect::Pair)
                 {
-                    auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl());
-                    if(var && var->getDeclContext() == &fn &&
-                       var->hasLocalStorage() &&
-                       var->getType()->isPointerType() && uses.allows(var))
-                        state.remember(var, evaluate(state, base));
+                    auto *value = call->getArg(2);
+                    // Keep the pair even when a stronger fact on this path
+                    // would be lost at a later join.
+                    if(auto key = binding(value))
+                        state.safe_pairs.insert({*owner, *key});
+                    auto child = evaluate(state, value);
+                    if((child.possible & young).none())
+                        return;
+                    if(child.possible == young)
+                        effect = BarrierEffect::Owner;
                 }
+                state.remember(*owner, evaluate(state, base), effect);
             }
 
             void diagnose(const State &state, const MemberExpr *target,
@@ -360,6 +454,14 @@ namespace cloverlint
                 if((owner.possible & old).none() ||
                    (evaluate(state, value).possible & young).none())
                     return;
+                if(!state.safe_pairs.empty())
+                {
+                    auto dest = binding(base);
+                    auto source = binding(value);
+                    if(dest && source &&
+                       state.safe_pairs.contains({*dest, *source}))
+                        return;
+                }
                 auto &ctx = fn.getASTContext();
                 auto &diag = ctx.getDiagnostics();
                 auto warning = diag.getCustomDiagID(
@@ -391,9 +493,8 @@ namespace cloverlint
                     if(auto *expr = llvm::dyn_cast<Expr>(stmt);
                        expr && flow.barrier_safepoints.contains(expr))
                         state.safepoint(expr);
-                    if(auto *call = llvm::dyn_cast<CallExpr>(stmt);
-                       call && owner_barrier(call))
-                        check_owner(state, call->getArg(1));
+                    if(auto *call = llvm::dyn_cast<CallExpr>(stmt))
+                        apply_barrier(state, call);
                     if(auto *decl = llvm::dyn_cast<DeclStmt>(stmt))
                     {
                         for(auto *d: decl->decls())
