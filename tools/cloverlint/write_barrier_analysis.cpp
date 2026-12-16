@@ -597,6 +597,21 @@ namespace cloverlint
                     return std::nullopt;
                 auto name = method->getName();
                 auto type = method->getParent()->getQualifiedNameAsString();
+                // Property slots belong to the receiver, including when the
+                // receiver is itself an OverflowSlots object.
+                if(method->getNumParams() == 0 &&
+                   ((name == "inline_slot_base" &&
+                     (type == "cl::Object" ||
+                      type == "cl::InlineSlotObject")) ||
+                    (name == "slot_value_base" && type == "cl::OverflowSlots")))
+                {
+                    auto *member = llvm::dyn_cast<CXXMemberCallExpr>(call);
+                    auto *element = payload(method->getReturnType());
+                    if(member && element &&
+                       element->getQualifiedNameAsString() == "cl::Value")
+                        return StorageOrigin{
+                            binding(member->getImplicitObjectArgument())};
+                }
                 if(type != "cl::ValueArray" && type != "cl::HeapPtrArray")
                     return std::nullopt;
                 if(method->isStatic() && name == "storage_data" &&

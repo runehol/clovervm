@@ -250,4 +250,70 @@ namespace cl
         ensure_write_barrier(thread, raw);
         std::memcpy(raw->bytes, src, 1);
     }
+
+    struct OverflowSlots : HeapObject
+    {
+        Value *slot_value_base();
+    };
+    struct Object : HeapObject
+    {
+        Value *inline_slot_base();
+        Value *inline_slot_base(int);
+        void properties(ThreadState *thread, OverflowSlots *overflow,
+                        Value child)
+        {
+            auto *slots = inline_slot_base();
+            slots[0] = Value::None();
+            slots[0] = child;  // warn
+            ensure_write_barrier(thread, this, child);
+            slots[0] = child;
+            overflow->slot_value_base()[0] = child;  // warn
+            ensure_write_barrier(thread, overflow);
+            overflow->slot_value_base()[0] = child;
+            run_interpreter();                       // witness
+            slots[0] = child;                        // warn
+            overflow->slot_value_base()[0] = child;  // warn
+            inline_slot_base(42)[0] = child;
+        }
+        void joined(ThreadState *thread, OverflowSlots *overflow, Value child,
+                    bool use_inline)
+        {
+            Value *slots = nullptr;
+            if(use_inline)
+                slots = inline_slot_base();
+            else
+                slots = overflow->slot_value_base();
+            slots[0] = child;  // warn
+            // Branch-specific proofs are still lost when owners disagree.
+            if(use_inline)
+            {
+                ensure_write_barrier(thread, this);
+                slots = inline_slot_base();
+            }
+            else
+            {
+                ensure_write_barrier(thread, overflow);
+                slots = overflow->slot_value_base();
+            }
+            slots[0] = child;  // warn
+        }
+    };
+    struct InlineSlotObject : Object
+    {
+        Value *inline_slot_base();
+    };
+    struct Native
+    {
+        Value *inline_slot_base();
+        Value *slot_value_base();
+    };
+    void direct(ThreadState *thread, InlineSlotObject *owner, Value child,
+                Native *native)
+    {
+        owner->inline_slot_base()[0] = child;  // warn
+        ensure_write_barrier(thread, owner);
+        owner->inline_slot_base()[0] = child;
+        native->inline_slot_base()[0] = child;
+        native->slot_value_base()[0] = child;
+    }
 }  // namespace cl
