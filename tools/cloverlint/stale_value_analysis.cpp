@@ -2,6 +2,7 @@
 
 #include "clover_types.h"
 #include "function_cfg.h"
+#include "pointer_provenance.h"
 #include "safepoint_analysis.h"
 
 #include "stable_uses.h"
@@ -617,58 +618,26 @@ namespace cloverlint
         // No origin means native storage. A present origin uses the same
         // witness as State::locals (nullptr while the address is fresh).
         using Origin = std::optional<const Expr *>;
-        Origin pointee(const State &state, const Expr *expr);
-
-        Origin storage(const State &state, const Expr *expr)
+        Origin address_origin(const State &state, Address address)
         {
-            expr = expr->IgnoreParenImpCasts();
-            if(!expr->isGLValue())
+            while(auto base = address.base())
+                address = *base;
+            auto *expr = address.expr;
+            bool storage = address.kind == AddressKind::Storage;
+            if(storage && !expr->isGLValue())
                 return std::nullopt;
-            if(auto *var = local(expr); var &&
-                                        var->getType()->isReferenceType() &&
-                                        state.locals.contains(var))
+            if(auto *var = local(expr);
+               var &&
+               (storage ? var->getType()->isReferenceType()
+                        : var->getType()->isPointerType()) &&
+               state.locals.contains(var))
                 return state.locals.lookup(var);
-            if(auto *member = llvm::dyn_cast<MemberExpr>(expr))
-            {
-                auto *field =
-                    llvm::dyn_cast<FieldDecl>(member->getMemberDecl());
-                if(!field || field->getType()->isReferenceType())
-                    return std::nullopt;
-                return member->isArrow() ? pointee(state, member->getBase())
-                                         : storage(state, member->getBase());
-            }
-            if(auto *op = llvm::dyn_cast<UnaryOperator>(expr);
-               op && op->getOpcode() == UO_Deref)
-                return pointee(state, op->getSubExpr());
-            if(auto *sub = llvm::dyn_cast<ArraySubscriptExpr>(expr))
-                return pointee(state, sub->getBase());
             if(auto *call = llvm::dyn_cast<CallExpr>(expr);
-               call && returns_array_storage(call))
+               call && (storage || !call->isGLValue()) &&
+               returns_array_storage(call))
                 return nullptr;
-            return std::nullopt;
-        }
-
-        Origin pointee(const State &state, const Expr *expr)
-        {
-            expr = expr->IgnoreParenImpCasts();
-            if(expr->getType()->isArrayType())
-                return storage(state, expr);
-            if(auto *var = local(expr); var &&
-                                        var->getType()->isPointerType() &&
-                                        state.locals.contains(var))
-                return state.locals.lookup(var);
-            if(auto *op = llvm::dyn_cast<UnaryOperator>(expr);
-               op && op->getOpcode() == UO_AddrOf)
-                return storage(state, op->getSubExpr());
-            if(auto *op = llvm::dyn_cast<BinaryOperator>(expr);
-               op && op->isAdditiveOp() && op->getType()->isPointerType())
-                return pointee(state, op->getLHS()->getType()->isPointerType()
-                                          ? op->getLHS()
-                                          : op->getRHS());
-            if(auto *call = llvm::dyn_cast<CallExpr>(expr);
-               call && !call->isGLValue() && returns_array_storage(call))
-                return nullptr;
-            if(expr->getType()->isPointerType() && is_snapshot_expression(expr))
+            if(!storage && expr->getType()->isPointerType() &&
+               is_snapshot_expression(expr))
                 return llvm::isa<CXXThisExpr>(expr) ? state.stale_this
                                                     : nullptr;
             return std::nullopt;
@@ -719,9 +688,12 @@ namespace cloverlint
                 return false;
             if(is_snapshot_expression(expr))
                 return true;
-            if(expr->getType()->isPointerType() && pointee(state, expr))
+            if(expr->getType()->isPointerType() &&
+               address_origin(state, {expr, AddressKind::Pointee}))
                 return true;
-            return expr->isGLValue() && storage(state, expr).has_value();
+            return expr->isGLValue() &&
+                   address_origin(state, {expr, AddressKind::Storage})
+                       .has_value();
         }
 
         using detail::StableUses;
@@ -750,8 +722,10 @@ namespace cloverlint
                     state.locals.erase(target);
                     return;
                 }
-                auto origin = type->isReferenceType() ? storage(state, source)
-                                                      : pointee(state, source);
+                auto origin =
+                    type->isReferenceType()
+                        ? address_origin(state, {source, AddressKind::Storage})
+                        : address_origin(state, {source, AddressKind::Pointee});
                 if(origin)
                     state.locals[target] = *origin;
                 else
