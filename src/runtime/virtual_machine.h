@@ -422,7 +422,7 @@ namespace cl
         template <typename T, typename... Args>
         T *make_immortal_internal_raw(Args &&...args)
         {
-            size_t size = allocation_size_for<T>(std::forward<Args>(args)...);
+            size_t size = allocation_size_for<T>(args...);
             char *memory = allocate_immortal(size);
             T *object =
                 construct_object_at<T>(memory, std::forward<Args>(args)...);

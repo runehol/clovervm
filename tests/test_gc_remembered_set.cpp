@@ -294,6 +294,8 @@ namespace
                     destination.for_each_owner(capture);
                     source.for_each_owner(capture);
                     destination.adopt_from(std::move(source));
+                    // The handoff leaves the source set empty.
+                    // NOLINTNEXTLINE(bugprone-use-after-move)
                     EXPECT_TRUE(source.empty());
                     size_t source_visits = 0;
                     source.for_each_owner(
@@ -388,6 +390,7 @@ namespace
         // Source receives the receiver's old spare second block. The receiver
         // retains the incoming fourth block as its spare. Addresses prove
         // actual cache exchange, not copying or accumulation of both caches.
+        // NOLINTNEXTLINE(bugprone-use-after-move)
         source.record_store(source_replacement, young);
         source.for_each_owner([&](HeapObject *const &owner) {
             EXPECT_EQ(source_replacement, owner);
@@ -461,6 +464,7 @@ namespace
                 {
                     // A repeated one-owner handoff must return the entire old
                     // receiver cache, not accumulate another spare block there.
+                    // NOLINTNEXTLINE(bugprone-use-after-move)
                     source.record_unremembered_owner(replacement);
                     source.for_each_owner([&](HeapObject *const &entry) {
                         EXPECT_EQ(replacement, entry);
@@ -506,9 +510,13 @@ namespace
                     source.record_store(owners[index], young);
                 }
                 intermediate.adopt_from(std::move(source));
+                // The first handoff leaves its source empty.
+                // NOLINTNEXTLINE(bugprone-use-after-move)
                 EXPECT_TRUE(source.empty());
             }
             receiver.adopt_from(std::move(intermediate));
+            // The second handoff leaves the intermediate set empty.
+            // NOLINTNEXTLINE(bugprone-use-after-move)
             EXPECT_TRUE(intermediate.empty());
         }
         std::unordered_set<HeapObject *> actual;
@@ -537,17 +545,21 @@ namespace
         source.record_store(first, young);
         destination.adopt_from(std::move(source));
         // The source still observes global header membership in destination.
+        // NOLINTNEXTLINE(bugprone-use-after-move)
         source.record_store(first, young);
         EXPECT_TRUE(source.empty());
         source.record_store(second, young);
         destination.adopt_from(std::move(source));
         destination.adopt_from(
+            // Repeated handoff tests reuse of the empty source.
+            // NOLINTNEXTLINE(bugprone-use-after-move)
             std::move(source));  // Empty handoff is harmless.
         size_t visits = 0;
         destination.for_each_owner([&](HeapObject *) { ++visits; });
         EXPECT_EQ(2u, visits);
         destination.clear_after_collection();
         // After the actual collection reset, either buffer may record again.
+        // NOLINTNEXTLINE(bugprone-use-after-move)
         source.record_store(first, young);
         EXPECT_FALSE(source.empty());
         EXPECT_TRUE(destination.empty());

@@ -60,7 +60,7 @@ namespace cl
     template <typename T, typename Heap, typename... Args>
     T *construct_object(Heap &heap, Args &&...args)
     {
-        size_t size = allocation_size_for<T>(std::forward<Args>(args)...);
+        size_t size = allocation_size_for<T>(args...);
         return construct_object_at<T>(heap.allocate(size),
                                       std::forward<Args>(args)...);
     }

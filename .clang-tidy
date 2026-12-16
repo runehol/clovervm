@@ -1,0 +1,24 @@
+Checks: >
+  -*,
+  bugprone-assert-side-effect,
+  bugprone-bool-pointer-implicit-conversion,
+  bugprone-dangling-handle,
+  bugprone-inaccurate-erase,
+  bugprone-integer-division,
+  bugprone-macro-repeated-side-effects,
+  bugprone-raw-memory-call-on-non-trivial-type,
+  bugprone-sizeof-container,
+  bugprone-suspicious-memset-usage,
+  bugprone-suspicious-realloc-usage,
+  bugprone-suspicious-stringview-data-usage,
+  bugprone-unique-ptr-array-mismatch,
+  bugprone-unused-raii,
+  bugprone-use-after-move,
+  bugprone-virtual-near-miss,
+  performance-for-range-copy,
+  performance-implicit-conversion-in-loop
+WarningsAsErrors: ''
+SystemHeaders: false
+CheckOptions:
+  # These parsers take an end pointer. A reverse iterator wraps a pointer.
+  bugprone-suspicious-stringview-data-usage.AllowedCallees: '::std::make_reverse_iterator;::fast_float::from_chars;::fast_float::from_chars_advanced'

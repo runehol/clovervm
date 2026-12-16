@@ -284,6 +284,8 @@ namespace
                     overwritten->slot_value_base()[0] = Value::None();
                     retiring.record_store(overwritten, nullptr);
                     remembered.adopt_from(std::move(retiring));
+                    // The handoff leaves the retiring set empty.
+                    // NOLINTNEXTLINE(bugprone-use-after-move)
                     EXPECT_TRUE(retiring.empty());
                 }
                 // The source buffer is destroyed before collection. Owner
