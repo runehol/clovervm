@@ -1,5 +1,6 @@
 #include "write_barrier_analysis.h"
 #include "clover_types.h"
+#include "pointer_provenance.h"
 #include "stable_uses.h"
 
 #include <bitset>
@@ -272,6 +273,41 @@ namespace cloverlint
         using Binding = const VarDecl *;
         using Pair = std::pair<Binding, Binding>;
 
+        // Track addresses into traced spans separately from the value in a
+        // slot. A known span with an unknown owner must still be checked.
+        struct StorageOrigin
+        {
+            std::optional<Binding> owner;
+        };
+
+        bool traced_array(const FieldDecl *field)
+        {
+            auto *array =
+                field->getASTContext().getAsArrayType(field->getType());
+            if(!array ||
+               classify(array->getElementType()) != ReferenceKind::Snapshot)
+                return false;
+            auto *record = llvm::dyn_cast<CXXRecordDecl>(field->getParent());
+            if(!record || !is_heap_object(record))
+                return false;
+            auto *kind = property(record, "native_reference_kind");
+            auto *ref =
+                kind ? llvm::dyn_cast<DeclRefExpr>(kind->IgnoreParenImpCasts())
+                     : nullptr;
+            if(!ref)
+                return false;
+            auto name = ref->getDecl()->getQualifiedNameAsString();
+            return name == "cl::ReferenceKind::DynamicSmiSpan" ||
+                   name == "cl::ReferenceKind::DynamicPropertyCountSpan";
+        }
+
+        bool vm_array(const CXXRecordDecl *record)
+        {
+            auto name = record->getQualifiedNameAsString();
+            return name == "cl::ValueArray" || name == "cl::HeapPtrArray" ||
+                   name == "cl::RawArray";
+        }
+
         struct Fact
         {
             Generations possible = unknown;
@@ -286,6 +322,7 @@ namespace cloverlint
             // and safepoint rules as every other local binding.
             static constexpr Binding receiver = nullptr;
             llvm::DenseMap<Binding, Fact> locals;
+            llvm::DenseMap<Binding, StorageOrigin> spans;
             llvm::DenseSet<Pair> safe_pairs;
 
             void remember(Binding owner, Fact fact, BarrierEffect effect)
@@ -325,6 +362,18 @@ namespace cloverlint
         {
             bool changed = input.safe_pairs.remove_if(
                 [&](Pair pair) { return !incoming.safe_pairs.contains(pair); });
+            // A possible traced destination survives the join. Retain
+            // an owner proof only if the traced paths agree on its identity.
+            for(auto &[key, span]: incoming.spans)
+            {
+                auto [it, inserted] = input.spans.try_emplace(key, span);
+                changed |= inserted;
+                if(it->second.owner && it->second.owner != span.owner)
+                {
+                    it->second.owner.reset();
+                    changed = true;
+                }
+            }
             llvm::SmallVector<const VarDecl *> forget;
             for(auto &[var, fact]: input.locals)
             {
@@ -411,10 +460,19 @@ namespace cloverlint
         {
             const Expr *target;
             const Expr *value;
+            AddressKind kind = AddressKind::Storage;
         };
 
         std::optional<Write> write(const Stmt *stmt)
         {
+            if(auto *call = llvm::dyn_cast<CallExpr>(stmt);
+               call && call->getNumArgs() == 2)
+                if(auto *callee = call->getDirectCallee();
+                   callee && callee->getIdentifier() &&
+                   callee->getName() == "construct_at" &&
+                   callee->isInStdNamespace())
+                    return Write{call->getArg(0), call->getArg(1),
+                                 AddressKind::Pointee};
             if(auto *op = llvm::dyn_cast<CXXOperatorCallExpr>(stmt);
                op && op->getOperator() == OO_Equal && op->getNumArgs() == 2)
                 return Write{op->getArg(0)->IgnoreParenImpCasts(),
@@ -437,11 +495,111 @@ namespace cloverlint
             const FunctionCFG &flow;
             detail::StableUses uses;
 
+            std::optional<StorageOrigin> origin(const State &state,
+                                                Address address)
+            {
+                for(;;)
+                {
+                    auto *expr = address.expr;
+                    if(auto *choice = llvm::dyn_cast<ConditionalOperator>(expr))
+                    {
+                        auto a = origin(state,
+                                        {choice->getTrueExpr(), address.kind});
+                        auto b = origin(state,
+                                        {choice->getFalseExpr(), address.kind});
+                        if(a && b && a->owner != b->owner)
+                            return StorageOrigin{};
+                        return a ? a : b;
+                    }
+                    if(address.kind == AddressKind::Storage)
+                    {
+                        if(auto *member = llvm::dyn_cast<MemberExpr>(expr))
+                            if(auto *field = llvm::dyn_cast<FieldDecl>(
+                                   member->getMemberDecl());
+                               field && traced_array(field))
+                                return StorageOrigin{
+                                    binding(member->getBase())};
+                    }
+                    else
+                    {
+                        if(auto *ref = llvm::dyn_cast<DeclRefExpr>(expr))
+                            if(auto *var =
+                                   llvm::dyn_cast<VarDecl>(ref->getDecl()))
+                                if(auto it = state.spans.find(var);
+                                   it != state.spans.end())
+                                    return it->second;
+                        if(auto *cast = llvm::dyn_cast<ExplicitCastExpr>(expr);
+                           cast && cast->getType()->isPointerType() &&
+                           cast->getSubExpr()->getType()->isPointerType())
+                        {
+                            address = Address(cast->getSubExpr(),
+                                              AddressKind::Pointee);
+                            continue;
+                        }
+                        if(auto *call = llvm::dyn_cast<CallExpr>(expr))
+                            return accessor_origin(call);
+                    }
+                    auto base = address.base();
+                    if(!base)
+                        return std::nullopt;
+                    address = *base;
+                }
+            }
+
+            // The static overload takes the backing explicitly. Instance
+            // accessors load a backing field, not the array's containing owner.
+            std::optional<StorageOrigin> accessor_origin(const CallExpr *call)
+            {
+                auto *method = llvm::dyn_cast_or_null<CXXMethodDecl>(
+                    call->getDirectCallee());
+                if(!method || !method->getIdentifier() ||
+                   !method->getReturnType()->isPointerType())
+                    return std::nullopt;
+                auto name = method->getName();
+                auto type = method->getParent()->getQualifiedNameAsString();
+                if(type != "cl::ValueArray" && type != "cl::HeapPtrArray")
+                    return std::nullopt;
+                if(method->isStatic() && name == "storage_data" &&
+                   call->getNumArgs() == 1)
+                {
+                    auto *record = payload(method->getParamDecl(0)->getType());
+                    if(record && record->getQualifiedNameAsString() ==
+                                     "cl::ValueArrayBacking")
+                        return StorageOrigin{binding(call->getArg(0))};
+                }
+                if(!method->isStatic() && call->getNumArgs() == 0 &&
+                   (name == "storage_data" ||
+                    name == "mutable_non_empty_data" ||
+                    name == "mutable_data" || name == "data" ||
+                    name == "non_empty_data"))
+                    return StorageOrigin{};
+                return std::nullopt;
+            }
+
             void bind(State &state, const VarDecl *var, const Expr *value)
             {
                 if(!var || !var->hasLocalStorage() ||
                    var->getType()->isReferenceType())
                     return;
+                // Rebinding an owner cannot redirect existing interior
+                // pointers.
+                for(auto &[key, span]: state.spans)
+                    if(span.owner == var)
+                        span.owner.reset();
+                if(var->getType()->isPointerType())
+                {
+                    auto span =
+                        value ? origin(state, {value, AddressKind::Pointee})
+                              : std::nullopt;
+                    if(span)
+                    {
+                        if(!uses.allows(var))
+                            span->owner.reset();
+                        state.spans[var] = *span;
+                    }
+                    else
+                        state.spans.erase(var);
+                }
                 // Pair proofs also cover tagged types without generation facts.
                 state.safe_pairs.remove_if([&](Pair pair) {
                     return pair.first == var || pair.second == var;
@@ -498,33 +656,71 @@ namespace cloverlint
                 state.remember(*owner, evaluate(state, base), effect);
             }
 
-            void diagnose(const State &state, const MemberExpr *target,
-                          const Expr *value)
+            void diagnose_field(const State &state, const MemberExpr *target,
+                                const Expr *value)
             {
                 auto *field =
                     llvm::dyn_cast<FieldDecl>(target->getMemberDecl());
-                if(!field || !slot(field->getType()) ||
-                   !is_heap_object(
-                       llvm::dyn_cast<CXXRecordDecl>(field->getParent())))
+                if(!field)
                     return;
-                auto *base = target->getBase()->IgnoreParenImpCasts();
-                // The allocator keeps this private and young throughout C++
-                // construction. A store to a different owner still counts.
-                if(llvm::isa<CXXConstructorDecl>(fn) &&
-                   llvm::isa<CXXThisExpr>(base))
+                auto *parent =
+                    llvm::dyn_cast<CXXRecordDecl>(field->getParent());
+                if(!parent)
                     return;
+                const Expr *base = target->getBase()->IgnoreParenImpCasts();
+                if(!is_heap_object(parent))
+                {
+                    if(!vm_array(parent) || field->getName() != "backing")
+                        return;
+                    // A nested array belongs to the enclosing heap object.
+                    // Inside reserve, this names only the embedded array.
+                    Address address(base, target->isArrow()
+                                              ? AddressKind::Pointee
+                                              : AddressKind::Storage);
+                    while(auto next = address.base())
+                        address = *next;
+                    base = address.expr;
+                }
                 if(auto *ref = llvm::dyn_cast<DeclRefExpr>(base))
                     if(auto *var = llvm::dyn_cast<VarDecl>(ref->getDecl());
                        var && var->hasLocalStorage() &&
                        var->getType()->isRecordType())
                         return;
-                auto owner = evaluate(state, base);
+                bool known = is_heap_object(payload(base->getType()));
+                check_store(state, known ? binding(base) : std::nullopt,
+                            known ? evaluate(state, base) : Fact{}, value,
+                            target->getMemberLoc(),
+                            field->getQualifiedNameAsString());
+            }
+
+            void diagnose(const State &state, Write op)
+            {
+                if(op.kind == AddressKind::Storage &&
+                   slot(op.target->getType()))
+                    if(auto *field = llvm::dyn_cast<MemberExpr>(op.target))
+                        return diagnose_field(state, field, op.value);
+                auto span = origin(state, {op.target, op.kind});
+                if(!span)
+                    return;
+                auto owner =
+                    span->owner ? state.locals.lookup(*span->owner) : Fact{};
+                check_store(state, span->owner, owner, op.value,
+                            op.target->getExprLoc(), "traced array element");
+            }
+
+            void check_store(const State &state, std::optional<Binding> dest,
+                             Fact owner, const Expr *value,
+                             clang::SourceLocation location,
+                             llvm::StringRef label)
+            {
+                if(dest && *dest == State::receiver &&
+                   llvm::isa<CXXConstructorDecl>(fn))
+                    return;
                 if((owner.possible & old).none() ||
                    (evaluate(state, value).possible & young).none())
                     return;
                 if(!state.safe_pairs.empty())
                 {
-                    auto dest = binding(base);
                     auto source = binding(value);
                     if(dest && source &&
                        state.safe_pairs.contains({*dest, *source}))
@@ -539,8 +735,7 @@ namespace cloverlint
                 std::string child;
                 llvm::raw_string_ostream out(child);
                 value->printPretty(out, nullptr, ctx.getPrintingPolicy());
-                diag.Report(target->getMemberLoc(), warning)
-                    << field->getQualifiedNameAsString() << child;
+                diag.Report(location, warning) << label << child;
                 if(owner.lost_at)
                 {
                     auto note = diag.getCustomDiagID(
@@ -571,13 +766,12 @@ namespace cloverlint
                     }
                     else if(auto op = write(stmt))
                     {
-                        if(auto *ref = llvm::dyn_cast<DeclRefExpr>(op->target))
+                        if(auto *ref = llvm::dyn_cast<DeclRefExpr>(op->target);
+                           ref && op->kind == AddressKind::Storage)
                             bind(state, llvm::dyn_cast<VarDecl>(ref->getDecl()),
                                  op->value);
                         else if(report)
-                            if(auto *target =
-                                   llvm::dyn_cast<MemberExpr>(op->target))
-                                diagnose(state, target, op->value);
+                            diagnose(state, *op);
                     }
                 }
             }
@@ -595,9 +789,10 @@ namespace cloverlint
                         if(auto *stmt = flow.statement(element))
                             if(auto op = write(stmt))
                             {
-                                uses.record_assignment(stmt, op->target);
-                                if(llvm::isa<MemberExpr>(op->target) &&
-                                   slot(op->target->getType()))
+                                if(op->kind == AddressKind::Storage)
+                                    uses.record_assignment(stmt, op->target);
+                                if(op->kind == AddressKind::Pointee ||
+                                   !llvm::isa<DeclRefExpr>(op->target))
                                     has_store = true;
                             }
                 if(!has_store)
@@ -637,8 +832,9 @@ namespace cloverlint
                 else if(callee->getIdentifier())
                 {
                     auto name = callee->getName();
-                    traced_slot |=
-                        name.contains("memcpy") || name.contains("memmove");
+                    traced_slot |= name == "construct_at" ||
+                                   name.contains("memcpy") ||
+                                   name.contains("memmove");
                 }
             }
         }
