@@ -11,8 +11,11 @@
 | Supersedes | N/A |
 
 The [remembered set](../src/gc/remembered_set.h) already supports recording
-and clearing owners. The construction protocol, bootstrap policy and
-pre-store helpers below are proposed. [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers-proposed)
+and clearing owners. The [pre-store helpers](../src/gc/write_barrier.h)
+currently perform no checks or recording. Every strategy still performs
+the requested store through `barrier_store`. Minor collections require
+the barrier effects described below. The construction protocol and
+bootstrap policy remain proposed. [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers-proposed)
 describes how to check this contract statically.
 
 ## Store invariant

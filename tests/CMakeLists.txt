@@ -17,6 +17,7 @@ target_sources(test_clovervm PRIVATE
 	gc_test_heap.h
 	test_gc_mark_phase.cpp
 	test_gc_remembered_set.cpp
+	test_gc_write_barrier.cpp
 	test_gc_evacuation_destinations.cpp
 	test_gc_evacuation_sources.cpp
 	test_gc_stable_spaces.cpp
