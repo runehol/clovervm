@@ -20,6 +20,7 @@ namespace cloverlint
         Snapshot,
         Handle,
     };
+    const clang::Expr *copy_source(const clang::Expr *expr);
     ReferenceKind classify(clang::QualType type);
     bool is_heap_object(const clang::CXXRecordDecl *record);
     bool returns_array_storage(const clang::CallExpr *call);

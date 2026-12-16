@@ -5,6 +5,24 @@
 
 namespace cloverlint
 {
+    const clang::Expr *copy_source(const clang::Expr *expr)
+    {
+        using namespace clang;
+        if(!expr)
+            return nullptr;
+        expr = expr->IgnoreParenImpCasts();
+        if(auto *tmp = llvm::dyn_cast<MaterializeTemporaryExpr>(expr))
+            return copy_source(tmp->getSubExpr());
+        if(auto *cast = llvm::dyn_cast<ExplicitCastExpr>(expr);
+           cast && (cast->getCastKind() == CK_ConstructorConversion ||
+                    cast->getCastKind() == CK_NoOp))
+            return copy_source(cast->getSubExpr());
+        if(auto *ctor = llvm::dyn_cast<CXXConstructExpr>(expr);
+           ctor && ctor->getConstructor()->isCopyOrMoveConstructor())
+            return copy_source(ctor->getArg(0));
+        return expr;
+    }
+
     ReferenceKind classify(clang::QualType type)
     {
         if(type->isPointerType() &&
