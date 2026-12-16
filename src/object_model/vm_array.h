@@ -680,7 +680,10 @@ namespace cl
         {
         }
 
-        explicit HeapPtrArray(size_t count) : HeapPtrArray() { resize(count); }
+        HeapPtrArray(HeapObject *owner, size_t count) : HeapPtrArray()
+        {
+            resize(owner, count);
+        }
 
         HeapPtrArray(const HeapPtrArray &) = delete;
         HeapPtrArray &operator=(const HeapPtrArray &) = delete;
@@ -734,7 +737,7 @@ namespace cl
             set_size(0);
         }
 
-        void reserve(size_t new_capacity)
+        void reserve(HeapObject *owner, size_t new_capacity)
         {
             size_t requested_capacity =
                 detail::checked_array_size(new_capacity);
@@ -743,8 +746,9 @@ namespace cl
                 return;
             }
 
+            auto *thread = active_thread();
             Backing *new_backing =
-                make_internal_raw<Backing>(requested_capacity);
+                thread->make_internal_raw<Backing>(requested_capacity);
             std::memset(new_backing->elements, 0,
                         sizeof(HeapObject *) * requested_capacity);
 
@@ -757,13 +761,12 @@ namespace cl
                 new_data[idx] = data()[idx];
             }
 
-            // TODO(write-barrier): Remember the containing object if it
-            // acquires a young backing while old.
-            backing = new_backing;
+            barrier_store(thread, owner, this, &HeapPtrArray::backing,
+                          new_backing);
             set_capacity(requested_capacity);
         }
 
-        void resize(size_t new_size)
+        void resize(HeapObject *owner, size_t new_size)
         {
             size_t requested_size = detail::checked_array_size(new_size);
             size_t current_size = size();
@@ -774,7 +777,7 @@ namespace cl
                 return;
             }
 
-            reserve(requested_size);
+            reserve(owner, requested_size);
             while(current_size < requested_size)
             {
                 mutable_non_empty_data()[current_size] = nullptr;
@@ -791,12 +794,13 @@ namespace cl
             mutable_non_empty_data()[idx] = value;
         }
 
-        void push_back(T *value)
+        void push_back(HeapObject *owner, T *value)
         {
             size_t current_size = size();
             if(current_size == capacity())
             {
-                reserve(detail::grown_capacity(capacity(), current_size + 1));
+                reserve(owner,
+                        detail::grown_capacity(capacity(), current_size + 1));
             }
 
             // TODO(write-barrier): Remember the HeapPtrArrayBacking on an

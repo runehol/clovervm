@@ -1564,10 +1564,16 @@ TEST(NativeLayoutDescriptor, HeapPtrArrayBackingStoresLargeCellCount)
 
 TEST(NativeLayoutDescriptor, HeapPtrArrayRejectsCapacityOutsideSmiRange)
 {
-    HeapPtrArray<ValidityCell> array;
+    struct Owner : HeapObject
+    {
+        Owner() : HeapObject(NativeLayoutId::TestOnly) {}
+        HeapPtrArray<ValidityCell> array;
+    } owner;
 
     EXPECT_DEATH(
-        { array.reserve(static_cast<size_t>(value_smi_max) + 1); },
+        {
+            owner.array.reserve(&owner, static_cast<size_t>(value_smi_max) + 1);
+        },
         "VM array size exceeds SMI range");
 }
 

@@ -269,7 +269,7 @@ namespace cl
         NOINLINE Expected<ConstructorThunkLookup>
         create_constructor_thunk_slow() const;
         void attach_validity_cell_to_bases(ValidityCell *cell) const;
-        void attach_mro_validity_cell(ValidityCell *cell) const;
+        void attach_mro_validity_cell(ValidityCell *cell);
 
         Member<TValue<String>> name;
         Member<Value> bases;
@@ -280,7 +280,7 @@ namespace cl
             mro_shape_and_contents_validity_cell;
         mutable MemberHeapPtr<ValidityCell>
             mro_and_metaclass_mro_shape_and_contents_validity_cell;
-        mutable HeapPtrArray<ValidityCell>
+        HeapPtrArray<ValidityCell>
             attached_mro_shape_and_contents_validity_cells;
         MemberHeapPtr<Shape> instance_root_shape;
         mutable MemberHeapPtr<Function> constructor_thunk;

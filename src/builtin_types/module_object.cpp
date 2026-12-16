@@ -208,8 +208,7 @@ namespace cl
         return cell;
     }
 
-    void ModuleObject::attach_dependent_lookup_validity_cell(
-        ValidityCell *cell) const
+    void ModuleObject::attach_dependent_lookup_validity_cell(ValidityCell *cell)
     {
         assert(cell != nullptr);
         assert(cell->is_valid());
@@ -228,7 +227,7 @@ namespace cl
             }
         }
 
-        attached_dependent_lookup_validity_cells.push_back(cell);
+        attached_dependent_lookup_validity_cells.push_back(this, cell);
     }
 
     static void invalidate_attached_cells(HeapPtrArray<ValidityCell> &cells)
