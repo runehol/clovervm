@@ -18,5 +18,7 @@ namespace cloverlint
         }
     };
 
+    void check_write_barriers(const clang::FunctionDecl &fn,
+                              const FunctionCFG &flow);
 }  // namespace cloverlint
 #endif

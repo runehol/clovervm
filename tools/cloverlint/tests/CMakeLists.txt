@@ -48,3 +48,11 @@ add_test(NAME Driver.IndirectCalls
     COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:clover-lint>
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/calls.cpp
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_indirect.cmake)
+
+foreach(fixture IN ITEMS barrier_cases)
+    configure_file(barrier_commands.json.in ${fixture}/compile_commands.json @ONLY)
+    add_test(NAME Driver.${fixture}
+        COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:clover-lint>
+            -DFIXTURE=${fixture} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${fixture}.cpp
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_barriers.cmake)
+endforeach()

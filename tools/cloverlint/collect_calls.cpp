@@ -272,6 +272,8 @@ namespace cloverlint
                 {
                     if(selected.references && !flow.calls.empty())
                         check_function(fn, flow, pass_.graph, pass_.analysis);
+                    if(selected.barriers)
+                        check_write_barriers(fn, flow);
                 }
                 return stores;
             }
