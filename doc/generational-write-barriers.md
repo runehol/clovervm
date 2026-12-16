@@ -12,8 +12,9 @@
 
 The [remembered set](../src/gc/remembered_set.h) already supports recording
 and clearing owners. The [pre-store helpers](../src/gc/write_barrier.h)
-currently perform no checks or recording. Every strategy still performs
-the requested store through `barrier_store`. Minor collections require
+currently skip generation checks and recording. Both direct and embedded
+`barrier_store` overloads perform the requested store. Debug builds check
+containment for embedded fields. Minor collections require
 the barrier effects described below. The construction protocol and
 bootstrap policy remain proposed. [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers-proposed)
 describes how to check this contract statically.
@@ -177,6 +178,66 @@ same child into the same owner. If the child is old, the owner may still
 be unremembered. If the child is young, the owner must now be young or
 remembered, so other children are safe too. The owner-only check gives
 that stronger guarantee regardless of the child.
+
+### Embedded fields
+
+An embedded structure has no heap header of its own. Pass the containing
+`HeapObject *` separately when installing a reference in one of its fields.
+The five-argument overloads take a pointer to the embedded
+structure and a pointer to its member. The heap owner supplies the header
+for the barrier. The embedded structure supplies the destination address.
+
+```cpp
+// Inside ValueArray<T>::reserve, after copying the elements.
+barrier_store(thread, owner, this, &ValueArray::backing, new_backing);
+```
+
+```cpp
+template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
+          class Embedded, std::derived_from<HeapObject> T>
+inline void barrier_store(ThreadState *thread, HeapObject *owner,
+                          Embedded *embedded,
+                          MemberHeapPtr<T> Embedded::*field,
+                          std::type_identity_t<T *> value)
+{
+    assert(is_embedded_in(owner, embedded));
+    ensure_write_barrier<strategy>(thread, owner, value);
+    embedded->*field = value;
+}
+```
+
+The tagged overload takes `Member<T> Embedded::*` and
+`std::type_identity_t<T>` with the existing `IsValueLikeConcept` constraint.
+Both overloads convert the child once, before the check. All three
+strategies have the same effects as for direct fields.
+
+The caller must supply the live heap object whose scanner visits the slot.
+The member pointer ties the field to the embedded type. In debug builds
+`is_embedded_in` checks that the entire embedded structure lies within the
+owner. It cannot establish that the scanner visits the field.
+
+- Obtain the owner's static byte size from the
+  [native layout descriptor](../src/memory/native_layout_descriptor.h)
+  using the layout ID installed by the `HeapObject` base constructor.
+  This works during member construction once the base is initialized.
+  Reject custom-size layouts without invoking a size callback that could
+  read uninitialized fields.
+- Use `sizeof(Embedded)` for the member extent. Reject null pointers,
+  an address below the owner, or an extent larger than the owner. Then
+  require the byte offset to be at most the owner size minus that extent.
+  This avoids forming an overflowing end address.
+- Keep descriptor access in an out-of-line debug helper. Put the whole
+  check inside `assert` so release builds need no layout lookup. No owner
+  pointer is stored in the array, and its size and capacity remain inline.
+
+Pass the owner through operations that can replace a backing pointer,
+including append and resize paths that can call `reserve`. For example,
+`List` passes `this` to its `ValueArray`. A nested
+[`FunctionKeywordRemap`](../src/bytecode/code_object.h) forwards the
+`CodeObject` owner to both its `ValueArray` and its `RawArray`. Even a
+raw byte or integer array holds a traced backing pointer. A swap needs
+both owners, one for each destination. An element-only update needs
+only the backing object that owns the element slots.
 
 ## Strategies and ordering
 

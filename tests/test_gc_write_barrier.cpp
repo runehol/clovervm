@@ -1,4 +1,5 @@
 #include "gc/write_barrier.h"
+#include "object_model/bound_method.h"
 #include "object_model/object.h"
 
 #include <gtest/gtest.h>
@@ -90,4 +91,85 @@ namespace
         check_stores<BarrierStrategy::ChildFirst>();
         check_stores<BarrierStrategy::OwnerOnly>();
     }
+
+    struct Embedded
+    {
+        explicit Embedded(HeapObject *owner)
+        {
+            barrier_store(nullptr, owner, this, &Embedded::value_,
+                          Value::True());
+        }
+
+        template <BarrierStrategy strategy>
+        void set(HeapObject *owner, Value value, Node *child)
+        {
+            barrier_store<strategy>(nullptr, owner, this, &Embedded::value_,
+                                    value);
+            barrier_store<strategy>(nullptr, owner, this, &Embedded::next,
+                                    child);
+        }
+        Value value() const { return value_.value(); }
+        MemberHeapPtr<Node> next;
+
+    private:
+        Member<Value> value_{Value::None()};
+    };
+
+    // Model the registered two-slot layout with both cells nested. No test
+    // object is published to the collector.
+    struct Owner : InlineSlotObject
+    {
+        struct Nested
+        {
+            Embedded fields;
+        };
+        Owner()
+            : InlineSlotObject(BootstrapObjectTag{},
+                               BoundMethod::native_layout),
+              nested{Embedded(this)}
+        {
+        }
+        Nested nested;
+    };
+    static_assert(sizeof(Owner) == sizeof(BoundMethod));
+
+    template <BarrierStrategy strategy> void check_embedded()
+    {
+        Owner owner;
+        Node child;
+        auto &fields = owner.nested.fields;
+        EXPECT_EQ(fields.value(), Value::True());
+        auto value = Value::from_oop(&child);
+        fields.set<strategy>(&owner, value, &child);
+        EXPECT_EQ(fields.value(), value);
+        EXPECT_EQ(fields.next.get(), &child);
+        barrier_store<strategy>(nullptr, &owner, &fields, &Embedded::next,
+                                nullptr);
+        EXPECT_EQ(fields.next.get(), nullptr);
+    }
+
+    TEST(WriteBarrier, EmbeddedPrivateFieldsDuringAndAfterConstruction)
+    {
+        check_embedded<BarrierStrategy::OwnerFirst>();
+        check_embedded<BarrierStrategy::ChildFirst>();
+        check_embedded<BarrierStrategy::OwnerOnly>();
+    }
+
+#ifndef NDEBUG
+    TEST(WriteBarrier, EmbeddedStoreRequiresTheContainingOwner)
+    {
+        Owner owner;
+        Owner other;
+        auto *fields = &owner.nested.fields;
+        EXPECT_DEATH(
+            barrier_store(nullptr, &other, fields, &Embedded::next, nullptr),
+            "is_embedded_in");
+        EXPECT_FALSE(is_embedded_in(nullptr, fields));
+        EXPECT_FALSE(is_embedded_in(&owner, static_cast<Embedded *>(nullptr)));
+        EXPECT_FALSE(
+            barrier_detail::contains(&owner, fields, sizeof(Embedded) + 1));
+        HeapObject custom(NativeLayoutId::ValueArrayBacking);
+        EXPECT_FALSE(is_embedded_in(&custom, &custom));
+    }
+#endif
 }  // namespace

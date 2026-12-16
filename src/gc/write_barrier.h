@@ -4,7 +4,9 @@
 #include "object_model/heap_object.h"
 #include "object_model/member.h"
 
+#include <cassert>
 #include <concepts>
+#include <cstddef>
 #include <type_traits>
 
 namespace cl
@@ -53,6 +55,44 @@ namespace cl
     {
         ensure_write_barrier<strategy>(thread, owner, value);
         owner->*field = value;
+    }
+
+#ifndef NDEBUG
+    namespace barrier_detail
+    {
+        bool contains(const HeapObject *owner, const void *member, size_t size);
+    }
+
+    template <class Embedded>
+    bool is_embedded_in(const HeapObject *owner, const Embedded *embedded)
+    {
+        return barrier_detail::contains(owner, embedded, sizeof(Embedded));
+    }
+#endif
+
+    // The containing heap object owns the slot. The embedded member supplies
+    // its address without keeping a back pointer to the owner.
+    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
+              class Embedded, IsValueLikeConcept T>
+    inline void barrier_store(ThreadState *thread, HeapObject *owner,
+                              Embedded *embedded, Member<T> Embedded::*field,
+                              std::type_identity_t<T> value)
+    {
+        assert(is_embedded_in(owner, embedded));
+        ensure_write_barrier<strategy>(thread, owner, value);
+        embedded->*field = value;
+    }
+
+    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
+              class Embedded, std::derived_from<HeapObject> T>
+    inline void barrier_store(ThreadState *thread, HeapObject *owner,
+                              Embedded *embedded,
+                              MemberHeapPtr<T> Embedded::*field,
+                              std::type_identity_t<T *> value)
+    {
+        assert(is_embedded_in(owner, embedded));
+        ensure_write_barrier<strategy>(thread, owner, value);
+        embedded->*field = value;
     }
 }  // namespace cl
 

@@ -36,6 +36,7 @@ add_library(libclovervm_objects OBJECT
     gc/strong_marker.h
     gc/remembered_set.cpp
     gc/remembered_set.h
+    gc/write_barrier.cpp
     gc/write_barrier.h
     gc/collection_observer.h
     gc/tracing_collector.h
