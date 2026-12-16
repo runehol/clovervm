@@ -70,7 +70,7 @@ enable JIT tiering. It is disabled by default.
 
 ## Advisory clang-tidy
 
-After configuring the Debug build, run the seven checks in
+After configuring the Debug build, run the checks in
 [`.clang-tidy`](.clang-tidy) against the CMake compilation database:
 
 ```sh
