@@ -2,6 +2,7 @@
 #define CL_CLOVERLINT_COLLECT_CALLS_H
 
 #include "call_graph.h"
+#include "write_barrier_analysis.h"
 
 #include <clang/AST/DeclID.h>
 #include <string>
@@ -19,6 +20,7 @@ namespace cloverlint
     {
         FunctionId function;
         clang::LocalDeclID decl;
+        StoreCandidates stores;
     };
 
     struct SavedTranslationUnit

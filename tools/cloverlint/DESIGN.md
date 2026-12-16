@@ -40,7 +40,7 @@ at the end of the translation unit.
 
 Once global safepoint propagation finishes, the driver opens one saved AST
 at a time. Reference validity selects potentially safepointing functions.
-[Stage 5](#function-selection) will also select functions that may store
+[Stage 5](#function-selection) also selects functions that may store
 managed references. Clang deserializes the requested bodies and their
 dependencies as needed. When LLVM provides Zstandard, CloverLint compresses each AST on
 disk and decompresses the selected file into memory before opening it.
