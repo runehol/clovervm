@@ -6,7 +6,7 @@ namespace cl
 {
     Scope::Scope(Scope *_parent_scope)
         : HeapObject(native_layout), parent_scope(_parent_scope),
-          name_table(16, hash_not_present)
+          name_table(this, 16, hash_not_present)
     {
     }
 
@@ -42,8 +42,8 @@ namespace cl
     void Scope::grow_name_table()
     {
         size_t new_size = name_table.size() * 2;
-        name_table.resize(0);
-        name_table.resize(new_size, hash_not_present);
+        name_table.resize(this, 0);
+        name_table.resize(this, new_size, hash_not_present);
 
         for(int32_t entry_idx = 0; entry_idx < int32_t(entries.size());
             ++entry_idx)
@@ -58,7 +58,7 @@ namespace cl
     int32_t Scope::append_entry(int32_t slot_idx)
     {
         int32_t entry_idx = entries.size();
-        entries.emplace_back(slot_idx);
+        entries.emplace_back(this, slot_idx);
         return entry_idx;
     }
 

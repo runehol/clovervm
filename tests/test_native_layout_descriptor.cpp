@@ -194,9 +194,12 @@ TEST(NativeLayoutDescriptor, LayoutInfoRawBackingCopiesAllReservedBytes)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    RawArray<uint64_t> array;
-    array.reserve(16);
-    array.push_back(uint64_t{42});
+    CodeObject *code = context.compile_file(L"pass");
+    ASSERT_NE(nullptr, code);
+    auto &remap = code->function_keyword_remap;
+    remap.add(code, code->name.value(), 42);
+    auto &array = remap.keyword_bindable_parameter_indexes;
+    array.reserve(code, 64);
     // Follow the owner slot to the real live backing without constructing or
     // reading any of the spare raw elements.
     HeapObject *backing = nullptr;
@@ -204,7 +207,7 @@ TEST(NativeLayoutDescriptor, LayoutInfoRawBackingCopiesAllReservedBytes)
         [&](HeapReferenceSlot slot) { backing = slot.load_pointer(); });
     ASSERT_NE(nullptr, backing);
     NativeLayoutInfo info = native_layout_info(backing);
-    EXPECT_EQ(RawArrayBacking::allocation_size_for(16 * sizeof(uint64_t)),
+    EXPECT_EQ(RawArrayBacking::allocation_size_for(64 * sizeof(uint16_t)),
               info.allocated_size);
     EXPECT_EQ(info.allocated_size, info.copy_size);
     ASSERT_TRUE(info.strong_span.has_value());

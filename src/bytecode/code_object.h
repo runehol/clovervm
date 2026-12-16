@@ -113,7 +113,7 @@ namespace cl
         void add(HeapObject *owner, TValue<String> name, uint16_t parameter_idx)
         {
             keyword_bindable_names.push_back(owner, name.raw_value());
-            keyword_bindable_parameter_indexes.push_back(parameter_idx);
+            keyword_bindable_parameter_indexes.push_back(owner, parameter_idx);
         }
 
         void copy_from(HeapObject *owner, const FunctionKeywordRemap &other)
@@ -121,7 +121,7 @@ namespace cl
             keyword_bindable_names.copy_from(owner,
                                              other.keyword_bindable_names);
             keyword_bindable_parameter_indexes.copy_from(
-                other.keyword_bindable_parameter_indexes);
+                owner, other.keyword_bindable_parameter_indexes);
         }
     };
 
