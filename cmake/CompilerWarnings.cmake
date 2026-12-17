@@ -96,11 +96,13 @@ function(set_project_warnings project_name)
         -Walloca
         -Warray-bounds-pointer-arithmetic
         -Wcast-align
+        -Wcast-function-type-mismatch
         -Wcast-qual
         -Wconditional-uninitialized
         -Wformat-pedantic
         -Wheader-hygiene
         $<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes>
+        -Wtautological-unsigned-zero-compare
         -Wunreachable-code-break
         -Wunreachable-code-fallthrough
         -Wunreachable-code-loop-increment
