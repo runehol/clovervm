@@ -3,6 +3,7 @@
 #include "builtin_types/str.h"
 #include "builtin_types/string_builder.h"
 #include "builtin_types/tuple.h"
+#include "gc/write_barrier.h"
 #include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/native_function.h"
@@ -88,30 +89,34 @@ namespace cl
         return value_to_repr_string(args.raw_value());
     }
 
-    [[nodiscard]] static Value native_exception_init(ThreadState *, Value self,
-                                                     Value packed_args)
+    [[nodiscard]] static Value
+    native_exception_init(ThreadState *thread, Value self, Value packed_args)
     {
         TValue<Exception> exception =
             CL_TRY(TValue<Exception>::from_value_or_raise(
                 self, L"TypeError",
                 L"BaseException.__init__ expects an exception receiver"));
         TValue<Tuple> args = TValue<Tuple>::from_value_assumed(packed_args);
-        exception.extract()->args = args;
+        barrier_store<BarrierStrategy::OwnerFirst>(
+            thread, exception.extract(), &ExceptionObject::args, args);
         return Value::None();
     }
 
-    [[nodiscard]] static Value
-    native_stop_iteration_init(ThreadState *, Value self, Value packed_args)
+    [[nodiscard]] static Value native_stop_iteration_init(ThreadState *thread,
+                                                          Value self,
+                                                          Value packed_args)
     {
         TValue<StopIterationObject> exception =
             CL_TRY(TValue<StopIterationObject>::from_value_or_raise(
                 self, L"TypeError",
                 L"StopIteration.__init__ expects a StopIteration receiver"));
         TValue<Tuple> args = TValue<Tuple>::from_value_assumed(packed_args);
-        exception.extract()->args = args;
-        exception.extract()->value = args.extract()->empty()
-                                         ? Value::None()
-                                         : args.extract()->item_unchecked(0);
+        barrier_store<BarrierStrategy::OwnerFirst>(
+            thread, exception.extract(), &ExceptionObject::args, args);
+        barrier_store<BarrierStrategy::ChildFirst>(
+            thread, exception.extract(), &StopIterationObject::value,
+            args.extract()->empty() ? Value::None()
+                                    : args.extract()->item_unchecked(0));
         return Value::None();
     }
 
@@ -128,7 +133,8 @@ namespace cl
         }
         auto exception = TValue<Exception>::from_value_assumed(self);
         auto args = TValue<Tuple>::from_value_assumed(packed_args);
-        exception.extract()->args = args;
+        barrier_store<BarrierStrategy::OwnerFirst>(
+            thread, exception.extract(), &ExceptionObject::args, args);
         Tuple *tuple = args.extract();
         // With no arguments, reinitialization leaves the existing code alone.
         if(tuple->empty())
@@ -330,7 +336,9 @@ namespace cl
                 thread, allocate_default_os_error(thread, cls));
             // Generic exception factories preserve their ordinary args
             // contract.
-            object.extract()->args = retained_args.value();
+            barrier_store<BarrierStrategy::OwnerFirst>(thread, object.extract(),
+                                                       &ExceptionObject::args,
+                                                       retained_args.value());
             return TValue<Exception>::from_value_assumed(object.raw_value());
         }
         StackRoot<TValue<Tuple>> retained_args(thread, args);
