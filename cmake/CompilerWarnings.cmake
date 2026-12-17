@@ -94,11 +94,15 @@ function(set_project_warnings project_name)
     set(PROJECT_WARNINGS
         ${CLANG_WARNINGS}
         -Walloca
+        -Warray-bounds-pointer-arithmetic
         -Wcast-align
+        -Wcast-qual
         -Wconditional-uninitialized
+        -Wformat-pedantic
         -Wheader-hygiene
         $<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes>
         -Wunreachable-code-break
+        -Wunreachable-code-fallthrough
         -Wunreachable-code-loop-increment
         -Wunreachable-code-return
         -Wvla)
