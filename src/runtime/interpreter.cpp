@@ -421,10 +421,10 @@ namespace cl
     }
 
     [[nodiscard]] static Expected<void>
-    lookup_guarded_call_target(Value callable,
+    lookup_guarded_call_target(ThreadState *thread, Value callable,
                                std::optional<CallTargetDescriptor> &out)
     {
-        out = CL_TRY(resolve_call_target(callable));
+        out = CL_TRY(resolve_call_target(thread, callable));
         return Expected<void>::ok();
     }
 
@@ -2957,7 +2957,7 @@ namespace cl
                               CodeObject *&code_object, Value &accumulator,
                               Value getter, uint32_t instr_len)
     {
-        auto cached_target = CL_TRY(resolve_call_target(getter));
+        auto cached_target = CL_TRY(resolve_call_target(thread, getter));
         ResolvedCallTarget target =
             cached_target
                 ? ResolvedCallTarget{cached_target->function,
@@ -5856,7 +5856,7 @@ namespace cl
         FunctionCallInlineCache &cache =
             code_object->inline_caches.function_call_caches[pc[4]];
         std::optional<CallTargetDescriptor> target;
-        INTERP_TRY(lookup_guarded_call_target(callable, target));
+        INTERP_TRY(lookup_guarded_call_target(thread, callable, target));
         if(!target)
         {
             MUSTTAIL return op_call_generic<Bytecode::CallPositional>(ARGS);
@@ -5988,7 +5988,7 @@ namespace cl
             code_object->inline_caches.expanded_call_caches[pc[4]];
         if(!cache.guard.matches(callable))
         {
-            auto target = CL_TRY(resolve_call_target(callable));
+            auto target = CL_TRY(resolve_call_target(thread, callable));
             if(!target)
             {
                 assert(receiver.is_not_present());
@@ -6053,7 +6053,7 @@ namespace cl
         KeywordCallInlineCache &cache =
             code_object->inline_caches.keyword_call_caches[pc[7]];
         std::optional<CallTargetDescriptor> target;
-        INTERP_TRY(lookup_guarded_call_target(callable, target));
+        INTERP_TRY(lookup_guarded_call_target(thread, callable, target));
         if(!target)
         {
             MUSTTAIL return op_call_generic<Bytecode::CallKeyword>(ARGS);
@@ -6128,7 +6128,8 @@ namespace cl
                         !cache.guard.matches(callable)))
             {
                 std::optional<CallTargetDescriptor> target;
-                INTERP_TRY(lookup_guarded_call_target(callable, target));
+                INTERP_TRY(
+                    lookup_guarded_call_target(thread, callable, target));
                 if(!target)
                 {
                     MUSTTAIL return op_call_generic<Op>(ARGS);
@@ -6155,7 +6156,8 @@ namespace cl
                 Value keyword_names =
                     code_object->constant_table[keyword_names_idx].value();
                 std::optional<CallTargetDescriptor> target;
-                INTERP_TRY(lookup_guarded_call_target(callable, target));
+                INTERP_TRY(
+                    lookup_guarded_call_target(thread, callable, target));
                 if(!target)
                 {
                     MUSTTAIL return op_call_generic<Op>(ARGS);

@@ -37,7 +37,7 @@ namespace cl
     }
 
     Expected<std::optional<CallTargetDescriptor>>
-    resolve_call_target(Value callable)
+    resolve_call_target(ThreadState *thread, Value callable)
     {
         auto direct = CL_TRY(resolve_direct_call_target(callable));
         if(direct || !callable.is_ptr() ||
@@ -47,7 +47,7 @@ namespace cl
         }
 
         AttributeReadDescriptor lookup = resolve_special_method_read_descriptor(
-            callable, interned_string(L"__call__"));
+            thread, callable, interned_string(thread, L"__call__"));
         if(lookup.is_found() &&
            lookup.plan.kind == AttributeReadPlanKind::BindFunctionReceiver &&
            lookup.is_cacheable())
