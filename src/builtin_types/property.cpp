@@ -1,6 +1,7 @@
 #include "builtin_types/property.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/tuple.h"
+#include "gc/write_barrier.h"
 #include "object_model/class_object.h"
 #include "object_model/native_function.h"
 #include "runtime/exception_propagation.h"
@@ -40,16 +41,17 @@ namespace cl
         return Expected<void>::ok();
     }
 
-    [[nodiscard]] static Value reset_accessors(ThreadState *, Value self,
+    [[nodiscard]] static Value reset_accessors(ThreadState *thread, Value self,
                                                Value fget, Value fset,
                                                Value fdel)
     {
         Property *property = CL_TRY(property_receiver(self)).extract();
+        ensure_write_barrier(thread, property);
         property->fget = fget;
         property->fset = fset;
         property->fdel = fdel;
         CL_TRY(write_property_doc(property, Value::None()));
-        property->doc_from_getter = Value::False();
+        property->doc_from_getter = TValue<Bool>::False();
         return Value::None();
     }
 
@@ -58,7 +60,8 @@ namespace cl
     {
         Property *property = CL_TRY(property_receiver(self)).extract();
         CL_TRY(write_property_doc(property, doc));
-        property->doc_from_getter = from_getter;
+        property->doc_from_getter =
+            TValue<Bool>::from_value_assumed(from_getter);
         return Value::None();
     }
 
@@ -83,8 +86,7 @@ namespace cl
         result.extract()->initialize_item_unchecked(3,
                                                     object->fdel.raw_value());
         Value doc = object->doc.raw_value();
-        if(doc.is_not_present() ||
-           object->doc_from_getter.raw_value() == Value::True())
+        if(doc.is_not_present() || object->doc_from_getter.value().extract())
         {
             doc = Value::None();
         }
