@@ -839,6 +839,14 @@ namespace cl
                 ConstructorThunkLookup{existing, lookup_cell});
         }
 
+        auto cache_thunk = [this, lookup_cell](TValue<Function> thunk) {
+            barrier_store<BarrierStrategy::OwnerOnly>(
+                active_thread(), this, &ClassObject::constructor_thunk,
+                thunk.extract());
+            return Expected<ConstructorThunkLookup>::ok(
+                ConstructorThunkLookup{thunk.extract(), lookup_cell});
+        };
+
         TValue<String> new_name(interned_string(L"__new__"));
         AttributeReadDescriptor new_descriptor =
             resolve_attr_read_descriptor(Value::from_oop(this), new_name);
@@ -851,9 +859,7 @@ namespace cl
             TValue<Function> thunk =
                 CL_TRY(make_init_only_constructor_thunk_function(
                     this, Optional<TValue<Function>>::none()));
-            constructor_thunk = thunk.extract();
-            return Expected<ConstructorThunkLookup>::ok(
-                ConstructorThunkLookup{thunk.extract(), lookup_cell});
+            return cache_thunk(thunk);
         }
         if(new_descriptor.is_found() && !init_descriptor.is_found())
         {
@@ -878,9 +884,7 @@ namespace cl
             TValue<Function> thunk =
                 CL_TRY(make_new_only_constructor_thunk_function(
                     this, TValue<Function>::from_value_assumed(new_value)));
-            constructor_thunk = thunk.extract();
-            return Expected<ConstructorThunkLookup>::ok(
-                ConstructorThunkLookup{thunk.extract(), lookup_cell});
+            return cache_thunk(thunk);
         }
         if(new_descriptor.is_found())
         {
@@ -930,9 +934,7 @@ namespace cl
                                   constructor_layout == NativeLayoutId::Property
                                       ? allocate_property
                                       : allocate_io_base));
-                    constructor_thunk = thunk.extract();
-                    return Expected<ConstructorThunkLookup>::ok(
-                        ConstructorThunkLookup{thunk.extract(), lookup_cell});
+                    return cache_thunk(thunk);
                 }
             }
             return Expected<ConstructorThunkLookup>::ok(
@@ -961,9 +963,7 @@ namespace cl
             CL_TRY(make_init_only_constructor_thunk_function(
                 this, Optional<TValue<Function>>::some(
                           TValue<Function>::from_value_assumed(init_value))));
-        constructor_thunk = thunk.extract();
-        return Expected<ConstructorThunkLookup>::ok(
-            ConstructorThunkLookup{thunk.extract(), lookup_cell});
+        return cache_thunk(thunk);
     }
 
     Value ClassObject::make_bases_tuple(ClassObject *single_base) const
