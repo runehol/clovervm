@@ -48,6 +48,7 @@ function(set_project_warnings project_name)
   set(CLANG_WARNINGS
       -Wall
       -Wextra # reasonable and standard
+      -Wimplicit-fallthrough
       $<$<COMPILE_LANGUAGE:CXX>:-Wnon-virtual-dtor> # warn the user if a class with virtual functions has a
                                                     # non-virtual destructor. This helps catch hard to
                                                     # track down memory errors
@@ -90,7 +91,25 @@ function(set_project_warnings project_name)
   if(MSVC)
     set(PROJECT_WARNINGS ${MSVC_WARNINGS})
   elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    set(PROJECT_WARNINGS ${CLANG_WARNINGS})
+    set(PROJECT_WARNINGS
+        ${CLANG_WARNINGS}
+        -Walloca
+        -Warray-bounds-pointer-arithmetic
+        -Wassign-enum
+        -Wcast-align
+        -Wcast-function-type-mismatch
+        -Wcast-qual
+        -Wconditional-uninitialized
+        -Wformat-pedantic
+        -Wheader-hygiene
+        -Wpointer-arith
+        $<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes>
+        -Wtautological-unsigned-zero-compare
+        -Wunreachable-code-break
+        -Wunreachable-code-fallthrough
+        -Wunreachable-code-loop-increment
+        -Wunreachable-code-return
+        -Wvla)
   else()
     set(PROJECT_WARNINGS ${GCC_WARNINGS})
   endif()

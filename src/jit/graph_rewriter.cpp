@@ -710,7 +710,7 @@ namespace cl::jit
                         "identity");
                     def_replacements.emplace(
                         staged.original_parameter,
-                        DefReplacement{*rewrite.replacement_, false});
+                        DefReplacement{rewrite.replacement_, false});
                     record_normalization(staged.original_parameter,
                                          *rewrite.replacement_);
                 }
