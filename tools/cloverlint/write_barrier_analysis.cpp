@@ -630,7 +630,21 @@ namespace cloverlint
                             continue;
                         }
                         if(auto *call = llvm::dyn_cast<CallExpr>(expr))
+                        {
+                            if(auto *callee = call->getDirectCallee();
+                               callee && callee->getIdentifier() &&
+                               callee->getName() == "launder" &&
+                               callee->isInStdNamespace() &&
+                               call->getNumArgs() == 1 &&
+                               call->getType()->isPointerType() &&
+                               call->getArg(0)->getType()->isPointerType())
+                            {
+                                address = Address(call->getArg(0),
+                                                  AddressKind::Pointee);
+                                continue;
+                            }
                             return accessor_origin(call);
+                        }
                     }
                     auto base = address.base();
                     if(!base)
