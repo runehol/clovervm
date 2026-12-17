@@ -11,7 +11,9 @@ on:
 jobs:
   build:
     runs-on: ${{ matrix.os }}
-    name: ${{ matrix.c_compiler }} ${{ matrix.build_type }} on ${{ matrix.os }}
+    name: clang ${{ matrix.build_type }} on ${{ matrix.os }}
+    env:
+      CLANG_VERSION: '22'
 
     strategy:
       # Set fail-fast to false to ensure that feedback is delivered for all matrix combinations. Consider changing this to true when your workflow is stable.
@@ -22,13 +24,6 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         build_type: [Debug, Release]
-        c_compiler: [clang]
-        include:
-
-          - os: ubuntu-latest
-            c_compiler: clang
-            cpp_compiler: clang++
-
 
     steps:
     - uses: actions/checkout@v5
@@ -51,8 +46,8 @@ jobs:
       run: >
         cmake -B ${{ steps.strings.outputs.build-output-dir }}
         -G Ninja
-        -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
-        -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
+        -DCMAKE_CXX_COMPILER=clang++-${{ env.CLANG_VERSION }}
+        -DCMAKE_C_COMPILER=clang-${{ env.CLANG_VERSION }}
         -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
         -S ${{ github.workspace }}
 
@@ -98,6 +93,14 @@ jobs:
       run: >
         ctest --build-config ${{ matrix.build_type }} -L "$TEST_LABEL"
         --no-tests=error --output-on-failure
+
+    - name: Run advisory clang-tidy
+      if: matrix.build_type == 'Debug'
+      run: |
+        clang-tidy-${{ env.CLANG_VERSION }} --version
+        python3 tools/run_clang_tidy.py \
+          --clang-tidy clang-tidy-${{ env.CLANG_VERSION }} \
+          "${{ steps.strings.outputs.build-output-dir }}"
 
   gcc:
     runs-on: ubuntu-latest
