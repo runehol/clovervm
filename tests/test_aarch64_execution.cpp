@@ -57,7 +57,8 @@ namespace cl::jit
         constexpr PhysicalRegister v4(RegisterClass::SIMD, 4);
         constexpr PhysicalRegister v5(RegisterClass::SIMD, 5);
 
-        thread_local ThreadState *expected_trusted_handler_thread = nullptr;
+        constinit thread_local ThreadState *expected_trusted_handler_thread =
+            nullptr;
 
         Value test_trusted_binary_handler(ThreadState *thread, Value lhs,
                                           Value rhs)

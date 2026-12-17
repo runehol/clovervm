@@ -12,7 +12,7 @@ namespace cl::jit
 {
     namespace
     {
-        thread_local size_t jit_write_depth = 0;
+        constinit thread_local size_t jit_write_depth = 0;
 
         constexpr size_t align_down(size_t value, size_t alignment)
         {
