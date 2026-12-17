@@ -3,6 +3,7 @@
 
 #include "builtin_types/module_object.h"
 #include "import_system/module_global_descriptor.h"
+#include "object_model/property_storage.h"
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include <cassert>
@@ -24,11 +25,12 @@ namespace cl
     Value load_module_global_from_slot_plan(const ModuleGlobalSlotPlan &plan);
     Value load_module_global_from_plan(const ModuleGlobalReadPlan &plan);
     ALWAYSINLINE void store_module_global_from_store_existing_plan(
-        const ModuleGlobalStoreExistingPlan &plan, Value value)
+        ThreadState *thread, const ModuleGlobalStoreExistingPlan &plan,
+        Value value)
     {
         assert(plan.storage_owner != nullptr);
-        plan.storage_owner->write_storage_location(plan.storage_location(),
-                                                   value);
+        plan.storage_owner->write_storage_location(
+            thread, plan.storage_location(), value);
     }
 
     bool store_module_global_from_plan(ModuleObject *module,

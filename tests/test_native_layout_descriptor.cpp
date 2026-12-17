@@ -1127,7 +1127,7 @@ TEST(NativeLayoutDescriptor, InstanceInitializedPrefixExceedsUint16)
     auto *cls = thread->make_internal_raw<ClassObject>(
         name, 65537, context.vm().object_class(), NativeLayoutId::Instance);
     auto *instance = thread->make_internal_raw<Instance>(cls);
-    instance->write_empty_storage_location({65535, StorageKind::Inline},
+    instance->write_empty_storage_location(thread, {65535, StorageKind::Inline},
                                            Value::from_smi(42));
     ASSERT_EQ(65536u, instance->property_slot_count());
     EXPECT_TRUE(instance->inline_slot_base()[65534].is_not_present());

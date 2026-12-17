@@ -213,7 +213,7 @@ TEST(HeapObjectCopy, CopiesOverflowCapacityNotJustLogicalSize)
             context.thread()->make_internal_raw<OverflowSlots>(0u, capacity));
         if(capacity != 0)
         {
-            source->set(capacity - 1, Value::from_smi(42));
+            source->set(context.thread(), capacity - 1, Value::from_smi(42));
         }
         SlabPool pool;
         BumpHeap destination(pool, value_collectible_ptr_tag);

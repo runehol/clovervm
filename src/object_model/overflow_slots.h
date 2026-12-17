@@ -55,7 +55,7 @@ namespace cl
             return slots[slot_idx];
         }
 
-        void set(uint32_t slot_idx, Value value);
+        void set(ThreadState *thread, uint32_t slot_idx, Value value);
 
     private:
         uint32_t size;

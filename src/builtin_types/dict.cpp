@@ -11,6 +11,7 @@
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
+#include "object_model/property_storage.h"
 #include "object_model/shape.h"
 #include "runtime/exception_object.h"
 #include "runtime/exception_propagation.h"
@@ -1825,7 +1826,8 @@ namespace cl
             StorageLocation location =
                 dict_class->get_shape()->resolve_present_property(method_name);
             assert(location.is_found());
-            dict_class->write_storage_location(location, function);
+            dict_class->write_storage_location(active_thread(), location,
+                                               function);
         }
     }
 

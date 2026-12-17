@@ -24,6 +24,7 @@
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/instance.h"
+#include "object_model/property_storage.h"
 #include "object_model/slot_dict.h"
 #include "object_model/static_method.h"
 #include "object_model/validity_cell.h"
@@ -2853,8 +2854,10 @@ namespace cl
         __builtin_unreachable();
     }
 
-    static ALWAYSINLINE bool store_attr_from_plan_inline_fast(
-        Value receiver, const AttributeMutationPlan &plan, Value value)
+    static ALWAYSINLINE bool
+    store_attr_from_plan_inline_fast(ThreadState *thread, Value receiver,
+                                     const AttributeMutationPlan &plan,
+                                     Value value)
     {
         if(unlikely(plan.kind != AttributeMutationPlanKind::StoreExisting))
         {
@@ -2866,12 +2869,15 @@ namespace cl
         {
             return false;
         }
-        storage_owner->write_storage_location(plan.storage_location(), value);
+        storage_owner->write_storage_location(thread, plan.storage_location(),
+                                              value);
         return true;
     }
 
-    static ALWAYSINLINE void store_attr_add_own_property_inline_fast(
-        Value receiver, const AttributeMutationPlan &plan, Value value)
+    static ALWAYSINLINE void
+    store_attr_add_own_property_inline_fast(ThreadState *thread, Value receiver,
+                                            const AttributeMutationPlan &plan,
+                                            Value value)
     {
         assert(plan.is_add_own_property());
         assert(receiver.is_ptr());
@@ -2879,18 +2885,19 @@ namespace cl
         assert(plan.storage_kind == StorageKind::Inline);
         Object *object = receiver.get_ptr<Object>();
         object->set_shape(plan.next_shape);
-        object->write_empty_storage_location(plan.storage_location(), value);
+        object->write_empty_storage_location(thread, plan.storage_location(),
+                                             value);
     }
 
     static ALWAYSINLINE void delete_attr_delete_own_property_inline_fast(
-        Value receiver, const AttributeMutationPlan &plan)
+        ThreadState *thread, Value receiver, const AttributeMutationPlan &plan)
     {
         assert(plan.is_delete_own_property());
         assert(receiver.is_ptr());
         assert(plan.next_shape != nullptr);
         Object *object = receiver.get_ptr<Object>();
         object->set_shape(plan.next_shape);
-        object->write_storage_location(plan.storage_location(),
+        object->write_storage_location(thread, plan.storage_location(),
                                        Value::not_present());
     }
 
@@ -3234,7 +3241,7 @@ namespace cl
                             ->get_or_create_mro_shape_and_contents_validity_cell();
                     cache.populate(receiver, plan, lookup_validity_cell);
                     store_attr_add_own_property_inline_fast(
-                        receiver, cache.plan, accumulator);
+                        thread, receiver, cache.plan, accumulator);
                     COMPLETE();
                 }
             }
@@ -3575,8 +3582,8 @@ namespace cl
         {
             MUSTTAIL return op_sta_global_cache_miss(ARGS);
         }
-        store_module_global_from_store_existing_plan(cache.store_existing,
-                                                     accumulator);
+        store_module_global_from_store_existing_plan(
+            thread, cache.store_existing, accumulator);
         COMPLETE();
     }
 
@@ -3675,8 +3682,8 @@ namespace cl
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
         if(cache.plan.is_add_own_property())
         {
-            store_attr_add_own_property_inline_fast(receiver, cache.plan,
-                                                    accumulator);
+            store_attr_add_own_property_inline_fast(thread, receiver,
+                                                    cache.plan, accumulator);
             COMPLETE();
         }
         if(cache.plan.kind == AttributeMutationPlanKind::StoreExisting)
@@ -3725,8 +3732,8 @@ namespace cl
         {
             MUSTTAIL return op_store_attr_cache_miss(ARGS);
         }
-        if(unlikely(!store_attr_from_plan_inline_fast(receiver, cache.plan,
-                                                      accumulator)))
+        if(unlikely(!store_attr_from_plan_inline_fast(thread, receiver,
+                                                      cache.plan, accumulator)))
         {
             MUSTTAIL return op_store_attr_cached_slow(ARGS);
         }
@@ -3764,7 +3771,8 @@ namespace cl
         {
             MUSTTAIL return op_del_attr_cached_slow(ARGS);
         }
-        delete_attr_delete_own_property_inline_fast(receiver, cache.plan);
+        delete_attr_delete_own_property_inline_fast(thread, receiver,
+                                                    cache.plan);
         COMPLETE();
     }
 

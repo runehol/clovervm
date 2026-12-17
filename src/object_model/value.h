@@ -252,31 +252,6 @@ namespace cl
         }
         __builtin_unreachable();
     }
-
-    ALWAYSINLINE void Object::write_storage_location(StorageLocation location,
-                                                     Value value)
-    {
-        Value *slots = nullptr;
-        switch(location.kind)
-        {
-            case StorageKind::Inline:
-                slots = inline_slot_base();
-                break;
-            case StorageKind::Overflow:
-                {
-                    OverflowSlots *overflow_slots = get_overflow_slots();
-                    assert(overflow_slots != nullptr);
-                    assert(uint32_t(location.physical_idx) <
-                           overflow_slots->get_size());
-                    slots = overflow_slots->slot_value_base();
-                    break;
-                }
-        }
-
-        // TODO(write-barrier): For an old-to-young store, remember this
-        // object for inline slots or the OverflowSlots object for overflow.
-        slots[location.physical_idx] = value;
-    }
 }  // namespace cl
 #endif  // CL_OVERFLOW_SLOTS_H
 

@@ -237,9 +237,9 @@ TEST(GCCloverHeapAdapter, OverflowSlotsRetainAliasesFromDepartedThread)
     cl::StackHeapRoot<cl::OverflowSlots> parent(
         thread, thread->make_internal_raw<cl::OverflowSlots>(3, 3));
     auto *disconnected = thread->make_internal_raw<cl::OverflowSlots>(0, 0);
-    parent.get()->set(0, cl::Value::from_oop(child));
-    parent.get()->set(1, cl::Value::from_oop(child));
-    parent.get()->set(2, cl::Value::from_smi(42));
+    parent.get()->set(thread, 0, cl::Value::from_oop(child));
+    parent.get()->set(thread, 1, cl::Value::from_oop(child));
+    parent.get()->set(thread, 2, cl::Value::from_smi(42));
 
     cl::HeapObject *live_child = nullptr;
     ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
@@ -1176,7 +1176,7 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
     };
     auto *first = grow(32768);
     ASSERT_EQ(32768u, first->get_capacity());
-    first->set(32767, Value::from_smi(42));
+    first->set(thread, 32767, Value::from_smi(42));
     auto *backing = grow(65536);
     ASSERT_NE(first, backing);
     ASSERT_EQ(65536u, backing->get_capacity());
@@ -1190,7 +1190,7 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
         CodeObject *child;
         bool marked = false;
     } observation{test::make_stable_test_code(*thread).extract()};
-    backing->set(65535, Value::from_oop(observation.child));
+    backing->set(thread, 65535, Value::from_oop(observation.child));
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const gc::CloverHeapAdapter &marks) {
             auto &observed = *static_cast<Observation *>(opaque);

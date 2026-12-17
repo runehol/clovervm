@@ -4,6 +4,7 @@
 #include "builtin_types/string_builder.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
+#include "gc/write_barrier.h"
 #include "object_model/attr.h"
 #include "object_model/attribute_descriptor.h"
 #include "object_model/class_object.h"
@@ -414,7 +415,7 @@ namespace cl
         StorageLocation new_location =
             next_shape->resolve_present_property(name);
         assert(new_location.is_found());
-        write_empty_storage_location(new_location, value);
+        write_empty_storage_location(active_thread(), new_location, value);
         return true;
     }
 
@@ -441,7 +442,7 @@ namespace cl
         StorageLocation new_location =
             next_shape->resolve_present_property(name);
         assert(new_location.is_found());
-        write_empty_storage_location(new_location, value);
+        write_empty_storage_location(active_thread(), new_location, value);
         return true;
     }
 
@@ -489,7 +490,8 @@ namespace cl
         return delete_attr_from_plan(Value::from_oop(this), descriptor.plan);
     }
 
-    void Object::write_empty_storage_location(StorageLocation location,
+    void Object::write_empty_storage_location(ThreadState *thread,
+                                              StorageLocation location,
                                               Value value)
     {
         switch(location.kind)
@@ -521,8 +523,8 @@ namespace cl
                     {
                         assert(slots[physical_idx].is_not_present());
                     }
-                    // TODO(write-barrier): Remember this object if it is old
-                    // and the new inline property points into the nursery.
+                    ensure_write_barrier<BarrierStrategy::ChildFirst>(
+                        thread, this, value);
                     slots[physical_idx] = value;
                     return;
                 }
@@ -532,7 +534,7 @@ namespace cl
                     assert(overflow_slots != nullptr);
                     assert(uint32_t(location.physical_idx) <
                            overflow_slots->get_size());
-                    overflow_slots->set(location.physical_idx, value);
+                    overflow_slots->set(thread, location.physical_idx, value);
                     return;
                 }
         }
@@ -580,7 +582,8 @@ namespace cl
             new_capacity *= 2;
         }
 
-        OverflowSlots *new_overflow_slots = make_internal_raw<OverflowSlots>(
+        auto *thread = active_thread();
+        auto *new_overflow_slots = thread->make_internal_raw<OverflowSlots>(
             overflow_slots == nullptr ? 0 : overflow_slots->get_size(),
             new_capacity);
         if(overflow_slots != nullptr)
@@ -588,14 +591,13 @@ namespace cl
             for(uint32_t slot_idx = 0;
                 slot_idx < overflow_slots->get_capacity(); ++slot_idx)
             {
-                new_overflow_slots->set(slot_idx,
+                new_overflow_slots->set(thread, slot_idx,
                                         overflow_slots->get(slot_idx));
             }
         }
 
-        // TODO(write-barrier): Remember this object if its new OverflowSlots
-        // are young and it is old.
-        overflow_storage = new_overflow_slots;
+        barrier_store<BarrierStrategy::OwnerOnly>(
+            thread, this, &Object::overflow_storage, new_overflow_slots);
         return new_overflow_slots;
     }
 

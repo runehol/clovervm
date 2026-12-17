@@ -1,4 +1,5 @@
 #include "object_model/overflow_slots.h"
+#include "gc/write_barrier.h"
 
 namespace cl
 {
@@ -12,11 +13,10 @@ namespace cl
         }
     }
 
-    void OverflowSlots::set(uint32_t slot_idx, Value value)
+    void OverflowSlots::set(ThreadState *thread, uint32_t slot_idx, Value value)
     {
         assert(slot_idx < get_capacity());
-        // TODO(write-barrier): Remember this OverflowSlots object on
-        // an old-to-young store.
+        ensure_write_barrier<BarrierStrategy::ChildFirst>(thread, this, value);
         slots[slot_idx] = value;
     }
 

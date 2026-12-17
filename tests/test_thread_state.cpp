@@ -11,6 +11,7 @@
 #include "memory/safepoint_requests.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "object_model/property_storage.h"
 #include "object_model/shape.h"
 #include "object_model/shape_key.h"
 #include "object_model/value_string.h"
@@ -201,7 +202,7 @@ namespace cl
         auto location = list->get_shape()->resolve_present_property(name);
         list->append(Value::from_oop(element));
 
-        list->write_storage_location(location, value);
+        list->write_storage_location(thread, location, value);
         list->set_item_unchecked(0, value);
         EXPECT_EQ(value, list->read_storage_location(location));
         EXPECT_EQ(value, list->item_unchecked(0));
