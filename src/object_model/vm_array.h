@@ -503,7 +503,7 @@ namespace cl
             resize(owner, new_size, T());
         }
 
-        void resize(HeapObject *owner, size_t new_size, const T &value)
+        void resize(HeapObject *owner, size_t new_size, const T value)
         {
             size_t requested_size = detail::checked_array_size(new_size);
             size_t current_size = size();
@@ -514,23 +514,34 @@ namespace cl
                 return;
             }
 
+            if(requested_size == current_size)
+                return;
             reserve(owner, requested_size);
+            auto *storage = backing_ptr();
+            if constexpr(std::is_same_v<T, Value>)
+                ensure_write_barrier<BarrierStrategy::ChildFirst>(
+                    active_thread(), storage, value);
+            else
+                ensure_write_barrier(active_thread(), storage);
+            T *data = storage_data(storage);
             while(current_size < requested_size)
             {
-                // TODO(write-barrier): Remember the ValueArrayBacking for
-                // young references in the new elements.
-                std::construct_at(storage_data() + current_size, value);
+                std::construct_at(data + current_size, value);
                 ++current_size;
             }
             set_size(current_size);
         }
 
-        void set(size_t idx, T value)
+        void set(size_t idx, const T value)
         {
             assert(idx < size());
-            // TODO(write-barrier): Remember the ValueArrayBacking for
-            // young references in the replacement element.
-            std::construct_at(storage_data() + idx, value);
+            auto *storage = backing_ptr();
+            if constexpr(std::is_same_v<T, Value>)
+                ensure_write_barrier<BarrierStrategy::ChildFirst>(
+                    active_thread(), storage, value);
+            else
+                ensure_write_barrier(active_thread(), storage);
+            std::construct_at(storage_data(storage) + idx, value);
         }
 
         void copy_from(HeapObject *owner, const ValueArray<T> &other)
@@ -545,9 +556,10 @@ namespace cl
         void write_value_member(size_t idx, Value T::*member, Value value)
         {
             assert(idx < size());
-            T *element = mutable_non_empty_data() + idx;
-            // TODO(write-barrier): Remember the ValueArrayBacking on an
-            // old-to-young member store.
+            auto *storage = backing_ptr();
+            T *element = std::launder(storage_data(storage)) + idx;
+            ensure_write_barrier<BarrierStrategy::ChildFirst>(active_thread(),
+                                                              storage, value);
             element->*member = value;
         }
 
@@ -561,10 +573,20 @@ namespace cl
                         detail::grown_capacity(capacity(), current_size + 1));
             }
 
-            // TODO(write-barrier): Remember the ValueArrayBacking for
-            // young references in the appended element.
-            T *slot = std::construct_at(storage_data() + current_size,
-                                        std::forward<Args>(args)...);
+            auto *storage = backing_ptr();
+            T *slot = storage_data(storage) + current_size;
+            if constexpr(std::is_same_v<T, Value>)
+            {
+                const Value value(std::forward<Args>(args)...);
+                ensure_write_barrier<BarrierStrategy::ChildFirst>(
+                    active_thread(), storage, value);
+                slot = std::construct_at(slot, value);
+            }
+            else
+            {
+                ensure_write_barrier(active_thread(), storage);
+                slot = std::construct_at(slot, std::forward<Args>(args)...);
+            }
             set_size(current_size + 1);
             return *slot;
         }
