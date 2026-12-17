@@ -63,8 +63,7 @@ namespace cl
         {
             return module_builtins_validity_cell.extract();
         }
-        ALWAYSINLINE ValidityCell *
-        get_or_create_module_globals_validity_cell() const
+        ALWAYSINLINE ValidityCell *get_or_create_module_globals_validity_cell()
         {
             ValidityCell *cell = module_globals_validity_cell.extract();
             if(likely(cell != nullptr && cell->is_valid()))
@@ -73,7 +72,7 @@ namespace cl
             }
             return create_module_globals_validity_cell_slow();
         }
-        ModuleBuiltinsLookup get_module_builtins_lookup() const;
+        ModuleBuiltinsLookup get_module_builtins_lookup();
         uint32_t attached_dependent_lookup_validity_cell_count() const
         {
             return attached_dependent_lookup_validity_cells.size();
@@ -86,16 +85,15 @@ namespace cl
         static constexpr uint32_t module_extra_inline_attribute_slot_count =
             module_inline_storage_slot_count - module_predefined_slot_count;
 
-        NOINLINE ValidityCell *create_module_globals_validity_cell_slow() const;
-        NOINLINE ValidityCell *
-        create_module_builtins_validity_cell_slow() const;
+        NOINLINE ValidityCell *create_module_globals_validity_cell_slow();
+        NOINLINE ValidityCell *create_module_builtins_validity_cell_slow();
 
         Member<Value> name_binding;
         Member<Value> builtins_binding;
         Value module_extra_inline_attribute_slots
             [module_extra_inline_attribute_slot_count];
-        mutable MemberHeapPtr<ValidityCell> module_globals_validity_cell;
-        mutable MemberHeapPtr<ValidityCell> module_builtins_validity_cell;
+        MemberHeapPtr<ValidityCell> module_globals_validity_cell;
+        MemberHeapPtr<ValidityCell> module_builtins_validity_cell;
         HeapPtrArray<ValidityCell> attached_dependent_lookup_validity_cells;
 
     public:
