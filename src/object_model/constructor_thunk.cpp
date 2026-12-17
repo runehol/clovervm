@@ -4,6 +4,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
+#include "gc/write_barrier.h"
 #include "object_model/class_object.h"
 #include "runtime/exception_object.h"
 #include "runtime/os_error.h"
@@ -250,10 +251,12 @@ namespace cl
     // Both operands are proven by the generated thunk: the dedicated native
     // allocator produced self, and argument binding produced an exact tuple.
     [[nodiscard]] static Value
-    capture_constructor_exception_args(ThreadState *, Value self, Value args)
+    capture_constructor_exception_args(ThreadState *thread, Value self,
+                                       Value args)
     {
-        TValue<Exception>::from_value_assumed(self).extract()->args =
-            TValue<Tuple>::from_value_assumed(args);
+        barrier_store<BarrierStrategy::OwnerFirst>(
+            thread, TValue<Exception>::from_value_assumed(self).extract(),
+            &ExceptionObject::args, TValue<Tuple>::from_value_assumed(args));
         return Value::None();
     }
 

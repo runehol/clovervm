@@ -1,12 +1,14 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/string_builder.h"
+#include "gc/write_barrier.h"
 #include "object_model/attribute_descriptor.h"
 #include "object_model/class_object.h"
 #include "object_model/native_function.h"
 #include "object_model/shape.h"
 #include "runtime/exception_propagation.h"
 #include "runtime/runtime_helpers.h"
+#include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 #include <algorithm>
 #include <iterator>
@@ -149,14 +151,16 @@ namespace cl
     void ModuleObject::set_name_binding(Value value)
     {
         value.assert_not_vm_sentinel();
-        name_binding = value;
+        barrier_store<BarrierStrategy::ChildFirst>(
+            active_thread(), this, &ModuleObject::name_binding, value);
     }
 
     void ModuleObject::set_builtins_binding(Value value)
     {
         value.assert_not_vm_sentinel();
         ensure_module_builtins_descriptor_present(this);
-        builtins_binding = value;
+        barrier_store<BarrierStrategy::ChildFirst>(
+            active_thread(), this, &ModuleObject::builtins_binding, value);
         invalidate_module_builtins_binding_validity_cell();
     }
 
@@ -167,7 +171,7 @@ namespace cl
         invalidate_module_builtins_binding_validity_cell();
     }
 
-    ModuleBuiltinsLookup ModuleObject::get_module_builtins_lookup() const
+    ModuleBuiltinsLookup ModuleObject::get_module_builtins_lookup()
     {
         Value builtins = get_builtins_binding();
         if(builtins.is_not_present())
@@ -191,20 +195,23 @@ namespace cl
         return ModuleBuiltinsLookup::module(builtins_module, cell);
     }
 
-    ValidityCell *ModuleObject::create_module_globals_validity_cell_slow() const
+    ValidityCell *ModuleObject::create_module_globals_validity_cell_slow()
     {
-        ValidityCell *cell = make_internal_raw<ValidityCell>(
+        auto *thread = active_thread();
+        auto *cell = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
-        module_globals_validity_cell = cell;
+        barrier_store<BarrierStrategy::OwnerOnly>(
+            thread, this, &ModuleObject::module_globals_validity_cell, cell);
         return cell;
     }
 
-    ValidityCell *
-    ModuleObject::create_module_builtins_validity_cell_slow() const
+    ValidityCell *ModuleObject::create_module_builtins_validity_cell_slow()
     {
-        ValidityCell *cell = make_internal_raw<ValidityCell>(
+        auto *thread = active_thread();
+        auto *cell = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
-        module_builtins_validity_cell = cell;
+        barrier_store<BarrierStrategy::OwnerOnly>(
+            thread, this, &ModuleObject::module_builtins_validity_cell, cell);
         return cell;
     }
 

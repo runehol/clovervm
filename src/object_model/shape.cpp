@@ -1,5 +1,6 @@
 #include "object_model/shape.h"
 #include "builtin_types/str.h"
+#include "gc/write_barrier.h"
 #include "object_model/class_object.h"
 #include "runtime/fatal.h"
 #include "runtime/thread_state.h"
@@ -108,6 +109,7 @@ namespace cl
         Shape *shape = make_internal_raw<Shape>(
             class_value, nullptr, next_slot_index, descriptor_count,
             inline_slot_capacity, shape_flags, present_count);
+        // GC-invariant: Minor GC requires fresh stable shapes to be remembered.
         shape->initialize_root_descriptors(descriptors, descriptor_count);
         return shape;
     }
@@ -118,6 +120,7 @@ namespace cl
         int32_t next_slot_index, uint32_t present_count,
         uint32_t inline_slot_capacity, ShapeFlags shape_flags)
     {
+        // GC-invariant: Immortal bootstrap shapes use interned names.
         Shape *shape = vm->make_immortal_internal_raw<Shape>(
             class_value, nullptr, next_slot_index, descriptor_count,
             inline_slot_capacity, shape_flags, present_count);
@@ -132,8 +135,6 @@ namespace cl
         for(uint32_t descriptor_idx = 0; descriptor_idx < descriptor_count;
             ++descriptor_idx)
         {
-            // TODO(write-barrier): Remember an old shape receiving a young
-            // name.
             descriptor_names[descriptor_idx] =
                 descriptors[descriptor_idx].name.raw_value();
             descriptor_infos()[descriptor_idx] =
@@ -246,6 +247,9 @@ namespace cl
                 break;
         }
 
+        // GC-invariant: The target shape is always old. The name can be young.
+        ensure_write_barrier<BarrierStrategy::ChildFirst>(active_thread(), this,
+                                                          name);
         transitions.emplace_back(name, verb, descriptor_flags, next_shape);
         return next_shape;
     }
@@ -286,6 +290,7 @@ namespace cl
             next_property_count = property_count_ + 1;
         }
 
+        // GC-invariant: Minor GC requires fresh stable shapes to be remembered.
         Shape *next_shape = make_internal_raw<Shape>(
             class_value, this, next_slot_index_for_shape, next_property_count,
             inline_slot_capacity, shape_flags, present_count_ + 1);
@@ -293,15 +298,12 @@ namespace cl
         for(uint32_t property_idx = 0; property_idx < present_count_;
             ++property_idx)
         {
-            // TODO(write-barrier): Remember an old shape receiving a young
-            // name.
             next_shape->descriptor_names[property_idx] =
                 get_property_name(property_idx).raw_value();
             next_shape->descriptor_infos()[property_idx] =
                 get_descriptor_info(property_idx);
             ++next_property_idx;
         }
-        // TODO(write-barrier): Remember an old shape receiving a young name.
         next_shape->descriptor_names[next_property_idx] = name.raw_value();
         next_shape->descriptor_infos()[next_property_idx] = inserted_info;
         ++next_property_idx;
@@ -313,8 +315,6 @@ namespace cl
                 continue;
             }
 
-            // TODO(write-barrier): Remember an old shape receiving a young
-            // name.
             next_shape->descriptor_names[next_property_idx] =
                 get_property_name(property_idx).raw_value();
             next_shape->descriptor_infos()[next_property_idx] =
@@ -344,6 +344,7 @@ namespace cl
         bool keep_latent = descriptor.info.has_flag(DescriptorFlag::StableSlot);
         uint32_t next_property_count =
             keep_latent ? property_count_ : property_count_ - 1;
+        // GC-invariant: Minor GC requires fresh stable shapes to be remembered.
         Shape *next_shape = make_internal_raw<Shape>(
             class_value, this, next_slot_index, next_property_count,
             inline_slot_capacity, shape_flags, present_count_ - 1);
@@ -356,8 +357,6 @@ namespace cl
                 continue;
             }
 
-            // TODO(write-barrier): Remember an old shape receiving a young
-            // name.
             next_shape->descriptor_names[next_property_idx] =
                 get_property_name(property_idx).raw_value();
             next_shape->descriptor_infos()[next_property_idx] =
@@ -367,8 +366,6 @@ namespace cl
         for(uint32_t property_idx = present_count_;
             property_idx < property_count_; ++property_idx)
         {
-            // TODO(write-barrier): Remember an old shape receiving a young
-            // name.
             next_shape->descriptor_names[next_property_idx] =
                 get_property_name(property_idx).raw_value();
             next_shape->descriptor_infos()[next_property_idx] =
@@ -377,8 +374,6 @@ namespace cl
         }
         if(keep_latent)
         {
-            // TODO(write-barrier): Remember an old shape receiving a young
-            // name.
             next_shape->descriptor_names[next_property_idx] = name.raw_value();
             next_shape->descriptor_infos()[next_property_idx] = descriptor.info;
             ++next_property_idx;
@@ -390,14 +385,13 @@ namespace cl
     Shape *Shape::clone_with_flags(ShapeFlags new_shape_flags) const
     {
         assert(valid_shape_flags(new_shape_flags));
+        // GC-invariant: Minor GC requires fresh stable shapes to be remembered.
         Shape *cloned_shape = make_internal_raw<Shape>(
             class_value, previous_shape, next_slot_index, property_count_,
             inline_slot_capacity, new_shape_flags, present_count_);
         for(uint32_t property_idx = 0; property_idx < property_count_;
             ++property_idx)
         {
-            // TODO(write-barrier): Remember an old shape receiving a young
-            // name.
             cloned_shape->descriptor_names[property_idx] =
                 get_property_name(property_idx).raw_value();
             cloned_shape->descriptor_infos()[property_idx] =
@@ -409,14 +403,13 @@ namespace cl
     Shape *Shape::clone_with_class(TValue<ClassObject> new_class) const
     {
         assert(!has_flag(ShapeFlag::IsImmutable));
+        // GC-invariant: Minor GC requires fresh stable shapes to be remembered.
         Shape *cloned_shape = make_internal_raw<Shape>(
             new_class, previous_shape, next_slot_index, property_count_,
             inline_slot_capacity, shape_flags, present_count_);
         for(uint32_t property_idx = 0; property_idx < property_count_;
             ++property_idx)
         {
-            // TODO(write-barrier): Remember an old shape receiving a young
-            // name.
             cloned_shape->descriptor_names[property_idx] =
                 get_property_name(property_idx).raw_value();
             cloned_shape->descriptor_infos()[property_idx] =

@@ -31,7 +31,7 @@ namespace cl
     static_assert((FrameHeaderSize * sizeof(Value)) % FrameAlignmentBytes == 0);
     static_assert(std::has_single_bit(FrameAlignmentBytes));
 
-    thread_local ThreadState *ThreadState::current_thread = nullptr;
+    constinit thread_local ThreadState *ThreadState::current_thread = nullptr;
 
     PublishedFrameState
     PublishedFrameState::interpreter(Value *frame_pointer,

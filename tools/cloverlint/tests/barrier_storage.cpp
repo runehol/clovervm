@@ -3,6 +3,7 @@ extern "C" void *memmove(void *, const void *, decltype(sizeof(0)));
 namespace std
 {
     using ::memcpy;
+    template <class T> T *launder(T *);
     using ::memmove;
     template <class T, class A, class B, class C> T *construct_at(T *, A, B, C);
     template <class T> T *construct_at(T *, const T &);
@@ -181,6 +182,27 @@ namespace cl
         Value value;
         int hash;
     };
+    template <class T> struct Member
+    {
+        Member &operator=(T);
+    };
+    struct WrappedEntry
+    {
+        Member<Value> value;
+    };
+
+    void wrapped_entries(ThreadState *thread, ValueArrayBacking *owner,
+                         Value child)
+    {
+        auto *entries = ValueArray<WrappedEntry>::storage_data(owner);
+        entries[0].value = child;                    // warn
+        entries[0].*(&WrappedEntry::value) = child;  // warn
+
+        ensure_write_barrier(thread, owner);
+        entries[0].value = child;
+        entries[0].*(&WrappedEntry::value) = child;
+    }
+
     namespace unrelated
     {
         void memcpy(void *, const void *, decltype(sizeof(0)));
@@ -190,9 +212,10 @@ namespace cl
                      Value value, const Entry *source, unsigned count)
     {
         auto *p = reinterpret_cast<Entry *>(a->elements);
-        p->*member = value;  // warn
-        p[1].*member = key;  // warn
-        p->value = value;    // warn
+        std::launder(p)->*member = value;  // warn
+        p->*member = value;                // warn
+        p[1].*member = key;                // warn
+        p->value = value;                  // warn
         p->*member = Value::None();
         p->hash = 42;
         std::construct_at(p, key, value, 0);                       // warn
@@ -213,6 +236,7 @@ namespace cl
     {
         auto *p = reinterpret_cast<Entry *>(a->elements);
         ensure_write_barrier(thread, a, child);
+        std::launder(p)->*(&Entry::value) = child;
         p->*(&Entry::value) = child;
         (*p).*(&Entry::key) = key;              // warn
         std::construct_at(p, key, child, 0);    // warn

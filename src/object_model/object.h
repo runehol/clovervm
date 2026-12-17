@@ -21,6 +21,7 @@ namespace cl
     class OverflowSlots;
     class Shape;
     class InlineSlotObject;
+    class ThreadState;
     class VirtualMachine;
     class String;
     class Value;
@@ -76,9 +77,11 @@ namespace cl
         // be absent. Instance inline writes may initialize slots up to and
         // including this location; existing-value overwrites and deletes must
         // use write_storage_location instead.
-        void write_empty_storage_location(StorageLocation location,
+        void write_empty_storage_location(ThreadState *thread,
+                                          StorageLocation location,
                                           Value value);
-        void write_storage_location(StorageLocation location, Value value);
+        void write_storage_location(ThreadState *thread,
+                                    StorageLocation location, Value value);
         ALWAYSINLINE Value *inline_slot_base();
         ALWAYSINLINE const Value *inline_slot_base() const;
         Shape *shape;

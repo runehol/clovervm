@@ -13,8 +13,6 @@ namespace cl
     public:
         using semantic_type = typename T::semantic_type;
 
-        // TODO(write-barrier): Remember old owners receiving young values
-        // through initialization, copy assignment or a direct store.
         Member()
         requires(std::is_default_constructible_v<T> &&
                  !std::is_same_v<T, Value>)

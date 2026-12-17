@@ -1,7 +1,9 @@
 #include "import_system/module_global.h"
 #include "builtin_types/module_object.h"
+#include "object_model/property_storage.h"
 #include "object_model/shape.h"
 #include "object_model/shape_descriptor.h"
+#include "runtime/thread_state.h"
 
 namespace cl
 {
@@ -190,7 +192,7 @@ namespace cl
         {
             case ModuleGlobalMutationPlanKind::StoreExisting:
                 store_module_global_from_store_existing_plan(
-                    plan.store_existing_plan, value);
+                    active_thread(), plan.store_existing_plan, value);
                 return true;
             case ModuleGlobalMutationPlanKind::AddOwnProperty:
                 {
@@ -198,8 +200,8 @@ namespace cl
                     assert(plan.next_shape != nullptr);
                     assert(plan.storage_location.kind == StorageKind::Inline);
                     module->set_shape(plan.next_shape);
-                    module->write_empty_storage_location(plan.storage_location,
-                                                         value);
+                    module->write_empty_storage_location(
+                        active_thread(), plan.storage_location, value);
                     return true;
                 }
             case ModuleGlobalMutationPlanKind::DeleteOwnProperty:
@@ -218,7 +220,7 @@ namespace cl
         assert(module != nullptr);
         assert(plan.next_shape != nullptr);
         module->set_shape(plan.next_shape);
-        module->write_storage_location(plan.storage_location,
+        module->write_storage_location(active_thread(), plan.storage_location,
                                        Value::not_present());
         return true;
     }

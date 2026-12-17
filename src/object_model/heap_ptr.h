@@ -43,8 +43,6 @@ namespace cl
     template <typename T> class MemberHeapPtr
     {
     public:
-        // TODO(write-barrier): Remember old owners receiving young pointers
-        // through initialization, copy assignment or a direct store.
         MemberHeapPtr() : ptr_(nullptr) {}
         MemberHeapPtr(std::nullptr_t) : ptr_(nullptr) {}
         explicit MemberHeapPtr(T *ptr) : ptr_(ptr) {}

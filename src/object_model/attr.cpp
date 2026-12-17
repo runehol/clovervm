@@ -1,4 +1,5 @@
 #include "object_model/attr.h"
+#include "object_model/property_storage.h"
 
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
@@ -978,8 +979,8 @@ namespace cl
                 storage_owner = receiver.get_ptr<Object>();
             }
 
-            storage_owner->write_storage_location(plan.storage_location(),
-                                                  value);
+            storage_owner->write_storage_location(
+                active_thread(), plan.storage_location(), value);
             invalidate_lookup_cells_for_class_target(storage_owner);
             return Expected<bool>::ok(true);
         }
@@ -990,7 +991,8 @@ namespace cl
         assert(plan.storage_kind == StorageKind::Inline);
         Object *object = receiver.get_ptr<Object>();
         object->set_shape(plan.next_shape);
-        object->write_empty_storage_location(plan.storage_location(), value);
+        object->write_empty_storage_location(active_thread(),
+                                             plan.storage_location(), value);
         return Expected<bool>::ok(true);
     }
 
@@ -1002,7 +1004,7 @@ namespace cl
         assert(plan.next_shape != nullptr);
         Object *object = receiver.get_ptr<Object>();
         object->set_shape(plan.next_shape);
-        object->write_storage_location(plan.storage_location(),
+        object->write_storage_location(active_thread(), plan.storage_location(),
                                        Value::not_present());
         return true;
     }

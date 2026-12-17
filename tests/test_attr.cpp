@@ -7,6 +7,7 @@
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/instance.h"
+#include "object_model/property_storage.h"
 #include "object_model/shape.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -584,7 +585,8 @@ TEST(Attr, LoadAttrClassFallbackContinuesPastLatentDescriptor)
     StorageLocation location =
         shape_with_attr->resolve_present_property(attr_name);
     ASSERT_TRUE(location.is_found());
-    child->write_storage_location(location, Value::from_smi(8));
+    child->write_storage_location(context.thread(), location,
+                                  Value::from_smi(8));
     EXPECT_TRUE(child->delete_own_property(attr_name));
 
     Instance *instance = context.thread()->make_internal_raw<Instance>(child);

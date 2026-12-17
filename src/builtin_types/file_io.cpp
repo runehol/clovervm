@@ -193,9 +193,10 @@ namespace cl
             ParsedMode mode = CL_TRY(parse_mode(mode_value));
             StackRoot<TValue<String>> normalized_mode(
                 thread, string_value(thread, mode.canonical));
-            StackRoot<TValue<FileIOObject>> file(
-                thread,
-                thread->make_internal_value<FileIOObject>(type.extract()));
+            // No safepoint on the success path before the descriptor is
+            // committed.
+            auto *file =
+                thread->make_internal_raw<FileIOObject>(type.extract());
             PendingFileDescriptor pending;
             if(from_path)
             {
@@ -231,13 +232,13 @@ namespace cl
             }
             // Commit only after every fallible step. No allocation/callbacks
             // remain after ownership transfers from caller or local guard.
-            file.extract()->name = source;
-            file.extract()->mode = normalized_mode.raw_value();
-            file.extract()->closefd = TValue<Bool>::from_bool(owns);
-            file.extract()->access_flags = mode.flags;
-            file.extract()->fd = from_path ? pending.release() : fd;
-            file.extract()->closed = TValue<Bool>::from_bool(false);
-            return file.raw_value();
+            file->name = source;
+            file->mode = normalized_mode.raw_value();
+            file->closefd = TValue<Bool>::from_bool(owns);
+            file->access_flags = mode.flags;
+            file->fd = from_path ? pending.release() : fd;
+            file->closed = TValue<Bool>::from_bool(false);
+            return Value::from_oop(file);
         }
 
         Value native_file_close(ThreadState *thread, Value self)

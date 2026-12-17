@@ -34,7 +34,7 @@ namespace cl
         Member<Value> fset{Value::None()};
         Member<Value> fdel{Value::None()};
         Member<Value> doc{Value::None()};
-        Member<Value> doc_from_getter{Value::False()};
+        Member<TValue<Bool>> doc_from_getter{TValue<Bool>::False()};
 
         CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(Property, InlineSlotObject, 5);
         CL_DECLARE_STATIC_OBJECT_SIZE(Property);

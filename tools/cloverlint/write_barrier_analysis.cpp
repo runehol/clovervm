@@ -630,7 +630,21 @@ namespace cloverlint
                             continue;
                         }
                         if(auto *call = llvm::dyn_cast<CallExpr>(expr))
+                        {
+                            if(auto *callee = call->getDirectCallee();
+                               callee && callee->getIdentifier() &&
+                               callee->getName() == "launder" &&
+                               callee->isInStdNamespace() &&
+                               call->getNumArgs() == 1 &&
+                               call->getType()->isPointerType() &&
+                               call->getArg(0)->getType()->isPointerType())
+                            {
+                                address = Address(call->getArg(0),
+                                                  AddressKind::Pointee);
+                                continue;
+                            }
                             return accessor_origin(call);
+                        }
                     }
                     auto base = address.base();
                     if(!base)
@@ -804,15 +818,18 @@ namespace cloverlint
             void diagnose(const State &state, Write op)
             {
                 if(op.kind == AddressKind::Storage &&
-                   slot(op.target->getType()))
-                    if(auto *field = llvm::dyn_cast<MemberExpr>(op.target))
-                        return diagnose_field(state, field, op.value);
-                if(op.kind == AddressKind::Storage &&
                    op.target->getType()->isArithmeticType())
                     return;
                 auto span = origin(state, {op.target, op.kind});
+                // A Member inside a traced array belongs to the backing object.
                 if(!span)
+                {
+                    if(op.kind == AddressKind::Storage &&
+                       slot(op.target->getType()))
+                        if(auto *field = llvm::dyn_cast<MemberExpr>(op.target))
+                            diagnose_field(state, field, op.value);
                     return;
+                }
                 auto owner =
                     span->owner ? state.locals.lookup(*span->owner) : Fact{};
                 check_store(state, span->owner, owner, op.value,

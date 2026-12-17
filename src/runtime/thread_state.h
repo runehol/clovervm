@@ -528,7 +528,7 @@ namespace cl
 
         absl::flat_hash_map<void *, size_t> registered_roots_;
 
-        static thread_local ThreadState *current_thread;
+        static constinit thread_local ThreadState *current_thread;
     };
 
     constexpr size_t ThreadState::transition_execution_context_offset()

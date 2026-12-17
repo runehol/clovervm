@@ -1,6 +1,7 @@
 #ifndef CL_CELL_H
 #define CL_CELL_H
 
+#include "gc/write_barrier.h"
 #include "object_model/builtin_class_registry.h"
 #include "object_model/member.h"
 #include "object_model/object.h"
@@ -22,7 +23,11 @@ namespace cl
         }
 
         Value value() const { return value_.value(); }
-        void set_value(Value value) { value_ = value; }
+        void set_value(ThreadState *thread, Value value)
+        {
+            barrier_store<BarrierStrategy::ChildFirst>(thread, this,
+                                                       &Cell::value_, value);
+        }
 
         CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(Cell, Object, 1);
         CL_DECLARE_STATIC_OBJECT_SIZE(Cell);

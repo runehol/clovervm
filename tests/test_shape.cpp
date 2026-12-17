@@ -10,6 +10,7 @@
 #include "object_model/class_object.h"
 #include "object_model/function.h"
 #include "object_model/instance.h"
+#include "object_model/property_storage.h"
 #include "object_model/shape.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
@@ -969,7 +970,8 @@ TEST(Shape, InstanceRejectsStoreToReadOnlyDescriptor)
     StorageLocation location =
         shape_with_readonly->resolve_present_property(a_name);
     ASSERT_TRUE(location.is_found());
-    instance->write_storage_location(location, Value::from_smi(7));
+    instance->write_storage_location(context.thread(), location,
+                                     Value::from_smi(7));
 
     EXPECT_FALSE(
         instance->set_own_property(a_name, Value::from_smi(9)).value());
@@ -2273,7 +2275,8 @@ TEST(ClassObject, ClassLookupContinuesPastLatentDescriptor)
     StorageLocation location =
         shape_with_attr->resolve_present_property(attr_name);
     ASSERT_TRUE(location.is_found());
-    child->write_storage_location(location, Value::from_smi(8));
+    child->write_storage_location(context.thread(), location,
+                                  Value::from_smi(8));
     EXPECT_TRUE(child->delete_own_property(attr_name));
 
     DescriptorLookup lookup =

@@ -6,6 +6,7 @@
 #include "builtin_types/string_builder.h"
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
+#include "gc/write_barrier.h"
 #include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/native_function.h"
@@ -244,7 +245,9 @@ namespace cl
             (void)self.extract()->delete_own_property(
                 interned_string(L"strerror"));
         }
-        self.extract()->args = retained_args.value();
+        barrier_store<BarrierStrategy::OwnerFirst>(thread, self.extract(),
+                                                   &ExceptionObject::args,
+                                                   retained_args.value());
         return Value::None();
     }
 

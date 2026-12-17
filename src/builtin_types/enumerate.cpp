@@ -2,6 +2,7 @@
 #include "builtin_types/int.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
+#include "gc/write_barrier.h"
 #include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -100,7 +101,9 @@ namespace cl
                 intlike_value_bigint_view(index.raw_value(), &left_storage),
                 smi_bigint_view(1, &right_storage)));
         }
-        iterator.extract()->next_index = incremented;
+        barrier_store<BarrierStrategy::ChildFirst>(
+            thread, iterator.extract(), &EnumerateIterator::next_index,
+            incremented);
         return index.raw_value();
     }
 

@@ -19,7 +19,8 @@ namespace
 
         void set_private(TValue<SMI> value)
         {
-            barrier_store(nullptr, this, &Node::private_, value);
+            barrier_store<BarrierStrategy::OwnerFirst>(nullptr, this,
+                                                       &Node::private_, value);
         }
         Value get_private() const { return private_.raw_value(); }
 
@@ -33,8 +34,21 @@ namespace
 
     template <class Owner, auto field, class Child>
     concept CanStore = requires(Owner *owner, Child child) {
-        barrier_store(nullptr, owner, field, child);
+        barrier_store<BarrierStrategy::OwnerFirst>(nullptr, owner, field,
+                                                   child);
     };
+
+    template <class T>
+    concept HasDefaultStore = requires(Node *owner, T child) {
+        barrier_store(nullptr, owner, &Node::payload, child);
+    };
+    template <class T>
+    concept HasDefaultCheck = requires(Node *owner, T child) {
+        ensure_write_barrier(nullptr, owner, child);
+    };
+    static_assert(!HasDefaultStore<Value>);
+    static_assert(!HasDefaultCheck<Value>);
+    static_assert(!HasDefaultCheck<Node *>);
 
     static_assert(CanStore<Derived, &Node::next, Derived *>);
     static_assert(!CanStore<HeapObject, &Node::next, Node *>);
@@ -48,11 +62,11 @@ namespace
         auto value = TValue<SMI>::from_smi(42);
         owner.set_private(value);
         EXPECT_EQ(owner.get_private(), value.raw_value());
-        barrier_store(nullptr, &owner, &Node::number,
-                      Optional<TValue<SMI>>::some(value));
+        barrier_store<BarrierStrategy::OwnerFirst>(
+            nullptr, &owner, &Node::number, Optional<TValue<SMI>>::some(value));
         EXPECT_EQ(owner.number.raw_value(), value.raw_value());
-        barrier_store(nullptr, &owner, &Node::number,
-                      Optional<TValue<SMI>>::none());
+        barrier_store<BarrierStrategy::OwnerFirst>(
+            nullptr, &owner, &Node::number, Optional<TValue<SMI>>::none());
         EXPECT_TRUE(owner.number.value().is_none());
     }
 
@@ -96,8 +110,8 @@ namespace
     {
         explicit Embedded(HeapObject *owner)
         {
-            barrier_store(nullptr, owner, this, &Embedded::value_,
-                          Value::True());
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                nullptr, owner, this, &Embedded::value_, Value::True());
         }
 
         template <BarrierStrategy strategy>
@@ -161,9 +175,9 @@ namespace
         Owner owner;
         Owner other;
         auto *fields = &owner.nested.fields;
-        EXPECT_DEATH(
-            barrier_store(nullptr, &other, fields, &Embedded::next, nullptr),
-            "is_embedded_in");
+        EXPECT_DEATH(barrier_store<BarrierStrategy::OwnerFirst>(
+                         nullptr, &other, fields, &Embedded::next, nullptr),
+                     "is_embedded_in");
         EXPECT_FALSE(is_embedded_in(nullptr, fields));
         EXPECT_FALSE(is_embedded_in(&owner, static_cast<Embedded *>(nullptr)));
         EXPECT_FALSE(

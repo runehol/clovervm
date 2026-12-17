@@ -10,6 +10,7 @@
 #include "object_model/vm_array_backing.h"
 #include "runtime/fatal.h"
 #include "runtime/thread_state.h"
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -215,7 +216,8 @@ namespace cl
                 std::construct_at(new_data + idx, (*this)[idx]);
             }
 
-            barrier_store(thread, owner, this, &RawArray::backing, new_backing);
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, owner, this, &RawArray::backing, new_backing);
             set_capacity(requested_capacity);
         }
 
@@ -398,12 +400,13 @@ namespace cl
             auto saved_size = size_value.value();
             auto saved_capacity = capacity_value.value();
             auto *thread = active_thread();
-            barrier_store(thread, owner, this, &ValueArray::backing,
-                          other.backing.get());
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, owner, this, &ValueArray::backing, other.backing.get());
             size_value = other.size_value;
             capacity_value = other.capacity_value;
-            barrier_store(thread, other_owner, &other, &ValueArray::backing,
-                          saved_backing);
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, other_owner, &other, &ValueArray::backing,
+                saved_backing);
             other.size_value = saved_size;
             other.capacity_value = saved_capacity;
         }
@@ -483,15 +486,14 @@ namespace cl
 
             T *new_data = storage_data(new_backing);
             size_t current_size = size();
-            // TODO(write-barrier): Remember an old ValueArrayBacking if any
-            // copied element references the nursery.
+            // GC-invariant: Fresh array backings are allocated young.
             for(size_t idx = 0; idx < current_size; ++idx)
             {
                 std::construct_at(new_data + idx, (*this)[idx]);
             }
 
-            barrier_store(thread, owner, this, &ValueArray::backing,
-                          new_backing);
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, owner, this, &ValueArray::backing, new_backing);
             set_capacity(requested_capacity);
         }
 
@@ -501,7 +503,7 @@ namespace cl
             resize(owner, new_size, T());
         }
 
-        void resize(HeapObject *owner, size_t new_size, const T &value)
+        void resize(HeapObject *owner, size_t new_size, const T value)
         {
             size_t requested_size = detail::checked_array_size(new_size);
             size_t current_size = size();
@@ -512,23 +514,34 @@ namespace cl
                 return;
             }
 
+            if(requested_size == current_size)
+                return;
             reserve(owner, requested_size);
+            auto *storage = backing_ptr();
+            if constexpr(std::is_same_v<T, Value>)
+                ensure_write_barrier<BarrierStrategy::ChildFirst>(
+                    active_thread(), storage, value);
+            else
+                ensure_write_barrier(active_thread(), storage);
+            T *data = storage_data(storage);
             while(current_size < requested_size)
             {
-                // TODO(write-barrier): Remember the ValueArrayBacking for
-                // young references in the new elements.
-                std::construct_at(storage_data() + current_size, value);
+                std::construct_at(data + current_size, value);
                 ++current_size;
             }
             set_size(current_size);
         }
 
-        void set(size_t idx, T value)
+        void set(size_t idx, const T value)
         {
             assert(idx < size());
-            // TODO(write-barrier): Remember the ValueArrayBacking for
-            // young references in the replacement element.
-            std::construct_at(storage_data() + idx, value);
+            auto *storage = backing_ptr();
+            if constexpr(std::is_same_v<T, Value>)
+                ensure_write_barrier<BarrierStrategy::ChildFirst>(
+                    active_thread(), storage, value);
+            else
+                ensure_write_barrier(active_thread(), storage);
+            std::construct_at(storage_data(storage) + idx, value);
         }
 
         void copy_from(HeapObject *owner, const ValueArray<T> &other)
@@ -543,9 +556,10 @@ namespace cl
         void write_value_member(size_t idx, Value T::*member, Value value)
         {
             assert(idx < size());
-            T *element = mutable_non_empty_data() + idx;
-            // TODO(write-barrier): Remember the ValueArrayBacking on an
-            // old-to-young member store.
+            auto *storage = backing_ptr();
+            T *element = std::launder(storage_data(storage)) + idx;
+            ensure_write_barrier<BarrierStrategy::ChildFirst>(active_thread(),
+                                                              storage, value);
             element->*member = value;
         }
 
@@ -559,10 +573,20 @@ namespace cl
                         detail::grown_capacity(capacity(), current_size + 1));
             }
 
-            // TODO(write-barrier): Remember the ValueArrayBacking for
-            // young references in the appended element.
-            T *slot = std::construct_at(storage_data() + current_size,
-                                        std::forward<Args>(args)...);
+            auto *storage = backing_ptr();
+            T *slot = storage_data(storage) + current_size;
+            if constexpr(std::is_same_v<T, Value>)
+            {
+                const Value value(std::forward<Args>(args)...);
+                ensure_write_barrier<BarrierStrategy::ChildFirst>(
+                    active_thread(), storage, value);
+                slot = std::construct_at(slot, value);
+            }
+            else
+            {
+                ensure_write_barrier(active_thread(), storage);
+                slot = std::construct_at(slot, std::forward<Args>(args)...);
+            }
             set_size(current_size + 1);
             return *slot;
         }
@@ -756,13 +780,12 @@ namespace cl
             size_t current_size = size();
             for(size_t idx = 0; idx < current_size; ++idx)
             {
-                // TODO(write-barrier): Remember an old HeapPtrArrayBacking
-                // if any copied pointer targets the nursery.
+                // GC-invariant: Fresh array backings are allocated young.
                 new_data[idx] = data()[idx];
             }
 
-            barrier_store(thread, owner, this, &HeapPtrArray::backing,
-                          new_backing);
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, owner, this, &HeapPtrArray::backing, new_backing);
             set_capacity(requested_capacity);
         }
 
@@ -789,9 +812,7 @@ namespace cl
         void set(size_t idx, T *value)
         {
             assert(idx < size());
-            // TODO(write-barrier): Remember the HeapPtrArrayBacking on an
-            // old-to-young replacement.
-            mutable_non_empty_data()[idx] = value;
+            store(idx, value);
         }
 
         void push_back(HeapObject *owner, T *value)
@@ -803,13 +824,34 @@ namespace cl
                         detail::grown_capacity(capacity(), current_size + 1));
             }
 
-            // TODO(write-barrier): Remember the HeapPtrArrayBacking on an
-            // old-to-young append.
-            mutable_non_empty_data()[current_size] = value;
+            store(current_size, value);
             set_size(current_size + 1);
         }
 
+        // During tracing we only remove edges or move them within this backing.
+        template <typename Predicate> void compact_for_gc(Predicate discard)
+        {
+            if(empty())
+                return;
+            auto *first = mutable_non_empty_data();
+            auto *last = first + size();
+            auto *end = std::remove_if(first, last, discard);
+            if(end != last)
+            {
+                clear_elements(end - first, size());
+                set_size(end - first);
+            }
+        }
+
     private:
+        void store(size_t idx, T *value)
+        {
+            auto *storage = backing_ptr();
+            ensure_write_barrier<BarrierStrategy::OwnerFirst>(active_thread(),
+                                                              storage, value);
+            storage->elements[idx] = value;
+        }
+
         T **mutable_data()
         {
             return backing == nullptr
