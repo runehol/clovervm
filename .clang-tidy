@@ -24,9 +24,15 @@ Checks: >
   bugprone-unused-raii,
   bugprone-use-after-move,
   bugprone-virtual-near-miss,
+  clang-diagnostic-alloca,
+  clang-diagnostic-cast-align,
   clang-diagnostic-conditional-uninitialized,
   clang-diagnostic-implicit-fallthrough,
   clang-diagnostic-unreachable-code-loop-increment,
+  clang-diagnostic-unreachable-code-return,
+  misc-misplaced-const,
+  misc-new-delete-overloads,
+  misc-uniqueptr-reset-release,
   performance-for-range-copy,
   performance-implicit-conversion-in-loop
 WarningsAsErrors: ''

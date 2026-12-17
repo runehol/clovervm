@@ -93,8 +93,11 @@ function(set_project_warnings project_name)
   elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     set(PROJECT_WARNINGS
         ${CLANG_WARNINGS}
+        -Walloca
+        -Wcast-align
         -Wconditional-uninitialized
-        -Wunreachable-code-loop-increment)
+        -Wunreachable-code-loop-increment
+        -Wunreachable-code-return)
   else()
     set(PROJECT_WARNINGS ${GCC_WARNINGS})
   endif()
