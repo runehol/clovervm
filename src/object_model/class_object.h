@@ -327,8 +327,7 @@ namespace cl
                instance_root_shape->get_inline_slot_capacity());
         (void)cls;
 
-        // TODO(write-barrier): Remember an old object initialized with a young
-        // shape.
+        // GC-invariant: Shapes are always allocated old.
         shape = instance_root_shape;
         if(!native_layout_has_inline_slots(native_layout_id) ||
            native_layout_id == NativeLayoutId::Instance)

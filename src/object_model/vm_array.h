@@ -486,8 +486,7 @@ namespace cl
 
             T *new_data = storage_data(new_backing);
             size_t current_size = size();
-            // TODO(write-barrier): Remember an old ValueArrayBacking if any
-            // copied element references the nursery.
+            // GC-invariant: Fresh array backings are allocated young.
             for(size_t idx = 0; idx < current_size; ++idx)
             {
                 std::construct_at(new_data + idx, (*this)[idx]);
@@ -781,8 +780,7 @@ namespace cl
             size_t current_size = size();
             for(size_t idx = 0; idx < current_size; ++idx)
             {
-                // TODO(write-barrier): Remember an old HeapPtrArrayBacking
-                // if any copied pointer targets the nursery.
+                // GC-invariant: Fresh array backings are allocated young.
                 new_data[idx] = data()[idx];
             }
 

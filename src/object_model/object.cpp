@@ -334,7 +334,7 @@ namespace cl
         assert(old_shape == nullptr ||
                !old_shape->has_flag(ShapeFlag::IsImmutable) ||
                old_shape == new_shape);
-        // TODO(write-barrier): Remember an old object acquiring a young shape.
+        // GC-invariant: Shapes are always allocated old.
         shape = new_shape;
         ensure_storage_for_shape(new_shape);
 

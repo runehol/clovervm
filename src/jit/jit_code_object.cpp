@@ -31,8 +31,8 @@ namespace cl::jit
         assert(reinterpret_cast<uintptr_t>(constant_pool.data()) %
                    alignof(Value) ==
                0);
-        // TODO(write-barrier): Remember an old JitCodeObject if its
-        // published tagged pool prefix contains young references.
+        // GC-invariant: Minor GC requires the allocator to remember this
+        // stable object because its tagged pool can contain young values.
     }
 
     void JitCodeObject::destroy(HeapObject *obj)
