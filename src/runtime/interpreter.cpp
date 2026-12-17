@@ -5545,13 +5545,8 @@ namespace cl
         int8_t reg = pc[1];
         uint8_t n_items = pc[2];
 
-        TValue<Tuple> tuple = thread->make_object_value<Tuple>(n_items);
-        for(uint8_t idx = 0; idx < n_items; ++idx)
-        {
-            tuple.extract()->initialize_item_unchecked(
-                idx, fp[int32_t(reg) - int32_t(idx)]);
-        }
-        accumulator = tuple.raw_value();
+        accumulator =
+            Tuple::from_frame_arguments(thread, fp, reg, n_items).raw_value();
 
         COMPLETE();
     }
