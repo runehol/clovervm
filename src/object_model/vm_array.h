@@ -10,6 +10,7 @@
 #include "object_model/vm_array_backing.h"
 #include "runtime/fatal.h"
 #include "runtime/thread_state.h"
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -813,9 +814,7 @@ namespace cl
         void set(size_t idx, T *value)
         {
             assert(idx < size());
-            // TODO(write-barrier): Remember the HeapPtrArrayBacking on an
-            // old-to-young replacement.
-            mutable_non_empty_data()[idx] = value;
+            store(idx, value);
         }
 
         void push_back(HeapObject *owner, T *value)
@@ -827,13 +826,34 @@ namespace cl
                         detail::grown_capacity(capacity(), current_size + 1));
             }
 
-            // TODO(write-barrier): Remember the HeapPtrArrayBacking on an
-            // old-to-young append.
-            mutable_non_empty_data()[current_size] = value;
+            store(current_size, value);
             set_size(current_size + 1);
         }
 
+        // During tracing we only remove edges or move them within this backing.
+        template <typename Predicate> void compact_for_gc(Predicate discard)
+        {
+            if(empty())
+                return;
+            auto *first = mutable_non_empty_data();
+            auto *last = first + size();
+            auto *end = std::remove_if(first, last, discard);
+            if(end != last)
+            {
+                clear_elements(end - first, size());
+                set_size(end - first);
+            }
+        }
+
     private:
+        void store(size_t idx, T *value)
+        {
+            auto *storage = backing_ptr();
+            ensure_write_barrier<BarrierStrategy::OwnerFirst>(active_thread(),
+                                                              storage, value);
+            storage->elements[idx] = value;
+        }
+
         T **mutable_data()
         {
             return backing == nullptr
