@@ -34,7 +34,8 @@ Checks: >
   misc-new-delete-overloads,
   misc-uniqueptr-reset-release,
   performance-for-range-copy,
-  performance-implicit-conversion-in-loop
+  performance-implicit-conversion-in-loop,
+  portability-avoid-pragma-once
 WarningsAsErrors: ''
 SystemHeaders: false
 CheckOptions:
