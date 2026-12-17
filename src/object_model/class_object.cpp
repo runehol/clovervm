@@ -3,6 +3,7 @@
 #include "builtin_types/property.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#include "gc/write_barrier.h"
 #include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/constructor_thunk.h"
@@ -390,16 +391,15 @@ namespace cl
                       TValue<Tuple> bases, ShapeFlags class_shape_flags,
                       ShapeFlags instance_shape_flags)
     {
-        StackRoot<TValue<ClassObject>> cls(
-            thread, thread->make_internal_value<ClassObject>(
-                        BootstrapObjectTag{}, name, instance_inline_slot_count,
-                        nullptr, NativeLayoutId::Instance, class_shape_flags,
-                        instance_shape_flags));
-        cls.extract()->install_bootstrap_class(metaclass);
+        auto fresh = thread->make_internal_value<ClassObject>(
+            BootstrapObjectTag{}, name, instance_inline_slot_count, nullptr,
+            NativeLayoutId::Instance, class_shape_flags, instance_shape_flags);
+        StackRoot<TValue<ClassObject>> cls(thread, fresh);
+        fresh.extract()->install_bootstrap_class(metaclass);
         CL_TRY(validate_bases(bases));
-        cls.extract()->bases = bases.raw_value();
-        cls.extract()->mro =
-            CL_TRY(compute_mro(cls.extract(), bases.extract())).raw_value();
+        fresh.extract()->bases = bases.raw_value();
+        fresh.extract()->mro =
+            CL_TRY(compute_mro(fresh.extract(), bases.extract())).raw_value();
         InstanceStorageSelection storage = CL_TRY(select_instance_storage(
             TValue<Tuple>::from_value_assumed(cls.extract()->mro),
             instance_inline_slot_count));
@@ -689,18 +689,22 @@ namespace cl
     {
         assert(has_native_layout<Tuple>(bases_tuple));
         assert(has_native_layout<Tuple>(mro_tuple));
+        ensure_write_barrier(active_thread(), this);
         bases = bases_tuple;
         mro = mro_tuple;
         invalidate_lookup_validity_cells();
     }
 
     ValidityCell *
-    ClassObject::create_mro_shape_and_contents_validity_cell_slow() const
+    ClassObject::create_mro_shape_and_contents_validity_cell_slow()
     {
         constructor_thunk = nullptr;
-        ValidityCell *cell =
-            make_internal_raw<ValidityCell>(mro_dependency_mutability(this));
-        mro_shape_and_contents_validity_cell = cell;
+        auto *thread = active_thread();
+        auto *cell = thread->make_internal_raw<ValidityCell>(
+            mro_dependency_mutability(this));
+        barrier_store<BarrierStrategy::OwnerOnly>(
+            thread, this, &ClassObject::mro_shape_and_contents_validity_cell,
+            cell);
         attach_validity_cell_to_bases(cell);
 
         return cell;
@@ -708,7 +712,6 @@ namespace cl
 
     ValidityCell *ClassObject::
         create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow()
-            const
     {
         ValidityCellDependencyMutability dependency_mutability =
             mro_dependency_mutability(this);
@@ -719,9 +722,14 @@ namespace cl
         {
             dependency_mutability = mro_dependency_mutability(metaclass);
         }
-        ValidityCell *cell =
-            make_internal_raw<ValidityCell>(dependency_mutability);
-        mro_and_metaclass_mro_shape_and_contents_validity_cell = cell;
+        auto *thread = active_thread();
+        auto *cell =
+            thread->make_internal_raw<ValidityCell>(dependency_mutability);
+        barrier_store<BarrierStrategy::OwnerOnly>(
+            thread, this,
+            &ClassObject::
+                mro_and_metaclass_mro_shape_and_contents_validity_cell,
+            cell);
         attach_validity_cell_to_bases(cell);
 
         if(metaclass != this)
@@ -814,9 +822,8 @@ namespace cl
     }
 
     Expected<ConstructorThunkLookup>
-    ClassObject::create_constructor_thunk_slow() const
+    ClassObject::create_constructor_thunk_slow()
     {
-        ClassObject *self = const_cast<ClassObject *>(this);
         if(get_shape()->get_class() != active_vm()->type_class())
         {
             return Expected<ConstructorThunkLookup>::ok(
@@ -834,16 +841,16 @@ namespace cl
 
         TValue<String> new_name(interned_string(L"__new__"));
         AttributeReadDescriptor new_descriptor =
-            resolve_attr_read_descriptor(Value::from_oop(self), new_name);
+            resolve_attr_read_descriptor(Value::from_oop(this), new_name);
 
         TValue<String> init_name(interned_string(L"__init__"));
         AttributeReadDescriptor init_descriptor =
-            resolve_attr_read_descriptor(Value::from_oop(self), init_name);
+            resolve_attr_read_descriptor(Value::from_oop(this), init_name);
         if(!new_descriptor.is_found() && !init_descriptor.is_found())
         {
             TValue<Function> thunk =
                 CL_TRY(make_init_only_constructor_thunk_function(
-                    self, Optional<TValue<Function>>::none()));
+                    this, Optional<TValue<Function>>::none()));
             constructor_thunk = thunk.extract();
             return Expected<ConstructorThunkLookup>::ok(
                 ConstructorThunkLookup{thunk.extract(), lookup_cell});
@@ -861,7 +868,7 @@ namespace cl
             }
 
             Value new_value =
-                load_attr_from_plan(Value::from_oop(self), new_descriptor.plan);
+                load_attr_from_plan(Value::from_oop(this), new_descriptor.plan);
             if(!has_native_layout<Function>(new_value))
             {
                 return Expected<ConstructorThunkLookup>::ok(
@@ -870,7 +877,7 @@ namespace cl
 
             TValue<Function> thunk =
                 CL_TRY(make_new_only_constructor_thunk_function(
-                    self, TValue<Function>::from_value_assumed(new_value)));
+                    this, TValue<Function>::from_value_assumed(new_value)));
             constructor_thunk = thunk.extract();
             return Expected<ConstructorThunkLookup>::ok(
                 ConstructorThunkLookup{thunk.extract(), lookup_cell});
@@ -894,9 +901,9 @@ namespace cl
                init_descriptor.plan.kind !=
                    AttributeReadPlanKind::NonDataDescriptorGet)
             {
-                Value new_value = load_attr_from_plan(Value::from_oop(self),
+                Value new_value = load_attr_from_plan(Value::from_oop(this),
                                                       new_descriptor.plan);
-                Value init_value = load_attr_from_plan(Value::from_oop(self),
+                Value init_value = load_attr_from_plan(Value::from_oop(this),
                                                        init_descriptor.plan);
                 NativeLayoutId constructor_layout = instance_native_layout_id();
                 if(constructor_layout != NativeLayoutId::OSError &&
@@ -914,10 +921,10 @@ namespace cl
                     TValue<Function> thunk = CL_TRY(
                         constructor_layout == NativeLayoutId::OSError
                             ? make_os_error_constructor_thunk_function(
-                                  self, TValue<Function>::from_value_assumed(
+                                  this, TValue<Function>::from_value_assumed(
                                             init_value))
                             : make_allocating_constructor_thunk_function(
-                                  self,
+                                  this,
                                   TValue<Function>::from_value_assumed(
                                       init_value),
                                   constructor_layout == NativeLayoutId::Property
@@ -943,7 +950,7 @@ namespace cl
         }
 
         Value init_value =
-            load_attr_from_plan(Value::from_oop(self), init_descriptor.plan);
+            load_attr_from_plan(Value::from_oop(this), init_descriptor.plan);
         if(!has_native_layout<Function>(init_value))
         {
             return Expected<ConstructorThunkLookup>::ok(
@@ -952,7 +959,7 @@ namespace cl
 
         TValue<Function> thunk =
             CL_TRY(make_init_only_constructor_thunk_function(
-                self, Optional<TValue<Function>>::some(
+                this, Optional<TValue<Function>>::some(
                           TValue<Function>::from_value_assumed(init_value))));
         constructor_thunk = thunk.extract();
         return Expected<ConstructorThunkLookup>::ok(

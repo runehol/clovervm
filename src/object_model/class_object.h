@@ -209,7 +209,7 @@ namespace cl
             return attached_mro_shape_and_contents_validity_cells.size();
         }
         ALWAYSINLINE ValidityCell *
-        get_or_create_mro_shape_and_contents_validity_cell() const
+        get_or_create_mro_shape_and_contents_validity_cell()
         {
             ValidityCell *cell = mro_shape_and_contents_validity_cell.extract();
             if(likely(cell != nullptr && cell->is_valid()))
@@ -220,7 +220,6 @@ namespace cl
         }
         ALWAYSINLINE ValidityCell *
         get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell()
-            const
         {
             ValidityCell *cell =
                 mro_and_metaclass_mro_shape_and_contents_validity_cell
@@ -238,7 +237,7 @@ namespace cl
             return constructor_thunk.extract();
         }
         ALWAYSINLINE Expected<ConstructorThunkLookup>
-        get_or_create_constructor_thunk() const
+        get_or_create_constructor_thunk()
         {
             ValidityCell *cell = mro_shape_and_contents_validity_cell.extract();
             Function *thunk = constructor_thunk.extract();
@@ -262,12 +261,11 @@ namespace cl
         Value make_bases_tuple(ClassObject *single_base) const;
         static Expected<void> validate_bases(TValue<Tuple> bases);
         NOINLINE ValidityCell *
-        create_mro_shape_and_contents_validity_cell_slow() const;
+        create_mro_shape_and_contents_validity_cell_slow();
         NOINLINE ValidityCell *
-        create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow()
-            const;
+        create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow();
         NOINLINE Expected<ConstructorThunkLookup>
-        create_constructor_thunk_slow() const;
+        create_constructor_thunk_slow();
         void attach_validity_cell_to_bases(ValidityCell *cell) const;
         void attach_mro_validity_cell(ValidityCell *cell);
 
@@ -276,14 +274,13 @@ namespace cl
         Member<Value> mro;
         Value class_extra_inline_attribute_slots
             [class_extra_inline_attribute_slot_count];
-        mutable MemberHeapPtr<ValidityCell>
-            mro_shape_and_contents_validity_cell;
-        mutable MemberHeapPtr<ValidityCell>
+        MemberHeapPtr<ValidityCell> mro_shape_and_contents_validity_cell;
+        MemberHeapPtr<ValidityCell>
             mro_and_metaclass_mro_shape_and_contents_validity_cell;
         HeapPtrArray<ValidityCell>
             attached_mro_shape_and_contents_validity_cells;
         MemberHeapPtr<Shape> instance_root_shape;
-        mutable MemberHeapPtr<Function> constructor_thunk;
+        MemberHeapPtr<Function> constructor_thunk;
         uint32_t instance_inline_slot_count;
         NativeLayoutId instance_native_layout_id_;
         SubclassPolicy subclass_policy_;
