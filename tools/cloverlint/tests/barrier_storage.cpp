@@ -181,6 +181,27 @@ namespace cl
         Value value;
         int hash;
     };
+    template <class T> struct Member
+    {
+        Member &operator=(T);
+    };
+    struct WrappedEntry
+    {
+        Member<Value> value;
+    };
+
+    void wrapped_entries(ThreadState *thread, ValueArrayBacking *owner,
+                         Value child)
+    {
+        auto *entries = ValueArray<WrappedEntry>::storage_data(owner);
+        entries[0].value = child;                    // warn
+        entries[0].*(&WrappedEntry::value) = child;  // warn
+
+        ensure_write_barrier(thread, owner);
+        entries[0].value = child;
+        entries[0].*(&WrappedEntry::value) = child;
+    }
+
     namespace unrelated
     {
         void memcpy(void *, const void *, decltype(sizeof(0)));
