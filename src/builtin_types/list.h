@@ -38,11 +38,15 @@ namespace cl
         }
 
         Value item_unchecked(size_t idx) const { return items[idx]; }
-        void set_item_unchecked(size_t idx, Value value)
+        void set_item_unchecked(ThreadState *thread, size_t idx, Value value)
         {
             value.assert_not_vm_sentinel();
             sort_mutated_ = true;
-            items.set(idx, value);
+            items.set(thread, idx, value);
+        }
+        void set_item_unchecked(size_t idx, Value value)
+        {
+            set_item_unchecked(active_thread(), idx, value);
         }
         void insert_item_unchecked(size_t idx, Value value);
         // Returns a borrowed Value. Interpreter callers immediately place the

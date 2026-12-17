@@ -532,16 +532,21 @@ namespace cl
             set_size(current_size);
         }
 
-        void set(size_t idx, const T value)
+        void set(ThreadState *thread, size_t idx, const T &value)
         {
             assert(idx < size());
             auto *storage = backing_ptr();
             if constexpr(std::is_same_v<T, Value>)
                 ensure_write_barrier<BarrierStrategy::ChildFirst>(
-                    active_thread(), storage, value);
+                    thread, storage, value);
             else
-                ensure_write_barrier(active_thread(), storage);
+                ensure_write_barrier(thread, storage);
             std::construct_at(storage_data(storage) + idx, value);
+        }
+
+        void set(size_t idx, const T value)
+        {
+            set(active_thread(), idx, value);
         }
 
         void copy_from(HeapObject *owner, const ValueArray<T> &other)

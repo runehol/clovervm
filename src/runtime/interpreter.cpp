@@ -5240,7 +5240,8 @@ namespace cl
         TValue<List> list = thread->make_object_value<List>(n_items);
         for(uint8_t idx = 0; idx < n_items; ++idx)
         {
-            list.extract()->set_item_unchecked(idx, fp[reg - int8_t(idx)]);
+            list.extract()->set_item_unchecked(thread, idx,
+                                               fp[reg - int8_t(idx)]);
         }
         accumulator = list.raw_value();
 
