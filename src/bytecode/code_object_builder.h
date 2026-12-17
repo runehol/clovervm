@@ -2,7 +2,9 @@
 #define CL_CODE_OBJECT_BUILDER_H
 
 #include "bytecode/code_object.h"
+#include "gc/write_barrier.h"
 #include "object_model/typed_value.h"
+#include "runtime/thread_state.h"
 #include <cassert>
 #include <cstdint>
 #include <unordered_map>
@@ -211,23 +213,19 @@ namespace cl
             return code_obj->name.value();
         }
 
-        void set_name(TValue<String> name)
-        {
-            assert_not_finalized();
-            code_obj->name = name;
-        }
-
         void set_lexical_qualname(TValue<String> qualname)
         {
             assert_not_finalized();
-            code_obj->lexical_qualname =
-                Optional<TValue<String>>::some(qualname);
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                active_thread(), code_obj, &CodeObject::lexical_qualname,
+                Optional<TValue<String>>::some(qualname));
         }
 
         void set_docstring(Optional<TValue<String>> docstring)
         {
             assert_not_finalized();
-            code_obj->docstring = docstring;
+            barrier_store<BarrierStrategy::ChildFirst>(
+                active_thread(), code_obj, &CodeObject::docstring, docstring);
         }
 
         void set_n_freevars(uint32_t n_freevars)
