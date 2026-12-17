@@ -34,6 +34,9 @@ namespace cl
     prepare_descriptor_get_call(Value receiver,
                                 const AttributeReadDescriptor &read);
     AttributeReadDescriptor
+    resolve_special_method_read_descriptor(ThreadState *thread, Value obj,
+                                           TValue<String> name);
+    AttributeReadDescriptor
     resolve_special_method_read_descriptor(Value obj, TValue<String> name);
     bool is_callable(Value obj);
     AttributeReadDescriptor

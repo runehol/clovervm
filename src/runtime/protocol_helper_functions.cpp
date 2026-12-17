@@ -37,7 +37,7 @@ namespace cl
                               TValue<String> name)
     {
         const auto read =
-            resolve_special_method_read_descriptor(receiver, name);
+            resolve_special_method_read_descriptor(&thread, receiver, name);
         Value callable;
         Value self;
         const auto target = prepare_method_call_target_from_descriptor(
@@ -85,7 +85,7 @@ namespace cl
             auto name =
                 interned_string(&thread, is_set ? L"__set__" : L"__delete__");
             auto read = resolve_special_method_read_descriptor(
-                descriptor.value(), name);
+                &thread, descriptor.value(), name);
             assert(read.is_found());
             Value hook =
                 execute_attribute_read(thread, descriptor.value(), read);

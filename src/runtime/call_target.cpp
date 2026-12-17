@@ -80,7 +80,8 @@ namespace cl
 
             AttributeReadDescriptor lookup =
                 resolve_special_method_read_descriptor(
-                    callable.value(), interned_string(&thread, L"__call__"));
+                    &thread, callable.value(),
+                    interned_string(&thread, L"__call__"));
             if(!lookup.is_found())
             {
                 break;

@@ -408,11 +408,12 @@ namespace cl
                                     metaclass});
     }
 
-    static DescriptorProtocol lookup_descriptor_protocol(ClassObject *type)
+    static DescriptorProtocol lookup_descriptor_protocol(ThreadState *thread,
+                                                         ClassObject *type)
     {
-        TValue<String> get_name(interned_string(L"__get__"));
-        TValue<String> set_name(interned_string(L"__set__"));
-        TValue<String> delete_name(interned_string(L"__delete__"));
+        TValue<String> get_name(interned_string(thread, L"__get__"));
+        TValue<String> set_name(interned_string(thread, L"__set__"));
+        TValue<String> delete_name(interned_string(thread, L"__delete__"));
 
         return DescriptorProtocol{
             lookup_class_attribute_read_descriptor(type, get_name).lookup_value,
@@ -427,27 +428,27 @@ namespace cl
         InstanceAttribute,
     };
 
-    static AttributeReadDescriptor
-    classify_class_read_descriptor(AttributeReadDescriptor descriptor,
-                                   DescriptorReadClassification classification =
-                                       DescriptorReadClassification::General)
+    static bool needs_class_read_descriptor_classification(
+        const AttributeReadDescriptor &descriptor)
     {
         if(!descriptor.is_found() ||
            descriptor.plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
         {
-            return descriptor;
+            return false;
         }
 
         // The function getter returns the function unchanged on class reads.
-        if(descriptor.plan.path == AttributeReadPlanPath::ClassObjectChain &&
-           has_native_layout<Function>(descriptor.lookup_value))
-        {
-            return descriptor;
-        }
+        return descriptor.plan.path !=
+                   AttributeReadPlanPath::ClassObjectChain ||
+               !has_native_layout<Function>(descriptor.lookup_value);
+    }
 
-        ThreadState *thread = active_thread();
+    static AttributeReadDescriptor classify_found_class_read_descriptor(
+        ThreadState *thread, AttributeReadDescriptor descriptor,
+        DescriptorReadClassification classification)
+    {
         ClassObject *type = thread->class_of_value(descriptor.lookup_value);
-        DescriptorProtocol protocol = lookup_descriptor_protocol(type);
+        DescriptorProtocol protocol = lookup_descriptor_protocol(thread, type);
         if(!protocol.has_get())
         {
             return descriptor;
@@ -479,6 +480,19 @@ namespace cl
             descriptor.generic_getter = protocol.get;
         }
         return descriptor;
+    }
+
+    static AttributeReadDescriptor
+    classify_class_read_descriptor(AttributeReadDescriptor descriptor,
+                                   DescriptorReadClassification classification =
+                                       DescriptorReadClassification::General)
+    {
+        if(!needs_class_read_descriptor_classification(descriptor))
+        {
+            return descriptor;
+        }
+        return classify_found_class_read_descriptor(active_thread(), descriptor,
+                                                    classification);
     }
 
     static AttributeReadDescriptor
@@ -662,17 +676,30 @@ namespace cl
     }
 
     AttributeReadDescriptor
-    resolve_special_method_read_descriptor(Value obj, TValue<String> name)
+    resolve_special_method_read_descriptor(ThreadState *thread, Value obj,
+                                           TValue<String> name)
     {
-        ClassObject *class_object = active_thread()->class_of_value(obj);
-        AttributeReadDescriptor descriptor = classify_class_read_descriptor(
-            lookup_instance_attribute_read_descriptor(class_object, name, obj));
+        ClassObject *class_object = thread->class_of_value(obj);
+        AttributeReadDescriptor descriptor =
+            lookup_instance_attribute_read_descriptor(class_object, name, obj);
+        if(needs_class_read_descriptor_classification(descriptor))
+        {
+            descriptor = classify_found_class_read_descriptor(
+                thread, descriptor, DescriptorReadClassification::General);
+        }
         if(!obj.is_ptr())
         {
             return uncacheable_inline_receiver_descriptor(descriptor);
         }
         return with_mro_shape_and_contents_validity_cell_if_unblocked(
             descriptor, class_object);
+    }
+
+    AttributeReadDescriptor
+    resolve_special_method_read_descriptor(Value obj, TValue<String> name)
+    {
+        return resolve_special_method_read_descriptor(active_thread(), obj,
+                                                      name);
     }
 
     bool is_callable(Value obj)
@@ -853,7 +880,8 @@ namespace cl
             Value value = class_descriptor.lookup_value;
             ThreadState *thread = active_thread();
             ClassObject *type = thread->class_of_value(value);
-            DescriptorProtocol protocol = lookup_descriptor_protocol(type);
+            DescriptorProtocol protocol =
+                lookup_descriptor_protocol(thread, type);
             if(protocol.has_set_or_delete())
             {
                 if(protocol.set.is_not_present())
@@ -919,8 +947,10 @@ namespace cl
         if(class_descriptor.is_found())
         {
             Value value = class_descriptor.lookup_value;
-            ClassObject *type = active_thread()->class_of_value(value);
-            DescriptorProtocol protocol = lookup_descriptor_protocol(type);
+            ThreadState *thread = active_thread();
+            ClassObject *type = thread->class_of_value(value);
+            DescriptorProtocol protocol =
+                lookup_descriptor_protocol(thread, type);
             if(protocol.has_set_or_delete())
             {
                 if(protocol.delete_.is_not_present())

@@ -638,9 +638,10 @@ namespace cl
         if(thread->class_of_value(source) ==
            thread->get_machine()->bytes_class())
             return Value::False();
-        bool has_hook = resolve_special_method_read_descriptor(
-                            source, interned_string(thread, L"__bytes__"))
-                            .is_found();
+        bool has_hook =
+            resolve_special_method_read_descriptor(
+                thread, source, interned_string(thread, L"__bytes__"))
+                .is_found();
         return has_hook ? Value::True() : Value::False();
     }
 
