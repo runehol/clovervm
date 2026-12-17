@@ -824,7 +824,9 @@ namespace cl
     Expected<ConstructorThunkLookup>
     ClassObject::create_constructor_thunk_slow()
     {
-        if(get_shape()->get_class() != active_vm()->type_class())
+        auto *thread = active_thread();
+        auto *vm = thread->get_machine();
+        if(get_shape()->get_class() != vm->type_class())
         {
             return Expected<ConstructorThunkLookup>::ok(
                 ConstructorThunkLookup{nullptr, nullptr});
@@ -839,19 +841,20 @@ namespace cl
                 ConstructorThunkLookup{existing, lookup_cell});
         }
 
-        auto cache_thunk = [this, lookup_cell](TValue<Function> thunk) {
+        auto cache_thunk = [this, thread, lookup_cell](TValue<Function> thunk) {
             barrier_store<BarrierStrategy::OwnerOnly>(
-                active_thread(), this, &ClassObject::constructor_thunk,
-                thunk.extract());
+                thread, this, &ClassObject::constructor_thunk, thunk.extract());
             return Expected<ConstructorThunkLookup>::ok(
                 ConstructorThunkLookup{thunk.extract(), lookup_cell});
         };
 
-        TValue<String> new_name(interned_string(L"__new__"));
+        TValue<String> new_name(
+            vm->get_or_create_interned_string_value(L"__new__"));
         AttributeReadDescriptor new_descriptor =
             resolve_attr_read_descriptor(Value::from_oop(this), new_name);
 
-        TValue<String> init_name(interned_string(L"__init__"));
+        TValue<String> init_name(
+            vm->get_or_create_interned_string_value(L"__init__"));
         AttributeReadDescriptor init_descriptor =
             resolve_attr_read_descriptor(Value::from_oop(this), init_name);
         if(!new_descriptor.is_found() && !init_descriptor.is_found())
@@ -916,8 +919,7 @@ namespace cl
                     constructor_layout = NativeLayoutId::IOBase;
                 }
                 Value builtin_new =
-                    active_thread()
-                        ->class_for_native_layout(constructor_layout)
+                    thread->class_for_native_layout(constructor_layout)
                         ->get_own_property(new_name);
                 if(new_value == builtin_new &&
                    has_native_layout<Function>(init_value))
