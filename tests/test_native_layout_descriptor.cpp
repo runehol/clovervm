@@ -616,10 +616,10 @@ TEST(NativeLayoutDescriptor, CellOwnsAndTracesItsCurrentValue)
     TValue<Cell> cell(thread->make_object_value<Cell>(Value::not_present()));
     EXPECT_EQ(Value::not_present(), cell.extract()->value());
 
-    cell.extract()->set_value(first.raw_value());
+    cell.extract()->set_value(thread, first.raw_value());
     EXPECT_EQ(first.raw_value(), cell.extract()->value());
 
-    cell.extract()->set_value(second.raw_value());
+    cell.extract()->set_value(thread, second.raw_value());
     EXPECT_EQ(second.raw_value(), cell.extract()->value());
 
     size_t value_slots = 0;
@@ -632,7 +632,7 @@ TEST(NativeLayoutDescriptor, CellOwnsAndTracesItsCurrentValue)
     });
     EXPECT_EQ(1u, value_slots);
 
-    cell.extract()->set_value(Value::not_present());
+    cell.extract()->set_value(thread, Value::not_present());
     EXPECT_EQ(Value::not_present(), cell.extract()->value());
 }
 

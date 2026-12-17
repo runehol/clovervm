@@ -3360,7 +3360,7 @@ namespace cl
     {
         START(2);
         int8_t reg = pc[1];
-        native_cast<Cell>(fp[reg])->set_value(accumulator);
+        native_cast<Cell>(fp[reg])->set_value(thread, accumulator);
         COMPLETE();
     }
 
@@ -3373,7 +3373,7 @@ namespace cl
         {
             MUSTTAIL return empty_cell_error(ARGS);
         }
-        cell->set_value(Value::not_present());
+        cell->set_value(thread, Value::not_present());
         COMPLETE();
     }
 

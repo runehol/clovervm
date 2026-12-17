@@ -1,6 +1,7 @@
 #ifndef CL_TUPLE_H
 #define CL_TUPLE_H
 
+#include "gc/write_barrier.h"
 #include "object_model/builtin_class_registry.h"
 #include "object_model/member.h"
 #include "object_model/object.h"
@@ -40,8 +41,6 @@ namespace cl
             {
                 Value value = fp[int32_t(first_arg_reg) - int32_t(idx)];
                 value.assert_not_vm_sentinel();
-                // TODO(write-barrier): Remember an old tuple receiving a young
-                // element.
                 elements[idx] = value;
             }
         }
@@ -62,8 +61,8 @@ namespace cl
             assert(idx < size());
             assert(elements[idx] == Value::not_present());
             value.assert_not_vm_sentinel();
-            // TODO(write-barrier): Remember an old tuple receiving a young
-            // element.
+            ensure_write_barrier<BarrierStrategy::OwnerFirst>(active_thread(),
+                                                              this, value);
             elements[idx] = value;
         }
         [[nodiscard]] Value get_item(int64_t py_idx) const;
