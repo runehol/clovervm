@@ -27,14 +27,22 @@ Checks: >
   clang-diagnostic-alloca,
   clang-diagnostic-cast-align,
   clang-diagnostic-conditional-uninitialized,
+  clang-diagnostic-header-hygiene,
   clang-diagnostic-implicit-fallthrough,
+  clang-diagnostic-strict-prototypes,
+  clang-diagnostic-unreachable-code-break,
   clang-diagnostic-unreachable-code-loop-increment,
   clang-diagnostic-unreachable-code-return,
+  clang-diagnostic-vla,
+  clang-diagnostic-vla-cxx-extension,
+  misc-definitions-in-headers,
+  misc-misleading-bidirectional,
   misc-misplaced-const,
   misc-new-delete-overloads,
   misc-uniqueptr-reset-release,
   performance-for-range-copy,
   performance-implicit-conversion-in-loop,
+  performance-inefficient-algorithm,
   portability-avoid-pragma-once
 WarningsAsErrors: ''
 SystemHeaders: false

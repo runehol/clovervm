@@ -96,8 +96,12 @@ function(set_project_warnings project_name)
         -Walloca
         -Wcast-align
         -Wconditional-uninitialized
+        -Wheader-hygiene
+        $<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes>
+        -Wunreachable-code-break
         -Wunreachable-code-loop-increment
-        -Wunreachable-code-return)
+        -Wunreachable-code-return
+        -Wvla)
   else()
     set(PROJECT_WARNINGS ${GCC_WARNINGS})
   endif()
