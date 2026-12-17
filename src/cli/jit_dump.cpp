@@ -37,7 +37,10 @@
 #include <spawn.h>
 #include <unistd.h>
 
+// glibc declares environ in <unistd.h> when GNU extensions are enabled.
+#if !defined(__GLIBC__) || !defined(_GNU_SOURCE)
 extern char **environ;
+#endif
 
 namespace
 {
