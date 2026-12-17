@@ -142,7 +142,7 @@ helper friendship.
 enum class BarrierStrategy { OwnerFirst, ChildFirst, OwnerOnly };
 
 // Illustrative tagged overload. The pointer overload takes T * as the child.
-template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
+template <BarrierStrategy strategy,
           class Owner, class T>
 inline void barrier_store(ThreadState *thread, Owner *owner,
                           Member<T> Owner::*field,
@@ -159,11 +159,11 @@ Evaluate potentially safepointing expressions before taking snapshots
 of the owner and child. A barrier cannot repair an already stale argument.
 
 ```cpp
-barrier_store(thread, this, &Node::name_, name);
+barrier_store<BarrierStrategy::OwnerFirst>(thread, this, &Node::name_, name);
 barrier_store<BarrierStrategy::ChildFirst>(thread, this, &Node::next_, next);
 
 // Several stores of the same child.
-ensure_write_barrier(thread, this, a);
+ensure_write_barrier<BarrierStrategy::OwnerFirst>(thread, this, a);
 first_ = a;
 second_ = a;
 
@@ -189,11 +189,12 @@ for the barrier. The embedded structure supplies the destination address.
 
 ```cpp
 // Inside ValueArray<T>::reserve, after copying the elements.
-barrier_store(thread, owner, this, &ValueArray::backing, new_backing);
+barrier_store<BarrierStrategy::OwnerFirst>(
+    thread, owner, this, &ValueArray::backing, new_backing);
 ```
 
 ```cpp
-template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
+template <BarrierStrategy strategy,
           class Embedded, std::derived_from<HeapObject> T>
 inline void barrier_store(ThreadState *thread, HeapObject *owner,
                           Embedded *embedded,
@@ -243,8 +244,9 @@ only the backing object that owns the element slots.
 
 Select the strategy with `if constexpr` in the shared pre-store helper.
 The two-argument overload `ensure_write_barrier(thread, owner)` performs
-the owner-only check. The child-taking overload and `barrier_store` default
-to `OwnerFirst`. All strategies use the same recording operation.
+the owner-only check. The child-taking overload and `barrier_store` require
+an explicit strategy so each call site shows which check runs first.
+All strategies use the same recording operation.
 
 | Strategy | Fast exit | Guarantee on return |
 |---|---|---|

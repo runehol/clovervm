@@ -215,7 +215,8 @@ namespace cl
                 std::construct_at(new_data + idx, (*this)[idx]);
             }
 
-            barrier_store(thread, owner, this, &RawArray::backing, new_backing);
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, owner, this, &RawArray::backing, new_backing);
             set_capacity(requested_capacity);
         }
 
@@ -398,12 +399,13 @@ namespace cl
             auto saved_size = size_value.value();
             auto saved_capacity = capacity_value.value();
             auto *thread = active_thread();
-            barrier_store(thread, owner, this, &ValueArray::backing,
-                          other.backing.get());
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, owner, this, &ValueArray::backing, other.backing.get());
             size_value = other.size_value;
             capacity_value = other.capacity_value;
-            barrier_store(thread, other_owner, &other, &ValueArray::backing,
-                          saved_backing);
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, other_owner, &other, &ValueArray::backing,
+                saved_backing);
             other.size_value = saved_size;
             other.capacity_value = saved_capacity;
         }
@@ -490,8 +492,8 @@ namespace cl
                 std::construct_at(new_data + idx, (*this)[idx]);
             }
 
-            barrier_store(thread, owner, this, &ValueArray::backing,
-                          new_backing);
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, owner, this, &ValueArray::backing, new_backing);
             set_capacity(requested_capacity);
         }
 
@@ -761,8 +763,8 @@ namespace cl
                 new_data[idx] = data()[idx];
             }
 
-            barrier_store(thread, owner, this, &HeapPtrArray::backing,
-                          new_backing);
+            barrier_store<BarrierStrategy::OwnerFirst>(
+                thread, owner, this, &HeapPtrArray::backing, new_backing);
             set_capacity(requested_capacity);
         }
 

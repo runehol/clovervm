@@ -24,19 +24,18 @@ namespace cl
     // Keep the checked child and the stored value identical.
     inline void ensure_write_barrier(ThreadState *, HeapObject *) {}
 
-    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
-              IsValueLikeConcept T>
+    template <BarrierStrategy strategy, IsValueLikeConcept T>
     inline void ensure_write_barrier(ThreadState *, HeapObject *, T)
     {
     }
 
-    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst>
+    template <BarrierStrategy strategy>
     inline void ensure_write_barrier(ThreadState *, HeapObject *, HeapObject *)
     {
     }
 
-    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
-              std::derived_from<HeapObject> Owner, IsValueLikeConcept T>
+    template <BarrierStrategy strategy, std::derived_from<HeapObject> Owner,
+              IsValueLikeConcept T>
     inline void
     barrier_store(ThreadState *thread, std::type_identity_t<Owner> *owner,
                   Member<T> Owner::*field, std::type_identity_t<T> value)
@@ -45,8 +44,7 @@ namespace cl
         owner->*field = value;
     }
 
-    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
-              std::derived_from<HeapObject> Owner,
+    template <BarrierStrategy strategy, std::derived_from<HeapObject> Owner,
               std::derived_from<HeapObject> T>
     inline void barrier_store(ThreadState *thread,
                               std::type_identity_t<Owner> *owner,
@@ -72,8 +70,7 @@ namespace cl
 
     // The containing heap object owns the slot. The embedded member supplies
     // its address without keeping a back pointer to the owner.
-    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
-              class Embedded, IsValueLikeConcept T>
+    template <BarrierStrategy strategy, class Embedded, IsValueLikeConcept T>
     inline void barrier_store(ThreadState *thread, HeapObject *owner,
                               Embedded *embedded, Member<T> Embedded::*field,
                               std::type_identity_t<T> value)
@@ -83,8 +80,8 @@ namespace cl
         embedded->*field = value;
     }
 
-    template <BarrierStrategy strategy = BarrierStrategy::OwnerFirst,
-              class Embedded, std::derived_from<HeapObject> T>
+    template <BarrierStrategy strategy, class Embedded,
+              std::derived_from<HeapObject> T>
     inline void barrier_store(ThreadState *thread, HeapObject *owner,
                               Embedded *embedded,
                               MemberHeapPtr<T> Embedded::*field,
