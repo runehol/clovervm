@@ -639,7 +639,7 @@ namespace cl
            thread->get_machine()->bytes_class())
             return Value::False();
         bool has_hook = resolve_special_method_read_descriptor(
-                            source, interned_string(L"__bytes__"))
+                            source, interned_string(thread, L"__bytes__"))
                             .is_found();
         return has_hook ? Value::True() : Value::False();
     }

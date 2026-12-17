@@ -13,7 +13,7 @@ namespace cl
     {
         ThreadState *thread = active_thread();
         Value result =
-            call_special_method(*thread, value, interned_string(name));
+            call_special_method(*thread, value, interned_string(thread, name));
         CL_PROPAGATE_EXCEPTION(result);
         if(!has_native_layout<String>(result))
         {

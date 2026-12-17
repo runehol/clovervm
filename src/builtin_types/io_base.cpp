@@ -54,7 +54,7 @@ namespace cl
                 // Like object.__new__, permit arguments for a subclass whose
                 // initializer consumes them. Bare bases accept no arguments.
                 auto init = resolve_attr_read_descriptor(
-                    cls, interned_string(L"__init__"));
+                    cls, interned_string(thread, L"__init__"));
                 if(!init.is_found())
                     return thread->set_pending_builtin_exception_string(
                         L"TypeError", L"IOBase() takes no arguments");
@@ -83,8 +83,9 @@ namespace cl
         {
             StackRoot<Value> retained(thread, self);
             (void)CL_TRY(io_receiver(self));
-            StackRoot<Value> result(thread, thread->call_clovervm_method(
-                                                self, interned_string(Name)));
+            StackRoot<Value> result(thread,
+                                    thread->call_clovervm_method(
+                                        self, interned_string(thread, Name)));
             CL_PROPAGATE_EXCEPTION(result.value());
             if(result.value() != Value::True())
                 return thread->set_pending_builtin_exception_string(
@@ -117,17 +118,17 @@ namespace cl
         {
             StackRoot<Value> retained(thread, self);
             (void)CL_TRY(io_receiver(self));
-            return thread->call_clovervm_method(self, interned_string(L"seek"),
-                                                Value::from_smi(0),
-                                                Value::from_smi(1));
+            return thread->call_clovervm_method(
+                self, interned_string(thread, L"seek"), Value::from_smi(0),
+                Value::from_smi(1));
         }
         Value native_io_exit(ThreadState *thread, Value self, Value, Value,
                              Value)
         {
             StackRoot<Value> retained(thread, self);
             (void)CL_TRY(io_receiver(self));
-            return thread->call_clovervm_method(self,
-                                                interned_string(L"close"));
+            return thread->call_clovervm_method(
+                self, interned_string(thread, L"close"));
         }
         Value native_raw_validate(ThreadState *thread, Value self)
         {
@@ -497,8 +498,8 @@ namespace cl
         StackRoot<TValue<IOBaseObject>> io(thread, CL_TRY(io_receiver(self)));
         if(io.extract()->base_closed.value().extract())
             return Value::None();
-        Value result =
-            thread->call_clovervm_method(self, interned_string(L"flush"));
+        Value result = thread->call_clovervm_method(
+            self, interned_string(thread, L"flush"));
         // No fallible operation between the callback and committing the private
         // marker. Preserve any pending exception, including special exceptions.
         io.extract()->base_closed = TValue<Bool>::from_bool(true);

@@ -82,7 +82,8 @@ namespace cl
             StackRoot<> descriptor(&thread, plan.descriptor);
             StackRoot<> receiver_root(&thread, receiver);
             StackRoot<> rhs_root(&thread, rhs);
-            auto name = interned_string(is_set ? L"__set__" : L"__delete__");
+            auto name =
+                interned_string(&thread, is_set ? L"__set__" : L"__delete__");
             auto read = resolve_special_method_read_descriptor(
                 descriptor.value(), name);
             assert(read.is_found());
