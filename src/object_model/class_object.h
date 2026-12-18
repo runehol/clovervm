@@ -22,6 +22,7 @@ namespace cl
     class Function;
     class ThreadState;
     class Tuple;
+    class VirtualMachine;
 
     struct BuiltinClassMethod
     {
@@ -39,7 +40,7 @@ namespace cl
     class BuiltinInstanceShapeBuilder
     {
     public:
-        BuiltinInstanceShapeBuilder(ClassObject *cls,
+        BuiltinInstanceShapeBuilder(VirtualMachine *vm, ClassObject *cls,
                                     BuiltinInstanceShapeDefaults defaults,
                                     uint32_t predefined_slot_count);
 
@@ -59,6 +60,7 @@ namespace cl
         void install(ShapeFlags shape_flags, uint32_t latent_count = 0);
 
     private:
+        VirtualMachine *const vm;
         ClassObject *cls;
         uint32_t predefined_slot_count;
         std::vector<ShapeRootDescriptor> descriptors;
@@ -115,22 +117,23 @@ namespace cl
         static constexpr uint32_t class_inline_storage_slot_count = 48;
 
         ClassObject(
-            BootstrapObjectTag, TValue<String> name,
+            VirtualMachine *vm, BootstrapObjectTag, TValue<String> name,
             uint32_t instance_inline_slot_count, ClassObject *single_base,
             NativeLayoutId instance_native_layout_id,
             ShapeFlags class_shape_flags = shape_flag(ShapeFlag::IsClassObject),
             ShapeFlags instance_shape_flags = mutable_attribute_shape_flags());
 
         ClassObject(
-            ClassObject *metaclass, TValue<String> name,
+            VirtualMachine *vm, ClassObject *metaclass, TValue<String> name,
             uint32_t instance_inline_slot_count, ClassObject *single_base,
             NativeLayoutId instance_native_layout_id,
             ShapeFlags class_shape_flags = shape_flag(ShapeFlag::IsClassObject),
             ShapeFlags instance_shape_flags = mutable_attribute_shape_flags());
 
         ClassObject(
-            TValue<String> name, uint32_t instance_inline_slot_count,
-            ClassObject *single_base, NativeLayoutId instance_native_layout_id,
+            VirtualMachine *vm, TValue<String> name,
+            uint32_t instance_inline_slot_count, ClassObject *single_base,
+            NativeLayoutId instance_native_layout_id,
             ShapeFlags class_shape_flags = shape_flag(ShapeFlag::IsClassObject),
             ShapeFlags instance_shape_flags = mutable_attribute_shape_flags());
 
@@ -142,33 +145,36 @@ namespace cl
 
         template <typename T>
         static ClassObject *make_bootstrap_builtin_class(
-            TValue<String> name, uint32_t instance_inline_slot_count,
+            VirtualMachine *vm, TValue<String> name,
+            uint32_t instance_inline_slot_count,
             const BuiltinClassMethod *methods, uint32_t method_count,
             SubclassPolicy subclass_policy,
             ShapeFlags instance_shape_flags = fixed_attribute_shape_flags())
         {
             static_assert(HasNativeLayoutId<T>::value);
             return make_bootstrap_builtin_class(
-                name, instance_inline_slot_count, methods, method_count,
+                vm, name, instance_inline_slot_count, methods, method_count,
                 T::native_layout, subclass_policy, instance_shape_flags);
         }
 
         static ClassObject *make_builtin_class(
-            TValue<String> name, uint32_t instance_inline_slot_count,
+            VirtualMachine *vm, TValue<String> name,
+            uint32_t instance_inline_slot_count,
             const BuiltinClassMethod *methods, uint32_t method_count,
             ClassObject *single_base, NativeLayoutId instance_native_layout_id,
             SubclassPolicy subclass_policy,
             ShapeFlags instance_shape_flags = fixed_attribute_shape_flags());
         template <typename T>
         static ClassObject *make_builtin_class(
-            TValue<String> name, uint32_t instance_inline_slot_count,
+            VirtualMachine *vm, TValue<String> name,
+            uint32_t instance_inline_slot_count,
             const BuiltinClassMethod *methods, uint32_t method_count,
             ClassObject *single_base, SubclassPolicy subclass_policy,
             ShapeFlags instance_shape_flags = fixed_attribute_shape_flags())
         {
             static_assert(HasNativeLayoutId<T>::value);
-            return make_builtin_class(name, instance_inline_slot_count, methods,
-                                      method_count, single_base,
+            return make_builtin_class(vm, name, instance_inline_slot_count,
+                                      methods, method_count, single_base,
                                       T::native_layout, subclass_policy,
                                       instance_shape_flags);
         }
@@ -286,7 +292,8 @@ namespace cl
         SubclassPolicy subclass_policy_;
 
         static ClassObject *make_bootstrap_builtin_class(
-            TValue<String> name, uint32_t instance_inline_slot_count,
+            VirtualMachine *vm, TValue<String> name,
+            uint32_t instance_inline_slot_count,
             const BuiltinClassMethod *methods, uint32_t method_count,
             NativeLayoutId instance_native_layout_id,
             SubclassPolicy subclass_policy, ShapeFlags instance_shape_flags);
@@ -299,7 +306,6 @@ namespace cl
         CL_DECLARE_STATIC_OBJECT_SIZE(ClassObject);
     };
 
-    class VirtualMachine;
     ALWAYSINLINE void
     Object::initialize_shape_for_class(ClassObject *class_object,
                                        NativeLayoutId native_layout_id)

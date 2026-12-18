@@ -50,7 +50,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::RangeIterator};
         ClassObject *cls = ClassObject::make_builtin_class<RangeIterator>(
-            vm->get_or_create_interned_string_value(L"range_iterator"), 0,
+            vm, vm->get_or_create_interned_string_value(L"range_iterator"), 0,
             nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", native_range_iterator_iter),

@@ -42,7 +42,7 @@ namespace cl
             make_slice_slot_descriptor(vm, L"step", Slice::kStepSlot),
         };
 
-        BuiltinInstanceShapeBuilder(cls, BuiltinInstanceShapeDefaults::None,
+        BuiltinInstanceShapeBuilder(vm, cls, BuiltinInstanceShapeDefaults::None,
                                     Slice::kInlineSlotCount)
             .add_slot(descriptors[0].name, Slice::kStartSlot,
                       slice_slot_flags())
@@ -154,7 +154,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::Slice};
         ClassObject *cls = ClassObject::make_builtin_class<Slice>(
-            vm->get_or_create_interned_string_value(L"slice"),
+            vm, vm->get_or_create_interned_string_value(L"slice"),
             Slice::kInlineSlotCount, nullptr, 0, vm->object_class(),
             SubclassPolicy::Disallowed, immutable_shape_flags());
         install_slice_instance_shapes(vm, cls);

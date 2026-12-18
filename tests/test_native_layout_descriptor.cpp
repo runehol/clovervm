@@ -1001,7 +1001,8 @@ TEST(NativeLayoutDescriptor, NewObjectSizeReportsCurrentLayoutExtent)
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"SizedInstance"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 4, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 4, context.vm().object_class(),
+        NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
     EXPECT_EQ(Instance::allocation_size_for(uint32_t{4}),
               object_size_in_bytes(instance));
@@ -1125,7 +1126,8 @@ TEST(NativeLayoutDescriptor, InstanceInitializedPrefixExceedsUint16)
     ThreadState::ActivationScope activation(thread);
     auto name = context.vm().get_or_create_interned_string_value(L"WideInline");
     auto *cls = thread->make_internal_raw<ClassObject>(
-        name, 65537, context.vm().object_class(), NativeLayoutId::Instance);
+        thread->get_machine(), name, 65537, context.vm().object_class(),
+        NativeLayoutId::Instance);
     auto *instance = thread->make_internal_raw<Instance>(cls);
     instance->write_empty_storage_location(thread, {65535, StorageKind::Inline},
                                            Value::from_smi(42));
@@ -1150,9 +1152,11 @@ TEST(NativeLayoutDescriptor,
     TValue<String> large_name(
         context.vm().get_or_create_interned_string_value(L"Large"));
     ClassObject *small_cls = context.thread()->make_internal_raw<ClassObject>(
-        small_name, 1, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), small_name, 1, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *large_cls = context.thread()->make_internal_raw<ClassObject>(
-        large_name, 7, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), large_name, 7, context.vm().object_class(),
+        NativeLayoutId::Instance);
 
     Instance *small = context.thread()->make_internal_raw<Instance>(small_cls);
     Instance *large = context.thread()->make_internal_raw<Instance>(large_cls);
@@ -1213,7 +1217,7 @@ TEST(NativeLayoutDescriptor, InstanceCustomObjectSizeUsesShapeCapacity)
     for(uint32_t capacity: {0u, 1u, 4u})
     {
         ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-            cls_name, capacity, context.vm().object_class(),
+            &context.vm(), cls_name, capacity, context.vm().object_class(),
             NativeLayoutId::Instance);
         Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
@@ -1238,7 +1242,8 @@ TEST(NativeLayoutDescriptor, InstanceSizeStaysFixedAsInitializedSlotsChange)
     TValue<String> c_name(
         context.vm().get_or_create_interned_string_value(L"c"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 1, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 1, context.vm().object_class(),
+        NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
     size_t allocated_size = Instance::allocation_size_for(uint32_t{1});
@@ -1283,7 +1288,8 @@ TEST(NativeLayoutDescriptor,
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"attr"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 0, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 0, context.vm().object_class(),
+        NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
     ASSERT_TRUE(

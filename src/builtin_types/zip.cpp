@@ -63,7 +63,7 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::ZipIterator};
         ClassObject *cls = ClassObject::make_builtin_class<ZipIterator>(
-            vm->get_or_create_interned_string_value(L"zip"), 0, nullptr, 0,
+            vm, vm->get_or_create_interned_string_value(L"zip"), 0, nullptr, 0,
             vm->object_class(), SubclassPolicy::Allowed,
             immutable_shape_flags());
         BuiltinIntrinsicMethod methods[] = {

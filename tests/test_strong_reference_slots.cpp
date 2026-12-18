@@ -196,7 +196,8 @@ TEST(StrongReferenceSlots,
     TValue<String> replacement(thread->make_object_value<String>(L"b"));
     auto cls_name = context.vm().get_or_create_interned_string_value(L"Slots");
     ClassObject *cls(thread->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance));
+        thread->get_machine(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance));
     Shape *root(Shape::make_root_with_single_descriptor(
         TValue<ClassObject>::from_oop(cls), name,
         DescriptorInfo::make({0, StorageKind::Inline},

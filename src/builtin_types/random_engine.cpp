@@ -269,7 +269,7 @@ namespace cl
     BuiltinClassDefinition make_random_engine_class(VirtualMachine *vm)
     {
         ClassObject *cls = ClassObject::make_builtin_class<RandomEngine>(
-            vm->get_or_create_interned_string_value(L"_RandomEngine"), 0,
+            vm, vm->get_or_create_interned_string_value(L"_RandomEngine"), 0,
             nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed,
             immutable_shape_flags());
         static constexpr NativeLayoutId layouts[] = {

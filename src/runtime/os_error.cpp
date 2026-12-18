@@ -25,11 +25,11 @@ namespace cl
                                                bool register_layout)
     {
         ClassObject *cls = ClassObject::make_builtin_class<OSErrorObject>(
-            vm->get_or_create_interned_string_value(name),
+            vm, vm->get_or_create_interned_string_value(name),
             OSErrorObject::kInlineSlotCount, nullptr, 0, base,
             SubclassPolicy::Allowed);
         BuiltinInstanceShapeBuilder builder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             OSErrorObject::kInlineSlotCount);
         builder
             .add_slot(vm->get_or_create_interned_string_value(L"args"),

@@ -282,7 +282,7 @@ namespace cl
         TValue<String> dunder_builtins_name =
             vm->get_or_create_interned_string_value(L"__builtins__");
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             ModuleObject::module_predefined_slot_count)
             .add_slot(dunder_name_name,
                       ModuleObject::module_predefined_slot_name)
@@ -303,7 +303,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::ModuleObject};
         ClassObject *cls = ClassObject::make_builtin_class<ModuleObject>(
-            vm->get_or_create_interned_string_value(L"module"),
+            vm, vm->get_or_create_interned_string_value(L"module"),
             ModuleObject::module_inline_storage_slot_count, nullptr, 0,
             vm->object_class(), SubclassPolicy::Allowed);
         install_module_instance_root_shape(vm, cls);

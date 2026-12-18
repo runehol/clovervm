@@ -53,7 +53,7 @@ namespace cl
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             Function::kInlineSlotCount)
             .add_slot(vm->get_or_create_interned_string_value(L"__code__"),
                       Function::kCodeObjectSlot, read_only)
@@ -74,7 +74,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::Function};
         ClassObject *cls = ClassObject::make_builtin_class<Function>(
-            vm->get_or_create_interned_string_value(L"function"),
+            vm, vm->get_or_create_interned_string_value(L"function"),
             Function::kInlineSlotCount, nullptr, 0, vm->object_class(),
             SubclassPolicy::Disallowed);
         install_function_instance_root_shape(vm, cls);

@@ -112,8 +112,8 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::EnumerateIterator};
         ClassObject *cls = ClassObject::make_builtin_class<EnumerateIterator>(
-            vm->get_or_create_interned_string_value(L"enumerate"), 0, nullptr,
-            0, vm->object_class(), SubclassPolicy::Allowed,
+            vm, vm->get_or_create_interned_string_value(L"enumerate"), 0,
+            nullptr, 0, vm->object_class(), SubclassPolicy::Allowed,
             immutable_shape_flags());
         BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", iterator_iter,

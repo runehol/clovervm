@@ -421,14 +421,14 @@ namespace cl
     BuiltinClassDefinition make_file_io_class(VirtualMachine *vm)
     {
         ClassObject *cls = ClassObject::make_builtin_class<FileIOObject>(
-            vm->get_or_create_interned_string_value(L"FileIO"),
+            vm, vm->get_or_create_interned_string_value(L"FileIO"),
             FileIOObject::kInlineSlotCount, nullptr, 0,
             active_thread()->class_for_native_layout(NativeLayoutId::RawIOBase),
             SubclassPolicy::Allowed);
         auto readonly = descriptor_flag(DescriptorFlag::StableSlot) |
                         descriptor_flag(DescriptorFlag::ReadOnly);
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             FileIOObject::kInlineSlotCount)
             .reserve_slot(0)
             .add_slot(L"name", 1)

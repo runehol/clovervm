@@ -608,6 +608,7 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
     ASSERT_NE(nullptr, program.get());
     auto make_class = [&](const wchar_t *name, cl::ClassObject *parent) {
         return thread->make_internal_raw<cl::ClassObject>(
+            thread->get_machine(),
             cl::TValue<cl::String>(
                 vm.get_or_create_interned_string_value(name)),
             2, parent, cl::NativeLayoutId::Instance);
@@ -791,7 +792,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
     auto first_name = vm.get_or_create_interned_string_value(L"first");
     auto second_name = vm.get_or_create_interned_string_value(L"second");
     auto *cls = thread.make_internal_raw<cl::ClassObject>(
-        class_name, inline_capacity, vm.object_class(),
+        thread.get_machine(), class_name, inline_capacity, vm.object_class(),
         cl::NativeLayoutId::Instance);
     auto *instance = thread.make_internal_raw<cl::Instance>(cls);
     cl::StackRoot<> cell(&thread, cl::Value::from_oop(instance));
@@ -865,7 +866,8 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     cl::TValue<cl::String> class_name =
         vm.get_or_create_interned_string_value(L"ShapeTrace");
     cl::ClassObject *cls = thread.make_internal_raw<cl::ClassObject>(
-        class_name, 2, vm.object_class(), cl::NativeLayoutId::Instance);
+        thread.get_machine(), class_name, 2, vm.object_class(),
+        cl::NativeLayoutId::Instance);
     cl::TValue<cl::String> latent_name =
         thread.make_object_value<cl::String>(L"trace-latent");
     cl::TValue<cl::String> added_name =
@@ -1063,7 +1065,8 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
 
     auto class_name = vm.get_or_create_interned_string_value(L"OverflowTrace");
     auto *cls = thread.make_internal_raw<cl::ClassObject>(
-        class_name, 1, vm.object_class(), cl::NativeLayoutId::Instance);
+        thread.get_machine(), class_name, 1, vm.object_class(),
+        cl::NativeLayoutId::Instance);
     cl::StackHeapRoot<cl::Instance> cell(
         &thread, thread.make_internal_raw<cl::Instance>(cls));
 
@@ -1161,7 +1164,8 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
     auto &vm = context.vm();
     auto name = vm.get_or_create_interned_string_value(L"WideOverflow");
     auto *cls = thread->make_internal_raw<ClassObject>(
-        name, 0, vm.object_class(), NativeLayoutId::Instance);
+        thread->get_machine(), name, 0, vm.object_class(),
+        NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         thread, thread->make_internal_value<Instance>(cls));
 

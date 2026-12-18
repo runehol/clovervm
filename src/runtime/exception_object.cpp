@@ -189,7 +189,7 @@ namespace cl
                                                       ClassObject *cls)
     {
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             ExceptionObject::kInlineSlotCount)
             .add_slot(vm->get_or_create_interned_string_value(L"args"),
                       ExceptionObject::kArgsSlot,
@@ -202,7 +202,7 @@ namespace cl
                                                            ClassObject *cls)
     {
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             StopIterationObject::kInlineSlotCount)
             .add_slot(vm->get_or_create_interned_string_value(L"args"),
                       ExceptionObject::kArgsSlot,
@@ -217,7 +217,7 @@ namespace cl
                                                  ClassObject *base)
     {
         ClassObject *cls = ClassObject::make_builtin_class<ExceptionObject>(
-            vm->get_or_create_interned_string_value(name),
+            vm, vm->get_or_create_interned_string_value(name),
             ExceptionObject::kInlineSlotCount, nullptr, 0, base,
             SubclassPolicy::Allowed);
         install_exception_instance_root_shape(vm, cls);
@@ -302,7 +302,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::StopIteration};
         ClassObject *cls = ClassObject::make_builtin_class<StopIterationObject>(
-            vm->get_or_create_interned_string_value(L"StopIteration"),
+            vm, vm->get_or_create_interned_string_value(L"StopIteration"),
             StopIterationObject::kInlineSlotCount, nullptr, 0, base,
             SubclassPolicy::Allowed);
         install_stop_iteration_instance_root_shape(vm, cls);

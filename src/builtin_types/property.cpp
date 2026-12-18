@@ -98,13 +98,13 @@ namespace cl
     {
         static constexpr NativeLayoutId layouts[] = {NativeLayoutId::Property};
         ClassObject *cls = ClassObject::make_builtin_class<Property>(
-            vm->get_or_create_interned_string_value(L"property"),
+            vm, vm->get_or_create_interned_string_value(L"property"),
             Property::kPredefinedInlineSlotCount, nullptr, 0,
             vm->object_class(), SubclassPolicy::Allowed);
         constexpr DescriptorFlags accessor_flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
-        BuiltinInstanceShapeBuilder(cls,
+        BuiltinInstanceShapeBuilder(vm, cls,
                                     BuiltinInstanceShapeDefaults::DunderClass,
                                     Property::kPredefinedInlineSlotCount)
             .add_slot(vm->get_or_create_interned_string_value(L"fget"),

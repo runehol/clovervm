@@ -1288,8 +1288,8 @@ namespace cl
     {
         static constexpr NativeLayoutId layouts[] = {NativeLayoutId::ByteArray};
         auto cls = ClassObject::make_builtin_class<ByteArray>(
-            vm->get_or_create_interned_string_value(L"bytearray"), 0, nullptr,
-            0, vm->object_class(), SubclassPolicy::Disallowed);
+            vm, vm->get_or_create_interned_string_value(L"bytearray"), 0,
+            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         return builtin_class_definition(cls, layouts,
                                         BuiltinsVisibility::Public);
     }
@@ -1298,8 +1298,8 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::ByteArrayIterator};
         auto cls = ClassObject::make_builtin_class<ByteArrayIterator>(
-            vm->get_or_create_interned_string_value(L"bytearray_iterator"), 0,
-            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
+            vm, vm->get_or_create_interned_string_value(L"bytearray_iterator"),
+            0, nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", iterator_iter),
             builtin_intrinsic_method(L"__next__", iterator_next),

@@ -21,10 +21,11 @@ namespace cl
     {
     }
 
-    static void install_module_spec_instance_root_shape(ClassObject *cls)
+    static void install_module_spec_instance_root_shape(VirtualMachine *vm,
+                                                        ClassObject *cls)
     {
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             ModuleSpecObject::kInlineSlotCount)
             .add_slot(L"name", ModuleSpecObject::kNameSlot)
             .add_slot(L"loader", ModuleSpecObject::kLoaderSlot)
@@ -41,10 +42,10 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::ModuleSpecObject};
         ClassObject *cls = ClassObject::make_builtin_class<ModuleSpecObject>(
-            vm->get_or_create_interned_string_value(L"module_spec"),
+            vm, vm->get_or_create_interned_string_value(L"module_spec"),
             ModuleSpecObject::kInlineSlotCount, nullptr, 0, vm->object_class(),
             SubclassPolicy::Disallowed);
-        install_module_spec_instance_root_shape(cls);
+        install_module_spec_instance_root_shape(vm, cls);
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }

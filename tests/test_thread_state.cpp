@@ -191,7 +191,8 @@ namespace cl
         ThreadState::ActivationScope active_thread(thread);
         auto name = context.vm().get_or_create_interned_string_value(L"attr");
         auto *cls = thread->make_internal_raw<ClassObject>(
-            name, 0, context.vm().list_class(), NativeLayoutId::List);
+            thread->get_machine(), name, 0, context.vm().list_class(),
+            NativeLayoutId::List);
         auto *list = thread->make_internal_raw<List>(cls);
         auto *property = thread->make_object_raw<String>(L"property");
         auto *element = thread->make_object_raw<String>(L"element");

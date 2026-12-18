@@ -47,7 +47,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::StringIterator};
         ClassObject *cls = ClassObject::make_builtin_class<StringIterator>(
-            vm->get_or_create_interned_string_value(L"str_iterator"), 0,
+            vm, vm->get_or_create_interned_string_value(L"str_iterator"), 0,
             nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", native_string_iterator_iter),

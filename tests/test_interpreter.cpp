@@ -451,15 +451,16 @@ TEST(Interpreter, is_instance_of_known_class_follows_mro)
     StackHeapRoot<ClassObject> base(
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            base_name, 2, test_context.vm().object_class(),
+            &test_context.vm(), base_name, 2, test_context.vm().object_class(),
             NativeLayoutId::Instance));
     ClassObject *child = test_context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base.get(), NativeLayoutId::Instance);
+        &test_context.vm(), child_name, 2, base.get(),
+        NativeLayoutId::Instance);
     StackHeapRoot<ClassObject> sibling(
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            sibling_name, 2, test_context.vm().object_class(),
-            NativeLayoutId::Instance));
+            &test_context.vm(), sibling_name, 2,
+            test_context.vm().object_class(), NativeLayoutId::Instance));
     StackHeapRoot<Instance> obj(
         test_context.thread(),
         test_context.thread()->make_internal_raw<Instance>(child));
@@ -4208,9 +4209,9 @@ TEST(Interpreter, del_attr_deletes_instance_property_and_caches_plan)
 
     StackHeapRoot<ClassObject> cls(
         thread,
-        thread->make_internal_raw<ClassObject>(interned_string(L"Cls"), 2,
-                                               test_context.vm().object_class(),
-                                               NativeLayoutId::Instance));
+        thread->make_internal_raw<ClassObject>(
+            thread->get_machine(), interned_string(L"Cls"), 2,
+            test_context.vm().object_class(), NativeLayoutId::Instance));
     StackHeapRoot<Instance> first(
         thread, thread->make_internal_raw<Instance>(cls.get()));
     ASSERT_TRUE(
@@ -4266,8 +4267,8 @@ TEST(Interpreter, del_attr_missing_attribute_raises_attribute_error)
     StackHeapRoot<CodeObject> call_code(
         thread, test_context.compile_file(L"clear(obj)\n"));
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
-        interned_string(L"Cls"), 2, test_context.vm().object_class(),
-        NativeLayoutId::Instance);
+        thread->get_machine(), interned_string(L"Cls"), 2,
+        test_context.vm().object_class(), NativeLayoutId::Instance);
     Instance *obj = thread->make_internal_raw<Instance>(cls);
     store_global_to_module_for_test(test_context, call_code.get(), L"clear",
                                     clear.value());
@@ -5511,14 +5512,14 @@ def read_dynamic(obj):
     StackHeapRoot<ClassObject> meta{
         context.thread(),
         context.thread()->make_internal_raw<ClassObject>(
-            context.vm().type_class(), interned_string(L"Meta"),
+            &context.vm(), context.vm().type_class(), interned_string(L"Meta"),
             ClassObject::class_inline_storage_slot_count,
             context.vm().type_class(), NativeLayoutId::ClassObject)};
     StackHeapRoot<ClassObject> cls{
         context.thread(),
         context.thread()->make_internal_raw<ClassObject>(
-            meta.get(), interned_string(L"C"), 2, context.vm().object_class(),
-            NativeLayoutId::Instance)};
+            &context.vm(), meta.get(), interned_string(L"C"), 2,
+            context.vm().object_class(), NativeLayoutId::Instance)};
     ASSERT_TRUE(
         meta->set_own_property(interned_string(L"x"), global(L"descriptor"))
             .value());
@@ -6071,16 +6072,18 @@ TEST(Interpreter, cached_class_chain_attribute_read_observes_mro_mutations)
     StackHeapRoot<ClassObject> base{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            base_name, 4, test_context.vm().object_class(),
+            &test_context.vm(), base_name, 4, test_context.vm().object_class(),
             NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> mid{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            mid_name, 4, base.get(), NativeLayoutId::Instance)};
+            &test_context.vm(), mid_name, 4, base.get(),
+            NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> leaf{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            leaf_name, 4, mid.get(), NativeLayoutId::Instance)};
+            &test_context.vm(), leaf_name, 4, mid.get(),
+            NativeLayoutId::Instance)};
     StackHeapRoot<Instance> obj{
         test_context.thread(),
         test_context.thread()->make_internal_raw<Instance>(leaf.get())};
@@ -6145,16 +6148,18 @@ TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
     StackHeapRoot<ClassObject> base{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            base_name, 4, test_context.vm().object_class(),
+            &test_context.vm(), base_name, 4, test_context.vm().object_class(),
             NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> mid{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            mid_name, 4, base.get(), NativeLayoutId::Instance)};
+            &test_context.vm(), mid_name, 4, base.get(),
+            NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> leaf{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            leaf_name, 4, mid.get(), NativeLayoutId::Instance)};
+            &test_context.vm(), leaf_name, 4, mid.get(),
+            NativeLayoutId::Instance)};
     StackHeapRoot<Instance> obj{
         test_context.thread(),
         test_context.thread()->make_internal_raw<Instance>(leaf.get())};
@@ -6247,16 +6252,18 @@ TEST(Interpreter, cached_attribute_stores_invalidate_class_chain_reads)
     StackHeapRoot<ClassObject> base{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            base_name, 4, test_context.vm().object_class(),
+            &test_context.vm(), base_name, 4, test_context.vm().object_class(),
             NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> mid{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            mid_name, 4, base.get(), NativeLayoutId::Instance)};
+            &test_context.vm(), mid_name, 4, base.get(),
+            NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> leaf{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            leaf_name, 4, mid.get(), NativeLayoutId::Instance)};
+            &test_context.vm(), leaf_name, 4, mid.get(),
+            NativeLayoutId::Instance)};
     StackHeapRoot<Instance> obj{
         test_context.thread(),
         test_context.thread()->make_internal_raw<Instance>(leaf.get())};
@@ -7504,7 +7511,7 @@ TEST(Interpreter, call_clovervm_method_binds_class_function_receiver)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        class_name, 2, test_context.vm().object_class(),
+        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         test_context.thread(),
@@ -7532,7 +7539,7 @@ TEST(Interpreter, call_clovervm_method_calls_unbound_own_function)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        class_name, 2, test_context.vm().object_class(),
+        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         test_context.thread(),
@@ -7561,7 +7568,7 @@ TEST(Interpreter, call_clovervm_method_uses_function_call_adaptation)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        class_name, 2, test_context.vm().object_class(),
+        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         test_context.thread(),
@@ -7596,7 +7603,7 @@ TEST(Interpreter, value_repr_uses_special_method_lookup)
     TValue<String> dunder_repr_name(
         test_context.vm().get_or_create_interned_string_value(L"__repr__"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        class_name, 2, test_context.vm().object_class(),
+        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         test_context.thread(),
@@ -7774,7 +7781,7 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"Plain"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        class_name, 2, test_context.vm().object_class(),
+        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         test_context.thread(),
@@ -7794,7 +7801,7 @@ TEST(Interpreter, call_clovervm_method_reports_missing_method)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        class_name, 2, test_context.vm().object_class(),
+        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance =
         test_context.thread()->make_internal_raw<Instance>(cls);
@@ -7818,7 +7825,7 @@ TEST(Interpreter, call_clovervm_method_reports_non_callable_method)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        class_name, 2, test_context.vm().object_class(),
+        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance =
         test_context.thread()->make_internal_raw<Instance>(cls);
@@ -7871,7 +7878,7 @@ TEST(Interpreter, builtin_intrinsic_method_defaults_are_used)
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"Builtin"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        class_name, 2, test_context.vm().object_class(),
+        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     TValue<Tuple> defaults = test_context.thread()->make_object_value<Tuple>(1);
     defaults.extract()->initialize_item_unchecked(0, Value::from_smi(30));

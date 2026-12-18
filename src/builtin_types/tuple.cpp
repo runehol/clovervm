@@ -384,8 +384,8 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::Tuple};
         ClassObject *cls = ClassObject::make_bootstrap_builtin_class<Tuple>(
-            vm->get_or_create_interned_string_value(L"tuple"), 0, nullptr, 0,
-            SubclassPolicy::Allowed, immutable_shape_flags());
+            vm, vm->get_or_create_interned_string_value(L"tuple"), 0, nullptr,
+            0, SubclassPolicy::Allowed, immutable_shape_flags());
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Public);
     }

@@ -206,8 +206,8 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictKeysView};
         ClassObject *cls = ClassObject::make_builtin_class<DictKeysView>(
-            vm->get_or_create_interned_string_value(L"dict_keys"), 0, nullptr,
-            0, vm->object_class(), SubclassPolicy::Disallowed);
+            vm, vm->get_or_create_interned_string_value(L"dict_keys"), 0,
+            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__len__", native_dict_keys_view_len),
             builtin_intrinsic_method(L"__iter__", native_dict_keys_view_iter),
@@ -225,8 +225,8 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictValuesView};
         ClassObject *cls = ClassObject::make_builtin_class<DictValuesView>(
-            vm->get_or_create_interned_string_value(L"dict_values"), 0, nullptr,
-            0, vm->object_class(), SubclassPolicy::Disallowed);
+            vm, vm->get_or_create_interned_string_value(L"dict_values"), 0,
+            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__len__", native_dict_values_view_len),
             builtin_intrinsic_method(L"__iter__", native_dict_values_view_iter),
@@ -244,8 +244,8 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictItemsView};
         ClassObject *cls = ClassObject::make_builtin_class<DictItemsView>(
-            vm->get_or_create_interned_string_value(L"dict_items"), 0, nullptr,
-            0, vm->object_class(), SubclassPolicy::Disallowed);
+            vm, vm->get_or_create_interned_string_value(L"dict_items"), 0,
+            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__len__", native_dict_items_view_len),
             builtin_intrinsic_method(L"__iter__", native_dict_items_view_iter),
@@ -263,7 +263,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictKeyIterator};
         ClassObject *cls = ClassObject::make_builtin_class<DictKeyIterator>(
-            vm->get_or_create_interned_string_value(L"dict_keyiterator"), 0,
+            vm, vm->get_or_create_interned_string_value(L"dict_keyiterator"), 0,
             nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__",
@@ -287,8 +287,8 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictValueIterator};
         ClassObject *cls = ClassObject::make_builtin_class<DictValueIterator>(
-            vm->get_or_create_interned_string_value(L"dict_valueiterator"), 0,
-            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
+            vm, vm->get_or_create_interned_string_value(L"dict_valueiterator"),
+            0, nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__",
                                      native_dict_value_iterator_iter),
@@ -311,8 +311,8 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::DictItemIterator};
         ClassObject *cls = ClassObject::make_builtin_class<DictItemIterator>(
-            vm->get_or_create_interned_string_value(L"dict_itemiterator"), 0,
-            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
+            vm, vm->get_or_create_interned_string_value(L"dict_itemiterator"),
+            0, nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__",
                                      native_dict_item_iterator_iter),

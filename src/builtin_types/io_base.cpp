@@ -514,18 +514,19 @@ namespace cl
         {
             case NativeLayoutId::IOBase:
                 cls = ClassObject::make_builtin_class<IOBaseObject>(
-                    vm->get_or_create_interned_string_value(L"IOBase"), 1,
+                    vm, vm->get_or_create_interned_string_value(L"IOBase"), 1,
                     nullptr, 0, vm->object_class(), SubclassPolicy::Allowed);
                 break;
             case NativeLayoutId::RawIOBase:
                 cls = ClassObject::make_builtin_class<RawIOBaseObject>(
-                    vm->get_or_create_interned_string_value(L"RawIOBase"), 1,
-                    nullptr, 0,
+                    vm, vm->get_or_create_interned_string_value(L"RawIOBase"),
+                    1, nullptr, 0,
                     vm->class_for_native_layout(NativeLayoutId::IOBase),
                     SubclassPolicy::Allowed);
                 break;
             case NativeLayoutId::BufferedIOBase:
                 cls = ClassObject::make_builtin_class<BufferedIOBaseObject>(
+                    vm,
                     vm->get_or_create_interned_string_value(L"BufferedIOBase"),
                     1, nullptr, 0,
                     vm->class_for_native_layout(NativeLayoutId::IOBase),
@@ -537,7 +538,7 @@ namespace cl
         auto readonly = descriptor_flag(DescriptorFlag::StableSlot) |
                         descriptor_flag(DescriptorFlag::ReadOnly);
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict, 1)
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict, 1)
             .add_slot(vm->get_or_create_interned_string_value(L"closed"), 0,
                       readonly)
             .install(mutable_attribute_shape_flags());

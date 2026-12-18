@@ -2395,7 +2395,7 @@ namespace cl
     BuiltinClassDefinition make_int_class(VirtualMachine *vm)
     {
         ClassObject *cls = ClassObject::make_builtin_class(
-            vm->get_or_create_interned_string_value(L"int"), 0, nullptr, 0,
+            vm, vm->get_or_create_interned_string_value(L"int"), 0, nullptr, 0,
             vm->object_class(), NativeLayoutId::BigInt, SubclassPolicy::Allowed,
             immutable_shape_flags());
         static constexpr NativeLayoutId native_layout_ids[] = {

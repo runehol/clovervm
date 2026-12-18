@@ -70,13 +70,13 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::BoundMethod};
         auto *cls = ClassObject::make_builtin_class<BoundMethod>(
-            vm->get_or_create_interned_string_value(L"method"),
+            vm, vm->get_or_create_interned_string_value(L"method"),
             BoundMethod::kInlineSlotCount, nullptr, 0, vm->object_class(),
             SubclassPolicy::Disallowed, immutable_shape_flags());
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
-        BuiltinInstanceShapeBuilder(cls,
+        BuiltinInstanceShapeBuilder(vm, cls,
                                     BuiltinInstanceShapeDefaults::DunderClass,
                                     BoundMethod::kInlineSlotCount)
             .add_slot(vm->get_or_create_interned_string_value(L"__func__"),

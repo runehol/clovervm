@@ -1842,7 +1842,7 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::BytesIterator};
         auto cls = ClassObject::make_builtin_class<BytesIterator>(
-            vm->get_or_create_interned_string_value(L"bytes_iterator"), 0,
+            vm, vm->get_or_create_interned_string_value(L"bytes_iterator"), 0,
             nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", bytes_iterator_iter),
@@ -1861,8 +1861,8 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::Bytes};
         ClassObject *cls = ClassObject::make_builtin_class<Bytes>(
-            vm->get_or_create_interned_string_value(L"bytes"), 0, nullptr, 0,
-            vm->object_class(), SubclassPolicy::Allowed,
+            vm, vm->get_or_create_interned_string_value(L"bytes"), 0, nullptr,
+            0, vm->object_class(), SubclassPolicy::Allowed,
             immutable_shape_flags());
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Public);

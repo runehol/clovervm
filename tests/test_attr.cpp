@@ -25,7 +25,8 @@ TEST(Attr, LoadAttrReturnsInstanceOwnPropertyBeforeClassMember)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"value"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     cls->set_own_property(attr_name, Value::from_smi(1)).value();
 
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
@@ -54,7 +55,7 @@ TEST(Attr, DataDescriptorReadDescriptorTakesPrecedenceOverInstanceOwnProperty)
 
     ClassObject *descriptor_cls =
         context.thread()->make_internal_raw<ClassObject>(
-            descriptor_cls_name, 2, context.vm().object_class(),
+            &context.vm(), descriptor_cls_name, 2, context.vm().object_class(),
             NativeLayoutId::Instance);
     descriptor_cls->set_own_property(get_name, Value::from_smi(1)).value();
     descriptor_cls->set_own_property(set_name, Value::from_smi(2)).value();
@@ -62,7 +63,7 @@ TEST(Attr, DataDescriptorReadDescriptorTakesPrecedenceOverInstanceOwnProperty)
     Instance *descriptor =
         context.thread()->make_internal_raw<Instance>(descriptor_cls);
     ClassObject *owner_cls = context.thread()->make_internal_raw<ClassObject>(
-        owner_cls_name, 2, context.vm().object_class(),
+        &context.vm(), owner_cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     owner_cls->set_own_property(attr_name, Value::from_oop(descriptor)).value();
 
@@ -108,14 +109,14 @@ TEST(Attr, NonDataDescriptorReadDescriptorRunsAfterInstanceOwnProperty)
 
     ClassObject *descriptor_cls =
         context.thread()->make_internal_raw<ClassObject>(
-            descriptor_cls_name, 2, context.vm().object_class(),
+            &context.vm(), descriptor_cls_name, 2, context.vm().object_class(),
             NativeLayoutId::Instance);
     descriptor_cls->set_own_property(get_name, getter).value();
 
     Instance *descriptor =
         context.thread()->make_internal_raw<Instance>(descriptor_cls);
     ClassObject *owner_cls = context.thread()->make_internal_raw<ClassObject>(
-        owner_cls_name, 2, context.vm().object_class(),
+        &context.vm(), owner_cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     owner_cls->set_own_property(attr_name, Value::from_oop(descriptor)).value();
 
@@ -157,12 +158,12 @@ TEST(Attr, InstanceOwnReadDescriptorKeepsClassCacheBlockers)
 
     ClassObject *descriptor_cls =
         context.thread()->make_internal_raw<ClassObject>(
-            descriptor_cls_name, 2, context.vm().object_class(),
+            &context.vm(), descriptor_cls_name, 2, context.vm().object_class(),
             NativeLayoutId::Instance);
     Instance *descriptor =
         context.thread()->make_internal_raw<Instance>(descriptor_cls);
     ClassObject *owner_cls = context.thread()->make_internal_raw<ClassObject>(
-        owner_cls_name, 2, context.vm().object_class(),
+        &context.vm(), owner_cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     owner_cls->set_own_property(attr_name, Value::from_oop(descriptor)).value();
 
@@ -198,12 +199,12 @@ TEST(Attr, InstanceClassReadDescriptorBlocksOnWinningMutableValue)
 
     ClassObject *descriptor_cls =
         context.thread()->make_internal_raw<ClassObject>(
-            descriptor_cls_name, 2, context.vm().object_class(),
+            &context.vm(), descriptor_cls_name, 2, context.vm().object_class(),
             NativeLayoutId::Instance);
     Instance *descriptor =
         context.thread()->make_internal_raw<Instance>(descriptor_cls);
     ClassObject *owner_cls = context.thread()->make_internal_raw<ClassObject>(
-        owner_cls_name, 2, context.vm().object_class(),
+        &context.vm(), owner_cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     owner_cls->set_own_property(attr_name, Value::from_oop(descriptor)).value();
 
@@ -234,7 +235,8 @@ TEST(Attr, InstanceClassReadDescriptorInvalidatesOnClassContentsWrite)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"value"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(7)).value());
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
@@ -275,11 +277,11 @@ TEST(Attr, ClassReadDescriptorUsesCombinedMroValidityCell)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"field"));
     ClassObject *meta = context.thread()->make_internal_raw<ClassObject>(
-        context.vm().type_class(), meta_name,
+        &context.vm(), context.vm().type_class(), meta_name,
         ClassObject::class_inline_storage_slot_count, context.vm().type_class(),
         NativeLayoutId::ClassObject);
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        meta, cls_name, 2, context.vm().object_class(),
+        &context.vm(), meta, cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(7)).value());
 
@@ -318,11 +320,11 @@ TEST(Attr, ClassReadDescriptorMetaclassFallbackReloadsSlot)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"field"));
     ClassObject *meta = context.thread()->make_internal_raw<ClassObject>(
-        context.vm().type_class(), meta_name,
+        &context.vm(), context.vm().type_class(), meta_name,
         ClassObject::class_inline_storage_slot_count, context.vm().type_class(),
         NativeLayoutId::ClassObject);
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        meta, cls_name, 2, context.vm().object_class(),
+        &context.vm(), meta, cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     EXPECT_TRUE(meta->set_own_property(attr_name, Value::from_smi(7)).value());
 
@@ -346,7 +348,8 @@ TEST(Attr, ClassReadDescriptorInvalidatesOnClassContentsWrite)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"value"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(7)).value());
 
     AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
@@ -388,9 +391,10 @@ TEST(Attr, ClassReadDescriptorInvalidatesOnBaseContentsWrite)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"value"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
     EXPECT_TRUE(base->set_own_property(attr_name, Value::from_smi(7)).value());
 
     AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
@@ -433,9 +437,10 @@ TEST(Attr, ClassReadDescriptorInvalidatesOnBaseShapeChange)
     TValue<String> other_name(
         context.vm().get_or_create_interned_string_value(L"other"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
     EXPECT_TRUE(base->set_own_property(attr_name, Value::from_smi(7)).value());
 
     AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
@@ -467,11 +472,11 @@ TEST(Attr, ClassReadDescriptorInvalidatesOnMetaclassContentsWrite)
     TValue<String> meta_attr_name(
         context.vm().get_or_create_interned_string_value(L"meta_attr"));
     ClassObject *meta = context.thread()->make_internal_raw<ClassObject>(
-        context.vm().type_class(), meta_name,
+        &context.vm(), context.vm().type_class(), meta_name,
         ClassObject::class_inline_storage_slot_count, context.vm().type_class(),
         NativeLayoutId::ClassObject);
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        meta, cls_name, 2, context.vm().object_class(),
+        &context.vm(), meta, cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(7)).value());
     EXPECT_TRUE(
@@ -505,10 +510,11 @@ TEST(Attr, LoadAttrFallsBackToClassAndBaseMembers)
     TValue<String> inherited_name(
         context.vm().get_or_create_interned_string_value(L"inherited"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     base->set_own_property(inherited_name, Value::from_smi(7)).value();
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
 
     Instance *instance = context.thread()->make_internal_raw<Instance>(child);
 
@@ -532,11 +538,11 @@ TEST(Attr, LoadAttrOnClassFallsBackToMetaclass)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"meta_attr"));
     ClassObject *meta = context.thread()->make_internal_raw<ClassObject>(
-        meta_name, ClassObject::class_inline_storage_slot_count,
+        &context.vm(), meta_name, ClassObject::class_inline_storage_slot_count,
         context.vm().type_class(), NativeLayoutId::ClassObject);
     meta->set_own_property(attr_name, Value::from_smi(7)).value();
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        meta, cls_name, 2, context.vm().object_class(),
+        &context.vm(), meta, cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     EXPECT_EQ(Value::from_smi(7),
@@ -555,11 +561,11 @@ TEST(Attr, LoadAttrOnClassPrefersClassPathOverMetaclass)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"attr"));
     ClassObject *meta = context.thread()->make_internal_raw<ClassObject>(
-        meta_name, ClassObject::class_inline_storage_slot_count,
+        &context.vm(), meta_name, ClassObject::class_inline_storage_slot_count,
         context.vm().type_class(), NativeLayoutId::ClassObject);
     meta->set_own_property(attr_name, Value::from_smi(7)).value();
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        meta, cls_name, 2, context.vm().object_class(),
+        &context.vm(), meta, cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     cls->set_own_property(attr_name, Value::from_smi(11)).value();
 
@@ -579,9 +585,10 @@ TEST(Attr, LoadAttrClassFallbackContinuesPastLatentDescriptor)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"attr"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
     DescriptorFlags flags = descriptor_flag(DescriptorFlag::StableSlot);
 
     base->set_own_property(attr_name, Value::from_smi(7)).value();
@@ -614,7 +621,8 @@ TEST(Attr, LoadAttrReturnsDunderClassForObjectBackedValues)
     TValue<String> dunder_class_name(
         context.vm().get_or_create_interned_string_value(L"__class__"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
     EXPECT_EQ(Value::not_present(),
@@ -828,7 +836,8 @@ TEST(Attr, StoreAttrWritesInstanceOwnProperty)
         context.thread(),
         context.vm().get_or_create_interned_string_value(L"value"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     StackHeapRoot<Instance> instance(
         context.thread(), context.thread()->make_internal_raw<Instance>(cls));
 
@@ -850,7 +859,8 @@ TEST(Attr, ReceiverSlotPlansExecuteAgainstCurrentReceiver)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"value"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     Instance *first = context.thread()->make_internal_raw<Instance>(cls);
     Instance *second = context.thread()->make_internal_raw<Instance>(cls);
 
@@ -894,9 +904,10 @@ TEST(Attr, StoreAttrWritesClassMember)
         context.thread(),
         context.vm().get_or_create_interned_string_value(L"value"));
     StackHeapRoot<ClassObject> cls(
-        context.thread(), context.thread()->make_internal_raw<ClassObject>(
-                              cls_name, 2, context.vm().object_class(),
-                              NativeLayoutId::Instance));
+        context.thread(),
+        context.thread()->make_internal_raw<ClassObject>(
+            &context.vm(), cls_name, 2, context.vm().object_class(),
+            NativeLayoutId::Instance));
 
     EXPECT_TRUE(
         store_attr(Value::from_oop(cls.get()), attr_name, Value::from_smi(5))
@@ -920,11 +931,11 @@ TEST(Attr, ClassWriteDescriptorUsesMetaclassMroShapeAndContentsValidityCell)
     TValue<String> descriptor_name(
         context.vm().get_or_create_interned_string_value(L"descriptor"));
     ClassObject *meta = context.thread()->make_internal_raw<ClassObject>(
-        context.vm().type_class(), meta_name,
+        &context.vm(), context.vm().type_class(), meta_name,
         ClassObject::class_inline_storage_slot_count, context.vm().type_class(),
         NativeLayoutId::ClassObject);
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        meta, cls_name, 2, context.vm().object_class(),
+        &context.vm(), meta, cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(1)).value());
@@ -959,12 +970,12 @@ TEST(Attr, AttributeWriteDescriptorCarriesSupersededClassCacheBlockers)
 
     ClassObject *descriptor_cls =
         context.thread()->make_internal_raw<ClassObject>(
-            descriptor_cls_name, 2, context.vm().object_class(),
+            &context.vm(), descriptor_cls_name, 2, context.vm().object_class(),
             NativeLayoutId::Instance);
     Instance *descriptor =
         context.thread()->make_internal_raw<Instance>(descriptor_cls);
     ClassObject *owner_cls = context.thread()->make_internal_raw<ClassObject>(
-        owner_cls_name, 2, context.vm().object_class(),
+        &context.vm(), owner_cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     owner_cls->set_own_property(attr_name, Value::from_oop(descriptor)).value();
 
@@ -1009,13 +1020,13 @@ TEST(Attr, AttributeWriteDescriptorCarriesClassDataDescriptorPlan)
 
     ClassObject *descriptor_cls =
         context.thread()->make_internal_raw<ClassObject>(
-            descriptor_cls_name, 2, context.vm().object_class(),
+            &context.vm(), descriptor_cls_name, 2, context.vm().object_class(),
             NativeLayoutId::Instance);
     descriptor_cls->set_own_property(set_name, Value::from_smi(1)).value();
     Instance *descriptor =
         context.thread()->make_internal_raw<Instance>(descriptor_cls);
     ClassObject *owner_cls = context.thread()->make_internal_raw<ClassObject>(
-        owner_cls_name, 2, context.vm().object_class(),
+        &context.vm(), owner_cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     owner_cls->set_own_property(attr_name, Value::from_oop(descriptor)).value();
 
@@ -1047,7 +1058,8 @@ TEST(Attr, AttributeWritesInvalidateLookupCellsForClassTargets)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"value"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
     ValidityCell *add_cell =
@@ -1098,9 +1110,10 @@ TEST(Attr, AttributeWriteDescriptorMissDoesNotCreateLookupValidityCell)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"value"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(child);
 
     AttributeWriteDescriptor descriptor =
@@ -1127,9 +1140,10 @@ TEST(Attr, AttributeDeleteDescriptorMissDoesNotCreateLookupValidityCell)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"value"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(child);
 
     AttributeDeleteDescriptor descriptor =
@@ -1158,9 +1172,10 @@ TEST(Attr, AttributeWriteDescriptorCarriesLookupValidityForDescriptorMiss)
     TValue<String> descriptor_name(
         context.vm().get_or_create_interned_string_value(L"descriptor"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(child);
 
     EXPECT_TRUE(
@@ -1202,9 +1217,10 @@ TEST(Attr, AttributeDeleteDescriptorCarriesLookupValidityForOwnDelete)
     TValue<String> descriptor_name(
         context.vm().get_or_create_interned_string_value(L"descriptor"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(child);
 
     EXPECT_TRUE(
@@ -1254,9 +1270,10 @@ TEST(Attr, InstanceOwnReadDescriptorCarriesLookupValidityCell)
     TValue<String> descriptor_name(
         context.vm().get_or_create_interned_string_value(L"descriptor"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(child);
     EXPECT_TRUE(
         instance->set_own_property(attr_name, Value::from_smi(1)).value());
@@ -1292,8 +1309,9 @@ TEST(Attr, ShapePolicyCanDisallowInstanceAttributeAddDelete)
     ShapeFlags instance_shape_flags =
         shape_flag(ShapeFlag::DisallowAttributeAddDelete);
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance,
-        shape_flag(ShapeFlag::IsClassObject), instance_shape_flags);
+        &context.vm(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance, shape_flag(ShapeFlag::IsClassObject),
+        instance_shape_flags);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
     EXPECT_FALSE(
@@ -1314,9 +1332,10 @@ TEST(Attr, ClassMetadataAttributesAreReadonly)
         context.thread(),
         context.vm().get_or_create_interned_string_value(L"__name__"));
     StackHeapRoot<ClassObject> cls(
-        context.thread(), context.thread()->make_internal_raw<ClassObject>(
-                              cls_name, 2, context.vm().object_class(),
-                              NativeLayoutId::Instance));
+        context.thread(),
+        context.thread()->make_internal_raw<ClassObject>(
+            &context.vm(), cls_name, 2, context.vm().object_class(),
+            NativeLayoutId::Instance));
 
     EXPECT_EQ(cls_name.raw_value(),
               load_attr(context.thread(), Value::from_oop(cls.get()),
@@ -1340,13 +1359,15 @@ TEST(Attr, StoreAttrChangesDunderClassAndRejectsUnsupportedInlineValues)
         context.thread(),
         context.vm().get_or_create_interned_string_value(L"__class__"));
     StackHeapRoot<ClassObject> cls(
-        context.thread(), context.thread()->make_internal_raw<ClassObject>(
-                              cls_name, 2, context.vm().object_class(),
-                              NativeLayoutId::Instance));
+        context.thread(),
+        context.thread()->make_internal_raw<ClassObject>(
+            &context.vm(), cls_name, 2, context.vm().object_class(),
+            NativeLayoutId::Instance));
     StackHeapRoot<ClassObject> other_cls(
-        context.thread(), context.thread()->make_internal_raw<ClassObject>(
-                              cls_name, 2, context.vm().object_class(),
-                              NativeLayoutId::Instance));
+        context.thread(),
+        context.thread()->make_internal_raw<ClassObject>(
+            &context.vm(), cls_name, 2, context.vm().object_class(),
+            NativeLayoutId::Instance));
     StackHeapRoot<Instance> instance(
         context.thread(),
         context.thread()->make_internal_raw<Instance>(cls.get()));
@@ -1393,7 +1414,8 @@ TEST(Attr, LoadMethodBindsSelfOnlyForClassFunctions)
         method_code->get_defining_module().extract(), method_name);
 
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     cls->set_own_property(method_name, method_value).value();
     cls->set_own_property(value_name, Value::from_smi(42)).value();
 
@@ -1446,7 +1468,8 @@ TEST(Attr, ClassFunctionMethodPlanInvalidatesOnClassContentsWrite)
         method_code->get_defining_module().extract(), second_method_name);
 
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     EXPECT_TRUE(cls->set_own_property(attr_name, first_method).value());
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
@@ -1494,9 +1517,10 @@ TEST(Attr, ReflectedPrioritySpecialMethodFindsOverrideBeforeAlternateClass)
         context.vm().get_or_create_interned_string_value(L"__radd__"));
 
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
     EXPECT_TRUE(
         child->set_own_property(reflected_name, Value::from_smi(42)).value());
 
@@ -1530,11 +1554,12 @@ TEST(Attr, ReflectedPrioritySpecialMethodStopsAtAlternateClass)
         context.vm().get_or_create_interned_string_value(L"__radd__"));
 
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        base_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
+        &context.vm(), base_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance);
     EXPECT_TRUE(
         base->set_own_property(reflected_name, Value::from_smi(13)).value());
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        child_name, 2, base, NativeLayoutId::Instance);
+        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
 
     Instance *base_instance =
         context.thread()->make_internal_raw<Instance>(base);
@@ -1562,10 +1587,10 @@ TEST(Attr, ReflectedPrioritySpecialMethodRequiresAlternateClassInMro)
         context.vm().get_or_create_interned_string_value(L"__radd__"));
 
     ClassObject *alternate = context.thread()->make_internal_raw<ClassObject>(
-        alternate_name, 2, context.vm().object_class(),
+        &context.vm(), alternate_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ClassObject *receiver = context.thread()->make_internal_raw<ClassObject>(
-        receiver_name, 2, context.vm().object_class(),
+        &context.vm(), receiver_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     EXPECT_TRUE(receiver->set_own_property(reflected_name, Value::from_smi(99))
                     .value());
@@ -1593,6 +1618,7 @@ TEST(Attr, ClassMutationFailurePropagatesThroughOwnPropertyApis)
     StackHeapRoot<ClassObject> cls(
         context.thread(),
         context.thread()->make_internal_raw<ClassObject>(
+            &context.vm(),
             context.vm().get_or_create_interned_string_value(L"Owner"), 2,
             context.vm().object_class(), NativeLayoutId::Instance));
 
