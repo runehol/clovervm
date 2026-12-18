@@ -92,7 +92,7 @@ namespace cl
                 execute_attribute_read(thread, descriptor.value(), read);
             if(hook.is_exception_marker())
             {
-                return Expected<void>::propagate_exception();
+                return Expected<void>::propagate_exception(&thread);
             }
             StackRoot<> hook_root(&thread, hook);
             const Value args[] = {receiver_root.value(), rhs_root.value()};
@@ -101,7 +101,7 @@ namespace cl
         }
         if(result.is_exception_marker())
         {
-            return Expected<void>::propagate_exception();
+            return Expected<void>::propagate_exception(&thread);
         }
         return Expected<void>::ok();
     }

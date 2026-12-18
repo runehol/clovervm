@@ -106,7 +106,7 @@ namespace cl
             try_exact_int_value_to_smi(thread, value, &smi);
         if(status.has_exception())
         {
-            return Expected<uint8_t>::propagate_exception();
+            return Expected<uint8_t>::propagate_exception(thread);
         }
         assert(status.value() == IntToSmiStatus::Converted);
         int64_t raw = smi.extract();
@@ -616,7 +616,7 @@ namespace cl
             try_exact_int_value_to_smi(thread, needle, &smi);
         if(status.has_exception())
         {
-            return Expected<uint8_t>::propagate_exception();
+            return Expected<uint8_t>::propagate_exception(thread);
         }
         if(status.value() == IntToSmiStatus::NotInt)
         {

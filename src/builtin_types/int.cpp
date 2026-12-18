@@ -137,7 +137,7 @@ namespace cl
                 bigint_to_smi(thread, value.get_ptr<BigInt>()->view());
             if(smi.has_exception())
             {
-                return Expected<IntToSmiStatus>::propagate_exception();
+                return Expected<IntToSmiStatus>::propagate_exception(thread);
             }
             *out = smi.value();
             return Expected<IntToSmiStatus>::ok(IntToSmiStatus::Converted);

@@ -340,7 +340,7 @@ namespace cl
             machine->hash_value_helper_function(), value);
         if(result.is_exception_marker())
         {
-            return Expected<TValue<SMI>>::propagate_exception();
+            return Expected<TValue<SMI>>::propagate_exception(this);
         }
         assert(result.is_smi());
         return Expected<TValue<SMI>>::ok(
@@ -353,7 +353,7 @@ namespace cl
             machine->test_equal_helper_function(), left, right);
         if(result.is_exception_marker())
         {
-            return Expected<bool>::propagate_exception();
+            return Expected<bool>::propagate_exception(this);
         }
         assert(result.is_bool());
         return Expected<bool>::ok(result == Value::True());

@@ -33,7 +33,9 @@ namespace cl
     [[nodiscard]] Value raise_exception_for_expected(ThreadState *thread,
                                                      const wchar_t *type_name,
                                                      const wchar_t *message);
-    [[nodiscard]] Value propagate_exception_for_expected();
+    [[nodiscard]] Value propagate_exception_for_expected(ThreadState *thread);
+
+    class PropagatedException;
 
     template <typename T>
     concept HasRawValueConcept =
@@ -314,9 +316,10 @@ namespace cl
                                                thread, type_name, message));
         }
 
-        [[nodiscard]] static Expected propagate_exception()
+        [[nodiscard]] static Expected propagate_exception(ThreadState *thread)
         {
-            return Expected(RawValueTag{}, propagate_exception_for_expected());
+            return Expected(RawValueTag{},
+                            propagate_exception_for_expected(thread));
         }
 
         [[nodiscard]] static Expected from_value_unchecked(Value value)
@@ -338,9 +341,16 @@ namespace cl
         Value raw_value() const { return value_; }
 
     private:
+        friend class PropagatedException;
+
         struct RawValueTag
         {
         };
+
+        static Expected from_exception_marker()
+        {
+            return Expected(RawValueTag{}, Value::exception_marker());
+        }
 
         Expected(RawValueTag, Value value) : value_(value) {}
 
@@ -449,9 +459,10 @@ namespace cl
                                             thread, type_name, message));
         }
 
-        [[nodiscard]] static Expected propagate_exception()
+        [[nodiscard]] static Expected propagate_exception(ThreadState *thread)
         {
-            return Expected(ErrorTag{}, propagate_exception_for_expected());
+            return Expected(ErrorTag{},
+                            propagate_exception_for_expected(thread));
         }
 
         bool has_value() const { return has_value_; }
@@ -473,9 +484,16 @@ namespace cl
         T operator*() const { return value(); }
 
     private:
+        friend class PropagatedException;
+
         struct ErrorTag
         {
         };
+
+        static Expected from_exception_marker()
+        {
+            return Expected(ErrorTag{}, Value::exception_marker());
+        }
 
         Expected(ErrorTag, Value value) : has_value_(false)
         {
@@ -518,9 +536,10 @@ namespace cl
                                             thread, type_name, message));
         }
 
-        [[nodiscard]] static Expected propagate_exception()
+        [[nodiscard]] static Expected propagate_exception(ThreadState *thread)
         {
-            return Expected(ErrorTag{}, propagate_exception_for_expected());
+            return Expected(ErrorTag{},
+                            propagate_exception_for_expected(thread));
         }
 
         bool has_value() const { return has_value_; }
@@ -530,9 +549,16 @@ namespace cl
         void value() const { assert(has_value()); }
 
     private:
+        friend class PropagatedException;
+
         struct ErrorTag
         {
         };
+
+        static Expected from_exception_marker()
+        {
+            return Expected(ErrorTag{}, Value::exception_marker());
+        }
 
         explicit Expected(bool has_value) : has_value_(has_value) {}
 
@@ -549,14 +575,20 @@ namespace cl
     public:
         // Propagates an already-pending exception through APIs that return
         // either a raw Value exception marker or an Expected<T> error state.
-        PropagatedException();
-
         operator Value() const { return Value::exception_marker(); }
 
-        template <typename T> operator Expected<T>() const
+        template <typename T, bool IsValueLikePayload>
+        operator Expected<T, IsValueLikePayload>() const
         {
-            return Expected<T>::propagate_exception();
+            return Expected<T, IsValueLikePayload>::from_exception_marker();
         }
+
+    private:
+        PropagatedException() = default;
+
+        template <typename T, bool IsValueLikePayload>
+        friend PropagatedException
+        propagate_failure(Expected<T, IsValueLikePayload> &&expected);
     };
 
     template <typename T, bool IsValueLikePayload>
@@ -586,7 +618,7 @@ namespace cl
                 (void)set_pending_invalid_typed_value_error(
                     thread, TValueTraits<T>::target_type_name());
             }
-            return Expected<TValue<T>>::propagate_exception();
+            return Expected<TValue<T>>::propagate_exception(thread);
         }
         return Expected<TValue<T>>::ok(from_value_unchecked(value));
     }

@@ -65,7 +65,7 @@ namespace cl
             Value value;
             if(!unwrap_extension_value(ctx, handle, value))
             {
-                return Expected<Value>::propagate_exception();
+                return Expected<Value>::propagate_exception(ctx->thread);
             }
             if(!has_native_layout<Bytes>(value) &&
                !has_native_layout<ByteArray>(value))

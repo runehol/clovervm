@@ -99,7 +99,8 @@ namespace cl
                 execute_attribute_read(thread, callable.value(), lookup);
             if(next.is_exception_marker())
             {
-                return Expected<ResolvedCallTarget>::propagate_exception();
+                return Expected<ResolvedCallTarget>::propagate_exception(
+                    &thread);
             }
             assert(!next.is_not_present());
             callable = next;

@@ -14,15 +14,10 @@ namespace cl
         return thread->set_pending_builtin_exception_string(type_name, message);
     }
 
-    Value propagate_exception_for_expected()
+    Value propagate_exception_for_expected(ThreadState *thread)
     {
-        assert(active_thread()->has_pending_exception());
+        assert(thread->has_pending_exception());
         return Value::exception_marker();
-    }
-
-    PropagatedException::PropagatedException()
-    {
-        assert(active_thread()->has_pending_exception());
     }
 
     static std::wstring string_to_wstring(TValue<String> string)

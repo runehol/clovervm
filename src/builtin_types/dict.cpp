@@ -2141,7 +2141,7 @@ namespace cl
         {
             auto str = TValue<String>::from_value_unchecked(key);
             if(string_keyed_delete(thread, str).is_exception_marker())
-                return Expected<void>::propagate_exception();
+                return Expected<void>::propagate_exception(thread);
             return Expected<void>::ok();
         }
         StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
@@ -2557,7 +2557,7 @@ namespace cl
         {
             auto str = TValue<String>::from_value_unchecked(key_value);
             if(dict->string_keyed_delete(thread, str).is_exception_marker())
-                return Expected<void>::propagate_exception();
+                return Expected<void>::propagate_exception(thread);
             return Expected<void>::ok();
         }
         dict->maybe_promote_to_general_shape(thread);
@@ -2569,7 +2569,7 @@ namespace cl
         if(entry_slot < 0)
         {
             (void)dict_missing_key_error(thread, key.value());
-            return Expected<void>::propagate_exception();
+            return Expected<void>::propagate_exception(thread);
         }
 
         dict = self.extract();

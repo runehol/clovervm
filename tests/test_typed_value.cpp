@@ -516,6 +516,24 @@ TEST(Expected, TryMacroPropagatesIntoDifferentExpectedPayload)
                              L"test expected an SMI");
 }
 
+TEST(Expected, TryMacroForwardsFailureWithoutAnActiveThread)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    auto failure = Expected<TValue<SMI>>::raise_exception(
+        context.thread(), L"TypeError", L"test expected an SMI");
+    auto forward = [](Expected<TValue<SMI>> source) -> Expected<void> {
+        (void)CL_TRY(std::move(source));
+        return Expected<void>::ok();
+    };
+    {
+        ThreadState::NoActiveThreadScope no_active_thread;
+        EXPECT_TRUE(forward(failure).has_exception());
+    }
+    expect_pending_exception(context.thread(), L"TypeError",
+                             L"test expected an SMI");
+}
+
 TEST(Expected, TryMacroUnwrapsSuccessInExpectedReturningFunction)
 {
     test::VmTestContext context;
@@ -569,7 +587,8 @@ TEST(Expected, PropagatedExceptionCarriesExistingExceptionMarker)
     (void)context.thread()->set_pending_builtin_exception_string(
         L"TypeError", L"already pending");
 
-    Expected<Value> expected = Expected<Value>::propagate_exception();
+    Expected<Value> expected =
+        Expected<Value>::propagate_exception(context.thread());
 
     EXPECT_TRUE(expected.has_exception());
     EXPECT_TRUE(expected.raw_value().is_exception_marker());

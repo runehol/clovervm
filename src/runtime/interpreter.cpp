@@ -3157,7 +3157,7 @@ namespace cl
                             receiver, accumulator);
                         if(value.is_exception_marker())
                         {
-                            return Expected<void>::propagate_exception();
+                            return Expected<void>::propagate_exception(thread);
                         }
                         return Expected<void>::ok();
                     }

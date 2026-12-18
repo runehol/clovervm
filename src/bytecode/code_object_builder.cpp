@@ -15,12 +15,6 @@ namespace cl
     {
         static constexpr uint32_t kMaxU8Operand = 255;
 
-        bool pending_exception_is_propagating()
-        {
-            ThreadState *thread = ThreadState::get_active_or_null();
-            return thread != nullptr && thread->has_pending_exception();
-        }
-
         Expected<uint8_t> check_u8_operand_index(ThreadState *thread,
                                                  uint32_t idx,
                                                  const wchar_t *table_name)
@@ -38,7 +32,8 @@ namespace cl
 
     JumpTarget::~JumpTarget()
     {
-        if(std::uncaught_exceptions() > 0 || pending_exception_is_propagating())
+        if(std::uncaught_exceptions() > 0 ||
+           builder->thread->has_pending_exception())
         {
             return;
         }
@@ -146,7 +141,8 @@ namespace cl
 
     ExceptionTableRangeBuilder::~ExceptionTableRangeBuilder()
     {
-        if(std::uncaught_exceptions() > 0 || pending_exception_is_propagating())
+        if(std::uncaught_exceptions() > 0 ||
+           builder->thread->has_pending_exception())
         {
             return;
         }

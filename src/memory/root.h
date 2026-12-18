@@ -54,7 +54,7 @@ namespace cl
         requires typed_borrow
         {
             if(T::from_value_checked(thread, value.value()).has_exception())
-                return Expected<Root>::propagate_exception();
+                return Expected<Root>::propagate_exception(thread);
             return Expected<Root>::ok(from_value_unchecked(value));
         }
 
@@ -65,7 +65,7 @@ namespace cl
         {
             if(T::from_value_or_raise(thread, value.value(), type_name, message)
                    .has_exception())
-                return Expected<Root>::propagate_exception();
+                return Expected<Root>::propagate_exception(thread);
             return Expected<Root>::ok(from_value_unchecked(value));
         }
 

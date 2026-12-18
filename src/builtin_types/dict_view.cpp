@@ -107,7 +107,7 @@ namespace cl
         if(!state->dict.value())
         {
             (void)thread->set_pending_stop_iteration_no_value();
-            return Expected<Dict::EntryView>::propagate_exception();
+            return Expected<Dict::EntryView>::propagate_exception(thread);
         }
         Dict *dict = state->dict.value().value().extract();
         if(static_cast<int64_t>(dict->size()) != state->expected_size.extract())
@@ -140,7 +140,7 @@ namespace cl
         }
         state->dict = Optional<TValue<Dict>>::none();
         (void)thread->set_pending_stop_iteration_no_value();
-        return Expected<Dict::EntryView>::propagate_exception();
+        return Expected<Dict::EntryView>::propagate_exception(thread);
     }
 
     template <typename Iterator>

@@ -588,6 +588,7 @@ namespace cl
 
     private:
         friend class JumpTarget;
+        friend class ExceptionTableRangeBuilder;
 
         Expected<uint8_t> allocate_attribute_read_cache();
         Expected<uint8_t> allocate_attribute_mutation_cache();
