@@ -54,8 +54,8 @@ namespace cl
         BuiltinInstanceShapeBuilder(cls,
                                     BuiltinInstanceShapeDefaults::DunderClass,
                                     StaticMethod::kInlineSlotCount)
-            .add_slot(interned_string(L"__func__"), StaticMethod::kWrappedSlot,
-                      flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"__func__"),
+                      StaticMethod::kWrappedSlot, flags)
             .install(immutable_shape_flags());
         return builtin_class_definition(cls, layouts,
                                         BuiltinsVisibility::Public);
@@ -88,13 +88,16 @@ namespace cl
     {
         ClassObject *cls =
             vm->class_for_native_layout(NativeLayoutId::StaticMethod);
-        Value call = module->get_own_property(
-            interned_string(L"_clover_staticmethod_call"));
+        Value call =
+            module->get_own_property(vm->get_or_create_interned_string_value(
+                L"_clover_staticmethod_call"));
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
         if(!has_native_layout<Function>(call) ||
-           !cls->define_own_property(interned_string(L"__call__"), call, flags))
+           !cls->define_own_property(
+               vm->get_or_create_interned_string_value(L"__call__"), call,
+               flags))
         {
             fatal("failed to install staticmethod.__call__");
         }

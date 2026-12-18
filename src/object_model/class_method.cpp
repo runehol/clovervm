@@ -58,8 +58,8 @@ namespace cl
         BuiltinInstanceShapeBuilder(cls,
                                     BuiltinInstanceShapeDefaults::DunderClass,
                                     ClassMethod::kInlineSlotCount)
-            .add_slot(interned_string(L"__func__"), ClassMethod::kWrappedSlot,
-                      flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"__func__"),
+                      ClassMethod::kWrappedSlot, flags)
             .install(immutable_shape_flags());
         return builtin_class_definition(cls, layouts,
                                         BuiltinsVisibility::Public);

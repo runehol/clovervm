@@ -79,10 +79,10 @@ namespace cl
         BuiltinInstanceShapeBuilder(cls,
                                     BuiltinInstanceShapeDefaults::DunderClass,
                                     BoundMethod::kInlineSlotCount)
-            .add_slot(interned_string(L"__func__"), BoundMethod::kCallableSlot,
-                      flags)
-            .add_slot(interned_string(L"__self__"), BoundMethod::kReceiverSlot,
-                      flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"__func__"),
+                      BoundMethod::kCallableSlot, flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"__self__"),
+                      BoundMethod::kReceiverSlot, flags)
             .install(immutable_shape_flags());
         return builtin_class_definition(cls, layouts,
                                         BuiltinsVisibility::Internal);
@@ -113,10 +113,11 @@ namespace cl
         for(const auto &[name, helper]: python_methods)
         {
             Value function = implementation_module->get_own_property(
-                interned_string(helper));
+                vm->get_or_create_interned_string_value(helper));
             if(!has_native_layout<Function>(function) ||
-               !cls->define_own_property(interned_string(name), function,
-                                         flags))
+               !cls->define_own_property(
+                   vm->get_or_create_interned_string_value(name), function,
+                   flags))
             {
                 fatal("failed to install a method type hook");
             }
