@@ -15,6 +15,8 @@
 namespace cl
 {
     class ClassObject;
+    class ThreadState;
+    class VirtualMachine;
     class ModuleObject;
     class String;
     class VirtualMachine;
@@ -46,15 +48,15 @@ namespace cl
             module_predefined_slot_count;
         static constexpr uint32_t module_inline_storage_slot_count = 256;
 
-        ModuleObject(ClassObject *cls, TValue<String> name, Value builtins,
-                     Value doc, Value package, Value loader, Value spec,
-                     Value file);
+        ModuleObject(ClassObject *cls, VirtualMachine *vm, TValue<String> name,
+                     Value builtins, Value doc, Value package, Value loader,
+                     Value spec, Value file);
 
         Value get_name_binding() const { return name_binding.value(); }
         void set_name_binding(Value value);
         Value get_builtins_binding() const { return builtins_binding.value(); }
-        void set_builtins_binding(Value value);
-        void delete_builtins_binding();
+        void set_builtins_binding(ThreadState *thread, Value value);
+        void delete_builtins_binding(ThreadState *thread);
         ValidityCell *current_module_globals_validity_cell() const
         {
             return module_globals_validity_cell.extract();

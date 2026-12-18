@@ -496,8 +496,8 @@ namespace cl
                                                   Value package, Value loader,
                                                   Value spec, Value file)
     {
-        return make_object_raw<ModuleObject>(name, builtins, doc, package,
-                                             loader, spec, file);
+        return make_object_raw<ModuleObject>(machine, name, builtins, doc,
+                                             package, loader, spec, file);
     }
 
     TValue<ModuleObject> ThreadState::make_main_module(Value file)

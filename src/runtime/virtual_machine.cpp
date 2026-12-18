@@ -1311,7 +1311,7 @@ namespace cl
         TValue<String> empty_package = get_or_create_interned_string_value(L"");
         global_builtins_module_ = Optional<TValue<ModuleObject>>::some(
             make_immortal_object_value<ModuleObject>(
-                builtins_name, Value::not_present(), Value::None(),
+                this, builtins_name, Value::not_present(), Value::None(),
                 empty_package.raw_value(), Value::None(), Value::None(),
                 Value::not_present()));
         register_builtin_class(make_cell_class(this));
@@ -1572,7 +1572,7 @@ namespace cl
             empty_package.raw_value());
         sys_module_ = Optional<TValue<ModuleObject>>::some(
             make_immortal_object_value<ModuleObject>(
-                sys_name, builtins_module.raw_value(), Value::None(),
+                this, sys_name, builtins_module.raw_value(), Value::None(),
                 empty_package.raw_value(), Value::from_oop(sys_loader),
                 Value::from_oop(sys_spec), Value::not_present()));
 
@@ -1638,6 +1638,7 @@ namespace cl
         // discovery.
         builtin_implementation_module_ = Optional<TValue<ModuleObject>>::some(
             make_immortal_object_value<ModuleObject>(
+                this,
                 get_or_create_interned_string_value(L"_clover_builtin_impl"),
                 make_object_value<Dict>().raw_value(), Value::None(),
                 get_or_create_interned_string_value(L"").raw_value(),

@@ -112,7 +112,7 @@ TEST(ModuleGlobal, ReadBuiltinsModuleSlotHitIsCacheableAndAttached)
         builtins_name, context.vm().global_builtins_module().raw_value());
     ASSERT_TRUE(
         builtins->set_own_property(global_name, Value::from_smi(7)).value());
-    module->set_builtins_binding(Value::from_oop(builtins));
+    module->set_builtins_binding(context.thread(), Value::from_oop(builtins));
 
     ModuleGlobalReadDescriptor descriptor =
         resolve_module_global_read_descriptor(module, global_name);
@@ -148,7 +148,7 @@ TEST(ModuleGlobal, NonModuleBuiltinsBindingProducesUncacheablePlan)
         context.vm().get_or_create_interned_string_value(L"value");
     ModuleObject *module = context.make_test_module_object(
         module_name, context.vm().global_builtins_module().raw_value());
-    module->set_builtins_binding(Value::from_smi(4));
+    module->set_builtins_binding(context.thread(), Value::from_smi(4));
 
     ModuleGlobalReadDescriptor descriptor =
         resolve_module_global_read_descriptor(module, global_name);
@@ -177,7 +177,7 @@ TEST(ModuleGlobal, MissingNameInModuleBuiltinsIsUncacheableMiss)
         module_name, context.vm().global_builtins_module().raw_value());
     ModuleObject *builtins = context.make_test_module_object(
         builtins_name, context.vm().global_builtins_module().raw_value());
-    module->set_builtins_binding(Value::from_oop(builtins));
+    module->set_builtins_binding(context.thread(), Value::from_oop(builtins));
 
     ModuleGlobalReadDescriptor descriptor =
         resolve_module_global_read_descriptor(module, global_name);
@@ -422,7 +422,8 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalReadsBuiltinsAfterModuleMiss)
             builtins_name, context.vm().global_builtins_module().raw_value()));
     ASSERT_TRUE(
         builtins->set_own_property(global_name, Value::from_smi(7)).value());
-    module->set_builtins_binding(Value::from_oop(builtins.get()));
+    module->set_builtins_binding(context.thread(),
+                                 Value::from_oop(builtins.get()));
 
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module, L"<module-global-builtin-test>",
@@ -539,7 +540,8 @@ TEST(ModuleGlobalBytecode, DeleteModuleGlobalDeletesModuleSlot)
         module->set_own_property(global_name, Value::from_smi(1)).value());
     ASSERT_TRUE(
         builtins->set_own_property(global_name, Value::from_smi(2)).value());
-    module->set_builtins_binding(Value::from_oop(builtins.get()));
+    module->set_builtins_binding(context.thread(),
+                                 Value::from_oop(builtins.get()));
 
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-delete-test>",
@@ -648,7 +650,8 @@ TEST(ModuleGlobalBytecode, CachedModuleLoadInvalidatesAndRevealsBuiltin)
         module->set_own_property(global_name, Value::from_smi(1)).value());
     ASSERT_TRUE(
         builtins->set_own_property(global_name, Value::from_smi(2)).value());
-    module->set_builtins_binding(Value::from_oop(builtins.get()));
+    module->set_builtins_binding(context.thread(),
+                                 Value::from_oop(builtins.get()));
 
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-cached-delete-test>",
@@ -692,7 +695,8 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadReadsReboundBuiltinsValue)
             builtins_name, context.vm().global_builtins_module().raw_value()));
     ASSERT_TRUE(
         builtins->set_own_property(global_name, Value::from_smi(1)).value());
-    module->set_builtins_binding(Value::from_oop(builtins.get()));
+    module->set_builtins_binding(context.thread(),
+                                 Value::from_oop(builtins.get()));
 
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module, L"<module-global-cached-builtin-rebind-test>",
@@ -745,7 +749,8 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
     ASSERT_TRUE(
         second_builtins->set_own_property(global_name, Value::from_smi(2))
             .value());
-    module->set_builtins_binding(Value::from_oop(first_builtins));
+    module->set_builtins_binding(context.thread(),
+                                 Value::from_oop(first_builtins));
 
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-cached-builtin-reassign-test>",
@@ -760,7 +765,8 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
     ValidityCell *builtins_cell =
         code->inline_caches.module_global_read_caches[0].lookup_validity_cell;
 
-    module->set_builtins_binding(Value::from_oop(second_builtins.get()));
+    module->set_builtins_binding(context.thread(),
+                                 Value::from_oop(second_builtins.get()));
     EXPECT_FALSE(builtins_cell->is_valid());
 
     EXPECT_EQ(Value::from_smi(2),

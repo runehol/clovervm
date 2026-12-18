@@ -23,9 +23,11 @@ namespace cl
                descriptor_flag(DescriptorFlag::SpecialMutate);
     }
 
-    static void ensure_module_builtins_descriptor_present(ModuleObject *module)
+    static void ensure_module_builtins_descriptor_present(VirtualMachine *vm,
+                                                          ModuleObject *module)
     {
-        TValue<String> dunder_builtins_name = interned_string(L"__builtins__");
+        TValue<String> dunder_builtins_name =
+            vm->get_or_create_interned_string_value(L"__builtins__");
         if(module->get_shape()
                ->resolve_present_property(dunder_builtins_name)
                .is_found())
@@ -38,9 +40,11 @@ namespace cl
             module_builtins_descriptor_flags()));
     }
 
-    static void ensure_module_builtins_descriptor_absent(ModuleObject *module)
+    static void ensure_module_builtins_descriptor_absent(VirtualMachine *vm,
+                                                         ModuleObject *module)
     {
-        TValue<String> dunder_builtins_name = interned_string(L"__builtins__");
+        TValue<String> dunder_builtins_name =
+            vm->get_or_create_interned_string_value(L"__builtins__");
         if(!module->get_shape()
                 ->resolve_present_property(dunder_builtins_name)
                 .is_found())
@@ -68,10 +72,11 @@ namespace cl
         return ModuleBuiltinsLookup{builtins_object, nullptr, nullptr};
     }
 
-    static void set_module_attr(ModuleObject *module, const wchar_t *name,
-                                Value value)
+    static void set_module_attr(VirtualMachine *vm, ModuleObject *module,
+                                const wchar_t *name, Value value)
     {
-        bool stored = module->add_own_property(interned_string(name), value);
+        bool stored = module->add_own_property(
+            vm->get_or_create_interned_string_value(name), value);
         assert(stored);
         (void)stored;
     }
@@ -122,9 +127,10 @@ namespace cl
         return builder.finish(thread);
     }
 
-    ModuleObject::ModuleObject(ClassObject *cls, TValue<String> _name,
-                               Value _builtins, Value doc, Value package,
-                               Value loader, Value spec, Value file)
+    ModuleObject::ModuleObject(ClassObject *cls, VirtualMachine *vm,
+                               TValue<String> _name, Value _builtins, Value doc,
+                               Value package, Value loader, Value spec,
+                               Value file)
         : InlineSlotObject(cls, native_layout), name_binding(_name.raw_value()),
           builtins_binding(_builtins), module_globals_validity_cell(nullptr),
           module_builtins_validity_cell(nullptr),
@@ -132,7 +138,7 @@ namespace cl
     {
         if(!_builtins.is_not_present())
         {
-            ensure_module_builtins_descriptor_present(this);
+            ensure_module_builtins_descriptor_present(vm, this);
         }
         for(uint32_t slot_idx = 0;
             slot_idx < module_extra_inline_attribute_slot_count; ++slot_idx)
@@ -140,13 +146,13 @@ namespace cl
             module_extra_inline_attribute_slots[slot_idx] =
                 Value::not_present();
         }
-        set_module_attr(this, L"__doc__", doc);
-        set_module_attr(this, L"__package__", package);
-        set_module_attr(this, L"__loader__", loader);
-        set_module_attr(this, L"__spec__", spec);
+        set_module_attr(vm, this, L"__doc__", doc);
+        set_module_attr(vm, this, L"__package__", package);
+        set_module_attr(vm, this, L"__loader__", loader);
+        set_module_attr(vm, this, L"__spec__", spec);
         if(!file.is_not_present())
         {
-            set_module_attr(this, L"__file__", file);
+            set_module_attr(vm, this, L"__file__", file);
         }
     }
 
@@ -157,19 +163,19 @@ namespace cl
             active_thread(), this, &ModuleObject::name_binding, value);
     }
 
-    void ModuleObject::set_builtins_binding(Value value)
+    void ModuleObject::set_builtins_binding(ThreadState *thread, Value value)
     {
         value.assert_not_vm_sentinel();
-        ensure_module_builtins_descriptor_present(this);
+        ensure_module_builtins_descriptor_present(thread->get_machine(), this);
         barrier_store<BarrierStrategy::ChildFirst>(
-            active_thread(), this, &ModuleObject::builtins_binding, value);
+            thread, this, &ModuleObject::builtins_binding, value);
         invalidate_module_builtins_binding_validity_cell();
     }
 
-    void ModuleObject::delete_builtins_binding()
+    void ModuleObject::delete_builtins_binding(ThreadState *thread)
     {
         builtins_binding = Value::not_present();
-        ensure_module_builtins_descriptor_absent(this);
+        ensure_module_builtins_descriptor_absent(thread->get_machine(), this);
         invalidate_module_builtins_binding_validity_cell();
     }
 
