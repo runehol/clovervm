@@ -138,7 +138,7 @@ namespace cl
         else
         {
             StackRoot<TValue<ClassObject>> retained_cls(thread, cls);
-            converted = value_to_str_string(obj);
+            converted = value_to_str_string(thread, obj);
             CL_PROPAGATE_EXCEPTION(converted);
             cls = retained_cls.value();
         }
@@ -165,7 +165,7 @@ namespace cl
         {
             return smi_to_str_string(thread, obj);
         }
-        return value_to_str_string(obj);
+        return value_to_str_string(thread, obj);
     }
 
     TValue<String> exact_string_from_contents(ThreadState *thread,

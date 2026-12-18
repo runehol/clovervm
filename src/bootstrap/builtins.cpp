@@ -152,9 +152,9 @@ namespace cl
             L"AttributeError", L"object has no such attribute");
     }
 
-    static Value builtin_callable(ThreadState *, Value obj)
+    static Value builtin_callable(ThreadState *thread, Value obj)
     {
-        return is_callable(obj) ? Value::True() : Value::False();
+        return is_callable(thread, obj) ? Value::True() : Value::False();
     }
 
     template <unsigned DigitBits>

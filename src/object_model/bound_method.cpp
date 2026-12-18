@@ -29,7 +29,7 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"method.__new__ expects method as cls");
         }
-        if(!is_callable(callable))
+        if(!is_callable(thread, callable))
         {
             return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"first argument must be callable");

@@ -496,6 +496,18 @@ namespace cl
     }
 
     static AttributeReadDescriptor
+    classify_class_read_descriptor(ThreadState *thread,
+                                   AttributeReadDescriptor descriptor)
+    {
+        if(!needs_class_read_descriptor_classification(descriptor))
+        {
+            return descriptor;
+        }
+        return classify_found_class_read_descriptor(
+            thread, descriptor, DescriptorReadClassification::General);
+    }
+
+    static AttributeReadDescriptor
     finalize_instance_class_read(AttributeReadDescriptor descriptor,
                                  ClassObject *receiver_class)
     {
@@ -680,13 +692,9 @@ namespace cl
                                            TValue<String> name)
     {
         ClassObject *class_object = thread->class_of_value(obj);
-        AttributeReadDescriptor descriptor =
-            lookup_instance_attribute_read_descriptor(class_object, name, obj);
-        if(needs_class_read_descriptor_classification(descriptor))
-        {
-            descriptor = classify_found_class_read_descriptor(
-                thread, descriptor, DescriptorReadClassification::General);
-        }
+        AttributeReadDescriptor descriptor = classify_class_read_descriptor(
+            thread,
+            lookup_instance_attribute_read_descriptor(class_object, name, obj));
         if(!obj.is_ptr())
         {
             return uncacheable_inline_receiver_descriptor(descriptor);
@@ -702,7 +710,7 @@ namespace cl
                                                       name);
     }
 
-    bool is_callable(Value obj)
+    bool is_callable(ThreadState *thread, Value obj)
     {
         if(has_native_layout<Function>(obj) ||
            has_native_layout<ClassObject>(obj))
@@ -710,17 +718,17 @@ namespace cl
             return true;
         }
         return resolve_special_method_read_descriptor(
-                   obj, interned_string(L"__call__"))
+                   thread, obj, interned_string(thread, L"__call__"))
             .is_found();
     }
 
     AttributeReadDescriptor
     resolve_reflected_priority_special_method_read_descriptor(
-        Value receiver, Value alternate, TValue<String> name)
+        ThreadState *thread, Value receiver, Value alternate,
+        TValue<String> name)
     {
-        ClassObject *receiver_class = active_thread()->class_of_value(receiver);
-        ClassObject *alternate_class =
-            active_thread()->class_of_value(alternate);
+        ClassObject *receiver_class = thread->class_of_value(receiver);
+        ClassObject *alternate_class = thread->class_of_value(alternate);
         if(receiver_class == alternate_class)
         {
             return AttributeReadDescriptor::not_found();
@@ -736,10 +744,10 @@ namespace cl
         }
 
         AttributeReadDescriptor descriptor = classify_class_read_descriptor(
-            lookup_class_chain_read_descriptor_until_mro_index(
-                receiver_class, mro, alternate_mro_idx, name,
-                AttributeReadPlanPath::InstanceClassChain,
-                AttributeBindingContext{receiver, receiver_class}));
+            thread, lookup_class_chain_read_descriptor_until_mro_index(
+                        receiver_class, mro, alternate_mro_idx, name,
+                        AttributeReadPlanPath::InstanceClassChain,
+                        AttributeBindingContext{receiver, receiver_class}));
         if(!receiver.is_ptr())
         {
             return uncacheable_inline_receiver_descriptor(descriptor);

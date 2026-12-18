@@ -1483,8 +1483,8 @@ TEST(Attr, ReflectedPrioritySpecialMethodFindsOverrideBeforeAlternateClass)
 
     AttributeReadDescriptor descriptor =
         resolve_reflected_priority_special_method_read_descriptor(
-            Value::from_oop(child_instance), Value::from_oop(base_instance),
-            reflected_name);
+            context.thread(), Value::from_oop(child_instance),
+            Value::from_oop(base_instance), reflected_name);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_EQ(Value::from_smi(42), descriptor.lookup_value);
@@ -1519,8 +1519,8 @@ TEST(Attr, ReflectedPrioritySpecialMethodStopsAtAlternateClass)
 
     AttributeReadDescriptor descriptor =
         resolve_reflected_priority_special_method_read_descriptor(
-            Value::from_oop(child_instance), Value::from_oop(base_instance),
-            reflected_name);
+            context.thread(), Value::from_oop(child_instance),
+            Value::from_oop(base_instance), reflected_name);
 
     EXPECT_FALSE(descriptor.is_found());
 }
@@ -1553,7 +1553,7 @@ TEST(Attr, ReflectedPrioritySpecialMethodRequiresAlternateClassInMro)
 
     AttributeReadDescriptor descriptor =
         resolve_reflected_priority_special_method_read_descriptor(
-            Value::from_oop(receiver_instance),
+            context.thread(), Value::from_oop(receiver_instance),
             Value::from_oop(alternate_instance), reflected_name);
 
     EXPECT_FALSE(descriptor.is_found());

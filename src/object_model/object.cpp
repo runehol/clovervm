@@ -176,7 +176,7 @@ namespace cl
             return active_thread()->set_pending_builtin_exception_string(
                 L"TypeError", L"object.__str__ expects an object receiver");
         }
-        return value_to_repr_string(self);
+        return value_to_repr_string(thread, self);
     }
 
     static Value native_object_eq(ThreadState *thread, Value self, Value other)
