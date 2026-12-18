@@ -109,7 +109,8 @@ namespace cl
     Expected<TValue<Function>>
     make_hash_value_helper_function(VirtualMachine *vm)
     {
-        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         TValue<String> name =
             vm->get_or_create_interned_string_value(L"<hash_value_helper>");
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
@@ -142,7 +143,8 @@ namespace cl
     Expected<TValue<Function>>
     make_test_equal_helper_function(VirtualMachine *vm)
     {
-        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         TValue<String> name =
             vm->get_or_create_interned_string_value(L"<test_equal_helper>");
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
@@ -180,7 +182,8 @@ namespace cl
             default:
                 fatal("invalid ordering helper operation");
         }
-        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(
             vm, nullptr, vm->global_builtins_module(), local_scope,
             vm->get_or_create_interned_string_value(L"<ordering_helper>"));

@@ -128,7 +128,7 @@ namespace cl
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> defaults(thread,
                                           thread->make_object_value<Tuple>(1));
-        defaults.extract()->initialize_item_unchecked(0, Value::None());
+        defaults.extract()->initialize_item_unchecked(thread, 0, Value::None());
         const BuiltinIntrinsicMethod methods[] = {
             with_defaults(builtin_intrinsic_method(
                               L"__get__", function_get,

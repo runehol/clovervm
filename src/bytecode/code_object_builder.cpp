@@ -254,10 +254,11 @@ namespace cl
     }
 
     CodeObjectBuilder::CodeObjectBuilder(
-        const CompilationUnit *compilation_unit,
+        ThreadState *thread, const CompilationUnit *compilation_unit,
         TValue<ModuleObject> defining_module, Scope *local_scope,
         TValue<String> name, uint32_t entry_source_offset)
-        : code_obj(make_object_raw<CodeObject>(
+        : thread(thread),
+          code_obj(thread->make_object_raw<CodeObject>(
               compilation_unit, defining_module, local_scope, name))
     {
         emit_enter(entry_source_offset);
@@ -267,7 +268,8 @@ namespace cl
         VirtualMachine *vm, const CompilationUnit *compilation_unit,
         TValue<ModuleObject> defining_module, Scope *local_scope,
         TValue<String> name)
-        : code_obj(vm->make_immortal_object_raw<CodeObject>(
+        : thread(vm->get_default_thread()),
+          code_obj(vm->make_immortal_object_raw<CodeObject>(
               compilation_unit, defining_module, local_scope, name))
     {
         emit_enter(0);
@@ -310,11 +312,11 @@ namespace cl
     void CodeObjectBuilder::reserve_parameter_slots_and_frame_header()
     {
         Scope *local_scope = get_local_scope_ptr();
-        local_scope->reserve_empty_slots(n_parameters());
+        local_scope->reserve_empty_slots(thread, n_parameters());
         uint32_t n_parameter_padding =
             get_padded_n_parameters() - n_parameters();
-        local_scope->reserve_empty_slots(n_parameter_padding);
-        local_scope->reserve_empty_slots(FrameHeaderSize);
+        local_scope->reserve_empty_slots(thread, n_parameter_padding);
+        local_scope->reserve_empty_slots(thread, FrameHeaderSize);
     }
 
     void

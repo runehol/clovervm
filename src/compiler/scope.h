@@ -18,15 +18,17 @@ namespace cl
     public:
         static constexpr NativeLayoutId native_layout = NativeLayoutId::Scope;
 
-        Scope(Scope *_parent_scope);
+        Scope(ThreadState *thread, Scope *_parent_scope);
 
-        int32_t register_slot_index_for_write(TValue<String> key);
+        int32_t register_slot_index_for_write(ThreadState *thread,
+                                              TValue<String> key);
 
-        int32_t register_slot_index_for_read(TValue<String> key);
+        int32_t register_slot_index_for_read(ThreadState *thread,
+                                             TValue<String> key);
 
         int32_t lookup_slot_index_local(TValue<String> name) const;
 
-        void reserve_empty_slots(size_t n_slots);
+        void reserve_empty_slots(ThreadState *thread, size_t n_slots);
 
         uint32_t size() const { return slot_names.size(); }
         bool empty() const { return slot_names.empty(); }
@@ -53,17 +55,17 @@ namespace cl
 
         const int32_t *find_name_table_entry(TValue<String> key) const;
         int32_t *find_name_table_entry(TValue<String> key);
-        void maybe_grow_name_table()
+        void maybe_grow_name_table(ThreadState *thread)
         {
             if(slot_names.size() >
                name_table.size() * max_load_nom / max_load_denom)
             {
-                grow_name_table();
+                grow_name_table(thread);
             }
         }
-        void grow_name_table();
-        int32_t append_entry(int32_t slot_idx);
-        int32_t allocate_named_slot(TValue<String> key);
+        void grow_name_table(ThreadState *thread);
+        int32_t append_entry(ThreadState *thread, int32_t slot_idx);
+        int32_t allocate_named_slot(ThreadState *thread, TValue<String> key);
 
         MemberHeapPtr<Scope> parent_scope;
         RawArray<int32_t> name_table;

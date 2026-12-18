@@ -30,7 +30,8 @@ namespace cl
     static Expected<TValue<Function>>
     make_bool_new_function(VirtualMachine *vm, TValue<String> name)
     {
-        Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
                                name);
         code.configure_positional_function(2);  // cls, object
@@ -60,7 +61,8 @@ namespace cl
             CL_TRY(code.emit_return(0));
         }
         TValue<Tuple> defaults = vm->make_immortal_object_value<Tuple>(1);
-        defaults.extract()->initialize_item_unchecked(0, Value::False());
+        defaults.extract()->initialize_item_unchecked(vm->get_default_thread(),
+                                                      0, Value::False());
         TValue<CodeObject> object =
             TValue<CodeObject>::from_oop(CL_TRY(code.finalize()));
         return Expected<TValue<Function>>::ok(

@@ -1852,12 +1852,12 @@ def run(): return reduce(subtract, [10, 2, 3])
         ThreadState::ActivationScope activation(thread);
         auto name =
             context.vm().get_or_create_interned_string_value(L"capture");
-        Scope *scope = thread->make_internal_raw<Scope>(nullptr);
+        Scope *scope = thread->make_internal_raw<Scope>(thread, nullptr);
         CodeObjectBuilder builder(&context.vm(), nullptr,
                                   context.vm().global_builtins_module(), scope,
                                   name);
         builder.configure_positional_function(0);
-        uint32_t slot = scope->register_slot_index_for_write(name);
+        uint32_t slot = scope->register_slot_index_for_write(thread, name);
         builder.set_n_freevars(1);
         uint32_t copy_pc = builder.emit_copy_free_vars(0).value();
         builder.emit_load_cell_checked(0, slot).value();
@@ -1893,7 +1893,8 @@ def run(): return reduce(subtract, [10, 2, 3])
                 thread->make_object_value<Cell>(Value::from_smi(captured));
             StackRoot<TValue<Tuple>> closure(
                 context.thread(), thread->make_object_value<Tuple>(1));
-            closure.extract()->initialize_item_unchecked(0, cell.raw_value());
+            closure.extract()->initialize_item_unchecked(thread, 0,
+                                                         cell.raw_value());
             return thread->make_object_value<Function>(
                 TValue<CodeObject>::from_oop(code),
                 Optional<TValue<String>>::none(),

@@ -78,19 +78,19 @@ namespace cl
         auto result = thread->make_object_value<Tuple>(5);
         Property *object = property.extract();
         result.extract()->initialize_item_unchecked(
-            0, Value::from_oop(object->get_shape()->get_class()));
-        result.extract()->initialize_item_unchecked(1,
+            thread, 0, Value::from_oop(object->get_shape()->get_class()));
+        result.extract()->initialize_item_unchecked(thread, 1,
                                                     object->fget.raw_value());
-        result.extract()->initialize_item_unchecked(2,
+        result.extract()->initialize_item_unchecked(thread, 2,
                                                     object->fset.raw_value());
-        result.extract()->initialize_item_unchecked(3,
+        result.extract()->initialize_item_unchecked(thread, 3,
                                                     object->fdel.raw_value());
         Value doc = object->doc.raw_value();
         if(doc.is_not_present() || object->doc_from_getter.value().extract())
         {
             doc = Value::None();
         }
-        result.extract()->initialize_item_unchecked(4, doc);
+        result.extract()->initialize_item_unchecked(thread, 4, doc);
         return result.raw_value();
     }
 

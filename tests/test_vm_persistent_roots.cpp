@@ -114,9 +114,10 @@ TEST(VMPersistentRoots, DictionaryAndModuleBorrowsFollowPersistentSlotRewrites)
     };
     check(vm.global_builtins_module(), vm.sys_module().extract());
     check(vm.sys_module(), vm.global_builtins_module().extract());
-    check(modules, vm.make_immortal_object_raw<Dict>());
-    check(errno_map.value(),
-          context.thread()->make_object_value<Dict>().extract());
+    check(modules, vm.make_immortal_object_raw<Dict>(context.thread()));
+    check(
+        errno_map.value(),
+        context.thread()->make_object_value<Dict>(context.thread()).extract());
 }
 
 TEST(VMPersistentRoots, CachedHelperRewritesAreGetterVisibleAndRCNeutral)

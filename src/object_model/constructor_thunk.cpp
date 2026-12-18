@@ -170,7 +170,7 @@ namespace cl
     make_init_only_constructor_thunk_code(ThreadState *thread, ClassObject *cls,
                                           Optional<TValue<Function>> init)
     {
-        Scope *local_scope = make_internal_raw<Scope>(nullptr);
+        Scope *local_scope = make_internal_raw<Scope>(thread, nullptr);
         TValue<String> thunk_name(
             interned_string(thread, L"<constructor_thunk>"));
         std::optional<CodeObjectBuilder> code_storage;
@@ -190,7 +190,7 @@ namespace cl
                     L"TypeError", L"__init__ requires a self parameter");
             }
 
-            code_storage.emplace(init_code->compilation_unit,
+            code_storage.emplace(thread, init_code->compilation_unit,
                                  init_code->get_defining_module(), local_scope,
                                  thunk_name);
             CodeObjectBuilder &code = *code_storage;
@@ -203,7 +203,7 @@ namespace cl
         {
             TValue<ModuleObject> builtins_module =
                 thread->get_machine()->global_builtins_module();
-            code_storage.emplace(nullptr, builtins_module, local_scope,
+            code_storage.emplace(thread, nullptr, builtins_module, local_scope,
                                  thunk_name);
             CodeObjectBuilder &code = *code_storage;
             code.n_parameters() = 0;
@@ -265,8 +265,8 @@ namespace cl
     make_exception_args_initializer_code(ThreadState *thread)
     {
         CodeObjectBuilder code(
-            nullptr, thread->get_machine()->global_builtins_module(),
-            make_internal_raw<Scope>(nullptr),
+            thread, nullptr, thread->get_machine()->global_builtins_module(),
+            make_internal_raw<Scope>(thread, nullptr),
             interned_string(thread, L"<exception_args_initializer>"));
         code.n_parameters() = 2;
         code.n_positional_parameters() = 2;
@@ -285,9 +285,9 @@ namespace cl
     make_exception_constructor_thunk(ThreadState *thread, ClassObject *cls,
                                      TValue<Function> init)
     {
-        CodeObjectBuilder code(nullptr,
+        CodeObjectBuilder code(thread, nullptr,
                                thread->get_machine()->global_builtins_module(),
-                               make_internal_raw<Scope>(nullptr),
+                               make_internal_raw<Scope>(thread, nullptr),
                                interned_string(thread, L"<constructor_thunk>"));
         // Keep the original call shape: binding to __init__ would otherwise
         // lose which arguments were positional, including defaulted values.
@@ -344,11 +344,12 @@ namespace cl
             thunk_code, Optional<TValue<String>>::none()));
     }
 
-    static Expected<CodeObject *> make_os_error_prepare_code(VirtualMachine *vm)
+    static Expected<CodeObject *>
+    make_os_error_prepare_code(ThreadState *thread, VirtualMachine *vm)
     {
         CodeObjectBuilder code(
-            nullptr, vm->global_builtins_module(),
-            make_internal_raw<Scope>(nullptr),
+            thread, nullptr, vm->global_builtins_module(),
+            make_internal_raw<Scope>(thread, nullptr),
             vm->get_or_create_interned_string_value(L"<os_error_prepare>"));
         code.configure_positional_function(3);
         NativeFunctionTarget target{};
@@ -360,11 +361,12 @@ namespace cl
         return code.finalize();
     }
 
-    static Expected<CodeObject *> make_os_error_finish_code(VirtualMachine *vm)
+    static Expected<CodeObject *> make_os_error_finish_code(ThreadState *thread,
+                                                            VirtualMachine *vm)
     {
         CodeObjectBuilder code(
-            nullptr, vm->global_builtins_module(),
-            make_internal_raw<Scope>(nullptr),
+            thread, nullptr, vm->global_builtins_module(),
+            make_internal_raw<Scope>(thread, nullptr),
             vm->get_or_create_interned_string_value(L"<os_error_finish>"));
         code.configure_positional_function(2);
         NativeFunctionTarget target{};
@@ -377,10 +379,11 @@ namespace cl
     }
 
     Expected<TValue<Function>> make_os_error_constructor_thunk_function(
-        VirtualMachine *vm, ClassObject *cls, TValue<Function> init)
+        ThreadState *thread, VirtualMachine *vm, ClassObject *cls,
+        TValue<Function> init)
     {
-        CodeObjectBuilder code(nullptr, vm->global_builtins_module(),
-                               make_internal_raw<Scope>(nullptr),
+        CodeObjectBuilder code(thread, nullptr, vm->global_builtins_module(),
+                               make_internal_raw<Scope>(thread, nullptr),
                                vm->get_or_create_interned_string_value(
                                    L"<os_error_constructor_thunk>"));
         code.n_parameters() = 2;
@@ -392,10 +395,10 @@ namespace cl
         // exception-args initializer. Do not allocate permanent builtin
         // wrappers here: class mutation may rebuild the constructor arbitrarily
         // often.
-        CodeObject *prepare = CL_TRY(make_os_error_prepare_code(vm));
+        CodeObject *prepare = CL_TRY(make_os_error_prepare_code(thread, vm));
         uint32_t prepare_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(prepare)));
-        CodeObject *finish = CL_TRY(make_os_error_finish_code(vm));
+        CodeObject *finish = CL_TRY(make_os_error_finish_code(thread, vm));
         uint32_t finish_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(finish)));
         {
@@ -447,12 +450,12 @@ namespace cl
     }
 
     static Expected<CodeObject *>
-    make_builtin_allocator_code(VirtualMachine *vm,
+    make_builtin_allocator_code(ThreadState *thread, VirtualMachine *vm,
                                 IntrinsicFunction1 allocator)
     {
         CodeObjectBuilder code(
-            nullptr, vm->global_builtins_module(),
-            make_internal_raw<Scope>(nullptr),
+            thread, nullptr, vm->global_builtins_module(),
+            make_internal_raw<Scope>(thread, nullptr),
             vm->get_or_create_interned_string_value(L"<builtin_allocator>"));
         code.configure_positional_function(1);
         NativeFunctionTarget target{};
@@ -465,11 +468,11 @@ namespace cl
     }
 
     Expected<TValue<Function>> make_allocating_constructor_thunk_function(
-        VirtualMachine *vm, ClassObject *cls, TValue<Function> init,
-        IntrinsicFunction1 allocator)
+        ThreadState *thread, VirtualMachine *vm, ClassObject *cls,
+        TValue<Function> init, IntrinsicFunction1 allocator)
     {
-        CodeObjectBuilder code(nullptr, vm->global_builtins_module(),
-                               make_internal_raw<Scope>(nullptr),
+        CodeObjectBuilder code(thread, nullptr, vm->global_builtins_module(),
+                               make_internal_raw<Scope>(thread, nullptr),
                                vm->get_or_create_interned_string_value(
                                    L"<allocating_constructor_thunk>"));
         code.n_parameters() = 2;
@@ -478,7 +481,7 @@ namespace cl
         code.reserve_parameter_slots_and_frame_header();
         uint32_t cls_idx = CL_TRY(code.allocate_constant(Value::from_oop(cls)));
         CodeObject *allocate =
-            CL_TRY(make_builtin_allocator_code(vm, allocator));
+            CL_TRY(make_builtin_allocator_code(thread, vm, allocator));
         uint32_t allocate_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(allocate)));
         {
@@ -519,7 +522,8 @@ namespace cl
     }
 
     static Expected<TValue<Tuple>> make_constructor_thunk_defaults_drop_first(
-        TValue<Tuple> source_defaults, FunctionSignature source_signature,
+        ThreadState *thread, TValue<Tuple> source_defaults,
+        FunctionSignature source_signature,
         const wchar_t *source_parameter_layout_description)
     {
         uint32_t source_default_span_size =
@@ -571,17 +575,18 @@ namespace cl
         for(uint32_t idx = 0; idx < thunk_default_span_size; ++idx)
         {
             thunk_defaults.extract()->initialize_item_unchecked(
-                idx, default_values[idx]);
+                thread, idx, default_values[idx]);
         }
         return Expected<TValue<Tuple>>::ok(thunk_defaults);
     }
 
     static Expected<TValue<Tuple>>
-    make_init_only_constructor_thunk_defaults(TValue<Tuple> init_defaults,
+    make_init_only_constructor_thunk_defaults(ThreadState *thread,
+                                              TValue<Tuple> init_defaults,
                                               FunctionSignature init_signature)
     {
         return make_constructor_thunk_defaults_drop_first(
-            init_defaults, init_signature, L"__init__");
+            thread, init_defaults, init_signature, L"__init__");
     }
 
     static Expected<CodeObject *>
@@ -597,10 +602,10 @@ namespace cl
                 L"TypeError", L"__new__ requires a cls parameter");
         }
 
-        Scope *local_scope = make_internal_raw<Scope>(nullptr);
+        Scope *local_scope = make_internal_raw<Scope>(thread, nullptr);
         TValue<String> thunk_name(
             interned_string(thread, L"<constructor_thunk>"));
-        CodeObjectBuilder code(new_code->compilation_unit,
+        CodeObjectBuilder code(thread, new_code->compilation_unit,
                                new_code->get_defining_module(), local_scope,
                                thunk_name);
         code.function_signature() = CL_TRY(
@@ -628,11 +633,12 @@ namespace cl
     }
 
     static Expected<TValue<Tuple>>
-    make_new_only_constructor_thunk_defaults(TValue<Tuple> new_defaults,
+    make_new_only_constructor_thunk_defaults(ThreadState *thread,
+                                             TValue<Tuple> new_defaults,
                                              FunctionSignature new_signature)
     {
         return make_constructor_thunk_defaults_drop_first(
-            new_defaults, new_signature, L"__new__");
+            thread, new_defaults, new_signature, L"__new__");
     }
 
     Expected<TValue<Function>> make_init_only_constructor_thunk_function(
@@ -666,8 +672,8 @@ namespace cl
         FunctionSignature init_signature =
             init_function.extract()->code_object.extract()->function_signature;
         TValue<Tuple> thunk_defaults =
-            CL_TRY(make_init_only_constructor_thunk_defaults(defaults.value(),
-                                                             init_signature));
+            CL_TRY(make_init_only_constructor_thunk_defaults(
+                thread, defaults.value(), init_signature));
         if(thunk_defaults.extract()->empty())
         {
             return Expected<TValue<Function>>::ok(
@@ -715,8 +721,8 @@ namespace cl
         FunctionSignature new_signature =
             new_.extract()->code_object.extract()->function_signature;
         TValue<Tuple> thunk_defaults =
-            CL_TRY(make_new_only_constructor_thunk_defaults(defaults.value(),
-                                                            new_signature));
+            CL_TRY(make_new_only_constructor_thunk_defaults(
+                thread, defaults.value(), new_signature));
         if(thunk_defaults.extract()->empty())
         {
             return Expected<TValue<Function>>::ok(

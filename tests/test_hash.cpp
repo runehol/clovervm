@@ -297,7 +297,8 @@ class Element:
 ((Element(5),), (Element(5),), ([],))
 )PY"));
     ASSERT_TRUE(has_native_layout<Tuple>(keys.value()));
-    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> dict(thread,
+                                 thread->make_object_value<Dict>(thread));
     auto key_at = [&keys](size_t index) {
         return keys.value().get_ptr<Tuple>()->item_unchecked(index);
     };

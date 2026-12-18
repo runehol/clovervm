@@ -616,8 +616,10 @@ namespace cl
                 thread, smi_bigint_view(1, &storage), uint64_t(-exponent)));
         }
         TValue<Tuple> result = thread->make_object_value<Tuple>(2);
-        result.extract()->initialize_item_unchecked(0, numerator.value());
-        result.extract()->initialize_item_unchecked(1, denominator.value());
+        result.extract()->initialize_item_unchecked(thread, 0,
+                                                    numerator.value());
+        result.extract()->initialize_item_unchecked(thread, 1,
+                                                    denominator.value());
         return result.raw_value();
     }
 
@@ -1660,7 +1662,8 @@ namespace cl
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(1));
-        defaults.extract()->initialize_item_unchecked(0, Value::from_smi(0));
+        defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                      Value::from_smi(0));
         BuiltinIntrinsicMethod methods[] = {
             with_defaults(builtin_intrinsic_method(
                               L"__new__", native_float_new,

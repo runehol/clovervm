@@ -44,17 +44,17 @@ namespace cl
         return dict->get_shape() == thread->get_exact_dict_string_key_shape();
     }
 
-    Dict::Dict(ClassObject *cls)
+    Dict::Dict(ClassObject *cls, ThreadState *thread)
         : Object(cls, native_layout),
-          hash_table(this, min_table_size, not_present), n_valid_entries(0),
-          table_generation_(TValue<SMI>::from_smi(0))
+          hash_table(thread, this, min_table_size, not_present),
+          n_valid_entries(0), table_generation_(TValue<SMI>::from_smi(0))
     {
     }
 
     Dict::Dict(ClassObject *cls, ThreadState *thread, const Dict &other)
         : Object(cls, native_layout),
-          hash_table(this, min_table_size, not_present), n_valid_entries(0),
-          table_generation_(TValue<SMI>::from_smi(0))
+          hash_table(thread, this, min_table_size, not_present),
+          n_valid_entries(0), table_generation_(TValue<SMI>::from_smi(0))
     {
         if(!is_exact_dict_string_key_shape(thread, &other))
         {
@@ -64,7 +64,7 @@ namespace cl
         {
             if(e.valid())
             {
-                copy_stored_entry(e.key, e.value, e.hash);
+                copy_stored_entry(thread, e.key, e.value, e.hash);
             }
         }
     }
@@ -120,7 +120,7 @@ namespace cl
         assert(static_cast<size_t>(entry_idx) < dict->entries.size());
         assert(dict->entries[entry_idx].valid());
         StackRoot<Value> result(thread, dict->entries[entry_idx].value);
-        dict->entries.set(entry_idx,
+        dict->entries.set(thread, entry_idx,
                           Dict::Entry(Value::not_present(), Value::None(),
                                       TValue<SMI>::from_smi(0)));
         *entry = Dict::tombstone;
@@ -164,7 +164,8 @@ namespace cl
         assert(native_inline_slot_capacity_is_valid(
             NativeLayoutId::Dict, root->get_inline_slot_capacity()));
         (void)root;
-        return thread->make_internal_value<Dict>(cls.extract()).raw_value();
+        return thread->make_internal_value<Dict>(cls.extract(), thread)
+            .raw_value();
     }
 
     static Value native_dict_repr(ThreadState *thread, Value self)
@@ -423,7 +424,8 @@ namespace cl
     {
         TValue<Tuple> defaults =
             vm->get_default_thread()->make_object_value<Tuple>(1);
-        defaults.extract()->initialize_item_unchecked(0, value);
+        defaults.extract()->initialize_item_unchecked(vm->get_default_thread(),
+                                                      0, value);
         return defaults;
     }
 
@@ -558,7 +560,8 @@ namespace cl
     static Expected<TValue<Function>>
     make_dict_equal_function(VirtualMachine *vm, TValue<String> name)
     {
-        Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
                                name);
         code.configure_positional_function(2);
@@ -674,7 +677,8 @@ namespace cl
     make_dict_not_equal_function(VirtualMachine *vm, TValue<String> name,
                                  TValue<Function> equal)
     {
-        Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
                                name);
         code.configure_positional_function(2);
@@ -748,7 +752,8 @@ namespace cl
                 break;
         }
 
-        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
                                local_scope, name);
         code.configure_positional_function(n_parameters);
@@ -1017,7 +1022,8 @@ namespace cl
                 break;
         }
 
-        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
                                local_scope, name);
         code.configure_positional_function(3);
@@ -1137,7 +1143,8 @@ namespace cl
         IntrinsicFunction0 receiver_error_function =
             kind == DictDeleteKind::DelItem ? dict_delitem_receiver_error
                                             : dict_pop_receiver_error;
-        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
                                local_scope, name);
         code.configure_positional_function(kind == DictDeleteKind::DelItem ? 2
@@ -1343,7 +1350,8 @@ namespace cl
     Expected<TValue<Function>>
     make_dict_insert_if_absent_known_hash_function(VirtualMachine *vm)
     {
-        Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
                                vm->get_or_create_interned_string_value(
                                    L"<dict.insert_if_absent_known_hash>"));
@@ -1476,7 +1484,8 @@ namespace cl
     Expected<TValue<Function>>
     make_call_keyword_error_function(VirtualMachine *vm)
     {
-        Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
                                vm->get_or_create_interned_string_value(
                                    L"<duplicate call keyword>"));
@@ -1520,7 +1529,8 @@ namespace cl
     Expected<TValue<Function>>
     make_call_keyword_merge_function(VirtualMachine *vm)
     {
-        Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
                                vm->get_or_create_interned_string_value(
                                    L"<merge exact call keywords>"));
@@ -1599,7 +1609,8 @@ namespace cl
     Expected<TValue<Function>>
     make_call_keyword_add_function(VirtualMachine *vm)
     {
-        Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(
             vm, nullptr, vm->global_builtins_module(), scope,
             vm->get_or_create_interned_string_value(L"<add call keyword>"));
@@ -1887,11 +1898,13 @@ namespace cl
         assert(last_hash_idx >= 0);
         StackRoot<Value> last_key(thread, last.key);
         StackRoot<Value> last_value(thread, last.value);
-        delete_entry_at_slot(static_cast<size_t>(last_hash_idx));
+        delete_entry_at_slot(thread, static_cast<size_t>(last_hash_idx));
         StackRoot<TValue<Tuple>> result(thread,
                                         thread->make_object_value<Tuple>(2));
-        result.extract()->initialize_item_unchecked(0, last_key.value());
-        result.extract()->initialize_item_unchecked(1, last_value.value());
+        result.extract()->initialize_item_unchecked(thread, 0,
+                                                    last_key.value());
+        result.extract()->initialize_item_unchecked(thread, 1,
+                                                    last_value.value());
         return result.raw_value();
     }
 
@@ -1947,7 +1960,7 @@ namespace cl
                                     Borrowed<> value)
     {
         StackRoot<TValue<Dict>> result(thread,
-                                       thread->make_object_value<Dict>());
+                                       thread->make_object_value<Dict>(thread));
         const Sequence *src = keys.extract();
         Dict *dst = result.extract();
         Value fill = value.value();
@@ -2255,8 +2268,9 @@ namespace cl
         if(idx < 0)
             return {Value::None(), false};
         StackRoot<> result(thread, entries[idx].value);
-        entries.set(idx, Entry(Value::not_present(), Value::None(),
-                               TValue<SMI>::from_smi(0)));
+        entries.set(thread, idx,
+                    Entry(Value::not_present(), Value::None(),
+                          TValue<SMI>::from_smi(0)));
         *entry = tombstone;
         --n_valid_entries;
         return {result.value(), true};
@@ -2308,7 +2322,7 @@ namespace cl
                         // Absence is proved. Rehash without repeating equality
                         // callbacks, which may themselves mutate the
                         // dictionary.
-                        dict->grow();
+                        dict->grow(thread);
                         probe = dict->probe_start(hash_smi);
                         while(dict->hash_table[probe.hash_idx] != not_present)
                         {
@@ -2561,7 +2575,7 @@ namespace cl
         int32_t idx = dict->hash_table[static_cast<size_t>(entry_slot)];
         assert(idx >= 0);
         (void)idx;
-        dict->delete_entry_at_slot(static_cast<size_t>(entry_slot));
+        dict->delete_entry_at_slot(thread, static_cast<size_t>(entry_slot));
         return Expected<void>::ok();
     }
 
@@ -2623,7 +2637,7 @@ namespace cl
         int32_t idx = dict->hash_table[static_cast<size_t>(entry_slot)];
         assert(idx >= 0);
         StackRoot<Value> result(thread, dict->entries[idx].value);
-        dict->delete_entry_at_slot(static_cast<size_t>(entry_slot));
+        dict->delete_entry_at_slot(thread, static_cast<size_t>(entry_slot));
         return Expected<ItemResult>::ok(ItemResult{result.value(), true});
     }
 
@@ -2666,7 +2680,8 @@ namespace cl
         }
 
         Value fallback = default_value.value();
-        dict->write_new_at_slot(entry_slot, hash, key.value(), fallback);
+        dict->write_new_at_slot(thread, entry_slot, hash, key.value(),
+                                fallback);
         return Expected<SetDefaultResult>::ok(
             SetDefaultResult{fallback, false});
     }
@@ -2683,12 +2698,12 @@ namespace cl
         int32_t idx = dict->hash_table[entry_slot];
         if(idx < 0)
         {
-            dict->write_new_at_slot(entry_slot, hash, key.value(),
+            dict->write_new_at_slot(thread, entry_slot, hash, key.value(),
                                     value.value());
         }
         else
         {
-            dict->write_existing(idx, value.value());
+            dict->write_existing(thread, idx, value.value());
         }
 
         return Expected<void>::ok();
@@ -2776,8 +2791,9 @@ namespace cl
         int32_t idx = *iidx;
         if(idx >= 0)
         {
-            entries.set(idx, Entry(Value::not_present(), Value::None(),
-                                   TValue<SMI>::from_smi(0)));
+            entries.set(thread, idx,
+                        Entry(Value::not_present(), Value::None(),
+                              TValue<SMI>::from_smi(0)));
             *iidx = tombstone;
             --n_valid_entries;
             return Value::None();
@@ -2797,18 +2813,18 @@ namespace cl
         {
             if(needs_resize_for_insert())
             {
-                grow();
+                grow(thread);
                 entry = find_entry_with_provided_hash(thread, key, hash);
             }
             idx = entries.size();
             *entry = idx;
-            entries.emplace_back(this, key.raw_value(), value, hash);
+            entries.emplace_back(thread, this, key.raw_value(), value, hash);
             ++n_valid_entries;
         }
         else
         {
             Entry existing = entries[idx];
-            entries.set(idx, Entry(existing.key, value, existing.hash));
+            entries.set(thread, idx, Entry(existing.key, value, existing.hash));
         }
     }
 
@@ -2826,10 +2842,11 @@ namespace cl
         }
         if(needs_resize_for_insert())
         {
-            grow();
+            grow(thread);
             entry = find_entry_with_provided_hash(thread, key, hash);
         }
-        write_new_at_slot(static_cast<size_t>(entry - hash_table.data()), hash,
+        write_new_at_slot(thread,
+                          static_cast<size_t>(entry - hash_table.data()), hash,
                           key.raw_value(), value);
         return true;
     }
@@ -2868,13 +2885,13 @@ namespace cl
         }
     }
 
-    void Dict::grow()
+    void Dict::grow(ThreadState *thread)
     {
         // make one that's twice the size
         size_t new_size = hash_table.size() * 2;
         increment_table_generation();
-        hash_table.resize(this, 0);
-        hash_table.resize(this, new_size, -1);
+        hash_table.resize(thread, this, 0);
+        hash_table.resize(thread, this, new_size, -1);
 
         size_t write_idx = 0;
         for(size_t read_idx = 0; read_idx < entries.size(); ++read_idx)
@@ -2887,7 +2904,7 @@ namespace cl
 
             if(write_idx != read_idx)
             {
-                entries.set(write_idx, entry);
+                entries.set(thread, write_idx, entry);
             }
             uint64_t hash = entries[write_idx].hash.extract();
             uint32_t hash_table_size_m1 = hash_table.size() - 1;
@@ -2899,7 +2916,7 @@ namespace cl
             hash_table[hash_idx] = static_cast<int32_t>(write_idx);
             ++write_idx;
         }
-        entries.resize(this, write_idx,
+        entries.resize(thread, this, write_idx,
                        Entry(Value::not_present(), Value::None(),
                              TValue<SMI>::from_smi(0)));
         assert(entries.size() == n_valid_entries);

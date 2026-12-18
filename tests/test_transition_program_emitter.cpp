@@ -39,14 +39,17 @@ namespace cl::jit
             {
                 ThreadState::ActivationScope activation(context.thread());
                 auto &vm = context.vm();
-                Scope *scope = vm.make_immortal_internal_raw<Scope>(nullptr);
+                Scope *scope = vm.make_immortal_internal_raw<Scope>(
+                    context.thread(), nullptr);
                 CodeObjectBuilder code(
                     &vm, nullptr, vm.global_builtins_module(), scope,
                     vm.get_or_create_interned_string_value(L"<transition>"));
                 code.configure_positional_function(0);
                 scope->register_slot_index_for_write(
+                    context.thread(),
                     interned_string(context.thread(), L"left"));
                 scope->register_slot_index_for_write(
+                    context.thread(),
                     interned_string(context.thread(), L"right"));
                 {
                     CodeObjectBuilder::TemporaryReg temporary(code, 1);

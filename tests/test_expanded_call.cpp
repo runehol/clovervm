@@ -284,8 +284,8 @@ namespace
         {
             auto name = context.vm().get_or_create_interned_string_value(
                 L"<expanded-test>");
-            Scope *scope =
-                context.vm().make_immortal_internal_raw<Scope>(nullptr);
+            Scope *scope = context.vm().make_immortal_internal_raw<Scope>(
+                context.thread(), nullptr);
             CodeObjectBuilder code(&context.vm(), nullptr,
                                    context.vm().global_builtins_module(), scope,
                                    name);
@@ -364,8 +364,8 @@ namespace
         {
             auto name = context.vm().get_or_create_interned_string_value(
                 L"<expanded-method-test>");
-            Scope *scope =
-                context.vm().make_immortal_internal_raw<Scope>(nullptr);
+            Scope *scope = context.vm().make_immortal_internal_raw<Scope>(
+                context.thread(), nullptr);
             CodeObjectBuilder code(&context.vm(), nullptr,
                                    context.vm().global_builtins_module(), scope,
                                    name);
@@ -672,8 +672,9 @@ def verify(value): return value.value == 14
     EXPECT_EQ(Value::None(),
               context.thread()->call_clovervm_function(
                   TValue<Function>::from_value_assumed(input(3))));
-    StackRoot<TValue<Dict>> keys(context.thread(),
-                                 context.thread()->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> keys(
+        context.thread(),
+        context.thread()->make_object_value<Dict>(context.thread()));
     keys.extract()->string_keyed_insert(
         context.thread(),
         context.vm().get_or_create_interned_string_value(L"b"),
@@ -768,7 +769,8 @@ def f(a, b=2): return a + b
     EXPECT_EQ(installed, cache().binding_plan.get());
     StackRoot<TValue<Tuple>> defaults(
         context.thread(), context.thread()->make_object_value<Tuple>(1));
-    defaults.extract()->initialize_item_unchecked(0, Value::from_smi(10));
+    defaults.extract()->initialize_item_unchecked(context.thread(), 0,
+                                                  Value::from_smi(10));
     input(0).get_ptr<Function>()->default_parameters =
         Optional<TValue<Tuple>>::some(defaults.value());
     EXPECT_EQ(Value::from_smi(17), call());
@@ -870,9 +872,11 @@ def f(a=1, b=2): return a + b
     EXPECT_EQ(Value::from_smi(5), call());
     StackRoot<TValue<Tuple>> positional(
         context.thread(), context.thread()->make_object_value<Tuple>(1));
-    positional.extract()->initialize_item_unchecked(0, Value::from_smi(7));
+    positional.extract()->initialize_item_unchecked(context.thread(), 0,
+                                                    Value::from_smi(7));
     StackRoot<TValue<Dict>> keywords(
-        context.thread(), context.thread()->make_object_value<Dict>());
+        context.thread(),
+        context.thread()->make_object_value<Dict>(context.thread()));
     keywords.extract()->string_keyed_insert(
         context.thread(),
         context.vm().get_or_create_interned_string_value(L"b"),

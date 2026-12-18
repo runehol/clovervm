@@ -774,13 +774,15 @@ TEST(BytecodeInstruction, call_keyword_builders_and_traversal_effects)
     ThreadState::ActivationScope activation(context.thread());
     auto name =
         context.vm().get_or_create_interned_string_value(L"<keyword-effects>");
-    StackRoot<TValue<Dict>> source(context.thread(),
-                                   context.thread()->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> source(
+        context.thread(),
+        context.thread()->make_object_value<Dict>(context.thread()));
     auto key = context.thread()->make_object_value<String>(L"source");
     source.extract()->string_keyed_insert(context.thread(), key,
                                           Value::from_smi(7));
-    StackRoot<TValue<Dict>> empty(context.thread(),
-                                  context.thread()->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> empty(
+        context.thread(),
+        context.thread()->make_object_value<Dict>(context.thread()));
     CodeObjectBuilder builder(
         &context.vm(), nullptr,
         TValue<ModuleObject>::from_oop(context.make_test_module_object(

@@ -11,14 +11,15 @@
 namespace cl
 {
     static void
-    reserve_parameter_slots_and_frame_header(CodeObjectBuilder *code)
+    reserve_parameter_slots_and_frame_header(ThreadState *thread,
+                                             CodeObjectBuilder *code)
     {
         Scope *local_scope = code->get_local_scope_ptr();
-        local_scope->reserve_empty_slots(code->n_parameters());
+        local_scope->reserve_empty_slots(thread, code->n_parameters());
         uint32_t n_parameter_padding =
             code->get_padded_n_parameters() - code->n_parameters();
-        local_scope->reserve_empty_slots(n_parameter_padding);
-        local_scope->reserve_empty_slots(FrameHeaderSize);
+        local_scope->reserve_empty_slots(thread, n_parameter_padding);
+        local_scope->reserve_empty_slots(thread, FrameHeaderSize);
     }
 
     Expected<CodeObject *>
@@ -34,13 +35,15 @@ namespace cl
 
         TValue<String> adapter_name = vm->get_or_create_interned_string_value(
             L"<clover_function_entry_adapter>");
-        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
                                local_scope, adapter_name);
         code.n_parameters() = n_args + 1;
         code.n_positional_parameters() = n_args + 1;
         code.function_signature().n_pos_or_kw_parameters = n_args + 1;
-        reserve_parameter_slots_and_frame_header(&code);
+        reserve_parameter_slots_and_frame_header(vm->get_default_thread(),
+                                                 &code);
 
         {
             CodeObjectBuilder::TemporaryReg callable_reg(code);

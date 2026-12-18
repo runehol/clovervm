@@ -94,7 +94,7 @@ TEST(HeapReferenceSlot, WalksMixedInstanceFieldsAndOnlyInitializedInlineCells)
     auto pointer_name = context.vm().get_or_create_interned_string_value(L"p");
     auto integer_name = context.vm().get_or_create_interned_string_value(L"n");
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
-        thread->get_machine(), cls_name, 4, context.vm().object_class(),
+        thread, cls_name, 4, context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance = thread->make_internal_raw<Instance>(cls);
     TValue<Float> original(thread->make_object_value<Float>(1));

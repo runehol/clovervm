@@ -597,12 +597,12 @@ TEST(Root, SafepointTraceTracksRegistrationLifetime)
 
     List *list = thread.make_object_raw<List>();
     Value child = test::make_stable_test_code(thread).raw_value();
-    list->append(child);
+    list->append(&thread, child);
     Value cell = Value::from_oop(list);
 
     List *unrooted_list = thread.make_object_raw<List>();
     Value unrooted_child = test::make_stable_test_code(thread).raw_value();
-    unrooted_list->append(unrooted_child);
+    unrooted_list->append(&thread, unrooted_child);
 
     struct TraceExpectation
     {

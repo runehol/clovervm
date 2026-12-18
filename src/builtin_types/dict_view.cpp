@@ -196,8 +196,8 @@ namespace cl
         StackRoot<Value> key(thread, entry.key);
         StackRoot<Value> value(thread, entry.value);
         TValue<Tuple> item = thread->make_object_value<Tuple>(2);
-        item.extract()->initialize_item_unchecked(0, key.value());
-        item.extract()->initialize_item_unchecked(1, value.value());
+        item.extract()->initialize_item_unchecked(thread, 0, key.value());
+        item.extract()->initialize_item_unchecked(thread, 1, value.value());
         return item.raw_value();
     }
 

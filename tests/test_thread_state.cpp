@@ -191,8 +191,7 @@ namespace cl
         ThreadState::ActivationScope active_thread(thread);
         auto name = context.vm().get_or_create_interned_string_value(L"attr");
         auto *cls = thread->make_internal_raw<ClassObject>(
-            thread->get_machine(), name, 0, context.vm().list_class(),
-            NativeLayoutId::List);
+            thread, name, 0, context.vm().list_class(), NativeLayoutId::List);
         auto *list = thread->make_internal_raw<List>(cls);
         auto *property = thread->make_object_raw<String>(L"property");
         auto *element = thread->make_object_raw<String>(L"element");
@@ -202,10 +201,10 @@ namespace cl
                                            Value::from_oop(property))
                         .value());
         auto location = list->get_shape()->resolve_present_property(name);
-        list->append(Value::from_oop(element));
+        list->append(thread, Value::from_oop(element));
 
         list->write_storage_location(thread, location, value);
-        list->set_item_unchecked(0, value);
+        list->set_item_unchecked(thread, 0, value);
         EXPECT_EQ(value, list->read_storage_location(location));
         EXPECT_EQ(value, list->item_unchecked(0));
     }
@@ -549,8 +548,9 @@ namespace cl
         StackRoot<TValue<Tuple>> args(thread,
                                       thread->make_object_value<Tuple>(2));
         args.extract()->initialize_item_unchecked(
-            0, interned_string(thread, L"bad").raw_value());
-        args.extract()->initialize_item_unchecked(1, Value::from_smi(42));
+            thread, 0, interned_string(thread, L"bad").raw_value());
+        args.extract()->initialize_item_unchecked(thread, 1,
+                                                  Value::from_smi(42));
         StackRoot<TValue<Exception>> exception(
             thread, make_exception_object(thread, cls, args.value()));
         EXPECT_EQ(args.value(), exception.extract()->args.value());

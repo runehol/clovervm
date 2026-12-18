@@ -2412,10 +2412,11 @@ namespace cl
         StackRoot<TValue<Tuple>> int_new_defaults(
             thread, thread->make_object_value<Tuple>(1));
         int_new_defaults.extract()->initialize_item_unchecked(
-            0, Value::from_smi(0));
+            thread, 0, Value::from_smi(0));
         StackRoot<TValue<Tuple>> int_pow_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        int_pow_defaults.extract()->initialize_item_unchecked(0, Value::None());
+        int_pow_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                              Value::None());
         BuiltinIntrinsicMethod methods[] = {
             with_defaults(builtin_intrinsic_method(L"__new__", native_int_new,
                                                    L"Create an int object."),

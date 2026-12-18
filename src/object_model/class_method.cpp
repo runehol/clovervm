@@ -70,7 +70,7 @@ namespace cl
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> defaults(thread,
                                           thread->make_object_value<Tuple>(1));
-        defaults.extract()->initialize_item_unchecked(0, Value::None());
+        defaults.extract()->initialize_item_unchecked(thread, 0, Value::None());
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__new__", class_method_new,
                                      L"Create a class method descriptor."),

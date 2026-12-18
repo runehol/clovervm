@@ -166,7 +166,7 @@ TEST(BuiltinClassRoots, RewritesChildCellsWithoutMovingClassOrChangingMap)
         thread.make_object_value<Tuple>(original.extract()->size()));
     for(size_t index = 0; index < original.extract()->size(); ++index)
         replacement.extract()->initialize_item_unchecked(
-            index, original.extract()->item_unchecked(index));
+            &thread, index, original.extract()->item_unchecked(index));
     auto roots = builtin_roots(vm);
     size_t rewrites = 0;
     auto visited = trace_builtin_roots(vm, [&](HeapReferenceSlot slot) {

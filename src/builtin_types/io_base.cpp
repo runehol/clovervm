@@ -613,10 +613,11 @@ namespace cl
             "installing IOBase allocator");
         StackRoot<TValue<Tuple>> zero(thread,
                                       thread->make_object_value<Tuple>(1));
-        zero.extract()->initialize_item_unchecked(0, Value::from_smi(0));
+        zero.extract()->initialize_item_unchecked(thread, 0,
+                                                  Value::from_smi(0));
         StackRoot<TValue<Tuple>> none(thread,
                                       thread->make_object_value<Tuple>(1));
-        none.extract()->initialize_item_unchecked(0, Value::None());
+        none.extract()->initialize_item_unchecked(thread, 0, Value::None());
         BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"close", close_io_base),
             builtin_intrinsic_method(L"flush", native_io_flush),

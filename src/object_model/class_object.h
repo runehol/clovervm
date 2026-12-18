@@ -117,21 +117,21 @@ namespace cl
         static constexpr uint32_t class_inline_storage_slot_count = 48;
 
         ClassObject(
-            VirtualMachine *vm, BootstrapObjectTag, TValue<String> name,
+            ThreadState *thread, BootstrapObjectTag, TValue<String> name,
             uint32_t instance_inline_slot_count, ClassObject *single_base,
             NativeLayoutId instance_native_layout_id,
             ShapeFlags class_shape_flags = shape_flag(ShapeFlag::IsClassObject),
             ShapeFlags instance_shape_flags = mutable_attribute_shape_flags());
 
         ClassObject(
-            VirtualMachine *vm, ClassObject *metaclass, TValue<String> name,
+            ThreadState *thread, ClassObject *metaclass, TValue<String> name,
             uint32_t instance_inline_slot_count, ClassObject *single_base,
             NativeLayoutId instance_native_layout_id,
             ShapeFlags class_shape_flags = shape_flag(ShapeFlag::IsClassObject),
             ShapeFlags instance_shape_flags = mutable_attribute_shape_flags());
 
         ClassObject(
-            VirtualMachine *vm, TValue<String> name,
+            ThreadState *thread, TValue<String> name,
             uint32_t instance_inline_slot_count, ClassObject *single_base,
             NativeLayoutId instance_native_layout_id,
             ShapeFlags class_shape_flags = shape_flag(ShapeFlag::IsClassObject),
@@ -264,7 +264,8 @@ namespace cl
             int32_t next_slot_index, uint32_t present_count,
             ShapeFlags shape_flags);
 
-        Value make_bases_tuple(ClassObject *single_base) const;
+        Value make_bases_tuple(ThreadState *thread,
+                               ClassObject *single_base) const;
         static Expected<void> validate_bases(TValue<Tuple> bases);
         NOINLINE ValidityCell *
         create_mro_shape_and_contents_validity_cell_slow();
@@ -272,8 +273,9 @@ namespace cl
         create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow();
         NOINLINE Expected<ConstructorThunkLookup>
         create_constructor_thunk_slow();
-        void attach_validity_cell_to_bases(ValidityCell *cell) const;
-        void attach_mro_validity_cell(ValidityCell *cell);
+        void attach_validity_cell_to_bases(ThreadState *thread,
+                                           ValidityCell *cell) const;
+        void attach_mro_validity_cell(ThreadState *thread, ValidityCell *cell);
 
         Member<TValue<String>> name;
         Member<Value> bases;

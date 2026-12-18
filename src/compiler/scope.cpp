@@ -4,9 +4,9 @@
 
 namespace cl
 {
-    Scope::Scope(Scope *_parent_scope)
+    Scope::Scope(ThreadState *thread, Scope *_parent_scope)
         : HeapObject(native_layout), parent_scope(_parent_scope),
-          name_table(this, 16, hash_not_present)
+          name_table(thread, this, 16, hash_not_present)
     {
     }
 
@@ -39,11 +39,11 @@ namespace cl
         return const_cast<int32_t *>(self->find_name_table_entry(key));
     }
 
-    void Scope::grow_name_table()
+    void Scope::grow_name_table(ThreadState *thread)
     {
         size_t new_size = name_table.size() * 2;
-        name_table.resize(this, 0);
-        name_table.resize(this, new_size, hash_not_present);
+        name_table.resize(thread, this, 0);
+        name_table.resize(thread, this, new_size, hash_not_present);
 
         for(int32_t entry_idx = 0; entry_idx < int32_t(entries.size());
             ++entry_idx)
@@ -55,18 +55,18 @@ namespace cl
         }
     }
 
-    int32_t Scope::append_entry(int32_t slot_idx)
+    int32_t Scope::append_entry(ThreadState *thread, int32_t slot_idx)
     {
         int32_t entry_idx = entries.size();
-        entries.emplace_back(this, slot_idx);
+        entries.emplace_back(thread, this, slot_idx);
         return entry_idx;
     }
 
-    int32_t Scope::allocate_named_slot(TValue<String> key)
+    int32_t Scope::allocate_named_slot(ThreadState *thread, TValue<String> key)
     {
         int32_t slot_idx = slot_names.size();
-        slot_names.emplace_back(this, key.raw_value());
-        append_entry(slot_idx);
+        slot_names.emplace_back(thread, this, key.raw_value());
+        append_entry(thread, slot_idx);
         return slot_idx;
     }
 
@@ -76,7 +76,8 @@ namespace cl
         return TValue<String>::from_value_unchecked(slot_names[slot_idx]);
     }
 
-    int32_t Scope::register_slot_index_for_write(TValue<String> key)
+    int32_t Scope::register_slot_index_for_write(ThreadState *thread,
+                                                 TValue<String> key)
     {
         int32_t slot_idx = lookup_slot_index_local(key);
         if(slot_idx >= 0)
@@ -84,16 +85,17 @@ namespace cl
             return slot_idx;
         }
 
-        slot_idx = allocate_named_slot(key);
-        maybe_grow_name_table();
+        slot_idx = allocate_named_slot(thread, key);
+        maybe_grow_name_table(thread);
         int32_t *name_table_entry = find_name_table_entry(key);
         *name_table_entry = slot_idx;
         return slot_idx;
     }
 
-    int32_t Scope::register_slot_index_for_read(TValue<String> key)
+    int32_t Scope::register_slot_index_for_read(ThreadState *thread,
+                                                TValue<String> key)
     {
-        return register_slot_index_for_write(key);
+        return register_slot_index_for_write(thread, key);
     }
 
     int32_t Scope::lookup_slot_index_local(TValue<String> name) const
@@ -107,11 +109,11 @@ namespace cl
         return slot_idx;
     }
 
-    void Scope::reserve_empty_slots(size_t n_slots)
+    void Scope::reserve_empty_slots(ThreadState *thread, size_t n_slots)
     {
         for(size_t i = 0; i < n_slots; ++i)
         {
-            slot_names.emplace_back(this, Value::None());
+            slot_names.emplace_back(thread, this, Value::None());
         }
     }
 

@@ -11,12 +11,15 @@ TEST(Scope, RegisterSlotIndexForWriteReusesNamedSlot)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    Scope *scope = context.thread()->make_internal_raw<Scope>(nullptr);
+    Scope *scope =
+        context.thread()->make_internal_raw<Scope>(context.thread(), nullptr);
     TValue<String> name(
         context.vm().get_or_create_interned_string_value(L"answer"));
 
-    int32_t first_slot_idx = scope->register_slot_index_for_write(name);
-    int32_t second_slot_idx = scope->register_slot_index_for_write(name);
+    int32_t first_slot_idx =
+        scope->register_slot_index_for_write(context.thread(), name);
+    int32_t second_slot_idx =
+        scope->register_slot_index_for_write(context.thread(), name);
 
     EXPECT_EQ(first_slot_idx, second_slot_idx);
     EXPECT_EQ(first_slot_idx, scope->lookup_slot_index_local(name));
@@ -30,12 +33,15 @@ TEST(Scope, RegisterSlotIndexForReadDoesNotTouchParentScope)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    Scope *parent = context.thread()->make_internal_raw<Scope>(nullptr);
-    Scope *child = context.thread()->make_internal_raw<Scope>(parent);
+    Scope *parent =
+        context.thread()->make_internal_raw<Scope>(context.thread(), nullptr);
+    Scope *child =
+        context.thread()->make_internal_raw<Scope>(context.thread(), parent);
     TValue<String> name(
         context.vm().get_or_create_interned_string_value(L"tracked"));
 
-    int32_t slot_idx = child->register_slot_index_for_read(name);
+    int32_t slot_idx =
+        child->register_slot_index_for_read(context.thread(), name);
 
     EXPECT_EQ(0, slot_idx);
     EXPECT_EQ(-1, parent->lookup_slot_index_local(name));
@@ -49,8 +55,9 @@ TEST(Scope, ReserveEmptySlotsDoNotCreateNamedEntries)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    Scope *scope = context.thread()->make_internal_raw<Scope>(nullptr);
-    scope->reserve_empty_slots(3);
+    Scope *scope =
+        context.thread()->make_internal_raw<Scope>(context.thread(), nullptr);
+    scope->reserve_empty_slots(context.thread(), 3);
 
     EXPECT_EQ(3u, scope->size());
     EXPECT_TRUE(scope->slot_is_named(0) == false);

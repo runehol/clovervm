@@ -61,14 +61,14 @@ static Expected<TValue<ClassObject>> make_storage_selection_class(
     for(ClassObject *base: bases)
     {
         retained_bases.extract()->initialize_item_unchecked(
-            idx++, Value::from_oop(base));
+            context.thread(), idx++, Value::from_oop(base));
     }
     if(layout != NativeLayoutId::Instance)
     {
         assert(bases.size() == 1);
         return Expected<TValue<ClassObject>>::ok(
             context.thread()->make_internal_value<ClassObject>(
-                &context.vm(),
+                context.thread(),
                 context.vm().get_or_create_interned_string_value(
                     L"StorageFixture"),
                 capacity, *bases.begin(), layout));
@@ -225,11 +225,11 @@ TEST(InstanceStorageSelection, RejectsDistinctLayouts)
             context.thread(),
             context.thread()->make_object_value<Tuple>(bases.size() + 1));
         mro.extract()->initialize_item_unchecked(
-            0, Value::from_oop(context.vm().object_class()));
+            context.thread(), 0, Value::from_oop(context.vm().object_class()));
         size_t index = 1;
         for(ClassObject *base: bases)
         {
-            mro.extract()->initialize_item_unchecked(index++,
+            mro.extract()->initialize_item_unchecked(context.thread(), index++,
                                                      Value::from_oop(base));
         }
         auto selected = select_instance_storage(mro.value(), 10);
@@ -405,7 +405,7 @@ TEST(NativeAllocationValidationDeathTest,
     StackRoot<TValue<ClassObject>> cls(
         context.thread(),
         context.thread()->make_internal_value<ClassObject>(
-            &context.vm(),
+            context.thread(),
             context.vm().get_or_create_interned_string_value(L"Oversized"),
             uint32_t(INT32_MAX) + 1, context.vm().object_class(),
             NativeLayoutId::Instance));
@@ -581,7 +581,7 @@ TEST(ClassStorageSelection,
         context.thread()->make_internal_value<List>(cls.extract()));
     EXPECT_EQ(cls.extract(), list.extract()->get_shape()->get_class());
     EXPECT_EQ(0u, list.extract()->get_shape()->get_inline_slot_capacity());
-    list.extract()->append(Value::from_smi(7));
+    list.extract()->append(context.thread(), Value::from_smi(7));
     auto attr = context.vm().get_or_create_interned_string_value(L"extra");
     ASSERT_TRUE(
         list.extract()
@@ -636,7 +636,7 @@ TEST(Shape, InstanceRootShapeCarriesPresentedClass)
     TValue<String> name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), name, 2, context.vm().object_class(),
+        context.thread(), name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     Shape *root_shape = cls->get_instance_root_shape();
@@ -730,7 +730,7 @@ TEST(Shape, ClassObjectShapeCarriesMetaclass)
     TValue<String> name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), name, 2, context.vm().object_class(),
+        context.thread(), name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     EXPECT_EQ(context.vm().type_class(), cls->get_shape()->get_class());
@@ -770,7 +770,7 @@ TEST(Shape, ShapeFlagsAreStoredOnShape)
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ShapeFlags flags =
         shape_flag(ShapeFlag::IsClassObject) | immutable_shape_flags();
@@ -806,7 +806,7 @@ TEST(Shape, AddAndDeleteTransitionsAreCached)
     TValue<String> b_name(
         context.vm().get_or_create_interned_string_value(L"b"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     Shape *root_shape = cls->get_instance_root_shape();
@@ -878,7 +878,7 @@ TEST(Shape, DescriptorLookupReportsPresentAndAbsentProperties)
     TValue<String> b_name(
         context.vm().get_or_create_interned_string_value(L"b"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     Shape *root_shape = cls->get_instance_root_shape();
@@ -939,7 +939,7 @@ TEST(Shape, AddTransitionCanCarryDescriptorFlags)
     TValue<String> a_name(
         context.vm().get_or_create_interned_string_value(L"a"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     DescriptorFlags flags = descriptor_flag(DescriptorFlag::ReadOnly);
     flags |= descriptor_flag(DescriptorFlag::StableSlot);
@@ -969,7 +969,7 @@ TEST(Shape, InstanceRejectsStoreToReadOnlyDescriptor)
     TValue<String> a_name(
         context.vm().get_or_create_interned_string_value(L"a"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     DescriptorFlags flags = descriptor_flag(DescriptorFlag::ReadOnly);
 
@@ -1009,7 +1009,7 @@ TEST(Shape, StableSlotDeleteMovesDescriptorToLatentAndReAddReusesSlot)
     TValue<String> a_name(
         context.vm().get_or_create_interned_string_value(L"a"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     DescriptorFlags flags = descriptor_flag(DescriptorFlag::StableSlot);
 
@@ -1055,7 +1055,7 @@ TEST(Shape, ReAddAfterDeleteAppendsAndAllocatesFreshPhysicalSlot)
     TValue<String> b_name(
         context.vm().get_or_create_interned_string_value(L"b"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 1, context.vm().object_class(),
+        context.thread(), cls_name, 1, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     Shape *root_shape = cls->get_instance_root_shape();
@@ -1090,7 +1090,7 @@ TEST(Shape, InstanceStoresClassAndShapeSeparately)
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
@@ -1108,7 +1108,7 @@ TEST(Shape, InstanceShapeDescribesDunderClassWithoutStorageSlot)
     TValue<String> dunder_class_name(
         context.vm().get_or_create_interned_string_value(L"__class__"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
@@ -1147,7 +1147,7 @@ TEST(Shape, InstanceStoresAndLoadsInlineOwnProperty)
     TValue<String> a_name(
         context.vm().get_or_create_interned_string_value(L"a"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
@@ -1179,7 +1179,7 @@ TEST(Shape, InstanceSpillsIntoGeometricallyGrowingOverflowStorage)
     TValue<String> f_name(
         context.vm().get_or_create_interned_string_value(L"f"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 1, context.vm().object_class(),
+        context.thread(), cls_name, 1, context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
@@ -1213,7 +1213,7 @@ TEST(Shape, DeleteClearsSlotAndAllowsFreshReAdd)
     TValue<String> b_name(
         context.vm().get_or_create_interned_string_value(L"b"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 1, context.vm().object_class(),
+        context.thread(), cls_name, 1, context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
@@ -1256,7 +1256,7 @@ TEST(Shape, UndoAddReusesInlineSlotAndLeavesClonesIndependent)
     auto cls_name = context.vm().get_or_create_interned_string_value(L"Cls");
     auto name = context.vm().get_or_create_interned_string_value(L"x");
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 1, context.vm().object_class(),
+        context.thread(), cls_name, 1, context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
     Shape *root = instance->get_shape();
@@ -1357,12 +1357,12 @@ TEST(Shape, ZeroInlineNativeLayoutUsesCommonOverflowStorage)
     auto cls_name =
         context.vm().get_or_create_interned_string_value(L"NativeList");
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 0, context.vm().list_class(),
+        context.thread(), cls_name, 0, context.vm().list_class(),
         NativeLayoutId::List);
     StackRoot<TValue<List>> list(
         context.thread(),
         TValue<List>::from_oop(context.thread()->make_internal_raw<List>(cls)));
-    list.extract()->append(Value::from_smi(99));
+    list.extract()->append(context.thread(), Value::from_smi(99));
     std::vector<TValue<String>> names;
     for(int idx = 0; idx < 12; ++idx)
     {
@@ -1422,7 +1422,7 @@ TEST(Shape, TwoInstancesShareShapeTransitionsButHoldDistinctValues)
     TValue<String> b_name(
         context.vm().get_or_create_interned_string_value(L"b"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 1, context.vm().object_class(),
+        context.thread(), cls_name, 1, context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *first = context.thread()->make_internal_raw<Instance>(cls);
     Instance *second = context.thread()->make_internal_raw<Instance>(cls);
@@ -1455,7 +1455,7 @@ TEST(ClassObject, ClassPropertiesPreserveInsertionOrderAndCompactOnDelete)
     TValue<String> b_name(
         context.vm().get_or_create_interned_string_value(L"b"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     cls->set_own_property(context.thread(), a_name, Value::from_smi(1)).value();
@@ -1496,7 +1496,7 @@ TEST(ClassObject, ClassPropertiesUseShapeBackedInlineAndOverflowStorage)
         names.push_back(context.vm().get_or_create_interned_string_value(name));
     }
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     for(uint32_t idx = 0; idx < property_count; ++idx)
@@ -1561,7 +1561,7 @@ TEST(ClassObject, PredefinedMetadataSlotsArePresentAndReadonly)
     TValue<String> dunder_init_name(
         context.vm().get_or_create_interned_string_value(L"__init__"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     Shape *shape = cls->get_shape();
@@ -1711,7 +1711,7 @@ TEST(ClassObject, PredefinedConstructorSlotsAreReadWriteStableSlots)
     TValue<String> dunder_init_name(
         context.vm().get_or_create_interned_string_value(L"__init__"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     DescriptorLookup latent_lookup =
@@ -1825,7 +1825,7 @@ TEST(ClassObject, DefineAndSetExistingOwnPropertyHaveSeparateSemantics)
     TValue<String> missing_name(
         context.vm().get_or_create_interned_string_value(L"missing"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     EXPECT_FALSE(cls->set_existing_own_property(context.thread(), attr_name,
@@ -1862,10 +1862,10 @@ TEST(ClassObject, PredefinedBasesAndMroReflectSingleBaseChain)
     TValue<String> dunder_mro_name(
         context.vm().get_or_create_interned_string_value(L"__mro__"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), base_name, 2, context.vm().object_class(),
+        context.thread(), base_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
+        context.thread(), child_name, 2, base, NativeLayoutId::Instance);
 
     Value bases_value = child->get_own_property(dunder_bases_name);
     ASSERT_TRUE(bases_value.is_ptr());
@@ -1900,12 +1900,12 @@ TEST(ClassObject, IsSubclassOfAndIsInstanceOfFollowMro)
     TValue<String> sibling_name(
         context.vm().get_or_create_interned_string_value(L"Sibling"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), base_name, 2, context.vm().object_class(),
+        context.thread(), base_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
+        context.thread(), child_name, 2, base, NativeLayoutId::Instance);
     ClassObject *sibling = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), sibling_name, 2, context.vm().object_class(),
+        context.thread(), sibling_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(child);
 
@@ -1933,10 +1933,10 @@ TEST(ClassObject, OwnPropertyApiDoesNotFallBackToBaseChain)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"attr"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), base_name, 2, context.vm().object_class(),
+        context.thread(), base_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
+        context.thread(), child_name, 2, base, NativeLayoutId::Instance);
 
     base->set_own_property(context.thread(), attr_name, Value::from_smi(7))
         .value();
@@ -1968,7 +1968,7 @@ TEST(ClassObject, MutationDistinguishesSlotUpdateAddAndDelete)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"attr"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     Shape *root_shape = cls->get_shape();
@@ -2006,7 +2006,7 @@ TEST(ClassObject, MroShapeAndContentsValidityCellStartsNullAndIsCreatedLazily)
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     EXPECT_EQ(nullptr, cls->current_mro_shape_and_contents_validity_cell());
@@ -2052,7 +2052,7 @@ TEST(ClassObject, FreezeInvalidatesMutableShapeValidityCells)
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"Cls"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ValidityCell *cell =
         cls->get_or_create_mro_shape_and_contents_validity_cell();
@@ -2084,10 +2084,10 @@ TEST(ClassObject, MutableBaseKeepsFrozenChildValidityCellMutable)
     TValue<String> child_name(
         context.vm().get_or_create_interned_string_value(L"Child"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), base_name, 2, context.vm().object_class(),
+        context.thread(), base_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
+        context.thread(), child_name, 2, base, NativeLayoutId::Instance);
     child->freeze();
 
     ValidityCell *cell =
@@ -2119,10 +2119,10 @@ TEST(ClassObject,
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"attr"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), base_name, 2, context.vm().object_class(),
+        context.thread(), base_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
+        context.thread(), child_name, 2, base, NativeLayoutId::Instance);
 
     ValidityCell *child_cell =
         child->get_or_create_mro_shape_and_contents_validity_cell();
@@ -2160,7 +2160,7 @@ TEST(ClassObject,
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"attr"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), cls_name, 2, context.vm().object_class(),
+        context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
     ValidityCell *cell =
@@ -2201,10 +2201,10 @@ TEST(ClassObject,
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"attr"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), base_name, 2, context.vm().object_class(),
+        context.thread(), base_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
+        context.thread(), child_name, 2, base, NativeLayoutId::Instance);
 
     ValidityCell *first_cell =
         child->get_or_create_mro_shape_and_contents_validity_cell();
@@ -2243,15 +2243,15 @@ TEST(ClassObject, CombinedMroValidityCellAttachesToBothMros)
     ClassObject *type = context.vm().type_class();
     ClassObject *root = context.vm().object_class();
     ClassObject *meta_base = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), type, make_name(L"MetaBase"),
+        context.thread(), type, make_name(L"MetaBase"),
         ClassObject::class_inline_storage_slot_count, type,
         NativeLayoutId::ClassObject);
     ClassObject *meta = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), type, make_name(L"Meta"),
+        context.thread(), type, make_name(L"Meta"),
         ClassObject::class_inline_storage_slot_count, meta_base,
         NativeLayoutId::ClassObject);
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), meta, make_name(L"Cls"), 2, root,
+        context.thread(), meta, make_name(L"Cls"), 2, root,
         NativeLayoutId::Instance);
     TValue<String> attr_name = make_name(L"attr");
     ASSERT_TRUE(
@@ -2342,10 +2342,10 @@ TEST(ClassObject, ClassLookupWalksMaterializedMro)
     TValue<String> method_name(
         context.vm().get_or_create_interned_string_value(L"m"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), base_name, 2, context.vm().object_class(),
+        context.thread(), base_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
+        context.thread(), child_name, 2, base, NativeLayoutId::Instance);
 
     base->set_own_property(context.thread(), method_name, Value::from_smi(7))
         .value();
@@ -2366,10 +2366,10 @@ TEST(ClassObject, ClassLookupContinuesPastLatentDescriptor)
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"attr"));
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), base_name, 2, context.vm().object_class(),
+        context.thread(), base_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
+        context.thread(), child_name, 2, base, NativeLayoutId::Instance);
     DescriptorFlags flags = descriptor_flag(DescriptorFlag::StableSlot);
 
     base->set_own_property(context.thread(), attr_name, Value::from_smi(7))

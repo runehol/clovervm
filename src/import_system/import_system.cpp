@@ -247,7 +247,7 @@ namespace cl
                     spec.submodule_search_locations)
                 {
                     path.extract()->append(
-                        interned_string(thread, location).raw_value());
+                        thread, interned_string(thread, location).raw_value());
                 }
                 set_module_attr(thread, module, L"__path__", path.raw_value());
             }
@@ -265,7 +265,7 @@ namespace cl
             for(const std::wstring &location: spec.submodule_search_locations)
             {
                 locations.extract()->append(
-                    interned_string(thread, location).raw_value());
+                    thread, interned_string(thread, location).raw_value());
             }
             return locations.raw_value();
         }
@@ -868,7 +868,7 @@ namespace cl
                 {
                     return set_bad_all_item(thread, module_name, item.value());
                 }
-                names.extract()->append(item.value());
+                names.extract()->append(thread, item.value());
             }
 
             for(size_t i = 0; i < names.extract()->size(); ++i)
@@ -907,7 +907,7 @@ namespace cl
             TValue<String> name = TValue<String>::from_value_assumed(entry.key);
             if(!string_starts_with_underscore(name))
             {
-                names.extract()->append(name.raw_value());
+                names.extract()->append(thread, name.raw_value());
             }
         }
 

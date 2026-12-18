@@ -25,11 +25,14 @@ namespace cl
         static constexpr NativeLayoutId native_layout = NativeLayoutId::List;
 
         explicit List(ClassObject *cls) : Object(cls, native_layout) {}
-        List(ClassObject *cls, size_t size);
+        List(ClassObject *cls, ThreadState *thread, size_t size);
 
         size_t size() const { return items.size(); }
         bool empty() const { return items.empty(); }
-        void reserve(size_t capacity) { items.reserve(this, capacity); }
+        void reserve(ThreadState *thread, size_t capacity)
+        {
+            items.reserve(thread, this, capacity);
+        }
         void clear()
         {
             if(!empty())
@@ -44,50 +47,54 @@ namespace cl
             sort_mutated_ = true;
             items.set(thread, idx, value);
         }
-        void set_item_unchecked(size_t idx, Value value)
-        {
-            set_item_unchecked(active_thread(), idx, value);
-        }
-        void insert_item_unchecked(size_t idx, Value value);
+        void insert_item_unchecked(ThreadState *thread, size_t idx,
+                                   Value value);
         // Returns a borrowed Value. Interpreter callers immediately place the
         // result on the stack/accumulator, which keeps it rooted after the list
         // releases its slot ownership.
-        Value pop_item_unchecked(size_t idx);
-        void append(Value value)
+        Value pop_item_unchecked(ThreadState *thread, size_t idx);
+        void append(ThreadState *thread, Value value)
         {
             value.assert_not_vm_sentinel();
             sort_mutated_ = true;
-            items.push_back(this, value);
+            items.push_back(thread, this, value);
         }
-        [[nodiscard]] TValue<List> copy() const;
+        [[nodiscard]] TValue<List> copy(ThreadState *thread) const;
         [[nodiscard]] TValue<Tuple> to_tuple(ThreadState *thread) const;
-        void extend_from_list(const List *other);
-        void extend_from_tuple(const Tuple *other);
-        void reverse();
+        void extend_from_list(ThreadState *thread, const List *other);
+        void extend_from_tuple(ThreadState *thread, const Tuple *other);
+        void reverse(ThreadState *thread);
         // The trusted Python helper owns the generic algorithm; List owns the
         // detached backing, mutation state, and unconditional restoration.
         [[nodiscard]] Value sort(ThreadState *thread, Value key,
                                  TValue<Function> sort_items, bool reverse);
-        [[nodiscard]] TValue<List> concat(const List *other) const;
+        [[nodiscard]] TValue<List> concat(ThreadState *thread,
+                                          const List *other) const;
 
-        [[nodiscard]] Value get_item(int64_t py_idx) const;
+        [[nodiscard]] Value get_item(ThreadState *thread, int64_t py_idx) const;
         [[nodiscard]] TValue<List>
-        get_slice(const NormalizedNonstridedSlice &slice) const;
+        get_slice(ThreadState *thread,
+                  const NormalizedNonstridedSlice &slice) const;
         [[nodiscard]] TValue<List>
-        get_slice(const NormalizedGeneralSlice &slice) const;
-        [[nodiscard]] Value set_item(int64_t py_idx, Value value);
-        void insert_item(int64_t py_idx, Value value);
+        get_slice(ThreadState *thread,
+                  const NormalizedGeneralSlice &slice) const;
+        [[nodiscard]] Value set_item(ThreadState *thread, int64_t py_idx,
+                                     Value value);
+        void insert_item(ThreadState *thread, int64_t py_idx, Value value);
         // Returns a borrowed Value. Interpreter callers immediately place the
         // result on the stack/accumulator, which keeps it rooted after the list
         // releases its slot ownership.
-        [[nodiscard]] Value pop_item(int64_t py_idx = -1);
+        [[nodiscard]] Value pop_item(ThreadState *thread, int64_t py_idx = -1);
 
     private:
         size_t wrap_index(int64_t py_idx) const;
-        [[nodiscard]] Value check_index(size_t idx) const;
+        [[nodiscard]] Value check_index(ThreadState *thread, size_t idx) const;
         size_t normalize_insertion_index(int64_t py_idx) const;
 
-        void swap_items(List *other) { items.swap(this, other->items, other); }
+        void swap_items(ThreadState *thread, List *other)
+        {
+            items.swap(thread, this, other->items, other);
+        }
 
         ValueArray<Value> items;
         // Successful writes set this even if their net size change is zero.

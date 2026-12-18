@@ -221,9 +221,9 @@ namespace cl
             const auto &state = owner.extract()->state;
             for(size_t i = 0; i < MT19937::word_count; ++i)
                 result.extract()->initialize_item_unchecked(
-                    i, Value::from_smi(state.words[i]));
+                    thread, i, Value::from_smi(state.words[i]));
             result.extract()->initialize_item_unchecked(
-                MT19937::word_count, Value::from_smi(state.index));
+                thread, MT19937::word_count, Value::from_smi(state.index));
             return result.raw_value();
         }
 

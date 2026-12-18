@@ -127,10 +127,11 @@ namespace cl
     }
 
     static Expected<TValue<Tuple>>
-    compute_mro(VirtualMachine *vm, ClassObject *cls, const Tuple *bases)
+    compute_mro(ThreadState *thread, ClassObject *cls, const Tuple *bases)
     {
         TValue<String> dunder_mro_name =
-            vm->get_or_create_interned_string_value(L"__mro__");
+            thread->get_machine()->get_or_create_interned_string_value(
+                L"__mro__");
         std::vector<std::deque<ClassObject *>> sequences;
         sequences.reserve(bases->size() + 1);
         for(size_t base_idx = 0; base_idx < bases->size(); ++base_idx)
@@ -167,7 +168,7 @@ namespace cl
         }
 
         return Expected<TValue<Tuple>>::ok(TValue<Tuple>::from_value_assumed(
-            tuple_from_vector<ClassObject>(linearized)));
+            tuple_from_vector<ClassObject>(thread, linearized)));
     }
 
     Expected<InstanceStorageSelection>
@@ -255,7 +256,7 @@ namespace cl
         return Expected<void>::ok();
     }
 
-    ClassObject::ClassObject(VirtualMachine *vm, BootstrapObjectTag,
+    ClassObject::ClassObject(ThreadState *thread, BootstrapObjectTag,
                              TValue<String> _name,
                              uint32_t _instance_inline_slot_count,
                              ClassObject *single_base,
@@ -272,6 +273,7 @@ namespace cl
           instance_native_layout_id_(_instance_native_layout_id),
           subclass_policy_(SubclassPolicy::Allowed)
     {
+        VirtualMachine *vm = thread->get_machine();
         BuiltinInstanceShapeBuilder(
             vm, this, BuiltinInstanceShapeDefaults::DunderClassAndDict, 0)
             .install(instance_shape_flags);
@@ -359,23 +361,23 @@ namespace cl
         }
         else
         {
-            Value bases_tuple = make_bases_tuple(single_base);
+            Value bases_tuple = make_bases_tuple(thread, single_base);
             bases = bases_tuple;
             Expected<TValue<Tuple>> computed_mro =
-                compute_mro(vm, this, native_cast<Tuple>(bases_tuple));
+                compute_mro(thread, this, native_cast<Tuple>(bases_tuple));
             assert(computed_mro.has_value());
             mro = computed_mro.value().raw_value();
         }
     }
 
-    ClassObject::ClassObject(VirtualMachine *vm, ClassObject *metaclass,
+    ClassObject::ClassObject(ThreadState *thread, ClassObject *metaclass,
                              TValue<String> _name,
                              uint32_t _instance_inline_slot_count,
                              ClassObject *single_base,
                              NativeLayoutId instance_native_layout_id,
                              ShapeFlags class_shape_flags,
                              ShapeFlags instance_shape_flags)
-        : ClassObject(vm, BootstrapObjectTag{}, _name,
+        : ClassObject(thread, BootstrapObjectTag{}, _name,
                       _instance_inline_slot_count, single_base,
                       instance_native_layout_id, class_shape_flags,
                       instance_shape_flags)
@@ -383,14 +385,15 @@ namespace cl
         install_bootstrap_class(metaclass);
     }
 
-    ClassObject::ClassObject(VirtualMachine *vm, TValue<String> _name,
+    ClassObject::ClassObject(ThreadState *thread, TValue<String> _name,
                              uint32_t _instance_inline_slot_count,
                              ClassObject *single_base,
                              NativeLayoutId instance_native_layout_id,
                              ShapeFlags class_shape_flags,
                              ShapeFlags instance_shape_flags)
-        : ClassObject(vm, vm->type_class(), _name, _instance_inline_slot_count,
-                      single_base, instance_native_layout_id, class_shape_flags,
+        : ClassObject(thread, thread->get_machine()->type_class(), _name,
+                      _instance_inline_slot_count, single_base,
+                      instance_native_layout_id, class_shape_flags,
                       instance_shape_flags)
     {
     }
@@ -402,16 +405,15 @@ namespace cl
                       ShapeFlags instance_shape_flags)
     {
         auto fresh = thread->make_internal_value<ClassObject>(
-            thread->get_machine(), BootstrapObjectTag{}, name,
-            instance_inline_slot_count, nullptr, NativeLayoutId::Instance,
-            class_shape_flags, instance_shape_flags);
+            thread, BootstrapObjectTag{}, name, instance_inline_slot_count,
+            nullptr, NativeLayoutId::Instance, class_shape_flags,
+            instance_shape_flags);
         StackRoot<TValue<ClassObject>> cls(thread, fresh);
         fresh.extract()->install_bootstrap_class(metaclass);
         CL_TRY(validate_bases(bases));
         fresh.extract()->bases = bases.raw_value();
         fresh.extract()->mro =
-            CL_TRY(compute_mro(thread->get_machine(), fresh.extract(),
-                               bases.extract()))
+            CL_TRY(compute_mro(thread, fresh.extract(), bases.extract()))
                 .raw_value();
         InstanceStorageSelection storage = CL_TRY(select_instance_storage(
             TValue<Tuple>::from_value_assumed(cls.extract()->mro),
@@ -451,8 +453,9 @@ namespace cl
         ClassObject *type = vm->type_class();
         assert(type != nullptr);
         ClassObject *cls = vm->make_immortal_internal_raw<ClassObject>(
-            vm, BootstrapObjectTag{}, name, instance_inline_slot_count, nullptr,
-            instance_native_layout_id, class_shape_flags, instance_shape_flags);
+            vm->get_default_thread(), BootstrapObjectTag{}, name,
+            instance_inline_slot_count, nullptr, instance_native_layout_id,
+            class_shape_flags, instance_shape_flags);
         cls->install_bootstrap_class(type);
 
         cls->subclass_policy_ = subclass_policy;
@@ -483,8 +486,9 @@ namespace cl
         ClassObject *type = vm->type_class();
         assert(type != nullptr);
         ClassObject *cls = vm->make_immortal_internal_raw<ClassObject>(
-            vm, type, name, instance_inline_slot_count, single_base,
-            instance_native_layout_id, class_shape_flags, instance_shape_flags);
+            vm->get_default_thread(), type, name, instance_inline_slot_count,
+            single_base, instance_native_layout_id, class_shape_flags,
+            instance_shape_flags);
 
         cls->subclass_policy_ = subclass_policy;
 
@@ -563,7 +567,7 @@ namespace cl
         ShapeFlags class_shape_flags = shape_flag(ShapeFlag::IsClassObject);
         ClassObject::validate_inline_slot_layout();
         ClassObject *cls = vm->make_immortal_internal_raw<ClassObject>(
-            vm, BootstrapObjectTag{},
+            vm->get_default_thread(), BootstrapObjectTag{},
             vm->get_or_create_interned_string_value(L"type"),
             ClassObject::class_inline_storage_slot_count, nullptr,
             NativeLayoutId::ClassObject, class_shape_flags,
@@ -720,7 +724,7 @@ namespace cl
         barrier_store<BarrierStrategy::OwnerOnly>(
             thread, this, &ClassObject::mro_shape_and_contents_validity_cell,
             cell);
-        attach_validity_cell_to_bases(cell);
+        attach_validity_cell_to_bases(thread, cell);
 
         return cell;
     }
@@ -745,7 +749,7 @@ namespace cl
             &ClassObject::
                 mro_and_metaclass_mro_shape_and_contents_validity_cell,
             cell);
-        attach_validity_cell_to_bases(cell);
+        attach_validity_cell_to_bases(thread, cell);
 
         if(metaclass != this)
         {
@@ -759,7 +763,7 @@ namespace cl
                 // invalidates its own cell directly.
                 if(!is_subclass_of(this, dependency))
                 {
-                    dependency->attach_mro_validity_cell(cell);
+                    dependency->attach_mro_validity_cell(thread, cell);
                 }
             }
         }
@@ -767,17 +771,19 @@ namespace cl
         return cell;
     }
 
-    void ClassObject::attach_validity_cell_to_bases(ValidityCell *cell) const
+    void ClassObject::attach_validity_cell_to_bases(ThreadState *thread,
+                                                    ValidityCell *cell) const
     {
         Tuple *class_mro = native_cast<Tuple>(get_mro_value());
         for(size_t idx = 1; idx < class_mro->size(); ++idx)
         {
             native_cast<ClassObject>(class_mro->item_unchecked(idx))
-                ->attach_mro_validity_cell(cell);
+                ->attach_mro_validity_cell(thread, cell);
         }
     }
 
-    void ClassObject::attach_mro_validity_cell(ValidityCell *cell)
+    void ClassObject::attach_mro_validity_cell(ThreadState *thread,
+                                               ValidityCell *cell)
     {
         assert(cell != nullptr);
         assert(cell->is_valid());
@@ -790,12 +796,12 @@ namespace cl
             ValidityCell *attached_cell = attached_cells[idx];
             if(!attached_cell->is_valid())
             {
-                attached_cells.set(idx, cell);
+                attached_cells.set(thread, idx, cell);
                 return;
             }
         }
 
-        attached_cells.push_back(this, cell);
+        attached_cells.push_back(thread, this, cell);
     }
 
     void ClassObject::compact_attached_validity_cells()
@@ -932,11 +938,11 @@ namespace cl
                     TValue<Function> thunk = CL_TRY(
                         constructor_layout == NativeLayoutId::OSError
                             ? make_os_error_constructor_thunk_function(
-                                  vm, this,
+                                  thread, vm, this,
                                   TValue<Function>::from_value_assumed(
                                       init_value))
                             : make_allocating_constructor_thunk_function(
-                                  vm, this,
+                                  thread, vm, this,
                                   TValue<Function>::from_value_assumed(
                                       init_value),
                                   constructor_layout == NativeLayoutId::Property
@@ -975,11 +981,13 @@ namespace cl
         return cache_thunk(thunk);
     }
 
-    Value ClassObject::make_bases_tuple(ClassObject *single_base) const
+    Value ClassObject::make_bases_tuple(ThreadState *thread,
+                                        ClassObject *single_base) const
     {
         assert(single_base != nullptr);
-        Tuple *bases = make_object_raw<Tuple>(1);
-        bases->initialize_item_unchecked(0, Value::from_oop(single_base));
+        Tuple *bases = thread->make_object_raw<Tuple>(1);
+        bases->initialize_item_unchecked(thread, 0,
+                                         Value::from_oop(single_base));
         return Value::from_oop(bases);
     }
 

@@ -100,7 +100,7 @@ namespace cl
         StackRoot<TValue<List>> keys(thread, make_object_value<List>());
         for(SlotDict::EntryView entry: *self.get_ptr<SlotDict>())
         {
-            keys.value().extract()->append(entry.key);
+            keys.value().extract()->append(thread, entry.key);
         }
         return keys.value().raw_value();
     }

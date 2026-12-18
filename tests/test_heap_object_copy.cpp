@@ -186,7 +186,8 @@ TEST(HeapObjectCopy, CopiesEmptyAndNonemptyTuples)
         TValue<Tuple> source(context.thread()->make_object_value<Tuple>(count));
         for(size_t idx = 0; idx < count; ++idx)
         {
-            source.extract()->initialize_item_unchecked(idx, child.raw_value());
+            source.extract()->initialize_item_unchecked(context.thread(), idx,
+                                                        child.raw_value());
         }
         SlabPool pool;
         BumpHeap destination(pool, value_collectible_ptr_tag);
@@ -239,7 +240,7 @@ TEST(HeapObjectCopy, ReservesInstanceCapacityButCopiesOnlyInitializedPrefix)
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(L"CopyInstance");
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        &context.vm(), name, 7, context.vm().object_class(),
+        context.thread(), name, 7, context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *source(context.thread()->make_internal_raw<Instance>(cls));
     // The source's reserved tail is deliberately never initialized or read.
@@ -368,7 +369,7 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
                                    interned.raw_value()};
     for(size_t idx = 0; idx < values.size(); ++idx)
     {
-        tuple.extract()->initialize_item_unchecked(idx, values[idx]);
+        tuple.extract()->initialize_item_unchecked(thread, idx, values[idx]);
     }
     HeapPtrArrayBacking *pointers(
         thread->make_internal_raw<HeapPtrArrayBacking>(3u));
@@ -412,8 +413,7 @@ TEST(HeapObjectCopy, RepairsInlineSelfReferenceWithoutScanningLazyTail)
     TValue<String> attr =
         context.vm().get_or_create_interned_string_value(L"self");
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
-        thread->get_machine(), name, 7, context.vm().object_class(),
-        NativeLayoutId::Instance);
+        thread, name, 7, context.vm().object_class(), NativeLayoutId::Instance);
     Instance *source(thread->make_internal_raw<Instance>(cls));
     ASSERT_TRUE(
         source
@@ -445,8 +445,7 @@ TEST(HeapObjectCopy, RepairsCycleBetweenTwoCopiedInstances)
     TValue<String> attr =
         context.vm().get_or_create_interned_string_value(L"next");
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
-        thread->get_machine(), name, 1, context.vm().object_class(),
-        NativeLayoutId::Instance);
+        thread, name, 1, context.vm().object_class(), NativeLayoutId::Instance);
     Instance *first(thread->make_internal_raw<Instance>(cls));
     Instance *second(thread->make_internal_raw<Instance>(cls));
     ASSERT_TRUE(
@@ -486,8 +485,7 @@ TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
     TValue<String> a = context.vm().get_or_create_interned_string_value(L"a");
     TValue<String> b = context.vm().get_or_create_interned_string_value(L"b");
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
-        thread->get_machine(), name, 0, context.vm().object_class(),
-        NativeLayoutId::Instance);
+        thread, name, 0, context.vm().object_class(), NativeLayoutId::Instance);
     Instance *owner(thread->make_internal_raw<Instance>(cls));
     TValue<Float> child(thread->make_object_value<Float>(6.5));
     ASSERT_TRUE(owner->set_own_property(context.thread(), a, child.raw_value())

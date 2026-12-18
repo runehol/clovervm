@@ -150,7 +150,7 @@ namespace cl
         }
 
         return left.get_ptr<Tuple>()
-            ->concat(right.get_ptr<Tuple>())
+            ->concat(thread, right.get_ptr<Tuple>())
             .raw_value();
     }
 
@@ -289,18 +289,22 @@ namespace cl
                     CL_TRY(normalize_nonstrided_slice_for_length(
                         thread, slice,
                         static_cast<int64_t>(self.get_ptr<Tuple>()->size())));
-                return self.get_ptr<Tuple>()->get_slice(normalized).raw_value();
+                return self.get_ptr<Tuple>()
+                    ->get_slice(thread, normalized)
+                    .raw_value();
             }
             NormalizedGeneralSlice normalized =
                 CL_TRY(normalize_general_slice_for_length(
                     thread, slice,
                     static_cast<int64_t>(self.get_ptr<Tuple>()->size())));
-            return self.get_ptr<Tuple>()->get_slice(normalized).raw_value();
+            return self.get_ptr<Tuple>()
+                ->get_slice(thread, normalized)
+                .raw_value();
         }
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
             index_value, L"tuple indices must be integers or slices", py_idx));
-        return self.get_ptr<Tuple>()->get_item(py_idx);
+        return self.get_ptr<Tuple>()->get_item(thread, py_idx);
     }
 
     static Value trusted_tuple_getitem_smi_handler(ThreadState *thread,
@@ -308,7 +312,7 @@ namespace cl
                                                    Value index_value)
     {
         (void)thread;
-        return self.get_ptr<Tuple>()->get_item(index_value.get_smi());
+        return self.get_ptr<Tuple>()->get_item(thread, index_value.get_smi());
     }
 
     static Value trusted_tuple_getitem_nonstrided_slice_handler(
@@ -319,7 +323,7 @@ namespace cl
             CL_TRY(normalize_nonstrided_slice_for_length(
                 thread, slice,
                 static_cast<int64_t>(self.get_ptr<Tuple>()->size())));
-        return self.get_ptr<Tuple>()->get_slice(normalized).raw_value();
+        return self.get_ptr<Tuple>()->get_slice(thread, normalized).raw_value();
     }
 
     static Value
@@ -331,7 +335,7 @@ namespace cl
             CL_TRY(normalize_general_slice_for_length(
                 thread, slice,
                 static_cast<int64_t>(self.get_ptr<Tuple>()->size())));
-        return self.get_ptr<Tuple>()->get_slice(normalized).raw_value();
+        return self.get_ptr<Tuple>()->get_slice(thread, normalized).raw_value();
     }
 
     static TrustedResolution resolve_trusted_tuple_getitem_handler(
@@ -477,14 +481,15 @@ namespace cl
             thread, thread->make_internal_value<Tuple>(cls, items->size()));
         for(size_t idx = 0; idx < items->size(); ++idx)
             result.extract()->initialize_item_unchecked(
-                idx, items->item_unchecked(idx));
+                thread, idx, items->item_unchecked(idx));
         return result.raw_value();
     }
 
     static Expected<TValue<Function>>
     make_tuple_new_function(VirtualMachine *vm, TValue<String> name)
     {
-        Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
                                name);
         code.configure_positional_function(2);  // cls, iterable
@@ -523,7 +528,8 @@ namespace cl
             TValue<CodeObject>::from_oop(CL_TRY(code.finalize()));
         TValue<Tuple> defaults = vm->make_immortal_object_value<Tuple>(1);
         defaults.extract()->initialize_item_unchecked(
-            0, vm->make_immortal_object_value<Tuple>(0).raw_value());
+            vm->get_default_thread(), 0,
+            vm->make_immortal_object_value<Tuple>(0).raw_value());
         return Expected<TValue<Function>>::ok(
             vm->make_immortal_object_value<Function>(
                 object, Optional<TValue<String>>::none(),
@@ -572,55 +578,60 @@ namespace cl
         }
     }
 
-    Value Tuple::get_item(int64_t py_idx) const
+    Value Tuple::get_item(ThreadState *thread, int64_t py_idx) const
     {
         size_t idx = wrap_index(py_idx);
-        CL_PROPAGATE_EXCEPTION(check_index(idx));
+        CL_PROPAGATE_EXCEPTION(check_index(thread, idx));
         return item_unchecked(idx);
     }
 
-    TValue<Tuple> Tuple::get_slice(const NormalizedNonstridedSlice &slice) const
+    TValue<Tuple> Tuple::get_slice(ThreadState *thread,
+                                   const NormalizedNonstridedSlice &slice) const
     {
         TValue<Tuple> result =
-            make_object_value<Tuple>(slice.selected_sequence_length);
+            thread->make_object_value<Tuple>(slice.selected_sequence_length);
         for(size_t write_idx = 0; write_idx < slice.selected_sequence_length;
             ++write_idx)
         {
             result.extract()->initialize_item_unchecked(
-                write_idx, item_unchecked(static_cast<size_t>(
-                               slice.start + static_cast<int64_t>(write_idx))));
+                thread, write_idx,
+                item_unchecked(static_cast<size_t>(
+                    slice.start + static_cast<int64_t>(write_idx))));
         }
         return result;
     }
 
-    TValue<Tuple> Tuple::get_slice(const NormalizedGeneralSlice &slice) const
+    TValue<Tuple> Tuple::get_slice(ThreadState *thread,
+                                   const NormalizedGeneralSlice &slice) const
     {
         TValue<Tuple> result =
-            make_object_value<Tuple>(slice.selected_sequence_length);
+            thread->make_object_value<Tuple>(slice.selected_sequence_length);
         int64_t read_idx = slice.start;
         for(size_t write_idx = 0; write_idx < slice.selected_sequence_length;
             ++write_idx)
         {
             result.extract()->initialize_item_unchecked(
-                write_idx, item_unchecked(static_cast<size_t>(read_idx)));
+                thread, write_idx,
+                item_unchecked(static_cast<size_t>(read_idx)));
             read_idx += slice.step;
         }
         return result;
     }
 
-    TValue<Tuple> Tuple::concat(const Tuple *other) const
+    TValue<Tuple> Tuple::concat(ThreadState *thread, const Tuple *other) const
     {
-        TValue<Tuple> result = make_object_value<Tuple>(size() + other->size());
+        TValue<Tuple> result =
+            thread->make_object_value<Tuple>(size() + other->size());
         size_t write_idx = 0;
         for(size_t idx = 0; idx < size(); ++idx)
         {
-            result.extract()->initialize_item_unchecked(write_idx++,
+            result.extract()->initialize_item_unchecked(thread, write_idx++,
                                                         item_unchecked(idx));
         }
         for(size_t idx = 0; idx < other->size(); ++idx)
         {
             result.extract()->initialize_item_unchecked(
-                write_idx++, other->item_unchecked(idx));
+                thread, write_idx++, other->item_unchecked(idx));
         }
         return result;
     }
@@ -636,11 +647,11 @@ namespace cl
         return static_cast<size_t>(normalized);
     }
 
-    Value Tuple::check_index(size_t idx) const
+    Value Tuple::check_index(ThreadState *thread, size_t idx) const
     {
         if(idx >= size())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"IndexError", L"tuple index out of range");
         }
         return Value::None();

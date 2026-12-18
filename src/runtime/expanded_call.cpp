@@ -177,7 +177,7 @@ namespace cl
                         .value()
                         .extract()
                         ->initialize_item_unchecked(
-                            idx - positional_fills,
+                            thread, idx - positional_fills,
                             positional.item_unchecked(idx));
                 }
             }
@@ -191,8 +191,8 @@ namespace cl
         }
         else if(plan.kwargs_action == KwargsAction::BuildLeftovers)
         {
-            collector =
-                Optional<TValue<Dict>>::some(thread->make_object_value<Dict>());
+            collector = Optional<TValue<Dict>>::some(
+                thread->make_object_value<Dict>(thread));
             size_t keyword_idx = 0;
             for(Dict::EntryView entry: *keywords.extract())
             {

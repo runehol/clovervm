@@ -48,7 +48,7 @@ namespace cl
             thread, CL_TRY(receiver(self, binary_case_name<Mode>())));
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(result.extract(),
+        result.extract()->items.resize(thread, result.extract(),
                                        source.extract()->size());
         // Both allocations are complete before acquiring either payload
         // pointer.
@@ -199,7 +199,7 @@ namespace cl
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"negative count");
             array.extract()->items.resize(
-                array.extract(),
+                thread, array.extract(),
                 CL_TRY(checked_size(static_cast<size_t>(count))));
             return Value::True();
         }
@@ -215,7 +215,7 @@ namespace cl
             return Value::False();
         // Called only with a fresh, private destination, never self-aliasing.
         assert(self != source);
-        array.extract()->items.resize(array.extract(),
+        array.extract()->items.resize(thread, array.extract(),
                                       CL_TRY(checked_size(bytes.size())));
         std::copy(bytes.begin(), bytes.end(), array.extract()->items.data());
         return Value::True();
@@ -237,12 +237,12 @@ namespace cl
             .raw_value();
     }
 
-    static Value native_append(ThreadState *, Value self, Value item)
+    static Value native_append(ThreadState *thread, Value self, Value item)
     {
         auto array = CL_TRY(receiver(self, L"append"));
         uint8_t byte = CL_TRY(byte_value(item));
         (void)CL_TRY(checked_size(array.extract()->size() + 1));
-        array.extract()->items.push_back(array.extract(), byte);
+        array.extract()->items.push_back(thread, array.extract(), byte);
         return Value::None();
     }
 
@@ -265,7 +265,7 @@ namespace cl
         return bigint_to_int64(intlike_value_bigint_view(index, &storage));
     }
 
-    static Value native_insert(ThreadState *, Value self, Value index,
+    static Value native_insert(ThreadState *thread, Value self, Value index,
                                Value item)
     {
         auto array = CL_TRY(receiver(self, L"insert"));
@@ -276,7 +276,7 @@ namespace cl
             pos = std::max<int64_t>(0, pos + static_cast<int64_t>(old_size));
         size_t offset = std::min(static_cast<size_t>(pos), old_size);
         (void)CL_TRY(checked_size(old_size + 1));
-        array.extract()->items.push_back(array.extract(), byte);
+        array.extract()->items.push_back(thread, array.extract(), byte);
         for(size_t n = old_size; n > offset; --n)
             array.extract()->items[n] = array.extract()->items[n - 1];
         array.extract()->items[offset] = byte;
@@ -299,7 +299,7 @@ namespace cl
                                             CL_TRY(receiver(self, L"copy")));
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(result.extract(),
+        result.extract()->items.resize(thread, result.extract(),
                                        source.extract()->size());
         // Acquire storage only after allocation; no Python callbacks or
         // safepoints occur during this copy.
@@ -319,7 +319,7 @@ namespace cl
     {
         auto slice = CL_TRY(slice_indices(index, array.extract()->size()));
         auto result = thread->make_object_value<ByteArray>();
-        result.extract()->items.resize(result.extract(),
+        result.extract()->items.resize(thread, result.extract(),
                                        slice.selected_sequence_length);
         int64_t pos = slice.start;
         for(size_t n = 0; n < slice.selected_sequence_length;
@@ -364,7 +364,7 @@ namespace cl
 
     // The slice is normalized against this owner's current length. Shrinking
     // raw-byte storage cannot allocate or call Python.
-    static void delete_slice(ByteArray *array,
+    static void delete_slice(ThreadState *thread, ByteArray *array,
                              const NormalizedGeneralSlice &slice)
     {
         size_t old_size = array->size();
@@ -393,7 +393,7 @@ namespace cl
             else
                 array->items[dest++] = array->items[pos];
         }
-        array->items.resize(array, dest);
+        array->items.resize(thread, array, dest);
     }
 
     static Value replace_slice(ThreadState *thread, TValue<ByteArray> array,
@@ -419,7 +419,7 @@ namespace cl
         {
             if(count == 0)
             {
-                delete_slice(array.extract(), slice);
+                delete_slice(thread, array.extract(), slice);
                 return Value::None();
             }
             if(count != slice.selected_sequence_length)
@@ -440,10 +440,10 @@ namespace cl
         {
             if(new_size > array.extract()->items.capacity())
                 array.extract()->items.reserve(
-                    array.extract(),
+                    thread, array.extract(),
                     detail::grown_capacity(array.extract()->items.capacity(),
                                            new_size));
-            array.extract()->items.resize(array.extract(), new_size);
+            array.extract()->items.resize(thread, array.extract(), new_size);
             for(size_t pos = old_size; pos > start + removed; --pos)
                 array.extract()->items[pos - 1 - removed + count] =
                     array.extract()->items[pos - 1];
@@ -453,7 +453,7 @@ namespace cl
             for(size_t pos = start + removed; pos < old_size; ++pos)
                 array.extract()->items[pos - removed + count] =
                     array.extract()->items[pos];
-            array.extract()->items.resize(array.extract(), new_size);
+            array.extract()->items.resize(thread, array.extract(), new_size);
         }
         for(size_t n = 0; n < count; ++n)
             array.extract()->items[start + n] = source_bytes()[n];
@@ -462,7 +462,7 @@ namespace cl
 
     // True means a stored byte payload was appended; False requests managed
     // iterable conversion. No Python calls occur on the payload path.
-    static Value extend_native(ThreadState *, Value self, Value source)
+    static Value extend_native(ThreadState *thread, Value self, Value source)
     {
         auto array = CL_TRY(receiver(self, L"extend"));
         bool from_bytes = has_native_layout<Bytes>(source);
@@ -479,10 +479,10 @@ namespace cl
         size_t new_size = CL_TRY(checked_size(old_size + count));
         if(new_size > array.extract()->items.capacity())
             array.extract()->items.reserve(
-                array.extract(),
+                thread, array.extract(),
                 detail::grown_capacity(array.extract()->items.capacity(),
                                        new_size));
-        array.extract()->items.resize(array.extract(), new_size);
+        array.extract()->items.resize(thread, array.extract(), new_size);
         // Obtain pointers only after growth. Self-extension copies the old
         // prefix to the disjoint new suffix, with no allocation or safepoint
         // between pointer acquisition and the completed copy.
@@ -537,13 +537,14 @@ namespace cl
                          value);
     }
 
-    static Value del_index(TValue<ByteArray> array, int64_t index)
+    static Value del_index(ThreadState *thread, TValue<ByteArray> array,
+                           int64_t index)
     {
         size_t old_size = array.extract()->size();
         size_t pos = CL_TRY(position(array.extract(), index));
         for(size_t n = pos + 1; n < old_size; ++n)
             array.extract()->items[n - 1] = array.extract()->items[n];
-        array.extract()->items.resize(array.extract(), old_size - 1);
+        array.extract()->items.resize(thread, array.extract(), old_size - 1);
         return Value::None();
     }
 
@@ -561,7 +562,7 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"IndexError", L"pop index out of range");
         uint8_t byte = array.extract()->items[static_cast<size_t>(pos)];
-        CL_PROPAGATE_EXCEPTION(del_index(array, pos));
+        CL_PROPAGATE_EXCEPTION(del_index(thread, array, pos));
         return Value::from_smi(byte);
     }
 
@@ -572,16 +573,17 @@ namespace cl
         for(size_t n = 0; n < array.extract()->size(); ++n)
         {
             if(array.extract()->items[n] == byte)
-                return del_index(array, static_cast<int64_t>(n));
+                return del_index(thread, array, static_cast<int64_t>(n));
         }
         return thread->set_pending_builtin_exception_string(
             L"ValueError", L"value not found in bytearray");
     }
 
-    static Value del_slice(TValue<ByteArray> array, Value index)
+    static Value del_slice(ThreadState *thread, TValue<ByteArray> array,
+                           Value index)
     {
         auto slice = CL_TRY(slice_indices(index, array.extract()->size()));
-        delete_slice(array.extract(), slice);
+        delete_slice(thread, array.extract(), slice);
         return Value::None();
     }
 
@@ -589,8 +591,9 @@ namespace cl
     {
         auto array = CL_TRY(receiver(self, L"__delitem__"));
         if(has_native_layout<Slice>(index))
-            return del_slice(array, index);
-        return del_index(array, CL_TRY(item_index_or_raise(thread, index)));
+            return del_slice(thread, array, index);
+        return del_index(thread, array,
+                         CL_TRY(item_index_or_raise(thread, index)));
     }
 
     enum class ItemKeyKind
@@ -621,13 +624,13 @@ namespace cl
     }
 
     template <ItemKeyKind KeyKind>
-    static Value trusted_delitem(ThreadState *, Value self, Value index)
+    static Value trusted_delitem(ThreadState *thread, Value self, Value index)
     {
         auto array = TValue<ByteArray>::from_value_assumed(self);
         if constexpr(KeyKind == ItemKeyKind::Slice)
-            return del_slice(array, index);
+            return del_slice(thread, array, index);
         else
-            return del_index(array, index.get_smi());
+            return del_index(thread, array, index.get_smi());
     }
 
     template <auto SmiHandler, auto SliceHandler, TrustedHandlerArity Arity>
@@ -678,7 +681,7 @@ namespace cl
         StackRoot<TValue<ByteArray>> owner(thread, source);
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(result.extract(), piece.size);
+        result.extract()->items.resize(thread, result.extract(), piece.size);
         // Reacquire payloads after allocation; no callbacks, resizing of the
         // source, or safepoints occur while these pointers are in use.
         if(piece.size != 0)
@@ -730,7 +733,7 @@ namespace cl
                 L"OverflowError", L"padded bytearray exceeds storage limit");
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(result.extract(), plan->size);
+        result.extract()->items.resize(thread, result.extract(), plan->size);
         // Allocation is complete. Reacquire payloads before the native
         // fill; no callbacks, mutation or safepoints occur while borrowed.
         write_padding(
@@ -803,7 +806,7 @@ namespace cl
             StackRoot<TValue<ByteArray>> part(
                 thread, copy_split_piece(thread, source.value(),
                                          {piece->start, piece->size}));
-            result.extract()->append(part.raw_value());
+            result.extract()->append(thread, part.raw_value());
             start = piece->next;
         }
         return result.raw_value();
@@ -837,7 +840,7 @@ namespace cl
 
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(result.extract(), plan->size);
+        result.extract()->items.resize(thread, result.extract(), plan->size);
         // Allocation is complete. Reacquire both payloads before the native
         // fill.
         auto written = expand_tabs<TabPass::Write>(
@@ -879,7 +882,7 @@ namespace cl
         {
             StackRoot<TValue<ByteArray>> part(
                 thread, copy_split_piece(thread, source.value(), piece));
-            result.extract()->append(part.raw_value());
+            result.extract()->append(thread, part.raw_value());
         }
         return result.raw_value();
     }
@@ -926,7 +929,7 @@ namespace cl
             StackRoot<TValue<ByteArray>> part(
                 thread,
                 copy_split_piece(thread, source.value(), pieces[index]));
-            result.extract()->initialize_item_unchecked(index,
+            result.extract()->initialize_item_unchecked(thread, index,
                                                         part.raw_value());
         }
         return result.raw_value();
@@ -1319,17 +1322,20 @@ namespace cl
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> pop_defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(1));
-        pop_defaults.extract()->initialize_item_unchecked(0,
+        pop_defaults.extract()->initialize_item_unchecked(thread, 0,
                                                           Value::from_smi(-1));
         StackRoot<TValue<Tuple>> search_defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(2));
-        search_defaults.extract()->initialize_item_unchecked(0, Value::None());
-        search_defaults.extract()->initialize_item_unchecked(1, Value::None());
+        search_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                             Value::None());
+        search_defaults.extract()->initialize_item_unchecked(thread, 1,
+                                                             Value::None());
         StackRoot<TValue<Tuple>> split_defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(2));
-        split_defaults.extract()->initialize_item_unchecked(0, Value::None());
+        split_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                            Value::None());
         split_defaults.extract()->initialize_item_unchecked(
-            1, Value::from_smi(-1));
+            thread, 1, Value::from_smi(-1));
         static constexpr const wchar_t *split_names[] = {L"sep", L"maxsplit"};
         vm->register_trusted_handler(trusted_compare<ByteArrayEqOperator>,
                                      TrustedHandlerEffects::None);
@@ -1362,10 +1368,11 @@ namespace cl
                                      TrustedHandlerEffects::Raise);
         StackRoot<TValue<Tuple>> strip_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        strip_defaults.extract()->initialize_item_unchecked(0, Value::None());
+        strip_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                            Value::None());
         StackRoot<TValue<Tuple>> tab_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        tab_defaults.extract()->initialize_item_unchecked(0,
+        tab_defaults.extract()->initialize_item_unchecked(thread, 0,
                                                           Value::from_smi(8));
         static constexpr const wchar_t *tab_names[] = {L"tabsize"};
         StackRoot<TValue<Tuple>> padding_defaults(
@@ -1374,7 +1381,7 @@ namespace cl
             thread->make_object_value<Bytes>(TValue<SMI>::from_smi(1));
         space.extract()->data[0] = ' ';
         padding_defaults.extract()->initialize_item_unchecked(
-            0, space.raw_value());
+            thread, 0, space.raw_value());
         BuiltinIntrinsicMethod methods[] = {
             with_defaults(
                 builtin_intrinsic_method(

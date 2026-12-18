@@ -107,13 +107,16 @@ namespace cl
                                              string_value(thread, reason));
             StackRoot<TValue<Tuple>> args(thread,
                                           thread->make_object_value<Tuple>(5));
-            args.extract()->initialize_item_unchecked(0, name.raw_value());
-            args.extract()->initialize_item_unchecked(1, source.value());
+            args.extract()->initialize_item_unchecked(thread, 0,
+                                                      name.raw_value());
+            args.extract()->initialize_item_unchecked(thread, 1,
+                                                      source.value());
             args.extract()->initialize_item_unchecked(
-                2, Value::from_smi(int64_t(start)));
+                thread, 2, Value::from_smi(int64_t(start)));
             args.extract()->initialize_item_unchecked(
-                3, Value::from_smi(int64_t(end)));
-            args.extract()->initialize_item_unchecked(4, detail.raw_value());
+                thread, 3, Value::from_smi(int64_t(end)));
+            args.extract()->initialize_item_unchecked(thread, 4,
+                                                      detail.raw_value());
             auto cls =
                 TValue<ClassObject>::from_oop(thread->class_for_builtin_name(
                     direction == Direction::Encode ? L"UnicodeEncodeError"
@@ -364,9 +367,9 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(result);
         StackRoot<Value> text(thread, result);
         auto chunk = thread->make_object_value<Tuple>(2);
-        chunk.extract()->initialize_item_unchecked(0, text.value());
+        chunk.extract()->initialize_item_unchecked(thread, 0, text.value());
         chunk.extract()->initialize_item_unchecked(
-            1, Value::from_smi(static_cast<int64_t>(consumed)));
+            thread, 1, Value::from_smi(static_cast<int64_t>(consumed)));
         return chunk.raw_value();
     }
 
@@ -376,9 +379,11 @@ namespace cl
         StackRoot<TValue<Tuple>> defaults(thread,
                                           thread->make_object_value<Tuple>(2));
         defaults.extract()->initialize_item_unchecked(
-            0, vm->get_or_create_interned_string_value(L"utf-8").raw_value());
+            thread, 0,
+            vm->get_or_create_interned_string_value(L"utf-8").raw_value());
         defaults.extract()->initialize_item_unchecked(
-            1, vm->get_or_create_interned_string_value(L"strict").raw_value());
+            thread, 1,
+            vm->get_or_create_interned_string_value(L"strict").raw_value());
         static constexpr const wchar_t *names[] = {L"encoding", L"errors"};
         const auto encode =
             with_defaults(with_keyword_parameter_names(

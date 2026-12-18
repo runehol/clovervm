@@ -123,8 +123,8 @@ namespace cl
             {ESRCH, L"ProcessLookupError"},
             {ETIMEDOUT, L"TimeoutError"},
         };
-        StackRoot<TValue<Dict>> mapping(thread,
-                                        thread->make_object_value<Dict>());
+        StackRoot<TValue<Dict>> mapping(
+            thread, thread->make_object_value<Dict>(thread));
         // Lazy construction runs after the ordinary hash/equality helpers are
         // bootstrapped. Only frozen builtin integers are inserted, so this
         // cannot invoke the caller's errno-subclass hooks before publication.
@@ -230,9 +230,9 @@ namespace cl
                         args.extract()->item_unchecked(4)));
                 retained_args = thread->make_object_value<Tuple>(2);
                 retained_args.extract()->initialize_item_unchecked(
-                    0, args.extract()->item_unchecked(0));
+                    thread, 0, args.extract()->item_unchecked(0));
                 retained_args.extract()->initialize_item_unchecked(
-                    1, args.extract()->item_unchecked(1));
+                    thread, 1, args.extract()->item_unchecked(1));
             }
             CL_TRY(self.extract()->set_own_property(
                 thread, interned_string(thread, L"errno"),
@@ -277,17 +277,17 @@ namespace cl
                       thread->class_for_native_layout(NativeLayoutId::OSError));
         StackRoot<TValue<Tuple>> args(thread,
                                       thread->make_object_value<Tuple>(count));
-        args.extract()->initialize_item_unchecked(0, number.value());
-        args.extract()->initialize_item_unchecked(1,
+        args.extract()->initialize_item_unchecked(thread, 0, number.value());
+        args.extract()->initialize_item_unchecked(thread, 1,
                                                   retained_message.raw_value());
         if(count >= 3)
             args.extract()->initialize_item_unchecked(
-                2, retained_filename.value());
+                thread, 2, retained_filename.value());
         if(count == 5)
         {
-            args.extract()->initialize_item_unchecked(3, Value::None());
+            args.extract()->initialize_item_unchecked(thread, 3, Value::None());
             args.extract()->initialize_item_unchecked(
-                4, retained_filename2.value());
+                thread, 4, retained_filename2.value());
         }
         StackRoot<TValue<OSErrorObject>> object(
             thread, allocate_default_os_error(thread, cls));

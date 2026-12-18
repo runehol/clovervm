@@ -141,11 +141,11 @@ namespace cl
 
         TValue<Tuple> result = thread->make_object_value<Tuple>(3);
         result.extract()->initialize_item_unchecked(
-            0, Value::from_smi(normalized.start));
+            thread, 0, Value::from_smi(normalized.start));
         result.extract()->initialize_item_unchecked(
-            1, Value::from_smi(normalized.stop));
+            thread, 1, Value::from_smi(normalized.stop));
         result.extract()->initialize_item_unchecked(
-            2, Value::from_smi(normalized.step));
+            thread, 2, Value::from_smi(normalized.step));
         return result.raw_value();
     }
 

@@ -12,10 +12,11 @@ namespace cl
     Expected<TValue<Function>> make_init_only_constructor_thunk_function(
         ThreadState *thread, ClassObject *cls, Optional<TValue<Function>> init);
     Expected<TValue<Function>> make_os_error_constructor_thunk_function(
-        VirtualMachine *vm, ClassObject *cls, TValue<Function> init);
+        ThreadState *thread, VirtualMachine *vm, ClassObject *cls,
+        TValue<Function> init);
     Expected<TValue<Function>> make_allocating_constructor_thunk_function(
-        VirtualMachine *vm, ClassObject *cls, TValue<Function> init,
-        IntrinsicFunction1 allocator);
+        ThreadState *thread, VirtualMachine *vm, ClassObject *cls,
+        TValue<Function> init, IntrinsicFunction1 allocator);
     Expected<TValue<Function>> make_new_only_constructor_thunk_function(
         ThreadState *thread, ClassObject *cls, TValue<Function> new_);
 }  // namespace cl

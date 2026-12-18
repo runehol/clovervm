@@ -1530,10 +1530,10 @@ namespace cl
         }
 
         TValue<Tuple> tuple = thread->make_object_value<Tuple>(args.size());
-        tuple.extract()->initialize_item_unchecked(0, args.receiver);
+        tuple.extract()->initialize_item_unchecked(thread, 0, args.receiver);
         for(uint32_t i = 0; i < args.count; ++i)
         {
-            tuple.extract()->initialize_item_unchecked(i + 1,
+            tuple.extract()->initialize_item_unchecked(thread, i + 1,
                                                        args.first[-int32_t(i)]);
         }
         return tuple;
@@ -1552,19 +1552,22 @@ namespace cl
         {
             if(index > 0)
             {
-                tuple.extract()->initialize_item_unchecked(--index, second);
+                tuple.extract()->initialize_item_unchecked(thread, --index,
+                                                           second);
             }
         }
         if constexpr(Count >= 1)
         {
             if(index > 0)
             {
-                tuple.extract()->initialize_item_unchecked(--index, first);
+                tuple.extract()->initialize_item_unchecked(thread, --index,
+                                                           first);
             }
         }
         if(index > 0)
         {
-            tuple.extract()->initialize_item_unchecked(--index, receiver);
+            tuple.extract()->initialize_item_unchecked(thread, --index,
+                                                       receiver);
         }
         return tuple;
     }
@@ -1598,7 +1601,7 @@ namespace cl
 
     static ALWAYSINLINE TValue<Dict> make_kwargs_argument(ThreadState *thread)
     {
-        return thread->make_object_value<Dict>();
+        return thread->make_object_value<Dict>(thread);
     }
 
     static ALWAYSINLINE void store_kwargs_argument(Value *new_fp,
@@ -4777,7 +4780,7 @@ namespace cl
         int8_t receiver_reg = pc[1];
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::resize_for_insert(
-            fp[receiver_reg].get_ptr<Dict>());
+            thread, fp[receiver_reg].get_ptr<Dict>());
         COMPLETE();
     }
 
@@ -4810,7 +4813,7 @@ namespace cl
         assert(fp[first_tombstone_idx_reg].is_smi());
         assert(fp[hash_reg].is_smi());
         TrustedDictBytecodeAccess::insert_new(
-            fp[receiver_reg].get_ptr<Dict>(),
+            thread, fp[receiver_reg].get_ptr<Dict>(),
             static_cast<size_t>(fp[hash_idx_reg].get_smi()),
             fp[first_tombstone_idx_reg].get_smi(),
             TValue<SMI>::from_value_unchecked(fp[hash_reg]), fp[key_reg],
@@ -4829,7 +4832,7 @@ namespace cl
         assert(fp[entry_idx_reg].is_smi());
         assert(fp[entry_idx_reg].get_smi() >= 0);
         TrustedDictBytecodeAccess::overwrite_entry(
-            fp[receiver_reg].get_ptr<Dict>(),
+            thread, fp[receiver_reg].get_ptr<Dict>(),
             static_cast<int32_t>(fp[entry_idx_reg].get_smi()), fp[value_reg]);
         accumulator = Value::None();
         COMPLETE();
@@ -4844,7 +4847,7 @@ namespace cl
         assert(fp[hash_idx_reg].is_smi());
         assert(fp[hash_idx_reg].get_smi() >= 0);
         TrustedDictBytecodeAccess::delete_entry(
-            fp[receiver_reg].get_ptr<Dict>(),
+            thread, fp[receiver_reg].get_ptr<Dict>(),
             static_cast<size_t>(fp[hash_idx_reg].get_smi()));
         accumulator = Value::None();
         COMPLETE();
@@ -5243,7 +5246,7 @@ namespace cl
         int8_t reg = pc[1];
         uint8_t n_items = pc[2];
 
-        TValue<List> list = thread->make_object_value<List>(n_items);
+        TValue<List> list = thread->make_object_value<List>(thread, n_items);
         for(uint8_t idx = 0; idx < n_items; ++idx)
         {
             list.extract()->set_item_unchecked(thread, idx,
@@ -5262,7 +5265,7 @@ namespace cl
         List *builder = fp[reg].get_ptr<List>();
         assert(builder->get_shape() ==
                thread->get_machine()->list_class()->get_instance_root_shape());
-        builder->append(accumulator);
+        builder->append(thread, accumulator);
         COMPLETE();
     }
 
@@ -5350,7 +5353,7 @@ namespace cl
         }
         // Install the fresh destination before callbacks; normal helper returns
         // produce None in the accumulator without a result-store continuation.
-        fp[dict_reg] = thread->make_object_value<Dict>().raw_value();
+        fp[dict_reg] = thread->make_object_value<Dict>(thread).raw_value();
         Value args[] = {accumulator, fp[dict_reg], fp[callable_reg]};
         TValue<Function> function =
             exact_general
@@ -5457,14 +5460,14 @@ namespace cl
             source.is_ptr() ? source.get_ptr<Object>()->get_shape() : nullptr;
         if(source_shape == thread->get_exact_tuple_shape())
         {
-            builder->extend_from_tuple(source.get_ptr<Tuple>());
+            builder->extend_from_tuple(thread, source.get_ptr<Tuple>());
             accumulator = Value::None();
             START(2);
             COMPLETE();
         }
         if(source_shape == thread->get_exact_list_shape())
         {
-            builder->extend_from_list(source.get_ptr<List>());
+            builder->extend_from_list(thread, source.get_ptr<List>());
             accumulator = Value::None();
             START(2);
             COMPLETE();
@@ -5600,7 +5603,8 @@ namespace cl
         // Insertion may execute __hash__ or __eq__ and run reclamation. The
         // inputs are in the published caller frame, but the partial dictionary
         // is not in that frame or the accumulator yet.
-        StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+        StackRoot<TValue<Dict>> dict(thread,
+                                     thread->make_object_value<Dict>(thread));
         for(uint8_t idx = 0; idx < n_items; ++idx)
         {
             Value key = fp[int32_t(reg) - int32_t(idx) * 2];

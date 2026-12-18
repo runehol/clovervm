@@ -116,14 +116,16 @@ namespace cl
         fatal(message);
     }
 
-    static Value make_class_tuple(std::initializer_list<ClassObject *> classes)
+    static Value make_class_tuple(ThreadState *thread,
+                                  std::initializer_list<ClassObject *> classes)
     {
-        Tuple *tuple = make_object_raw<Tuple>(classes.size());
+        Tuple *tuple = thread->make_object_raw<Tuple>(classes.size());
         size_t idx = 0;
         for(ClassObject *cls: classes)
         {
             assert(cls != nullptr);
-            tuple->initialize_item_unchecked(idx++, Value::from_oop(cls));
+            tuple->initialize_item_unchecked(thread, idx++,
+                                             Value::from_oop(cls));
         }
         return Value::from_oop(tuple);
     }
@@ -154,7 +156,7 @@ namespace cl
         size_t idx = 0;
         for(const wchar_t *value: values)
         {
-            tuple->initialize_item_unchecked(idx++,
+            tuple->initialize_item_unchecked(vm->get_default_thread(), idx++,
                                              make_string_value(vm, value));
         }
         return Value::from_oop(tuple);
@@ -166,7 +168,8 @@ namespace cl
         List *list = vm->make_immortal_object_raw<List>();
         for(const wchar_t *value: values)
         {
-            list->append(make_string_value(vm, value));
+            list->append(vm->get_default_thread(),
+                         make_string_value(vm, value));
         }
         return Value::from_oop(list);
     }
@@ -174,12 +177,16 @@ namespace cl
     static Value make_version_info(VirtualMachine *vm)
     {
         Tuple *version_info = vm->make_immortal_object_raw<Tuple>(5);
-        version_info->initialize_item_unchecked(0, Value::from_smi(0));
-        version_info->initialize_item_unchecked(1, Value::from_smi(0));
-        version_info->initialize_item_unchecked(2, Value::from_smi(0));
+        version_info->initialize_item_unchecked(vm->get_default_thread(), 0,
+                                                Value::from_smi(0));
+        version_info->initialize_item_unchecked(vm->get_default_thread(), 1,
+                                                Value::from_smi(0));
+        version_info->initialize_item_unchecked(vm->get_default_thread(), 2,
+                                                Value::from_smi(0));
         version_info->initialize_item_unchecked(
-            3, make_string_value(vm, L"alpha"));
-        version_info->initialize_item_unchecked(4, Value::from_smi(0));
+            vm->get_default_thread(), 3, make_string_value(vm, L"alpha"));
+        version_info->initialize_item_unchecked(vm->get_default_thread(), 4,
+                                                Value::from_smi(0));
         return Value::from_oop(version_info);
     }
 
@@ -219,10 +226,11 @@ namespace cl
             ThreadState *thread = vm->get_default_thread();
             StackRoot<TValue<List>> arguments(
                 thread, thread->make_object_value<List>());
-            arguments.extract()->reserve(argv.size());
+            arguments.extract()->reserve(thread, argv.size());
             for(const std::wstring &argument: argv)
             {
                 arguments.extract()->append(
+                    thread,
                     thread->make_object_value<String>(argument).raw_value());
             }
             install_module_value(vm, sys_module, L"argv",
@@ -1226,14 +1234,18 @@ namespace cl
         ClassObject *tuple = tuple_class();
         assert(tuple != nullptr);
 
-        object->install_bootstrap_inheritance(make_class_tuple({}),
-                                              make_class_tuple({object}));
-        type->install_bootstrap_inheritance(make_class_tuple({object}),
-                                            make_class_tuple({type, object}));
-        str->install_bootstrap_inheritance(make_class_tuple({object}),
-                                           make_class_tuple({str, object}));
-        tuple->install_bootstrap_inheritance(make_class_tuple({object}),
-                                             make_class_tuple({tuple, object}));
+        object->install_bootstrap_inheritance(
+            make_class_tuple(get_default_thread(), {}),
+            make_class_tuple(get_default_thread(), {object}));
+        type->install_bootstrap_inheritance(
+            make_class_tuple(get_default_thread(), {object}),
+            make_class_tuple(get_default_thread(), {type, object}));
+        str->install_bootstrap_inheritance(
+            make_class_tuple(get_default_thread(), {object}),
+            make_class_tuple(get_default_thread(), {str, object}));
+        tuple->install_bootstrap_inheritance(
+            make_class_tuple(get_default_thread(), {object}),
+            make_class_tuple(get_default_thread(), {tuple, object}));
 
         install_bootstrap_tuple_class(builtin_classes);
         BuiltinClassDefinition int_definition = make_int_class(this);
@@ -1580,8 +1592,8 @@ namespace cl
                 Value::from_oop(sys_loader), Value::from_oop(sys_spec),
                 Value::not_present()));
 
-        imported_modules_ =
-            Optional<TValue<Dict>>::some(make_immortal_object_value<Dict>());
+        imported_modules_ = Optional<TValue<Dict>>::some(
+            make_immortal_object_value<Dict>(get_default_thread()));
 
         TValue<String> current_directory =
             get_or_create_interned_string_value(L"");
@@ -1589,10 +1601,13 @@ namespace cl
             get_or_create_interned_string_value(CL_BUILD_STDLIB_DIR);
         TValue<String> stdlib_dir =
             get_or_create_interned_string_value(CL_STDLIB_DIR);
-        List *path = make_immortal_object_raw<List>(3);
-        path->set_item_unchecked(0, current_directory.raw_value());
-        path->set_item_unchecked(1, build_stdlib_dir.raw_value());
-        path->set_item_unchecked(2, stdlib_dir.raw_value());
+        List *path = make_immortal_object_raw<List>(get_default_thread(), 3);
+        path->set_item_unchecked(get_default_thread(), 0,
+                                 current_directory.raw_value());
+        path->set_item_unchecked(get_default_thread(), 1,
+                                 build_stdlib_dir.raw_value());
+        path->set_item_unchecked(get_default_thread(), 2,
+                                 stdlib_dir.raw_value());
 
         TValue<String> modules_name =
             get_or_create_interned_string_value(L"modules");
@@ -1645,7 +1660,8 @@ namespace cl
             make_immortal_object_value<ModuleObject>(
                 get_default_thread(),
                 get_or_create_interned_string_value(L"_clover_builtin_impl"),
-                make_object_value<Dict>().raw_value(), Value::None(),
+                make_object_value<Dict>(get_default_thread()).raw_value(),
+                Value::None(),
                 get_or_create_interned_string_value(L"").raw_value(),
                 Value::None(), Value::None(), Value::not_present()));
         Borrowed<TValue<ModuleObject>> implementation =
@@ -1701,8 +1717,10 @@ namespace cl
             Value::Ellipsis());
 
         TValue<Tuple> range_defaults = make_object_value<Tuple>(2);
-        range_defaults.extract()->initialize_item_unchecked(0, Value::None());
-        range_defaults.extract()->initialize_item_unchecked(1, Value::None());
+        range_defaults.extract()->initialize_item_unchecked(
+            get_default_thread(), 0, Value::None());
+        range_defaults.extract()->initialize_item_unchecked(
+            get_default_thread(), 1, Value::None());
         const auto builtin_metadata =
             NativeFunctionMetadata::for_builtin_module(
                 *builtins_module.extract());
@@ -1728,12 +1746,14 @@ namespace cl
             "installing builtin functions");
 
         TValue<Tuple> import_defaults = make_object_value<Tuple>(4);
-        import_defaults.extract()->initialize_item_unchecked(0, Value::None());
-        import_defaults.extract()->initialize_item_unchecked(1, Value::None());
+        import_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                             Value::None());
+        import_defaults.extract()->initialize_item_unchecked(thread, 1,
+                                                             Value::None());
         import_defaults.extract()->initialize_item_unchecked(
-            2, make_object_value<Tuple>(0).raw_value());
+            thread, 2, make_object_value<Tuple>(0).raw_value());
         import_defaults.extract()->initialize_item_unchecked(
-            3, Value::from_smi(0));
+            thread, 3, Value::from_smi(0));
         const auto import_method = with_defaults(
             builtin_intrinsic_method(L"__import__", builtin_import),
             import_defaults);

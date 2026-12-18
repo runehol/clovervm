@@ -372,7 +372,8 @@ namespace cl
         StackRoot<Value> retained_arg(thread, arg);
         StackRoot<TValue<Tuple>> args(thread,
                                       thread->make_object_value<Tuple>(1));
-        args.extract()->initialize_item_unchecked(0, retained_arg.raw_value());
+        args.extract()->initialize_item_unchecked(thread, 0,
+                                                  retained_arg.raw_value());
         return make_exception_object(thread, cls, args.value());
     }
 
@@ -401,7 +402,7 @@ namespace cl
         StackRoot<Value> retained_value(thread, value);
         StackRoot<TValue<Tuple>> args(thread,
                                       thread->make_object_value<Tuple>(1));
-        args.extract()->initialize_item_unchecked(0,
+        args.extract()->initialize_item_unchecked(thread, 0,
                                                   retained_value.raw_value());
         return allocate_stop_iteration_object(thread, cls, args.value());
     }

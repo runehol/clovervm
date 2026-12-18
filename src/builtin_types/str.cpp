@@ -798,7 +798,7 @@ namespace cl
                                     std::wstring_view slice)
     {
         result.extract()->append(
-            thread->make_object_value<String>(slice).raw_value());
+            thread, thread->make_object_value<String>(slice).raw_value());
     }
 
     static Value split_empty_separator_error(ThreadState *thread)
@@ -1033,13 +1033,13 @@ namespace cl
             if(piece->start == 0 &&
                piece->size == size_t(source.extract()->count.extract()) &&
                is_exact_string(thread, self))
-                result.extract()->append(self);
+                result.extract()->append(thread, self);
             else
             {
                 StackRoot<TValue<String>> part(
                     thread, copy_str_split_piece(thread, source.value(),
                                                  {piece->start, piece->size}));
-                result.extract()->append(part.raw_value());
+                result.extract()->append(thread, part.raw_value());
             }
             start = piece->next;
         }
@@ -1130,7 +1130,7 @@ namespace cl
         {
             StackRoot<TValue<String>> part(
                 thread, copy_str_split_piece(thread, source.value(), piece));
-            result.extract()->append(part.raw_value());
+            result.extract()->append(thread, part.raw_value());
         }
         return result.raw_value();
     }
@@ -1203,7 +1203,7 @@ namespace cl
                     index == original
                         ? source.value()
                         : copy_str_split_piece(thread, source.value(), {0, 0}));
-                result.extract()->initialize_item_unchecked(index,
+                result.extract()->initialize_item_unchecked(thread, index,
                                                             part.raw_value());
             }
         }
@@ -1212,14 +1212,16 @@ namespace cl
             StackRoot<TValue<String>> before(
                 thread,
                 copy_str_split_piece(thread, source.value(), {0, found}));
-            result.extract()->initialize_item_unchecked(0, before.raw_value());
-            result.extract()->initialize_item_unchecked(1,
+            result.extract()->initialize_item_unchecked(thread, 0,
+                                                        before.raw_value());
+            result.extract()->initialize_item_unchecked(thread, 1,
                                                         separator.raw_value());
             StackRoot<TValue<String>> after(
                 thread, copy_str_split_piece(thread, source.value(),
                                              {found + sep_size,
                                               source_size - found - sep_size}));
-            result.extract()->initialize_item_unchecked(2, after.raw_value());
+            result.extract()->initialize_item_unchecked(thread, 2,
+                                                        after.raw_value());
         }
         return result.raw_value();
     }
@@ -1904,31 +1906,33 @@ namespace cl
         StackRoot<TValue<Tuple>> str_new_defaults(
             thread, thread->make_object_value<Tuple>(1));
         str_new_defaults.extract()->initialize_item_unchecked(
-            0, vm->get_or_create_interned_string_value(L"").raw_value());
+            thread, 0,
+            vm->get_or_create_interned_string_value(L"").raw_value());
         StackRoot<TValue<Tuple>> str_padding_defaults(
             thread, thread->make_object_value<Tuple>(1));
         str_padding_defaults.extract()->initialize_item_unchecked(
-            0, vm->get_or_create_interned_string_value(L" ").raw_value());
+            thread, 0,
+            vm->get_or_create_interned_string_value(L" ").raw_value());
         StackRoot<TValue<Tuple>> str_strip_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        str_strip_defaults.extract()->initialize_item_unchecked(0,
+        str_strip_defaults.extract()->initialize_item_unchecked(thread, 0,
                                                                 Value::None());
         StackRoot<TValue<Tuple>> str_start_end_defaults(
             thread, thread->make_object_value<Tuple>(2));
         str_start_end_defaults.extract()->initialize_item_unchecked(
-            0, Value::None());
+            thread, 0, Value::None());
         str_start_end_defaults.extract()->initialize_item_unchecked(
-            1, Value::None());
+            thread, 1, Value::None());
         StackRoot<TValue<Tuple>> str_split_defaults(
             thread, thread->make_object_value<Tuple>(2));
-        str_split_defaults.extract()->initialize_item_unchecked(0,
+        str_split_defaults.extract()->initialize_item_unchecked(thread, 0,
                                                                 Value::None());
         str_split_defaults.extract()->initialize_item_unchecked(
-            1, Value::from_smi(-1));
+            thread, 1, Value::from_smi(-1));
         StackRoot<TValue<Tuple>> str_replace_defaults(
             thread, thread->make_object_value<Tuple>(1));
         str_replace_defaults.extract()->initialize_item_unchecked(
-            0, Value::from_smi(-1));
+            thread, 0, Value::from_smi(-1));
         static constexpr const wchar_t *prefix_start_end_names[] = {
             L"prefix", L"start", L"end"};
         static constexpr const wchar_t *suffix_start_end_names[] = {
@@ -1945,7 +1949,7 @@ namespace cl
                                                            L"count"};
         StackRoot<TValue<Tuple>> tab_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        tab_defaults.extract()->initialize_item_unchecked(0,
+        tab_defaults.extract()->initialize_item_unchecked(thread, 0,
                                                           Value::from_smi(8));
         static constexpr const wchar_t *tab_names[] = {L"tabsize"};
         BuiltinIntrinsicMethod methods[] = {

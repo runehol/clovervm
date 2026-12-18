@@ -79,7 +79,8 @@ namespace cl
         {
             return attached_dependent_lookup_validity_cells.size();
         }
-        void attach_dependent_lookup_validity_cell(ValidityCell *cell);
+        void attach_dependent_lookup_validity_cell(ThreadState *thread,
+                                                   ValidityCell *cell);
         void invalidate_module_builtins_binding_validity_cell();
         void invalidate_module_lookup_validity_cells();
 
@@ -88,7 +89,8 @@ namespace cl
             module_inline_storage_slot_count - module_predefined_slot_count;
 
         NOINLINE ValidityCell *create_module_globals_validity_cell_slow();
-        NOINLINE ValidityCell *create_module_builtins_validity_cell_slow();
+        NOINLINE ValidityCell *create_module_builtins_validity_cell_slow(
+            ModuleObject *builtins_module);
 
         Member<Value> name_binding;
         Member<Value> builtins_binding;

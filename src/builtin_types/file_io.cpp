@@ -475,8 +475,8 @@ namespace cl
             thread->class_for_builtin_name(L"Exception"),
             thread->class_for_builtin_name(L"BaseException"),
             vm->object_class()};
-        StackRoot<Value> bases_tuple(thread, tuple_from_vector(bases));
-        StackRoot<Value> mro_tuple(thread, tuple_from_vector(mro));
+        StackRoot<Value> bases_tuple(thread, tuple_from_vector(thread, bases));
+        StackRoot<Value> mro_tuple(thread, tuple_from_vector(thread, mro));
         definition.cls->install_bootstrap_inheritance(bases_tuple.value(),
                                                       mro_tuple.value());
         return definition;
@@ -488,16 +488,17 @@ namespace cl
         StackRoot<TValue<Tuple>> constructor_defaults(
             thread, thread->make_object_value<Tuple>(2));
         constructor_defaults.extract()->initialize_item_unchecked(
-            0, vm->get_or_create_interned_string_value(L"r").raw_value());
+            thread, 0,
+            vm->get_or_create_interned_string_value(L"r").raw_value());
         constructor_defaults.extract()->initialize_item_unchecked(
-            1, Value::True());
+            thread, 1, Value::True());
         StackRoot<TValue<Tuple>> read_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        read_defaults.extract()->initialize_item_unchecked(0,
+        read_defaults.extract()->initialize_item_unchecked(thread, 0,
                                                            Value::from_smi(-1));
         StackRoot<TValue<Tuple>> seek_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        seek_defaults.extract()->initialize_item_unchecked(0,
+        seek_defaults.extract()->initialize_item_unchecked(thread, 0,
                                                            Value::from_smi(0));
         static constexpr const wchar_t *names[] = {L"file", L"mode",
                                                    L"closefd"};

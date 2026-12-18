@@ -301,9 +301,9 @@ namespace cl
         List *list = make_object_raw<List>();
         for(const std::wstring &name: names)
         {
-            list->append(thread->get_machine()
-                             ->get_or_create_interned_string_value(name)
-                             .raw_value());
+            list->append(thread, thread->get_machine()
+                                     ->get_or_create_interned_string_value(name)
+                                     .raw_value());
         }
         return Value::from_oop(list);
     }

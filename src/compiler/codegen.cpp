@@ -132,20 +132,21 @@ namespace cl
         return t;
     }
 
-    static void install_scope_layout(Scope &scope,
+    static void install_scope_layout(ThreadState *thread, Scope &scope,
                                      const ScopeAnalysis &analysis)
     {
         for(uint32_t index: analysis.named_bindings_in_slot_order)
         {
             const BindingInfo &binding = analysis.bindings[index];
             assert(scope.size() <= binding.local_slot_idx);
-            scope.reserve_empty_slots(binding.local_slot_idx - scope.size());
+            scope.reserve_empty_slots(thread,
+                                      binding.local_slot_idx - scope.size());
             [[maybe_unused]] int32_t slot = scope.register_slot_index_for_write(
-                TValue<String>::from_value_assumed(binding.name));
+                thread, TValue<String>::from_value_assumed(binding.name));
             assert(uint32_t(slot) == binding.local_slot_idx);
         }
         assert(scope.size() <= analysis.n_slots);
-        scope.reserve_empty_slots(analysis.n_slots - scope.size());
+        scope.reserve_empty_slots(thread, analysis.n_slots - scope.size());
     }
 
     AstChildren parameter_signature_group(const AstVector &av,
@@ -1832,7 +1833,8 @@ namespace cl
                         if(is_keyword_call_argument(arg))
                         {
                             keyword_names.extract()->initialize_item_unchecked(
-                                kw_arg_idx++, av.constants[arg].value());
+                                thread, kw_arg_idx++,
+                                av.constants[arg].value());
                         }
                     }
                     assert(kw_arg_idx == n_kw_args);
@@ -1902,7 +1904,7 @@ namespace cl
                     if(is_keyword_call_argument(arg))
                     {
                         keyword_names.extract()->initialize_item_unchecked(
-                            kw_arg_idx++, av.constants[arg].value());
+                            thread, kw_arg_idx++, av.constants[arg].value());
                     }
                 }
                 assert(kw_arg_idx == n_kw_args);
@@ -2568,7 +2570,7 @@ namespace cl
             for(size_t idx = 0; idx < aliases.size(); ++idx)
             {
                 fromlist.extract()->initialize_item_unchecked(
-                    idx, av.constants[aliases[idx]]);
+                    thread, idx, av.constants[aliases[idx]]);
             }
             return code_obj->allocate_constant(fromlist.raw_value());
         }
@@ -2577,7 +2579,7 @@ namespace cl
         {
             TValue<Tuple> fromlist = thread->make_object_value<Tuple>(1);
             fromlist.extract()->initialize_item_unchecked(
-                0, interned_string(thread, L"*").raw_value());
+                thread, 0, interned_string(thread, L"*").raw_value());
             return code_obj->allocate_constant(fromlist.raw_value());
         }
 
@@ -4016,16 +4018,18 @@ namespace cl
             av.kinds[node_idx].node_kind == AstNodeKind::EXPRESSION_LAMBDA;
         AstChildren param_children =
             CL_TRY(supported_runtime_parameter_order(av, children[0]));
-        Scope *local_scope = make_internal_raw<Scope>(code_obj->local_scope());
+        Scope *local_scope =
+            make_internal_raw<Scope>(thread, code_obj->local_scope());
         const ScopeAnalysis &scope = scopes.scopes_by_body.at(children[1]);
-        install_scope_layout(*local_scope, scope);
+        install_scope_layout(thread, *local_scope, scope);
         TValue<String> function_name =
             is_lambda
                 ? interned_string(thread, L"<lambda>")
                 : TValue<String>::from_value_assumed(av.constants[node_idx]);
-        CodeObjectBuilder fun_obj(
-            av.compilation_unit, code_obj->defining_module(), local_scope,
-            function_name, is_lambda ? av.source_offsets[node_idx] : 0);
+        CodeObjectBuilder fun_obj(thread, av.compilation_unit,
+                                  code_obj->defining_module(), local_scope,
+                                  function_name,
+                                  is_lambda ? av.source_offsets[node_idx] : 0);
         fun_obj.set_lexical_qualname(
             materialize_qualname(scope, function_name));
 
@@ -4081,10 +4085,11 @@ namespace cl
         AstChildren children = av.children[node_idx];
         uint32_t source_offset = av.source_offsets[node_idx];
         int32_t body_idx = children[1];
-        Scope *local_scope = make_internal_raw<Scope>(code_obj->local_scope());
+        Scope *local_scope =
+            make_internal_raw<Scope>(thread, code_obj->local_scope());
         const ScopeAnalysis &scope = scopes.scopes_by_body.at(body_idx);
-        install_scope_layout(*local_scope, scope);
-        CodeObjectBuilder class_obj(av.compilation_unit,
+        install_scope_layout(thread, *local_scope, scope);
+        CodeObjectBuilder class_obj(thread, av.compilation_unit,
                                     code_obj->defining_module(), local_scope,
                                     code_obj->name());
         class_obj.set_lexical_qualname(
@@ -4157,7 +4162,7 @@ namespace cl
         TValue<ModuleObject> defining_module =
             TValue<ModuleObject>::from_oop(module);
         CodeObjectBuilder module_obj(
-            av.compilation_unit, defining_module, nullptr,
+            thread, av.compilation_unit, defining_module, nullptr,
             TValue<String>::from_value_assumed(module->get_name_binding()));
         AstCodegen builder(thread, av, &module_obj, scopes, av.root_node,
                            language_mode, result_mode);

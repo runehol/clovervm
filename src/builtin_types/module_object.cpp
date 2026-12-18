@@ -201,8 +201,7 @@ namespace cl
             return ModuleBuiltinsLookup::module(builtins_module, cell);
         }
 
-        cell = create_module_builtins_validity_cell_slow();
-        builtins_module->attach_dependent_lookup_validity_cell(cell);
+        cell = create_module_builtins_validity_cell_slow(builtins_module);
         return ModuleBuiltinsLookup::module(builtins_module, cell);
     }
 
@@ -216,17 +215,21 @@ namespace cl
         return cell;
     }
 
-    ValidityCell *ModuleObject::create_module_builtins_validity_cell_slow()
+    ValidityCell *ModuleObject::create_module_builtins_validity_cell_slow(
+        ModuleObject *builtins_module)
     {
         auto *thread = active_thread();
         auto *cell = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
         barrier_store<BarrierStrategy::OwnerOnly>(
             thread, this, &ModuleObject::module_builtins_validity_cell, cell);
+        builtins_module->attach_dependent_lookup_validity_cell(thread, cell);
         return cell;
     }
 
-    void ModuleObject::attach_dependent_lookup_validity_cell(ValidityCell *cell)
+    void
+    ModuleObject::attach_dependent_lookup_validity_cell(ThreadState *thread,
+                                                        ValidityCell *cell)
     {
         assert(cell != nullptr);
         assert(cell->is_valid());
@@ -240,12 +243,12 @@ namespace cl
                 attached_dependent_lookup_validity_cells[idx];
             if(!attached_cell->is_valid())
             {
-                attached_dependent_lookup_validity_cells.set(idx, cell);
+                attached_dependent_lookup_validity_cells.set(thread, idx, cell);
                 return;
             }
         }
 
-        attached_dependent_lookup_validity_cells.push_back(this, cell);
+        attached_dependent_lookup_validity_cells.push_back(thread, this, cell);
     }
 
     static void invalidate_attached_cells(HeapPtrArray<ValidityCell> &cells)

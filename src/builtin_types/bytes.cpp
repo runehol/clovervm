@@ -1062,13 +1062,13 @@ namespace cl
                piece->size == bytes_view(source.value()).size() &&
                thread->class_of_value(self) ==
                    thread->get_machine()->bytes_class())
-                result.extract()->append(self);
+                result.extract()->append(thread, self);
             else
             {
                 StackRoot<TValue<Bytes>> part(
                     thread, copy_bytes_piece(thread, source.value(),
                                              {piece->start, piece->size}));
-                result.extract()->append(part.raw_value());
+                result.extract()->append(thread, part.raw_value());
             }
             start = piece->next;
         }
@@ -1171,13 +1171,13 @@ namespace cl
                source.extract()->get_shape()->get_class() ==
                    thread->get_machine()->bytes_class())
             {
-                result.extract()->append(source.raw_value());
+                result.extract()->append(thread, source.raw_value());
             }
             else
             {
                 StackRoot<TValue<Bytes>> part(
                     thread, copy_bytes_piece(thread, source.value(), piece));
-                result.extract()->append(part.raw_value());
+                result.extract()->append(thread, part.raw_value());
             }
         }
         return result.raw_value();
@@ -1231,25 +1231,28 @@ namespace cl
             {
                 if(idx == original)
                     result.extract()->initialize_item_unchecked(
-                        idx, source.raw_value());
+                        thread, idx, source.raw_value());
                 else
                     result.extract()->initialize_item_unchecked(
-                        idx, copy_bytes_piece(thread, source.value(), {0, 0})
-                                 .raw_value());
+                        thread, idx,
+                        copy_bytes_piece(thread, source.value(), {0, 0})
+                            .raw_value());
             }
         }
         else
         {
             result.extract()->initialize_item_unchecked(
-                0, copy_bytes_piece(thread, source.value(), {0, found})
-                       .raw_value());
+                thread, 0,
+                copy_bytes_piece(thread, source.value(), {0, found})
+                    .raw_value());
             result.extract()->initialize_item_unchecked(
-                1, separator_owner.value());
+                thread, 1, separator_owner.value());
             result.extract()->initialize_item_unchecked(
-                2, copy_bytes_piece(
-                       thread, source.value(),
-                       {found + sep_size, source_size - found - sep_size})
-                       .raw_value());
+                thread, 2,
+                copy_bytes_piece(
+                    thread, source.value(),
+                    {found + sep_size, source_size - found - sep_size})
+                    .raw_value());
         }
         return result.raw_value();
     }
@@ -1896,24 +1899,25 @@ namespace cl
         StackRoot<TValue<Tuple>> bytes_new_defaults(
             thread, thread->make_object_value<Tuple>(1));
         bytes_new_defaults.extract()->initialize_item_unchecked(
-            0, thread->make_object_value<Bytes>(std::span<const uint8_t>{})
-                   .raw_value());
+            thread, 0,
+            thread->make_object_value<Bytes>(std::span<const uint8_t>{})
+                .raw_value());
         StackRoot<TValue<Tuple>> bytes_start_end_defaults(
             thread, thread->make_object_value<Tuple>(2));
         bytes_start_end_defaults.extract()->initialize_item_unchecked(
-            0, Value::None());
+            thread, 0, Value::None());
         bytes_start_end_defaults.extract()->initialize_item_unchecked(
-            1, Value::None());
+            thread, 1, Value::None());
         StackRoot<TValue<Tuple>> bytes_replace_defaults(
             thread, thread->make_object_value<Tuple>(1));
         bytes_replace_defaults.extract()->initialize_item_unchecked(
-            0, Value::from_smi(-1));
+            thread, 0, Value::from_smi(-1));
         StackRoot<TValue<Tuple>> bytes_split_defaults(
             thread, thread->make_object_value<Tuple>(2));
         bytes_split_defaults.extract()->initialize_item_unchecked(
-            0, Value::None());
+            thread, 0, Value::None());
         bytes_split_defaults.extract()->initialize_item_unchecked(
-            1, Value::from_smi(-1));
+            thread, 1, Value::from_smi(-1));
         static constexpr const wchar_t *split_names[] = {L"sep", L"maxsplit"};
         static constexpr const wchar_t *prefix_start_end_names[] = {
             L"prefix", L"start", L"end"};
@@ -1927,10 +1931,11 @@ namespace cl
                                                            L"count"};
         StackRoot<TValue<Tuple>> strip_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        strip_defaults.extract()->initialize_item_unchecked(0, Value::None());
+        strip_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                            Value::None());
         StackRoot<TValue<Tuple>> tab_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        tab_defaults.extract()->initialize_item_unchecked(0,
+        tab_defaults.extract()->initialize_item_unchecked(thread, 0,
                                                           Value::from_smi(8));
         static constexpr const wchar_t *tab_names[] = {L"tabsize"};
         StackRoot<TValue<Tuple>> padding_defaults(
@@ -1939,7 +1944,7 @@ namespace cl
             thread->make_object_value<Bytes>(TValue<SMI>::from_smi(1));
         space.extract()->data[0] = ' ';
         padding_defaults.extract()->initialize_item_unchecked(
-            0, space.raw_value());
+            thread, 0, space.raw_value());
         BuiltinIntrinsicMethod methods[] = {
             with_defaults(
                 builtin_intrinsic_method(

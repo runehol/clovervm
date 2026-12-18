@@ -494,7 +494,7 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
     cl::Borrowed<> alias_view(&alias);
     cl::StackHeapRoot<cl::List> list(&thread,
                                      thread.make_object_raw<cl::List>());
-    list->append(cl::Value::from_oop(local));
+    list->append(context.thread(), cl::Value::from_oop(local));
     auto &departed = vm.make_new_thread()->young_heap_for_testing();
     auto *other = make_young(departed, 2.5);
     cl::StackRoot<cl::TValue<cl::Float>> other_root(
@@ -608,7 +608,7 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
     ASSERT_NE(nullptr, program.get());
     auto make_class = [&](const wchar_t *name, cl::ClassObject *parent) {
         return thread->make_internal_raw<cl::ClassObject>(
-            thread->get_machine(),
+            thread,
             cl::TValue<cl::String>(
                 vm.get_or_create_interned_string_value(name)),
             2, parent, cl::NativeLayoutId::Instance);
@@ -792,7 +792,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
     auto first_name = vm.get_or_create_interned_string_value(L"first");
     auto second_name = vm.get_or_create_interned_string_value(L"second");
     auto *cls = thread.make_internal_raw<cl::ClassObject>(
-        thread.get_machine(), class_name, inline_capacity, vm.object_class(),
+        &thread, class_name, inline_capacity, vm.object_class(),
         cl::NativeLayoutId::Instance);
     auto *instance = thread.make_internal_raw<cl::Instance>(cls);
     cl::StackRoot<> cell(&thread, cl::Value::from_oop(instance));
@@ -870,7 +870,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     cl::TValue<cl::String> class_name =
         vm.get_or_create_interned_string_value(L"ShapeTrace");
     cl::ClassObject *cls = thread.make_internal_raw<cl::ClassObject>(
-        thread.get_machine(), class_name, 2, vm.object_class(),
+        &thread, class_name, 2, vm.object_class(),
         cl::NativeLayoutId::Instance);
     cl::TValue<cl::String> latent_name =
         thread.make_object_value<cl::String>(L"trace-latent");
@@ -974,12 +974,12 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
     ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
 
     auto *list = thread.make_object_raw<cl::List>();
-    list->reserve(2);
+    list->reserve(&thread, 2);
     const std::array values{
         cl::test::make_stable_test_code(thread).raw_value(),
         cl::test::make_stable_test_code(thread).raw_value()};
     for(cl::Value value: values)
-        list->append(value);
+        list->append(&thread, value);
 
     auto find_backing = [list] {
         cl::ValueArrayBacking *backing = nullptr;
@@ -997,7 +997,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
     cl::ValueArrayBacking *retired(find_backing());
     ASSERT_NE(nullptr, retired);
     constexpr size_t replacement_capacity = 8;
-    list->reserve(replacement_capacity);
+    list->reserve(&thread, replacement_capacity);
     cl::ValueArrayBacking *replacement = find_backing();
     ASSERT_NE(nullptr, replacement);
     ASSERT_NE(retired, replacement);
@@ -1069,7 +1069,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
 
     auto class_name = vm.get_or_create_interned_string_value(L"OverflowTrace");
     auto *cls = thread.make_internal_raw<cl::ClassObject>(
-        thread.get_machine(), class_name, 1, vm.object_class(),
+        &thread, class_name, 1, vm.object_class(),
         cl::NativeLayoutId::Instance);
     cl::StackHeapRoot<cl::Instance> cell(
         &thread, thread.make_internal_raw<cl::Instance>(cls));
@@ -1168,8 +1168,7 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
     auto &vm = context.vm();
     auto name = vm.get_or_create_interned_string_value(L"WideOverflow");
     auto *cls = thread->make_internal_raw<ClassObject>(
-        thread->get_machine(), name, 0, vm.object_class(),
-        NativeLayoutId::Instance);
+        thread, name, 0, vm.object_class(), NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         thread, thread->make_internal_value<Instance>(cls));
 

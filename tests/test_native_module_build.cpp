@@ -330,8 +330,8 @@ run_import()
     ASSERT_NE(nullptr, importer);
     auto *first = thread->make_object_raw<List>();
     auto *second = thread->make_object_raw<List>();
-    first->append(Value::from_oop(second));
-    second->append(Value::from_oop(first));
+    first->append(thread, Value::from_oop(second));
+    second->append(thread, Value::from_oop(first));
 
     struct Observation
     {

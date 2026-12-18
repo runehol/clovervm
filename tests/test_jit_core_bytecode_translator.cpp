@@ -1675,8 +1675,8 @@ namespace cl::jit
         {
             test::VmTestContext context;
             ThreadState::ActivationScope activation(context.thread());
-            Scope *scope =
-                context.vm().make_immortal_internal_raw<Scope>(nullptr);
+            Scope *scope = context.vm().make_immortal_internal_raw<Scope>(
+                context.thread(), nullptr);
             auto name = context.vm().get_or_create_interned_string_value(
                 L"<expanded-fallback>");
             CodeObjectBuilder code(&context.vm(), nullptr,

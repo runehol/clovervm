@@ -27,7 +27,8 @@ TEST(HeapPtr, ScopeUsesDirectHeapPointerHandle)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    Scope *scope = context.thread()->make_internal_raw<Scope>(nullptr);
+    Scope *scope =
+        context.thread()->make_internal_raw<Scope>(context.thread(), nullptr);
 
     HeapPtr<Scope> scope_ptr(scope);
 
@@ -52,7 +53,8 @@ TEST(HeapPtr, WrappedPointersCopyAndClearIndependently)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Scope *scope = context.thread()->make_internal_raw<Scope>(nullptr);
+    Scope *scope =
+        context.thread()->make_internal_raw<Scope>(context.thread(), nullptr);
     HeapPtr<Scope> pointer(scope);
     MemberHeapPtr<Scope> member;
     member = pointer;

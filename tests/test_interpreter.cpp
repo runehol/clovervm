@@ -451,15 +451,15 @@ TEST(Interpreter, is_instance_of_known_class_follows_mro)
     StackHeapRoot<ClassObject> base(
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), base_name, 2, test_context.vm().object_class(),
-            NativeLayoutId::Instance));
+            test_context.thread(), base_name, 2,
+            test_context.vm().object_class(), NativeLayoutId::Instance));
     ClassObject *child = test_context.thread()->make_internal_raw<ClassObject>(
-        &test_context.vm(), child_name, 2, base.get(),
+        test_context.thread(), child_name, 2, base.get(),
         NativeLayoutId::Instance);
     StackHeapRoot<ClassObject> sibling(
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), sibling_name, 2,
+            test_context.thread(), sibling_name, 2,
             test_context.vm().object_class(), NativeLayoutId::Instance));
     StackHeapRoot<Instance> obj(
         test_context.thread(),
@@ -2445,8 +2445,10 @@ class OnlyEq(Plain):
         ASSERT_TRUE(has_native_layout<ClassObject>(cls));
         auto tuple = context.thread()->make_internal_value<Tuple>(
             cls.get_ptr<ClassObject>(), 2);
-        tuple.extract()->initialize_item_unchecked(0, Value::from_smi(1));
-        tuple.extract()->initialize_item_unchecked(1, Value::from_smi(2));
+        tuple.extract()->initialize_item_unchecked(context.thread(), 0,
+                                                   Value::from_smi(1));
+        tuple.extract()->initialize_item_unchecked(context.thread(), 1,
+                                                   Value::from_smi(2));
         values[idx] = tuple.raw_value();
     }
     CodeObject *checks = context.compile_file(LR"py(
@@ -2525,14 +2527,16 @@ TEST(Interpreter, sequence_search_methods_bypass_subclass_storage_overrides)
     StackRoot<TValue<List>> list(
         test_context.thread(), test_context.thread()->make_internal_value<List>(
                                    native_list_class.extract()));
-    list.extract()->append(Value::from_smi(7));
-    list.extract()->append(Value::from_smi(8));
+    list.extract()->append(test_context.thread(), Value::from_smi(7));
+    list.extract()->append(test_context.thread(), Value::from_smi(8));
     StackRoot<TValue<Tuple>> tuple(
         test_context.thread(),
         test_context.thread()->make_internal_value<Tuple>(
             native_tuple_class.extract(), 2));
-    tuple.extract()->initialize_item_unchecked(0, Value::from_smi(7));
-    tuple.extract()->initialize_item_unchecked(1, Value::from_smi(8));
+    tuple.extract()->initialize_item_unchecked(test_context.thread(), 0,
+                                               Value::from_smi(7));
+    tuple.extract()->initialize_item_unchecked(test_context.thread(), 1,
+                                               Value::from_smi(8));
     CodeObject *checks =
         test_context.compile_file(L"assert xs.count(7.0) == 1\n"
                                   L"assert xs.index(8.0) == 1\n"
@@ -4214,11 +4218,11 @@ TEST(Interpreter, del_attr_deletes_instance_property_and_caches_plan)
     ASSERT_EQ(1u,
               function_code->inline_caches.attribute_mutation_caches.size());
 
-    StackHeapRoot<ClassObject> cls(
-        thread,
-        thread->make_internal_raw<ClassObject>(
-            thread->get_machine(), interned_string(thread, L"Cls"), 2,
-            test_context.vm().object_class(), NativeLayoutId::Instance));
+    StackHeapRoot<ClassObject> cls(thread,
+                                   thread->make_internal_raw<ClassObject>(
+                                       thread, interned_string(thread, L"Cls"),
+                                       2, test_context.vm().object_class(),
+                                       NativeLayoutId::Instance));
     StackHeapRoot<Instance> first(
         thread, thread->make_internal_raw<Instance>(cls.get()));
     ASSERT_TRUE(first
@@ -4278,7 +4282,7 @@ TEST(Interpreter, del_attr_missing_attribute_raises_attribute_error)
     StackHeapRoot<CodeObject> call_code(
         thread, test_context.compile_file(L"clear(obj)\n"));
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
-        thread->get_machine(), interned_string(thread, L"Cls"), 2,
+        thread, interned_string(thread, L"Cls"), 2,
         test_context.vm().object_class(), NativeLayoutId::Instance);
     Instance *obj = thread->make_internal_raw<Instance>(cls);
     store_global_to_module_for_test(test_context, call_code.get(), L"clear",
@@ -5535,15 +5539,16 @@ def read_dynamic(obj):
     StackHeapRoot<ClassObject> meta{
         context.thread(),
         context.thread()->make_internal_raw<ClassObject>(
-            &context.vm(), context.vm().type_class(),
+            context.thread(), context.vm().type_class(),
             interned_string(context.thread(), L"Meta"),
             ClassObject::class_inline_storage_slot_count,
             context.vm().type_class(), NativeLayoutId::ClassObject)};
     StackHeapRoot<ClassObject> cls{
         context.thread(),
         context.thread()->make_internal_raw<ClassObject>(
-            &context.vm(), meta.get(), interned_string(context.thread(), L"C"),
-            2, context.vm().object_class(), NativeLayoutId::Instance)};
+            context.thread(), meta.get(),
+            interned_string(context.thread(), L"C"), 2,
+            context.vm().object_class(), NativeLayoutId::Instance)};
     ASSERT_TRUE(meta->set_own_property(context.thread(),
                                        interned_string(context.thread(), L"x"),
                                        global(L"descriptor"))
@@ -6102,17 +6107,17 @@ TEST(Interpreter, cached_class_chain_attribute_read_observes_mro_mutations)
     StackHeapRoot<ClassObject> base{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), base_name, 4, test_context.vm().object_class(),
-            NativeLayoutId::Instance)};
+            test_context.thread(), base_name, 4,
+            test_context.vm().object_class(), NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> mid{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), mid_name, 4, base.get(),
+            test_context.thread(), mid_name, 4, base.get(),
             NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> leaf{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), leaf_name, 4, mid.get(),
+            test_context.thread(), leaf_name, 4, mid.get(),
             NativeLayoutId::Instance)};
     StackHeapRoot<Instance> obj{
         test_context.thread(),
@@ -6190,17 +6195,17 @@ TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
     StackHeapRoot<ClassObject> base{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), base_name, 4, test_context.vm().object_class(),
-            NativeLayoutId::Instance)};
+            test_context.thread(), base_name, 4,
+            test_context.vm().object_class(), NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> mid{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), mid_name, 4, base.get(),
+            test_context.thread(), mid_name, 4, base.get(),
             NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> leaf{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), leaf_name, 4, mid.get(),
+            test_context.thread(), leaf_name, 4, mid.get(),
             NativeLayoutId::Instance)};
     StackHeapRoot<Instance> obj{
         test_context.thread(),
@@ -6302,17 +6307,17 @@ TEST(Interpreter, cached_attribute_stores_invalidate_class_chain_reads)
     StackHeapRoot<ClassObject> base{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), base_name, 4, test_context.vm().object_class(),
-            NativeLayoutId::Instance)};
+            test_context.thread(), base_name, 4,
+            test_context.vm().object_class(), NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> mid{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), mid_name, 4, base.get(),
+            test_context.thread(), mid_name, 4, base.get(),
             NativeLayoutId::Instance)};
     StackHeapRoot<ClassObject> leaf{
         test_context.thread(),
         test_context.thread()->make_internal_raw<ClassObject>(
-            &test_context.vm(), leaf_name, 4, mid.get(),
+            test_context.thread(), leaf_name, 4, mid.get(),
             NativeLayoutId::Instance)};
     StackHeapRoot<Instance> obj{
         test_context.thread(),
@@ -7563,7 +7568,7 @@ TEST(Interpreter, call_clovervm_method_binds_class_function_receiver)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
+        test_context.thread(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         test_context.thread(),
@@ -7593,7 +7598,7 @@ TEST(Interpreter, call_clovervm_method_calls_unbound_own_function)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
+        test_context.thread(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         test_context.thread(),
@@ -7624,7 +7629,7 @@ TEST(Interpreter, call_clovervm_method_uses_function_call_adaptation)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
+        test_context.thread(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         test_context.thread(),
@@ -7661,7 +7666,7 @@ TEST(Interpreter, value_repr_uses_special_method_lookup)
     TValue<String> dunder_repr_name(
         test_context.vm().get_or_create_interned_string_value(L"__repr__"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
+        test_context.thread(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         test_context.thread(),
@@ -7777,10 +7782,10 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
     StackRoot<TValue<List>> list(
         test_context.thread(),
         test_context.thread()->make_object_value<List>());
-    list.extract()->append(Value::from_smi(42));
-    list.extract()->append(Value::True());
-    list.extract()->append(Value::None());
-    list.extract()->append(string.raw_value());
+    list.extract()->append(test_context.thread(), Value::from_smi(42));
+    list.extract()->append(test_context.thread(), Value::True());
+    list.extract()->append(test_context.thread(), Value::None());
+    list.extract()->append(test_context.thread(), string.raw_value());
     expect_method_string(list.raw_value(), dunder_repr_name,
                          L"[42, True, None, 'a\\'b\\n']");
     expect_method_string(list.raw_value(), dunder_str_name,
@@ -7790,19 +7795,22 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
     expect_method_string(Value::from_oop(empty_tuple), dunder_repr_name, L"()");
 
     Tuple *singleton_tuple = test_context.thread()->make_object_raw<Tuple>(1);
-    singleton_tuple->initialize_item_unchecked(0, Value::from_smi(42));
+    singleton_tuple->initialize_item_unchecked(test_context.thread(), 0,
+                                               Value::from_smi(42));
     expect_method_string(Value::from_oop(singleton_tuple), dunder_repr_name,
                          L"(42,)");
 
     Tuple *tuple = test_context.thread()->make_object_raw<Tuple>(2);
-    tuple->initialize_item_unchecked(0, Value::from_smi(42));
-    tuple->initialize_item_unchecked(1, string.raw_value());
+    tuple->initialize_item_unchecked(test_context.thread(), 0,
+                                     Value::from_smi(42));
+    tuple->initialize_item_unchecked(test_context.thread(), 1,
+                                     string.raw_value());
     expect_method_string(Value::from_oop(tuple), dunder_str_name,
                          L"(42, 'a\\'b\\n')");
 
     StackRoot<TValue<Dict>> dict_owner(
         test_context.thread(),
-        test_context.thread()->make_object_value<Dict>());
+        test_context.thread()->make_object_value<Dict>(test_context.thread()));
     Dict *dict = dict_owner.extract();
     TValue<String> alpha =
         test_context.vm().get_or_create_interned_string_value(L"alpha");
@@ -7826,7 +7834,8 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
     expect_method_string(dict_owner.raw_value(), dunder_str_name,
                          L"{'alpha': 1, 'beta': True}");
 
-    Dict *reordered_dict = test_context.thread()->make_object_raw<Dict>();
+    Dict *reordered_dict =
+        test_context.thread()->make_object_raw<Dict>(test_context.thread());
     ASSERT_FALSE(
         reordered_dict
             ->set_item_for_str(test_context.thread(), beta, Value::True())
@@ -7841,7 +7850,7 @@ TEST(Interpreter, call_clovervm_method_calls_builtin_repr_methods)
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"Plain"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
+        test_context.thread(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         test_context.thread(),
@@ -7861,7 +7870,7 @@ TEST(Interpreter, call_clovervm_method_reports_missing_method)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
+        test_context.thread(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance =
         test_context.thread()->make_internal_raw<Instance>(cls);
@@ -7885,7 +7894,7 @@ TEST(Interpreter, call_clovervm_method_reports_non_callable_method)
     TValue<String> method_name(
         test_context.vm().get_or_create_interned_string_value(L"method"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
+        test_context.thread(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     Instance *instance =
         test_context.thread()->make_internal_raw<Instance>(cls);
@@ -7940,10 +7949,11 @@ TEST(Interpreter, builtin_intrinsic_method_defaults_are_used)
     TValue<String> class_name(
         test_context.vm().get_or_create_interned_string_value(L"Builtin"));
     ClassObject *cls = test_context.thread()->make_internal_raw<ClassObject>(
-        &test_context.vm(), class_name, 2, test_context.vm().object_class(),
+        test_context.thread(), class_name, 2, test_context.vm().object_class(),
         NativeLayoutId::Instance);
     TValue<Tuple> defaults = test_context.thread()->make_object_value<Tuple>(1);
-    defaults.extract()->initialize_item_unchecked(0, Value::from_smi(30));
+    defaults.extract()->initialize_item_unchecked(test_context.thread(), 0,
+                                                  Value::from_smi(30));
     BuiltinIntrinsicMethod methods[] = {with_defaults(
         builtin_intrinsic_method(L"add3", native_add_three), defaults)};
     ASSERT_TRUE(install_builtin_intrinsic_methods(&test_context.vm(), cls,
@@ -9894,14 +9904,15 @@ class E(Exception): pass
     StackRoot<TValue<List>> xs(
         context.thread(),
         context.thread()->make_internal_value<List>(cls(L"L")));
-    xs.extract()->append(Value::from_smi(7));
+    xs.extract()->append(context.thread(), Value::from_smi(7));
     StackRoot<TValue<Tuple>> ys(
         context.thread(),
         context.thread()->make_internal_value<Tuple>(cls(L"T"), 1));
-    ys.extract()->initialize_item_unchecked(0, Value::from_smi(8));
-    StackRoot<TValue<Dict>> ds(
-        context.thread(),
-        context.thread()->make_internal_value<Dict>(cls(L"D")));
+    ys.extract()->initialize_item_unchecked(context.thread(), 0,
+                                            Value::from_smi(8));
+    StackRoot<TValue<Dict>> ds(context.thread(),
+                               context.thread()->make_internal_value<Dict>(
+                                   cls(L"D"), context.thread()));
     ASSERT_FALSE(
         ds.extract()
             ->set_item(context.thread(),
@@ -11525,7 +11536,7 @@ TEST(Interpreter,
     }
     Value receiver = tuple->item_unchecked(0);
     auto selected = walk_truthiness_for_test(context, receiver);
-    receiver.get_ptr<List>()->append(Value::from_smi(1));
+    receiver.get_ptr<List>()->append(context.thread(), Value::from_smi(1));
     EXPECT_TRUE(selected.cache_entry.matches_unary(receiver));
     auto after = walk_truthiness_for_test(context, receiver);
     EXPECT_EQ(selected.cache_entry.function, after.cache_entry.function);
@@ -11860,7 +11871,8 @@ make_method_load_test_code(test::VmTestContext &context,
         context.vm().get_or_create_interned_string_value(L"<method-load>");
     CodeObjectBuilder builder(
         &context.vm(), nullptr, context.vm().global_builtins_module(),
-        context.thread()->make_internal_raw<Scope>(nullptr), name);
+        context.thread()->make_internal_raw<Scope>(context.thread(), nullptr),
+        name);
     builder.configure_positional_function(2);
     uint32_t load_pc;
     uint32_t pair_reg;
@@ -12075,7 +12087,7 @@ with_property = WithProperty()
         context.vm().get_or_create_interned_string_value(L"<attribute-load>");
     CodeObjectBuilder attr_builder(
         &context.vm(), nullptr, context.vm().global_builtins_module(),
-        thread->make_internal_raw<Scope>(nullptr), name);
+        thread->make_internal_raw<Scope>(thread, nullptr), name);
     attr_builder.configure_positional_function(1);
     uint8_t attr_name =
         attr_builder.allocate_constant(interned_string(thread, L"method"))
@@ -12268,9 +12280,9 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
     ThreadState *thread = context.thread();
     auto name =
         context.vm().get_or_create_interned_string_value(L"<method-call>");
-    CodeObjectBuilder builder(&context.vm(), nullptr,
-                              context.vm().global_builtins_module(),
-                              thread->make_internal_raw<Scope>(nullptr), name);
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(),
+        thread->make_internal_raw<Scope>(thread, nullptr), name);
     builder.configure_positional_function(attribute.has_value() ? 1 : 2);
 
     uint32_t call_pc;
@@ -12305,7 +12317,7 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
             StackRoot<TValue<Tuple>> names(thread,
                                            thread->make_object_value<Tuple>(1));
             names.extract()->initialize_item_unchecked(
-                0, interned_string(thread, L"flag").raw_value());
+                thread, 0, interned_string(thread, L"flag").raw_value());
             uint8_t names_idx =
                 builder.allocate_constant(names.value().raw_value()).value();
             builder.emit_lda_smi(0, 13).value();
@@ -14080,7 +14092,8 @@ static CodeObjectBuilder make_cell_test_builder(test::VmTestContext &context)
         context.vm().get_or_create_interned_string_value(L"<cell-test>");
     CodeObjectBuilder builder(
         &context.vm(), nullptr, context.vm().global_builtins_module(),
-        context.thread()->make_internal_raw<Scope>(nullptr), name);
+        context.thread()->make_internal_raw<Scope>(context.thread(), nullptr),
+        name);
     builder.configure_positional_function(1);
     return builder;
 }
@@ -14093,7 +14106,7 @@ TEST(Interpreter, cell_opcodes_box_and_update_slots)
     auto builder = make_cell_test_builder(context);
     uint32_t local =
         builder.get_local_scope_ptr()->register_slot_index_for_write(
-            context.vm().get_or_create_interned_string_value(L"local"));
+            thread, context.vm().get_or_create_interned_string_value(L"local"));
     {
         CodeObjectBuilder::TemporaryReg alias(builder);
         CodeObjectBuilder::TemporaryReg results(builder, 6);
@@ -14163,11 +14176,11 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
             if(binding == Binding::OwnLocalAfterFreeVar)
             {
                 scope->register_slot_index_for_write(
-                    context.vm().get_or_create_interned_string_value(
-                        L"unused_free"));
+                    thread, context.vm().get_or_create_interned_string_value(
+                                L"unused_free"));
             }
             uint32_t slot = scope->register_slot_index_for_write(
-                context.vm().get_or_create_interned_string_value(L"x"));
+                thread, context.vm().get_or_create_interned_string_value(L"x"));
             StackRoot<TValue<Cell>> cell(
                 thread, thread->make_object_value<Cell>(Value::not_present()));
             StackRoot<Optional<TValue<Tuple>>> closure(
@@ -14177,7 +14190,8 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
                 builder.set_n_freevars(1);
                 StackRoot<TValue<Tuple>> cells(
                     thread, thread->make_object_value<Tuple>(1));
-                cells.extract()->initialize_item_unchecked(0, cell.raw_value());
+                cells.extract()->initialize_item_unchecked(thread, 0,
+                                                           cell.raw_value());
                 closure = Optional<TValue<Tuple>>::some(cells.value());
             }
             if(binding == Binding::FreeVar)
@@ -14235,9 +14249,9 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
     auto builder = make_cell_test_builder(context);
     Scope *scope = builder.get_local_scope_ptr();
     uint32_t first_free = scope->register_slot_index_for_write(
-        context.vm().get_or_create_interned_string_value(L"first"));
+        thread, context.vm().get_or_create_interned_string_value(L"first"));
     uint32_t second_free = scope->register_slot_index_for_write(
-        context.vm().get_or_create_interned_string_value(L"second"));
+        thread, context.vm().get_or_create_interned_string_value(L"second"));
     builder.set_n_freevars(2);
     builder.function_signature().first_default_slot = 0;
     builder.function_signature().default_presence_mask = 1;
@@ -14256,7 +14270,8 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
     CodeObject *code = builder.finalize().value();
     StackRoot<TValue<Tuple>> defaults(thread,
                                       thread->make_object_value<Tuple>(1));
-    defaults.extract()->initialize_item_unchecked(0, Value::from_smi(91));
+    defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                  Value::from_smi(91));
 
     StackRoot<Value> functions[] = {{thread, Value::None()},
                                     {thread, Value::None()}};
@@ -14268,7 +14283,7 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
         {
             auto cell = thread->make_object_value<Cell>(
                 Value::from_smi(10 * index + cell_index));
-            closure.extract()->initialize_item_unchecked(cell_index,
+            closure.extract()->initialize_item_unchecked(thread, cell_index,
                                                          cell.raw_value());
         }
 
@@ -14409,14 +14424,14 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         auto method =
             interned_string(thread, is_init ? L"__init__" : L"__new__");
         auto captured_name = interned_string(thread, L"captured");
-        auto *scope = thread->make_internal_raw<Scope>(nullptr);
+        auto *scope = thread->make_internal_raw<Scope>(thread, nullptr);
         CodeObjectBuilder builder(&context.vm(), nullptr,
                                   module->get_defining_module(), scope, method);
         builder.configure_positional_function(2);
         builder.function_signature().first_default_slot = 1;
         builder.function_signature().default_presence_mask = 1;
         uint32_t captured_slot =
-            scope->register_slot_index_for_write(captured_name);
+            scope->register_slot_index_for_write(thread, captured_name);
         builder.set_n_freevars(1);
         builder.emit_copy_free_vars(0).value();
         {
@@ -14443,10 +14458,12 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         StackRoot<TValue<Tuple>> closure(thread,
                                          thread->make_object_value<Tuple>(1));
         auto cell = thread->make_object_value<Cell>(Value::from_smi(37));
-        closure.extract()->initialize_item_unchecked(0, cell.raw_value());
+        closure.extract()->initialize_item_unchecked(thread, 0,
+                                                     cell.raw_value());
         StackRoot<TValue<Tuple>> defaults(thread,
                                           thread->make_object_value<Tuple>(1));
-        defaults.extract()->initialize_item_unchecked(0, Value::from_smi(73));
+        defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                      Value::from_smi(73));
         StackRoot<TValue<Function>> target(
             thread, thread->make_object_value<Function>(
                         TValue<CodeObject>::from_oop(target_code.get()),
