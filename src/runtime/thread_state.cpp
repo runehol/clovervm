@@ -366,7 +366,7 @@ namespace cl
     {
         Value callable;
         Value self;
-        if(!load_method(receiver, name, callable, self))
+        if(!load_method(this, receiver, name, callable, self))
         {
             return set_pending_builtin_exception_none(L"AttributeError");
         }

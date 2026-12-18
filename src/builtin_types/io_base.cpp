@@ -54,7 +54,7 @@ namespace cl
                 // Like object.__new__, permit arguments for a subclass whose
                 // initializer consumes them. Bare bases accept no arguments.
                 auto init = resolve_attr_read_descriptor(
-                    cls, interned_string(thread, L"__init__"));
+                    thread, cls, interned_string(thread, L"__init__"));
                 if(!init.is_found())
                     return thread->set_pending_builtin_exception_string(
                         L"TypeError", L"IOBase() takes no arguments");

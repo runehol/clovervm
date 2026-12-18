@@ -31,8 +31,9 @@ TEST(Attr, LoadAttrReturnsInstanceOwnPropertyBeforeClassMember)
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
     instance->set_own_property(attr_name, Value::from_smi(2)).value();
 
-    EXPECT_EQ(Value::from_smi(2),
-              load_attr(Value::from_oop(instance), attr_name));
+    EXPECT_EQ(
+        Value::from_smi(2),
+        load_attr(context.thread(), Value::from_oop(instance), attr_name));
 }
 
 TEST(Attr, DataDescriptorReadDescriptorTakesPrecedenceOverInstanceOwnProperty)
@@ -69,8 +70,8 @@ TEST(Attr, DataDescriptorReadDescriptorTakesPrecedenceOverInstanceOwnProperty)
         context.thread()->make_internal_raw<Instance>(owner_cls);
     instance->set_own_property(attr_name, Value::from_smi(7)).value();
 
-    AttributeReadDescriptor read_descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(instance), attr_name);
+    AttributeReadDescriptor read_descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(instance), attr_name);
     ASSERT_TRUE(read_descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::DataDescriptorGet,
               read_descriptor.plan.kind);
@@ -122,8 +123,8 @@ TEST(Attr, NonDataDescriptorReadDescriptorRunsAfterInstanceOwnProperty)
         context.thread()->make_internal_raw<Instance>(owner_cls);
     instance->set_own_property(attr_name, Value::from_smi(7)).value();
 
-    AttributeReadDescriptor read_descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(instance), attr_name);
+    AttributeReadDescriptor read_descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(instance), attr_name);
     ASSERT_TRUE(read_descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::ReceiverSlot, read_descriptor.plan.kind);
     EXPECT_EQ(nullptr, read_descriptor.plan.storage_owner);
@@ -132,8 +133,8 @@ TEST(Attr, NonDataDescriptorReadDescriptorRunsAfterInstanceOwnProperty)
                                                       read_descriptor.plan));
 
     EXPECT_TRUE(instance->delete_own_property(attr_name));
-    read_descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(instance), attr_name);
+    read_descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(instance), attr_name);
     ASSERT_TRUE(read_descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::NonDataDescriptorGet,
               read_descriptor.plan.kind);
@@ -169,8 +170,8 @@ TEST(Attr, InstanceOwnReadDescriptorKeepsClassCacheBlockers)
         context.thread()->make_internal_raw<Instance>(owner_cls);
     instance->set_own_property(attr_name, Value::from_smi(7)).value();
 
-    AttributeReadDescriptor read_descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(instance), attr_name);
+    AttributeReadDescriptor read_descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(instance), attr_name);
 
     ASSERT_TRUE(read_descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::ReceiverSlot, read_descriptor.plan.kind);
@@ -209,8 +210,8 @@ TEST(Attr, InstanceClassReadDescriptorBlocksOnWinningMutableValue)
     Instance *instance =
         context.thread()->make_internal_raw<Instance>(owner_cls);
 
-    AttributeReadDescriptor read_descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(instance), attr_name);
+    AttributeReadDescriptor read_descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(instance), attr_name);
 
     ASSERT_TRUE(read_descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::ReceiverSlot, read_descriptor.plan.kind);
@@ -237,8 +238,8 @@ TEST(Attr, InstanceClassReadDescriptorInvalidatesOnClassContentsWrite)
     EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(7)).value());
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
-    AttributeReadDescriptor descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(instance), attr_name);
+    AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(instance), attr_name);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::ReceiverSlot, descriptor.plan.kind);
@@ -255,8 +256,8 @@ TEST(Attr, InstanceClassReadDescriptorInvalidatesOnClassContentsWrite)
     EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(8)).value());
 
     EXPECT_FALSE(cell->is_valid());
-    descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(instance), attr_name);
+    descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(instance), attr_name);
     ASSERT_TRUE(descriptor.is_cacheable());
     EXPECT_EQ(Value::from_smi(8),
               load_attr_from_plan(Value::from_oop(instance), descriptor.plan));
@@ -282,8 +283,8 @@ TEST(Attr, ClassReadDescriptorUsesCombinedMroValidityCell)
         NativeLayoutId::Instance);
     EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(7)).value());
 
-    AttributeReadDescriptor descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(cls), attr_name);
+    AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(cls), attr_name);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::ReceiverSlot, descriptor.plan.kind);
@@ -325,8 +326,8 @@ TEST(Attr, ClassReadDescriptorMetaclassFallbackReloadsSlot)
         NativeLayoutId::Instance);
     EXPECT_TRUE(meta->set_own_property(attr_name, Value::from_smi(7)).value());
 
-    AttributeReadDescriptor descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(cls), attr_name);
+    AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(cls), attr_name);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::ReceiverSlot, descriptor.plan.kind);
@@ -348,8 +349,8 @@ TEST(Attr, ClassReadDescriptorInvalidatesOnClassContentsWrite)
         cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance);
     EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(7)).value());
 
-    AttributeReadDescriptor descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(cls), attr_name);
+    AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(cls), attr_name);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::ReceiverSlot, descriptor.plan.kind);
@@ -367,7 +368,8 @@ TEST(Attr, ClassReadDescriptorInvalidatesOnClassContentsWrite)
     EXPECT_EQ(
         nullptr,
         cls->current_mro_and_metaclass_mro_shape_and_contents_validity_cell());
-    descriptor = resolve_attr_read_descriptor(Value::from_oop(cls), attr_name);
+    descriptor = resolve_attr_read_descriptor(context.thread(),
+                                              Value::from_oop(cls), attr_name);
     ASSERT_TRUE(descriptor.is_cacheable());
     EXPECT_NE(cell, descriptor.lookup_validity_cell);
     EXPECT_EQ(Value::from_smi(8),
@@ -391,8 +393,8 @@ TEST(Attr, ClassReadDescriptorInvalidatesOnBaseContentsWrite)
         child_name, 2, base, NativeLayoutId::Instance);
     EXPECT_TRUE(base->set_own_property(attr_name, Value::from_smi(7)).value());
 
-    AttributeReadDescriptor descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(child), attr_name);
+    AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(child), attr_name);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::ReceiverSlot, descriptor.plan.kind);
@@ -409,8 +411,8 @@ TEST(Attr, ClassReadDescriptorInvalidatesOnBaseContentsWrite)
 
     EXPECT_FALSE(cell->is_valid());
     EXPECT_EQ(0u, base->attached_mro_shape_and_contents_validity_cell_count());
-    descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(child), attr_name);
+    descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(child), attr_name);
     ASSERT_TRUE(descriptor.is_cacheable());
     EXPECT_NE(cell, descriptor.lookup_validity_cell);
     EXPECT_EQ(Value::from_smi(8),
@@ -436,8 +438,8 @@ TEST(Attr, ClassReadDescriptorInvalidatesOnBaseShapeChange)
         child_name, 2, base, NativeLayoutId::Instance);
     EXPECT_TRUE(base->set_own_property(attr_name, Value::from_smi(7)).value());
 
-    AttributeReadDescriptor descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(child), attr_name);
+    AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(child), attr_name);
 
     ASSERT_TRUE(descriptor.is_found());
     ASSERT_TRUE(descriptor.is_cacheable());
@@ -475,8 +477,8 @@ TEST(Attr, ClassReadDescriptorInvalidatesOnMetaclassContentsWrite)
     EXPECT_TRUE(
         meta->set_own_property(meta_attr_name, Value::from_smi(1)).value());
 
-    AttributeReadDescriptor descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(cls), attr_name);
+    AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(cls), attr_name);
 
     ASSERT_TRUE(descriptor.is_found());
     ASSERT_TRUE(descriptor.is_cacheable());
@@ -510,10 +512,12 @@ TEST(Attr, LoadAttrFallsBackToClassAndBaseMembers)
 
     Instance *instance = context.thread()->make_internal_raw<Instance>(child);
 
-    EXPECT_EQ(Value::from_smi(7),
-              load_attr(Value::from_oop(instance), inherited_name));
-    EXPECT_EQ(Value::from_smi(7),
-              load_attr(Value::from_oop(child), inherited_name));
+    EXPECT_EQ(
+        Value::from_smi(7),
+        load_attr(context.thread(), Value::from_oop(instance), inherited_name));
+    EXPECT_EQ(
+        Value::from_smi(7),
+        load_attr(context.thread(), Value::from_oop(child), inherited_name));
 }
 
 TEST(Attr, LoadAttrOnClassFallsBackToMetaclass)
@@ -535,7 +539,8 @@ TEST(Attr, LoadAttrOnClassFallsBackToMetaclass)
         meta, cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
-    EXPECT_EQ(Value::from_smi(7), load_attr(Value::from_oop(cls), attr_name));
+    EXPECT_EQ(Value::from_smi(7),
+              load_attr(context.thread(), Value::from_oop(cls), attr_name));
 }
 
 TEST(Attr, LoadAttrOnClassPrefersClassPathOverMetaclass)
@@ -558,7 +563,8 @@ TEST(Attr, LoadAttrOnClassPrefersClassPathOverMetaclass)
         NativeLayoutId::Instance);
     cls->set_own_property(attr_name, Value::from_smi(11)).value();
 
-    EXPECT_EQ(Value::from_smi(11), load_attr(Value::from_oop(cls), attr_name));
+    EXPECT_EQ(Value::from_smi(11),
+              load_attr(context.thread(), Value::from_oop(cls), attr_name));
 }
 
 TEST(Attr, LoadAttrClassFallbackContinuesPastLatentDescriptor)
@@ -591,9 +597,11 @@ TEST(Attr, LoadAttrClassFallbackContinuesPastLatentDescriptor)
 
     Instance *instance = context.thread()->make_internal_raw<Instance>(child);
 
+    EXPECT_EQ(
+        Value::from_smi(7),
+        load_attr(context.thread(), Value::from_oop(instance), attr_name));
     EXPECT_EQ(Value::from_smi(7),
-              load_attr(Value::from_oop(instance), attr_name));
-    EXPECT_EQ(Value::from_smi(7), load_attr(Value::from_oop(child), attr_name));
+              load_attr(context.thread(), Value::from_oop(child), attr_name));
 }
 
 TEST(Attr, LoadAttrReturnsDunderClassForObjectBackedValues)
@@ -612,15 +620,18 @@ TEST(Attr, LoadAttrReturnsDunderClassForObjectBackedValues)
     EXPECT_EQ(Value::not_present(),
               instance->get_own_property(dunder_class_name));
     EXPECT_EQ(Value::from_oop(cls),
-              load_attr(Value::from_oop(instance), dunder_class_name));
+              load_attr(context.thread(), Value::from_oop(instance),
+                        dunder_class_name));
 
-    EXPECT_EQ(Value::from_oop(context.vm().type_class()),
-              load_attr(Value::from_oop(cls), dunder_class_name));
+    EXPECT_EQ(
+        Value::from_oop(context.vm().type_class()),
+        load_attr(context.thread(), Value::from_oop(cls), dunder_class_name));
 
     TValue<String> string_value(
         context.vm().get_or_create_interned_string_value(L"hello"));
     EXPECT_EQ(Value::from_oop(context.vm().str_class()),
-              load_attr(string_value.raw_value(), dunder_class_name));
+              load_attr(context.thread(), string_value.raw_value(),
+                        dunder_class_name));
 }
 
 TEST(Attr, BuiltinInstancesExposeDunderClassThroughAttributeLookup)
@@ -664,8 +675,9 @@ TEST(Attr, BuiltinInstancesExposeDunderClassThroughAttributeLookup)
         Object *object = instance.value.get_ptr<Object>();
         EXPECT_EQ(Value::not_present(),
                   object->get_own_property(dunder_class_name));
-        EXPECT_EQ(Value::from_oop(instance.expected_class),
-                  load_attr(instance.value, dunder_class_name));
+        EXPECT_EQ(
+            Value::from_oop(instance.expected_class),
+            load_attr(context.thread(), instance.value, dunder_class_name));
     }
 }
 
@@ -692,8 +704,8 @@ TEST(Attr, InlineValuesExposeDunderClassThroughAttributeLookup)
 
     for(const InlineInstance &instance: instances)
     {
-        AttributeReadDescriptor descriptor =
-            resolve_attr_read_descriptor(instance.value, dunder_class_name);
+        AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+            context.thread(), instance.value, dunder_class_name);
         ASSERT_TRUE(descriptor.is_found());
         EXPECT_FALSE(descriptor.is_cacheable());
         EXPECT_EQ(
@@ -701,8 +713,9 @@ TEST(Attr, InlineValuesExposeDunderClassThroughAttributeLookup)
             descriptor.cache_blockers);
         EXPECT_EQ(Value::from_oop(instance.expected_class),
                   load_attr_from_plan(instance.value, descriptor.plan));
-        EXPECT_EQ(Value::from_oop(instance.expected_class),
-                  load_attr(instance.value, dunder_class_name));
+        EXPECT_EQ(
+            Value::from_oop(instance.expected_class),
+            load_attr(context.thread(), instance.value, dunder_class_name));
     }
 }
 
@@ -742,13 +755,15 @@ TEST(Attr, BuiltinInstancesRejectUnsupportedAttributeWrites)
 
     for(const StackRoot<Value> &instance: instances)
     {
-        StackRoot<Value> original_class(context.thread(),
-                                        load_attr(instance, dunder_class_name));
+        StackRoot<Value> original_class(
+            context.thread(),
+            load_attr(context.thread(), instance, dunder_class_name));
         ASSERT_FALSE(original_class.value().is_not_present());
 
         EXPECT_FALSE(
             store_attr(instance, attr_name, Value::from_smi(99)).value());
-        EXPECT_EQ(Value::not_present(), load_attr(instance, attr_name));
+        EXPECT_EQ(Value::not_present(),
+                  load_attr(context.thread(), instance, attr_name));
 
         Expected<bool> assigned =
             store_attr(instance, dunder_class_name, Value::None());
@@ -756,7 +771,7 @@ TEST(Attr, BuiltinInstancesRejectUnsupportedAttributeWrites)
         EXPECT_TRUE(context.thread()->has_pending_exception());
         context.thread()->clear_pending_exception();
         EXPECT_EQ(original_class.value(),
-                  load_attr(instance, dunder_class_name));
+                  load_attr(context.thread(), instance, dunder_class_name));
     }
 }
 
@@ -783,7 +798,8 @@ TEST(Attr, BuiltinTypeObjectsRejectUnsupportedAttributeWrites)
     for(const StackRoot<Value> &type: builtin_types)
     {
         EXPECT_FALSE(store_attr(type, attr_name, Value::from_smi(99)).value());
-        EXPECT_EQ(Value::not_present(), load_attr(type, attr_name));
+        EXPECT_EQ(Value::not_present(),
+                  load_attr(context.thread(), type, attr_name));
     }
 }
 
@@ -795,8 +811,8 @@ TEST(Attr, InlineValueReadDescriptorsAreNotCacheable)
     TValue<String> missing_name(
         context.vm().get_or_create_interned_string_value(L"missing"));
 
-    AttributeReadDescriptor missing_descriptor =
-        resolve_attr_read_descriptor(Value::None(), missing_name);
+    AttributeReadDescriptor missing_descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::None(), missing_name);
     EXPECT_FALSE(missing_descriptor.is_found());
     EXPECT_FALSE(missing_descriptor.is_cacheable());
 }
@@ -820,7 +836,8 @@ TEST(Attr, StoreAttrWritesInstanceOwnProperty)
                            Value::from_smi(9))
                     .value());
     EXPECT_EQ(Value::from_smi(9),
-              load_attr(Value::from_oop(instance.get()), attr_name));
+              load_attr(context.thread(), Value::from_oop(instance.get()),
+                        attr_name));
 }
 
 TEST(Attr, ReceiverSlotPlansExecuteAgainstCurrentReceiver)
@@ -842,8 +859,8 @@ TEST(Attr, ReceiverSlotPlansExecuteAgainstCurrentReceiver)
         second->set_own_property(attr_name, Value::from_smi(2)).value());
     ASSERT_EQ(first->get_shape(), second->get_shape());
 
-    AttributeReadDescriptor read_descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(first), attr_name);
+    AttributeReadDescriptor read_descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(first), attr_name);
     ASSERT_TRUE(read_descriptor.is_found());
     ASSERT_EQ(AttributeReadPlanKind::ReceiverSlot, read_descriptor.plan.kind);
     ASSERT_EQ(nullptr, read_descriptor.plan.storage_owner);
@@ -860,9 +877,10 @@ TEST(Attr, ReceiverSlotPlansExecuteAgainstCurrentReceiver)
                                      write_descriptor.plan, Value::from_smi(3))
                     .value());
 
-    EXPECT_EQ(Value::from_smi(1), load_attr(Value::from_oop(first), attr_name));
+    EXPECT_EQ(Value::from_smi(1),
+              load_attr(context.thread(), Value::from_oop(first), attr_name));
     EXPECT_EQ(Value::from_smi(3),
-              load_attr(Value::from_oop(second), attr_name));
+              load_attr(context.thread(), Value::from_oop(second), attr_name));
 }
 
 TEST(Attr, StoreAttrWritesClassMember)
@@ -883,8 +901,9 @@ TEST(Attr, StoreAttrWritesClassMember)
     EXPECT_TRUE(
         store_attr(Value::from_oop(cls.get()), attr_name, Value::from_smi(5))
             .value());
-    EXPECT_EQ(Value::from_smi(5),
-              load_attr(Value::from_oop(cls.get()), attr_name));
+    EXPECT_EQ(
+        Value::from_smi(5),
+        load_attr(context.thread(), Value::from_oop(cls.get()), attr_name));
 }
 
 TEST(Attr, ClassWriteDescriptorUsesMetaclassMroShapeAndContentsValidityCell)
@@ -1013,8 +1032,9 @@ TEST(Attr, AttributeWriteDescriptorCarriesClassDataDescriptorPlan)
     EXPECT_EQ(Value::from_oop(descriptor), write_descriptor.plan.descriptor);
     EXPECT_EQ(Value::from_smi(1), write_descriptor.plan.descriptor_hook);
     EXPECT_FALSE(write_descriptor.is_cacheable());
-    EXPECT_EQ(Value::from_smi(7),
-              load_attr(Value::from_oop(instance), attr_name));
+    EXPECT_EQ(
+        Value::from_smi(7),
+        load_attr(context.thread(), Value::from_oop(instance), attr_name));
 }
 
 TEST(Attr, AttributeWritesInvalidateLookupCellsForClassTargets)
@@ -1241,8 +1261,8 @@ TEST(Attr, InstanceOwnReadDescriptorCarriesLookupValidityCell)
     EXPECT_TRUE(
         instance->set_own_property(attr_name, Value::from_smi(1)).value());
 
-    AttributeReadDescriptor descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(instance), attr_name);
+    AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(instance), attr_name);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::ReceiverSlot, descriptor.plan.kind);
@@ -1299,12 +1319,14 @@ TEST(Attr, ClassMetadataAttributesAreReadonly)
                               NativeLayoutId::Instance));
 
     EXPECT_EQ(cls_name.raw_value(),
-              load_attr(Value::from_oop(cls.get()), dunder_name_name));
+              load_attr(context.thread(), Value::from_oop(cls.get()),
+                        dunder_name_name));
     EXPECT_FALSE(store_attr(Value::from_oop(cls.get()), dunder_name_name,
                             replacement_name.raw_value())
                      .value());
     EXPECT_EQ(cls_name.raw_value(),
-              load_attr(Value::from_oop(cls.get()), dunder_name_name));
+              load_attr(context.thread(), Value::from_oop(cls.get()),
+                        dunder_name_name));
 }
 
 TEST(Attr, StoreAttrChangesDunderClassAndRejectsUnsupportedInlineValues)
@@ -1333,12 +1355,14 @@ TEST(Attr, StoreAttrChangesDunderClassAndRejectsUnsupportedInlineValues)
                            Value::from_oop(other_cls.get()))
                     .value());
     EXPECT_EQ(Value::from_oop(other_cls.get()),
-              load_attr(Value::from_oop(instance.get()), dunder_class_name));
+              load_attr(context.thread(), Value::from_oop(instance.get()),
+                        dunder_class_name));
     EXPECT_TRUE(store_attr(Value::from_oop(instance.get()), dunder_class_name,
                            Value::from_oop(cls.get()))
                     .value());
     EXPECT_EQ(Value::from_oop(cls.get()),
-              load_attr(Value::from_oop(instance.get()), dunder_class_name));
+              load_attr(context.thread(), Value::from_oop(instance.get()),
+                        dunder_class_name));
 
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"value"));
@@ -1379,18 +1403,18 @@ TEST(Attr, LoadMethodBindsSelfOnlyForClassFunctions)
     Value callable = Value::not_present();
     Value self = Value::not_present();
 
-    ASSERT_TRUE(
-        load_method(Value::from_oop(instance), method_name, callable, self));
+    ASSERT_TRUE(load_method(context.thread(), Value::from_oop(instance),
+                            method_name, callable, self));
     EXPECT_EQ(method_value, callable);
     EXPECT_EQ(Value::from_oop(instance), self);
 
-    ASSERT_TRUE(
-        load_method(Value::from_oop(instance), value_name, callable, self));
+    ASSERT_TRUE(load_method(context.thread(), Value::from_oop(instance),
+                            value_name, callable, self));
     EXPECT_EQ(Value::from_smi(42), callable);
     EXPECT_TRUE(self.is_not_present());
 
-    ASSERT_TRUE(
-        load_method(Value::from_oop(instance), own_name, callable, self));
+    ASSERT_TRUE(load_method(context.thread(), Value::from_oop(instance),
+                            own_name, callable, self));
     EXPECT_EQ(Value::from_smi(43), callable);
     EXPECT_TRUE(self.is_not_present());
 }
@@ -1426,8 +1450,8 @@ TEST(Attr, ClassFunctionMethodPlanInvalidatesOnClassContentsWrite)
     EXPECT_TRUE(cls->set_own_property(attr_name, first_method).value());
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
-    AttributeReadDescriptor descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(instance), attr_name);
+    AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(instance), attr_name);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_EQ(AttributeReadPlanKind::BindFunctionReceiver,
@@ -1446,8 +1470,8 @@ TEST(Attr, ClassFunctionMethodPlanInvalidatesOnClassContentsWrite)
     EXPECT_TRUE(cls->set_own_property(attr_name, second_method).value());
 
     EXPECT_FALSE(cell->is_valid());
-    descriptor =
-        resolve_attr_read_descriptor(Value::from_oop(instance), attr_name);
+    descriptor = resolve_attr_read_descriptor(
+        context.thread(), Value::from_oop(instance), attr_name);
     ASSERT_TRUE(descriptor.is_cacheable());
     EXPECT_EQ(AttributeReadPlanKind::BindFunctionReceiver,
               descriptor.plan.kind);

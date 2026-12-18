@@ -26,7 +26,8 @@ namespace cl
         Value value;
     };
 
-    AttributeReadDescriptor resolve_attr_read_descriptor(Value obj,
+    AttributeReadDescriptor resolve_attr_read_descriptor(ThreadState *thread,
+                                                         Value obj,
                                                          TValue<String> name);
     AttributeReadDescriptor
     resolve_attr_value_read_descriptor(ThreadState *thread, Value obj,
@@ -65,12 +66,12 @@ namespace cl
                                         AttributeMappingEntry &entry);
     Value load_own_attribute_mapping_entry(Object *object, TValue<String> name);
     size_t count_own_attribute_mapping_entries(Object *object);
-    Value load_attr(Value obj, TValue<String> name);
+    Value load_attr(ThreadState *thread, Value obj, TValue<String> name);
     [[nodiscard]] Expected<bool> store_attr(Value obj, TValue<String> name,
                                             Value value);
     [[nodiscard]] Expected<bool> delete_attr(Value obj, TValue<String> name);
-    bool load_method(Value obj, TValue<String> name, Value &callable_out,
-                     Value &self_out);
+    bool load_method(ThreadState *thread, Value obj, TValue<String> name,
+                     Value &callable_out, Value &self_out);
     bool load_special_method(Value obj, TValue<String> name,
                              Value &callable_out, Value &self_out);
 }  // namespace cl

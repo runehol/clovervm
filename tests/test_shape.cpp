@@ -1337,7 +1337,8 @@ TEST(Shape, ZeroInlineNativeLayoutUsesCommonOverflowStorage)
     ASSERT_TRUE(list.extract()
                     ->set_own_property(names[0], Value::from_oop(child))
                     .value());
-    auto read = resolve_attr_read_descriptor(list.raw_value(), names[0]);
+    auto read = resolve_attr_read_descriptor(context.thread(), list.raw_value(),
+                                             names[0]);
     auto write = resolve_attr_write_descriptor(list.raw_value(), names[0]);
     ASSERT_TRUE(read.is_cacheable());
     ASSERT_TRUE(write.is_found());
@@ -1877,15 +1878,18 @@ TEST(ClassObject, OwnPropertyApiDoesNotFallBackToBaseChain)
 
     EXPECT_EQ(Value::from_smi(7), base->get_own_property(attr_name));
     EXPECT_EQ(Value::not_present(), child->get_own_property(attr_name));
-    EXPECT_EQ(Value::from_smi(7), load_attr(Value::from_oop(child), attr_name));
+    EXPECT_EQ(Value::from_smi(7),
+              load_attr(context.thread(), Value::from_oop(child), attr_name));
 
     child->set_own_property(attr_name, Value::from_smi(8)).value();
     EXPECT_EQ(Value::from_smi(8), child->get_own_property(attr_name));
-    EXPECT_EQ(Value::from_smi(8), load_attr(Value::from_oop(child), attr_name));
+    EXPECT_EQ(Value::from_smi(8),
+              load_attr(context.thread(), Value::from_oop(child), attr_name));
 
     EXPECT_TRUE(child->delete_own_property(attr_name));
     EXPECT_EQ(Value::not_present(), child->get_own_property(attr_name));
-    EXPECT_EQ(Value::from_smi(7), load_attr(Value::from_oop(child), attr_name));
+    EXPECT_EQ(Value::from_smi(7),
+              load_attr(context.thread(), Value::from_oop(child), attr_name));
 }
 
 TEST(ClassObject, MutationDistinguishesSlotUpdateAddAndDelete)
@@ -2248,7 +2252,7 @@ TEST(ClassObject, ClassLookupWalksMaterializedMro)
     base->set_own_property(method_name, Value::from_smi(7)).value();
 
     EXPECT_EQ(Value::from_smi(7),
-              load_attr(Value::from_oop(child), method_name));
+              load_attr(context.thread(), Value::from_oop(child), method_name));
 }
 
 TEST(ClassObject, ClassLookupContinuesPastLatentDescriptor)
@@ -2283,7 +2287,8 @@ TEST(ClassObject, ClassLookupContinuesPastLatentDescriptor)
         child->get_shape()->lookup_descriptor_including_latent(attr_name);
     ASSERT_TRUE(lookup.is_latent());
     EXPECT_EQ(Value::not_present(), child->get_own_property(attr_name));
-    EXPECT_EQ(Value::from_smi(7), load_attr(Value::from_oop(child), attr_name));
+    EXPECT_EQ(Value::from_smi(7),
+              load_attr(context.thread(), Value::from_oop(child), attr_name));
 }
 
 TEST(InstanceStorageSelection, OSErrorPreservesProviderAndCapacity)

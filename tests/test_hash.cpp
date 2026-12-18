@@ -53,7 +53,8 @@ TEST(Hash, NoneHashResolverGuardsReceiverAndArity)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Value method = load_attr(Value::from_oop(context.vm().none_type_class()),
+    Value method = load_attr(context.thread(),
+                             Value::from_oop(context.vm().none_type_class()),
                              interned_string(L"__hash__"));
     ASSERT_TRUE(has_native_layout<Function>(method));
     CodeObject *code = method.get_ptr<Function>()->code_object.extract();
@@ -186,8 +187,9 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Value method = load_attr(Value::from_oop(context.vm().tuple_class()),
-                             interned_string(L"__hash__"));
+    Value method =
+        load_attr(context.thread(), Value::from_oop(context.vm().tuple_class()),
+                  interned_string(L"__hash__"));
     ASSERT_TRUE(has_native_layout<Function>(method));
     CodeObject *code = method.get_ptr<Function>()->code_object.extract();
     ASSERT_NE(nullptr, code->trusted_handler_resolver);

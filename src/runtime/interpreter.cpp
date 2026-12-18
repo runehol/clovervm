@@ -640,9 +640,8 @@ namespace cl
         }
     }
 
-    static Expected<void>
-    reject_set_name_notifications_until_supported(Value *fp,
-                                                  CodeObject *body_code)
+    static Expected<void> reject_set_name_notifications_until_supported(
+        ThreadState *thread, Value *fp, CodeObject *body_code)
     {
         TValue<String> set_name_name(interned_string(L"__set_name__"));
 
@@ -662,7 +661,7 @@ namespace cl
 
             Value callable;
             Value self;
-            if(load_method(value, set_name_name, callable, self))
+            if(load_method(thread, value, set_name_name, callable, self))
             {
                 return Expected<void>::raise_exception(
                     L"TypeError",
@@ -714,7 +713,8 @@ namespace cl
                     L"TypeError", L"cannot set read-only class attribute");
             }
         }
-        CL_TRY(reject_set_name_notifications_until_supported(fp, body_code));
+        CL_TRY(reject_set_name_notifications_until_supported(thread, fp,
+                                                             body_code));
         return Expected<Value>::ok(Value::from_oop(cls.extract()));
     }
 

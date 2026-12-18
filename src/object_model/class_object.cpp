@@ -839,13 +839,13 @@ namespace cl
 
         TValue<String> new_name(
             vm->get_or_create_interned_string_value(L"__new__"));
-        AttributeReadDescriptor new_descriptor =
-            resolve_attr_read_descriptor(Value::from_oop(this), new_name);
+        AttributeReadDescriptor new_descriptor = resolve_attr_read_descriptor(
+            thread, Value::from_oop(this), new_name);
 
         TValue<String> init_name(
             vm->get_or_create_interned_string_value(L"__init__"));
-        AttributeReadDescriptor init_descriptor =
-            resolve_attr_read_descriptor(Value::from_oop(this), init_name);
+        AttributeReadDescriptor init_descriptor = resolve_attr_read_descriptor(
+            thread, Value::from_oop(this), init_name);
         if(!new_descriptor.is_found() && !init_descriptor.is_found())
         {
             TValue<Function> thunk =

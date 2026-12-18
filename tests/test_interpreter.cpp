@@ -1440,7 +1440,8 @@ TEST(Interpreter, class_body_assignment_becomes_class_member)
     ASSERT_EQ(NativeLayoutId::ClassObject,
               cls_value.get_ptr<Object>()->native_layout_id());
     ClassObject *cls = cls_value.get_ptr<ClassObject>();
-    EXPECT_EQ(Value::from_smi(7), load_attr(Value::from_oop(cls), value_name));
+    EXPECT_EQ(Value::from_smi(7), load_attr(test_context.thread(),
+                                            Value::from_oop(cls), value_name));
 
     Shape *shape = cls->get_shape();
     EXPECT_TRUE(shape->has_flag(ShapeFlag::IsClassObject));
@@ -1784,7 +1785,8 @@ TEST(Interpreter, sequence_search_methods_have_local_equality_caches)
                      .is_exception_marker());
     Value cls =
         load_global_from_module_for_test(code, interned_string(L"Equal"));
-    Value equality = load_attr(cls, interned_string(L"__eq__"));
+    Value equality =
+        load_attr(test_context.thread(), cls, interned_string(L"__eq__"));
     ASSERT_TRUE(has_native_layout<Function>(equality));
 
     for(ClassObject *sequence_class:
@@ -1797,7 +1799,8 @@ TEST(Interpreter, sequence_search_methods_have_local_equality_caches)
             {
                 continue;
             }
-            Value method = load_attr(Value::from_oop(sequence_class),
+            Value method = load_attr(test_context.thread(),
+                                     Value::from_oop(sequence_class),
                                      interned_string(name));
             ASSERT_TRUE(has_native_layout<Function>(method));
             CodeObject *method_code =
@@ -2298,8 +2301,9 @@ assert left != right
 assert not (left == right)
 )py");
     ASSERT_FALSE(result.is_exception_marker());
-    Value equality = load_attr(Value::from_oop(context.vm().list_class()),
-                               interned_string(L"__eq__"));
+    Value equality =
+        load_attr(context.thread(), Value::from_oop(context.vm().list_class()),
+                  interned_string(L"__eq__"));
     ASSERT_TRUE(has_native_layout<Function>(equality));
     CodeObject *code = equality.get_ptr<Function>()->code_object.extract();
     EXPECT_EQ(nullptr, code->trusted_handler_resolver);
@@ -2380,8 +2384,9 @@ assert left != right
 assert not (left == right)
 )py");
     ASSERT_FALSE(result.is_exception_marker());
-    Value equality = load_attr(Value::from_oop(context.vm().tuple_class()),
-                               interned_string(L"__eq__"));
+    Value equality =
+        load_attr(context.thread(), Value::from_oop(context.vm().tuple_class()),
+                  interned_string(L"__eq__"));
     ASSERT_TRUE(has_native_layout<Function>(equality));
     CodeObject *code = equality.get_ptr<Function>()->code_object.extract();
     EXPECT_EQ(nullptr, code->trusted_handler_resolver);
@@ -2576,7 +2581,8 @@ TEST(Interpreter, int_abs_resolver_selects_trusted_smi_and_bool_handlers)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
-    Value method = load_attr(Value::from_oop(test_context.vm().int_class()),
+    Value method = load_attr(test_context.thread(),
+                             Value::from_oop(test_context.vm().int_class()),
                              interned_string(L"__abs__"));
     ASSERT_TRUE(has_native_layout<Function>(method));
     CodeObject *method_code = method.get_ptr<Function>()->code_object.extract();
@@ -4691,13 +4697,14 @@ assert getattr(first, "x") == 44
 
     Value receiver =
         load_global_from_module_for_test(code, interned_string(L"second"));
-    AttributeReadDescriptor descriptor =
-        resolve_attr_read_descriptor(receiver, interned_string(L"x"));
+    AttributeReadDescriptor descriptor = resolve_attr_read_descriptor(
+        context.thread(), receiver, interned_string(L"x"));
     EXPECT_EQ(AttributeReadPlanKind::ExactPropertyGet, descriptor.plan.kind);
     Value cls = load_global_from_module_for_test(code, interned_string(L"C"));
-    EXPECT_EQ(
-        AttributeReadPlanKind::DataDescriptorGet,
-        resolve_attr_read_descriptor(cls, interned_string(L"x")).plan.kind);
+    EXPECT_EQ(AttributeReadPlanKind::DataDescriptorGet,
+              resolve_attr_read_descriptor(context.thread(), cls,
+                                           interned_string(L"x"))
+                  .plan.kind);
 
     Value read =
         load_global_from_module_for_test(code, interned_string(L"read"));
@@ -8075,7 +8082,8 @@ TEST(Interpreter,
         thread->class_for_builtin_name(L"TypeError"));
     StackRoot<TValue<Exception>> exception(
         thread, make_exception_object_with_arg(thread, cls, arg));
-    EXPECT_EQ(Value::from_smi(0), load_attr(arg, interned_string(L"calls")));
+    EXPECT_EQ(Value::from_smi(0),
+              load_attr(thread, arg, interned_string(L"calls")));
     EXPECT_EQ(arg, exception.extract()->args.extract()->item_unchecked(0));
     EXPECT_FALSE(thread->has_pending_exception());
     context.vm().set_fire_every_safepoint_for_testing(true);
@@ -8084,7 +8092,7 @@ TEST(Interpreter,
               format_pending_python_exception(thread));
     Value argument = exception.extract()->args.extract()->item_unchecked(0);
     EXPECT_EQ(Value::from_smi(1),
-              load_attr(argument, interned_string(L"calls")));
+              load_attr(thread, argument, interned_string(L"calls")));
     ASSERT_EQ(PendingExceptionKind::Object, thread->pending_exception_kind());
     EXPECT_EQ(exception.value(), thread->pending_exception_object());
     EXPECT_EQ(L"TypeError: <exception str() failed>",
@@ -10047,9 +10055,9 @@ TEST(Interpreter, builtin_type_classes_are_vm_roots_and_builtins)
                   L"Return self + value."),
               add_docstring.value());
     EXPECT_EQ(str_docstring.value().raw_value(),
-              load_attr(str_method, dunder_doc_name));
+              load_attr(test_context.thread(), str_method, dunder_doc_name));
     EXPECT_EQ(add_docstring.value().raw_value(),
-              load_attr(add_method, dunder_doc_name));
+              load_attr(test_context.thread(), add_method, dunder_doc_name));
     EXPECT_FALSE(
         str_class->set_own_property(dunder_str_name, Value::from_smi(99))
             .value());
@@ -11353,6 +11361,7 @@ class Length:
         ASSERT_EQ(OperatorWalkStatus::CallUntrustedFunction, selected.status);
         const wchar_t *name = idx == 2 ? L"__len__" : L"__bool__";
         Value expected = load_attr(
+            context.thread(),
             Value::from_oop(context.thread()->class_of_value(receiver)),
             interned_string(name));
         ASSERT_TRUE(has_native_layout<Function>(expected));
@@ -11484,6 +11493,7 @@ TEST(Interpreter, truthiness_walker_retains_callable_after_arithmetic_skip_hint)
             L"class C:\n    def __bool__(self): return NotImplemented\n    def "
             L"__len__(self): raise AssertionError\nC()\n"));
     Value method = load_attr(
+        context.thread(),
         Value::from_oop(context.thread()->class_of_value(receiver.value())),
         interned_string(L"__bool__"));
     ASSERT_TRUE(has_native_layout<Function>(method));
@@ -13190,6 +13200,7 @@ TEST(Interpreter,
             L"def ping(): pass\nclass C:\n    def __bool__(self):\n"
             L"        ping()\n        return False\nC()\n"));
     Value method = load_attr(
+        context.thread(),
         Value::from_oop(context.thread()->class_of_value(receiver.value())),
         interned_string(L"__bool__"));
     ASSERT_TRUE(has_native_layout<Function>(method));
@@ -13469,6 +13480,7 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
                          L"__bool__(self):\n   "
                          L"     ping()\n        return False\nC()\n"));
         Value method = load_attr(
+            context.thread(),
             Value::from_oop(context.thread()->class_of_value(receiver.value())),
             interned_string(L"__bool__"));
         ASSERT_TRUE(has_native_layout<Function>(method));
@@ -14352,7 +14364,7 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         if(is_init)
         {
             ASSERT_EQ(cls.extract(), thread->class_of_value(result));
-            result = load_attr(result, captured_name);
+            result = load_attr(thread, result, captured_name);
         }
         ASSERT_TRUE(has_native_layout<Tuple>(result));
         const Tuple *fields = native_cast<Tuple>(result);

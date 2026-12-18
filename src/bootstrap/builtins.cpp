@@ -103,7 +103,8 @@ namespace cl
     static Value builtin_getattr(ThreadState *thread, Value obj, Value name)
     {
         CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
-        Value result = load_attr(obj, TValue<String>::from_value_assumed(name));
+        Value result =
+            load_attr(thread, obj, TValue<String>::from_value_assumed(name));
         if(result.is_not_present())
         {
             return active_thread()->set_pending_builtin_exception_string(
