@@ -22,6 +22,25 @@ namespace cl
         OldRemembered = 0x03,
     };
 
+    // For valid states, only Old has bit 0 clear and only Young has bit 1
+    // clear.
+    constexpr bool is_unremembered_old(HeapGenerationState state)
+    {
+        return (static_cast<uint8_t>(state) & 1) == 0;
+    }
+
+    constexpr bool is_young(HeapGenerationState state)
+    {
+        return (static_cast<uint8_t>(state) & 2) == 0;
+    }
+
+    static_assert(!is_unremembered_old(HeapGenerationState::Young));
+    static_assert(is_unremembered_old(HeapGenerationState::Old));
+    static_assert(!is_unremembered_old(HeapGenerationState::OldRemembered));
+    static_assert(is_young(HeapGenerationState::Young));
+    static_assert(!is_young(HeapGenerationState::Old));
+    static_assert(!is_young(HeapGenerationState::OldRemembered));
+
     // Normal metadata and a generation-preserving forwarding word share
     // storage.
     struct alignas(uintptr_t) HeapHeader

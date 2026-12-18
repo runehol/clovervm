@@ -536,7 +536,8 @@ closure and weak repair finish before resetting the sets.
 
 The [VM retirement fixture](../tests/test_thread_state.cpp) uses allocation
 records for stable owners and seeds a promoted owner's record directly.
-Production store barriers and minor collection are pending.
+With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, existing pre-store helpers
+record owners in the mutating thread's set. Minor collection is pending.
 
 This object-level remembered policy is intentionally coarse. Large backing
 stores, module globals, or other high-churn structures can later receive more

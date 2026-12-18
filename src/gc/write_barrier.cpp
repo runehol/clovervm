@@ -1,5 +1,18 @@
 #include "gc/write_barrier.h"
 
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+#include "runtime/thread_state.h"
+
+namespace cl::barrier_detail
+{
+    void remember(ThreadState *thread, HeapObject *owner) noexcept
+    {
+        assert(thread);
+        thread->remembered_set().record_unremembered_owner(owner);
+    }
+}  // namespace cl::barrier_detail
+#endif
+
 #ifndef NDEBUG
 #include "memory/native_layout_descriptor.h"
 

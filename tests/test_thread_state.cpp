@@ -155,7 +155,7 @@ namespace cl
         ASSERT_TRUE(immortals->empty());
         ASSERT_TRUE(records.empty());
 
-        auto *list = thread->make_object_raw<List>(3);
+        auto *list = thread->make_object_raw<List>(thread, 3);
         EXPECT_EQ(list->size(), 3u);
         EXPECT_EQ(list->generation_state(), HeapGenerationState::Young);
         EXPECT_TRUE(records.empty());
@@ -183,8 +183,8 @@ namespace cl
             EXPECT_EQ(count, 1u);
         }
 
-        StackHeapRoot<List> immortal(thread,
-                                     vm.make_immortal_object_raw<List>(3));
+        StackHeapRoot<List> immortal(
+            thread, vm.make_immortal_object_raw<List>(thread, 3));
         EXPECT_TRUE(immortal.get()->is_non_moving());
         EXPECT_EQ(immortal.get()->generation_state(),
                   HeapGenerationState::OldRemembered);
