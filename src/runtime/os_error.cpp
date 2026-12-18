@@ -125,9 +125,8 @@ namespace cl
         };
         StackRoot<TValue<Dict>> mapping(
             thread, thread->make_object_value<Dict>(thread));
-        // Lazy construction runs after the ordinary hash/equality helpers are
-        // bootstrapped. Only frozen builtin integers are inserted, so this
-        // cannot invoke the caller's errno-subclass hooks before publication.
+        // Bootstrap builds the map after installing the hash/equality helpers.
+        // The keys are exact builtin integers.
         for(const Entry &entry: entries)
         {
             CL_TRY(mapping.extract()->set_item(
@@ -162,7 +161,7 @@ namespace cl
             {
                 StackRoot<> retained_number(thread, number);
                 Borrowed<TValue<Dict>> mapping =
-                    CL_TRY(thread->get_machine()->os_error_errno_map(thread));
+                    thread->get_machine()->os_error_errno_map();
                 // Use the same semantic lookup as Python dictionaries. In
                 // particular, even an unknown or huge int-subclass errno must
                 // run __hash__, and matching keys may run __eq__ and __bool__.
@@ -267,7 +266,7 @@ namespace cl
         StackRoot<Value> number(
             thread, CL_TRY(int_value_from_int64(thread, error_number)));
         Borrowed<TValue<Dict>> mapping =
-            CL_TRY(thread->get_machine()->os_error_errno_map(thread));
+            thread->get_machine()->os_error_errno_map();
         Dict::ItemResult selected =
             CL_TRY(Dict::get_item_if_present(thread, mapping, number.borrow()));
         TValue<ClassObject> cls =

@@ -160,8 +160,10 @@ namespace cl
         }
 
         Value get_range_builtin() const { return range_builtin; }
-        [[nodiscard]] Expected<Borrowed<TValue<Dict>>>
-        os_error_errno_map(ThreadState *thread);
+        [[nodiscard]] Borrowed<TValue<Dict>> os_error_errno_map() const
+        {
+            return os_error_errno_map_.borrow().unwrap();
+        }
         TValue<Function> hash_value_helper_function() const;
         TValue<Function> test_equal_helper_function() const;
         TValue<Function> ordering_helper_function(OrderingOp operation) const;

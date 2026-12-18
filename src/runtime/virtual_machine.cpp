@@ -1779,6 +1779,9 @@ namespace cl
             Optional<TValue<Function>>::some(unwrap_bootstrap_expected(
                 this, make_test_equal_helper_function(this),
                 "creating test equal helper"));
+        os_error_errno_map_ = Optional<TValue<Dict>>::some(
+            unwrap_bootstrap_expected(this, make_os_error_errno_map(thread),
+                                      "building OSError errno map"));
 
         const OrderingOp ordering_operations[] = {
             OrderingOp::Less, OrderingOp::LessEqual, OrderingOp::Greater,
@@ -2171,18 +2174,6 @@ namespace cl
     {
         assert(membership_acquired_iterator_function_.has_value());
         return membership_acquired_iterator_function_.value();
-    }
-
-    Expected<Borrowed<TValue<Dict>>>
-    VirtualMachine::os_error_errno_map(ThreadState *thread)
-    {
-        if(os_error_errno_map_.value().is_none())
-        {
-            TValue<Dict> mapping = CL_TRY(make_os_error_errno_map(thread));
-            os_error_errno_map_ = Optional<TValue<Dict>>::some(mapping);
-        }
-        return Expected<Borrowed<TValue<Dict>>>::ok(
-            os_error_errno_map_.borrow().unwrap());
     }
 
     TValue<Function> VirtualMachine::hash_value_helper_function() const
