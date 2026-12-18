@@ -78,8 +78,10 @@ TEST(ModuleGlobal, ReadModuleSlotHitIsCacheable)
         context.vm().get_or_create_interned_string_value(L"value");
     ModuleObject *module = context.make_test_module_object(
         module_name, context.vm().global_builtins_module().raw_value());
-    ASSERT_TRUE(
-        module->set_own_property(global_name, Value::from_smi(42)).value());
+    ASSERT_TRUE(module
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(42))
+                    .value());
 
     ModuleGlobalReadDescriptor descriptor =
         resolve_module_global_read_descriptor(module, global_name);
@@ -110,8 +112,10 @@ TEST(ModuleGlobal, ReadBuiltinsModuleSlotHitIsCacheableAndAttached)
         module_name, context.vm().global_builtins_module().raw_value());
     ModuleObject *builtins = context.make_test_module_object(
         builtins_name, context.vm().global_builtins_module().raw_value());
-    ASSERT_TRUE(
-        builtins->set_own_property(global_name, Value::from_smi(7)).value());
+    ASSERT_TRUE(builtins
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(7))
+                    .value());
     module->set_builtins_binding(context.thread(), Value::from_oop(builtins));
 
     ModuleGlobalReadDescriptor descriptor =
@@ -201,8 +205,10 @@ TEST(ModuleGlobal, StoreExistingModuleSlotIsCacheableAndDoesNotInvalidate)
         context.vm().get_or_create_interned_string_value(L"value");
     ModuleObject *module = context.make_test_module_object(
         module_name, context.vm().global_builtins_module().raw_value());
-    ASSERT_TRUE(
-        module->set_own_property(global_name, Value::from_smi(1)).value());
+    ASSERT_TRUE(module
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(1))
+                    .value());
 
     ModuleGlobalWriteDescriptor descriptor =
         resolve_module_global_write_descriptor(module, global_name);
@@ -262,8 +268,10 @@ TEST(ModuleGlobal, DeleteExistingModuleSlotIsUncacheable)
         context.vm().get_or_create_interned_string_value(L"value");
     ModuleObject *module = context.make_test_module_object(
         module_name, context.vm().global_builtins_module().raw_value());
-    ASSERT_TRUE(
-        module->set_own_property(global_name, Value::from_smi(1)).value());
+    ASSERT_TRUE(module
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(1))
+                    .value());
 
     ModuleGlobalDeleteDescriptor descriptor =
         resolve_module_global_delete_descriptor(module, global_name);
@@ -272,7 +280,8 @@ TEST(ModuleGlobal, DeleteExistingModuleSlotIsUncacheable)
     EXPECT_EQ(ModuleGlobalMutationPlanKind::DeleteOwnProperty,
               descriptor.plan.kind);
 
-    EXPECT_TRUE(delete_module_global_from_plan(module, descriptor.plan));
+    EXPECT_TRUE(delete_module_global_from_plan(context.thread(), module,
+                                               descriptor.plan));
 
     EXPECT_TRUE(module->get_own_property(global_name).is_not_present());
 }
@@ -287,9 +296,11 @@ TEST(ModuleGlobal, UndoLastAddReusesShapeAndSlotWithoutReorderingGlobals)
         vm.global_builtins_module().raw_value());
     auto a = vm.get_or_create_interned_string_value(L"a");
     auto b = vm.get_or_create_interned_string_value(L"b");
-    ASSERT_TRUE(store_module_global(module, a, Value::from_smi(1)));
+    ASSERT_TRUE(
+        store_module_global(context.thread(), module, a, Value::from_smi(1)));
     Shape *with_a = module->get_shape();
-    ASSERT_TRUE(store_module_global(module, b, Value::from_smi(2)));
+    ASSERT_TRUE(
+        store_module_global(context.thread(), module, b, Value::from_smi(2)));
     Shape *with_ab = module->get_shape();
     StorageLocation slot = with_ab->resolve_present_property(b);
     ASSERT_TRUE(slot.is_found());
@@ -298,21 +309,23 @@ TEST(ModuleGlobal, UndoLastAddReusesShapeAndSlotWithoutReorderingGlobals)
     {
         auto *before_delete =
             module->get_or_create_module_globals_validity_cell();
-        ASSERT_TRUE(delete_module_global(module, b));
+        ASSERT_TRUE(delete_module_global(context.thread(), module, b));
         EXPECT_FALSE(before_delete->is_valid());
         ASSERT_EQ(with_a, module->get_shape());
         EXPECT_TRUE(module->read_storage_location(slot).is_not_present());
 
         auto *before_add = module->get_or_create_module_globals_validity_cell();
-        ASSERT_TRUE(store_module_global(module, b, Value::from_smi(i)));
+        ASSERT_TRUE(store_module_global(context.thread(), module, b,
+                                        Value::from_smi(i)));
         EXPECT_FALSE(before_add->is_valid());
         ASSERT_EQ(with_ab, module->get_shape());
         EXPECT_EQ(Value::from_smi(i), module->read_storage_location(slot));
     }
 
     // Removing an earlier name must still append it on reinsertion.
-    ASSERT_TRUE(delete_module_global(module, a));
-    ASSERT_TRUE(store_module_global(module, a, Value::from_smi(3)));
+    ASSERT_TRUE(delete_module_global(context.thread(), module, a));
+    ASSERT_TRUE(
+        store_module_global(context.thread(), module, a, Value::from_smi(3)));
     Shape *with_ba = module->get_shape();
     EXPECT_LT(with_ba->lookup_descriptor_index(b),
               with_ba->lookup_descriptor_index(a));
@@ -363,7 +376,8 @@ TEST(ModuleGlobal, DeleteBuiltinsBindingIsUncacheableAndInvalidatesBindingCell)
     EXPECT_EQ(ModuleGlobalMutationPlanKind::DeleteOwnProperty,
               descriptor.plan.kind);
 
-    EXPECT_TRUE(delete_module_global_from_plan(module, descriptor.plan));
+    EXPECT_TRUE(delete_module_global_from_plan(context.thread(), module,
+                                               descriptor.plan));
 
     EXPECT_FALSE(globals_cell->is_valid());
     EXPECT_FALSE(builtins_cell->is_valid());
@@ -383,8 +397,10 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalReadsModuleSlot)
         context.thread(),
         context.make_test_module_object(
             module_name, context.vm().global_builtins_module().raw_value()));
-    ASSERT_TRUE(
-        module->set_own_property(global_name, Value::from_smi(42)).value());
+    ASSERT_TRUE(module
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(42))
+                    .value());
 
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-load-test>",
@@ -420,8 +436,10 @@ TEST(ModuleGlobalBytecode, LoadModuleGlobalReadsBuiltinsAfterModuleMiss)
         context.thread(),
         context.make_test_module_object(
             builtins_name, context.vm().global_builtins_module().raw_value()));
-    ASSERT_TRUE(
-        builtins->set_own_property(global_name, Value::from_smi(7)).value());
+    ASSERT_TRUE(builtins
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(7))
+                    .value());
     module->set_builtins_binding(context.thread(),
                                  Value::from_oop(builtins.get()));
 
@@ -510,8 +528,10 @@ TEST(ModuleGlobalBytecode, StoreModuleGlobalWritesModuleSlot)
     EXPECT_TRUE(cache.matches());
     EXPECT_EQ(module.get(), cache.store_existing.storage_owner);
 
-    ASSERT_TRUE(
-        module->set_own_property(global_name, Value::from_smi(5)).value());
+    ASSERT_TRUE(module
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(5))
+                    .value());
     EXPECT_EQ(Value::from_smi(11),
               context.thread()->run_clovervm_code_object(code.get()));
     EXPECT_EQ(Value::from_smi(11), module->get_own_property(global_name));
@@ -536,10 +556,14 @@ TEST(ModuleGlobalBytecode, DeleteModuleGlobalDeletesModuleSlot)
         context.thread(),
         context.make_test_module_object(
             builtins_name, context.vm().global_builtins_module().raw_value()));
-    ASSERT_TRUE(
-        module->set_own_property(global_name, Value::from_smi(1)).value());
-    ASSERT_TRUE(
-        builtins->set_own_property(global_name, Value::from_smi(2)).value());
+    ASSERT_TRUE(module
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(1))
+                    .value());
+    ASSERT_TRUE(builtins
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(2))
+                    .value());
     module->set_builtins_binding(context.thread(),
                                  Value::from_oop(builtins.get()));
 
@@ -604,8 +628,10 @@ TEST(ModuleGlobalBytecode, CachedLoadReadsReboundModuleValue)
         context.thread(),
         context.make_test_module_object(
             module_name, context.vm().global_builtins_module().raw_value()));
-    ASSERT_TRUE(
-        module->set_own_property(global_name, Value::from_smi(1)).value());
+    ASSERT_TRUE(module
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(1))
+                    .value());
 
     StackHeapRoot<CodeObject> code = make_module_global_test_code(
         context, module.get(), L"<module-global-cached-rebind-test>",
@@ -619,8 +645,8 @@ TEST(ModuleGlobalBytecode, CachedLoadReadsReboundModuleValue)
               context.thread()->run_clovervm_code_object(code.get()));
     ASSERT_TRUE(code->inline_caches.module_global_read_caches[0].matches());
 
-    ASSERT_TRUE(
-        store_module_global(module.get(), global_name, Value::from_smi(2)));
+    ASSERT_TRUE(store_module_global(context.thread(), module.get(), global_name,
+                                    Value::from_smi(2)));
 
     EXPECT_EQ(Value::from_smi(2),
               context.thread()->run_clovervm_code_object(code.get()));
@@ -646,10 +672,14 @@ TEST(ModuleGlobalBytecode, CachedModuleLoadInvalidatesAndRevealsBuiltin)
         context.thread(),
         context.make_test_module_object(
             builtins_name, context.vm().global_builtins_module().raw_value()));
-    ASSERT_TRUE(
-        module->set_own_property(global_name, Value::from_smi(1)).value());
-    ASSERT_TRUE(
-        builtins->set_own_property(global_name, Value::from_smi(2)).value());
+    ASSERT_TRUE(module
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(1))
+                    .value());
+    ASSERT_TRUE(builtins
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(2))
+                    .value());
     module->set_builtins_binding(context.thread(),
                                  Value::from_oop(builtins.get()));
 
@@ -665,7 +695,8 @@ TEST(ModuleGlobalBytecode, CachedModuleLoadInvalidatesAndRevealsBuiltin)
               context.thread()->run_clovervm_code_object(code.get()));
     ValidityCell *module_cell =
         code->inline_caches.module_global_read_caches[0].lookup_validity_cell;
-    ASSERT_TRUE(delete_module_global(module.get(), global_name));
+    ASSERT_TRUE(
+        delete_module_global(context.thread(), module.get(), global_name));
     EXPECT_FALSE(module_cell->is_valid());
 
     EXPECT_EQ(Value::from_smi(2),
@@ -693,8 +724,10 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadReadsReboundBuiltinsValue)
         context.thread(),
         context.make_test_module_object(
             builtins_name, context.vm().global_builtins_module().raw_value()));
-    ASSERT_TRUE(
-        builtins->set_own_property(global_name, Value::from_smi(1)).value());
+    ASSERT_TRUE(builtins
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(1))
+                    .value());
     module->set_builtins_binding(context.thread(),
                                  Value::from_oop(builtins.get()));
 
@@ -710,8 +743,8 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadReadsReboundBuiltinsValue)
               context.thread()->run_clovervm_code_object(code.get()));
     ASSERT_TRUE(code->inline_caches.module_global_read_caches[0].matches());
 
-    ASSERT_TRUE(
-        store_module_global(builtins.get(), global_name, Value::from_smi(2)));
+    ASSERT_TRUE(store_module_global(context.thread(), builtins.get(),
+                                    global_name, Value::from_smi(2)));
 
     EXPECT_EQ(Value::from_smi(2),
               context.thread()->run_clovervm_code_object(code.get()));
@@ -743,12 +776,14 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
             second_builtins_name,
             context.vm().global_builtins_module().raw_value()));
     context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
-    ASSERT_TRUE(
-        first_builtins->set_own_property(global_name, Value::from_smi(1))
-            .value());
-    ASSERT_TRUE(
-        second_builtins->set_own_property(global_name, Value::from_smi(2))
-            .value());
+    ASSERT_TRUE(first_builtins
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(1))
+                    .value());
+    ASSERT_TRUE(second_builtins
+                    ->set_own_property(context.thread(), global_name,
+                                       Value::from_smi(2))
+                    .value());
     module->set_builtins_binding(context.thread(),
                                  Value::from_oop(first_builtins));
 

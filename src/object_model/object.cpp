@@ -286,7 +286,7 @@ namespace cl
             vm, make_object_not_equal_function(vm, name),
             "creating object inequality");
         bool stored = vm->object_class()->define_own_property(
-            name, not_equal.raw_value(),
+            vm->get_default_thread(), name, not_equal.raw_value(),
             descriptor_flag(DescriptorFlag::ReadOnly) |
                 descriptor_flag(DescriptorFlag::StableSlot));
         assert(stored);
@@ -391,7 +391,8 @@ namespace cl
         return lookup_existing_own_property_delete_descriptor(this, name);
     }
 
-    bool Object::add_own_property(TValue<String> name, Value value)
+    bool Object::add_own_property(ThreadState *thread, TValue<String> name,
+                                  Value value)
     {
         value.assert_not_vm_sentinel();
 
@@ -414,11 +415,12 @@ namespace cl
         StorageLocation new_location =
             next_shape->resolve_present_property(name);
         assert(new_location.is_found());
-        write_empty_storage_location(active_thread(), new_location, value);
+        write_empty_storage_location(thread, new_location, value);
         return true;
     }
 
-    bool Object::define_own_property(TValue<String> name, Value value,
+    bool Object::define_own_property(ThreadState *thread, TValue<String> name,
+                                     Value value,
                                      DescriptorFlags descriptor_flags)
     {
         value.assert_not_vm_sentinel();
@@ -441,11 +443,12 @@ namespace cl
         StorageLocation new_location =
             next_shape->resolve_present_property(name);
         assert(new_location.is_found());
-        write_empty_storage_location(active_thread(), new_location, value);
+        write_empty_storage_location(thread, new_location, value);
         return true;
     }
 
-    Expected<bool> Object::set_existing_own_property(TValue<String> name,
+    Expected<bool> Object::set_existing_own_property(ThreadState *thread,
+                                                     TValue<String> name,
                                                      Value value)
     {
         value.assert_not_vm_sentinel();
@@ -456,11 +459,12 @@ namespace cl
         {
             return Expected<bool>::ok(false);
         }
-        return store_attr_from_plan(Value::from_oop(this), descriptor.plan,
-                                    value);
+        return store_attr_from_plan(thread, Value::from_oop(this),
+                                    descriptor.plan, value);
     }
 
-    Expected<bool> Object::set_own_property(TValue<String> name, Value value)
+    Expected<bool> Object::set_own_property(ThreadState *thread,
+                                            TValue<String> name, Value value)
     {
         value.assert_not_vm_sentinel();
 
@@ -468,17 +472,17 @@ namespace cl
             lookup_own_attribute_write_descriptor(name);
         if(descriptor.is_found())
         {
-            return store_attr_from_plan(Value::from_oop(this), descriptor.plan,
-                                        value);
+            return store_attr_from_plan(thread, Value::from_oop(this),
+                                        descriptor.plan, value);
         }
         if(descriptor.status == AttributeWriteStatus::NotFound)
         {
-            return Expected<bool>::ok(add_own_property(name, value));
+            return Expected<bool>::ok(add_own_property(thread, name, value));
         }
         return Expected<bool>::ok(false);
     }
 
-    bool Object::delete_own_property(TValue<String> name)
+    bool Object::delete_own_property(ThreadState *thread, TValue<String> name)
     {
         AttributeDeleteDescriptor descriptor =
             lookup_own_attribute_delete_descriptor(name);
@@ -486,7 +490,8 @@ namespace cl
         {
             return false;
         }
-        return delete_attr_from_plan(Value::from_oop(this), descriptor.plan);
+        return delete_attr_from_plan(thread, Value::from_oop(this),
+                                     descriptor.plan);
     }
 
     void Object::write_empty_storage_location(ThreadState *thread,

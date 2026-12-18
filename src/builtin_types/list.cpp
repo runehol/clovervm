@@ -579,6 +579,7 @@ namespace cl
         bool installed = unwrap_bootstrap_expected(
             vm,
             implementation_module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_list_sort_impl"),
                 unwrap_bootstrap_expected(
@@ -602,6 +603,7 @@ namespace cl
                       "method");
             }
             bool stored = cls->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(method_names[idx]),
                 function, flags);
             assert(stored);

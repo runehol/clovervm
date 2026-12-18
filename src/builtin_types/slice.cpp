@@ -199,6 +199,7 @@ namespace cl
                       "method");
             }
             bool stored = vm->slice_class()->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(method_names[idx]),
                 function, flags);
             assert(stored);

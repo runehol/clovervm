@@ -72,11 +72,13 @@ namespace cl
         return ModuleBuiltinsLookup{builtins_object, nullptr, nullptr};
     }
 
-    static void set_module_attr(VirtualMachine *vm, ModuleObject *module,
+    static void set_module_attr(ThreadState *thread, ModuleObject *module,
                                 const wchar_t *name, Value value)
     {
         bool stored = module->add_own_property(
-            vm->get_or_create_interned_string_value(name), value);
+            thread,
+            thread->get_machine()->get_or_create_interned_string_value(name),
+            value);
         assert(stored);
         (void)stored;
     }
@@ -127,7 +129,7 @@ namespace cl
         return builder.finish(thread);
     }
 
-    ModuleObject::ModuleObject(ClassObject *cls, VirtualMachine *vm,
+    ModuleObject::ModuleObject(ClassObject *cls, ThreadState *thread,
                                TValue<String> _name, Value _builtins, Value doc,
                                Value package, Value loader, Value spec,
                                Value file)
@@ -138,7 +140,8 @@ namespace cl
     {
         if(!_builtins.is_not_present())
         {
-            ensure_module_builtins_descriptor_present(vm, this);
+            ensure_module_builtins_descriptor_present(thread->get_machine(),
+                                                      this);
         }
         for(uint32_t slot_idx = 0;
             slot_idx < module_extra_inline_attribute_slot_count; ++slot_idx)
@@ -146,13 +149,13 @@ namespace cl
             module_extra_inline_attribute_slots[slot_idx] =
                 Value::not_present();
         }
-        set_module_attr(vm, this, L"__doc__", doc);
-        set_module_attr(vm, this, L"__package__", package);
-        set_module_attr(vm, this, L"__loader__", loader);
-        set_module_attr(vm, this, L"__spec__", spec);
+        set_module_attr(thread, this, L"__doc__", doc);
+        set_module_attr(thread, this, L"__package__", package);
+        set_module_attr(thread, this, L"__loader__", loader);
+        set_module_attr(thread, this, L"__spec__", spec);
         if(!file.is_not_present())
         {
-            set_module_attr(vm, this, L"__file__", file);
+            set_module_attr(thread, this, L"__file__", file);
         }
     }
 

@@ -584,12 +584,14 @@ TEST(ClassStorageSelection,
     list.extract()->append(Value::from_smi(7));
     auto attr = context.vm().get_or_create_interned_string_value(L"extra");
     ASSERT_TRUE(
-        list.extract()->set_own_property(attr, Value::from_smi(42)).value());
+        list.extract()
+            ->set_own_property(context.thread(), attr, Value::from_smi(42))
+            .value());
     EXPECT_EQ(StorageKind::Overflow,
               list.extract()->get_shape()->resolve_present_property(attr).kind);
     EXPECT_EQ(Value::from_smi(42), list.extract()->get_own_property(attr));
     EXPECT_EQ(Value::from_smi(7), list.extract()->item_unchecked(0));
-    ASSERT_TRUE(list.extract()->delete_own_property(attr));
+    ASSERT_TRUE(list.extract()->delete_own_property(context.thread(), attr));
     EXPECT_EQ(Value::not_present(), list.extract()->get_own_property(attr));
 }
 
@@ -620,9 +622,10 @@ TEST(ClassStorageSelection, NativeExceptionFactoriesInitializeInheritedFields)
     EXPECT_EQ(Value::from_smi(19),
               exception.extract()->get_own_property(value_name));
     auto args_name = context.vm().get_or_create_interned_string_value(L"args");
-    EXPECT_FALSE(exception.extract()
-                     ->set_own_property(args_name, Value::from_smi(0))
-                     .value());
+    EXPECT_FALSE(
+        exception.extract()
+            ->set_own_property(context.thread(), args_name, Value::from_smi(0))
+            .value());
 }
 
 TEST(Shape, InstanceRootShapeCarriesPresentedClass)
@@ -983,14 +986,15 @@ TEST(Shape, InstanceRejectsStoreToReadOnlyDescriptor)
                                      Value::from_smi(7));
 
     EXPECT_FALSE(
-        instance->set_own_property(a_name, Value::from_smi(9)).value());
-    EXPECT_EQ(Value::from_smi(7), instance->get_own_property(a_name));
-    EXPECT_FALSE(
-        store_attr(Value::from_oop(instance.get()), a_name, Value::from_smi(9))
+        instance->set_own_property(context.thread(), a_name, Value::from_smi(9))
             .value());
     EXPECT_EQ(Value::from_smi(7), instance->get_own_property(a_name));
+    EXPECT_FALSE(store_attr(context.thread(), Value::from_oop(instance.get()),
+                            a_name, Value::from_smi(9))
+                     .value());
+    EXPECT_EQ(Value::from_smi(7), instance->get_own_property(a_name));
 
-    EXPECT_FALSE(instance->delete_own_property(a_name));
+    EXPECT_FALSE(instance->delete_own_property(context.thread(), a_name));
     EXPECT_EQ(Value::from_smi(7), instance->get_own_property(a_name));
     EXPECT_EQ(shape_with_readonly, instance->get_shape());
 }
@@ -1125,9 +1129,10 @@ TEST(Shape, InstanceShapeDescribesDunderClassWithoutStorageSlot)
     EXPECT_EQ(Value::not_present(),
               instance->get_own_property(dunder_class_name));
 
-    EXPECT_TRUE(
-        instance->set_own_property(dunder_class_name, Value::from_oop(cls))
-            .value());
+    EXPECT_TRUE(instance
+                    ->set_own_property(context.thread(), dunder_class_name,
+                                       Value::from_oop(cls))
+                    .value());
     EXPECT_EQ(Value::not_present(),
               instance->get_own_property(dunder_class_name));
 }
@@ -1146,7 +1151,8 @@ TEST(Shape, InstanceStoresAndLoadsInlineOwnProperty)
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
-    instance->set_own_property(a_name, Value::from_smi(7)).value();
+    instance->set_own_property(context.thread(), a_name, Value::from_smi(7))
+        .value();
 
     EXPECT_EQ(Value::from_smi(7), instance->get_own_property(a_name));
     EXPECT_EQ(3u, instance->get_shape()->property_count());
@@ -1177,12 +1183,18 @@ TEST(Shape, InstanceSpillsIntoGeometricallyGrowingOverflowStorage)
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
-    instance->set_own_property(a_name, Value::from_smi(1)).value();
-    instance->set_own_property(b_name, Value::from_smi(2)).value();
-    instance->set_own_property(c_name, Value::from_smi(3)).value();
-    instance->set_own_property(d_name, Value::from_smi(4)).value();
-    instance->set_own_property(e_name, Value::from_smi(5)).value();
-    instance->set_own_property(f_name, Value::from_smi(6)).value();
+    instance->set_own_property(context.thread(), a_name, Value::from_smi(1))
+        .value();
+    instance->set_own_property(context.thread(), b_name, Value::from_smi(2))
+        .value();
+    instance->set_own_property(context.thread(), c_name, Value::from_smi(3))
+        .value();
+    instance->set_own_property(context.thread(), d_name, Value::from_smi(4))
+        .value();
+    instance->set_own_property(context.thread(), e_name, Value::from_smi(5))
+        .value();
+    instance->set_own_property(context.thread(), f_name, Value::from_smi(6))
+        .value();
 
     EXPECT_EQ(Value::from_smi(1), instance->get_own_property(a_name));
     EXPECT_EQ(Value::from_smi(2), instance->get_own_property(b_name));
@@ -1205,14 +1217,17 @@ TEST(Shape, DeleteClearsSlotAndAllowsFreshReAdd)
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
-    instance->set_own_property(a_name, Value::from_smi(10)).value();
-    instance->set_own_property(b_name, Value::from_smi(11)).value();
+    instance->set_own_property(context.thread(), a_name, Value::from_smi(10))
+        .value();
+    instance->set_own_property(context.thread(), b_name, Value::from_smi(11))
+        .value();
 
-    EXPECT_TRUE(instance->delete_own_property(a_name));
+    EXPECT_TRUE(instance->delete_own_property(context.thread(), a_name));
     EXPECT_EQ(Value::not_present(), instance->get_own_property(a_name));
     EXPECT_EQ(Value::from_smi(11), instance->get_own_property(b_name));
 
-    instance->set_own_property(a_name, Value::from_smi(12)).value();
+    instance->set_own_property(context.thread(), a_name, Value::from_smi(12))
+        .value();
     EXPECT_EQ(Value::from_smi(12), instance->get_own_property(a_name));
     Shape *shape_with_ba = instance->get_shape();
     EXPECT_EQ(3, shape_with_ba->get_next_slot_index());
@@ -1221,14 +1236,15 @@ TEST(Shape, DeleteClearsSlotAndAllowsFreshReAdd)
     EXPECT_LT(shape_with_ba->lookup_descriptor_index(b_name),
               shape_with_ba->lookup_descriptor_index(a_name));
 
-    ASSERT_TRUE(instance->delete_own_property(a_name));
+    ASSERT_TRUE(instance->delete_own_property(context.thread(), a_name));
     Shape *shape_with_b = instance->get_shape();
     EXPECT_EQ(Value::not_present(), instance->read_storage_location(slot));
     EXPECT_EQ(2, shape_with_b->get_next_slot_index());
-    ASSERT_TRUE(instance->add_own_property(a_name, Value::from_smi(13)));
+    ASSERT_TRUE(instance->add_own_property(context.thread(), a_name,
+                                           Value::from_smi(13)));
     EXPECT_EQ(shape_with_ba, instance->get_shape());
     EXPECT_EQ(Value::from_smi(13), instance->read_storage_location(slot));
-    ASSERT_TRUE(instance->delete_own_property(a_name));
+    ASSERT_TRUE(instance->delete_own_property(context.thread(), a_name));
     EXPECT_EQ(shape_with_b, instance->get_shape());
     EXPECT_EQ(Value::from_smi(11), instance->get_own_property(b_name));
 }
@@ -1244,7 +1260,8 @@ TEST(Shape, UndoAddReusesInlineSlotAndLeavesClonesIndependent)
         NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
     Shape *root = instance->get_shape();
-    ASSERT_TRUE(instance->add_own_property(name, Value::from_smi(1)));
+    ASSERT_TRUE(
+        instance->add_own_property(context.thread(), name, Value::from_smi(1)));
     Shape *with_x = instance->get_shape();
     EXPECT_EQ(1u, with_x->transition_count());
     EXPECT_EQ(root,
@@ -1252,10 +1269,11 @@ TEST(Shape, UndoAddReusesInlineSlotAndLeavesClonesIndependent)
     StorageLocation slot = with_x->resolve_present_property(name);
     ASSERT_EQ(StorageKind::Inline, slot.kind);
 
-    ASSERT_TRUE(instance->delete_own_property(name));
+    ASSERT_TRUE(instance->delete_own_property(context.thread(), name));
     EXPECT_EQ(root, instance->get_shape());
     EXPECT_EQ(Value::not_present(), instance->read_storage_location(slot));
-    ASSERT_TRUE(instance->add_own_property(name, Value::from_smi(2)));
+    ASSERT_TRUE(
+        instance->add_own_property(context.thread(), name, Value::from_smi(2)));
     EXPECT_EQ(with_x, instance->get_shape());
     EXPECT_EQ(Value::from_smi(2), instance->read_storage_location(slot));
 
@@ -1353,11 +1371,13 @@ TEST(Shape, ZeroInlineNativeLayoutUsesCommonOverflowStorage)
     }
     String *child = context.thread()->make_object_raw<String>(L"attribute");
     ASSERT_TRUE(list.extract()
-                    ->set_own_property(names[0], Value::from_oop(child))
+                    ->set_own_property(context.thread(), names[0],
+                                       Value::from_oop(child))
                     .value());
     auto read = resolve_attr_read_descriptor(context.thread(), list.raw_value(),
                                              names[0]);
-    auto write = resolve_attr_write_descriptor(list.raw_value(), names[0]);
+    auto write = resolve_attr_write_descriptor(context.thread(),
+                                               list.raw_value(), names[0]);
     ASSERT_TRUE(read.is_cacheable());
     ASSERT_TRUE(write.is_found());
     EXPECT_EQ(
@@ -1366,21 +1386,25 @@ TEST(Shape, ZeroInlineNativeLayoutUsesCommonOverflowStorage)
     for(int idx = 1; idx < 12; ++idx)
     {
         ASSERT_TRUE(list.extract()
-                        ->set_own_property(names[idx], Value::from_smi(idx))
+                        ->set_own_property(context.thread(), names[idx],
+                                           Value::from_smi(idx))
                         .value());
     }
     EXPECT_EQ(Value::from_oop(child),
               load_attr_from_plan(list.raw_value(), read.plan));
     ASSERT_TRUE(context.collect_at_safepoint());
-    ASSERT_TRUE(
-        store_attr_from_plan(list.raw_value(), write.plan, Value::from_smi(42))
-            .value());
+    ASSERT_TRUE(store_attr_from_plan(context.thread(), list.raw_value(),
+                                     write.plan, Value::from_smi(42))
+                    .value());
     EXPECT_EQ(Value::from_smi(42),
               load_attr_from_plan(list.raw_value(), read.plan));
-    ASSERT_TRUE(list.extract()->delete_own_property(names[0]));
+    ASSERT_TRUE(
+        list.extract()->delete_own_property(context.thread(), names[0]));
     EXPECT_EQ(Value::not_present(), list.extract()->get_own_property(names[0]));
     ASSERT_TRUE(
-        list.extract()->set_own_property(names[0], Value::from_smi(7)).value());
+        list.extract()
+            ->set_own_property(context.thread(), names[0], Value::from_smi(7))
+            .value());
     EXPECT_EQ(Value::from_smi(7), list.extract()->get_own_property(names[0]));
     EXPECT_EQ(Value::from_smi(99), list.extract()->item_unchecked(0));
     EXPECT_EQ(0u, list.extract()->get_shape()->get_inline_slot_capacity());
@@ -1403,10 +1427,14 @@ TEST(Shape, TwoInstancesShareShapeTransitionsButHoldDistinctValues)
     Instance *first = context.thread()->make_internal_raw<Instance>(cls);
     Instance *second = context.thread()->make_internal_raw<Instance>(cls);
 
-    first->set_own_property(a_name, Value::from_smi(1)).value();
-    first->set_own_property(b_name, Value::from_smi(2)).value();
-    second->set_own_property(a_name, Value::from_smi(10)).value();
-    second->set_own_property(b_name, Value::from_smi(20)).value();
+    first->set_own_property(context.thread(), a_name, Value::from_smi(1))
+        .value();
+    first->set_own_property(context.thread(), b_name, Value::from_smi(2))
+        .value();
+    second->set_own_property(context.thread(), a_name, Value::from_smi(10))
+        .value();
+    second->set_own_property(context.thread(), b_name, Value::from_smi(20))
+        .value();
 
     EXPECT_EQ(first->get_shape(), second->get_shape());
     EXPECT_EQ(Value::from_smi(1), first->get_own_property(a_name));
@@ -1430,19 +1458,19 @@ TEST(ClassObject, ClassPropertiesPreserveInsertionOrderAndCompactOnDelete)
         &context.vm(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
-    cls->set_own_property(a_name, Value::from_smi(1)).value();
-    cls->set_own_property(b_name, Value::from_smi(2)).value();
+    cls->set_own_property(context.thread(), a_name, Value::from_smi(1)).value();
+    cls->set_own_property(context.thread(), b_name, Value::from_smi(2)).value();
 
     ASSERT_EQ(2u, class_property_count(cls));
     EXPECT_STREQ(L"a", class_property_name(cls, 0).extract()->data);
     EXPECT_STREQ(L"b", class_property_name(cls, 1).extract()->data);
 
-    EXPECT_TRUE(cls->delete_own_property(a_name));
+    EXPECT_TRUE(cls->delete_own_property(context.thread(), a_name));
 
     ASSERT_EQ(1u, class_property_count(cls));
     EXPECT_STREQ(L"b", class_property_name(cls, 0).extract()->data);
 
-    cls->set_own_property(a_name, Value::from_smi(3)).value();
+    cls->set_own_property(context.thread(), a_name, Value::from_smi(3)).value();
 
     ASSERT_EQ(2u, class_property_count(cls));
     EXPECT_STREQ(L"b", class_property_name(cls, 0).extract()->data);
@@ -1473,7 +1501,9 @@ TEST(ClassObject, ClassPropertiesUseShapeBackedInlineAndOverflowStorage)
 
     for(uint32_t idx = 0; idx < property_count; ++idx)
     {
-        cls->set_own_property(names[idx], Value::from_smi(idx + 1)).value();
+        cls->set_own_property(context.thread(), names[idx],
+                              Value::from_smi(idx + 1))
+            .value();
     }
 
     Shape *shape = cls->get_shape();
@@ -1647,8 +1677,8 @@ TEST(ClassObject, PredefinedMetadataSlotsArePresentAndReadonly)
     for(uint32_t idx = 0; idx < std::size(readonly_names); ++idx)
     {
         Shape *before_shape = cls->get_shape();
-        Expected<bool> stored =
-            cls->set_own_property(readonly_names[idx], other_name.raw_value());
+        Expected<bool> stored = cls->set_own_property(
+            context.thread(), readonly_names[idx], other_name.raw_value());
         if(idx == 0)
         {
             // __class__ reaches the fallible actual-type mutation path.
@@ -1662,7 +1692,8 @@ TEST(ClassObject, PredefinedMetadataSlotsArePresentAndReadonly)
             EXPECT_FALSE(stored.value());
             EXPECT_FALSE(context.thread()->has_pending_exception());
         }
-        EXPECT_FALSE(cls->delete_own_property(readonly_names[idx]));
+        EXPECT_FALSE(
+            cls->delete_own_property(context.thread(), readonly_names[idx]));
         EXPECT_EQ(before_shape, cls->get_shape());
         EXPECT_EQ(readonly_values[idx],
                   cls->get_own_property(readonly_names[idx]));
@@ -1690,8 +1721,9 @@ TEST(ClassObject, PredefinedConstructorSlotsAreReadWriteStableSlots)
               latent_lookup.info.physical_idx);
     EXPECT_EQ(Value::not_present(), cls->get_own_property(dunder_init_name));
 
-    ASSERT_TRUE(
-        cls->set_own_property(dunder_init_name, Value::from_smi(42)).value());
+    ASSERT_TRUE(cls->set_own_property(context.thread(), dunder_init_name,
+                                      Value::from_smi(42))
+                    .value());
     DescriptorLookup present_lookup =
         cls->get_shape()->lookup_descriptor_including_latent(dunder_init_name);
     ASSERT_TRUE(present_lookup.is_present());
@@ -1701,7 +1733,7 @@ TEST(ClassObject, PredefinedConstructorSlotsAreReadWriteStableSlots)
     EXPECT_EQ(Value::from_smi(42), cls->read_storage_location(
                                        present_lookup.info.storage_location()));
 
-    ASSERT_TRUE(cls->delete_own_property(dunder_init_name));
+    ASSERT_TRUE(cls->delete_own_property(context.thread(), dunder_init_name));
     DescriptorLookup deleted_lookup =
         cls->get_shape()->lookup_descriptor_including_latent(dunder_init_name);
     ASSERT_TRUE(deleted_lookup.is_latent());
@@ -1756,7 +1788,7 @@ TEST(ClassObject, BuiltinClassFreezesAfterMethodInstallation)
     TValue<String> late_name(
         context.vm().get_or_create_interned_string_value(L"late"));
     EXPECT_TRUE(cls->define_own_property(
-        late_name, Value::from_smi(31),
+        context.thread(), late_name, Value::from_smi(31),
         descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot)));
 
@@ -1765,11 +1797,13 @@ TEST(ClassObject, BuiltinClassFreezesAfterMethodInstallation)
     EXPECT_TRUE(before_shape->has_flag(ShapeFlag::IsImmutable));
     EXPECT_FALSE(before_shape->allows_attribute_updates());
     EXPECT_FALSE(before_shape->allows_attribute_add_delete());
-    EXPECT_FALSE(
-        cls->set_own_property(method_name, Value::from_smi(99)).value());
-    EXPECT_FALSE(cls->delete_own_property(other_method_name));
+    EXPECT_FALSE(cls->set_own_property(context.thread(), method_name,
+                                       Value::from_smi(99))
+                     .value());
+    EXPECT_FALSE(cls->delete_own_property(context.thread(), other_method_name));
     EXPECT_FALSE(
         cls->set_own_property(
+               context.thread(),
                context.vm().get_or_create_interned_string_value(L"new_method"),
                Value::from_smi(47))
             .value());
@@ -1794,21 +1828,23 @@ TEST(ClassObject, DefineAndSetExistingOwnPropertyHaveSeparateSemantics)
         &context.vm(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
 
-    EXPECT_FALSE(
-        cls->set_existing_own_property(attr_name, Value::from_smi(1)).value());
-    EXPECT_TRUE(
-        cls->define_own_property(attr_name, Value::from_smi(1),
-                                 descriptor_flag(DescriptorFlag::StableSlot)));
+    EXPECT_FALSE(cls->set_existing_own_property(context.thread(), attr_name,
+                                                Value::from_smi(1))
+                     .value());
+    EXPECT_TRUE(cls->define_own_property(
+        context.thread(), attr_name, Value::from_smi(1),
+        descriptor_flag(DescriptorFlag::StableSlot)));
     EXPECT_EQ(Value::from_smi(1), cls->get_own_property(attr_name));
-    EXPECT_FALSE(
-        cls->define_own_property(attr_name, Value::from_smi(2),
-                                 descriptor_flag(DescriptorFlag::StableSlot)));
-    EXPECT_TRUE(
-        cls->set_existing_own_property(attr_name, Value::from_smi(3)).value());
+    EXPECT_FALSE(cls->define_own_property(
+        context.thread(), attr_name, Value::from_smi(2),
+        descriptor_flag(DescriptorFlag::StableSlot)));
+    EXPECT_TRUE(cls->set_existing_own_property(context.thread(), attr_name,
+                                               Value::from_smi(3))
+                    .value());
     EXPECT_EQ(Value::from_smi(3), cls->get_own_property(attr_name));
-    EXPECT_FALSE(
-        cls->set_existing_own_property(missing_name, Value::from_smi(4))
-            .value());
+    EXPECT_FALSE(cls->set_existing_own_property(context.thread(), missing_name,
+                                                Value::from_smi(4))
+                     .value());
     EXPECT_EQ(Value::not_present(), cls->get_own_property(missing_name));
 }
 
@@ -1902,19 +1938,21 @@ TEST(ClassObject, OwnPropertyApiDoesNotFallBackToBaseChain)
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
         &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
 
-    base->set_own_property(attr_name, Value::from_smi(7)).value();
+    base->set_own_property(context.thread(), attr_name, Value::from_smi(7))
+        .value();
 
     EXPECT_EQ(Value::from_smi(7), base->get_own_property(attr_name));
     EXPECT_EQ(Value::not_present(), child->get_own_property(attr_name));
     EXPECT_EQ(Value::from_smi(7),
               load_attr(context.thread(), Value::from_oop(child), attr_name));
 
-    child->set_own_property(attr_name, Value::from_smi(8)).value();
+    child->set_own_property(context.thread(), attr_name, Value::from_smi(8))
+        .value();
     EXPECT_EQ(Value::from_smi(8), child->get_own_property(attr_name));
     EXPECT_EQ(Value::from_smi(8),
               load_attr(context.thread(), Value::from_oop(child), attr_name));
 
-    EXPECT_TRUE(child->delete_own_property(attr_name));
+    EXPECT_TRUE(child->delete_own_property(context.thread(), attr_name));
     EXPECT_EQ(Value::not_present(), child->get_own_property(attr_name));
     EXPECT_EQ(Value::from_smi(7),
               load_attr(context.thread(), Value::from_oop(child), attr_name));
@@ -1935,7 +1973,9 @@ TEST(ClassObject, MutationDistinguishesSlotUpdateAddAndDelete)
 
     Shape *root_shape = cls->get_shape();
     EXPECT_TRUE(root_shape->has_flag(ShapeFlag::IsClassObject));
-    EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(1)).value());
+    EXPECT_TRUE(
+        cls->set_own_property(context.thread(), attr_name, Value::from_smi(1))
+            .value());
     Shape *shape_with_attr = cls->get_shape();
     EXPECT_NE(root_shape, shape_with_attr);
     EXPECT_TRUE(shape_with_attr->has_flag(ShapeFlag::IsClassObject));
@@ -1944,11 +1984,13 @@ TEST(ClassObject, MutationDistinguishesSlotUpdateAddAndDelete)
     StorageLocation location =
         shape_with_attr->resolve_present_property(attr_name);
     ASSERT_TRUE(location.is_found());
-    EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(2)).value());
+    EXPECT_TRUE(
+        cls->set_own_property(context.thread(), attr_name, Value::from_smi(2))
+            .value());
     EXPECT_EQ(shape_with_attr, cls->get_shape());
     EXPECT_EQ(Value::from_smi(2), cls->read_storage_location(location));
 
-    EXPECT_TRUE(cls->delete_own_property(attr_name));
+    EXPECT_TRUE(cls->delete_own_property(context.thread(), attr_name));
     Shape *shape_without_attr = cls->get_shape();
     EXPECT_NE(shape_with_attr, shape_without_attr);
     EXPECT_TRUE(shape_without_attr->has_flag(ShapeFlag::IsClassObject));
@@ -2088,7 +2130,9 @@ TEST(ClassObject,
     ASSERT_TRUE(child_cell->is_valid());
     EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
 
-    EXPECT_TRUE(base->set_own_property(attr_name, Value::from_smi(1)).value());
+    EXPECT_TRUE(
+        base->set_own_property(context.thread(), attr_name, Value::from_smi(1))
+            .value());
 
     EXPECT_FALSE(child_cell->is_valid());
     EXPECT_EQ(0u, base->attached_mro_shape_and_contents_validity_cell_count());
@@ -2099,7 +2143,7 @@ TEST(ClassObject,
     ASSERT_TRUE(delete_cell->is_valid());
     EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
 
-    EXPECT_TRUE(base->delete_own_property(attr_name));
+    EXPECT_TRUE(base->delete_own_property(context.thread(), attr_name));
 
     EXPECT_FALSE(delete_cell->is_valid());
     EXPECT_EQ(0u, base->attached_mro_shape_and_contents_validity_cell_count());
@@ -2124,7 +2168,9 @@ TEST(ClassObject,
     ASSERT_NE(nullptr, cell);
     ASSERT_TRUE(cell->is_valid());
 
-    EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(1)).value());
+    EXPECT_TRUE(
+        cls->set_own_property(context.thread(), attr_name, Value::from_smi(1))
+            .value());
 
     EXPECT_FALSE(cell->is_valid());
     EXPECT_EQ(nullptr, cls->current_mro_shape_and_contents_validity_cell());
@@ -2134,7 +2180,9 @@ TEST(ClassObject,
     ASSERT_NE(nullptr, updated_cell);
     ASSERT_TRUE(updated_cell->is_valid());
 
-    EXPECT_TRUE(cls->set_own_property(attr_name, Value::from_smi(2)).value());
+    EXPECT_TRUE(
+        cls->set_own_property(context.thread(), attr_name, Value::from_smi(2))
+            .value());
 
     EXPECT_FALSE(updated_cell->is_valid());
     EXPECT_EQ(nullptr, cls->current_mro_shape_and_contents_validity_cell());
@@ -2164,7 +2212,9 @@ TEST(ClassObject,
     ASSERT_TRUE(first_cell->is_valid());
     EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
 
-    EXPECT_TRUE(child->set_own_property(attr_name, Value::from_smi(1)).value());
+    EXPECT_TRUE(
+        child->set_own_property(context.thread(), attr_name, Value::from_smi(1))
+            .value());
     EXPECT_FALSE(first_cell->is_valid());
     EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
 
@@ -2175,7 +2225,9 @@ TEST(ClassObject,
     EXPECT_TRUE(second_cell->is_valid());
     EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
 
-    EXPECT_TRUE(base->set_own_property(attr_name, Value::from_smi(2)).value());
+    EXPECT_TRUE(
+        base->set_own_property(context.thread(), attr_name, Value::from_smi(2))
+            .value());
     EXPECT_FALSE(second_cell->is_valid());
     EXPECT_EQ(0u, base->attached_mro_shape_and_contents_validity_cell_count());
 }
@@ -2202,9 +2254,13 @@ TEST(ClassObject, CombinedMroValidityCellAttachesToBothMros)
         &context.vm(), meta, make_name(L"Cls"), 2, root,
         NativeLayoutId::Instance);
     TValue<String> attr_name = make_name(L"attr");
-    ASSERT_TRUE(meta->set_own_property(attr_name, Value::from_smi(1)).value());
     ASSERT_TRUE(
-        meta_base->set_own_property(attr_name, Value::from_smi(1)).value());
+        meta->set_own_property(context.thread(), attr_name, Value::from_smi(1))
+            .value());
+    ASSERT_TRUE(
+        meta_base
+            ->set_own_property(context.thread(), attr_name, Value::from_smi(1))
+            .value());
 
     ValidityCell *single_mro =
         cls->get_or_create_mro_shape_and_contents_validity_cell();
@@ -2229,7 +2285,9 @@ TEST(ClassObject, CombinedMroValidityCellAttachesToBothMros)
               root->attached_mro_shape_and_contents_validity_cell_count());
 
     Shape *meta_shape = meta->get_shape();
-    EXPECT_TRUE(meta->set_own_property(attr_name, Value::from_smi(2)).value());
+    EXPECT_TRUE(
+        meta->set_own_property(context.thread(), attr_name, Value::from_smi(2))
+            .value());
     EXPECT_EQ(meta_shape, meta->get_shape());
     EXPECT_FALSE(combined->is_valid());
     EXPECT_TRUE(single_mro->is_valid());
@@ -2239,7 +2297,9 @@ TEST(ClassObject, CombinedMroValidityCellAttachesToBothMros)
     ASSERT_TRUE(combined->is_valid());
     Shape *meta_base_shape = meta_base->get_shape();
     EXPECT_TRUE(
-        meta_base->set_own_property(attr_name, Value::from_smi(2)).value());
+        meta_base
+            ->set_own_property(context.thread(), attr_name, Value::from_smi(2))
+            .value());
     EXPECT_EQ(meta_base_shape, meta_base->get_shape());
     EXPECT_FALSE(combined->is_valid());
     EXPECT_TRUE(single_mro->is_valid());
@@ -2287,7 +2347,8 @@ TEST(ClassObject, ClassLookupWalksMaterializedMro)
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
         &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
 
-    base->set_own_property(method_name, Value::from_smi(7)).value();
+    base->set_own_property(context.thread(), method_name, Value::from_smi(7))
+        .value();
 
     EXPECT_EQ(Value::from_smi(7),
               load_attr(context.thread(), Value::from_oop(child), method_name));
@@ -2311,7 +2372,8 @@ TEST(ClassObject, ClassLookupContinuesPastLatentDescriptor)
         &context.vm(), child_name, 2, base, NativeLayoutId::Instance);
     DescriptorFlags flags = descriptor_flag(DescriptorFlag::StableSlot);
 
-    base->set_own_property(attr_name, Value::from_smi(7)).value();
+    base->set_own_property(context.thread(), attr_name, Value::from_smi(7))
+        .value();
     Shape *shape_with_attr = child->get_shape()->derive_transition(
         attr_name, ShapeTransitionVerb::Add, flags);
     child->set_shape(shape_with_attr);
@@ -2320,7 +2382,7 @@ TEST(ClassObject, ClassLookupContinuesPastLatentDescriptor)
     ASSERT_TRUE(location.is_found());
     child->write_storage_location(context.thread(), location,
                                   Value::from_smi(8));
-    EXPECT_TRUE(child->delete_own_property(attr_name));
+    EXPECT_TRUE(child->delete_own_property(context.thread(), attr_name));
 
     DescriptorLookup lookup =
         child->get_shape()->lookup_descriptor_including_latent(attr_name);

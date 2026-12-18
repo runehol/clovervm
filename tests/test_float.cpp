@@ -640,6 +640,7 @@ namespace cl
             ASSERT_TRUE(code->get_defining_module()
                             .extract()
                             ->set_own_property(
+                                context.thread(),
                                 interned_string(context.thread(), L"value"),
                                 context.thread()
                                     ->make_object_value<Float>(sample.value)
@@ -750,6 +751,7 @@ True
                 ASSERT_TRUE(code->get_defining_module()
                                 .extract()
                                 ->set_own_property(
+                                    context.thread(),
                                     interned_string(context.thread(), name),
                                     context.thread()
                                         ->make_object_value<Float>(number)
@@ -835,6 +837,7 @@ True
             ASSERT_TRUE(code->get_defining_module()
                             .extract()
                             ->set_own_property(
+                                context.thread(),
                                 interned_string(context.thread(), L"value"),
                                 value.value())
                             .value());

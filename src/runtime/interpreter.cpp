@@ -707,7 +707,7 @@ namespace cl
                     L"TypeError",
                     L"__class__ shadowing in class bodies is not supported");
             }
-            if(!CL_TRY(cls.extract()->set_own_property(name, value)))
+            if(!CL_TRY(cls.extract()->set_own_property(thread, name, value)))
             {
                 return Expected<Value>::raise_exception(
                     L"TypeError", L"cannot set read-only class attribute");
@@ -940,6 +940,7 @@ namespace cl
                           Value context)
     {
         [[maybe_unused]] bool ok = CL_TRY(raised.extract()->set_own_property(
+            thread,
             thread->get_machine()->get_or_create_interned_string_value(
                 L"__context__"),
             context));
@@ -3073,7 +3074,7 @@ namespace cl
             if(descriptor.generic_getter.is_not_present())
             {
                 DescriptorGetCall call =
-                    prepare_descriptor_get_call(receiver, descriptor);
+                    prepare_descriptor_get_call(thread, receiver, descriptor);
                 auto function =
                     TValue<Function>::from_value_assumed(call.getter);
                 Value args[] = {call.owner, call.object, call.descriptor};
@@ -3168,7 +3169,7 @@ namespace cl
         AttributeMutationInlineCache &cache =
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
         AttributeWriteDescriptor descriptor =
-            resolve_attr_write_descriptor(receiver, attr_name);
+            resolve_attr_write_descriptor(thread, receiver, attr_name);
         if(descriptor.is_found())
         {
             if(descriptor.plan.is_descriptor_set())
@@ -3198,7 +3199,7 @@ namespace cl
             {
                 // Destroy the nontrivial Expected before either MUSTTAIL edge.
                 Expected<bool> result = store_attr_from_plan(
-                    receiver, descriptor.plan, accumulator);
+                    thread, receiver, descriptor.plan, accumulator);
                 has_exception = result.has_exception();
                 if(!has_exception)
                 {
@@ -3245,8 +3246,8 @@ namespace cl
                     COMPLETE();
                 }
             }
-            if(likely(
-                   receiver_object->add_own_property(attr_name, accumulator)))
+            if(likely(receiver_object->add_own_property(thread, attr_name,
+                                                        accumulator)))
             {
                 COMPLETE();
             }
@@ -3266,7 +3267,7 @@ namespace cl
         AttributeMutationInlineCache &cache =
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
         AttributeDeleteDescriptor descriptor =
-            resolve_attr_delete_descriptor(receiver, attr_name);
+            resolve_attr_delete_descriptor(thread, receiver, attr_name);
         if(descriptor.is_found())
         {
             if(descriptor.is_cacheable())
@@ -3280,7 +3281,7 @@ namespace cl
                     receiver));
                 COMPLETE();
             }
-            delete_attr_from_plan(receiver, descriptor.plan);
+            delete_attr_from_plan(thread, receiver, descriptor.plan);
             COMPLETE();
         }
         MUSTTAIL return attribute_error(ARGS);
@@ -3600,7 +3601,8 @@ namespace cl
         {
             MUSTTAIL return module_global_name_error(ARGS);
         }
-        bool deleted = delete_module_global_from_plan(module, descriptor.plan);
+        bool deleted =
+            delete_module_global_from_plan(thread, module, descriptor.plan);
         if(unlikely(!deleted))
         {
             MUSTTAIL return module_global_name_error(ARGS);
@@ -3692,8 +3694,8 @@ namespace cl
             bool has_exception;
             {
                 // Destroy the nontrivial Expected before either MUSTTAIL edge.
-                Expected<bool> result =
-                    store_attr_from_plan(receiver, cache.plan, accumulator);
+                Expected<bool> result = store_attr_from_plan(
+                    thread, receiver, cache.plan, accumulator);
                 has_exception = result.has_exception();
                 if(!has_exception)
                 {

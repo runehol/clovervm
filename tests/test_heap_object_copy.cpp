@@ -251,9 +251,10 @@ TEST(HeapObjectCopy, ReservesInstanceCapacityButCopiesOnlyInitializedPrefix)
             TValue<String> attr =
                 context.vm().get_or_create_interned_string_value(
                     initialized == 1 ? L"a" : L"b");
-            ASSERT_TRUE(
-                source->set_own_property(attr, Value::from_smi(initialized))
-                    .value());
+            ASSERT_TRUE(source
+                            ->set_own_property(context.thread(), attr,
+                                               Value::from_smi(initialized))
+                            .value());
         }
         ASSERT_EQ(initialized, source->property_slot_count());
         SlabPool pool;
@@ -415,7 +416,9 @@ TEST(HeapObjectCopy, RepairsInlineSelfReferenceWithoutScanningLazyTail)
         NativeLayoutId::Instance);
     Instance *source(thread->make_internal_raw<Instance>(cls));
     ASSERT_TRUE(
-        source->set_own_property(attr, Value::from_oop(source)).value());
+        source
+            ->set_own_property(context.thread(), attr, Value::from_oop(source))
+            .value());
     ASSERT_EQ(1u, source->property_slot_count());
 
     SlabPool pool;
@@ -428,7 +431,8 @@ TEST(HeapObjectCopy, RepairsInlineSelfReferenceWithoutScanningLazyTail)
     EXPECT_EQ(1u, copy->property_slot_count());
 
     // Break the original cycle through a normal property store.
-    ASSERT_TRUE(source->set_own_property(attr, Value::None()).value());
+    ASSERT_TRUE(source->set_own_property(context.thread(), attr, Value::None())
+                    .value());
 }
 
 TEST(HeapObjectCopy, RepairsCycleBetweenTwoCopiedInstances)
@@ -445,8 +449,12 @@ TEST(HeapObjectCopy, RepairsCycleBetweenTwoCopiedInstances)
         NativeLayoutId::Instance);
     Instance *first(thread->make_internal_raw<Instance>(cls));
     Instance *second(thread->make_internal_raw<Instance>(cls));
-    ASSERT_TRUE(first->set_own_property(attr, Value::from_oop(second)).value());
-    ASSERT_TRUE(second->set_own_property(attr, Value::from_oop(first)).value());
+    ASSERT_TRUE(
+        first->set_own_property(context.thread(), attr, Value::from_oop(second))
+            .value());
+    ASSERT_TRUE(
+        second->set_own_property(context.thread(), attr, Value::from_oop(first))
+            .value());
 
     SlabPool pool;
     BumpHeap destination(pool, value_collectible_ptr_tag);
@@ -460,8 +468,10 @@ TEST(HeapObjectCopy, RepairsCycleBetweenTwoCopiedInstances)
     EXPECT_EQ(first->get_shape(), new_first->get_shape());
     EXPECT_EQ(second->get_shape(), new_second->get_shape());
 
-    ASSERT_TRUE(first->set_own_property(attr, Value::None()).value());
-    ASSERT_TRUE(second->set_own_property(attr, Value::None()).value());
+    ASSERT_TRUE(
+        first->set_own_property(context.thread(), attr, Value::None()).value());
+    ASSERT_TRUE(second->set_own_property(context.thread(), attr, Value::None())
+                    .value());
 }
 
 TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
@@ -480,9 +490,13 @@ TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
         NativeLayoutId::Instance);
     Instance *owner(thread->make_internal_raw<Instance>(cls));
     TValue<Float> child(thread->make_object_value<Float>(6.5));
-    ASSERT_TRUE(owner->set_own_property(a, child.raw_value()).value());
-    ASSERT_TRUE(owner->set_own_property(b, child.raw_value()).value());
-    ASSERT_TRUE(owner->set_own_property(self, Value::from_oop(owner)).value());
+    ASSERT_TRUE(owner->set_own_property(context.thread(), a, child.raw_value())
+                    .value());
+    ASSERT_TRUE(owner->set_own_property(context.thread(), b, child.raw_value())
+                    .value());
+    ASSERT_TRUE(
+        owner->set_own_property(context.thread(), self, Value::from_oop(owner))
+            .value());
     OverflowSlots *backing = owner->overflow_storage.get();
     ASSERT_NE(nullptr, backing);
 
@@ -506,5 +520,6 @@ TEST(HeapObjectCopy, RepairsOwnerBackingAndSharedChildLinks)
     EXPECT_EQ(owner->get_shape(), new_owner->get_shape());
     EXPECT_EQ(6.5, new_child->value());
 
-    ASSERT_TRUE(owner->set_own_property(self, Value::None()).value());
+    ASSERT_TRUE(
+        owner->set_own_property(context.thread(), self, Value::None()).value());
 }

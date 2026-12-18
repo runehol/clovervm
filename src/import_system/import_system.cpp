@@ -81,8 +81,8 @@ namespace cl
         void set_module_attr(ThreadState *thread, ModuleObject *module,
                              const wchar_t *name, Value value)
         {
-            bool stored =
-                module->add_own_property(interned_string(thread, name), value);
+            bool stored = module->add_own_property(
+                thread, interned_string(thread, name), value);
             assert(stored);
             (void)stored;
         }
@@ -375,7 +375,7 @@ namespace cl
                     thread,
                     create_module_from_spec(thread, spec, name.value()));
                 (void)random.extract()->delete_own_property(
-                    interned_string(thread, L"__file__"));
+                    thread, interned_string(thread, L"__file__"));
                 CL_PROPAGATE_EXCEPTION(
                     install_random_engine_functions(thread, random.extract()));
                 CL_TRY(publish_module(thread, name, random.borrow()));
@@ -388,7 +388,7 @@ namespace cl
                     create_module_from_spec(thread, spec, name.value()));
                 // Builtins have an origin, but no filesystem __file__.
                 (void)io.extract()->delete_own_property(
-                    interned_string(thread, L"__file__"));
+                    thread, interned_string(thread, L"__file__"));
                 for(auto entry:
                     {std::pair{L"IOBase", NativeLayoutId::IOBase},
                      std::pair{L"RawIOBase", NativeLayoutId::RawIOBase},
@@ -396,28 +396,34 @@ namespace cl
                                NativeLayoutId::BufferedIOBase}})
                 {
                     CL_TRY(io.extract()->set_own_property(
+                        thread,
                         machine->get_or_create_interned_string_value(
                             entry.first),
                         Value::from_oop(
                             thread->class_for_native_layout(entry.second))));
                 }
                 CL_TRY(io.extract()->set_own_property(
+                    thread,
                     machine->get_or_create_interned_string_value(
                         L"BufferedReader"),
                     machine->buffered_reader_class().raw_value()));
                 CL_TRY(io.extract()->set_own_property(
+                    thread,
                     machine->get_or_create_interned_string_value(
                         L"BufferedWriter"),
                     machine->buffered_writer_class().raw_value()));
                 CL_TRY(io.extract()->set_own_property(
+                    thread,
                     machine->get_or_create_interned_string_value(
                         L"DEFAULT_BUFFER_SIZE"),
                     Value::from_smi(default_io_buffer_size())));
                 CL_TRY(io.extract()->set_own_property(
+                    thread,
                     machine->get_or_create_interned_string_value(L"FileIO"),
                     Value::from_oop(thread->class_for_native_layout(
                         NativeLayoutId::FileIO))));
                 CL_TRY(io.extract()->set_own_property(
+                    thread,
                     machine->get_or_create_interned_string_value(
                         L"UnsupportedOperation"),
                     Value::from_oop(thread->class_for_builtin_name(
@@ -430,7 +436,7 @@ namespace cl
                                 NativeFunctionMetadata::for_builtin_module(
                                     *io.extract()))));
                 CL_TRY(io.extract()->set_own_property(
-                    interned_string(thread, decode.name),
+                    thread, interned_string(thread, decode.name),
                     decode_function.raw_value()));
                 CL_TRY(publish_module(thread, name, io.borrow()));
                 return io.raw_value();
@@ -665,7 +671,7 @@ namespace cl
             }
 
             bool stored = CL_TRY(parent.extract()->set_own_property(
-                name.value(), child.value()));
+                thread, name.value(), child.value()));
             assert(stored);
             (void)stored;
             return child.value();
@@ -756,7 +762,7 @@ namespace cl
 
             bool stored = CL_TRY(
                 current.value().get_ptr<ModuleObject>()->set_own_property(
-                    interned_string(thread, components[component_idx]),
+                    thread, interned_string(thread, components[component_idx]),
                     child.value()));
             assert(stored);
             (void)stored;
@@ -883,7 +889,7 @@ namespace cl
                     return imported.value();
                 }
                 if(!CL_TRY(target.extract()->set_own_property(
-                       name.value(), imported.value())))
+                       thread, name.value(), imported.value())))
                 {
                     return thread->set_pending_builtin_exception_string(
                         L"TypeError",
@@ -914,7 +920,7 @@ namespace cl
             {
                 continue;
             }
-            if(!CL_TRY(target.extract()->set_own_property(name, value)))
+            if(!CL_TRY(target.extract()->set_own_property(thread, name, value)))
             {
                 return thread->set_pending_builtin_exception_string(
                     L"TypeError",

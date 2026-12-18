@@ -47,9 +47,9 @@ namespace cl
 
         SlotDict(ClassObject *cls, Object *target);
 
-        Value get_item(Value key) const;
-        Value del_item(Value key);
-        Value set_item(Value key, Value value);
+        Value get_item(ThreadState *thread, Value key) const;
+        Value del_item(ThreadState *thread, Value key);
+        Value set_item(ThreadState *thread, Value key, Value value);
         bool contains(Value key) const;
 
         size_t size() const;
@@ -63,7 +63,7 @@ namespace cl
 
     private:
         static bool key_is_string(Value key);
-        static Value key_type_error();
+        static Value key_type_error(ThreadState *thread);
 
         MemberHeapPtr<Object> target;
 

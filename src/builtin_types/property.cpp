@@ -33,7 +33,7 @@ namespace cl
     write_property_doc(ThreadState *thread, Property *property, Value doc)
     {
         if(!CL_TRY(property->set_own_property(
-               interned_string(thread, L"__doc__"), doc)))
+               thread, interned_string(thread, L"__doc__"), doc)))
         {
             return Expected<void>::raise_exception(
                 L"SystemError", L"could not write property __doc__ slot");
@@ -145,6 +145,7 @@ namespace cl
             unwrap_bootstrap_expected(
                 vm,
                 module->set_own_property(
+                    vm->get_default_thread(),
                     vm->get_or_create_interned_string_value(helper.name),
                     function.raw_value()),
                 "installing a property helper");
@@ -175,6 +176,7 @@ namespace cl
                 vm->get_or_create_interned_string_value(helper));
             if(!has_native_layout<Function>(function) ||
                !cls->define_own_property(
+                   vm->get_default_thread(),
                    vm->get_or_create_interned_string_value(name), function,
                    flags))
             {

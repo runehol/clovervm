@@ -134,6 +134,7 @@ namespace cl
         bool installed = unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(name), value),
             "installing module binding");
         assert(installed);
@@ -332,7 +333,7 @@ namespace cl
             if(has_native_layout<SlotDict>(globals_arg))
             {
                 return globals_arg.get_ptr<SlotDict>()->get_item(
-                    key.raw_value());
+                    thread, key.raw_value());
             }
             if(has_native_layout<Dict>(globals_arg))
             {
@@ -1311,9 +1312,9 @@ namespace cl
         TValue<String> empty_package = get_or_create_interned_string_value(L"");
         global_builtins_module_ = Optional<TValue<ModuleObject>>::some(
             make_immortal_object_value<ModuleObject>(
-                this, builtins_name, Value::not_present(), Value::None(),
-                empty_package.raw_value(), Value::None(), Value::None(),
-                Value::not_present()));
+                get_default_thread(), builtins_name, Value::not_present(),
+                Value::None(), empty_package.raw_value(), Value::None(),
+                Value::None(), Value::not_present()));
         register_builtin_class(make_cell_class(this));
         register_builtin_class(make_function_class(this));
         register_builtin_class(make_bound_method_class(this));
@@ -1549,12 +1550,14 @@ namespace cl
         bool installed_builtins_loader = unwrap_bootstrap_expected(
             this,
             builtins_module.extract()->set_own_property(
+                get_default_thread(),
                 get_or_create_interned_string_value(L"__loader__"),
                 Value::from_oop(builtins_loader)),
             "installing module binding");
         bool installed_builtins_spec = unwrap_bootstrap_expected(
             this,
             builtins_module.extract()->set_own_property(
+                get_default_thread(),
                 get_or_create_interned_string_value(L"__spec__"),
                 Value::from_oop(builtins_spec)),
             "installing module binding");
@@ -1572,9 +1575,10 @@ namespace cl
             empty_package.raw_value());
         sys_module_ = Optional<TValue<ModuleObject>>::some(
             make_immortal_object_value<ModuleObject>(
-                this, sys_name, builtins_module.raw_value(), Value::None(),
-                empty_package.raw_value(), Value::from_oop(sys_loader),
-                Value::from_oop(sys_spec), Value::not_present()));
+                get_default_thread(), sys_name, builtins_module.raw_value(),
+                Value::None(), empty_package.raw_value(),
+                Value::from_oop(sys_loader), Value::from_oop(sys_spec),
+                Value::not_present()));
 
         imported_modules_ =
             Optional<TValue<Dict>>::some(make_immortal_object_value<Dict>());
@@ -1593,16 +1597,17 @@ namespace cl
         TValue<String> modules_name =
             get_or_create_interned_string_value(L"modules");
         TValue<String> path_name = get_or_create_interned_string_value(L"path");
-        bool installed_modules = unwrap_bootstrap_expected(
-            this,
-            sys_module().extract()->set_own_property(
-                modules_name, imported_modules().raw_value()),
-            "installing module binding");
-        bool installed_path =
+        bool installed_modules =
             unwrap_bootstrap_expected(this,
                                       sys_module().extract()->set_own_property(
-                                          path_name, Value::from_oop(path)),
+                                          get_default_thread(), modules_name,
+                                          imported_modules().raw_value()),
                                       "installing module binding");
+        bool installed_path = unwrap_bootstrap_expected(
+            this,
+            sys_module().extract()->set_own_property(
+                get_default_thread(), path_name, Value::from_oop(path)),
+            "installing module binding");
         assert(installed_modules);
         assert(installed_path);
         (void)installed_modules;
@@ -1638,7 +1643,7 @@ namespace cl
         // discovery.
         builtin_implementation_module_ = Optional<TValue<ModuleObject>>::some(
             make_immortal_object_value<ModuleObject>(
-                this,
+                get_default_thread(),
                 get_or_create_interned_string_value(L"_clover_builtin_impl"),
                 make_object_value<Dict>().raw_value(), Value::None(),
                 get_or_create_interned_string_value(L"").raw_value(),
@@ -1649,7 +1654,9 @@ namespace cl
         auto install_implementation_binding = [&](TValue<String> name,
                                                   Value value) {
             bool installed = unwrap_bootstrap_expected(
-                this, implementation_module->set_own_property(name, value),
+                this,
+                implementation_module->set_own_property(get_default_thread(),
+                                                        name, value),
                 "installing module binding");
             assert(installed);
             (void)installed;
@@ -1657,7 +1664,9 @@ namespace cl
 
         auto install_builtin_binding = [&](TValue<String> name, Value value) {
             bool installed = unwrap_bootstrap_expected(
-                this, builtins_module.extract()->set_own_property(name, value),
+                this,
+                builtins_module.extract()->set_own_property(
+                    get_default_thread(), name, value),
                 "installing module binding");
             assert(installed);
             (void)installed;

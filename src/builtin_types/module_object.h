@@ -48,7 +48,7 @@ namespace cl
             module_predefined_slot_count;
         static constexpr uint32_t module_inline_storage_slot_count = 256;
 
-        ModuleObject(ClassObject *cls, VirtualMachine *vm, TValue<String> name,
+        ModuleObject(ClassObject *cls, ThreadState *thread, TValue<String> name,
                      Value builtins, Value doc, Value package, Value loader,
                      Value spec, Value file);
 

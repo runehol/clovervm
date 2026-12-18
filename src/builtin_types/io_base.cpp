@@ -543,6 +543,7 @@ namespace cl
                       readonly)
             .install(mutable_attribute_shape_flags());
         bool installed = cls->define_own_property(
+            vm->get_default_thread(),
             vm->get_or_create_interned_string_value(L"__module__"),
             vm->get_or_create_interned_string_value(L"_io").raw_value(),
             readonly);
@@ -607,7 +608,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             io->set_own_property(
-                vm->get_or_create_interned_string_value(L"__new__"),
+                thread, vm->get_or_create_interned_string_value(L"__new__"),
                 function.raw_value()),
             "installing IOBase allocator");
         StackRoot<TValue<Tuple>> zero(thread,
@@ -674,13 +675,15 @@ namespace cl
         assert(has_native_layout<Function>(runtime_type));
         unwrap_bootstrap_expected(
             vm,
-            module->set_own_property(vm->get_or_create_interned_string_value(
+            module->set_own_property(vm->get_default_thread(),
+                                     vm->get_or_create_interned_string_value(
                                          L"_clover_io_runtime_type"),
                                      runtime_type),
             "retaining runtime type lookup for I/O");
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_bufferedio_default_buffer_size"),
                 Value::from_smi(default_buffer_size)),
@@ -688,12 +691,14 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(L"_clover_io_eagain"),
                 Value::from_smi(EAGAIN)),
             "installing buffered I/O would-block errno");
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_bufferedio_property_type"),
                 Value::from_oop(
@@ -745,6 +750,7 @@ namespace cl
             unwrap_bootstrap_expected(
                 vm,
                 module->set_own_property(
+                    vm->get_default_thread(),
                     vm->get_or_create_interned_string_value(helper.name),
                     function.raw_value()),
                 "installing raw I/O helper");
@@ -757,7 +763,8 @@ namespace cl
         assert(has_native_layout<Function>(read));
         unwrap_bootstrap_expected(
             vm,
-            module->set_own_property(vm->get_or_create_interned_string_value(
+            module->set_own_property(vm->get_default_thread(),
+                                     vm->get_or_create_interned_string_value(
                                          L"_clover_fileio_native_read"),
                                      read),
             "retaining FileIO native read");
@@ -801,6 +808,7 @@ namespace cl
             bool stored =
                 vm->class_for_native_layout(binding.layout)
                     ->define_own_property(
+                        vm->get_default_thread(),
                         vm->get_or_create_interned_string_value(binding.name),
                         function,
                         descriptor_flag(DescriptorFlag::ReadOnly) |

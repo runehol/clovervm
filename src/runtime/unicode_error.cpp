@@ -140,6 +140,7 @@ namespace cl
             unwrap_bootstrap_expected(
                 vm,
                 module->set_own_property(
+                    vm->get_default_thread(),
                     vm->get_or_create_interned_string_value(helper.name),
                     function.raw_value()),
                 "installing UnicodeError helper");
@@ -174,6 +175,7 @@ namespace cl
             unwrap_bootstrap_expected(
                 vm,
                 cls->set_own_property(
+                    vm->get_default_thread(),
                     vm->get_or_create_interned_string_value(binding.method),
                     function),
                 "installing UnicodeError method");

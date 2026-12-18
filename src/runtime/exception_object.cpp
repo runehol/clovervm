@@ -143,7 +143,7 @@ namespace cl
         Value code =
             tuple->size() == 1 ? tuple->item_unchecked(0) : args.raw_value();
         if(!CL_TRY(exception.extract()->set_own_property(
-               interned_string(thread, L"code"), code)))
+               thread, interned_string(thread, L"code"), code)))
         {
             return thread->set_pending_builtin_exception_string(
                 L"AttributeError", L"cannot set SystemExit.code");
@@ -268,6 +268,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             system_exit->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(L"code"),
                 Value::None()),
             "installing SystemExit default code");

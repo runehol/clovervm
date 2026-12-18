@@ -115,7 +115,7 @@ namespace cl
                 L"slotdict.__getitem__ expects a slotdict receiver");
         }
 
-        return self.get_ptr<SlotDict>()->get_item(key);
+        return self.get_ptr<SlotDict>()->get_item(thread, key);
     }
 
     static Value native_slotdict_setitem(ThreadState *thread, Value self,
@@ -128,7 +128,7 @@ namespace cl
                 L"slotdict.__setitem__ expects a slotdict receiver");
         }
 
-        return self.get_ptr<SlotDict>()->set_item(key, value);
+        return self.get_ptr<SlotDict>()->set_item(thread, key, value);
     }
 
     static Value native_slotdict_delitem(ThreadState *thread, Value self,
@@ -141,7 +141,7 @@ namespace cl
                 L"slotdict.__delitem__ expects a slotdict receiver");
         }
 
-        return self.get_ptr<SlotDict>()->del_item(key);
+        return self.get_ptr<SlotDict>()->del_item(thread, key);
     }
 
     void install_slotdict_class_methods(VirtualMachine *vm)
@@ -174,9 +174,9 @@ namespace cl
         return has_native_layout<String>(key);
     }
 
-    Value SlotDict::key_type_error()
+    Value SlotDict::key_type_error(ThreadState *thread)
     {
-        return active_thread()->set_pending_builtin_exception_string(
+        return thread->set_pending_builtin_exception_string(
             L"TypeError", L"slotdict keys must be strings");
     }
 
@@ -192,23 +192,23 @@ namespace cl
         return true;
     }
 
-    Value SlotDict::get_item(Value key) const
+    Value SlotDict::get_item(ThreadState *thread, Value key) const
     {
         if(!key_is_string(key))
         {
-            return key_type_error();
+            return key_type_error(thread);
         }
         TValue<String> name = TValue<String>::from_value_assumed(key);
 
-        return load_own_attribute_mapping_entry(get_target(), name);
+        return load_own_attribute_mapping_entry(thread, get_target(), name);
     }
 
-    Value SlotDict::set_item(Value key, Value value)
+    Value SlotDict::set_item(ThreadState *thread, Value key, Value value)
     {
         value.assert_not_vm_sentinel();
         if(!key_is_string(key))
         {
-            return key_type_error();
+            return key_type_error(thread);
         }
         TValue<String> name = TValue<String>::from_value_assumed(key);
 
@@ -217,39 +217,39 @@ namespace cl
             object->lookup_own_attribute_write_descriptor(name);
         if(descriptor.is_found())
         {
-            if(CL_TRY(store_attr_from_plan(Value::from_oop(object),
+            if(CL_TRY(store_attr_from_plan(thread, Value::from_oop(object),
                                            descriptor.plan, value)))
             {
                 return Value::None();
             }
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError",
                 L"slotdict target does not allow attribute updates");
         }
         if(descriptor.status == AttributeWriteStatus::NotFound)
         {
-            if(object->add_own_property(name, value))
+            if(object->add_own_property(thread, name, value))
             {
                 return Value::None();
             }
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError",
                 L"slotdict target does not allow attribute updates");
         }
         if(descriptor.status == AttributeWriteStatus::ReadOnly)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"cannot assign to read-only slotdict entry");
         }
-        return active_thread()->set_pending_builtin_exception_string(
+        return thread->set_pending_builtin_exception_string(
             L"TypeError", L"slotdict target does not allow attribute updates");
     }
 
-    Value SlotDict::del_item(Value key)
+    Value SlotDict::del_item(ThreadState *thread, Value key)
     {
         if(!key_is_string(key))
         {
-            return key_type_error();
+            return key_type_error(thread);
         }
         TValue<String> name = TValue<String>::from_value_assumed(key);
 
@@ -258,20 +258,20 @@ namespace cl
             object->lookup_own_attribute_delete_descriptor(name);
         if(descriptor.is_found())
         {
-            delete_attr_from_plan(Value::from_oop(object), descriptor.plan);
+            delete_attr_from_plan(thread, Value::from_oop(object),
+                                  descriptor.plan);
             return Value::None();
         }
         if(descriptor.status == AttributeDeleteStatus::NotFound)
         {
-            return active_thread()->set_pending_builtin_exception_none(
-                L"KeyError");
+            return thread->set_pending_builtin_exception_none(L"KeyError");
         }
         if(descriptor.status == AttributeDeleteStatus::ReadOnly)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"cannot delete read-only slotdict entry");
         }
-        return active_thread()->set_pending_builtin_exception_string(
+        return thread->set_pending_builtin_exception_string(
             L"TypeError", L"slotdict target does not allow attribute updates");
     }
 

@@ -57,7 +57,8 @@ namespace
         bool stored = context.vm()
                           .sys_module()
                           .extract()
-                          ->set_own_property(path_name, Value::from_oop(path))
+                          ->set_own_property(context.thread(), path_name,
+                                             Value::from_oop(path))
                           .value();
         ASSERT_TRUE(stored);
     }
@@ -512,7 +513,8 @@ TEST(ImportSystem, ImportModuleAbsoluteUsesCachedModuleWithoutReexecution)
     StackRoot<TValue<ModuleObject>> module(
         context.thread(), TValue<ModuleObject>::from_value_assumed(first));
     ASSERT_TRUE(module.extract()
-                    ->set_own_property(module_name(context, L"marker"),
+                    ->set_own_property(context.thread(),
+                                       module_name(context, L"marker"),
                                        Value::from_smi(99))
                     .value());
 

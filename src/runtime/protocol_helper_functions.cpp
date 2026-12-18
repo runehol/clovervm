@@ -28,7 +28,8 @@ namespace cl
 
         // Invoke the selected raw hook. The descriptor is an explicit argument
         // even when the getter itself resolves through __call__.
-        DescriptorGetCall call = prepare_descriptor_get_call(receiver, read);
+        DescriptorGetCall call =
+            prepare_descriptor_get_call(&thread, receiver, read);
         const Value args[] = {call.descriptor, call.object, call.owner};
         return thread.call_value_positional(call.getter, args, 3);
     }

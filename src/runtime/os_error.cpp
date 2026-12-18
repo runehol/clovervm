@@ -216,17 +216,17 @@ namespace cl
                     Value normalized =
                         CL_TRY(int_value_from_int64(thread, count));
                     CL_TRY(self.extract()->set_own_property(
-                        interned_string(thread, L"characters_written"),
+                        thread, interned_string(thread, L"characters_written"),
                         normalized));
                 }
             }
             else if(!path.is_none())
             {
                 CL_TRY(self.extract()->set_own_property(
-                    interned_string(thread, L"filename"), path));
+                    thread, interned_string(thread, L"filename"), path));
                 if(n == 5 && !args.extract()->item_unchecked(4).is_none())
                     CL_TRY(self.extract()->set_own_property(
-                        interned_string(thread, L"filename2"),
+                        thread, interned_string(thread, L"filename2"),
                         args.extract()->item_unchecked(4)));
                 retained_args = thread->make_object_value<Tuple>(2);
                 retained_args.extract()->initialize_item_unchecked(
@@ -235,10 +235,10 @@ namespace cl
                     1, args.extract()->item_unchecked(1));
             }
             CL_TRY(self.extract()->set_own_property(
-                interned_string(thread, L"errno"),
+                thread, interned_string(thread, L"errno"),
                 args.extract()->item_unchecked(0)));
             CL_TRY(self.extract()->set_own_property(
-                interned_string(thread, L"strerror"),
+                thread, interned_string(thread, L"strerror"),
                 args.extract()->item_unchecked(1)));
         }
         else
@@ -246,9 +246,9 @@ namespace cl
             // Reinitialization clears errno/message but retains filenames,
             // following the native OSError initializer's separate field rules.
             (void)self.extract()->delete_own_property(
-                interned_string(thread, L"errno"));
+                thread, interned_string(thread, L"errno"));
             (void)self.extract()->delete_own_property(
-                interned_string(thread, L"strerror"));
+                thread, interned_string(thread, L"strerror"));
         }
         barrier_store<BarrierStrategy::OwnerFirst>(thread, self.extract(),
                                                    &ExceptionObject::args,
@@ -440,7 +440,7 @@ namespace cl
             unwrap_bootstrap_expected(
                 vm,
                 cls->set_own_property(
-                    name,
+                    vm->get_default_thread(), name,
                     make_os_error_method(vm, *cls, name, target).raw_value()),
                 "installing OSError method");
         };
@@ -452,6 +452,7 @@ namespace cl
             unwrap_bootstrap_expected(
                 vm,
                 cls->set_own_property(
+                    vm->get_default_thread(),
                     vm->get_or_create_interned_string_value(name),
                     Value::None()),
                 "installing OSError field default");

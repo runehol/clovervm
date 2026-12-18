@@ -412,11 +412,13 @@ class T(tuple):
     tuple.extract()->initialize_item_unchecked(0, Value::from_smi(2));
     ASSERT_TRUE(module.extract()
                     ->set_own_property(
+                        context.thread(),
                         context.vm().get_or_create_interned_string_value(L"xs"),
                         list.raw_value())
                     .value());
     ASSERT_TRUE(module.extract()
                     ->set_own_property(
+                        context.thread(),
                         context.vm().get_or_create_interned_string_value(L"ys"),
                         tuple.raw_value())
                     .value());

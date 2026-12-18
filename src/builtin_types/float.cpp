@@ -1799,6 +1799,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(helper.name),
                 function.raw_value()),
             "installing float helper");
@@ -1817,6 +1818,7 @@ namespace cl
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
         if(!vm->float_class()->define_own_property(
+               vm->get_default_thread(),
                vm->get_or_create_interned_string_value(L"fromhex"),
                method.raw_value(), flags))
             fatal("failed to install float.fromhex");

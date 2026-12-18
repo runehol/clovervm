@@ -270,7 +270,7 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     ModuleObject *module =
         context.make_test_module_object(name, Value::from_oop(original));
     Value child = test::make_stable_test_code(thread).raw_value();
-    auto stored = module->set_own_property(attribute, child);
+    auto stored = module->set_own_property(context.thread(), attribute, child);
     ASSERT_FALSE(stored.has_exception());
     ASSERT_TRUE(stored.value());
 

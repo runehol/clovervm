@@ -462,9 +462,9 @@ namespace cl
             descriptor_flag(DescriptorFlag::StableSlot);
         for(uint32_t method_idx = 0; method_idx < method_count; ++method_idx)
         {
-            bool stored = cls->define_own_property(methods[method_idx].name,
-                                                   methods[method_idx].value,
-                                                   method_flags);
+            bool stored = cls->define_own_property(
+                vm->get_default_thread(), methods[method_idx].name,
+                methods[method_idx].value, method_flags);
             assert(stored);
             (void)stored;
         }
@@ -493,9 +493,9 @@ namespace cl
             descriptor_flag(DescriptorFlag::StableSlot);
         for(uint32_t method_idx = 0; method_idx < method_count; ++method_idx)
         {
-            bool stored = cls->define_own_property(methods[method_idx].name,
-                                                   methods[method_idx].value,
-                                                   method_flags);
+            bool stored = cls->define_own_property(
+                vm->get_default_thread(), methods[method_idx].name,
+                methods[method_idx].value, method_flags);
             assert(stored);
             (void)stored;
         }

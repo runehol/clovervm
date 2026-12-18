@@ -198,8 +198,9 @@ namespace cl
         auto *element = thread->make_object_raw<String>(L"element");
         auto *replacement = thread->make_object_raw<String>(L"replacement");
         Value value = Value::from_oop(replacement);
-        ASSERT_TRUE(
-            list->set_own_property(name, Value::from_oop(property)).value());
+        ASSERT_TRUE(list->set_own_property(context.thread(), name,
+                                           Value::from_oop(property))
+                        .value());
         auto location = list->get_shape()->resolve_present_property(name);
         list->append(Value::from_oop(element));
 
@@ -941,7 +942,9 @@ namespace cl
         for(Value replacement: {Value::None(), Value::from_smi(7),
                                 Value::from_oop(context.vm().int_class())})
         {
-            ASSERT_TRUE(builtins->set_own_property(name, replacement).value());
+            ASSERT_TRUE(
+                builtins->set_own_property(context.thread(), name, replacement)
+                    .value());
             EXPECT_EQ(canonical,
                       context.thread()->class_for_builtin_name(L"TypeError"));
             EXPECT_TRUE(context.thread()
@@ -955,7 +958,7 @@ namespace cl
                                      ->get_class());
             context.thread()->clear_pending_exception();
         }
-        ASSERT_TRUE(delete_module_global(builtins, name));
+        ASSERT_TRUE(delete_module_global(context.thread(), builtins, name));
         EXPECT_EQ(canonical,
                   context.thread()->class_for_builtin_name(L"TypeError"));
         EXPECT_TRUE(context.thread()

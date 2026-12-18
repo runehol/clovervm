@@ -298,7 +298,7 @@ namespace cl
                 thread,
                 CL_TRY(make_intrinsic_function(vm, function, metadata)));
             CL_TRY(module->set_own_property(
-                vm->get_or_create_interned_string_value(function.name),
+                thread, vm->get_or_create_interned_string_value(function.name),
                 native.raw_value()));
         }
         return Value::None();

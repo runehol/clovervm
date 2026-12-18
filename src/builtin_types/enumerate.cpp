@@ -132,6 +132,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_enumerate_validate_class"),
                 unwrap_bootstrap_expected(
@@ -142,6 +143,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_enumerate_normalize_start"),
                 unwrap_bootstrap_expected(
@@ -152,6 +154,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_enumerate_allocate"),
                 unwrap_bootstrap_expected(vm,
@@ -162,6 +165,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_enumerate_source"),
                 unwrap_bootstrap_expected(vm,
@@ -172,6 +176,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_enumerate_take_index"),
                 unwrap_bootstrap_expected(
@@ -196,6 +201,7 @@ namespace cl
             if(!has_native_layout<Function>(function))
                 fatal("trusted builtin source did not define enumerate method");
             bool stored = vm->enumerate_class()->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(methods[idx]), function,
                 flags);
             assert(stored);

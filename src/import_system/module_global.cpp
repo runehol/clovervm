@@ -211,7 +211,8 @@ namespace cl
         __builtin_unreachable();
     }
 
-    bool delete_module_global_from_plan(ModuleObject *module,
+    bool delete_module_global_from_plan(ThreadState *thread,
+                                        ModuleObject *module,
                                         const ModuleGlobalMutationPlan &plan)
     {
         if(plan.kind != ModuleGlobalMutationPlanKind::DeleteOwnProperty)
@@ -221,7 +222,7 @@ namespace cl
         assert(module != nullptr);
         assert(plan.next_shape != nullptr);
         module->set_shape(plan.next_shape);
-        module->write_storage_location(active_thread(), plan.storage_location,
+        module->write_storage_location(thread, plan.storage_location,
                                        Value::not_present());
         return true;
     }
@@ -233,8 +234,8 @@ namespace cl
         return load_module_global_from_plan(descriptor.plan);
     }
 
-    bool store_module_global(ModuleObject *module, TValue<String> name,
-                             Value value)
+    bool store_module_global(ThreadState *thread, ModuleObject *module,
+                             TValue<String> name, Value value)
     {
         ModuleGlobalWriteDescriptor descriptor =
             resolve_module_global_write_descriptor(module, name);
@@ -242,11 +243,12 @@ namespace cl
         {
             return false;
         }
-        return store_module_global_from_plan(active_thread(), module,
-                                             descriptor.plan, value);
+        return store_module_global_from_plan(thread, module, descriptor.plan,
+                                             value);
     }
 
-    bool delete_module_global(ModuleObject *module, TValue<String> name)
+    bool delete_module_global(ThreadState *thread, ModuleObject *module,
+                              TValue<String> name)
     {
         ModuleGlobalDeleteDescriptor descriptor =
             resolve_module_global_delete_descriptor(module, name);
@@ -254,7 +256,7 @@ namespace cl
         {
             return false;
         }
-        return delete_module_global_from_plan(module, descriptor.plan);
+        return delete_module_global_from_plan(thread, module, descriptor.plan);
     }
 
 }  // namespace cl

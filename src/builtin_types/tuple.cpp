@@ -548,8 +548,8 @@ namespace cl
             vm->get_or_create_interned_string_value(L"__new__");
         TValue<Function> new_function = unwrap_bootstrap_expected(
             vm, make_tuple_new_function(vm, name), "creating tuple.__new__");
-        bool new_stored =
-            cls->define_own_property(name, new_function.raw_value(), flags);
+        bool new_stored = cls->define_own_property(
+            vm->get_default_thread(), name, new_function.raw_value(), flags);
         assert(new_stored);
         (void)new_stored;
         for(size_t idx = 0; idx < std::size(method_names); ++idx)
@@ -564,6 +564,7 @@ namespace cl
                       "method");
             }
             bool stored = cls->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(method_names[idx]),
                 function, flags);
             assert(stored);

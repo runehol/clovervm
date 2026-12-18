@@ -799,10 +799,14 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
 
     auto deleted = cl::test::make_stable_test_code(thread);
     cl::Value survivor = cl::test::make_stable_test_code(thread).raw_value();
+    ASSERT_TRUE(instance
+                    ->set_own_property(context.thread(), first_name,
+                                       deleted.raw_value())
+                    .value());
     ASSERT_TRUE(
-        instance->set_own_property(first_name, deleted.raw_value()).value());
-    ASSERT_TRUE(instance->set_own_property(second_name, survivor).value());
-    ASSERT_TRUE(instance->delete_own_property(first_name));
+        instance->set_own_property(context.thread(), second_name, survivor)
+            .value());
+    ASSERT_TRUE(instance->delete_own_property(context.thread(), first_name));
     ASSERT_EQ(2u, instance->property_slot_count());
     ASSERT_TRUE(instance->inline_slot_base()[0].is_not_present());
     ASSERT_EQ(survivor, instance->inline_slot_base()[1]);
@@ -1081,7 +1085,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
     auto add_property = [&](size_t index) {
         values[index] = cl::test::make_stable_test_code(thread).raw_value();
         return cell.get()
-            ->set_own_property(names[index], values[index])
+            ->set_own_property(context.thread(), names[index], values[index])
             .value();
     };
 

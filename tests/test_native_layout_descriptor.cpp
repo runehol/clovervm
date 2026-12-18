@@ -1191,7 +1191,9 @@ TEST(NativeLayoutDescriptor,
     }
 
     ASSERT_TRUE(
-        large->set_own_property(small_name, Value::from_smi(1)).value());
+        large
+            ->set_own_property(context.thread(), small_name, Value::from_smi(1))
+            .value());
     auto span = resolve_ordinary_reference_span(large, references);
     ASSERT_TRUE(span.has_value());
     // Seven cells are reserved, but only the initialized cell joins the span.
@@ -1250,11 +1252,17 @@ TEST(NativeLayoutDescriptor, InstanceSizeStaysFixedAsInitializedSlotsChange)
     size_t allocated_size = Instance::allocation_size_for(uint32_t{1});
     ASSERT_EQ(0u, instance->property_slot_count());
     EXPECT_EQ(allocated_size, object_size_in_bytes(instance));
-    ASSERT_TRUE(instance->set_own_property(a_name, Value::from_smi(1)).value());
+    ASSERT_TRUE(
+        instance->set_own_property(context.thread(), a_name, Value::from_smi(1))
+            .value());
     EXPECT_EQ(1u, instance->property_slot_count());
     EXPECT_EQ(allocated_size, object_size_in_bytes(instance));
-    ASSERT_TRUE(instance->set_own_property(b_name, Value::from_smi(2)).value());
-    ASSERT_TRUE(instance->set_own_property(c_name, Value::from_smi(3)).value());
+    ASSERT_TRUE(
+        instance->set_own_property(context.thread(), b_name, Value::from_smi(2))
+            .value());
+    ASSERT_TRUE(
+        instance->set_own_property(context.thread(), c_name, Value::from_smi(3))
+            .value());
 
     EXPECT_EQ(Value::from_smi(1), instance->get_own_property(a_name));
     EXPECT_EQ(Value::from_smi(2), instance->get_own_property(b_name));
@@ -1262,8 +1270,8 @@ TEST(NativeLayoutDescriptor, InstanceSizeStaysFixedAsInitializedSlotsChange)
     EXPECT_EQ(1u, instance->property_slot_count());
     EXPECT_EQ(allocated_size, object_size_in_bytes(instance));
 
-    ASSERT_TRUE(instance->delete_own_property(a_name));
-    ASSERT_TRUE(instance->delete_own_property(b_name));
+    ASSERT_TRUE(instance->delete_own_property(context.thread(), a_name));
+    ASSERT_TRUE(instance->delete_own_property(context.thread(), b_name));
     EXPECT_TRUE(instance->inline_slot_base()[0].is_not_present());
     EXPECT_TRUE(instance->get_own_property(a_name).is_not_present());
     EXPECT_TRUE(instance->get_own_property(b_name).is_not_present());
@@ -1294,7 +1302,9 @@ TEST(NativeLayoutDescriptor,
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
     ASSERT_TRUE(
-        instance->set_own_property(attr_name, Value::from_smi(1)).value());
+        instance
+            ->set_own_property(context.thread(), attr_name, Value::from_smi(1))
+            .value());
 
     EXPECT_EQ(Value::from_smi(1), instance->get_own_property(attr_name));
     EXPECT_EQ(0u, instance->property_slot_count());

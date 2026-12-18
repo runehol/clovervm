@@ -114,7 +114,7 @@ namespace cl
         TValue<Function> new_function = unwrap_bootstrap_expected(
             vm, make_bool_new_function(vm, name), "creating bool.__new__");
         bool stored = vm->bool_class()->define_own_property(
-            name, new_function.raw_value(),
+            vm->get_default_thread(), name, new_function.raw_value(),
             descriptor_flag(DescriptorFlag::ReadOnly) |
                 descriptor_flag(DescriptorFlag::StableSlot));
         assert(stored);

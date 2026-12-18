@@ -335,6 +335,7 @@ namespace
         void install_expanded_binding(TValue<Function> function)
         {
             ASSERT_TRUE(store_module_global(
+                context.thread(),
                 function.extract()
                     ->code_object.extract()
                     ->get_defining_module()

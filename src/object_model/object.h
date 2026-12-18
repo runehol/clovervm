@@ -64,14 +64,16 @@ namespace cl
         lookup_own_attribute_write_descriptor(TValue<String> name);
         AttributeDeleteDescriptor
         lookup_own_attribute_delete_descriptor(TValue<String> name);
-        bool add_own_property(TValue<String> name, Value value);
-        bool define_own_property(TValue<String> name, Value value,
-                                 DescriptorFlags descriptor_flags);
+        bool add_own_property(ThreadState *thread, TValue<String> name,
+                              Value value);
+        bool define_own_property(ThreadState *thread, TValue<String> name,
+                                 Value value, DescriptorFlags descriptor_flags);
         [[nodiscard]] Expected<bool, false>
-        set_existing_own_property(TValue<String> name, Value value);
+        set_existing_own_property(ThreadState *thread, TValue<String> name,
+                                  Value value);
         [[nodiscard]] Expected<bool, false>
-        set_own_property(TValue<String> name, Value value);
-        bool delete_own_property(TValue<String> name);
+        set_own_property(ThreadState *thread, TValue<String> name, Value value);
+        bool delete_own_property(ThreadState *thread, TValue<String> name);
         Value read_storage_location(StorageLocation location) const;
         // Writes a storage location whose previous logical value is known to
         // be absent. Instance inline writes may initialize slots up to and

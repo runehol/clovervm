@@ -90,11 +90,11 @@ namespace cl
             L"issubclass() arg 2 must be a type or tuple of types");
     }
 
-    static Value require_attribute_name(Value name)
+    static Value require_attribute_name(ThreadState *thread, Value name)
     {
         if(!has_native_layout<String>(name))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"attribute name must be str");
         }
         return Value::None();
@@ -102,7 +102,7 @@ namespace cl
 
     static Value builtin_getattr(ThreadState *thread, Value obj, Value name)
     {
-        CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
+        CL_PROPAGATE_EXCEPTION(require_attribute_name(thread, name));
         Value result =
             load_attr(thread, obj, TValue<String>::from_value_assumed(name));
         if(result.is_not_present())
@@ -116,7 +116,7 @@ namespace cl
     [[nodiscard]] static Value builtin_read_attr(ThreadState *thread, Value obj,
                                                  Value name)
     {
-        CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
+        CL_PROPAGATE_EXCEPTION(require_attribute_name(thread, name));
         AttributeReadDescriptor read = resolve_attr_value_read_descriptor(
             thread, obj, TValue<String>::from_value_assumed(name));
         Value result = execute_attribute_read(*thread, obj, read);
@@ -131,9 +131,9 @@ namespace cl
     [[nodiscard]] static Value builtin_setattr(ThreadState *thread, Value obj,
                                                Value name, Value value)
     {
-        CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
-        if(CL_TRY(store_attr(obj, TValue<String>::from_value_assumed(name),
-                             value)))
+        CL_PROPAGATE_EXCEPTION(require_attribute_name(thread, name));
+        if(CL_TRY(store_attr(thread, obj,
+                             TValue<String>::from_value_assumed(name), value)))
         {
             return Value::None();
         }
@@ -144,8 +144,9 @@ namespace cl
     [[nodiscard]] static Value builtin_delattr(ThreadState *thread, Value obj,
                                                Value name)
     {
-        CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
-        if(CL_TRY(delete_attr(obj, TValue<String>::from_value_assumed(name))))
+        CL_PROPAGATE_EXCEPTION(require_attribute_name(thread, name));
+        if(CL_TRY(delete_attr(thread, obj,
+                              TValue<String>::from_value_assumed(name))))
         {
             return Value::None();
         }
@@ -315,6 +316,7 @@ namespace cl
         bool installed = unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(name), value),
             "installing module binding");
         assert(installed);

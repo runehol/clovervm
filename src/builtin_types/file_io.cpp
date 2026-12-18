@@ -440,6 +440,7 @@ namespace cl
                       readonly)
             .install(mutable_attribute_shape_flags());
         bool installed = cls->define_own_property(
+            vm->get_default_thread(),
             vm->get_or_create_interned_string_value(L"__module__"),
             vm->get_or_create_interned_string_value(L"_io").raw_value(),
             readonly);
@@ -458,6 +459,7 @@ namespace cl
         auto definition = make_os_error_class(vm, L"UnsupportedOperation", os);
         definition.builtins_visibility = BuiltinsVisibility::Internal;
         bool installed = definition.cls->define_own_property(
+            vm->get_default_thread(),
             vm->get_or_create_interned_string_value(L"__module__"),
             vm->get_or_create_interned_string_value(L"io").raw_value(),
             descriptor_flag(DescriptorFlag::ReadOnly) |

@@ -2288,6 +2288,7 @@ namespace cl
             unwrap_bootstrap_expected(
                 vm,
                 module->set_own_property(
+                    vm->get_default_thread(),
                     vm->get_or_create_interned_string_value(helper.name),
                     function.raw_value()),
                 "installing str helper");
@@ -2306,6 +2307,7 @@ namespace cl
             if(!has_native_layout<Function>(function))
                 fatal("missing str Python method");
             bool stored = vm->str_class()->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(names[n]), function,
                 descriptor_flag(DescriptorFlag::ReadOnly) |
                     descriptor_flag(DescriptorFlag::StableSlot));

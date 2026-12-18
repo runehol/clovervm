@@ -83,6 +83,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_zip_validate_class"),
                 unwrap_bootstrap_expected(
@@ -93,6 +94,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_zip_allocate"),
                 unwrap_bootstrap_expected(vm,
@@ -103,6 +105,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(L"_clover_zip_sources"),
                 unwrap_bootstrap_expected(vm,
                                           make_intrinsic_function(vm, sources),
@@ -112,6 +115,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(L"_clover_zip_strict"),
                 unwrap_bootstrap_expected(vm,
                                           make_intrinsic_function(vm, strict),
@@ -133,6 +137,7 @@ namespace cl
             if(!has_native_layout<Function>(function))
                 fatal("trusted builtin source did not define zip method");
             bool stored = vm->zip_class()->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(methods[idx]), function,
                 flags);
             assert(stored);

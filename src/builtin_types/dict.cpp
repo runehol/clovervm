@@ -1701,7 +1701,7 @@ namespace cl
                 TValue<String> name =
                     vm->get_or_create_interned_string_value(name_text);
                 bool stored = cls->define_own_property(
-                    name,
+                    vm->get_default_thread(), name,
                     unwrap_bootstrap_expected(
                         vm,
                         make_dict_read_function(vm, name, kind,
@@ -1718,7 +1718,7 @@ namespace cl
                 TValue<String> name =
                     vm->get_or_create_interned_string_value(name_text);
                 bool stored = cls->define_own_property(
-                    name,
+                    vm->get_default_thread(), name,
                     unwrap_bootstrap_expected(
                         vm,
                         make_dict_insert_function(vm, name, kind,
@@ -1739,10 +1739,12 @@ namespace cl
         TValue<Function> not_equal = unwrap_bootstrap_expected(
             vm, make_dict_not_equal_function(vm, not_equal_name, equal),
             "creating dict inequality");
-        bool equal_stored = cls->define_own_property(
-            equal_name, equal.raw_value(), method_flags);
-        bool not_equal_stored = cls->define_own_property(
-            not_equal_name, not_equal.raw_value(), method_flags);
+        bool equal_stored =
+            cls->define_own_property(vm->get_default_thread(), equal_name,
+                                     equal.raw_value(), method_flags);
+        bool not_equal_stored =
+            cls->define_own_property(vm->get_default_thread(), not_equal_name,
+                                     not_equal.raw_value(), method_flags);
         assert(equal_stored && not_equal_stored);
         (void)equal_stored;
         (void)not_equal_stored;
@@ -1754,7 +1756,7 @@ namespace cl
             TValue<String> name =
                 vm->get_or_create_interned_string_value(L"__delitem__");
             bool stored = cls->define_own_property(
-                name,
+                vm->get_default_thread(), name,
                 unwrap_bootstrap_expected(
                     vm,
                     make_dict_delete_function(
@@ -1776,7 +1778,7 @@ namespace cl
             TValue<String> name =
                 vm->get_or_create_interned_string_value(L"pop");
             bool stored = cls->define_own_property(
-                name,
+                vm->get_default_thread(), name,
                 unwrap_bootstrap_expected(
                     vm,
                     make_dict_delete_function(vm, name, DictDeleteKind::Pop,

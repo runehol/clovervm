@@ -2685,6 +2685,7 @@ namespace cl
             unwrap_bootstrap_expected(
                 vm,
                 module->set_own_property(
+                    vm->get_default_thread(),
                     vm->get_or_create_interned_string_value(helper.name),
                     function.raw_value()),
                 "installing int helper");
@@ -2702,6 +2703,7 @@ namespace cl
         if(!has_native_layout<Function>(function))
             fatal("missing int.to_bytes Python method");
         bool stored = vm->int_class()->define_own_property(
+            vm->get_default_thread(),
             vm->get_or_create_interned_string_value(L"to_bytes"), function,
             flags);
         assert(stored);
@@ -2714,6 +2716,7 @@ namespace cl
             thread, vm->get_default_thread()->make_object_value<ClassMethod>(
                         from_bytes));
         if(!vm->int_class()->define_own_property(
+               vm->get_default_thread(),
                vm->get_or_create_interned_string_value(L"from_bytes"),
                descriptor.value().raw_value(), flags))
             fatal("installing int.from_bytes classmethod");

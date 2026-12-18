@@ -116,6 +116,7 @@ namespace cl
                 vm->get_or_create_interned_string_value(helper));
             if(!has_native_layout<Function>(function) ||
                !cls->define_own_property(
+                   vm->get_default_thread(),
                    vm->get_or_create_interned_string_value(name), function,
                    flags))
             {

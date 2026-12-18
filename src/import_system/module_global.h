@@ -37,13 +37,15 @@ namespace cl
                                        ModuleObject *module,
                                        const ModuleGlobalMutationPlan &plan,
                                        Value value);
-    bool delete_module_global_from_plan(ModuleObject *module,
+    bool delete_module_global_from_plan(ThreadState *thread,
+                                        ModuleObject *module,
                                         const ModuleGlobalMutationPlan &plan);
 
     Value load_module_global(ModuleObject *module, TValue<String> name);
-    bool store_module_global(ModuleObject *module, TValue<String> name,
-                             Value value);
-    bool delete_module_global(ModuleObject *module, TValue<String> name);
+    bool store_module_global(ThreadState *thread, ModuleObject *module,
+                             TValue<String> name, Value value);
+    bool delete_module_global(ThreadState *thread, ModuleObject *module,
+                              TValue<String> name);
 
 }  // namespace cl
 

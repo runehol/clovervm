@@ -96,6 +96,7 @@ namespace cl
             descriptor_flag(DescriptorFlag::StableSlot);
         if(!has_native_layout<Function>(call) ||
            !cls->define_own_property(
+               vm->get_default_thread(),
                vm->get_or_create_interned_string_value(L"__call__"), call,
                flags))
         {

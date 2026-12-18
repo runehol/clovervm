@@ -67,10 +67,12 @@ TEST(BuiltinClassRoots, CanonicalRootsSurvivePublicRebindingAndDeletion)
         EXPECT_EQ(cls, vm.builtin_class_by_name(cls->get_name()));
     }
     ModuleObject *builtins = vm.global_builtins_module().extract();
-    ASSERT_TRUE(builtins->set_own_property(name, Value::from_smi(7)).value());
+    ASSERT_TRUE(
+        builtins->set_own_property(context.thread(), name, Value::from_smi(7))
+            .value());
     EXPECT_EQ(original, builtin_roots(vm));
     EXPECT_EQ(canonical, vm.builtin_class_by_name(name));
-    ASSERT_TRUE(delete_module_global(builtins, name));
+    ASSERT_TRUE(delete_module_global(context.thread(), builtins, name));
     EXPECT_EQ(original, builtin_roots(vm));
     EXPECT_EQ(canonical, vm.builtin_class_by_name(name));
 }
@@ -98,7 +100,7 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
 
     ModuleObject *builtins = vm.global_builtins_module().extract();
     ASSERT_EQ(Value::from_oop(canonical), builtins->get_own_property(name));
-    ASSERT_TRUE(delete_module_global(builtins, name));
+    ASSERT_TRUE(delete_module_global(context.thread(), builtins, name));
     ASSERT_TRUE(builtins->get_own_property(name).is_not_present());
     ASSERT_EQ(canonical, vm.builtin_class_by_name(name));
 
