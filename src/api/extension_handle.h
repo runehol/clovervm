@@ -1,8 +1,10 @@
 #ifndef CL_EXTENSION_HANDLE_H
 #define CL_EXTENSION_HANDLE_H
 
+#include "gc/write_barrier.h"
 #include "memory/root.h"
 #include "object_model/value.h"
+#include "util/compiler.h"
 
 #include <clovervm/native_module.h>
 #include <cstddef>
@@ -11,6 +13,7 @@
 namespace cl
 {
     class ThreadState;
+    class HandleChunk;
 
     namespace native_handle_detail
     {
@@ -21,8 +24,9 @@ namespace cl
 struct clover_context
 {
     cl::ThreadState *thread;
-    cl::Value *handle_chunk_next;
-    cl::Value *handle_chunk_end;
+    cl::Value *next;
+    cl::Value *end;
+    cl::HandleChunk *current_chunk = nullptr;
 };
 
 namespace cl
@@ -68,13 +72,16 @@ namespace cl
     ALWAYSINLINE clover_handle allocate_handle(clover_context *ctx, Value value)
     {
         assert(ctx != nullptr);
-        assert(ctx->handle_chunk_next < ctx->handle_chunk_end);
-        Value *slot = ctx->handle_chunk_next++;
+        assert(ctx->next < ctx->end);
+        Value *slot = ctx->next++;
         assert(slot->is_not_present());
-        // TODO(write-barrier): Remember an old HandleChunk receiving a
-        // young value. Frame cells are roots.
+        if(HandleChunk *chunk = ctx->current_chunk; unlikely(chunk != nullptr))
+        {
+            ensure_write_barrier<BarrierStrategy::OwnerFirst>(ctx->thread,
+                                                              chunk, value);
+        }
         *slot = value;
-        if(ctx->handle_chunk_next == ctx->handle_chunk_end)
+        if(ctx->next == ctx->end)
         {
             native_handle_detail::advance_handle_chunk_slow(ctx);
         }

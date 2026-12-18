@@ -59,7 +59,7 @@ namespace cl
         ThreadState::ActivationScope active_thread(thread);
         String *string = thread->make_object_raw<String>(L"root");
         test::NativeHandleRootRegion region(thread);
-        Value *slot = region.make_context().handle_chunk_next;
+        Value *slot = region.make_context().next;
         *slot = Value::from_oop(string);
 
         auto roots = cl::test::collect_thread_roots(*thread);
@@ -112,7 +112,7 @@ namespace cl
         Value junk;
         junk.as.integer = 0x1010;
         test::NativeHandleRootRegion region(thread);
-        Value *slot = region.make_context().handle_chunk_next;
+        Value *slot = region.make_context().next;
         *slot = junk;
 
         auto roots = cl::test::collect_thread_roots(*thread);

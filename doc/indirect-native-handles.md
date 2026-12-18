@@ -158,54 +158,29 @@ root. The next collection can reclaim the chain once it is unreachable.
 
 ## Context And Allocation
 
-The context uses the same allocation pointers for fixed frame storage and
-overflow storage:
+The context uses one cursor for frame and overflow storage:
 
 ```cpp
 struct clover_context
 {
     ThreadState *thread;
-    Value *handle_chunk_next;
-    Value *handle_chunk_end;
+    Value *next;
+    Value *end;
+    HandleChunk *current_chunk = nullptr;
 };
 ```
 
-The interval `[handle_chunk_next, handle_chunk_end)` is available handle
-storage. `handle_chunk_end` points at the reserved final link cell rather than
-one past the complete chunk.
+Allocation bumps `next` up to `end`, the reserved link cell. While
+`current_chunk` is null, these writes go into frame roots. Once there is an
+overflow chunk, the same store uses the pre-store barrier with that chunk as
+the owner.
 
-At an ordinary extension-thunk entry, the pointers select the fixed chunk in the
-managed frame:
-
-```cpp
-ctx.handle_chunk_next = frame_handle_chunk_begin(fp);
-ctx.handle_chunk_end = frame_handle_chunk_link(fp);
-```
-
-Allocation is a bump in the common case.
-After the last allocatable cell is filled and rooted, the slow path allocates a
-new stable `HandleChunk`, publishes it through the old link cell, and redirects
-the same two context pointers to that chunk:
-
-```cpp
-void advance_handle_chunk_slow(clover_context *ctx)
-{
-    assert(ctx->handle_chunk_next == ctx->handle_chunk_end);
-
-    HandleChunk *chunk = allocate_stable_handle_chunk();
-    Value chunk_value = Value::from_oop(chunk);
-    *ctx->handle_chunk_end = chunk_value;
-
-    ctx->handle_chunk_next = &chunk->slots[0];
-    ctx->handle_chunk_end =
-        &chunk->slots[HandleChunk::CellCount - 1];
-}
-```
-
-Publish the new chunk through a frame root or a traced chunk link.
-The API value that caused the transition
-was stored before this helper runs, so it remains rooted if allocation reaches a
-safepoint.
+After the last payload cell is filled, the slow path allocates a stable
+`HandleChunk` and publishes it through the frame link or the previous
+chunk's final cell. The frame link is a root, and a heap link points to an
+already-old chunk. The slow path then points `next` and `end` into the new
+chunk and sets `current_chunk`. The value that caused rollover is rooted before
+allocation.
 
 ## Scanning And Updating
 
@@ -224,9 +199,8 @@ returns.
 The collector therefore reaches all indirect handle slots without scanning the
 native C stack or treating `clover_context` as an independent root owner.
 
-The context's `handle_chunk_next` and `handle_chunk_end` are allocation cursors,
-not managed roots. They point into the stable Clover stack or stable
-`HandleChunk` storage and do not need relocation updates.
+The allocation cursors borrow storage from the stable Clover stack and the
+frame-owned chunk chain. Those addresses stay valid across relocation.
 
 ## Native Module Initialization
 

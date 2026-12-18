@@ -10,17 +10,18 @@ namespace cl
         {
             assert(ctx != nullptr);
             assert(ctx->thread != nullptr);
-            assert(ctx->handle_chunk_next == ctx->handle_chunk_end);
+            assert(ctx->next == ctx->end);
+            assert(ctx->end->is_not_present());
 
             HandleChunk *chunk = ctx->thread->make_internal_raw<HandleChunk>();
             Value chunk_value;
             chunk_value.as.ptr = chunk;
-            // TODO(write-barrier): Remember the previous HandleChunk if
-            // this link crosses generations. The first link is a frame root.
-            *ctx->handle_chunk_end = chunk_value;
+            // The frame head is a root, and a new stable chunk is already old.
+            *ctx->end = chunk_value;
 
-            ctx->handle_chunk_next = &chunk->slots[0];
-            ctx->handle_chunk_end = &chunk->slots[HandleChunk::CellCount - 1];
+            ctx->next = &chunk->slots[0];
+            ctx->end = &chunk->slots[HandleChunk::CellCount - 1];
+            ctx->current_chunk = chunk;
         }
     }  // namespace native_handle_detail
 }  // namespace cl
