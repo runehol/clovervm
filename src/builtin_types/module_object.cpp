@@ -98,7 +98,8 @@ namespace cl
         }
         builder.append_char(L'\'');
 
-        Value file = module->get_own_property(interned_string(L"__file__"));
+        Value file =
+            module->get_own_property(interned_string(thread, L"__file__"));
         if(has_native_layout<String>(file))
         {
             builder.append_c_str(L" from '");
@@ -107,7 +108,8 @@ namespace cl
             return builder.finish(thread);
         }
 
-        Value path = module->get_own_property(interned_string(L"__path__"));
+        Value path =
+            module->get_own_property(interned_string(thread, L"__path__"));
         if(!path.is_not_present())
         {
             builder.append_c_str(L" (namespace) from ");

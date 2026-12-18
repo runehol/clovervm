@@ -162,7 +162,7 @@ namespace cl
             // Reuse the canonical bool constructor's managed truth dispatch.
             ClassObject *bool_cls = thread->get_machine()->bool_class();
             Value bool_new =
-                bool_cls->get_own_property(interned_string(L"__new__"));
+                bool_cls->get_own_property(interned_string(thread, L"__new__"));
             Value ownership = thread->call_clovervm_function(
                 TValue<Function>::from_value_assumed(bool_new),
                 Value::from_oop(bool_cls), closefd_value);

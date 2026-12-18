@@ -113,7 +113,7 @@ namespace cl
                 ->lexical_qualname.value()
                 .has_value())
         {
-            return interned_string(L"<function object>").raw_value();
+            return interned_string(thread, L"<function object>").raw_value();
         }
         StringBuilder builder;
         builder.append_c_str(L"<function ");

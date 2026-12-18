@@ -127,7 +127,7 @@ namespace cl
             // overrides.
             for(size_t i = 0; i < 5; ++i)
                 if(!CL_TRY(error.extract()->set_own_property(
-                       interned_string(fields[i]),
+                       interned_string(thread, fields[i]),
                        args.extract()->item_unchecked(i))))
                     return thread->set_pending_builtin_exception_string(
                         L"SystemError",
