@@ -2043,16 +2043,26 @@ namespace cl
 
     TValue<ClassObject> VirtualMachine::buffered_reader_class() const
     {
+        String *name = interned_strings.find_raw(L"BufferedReader");
+        if(name == nullptr)
+        {
+            fatal("BufferedReader name missing after builtin bootstrap");
+        }
         return TValue<ClassObject>::from_value_assumed(
             builtin_implementation_module().extract()->get_own_property(
-                interned_string(L"BufferedReader")));
+                TValue<String>::from_oop(name)));
     }
 
     TValue<ClassObject> VirtualMachine::buffered_writer_class() const
     {
+        String *name = interned_strings.find_raw(L"BufferedWriter");
+        if(name == nullptr)
+        {
+            fatal("BufferedWriter name missing after builtin bootstrap");
+        }
         return TValue<ClassObject>::from_value_assumed(
             builtin_implementation_module().extract()->get_own_property(
-                interned_string(L"BufferedWriter")));
+                TValue<String>::from_oop(name)));
     }
 
     TValue<Function> VirtualMachine::enumerate_call_function() const
