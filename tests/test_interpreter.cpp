@@ -5543,7 +5543,7 @@ def read_dynamic(obj):
         meta->set_own_property(interned_string(L"x"), global(L"meta_method"))
             .value());
     AttributeReadDescriptor binding = resolve_attr_value_read_descriptor(
-        Value::from_oop(cls.get()), interned_string(L"x"));
+        context.thread(), Value::from_oop(cls.get()), interned_string(L"x"));
     EXPECT_EQ(AttributeReadPlanKind::BindFunctionReceiver, binding.plan.kind);
     EXPECT_EQ(AttributeReadPlanPath::MetaclassChain, binding.plan.path);
     EXPECT_FALSE(binding.is_cacheable());

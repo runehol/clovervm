@@ -117,7 +117,7 @@ namespace cl
     {
         CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
         AttributeReadDescriptor read = resolve_attr_value_read_descriptor(
-            obj, TValue<String>::from_value_assumed(name));
+            thread, obj, TValue<String>::from_value_assumed(name));
         Value result = execute_attribute_read(*thread, obj, read);
         if(!result.is_not_present())
         {

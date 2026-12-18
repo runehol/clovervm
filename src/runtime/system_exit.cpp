@@ -24,7 +24,7 @@ namespace cl
         [[nodiscard]] Value stderr_writer(ThreadState &thread, Value stream)
         {
             auto read = resolve_attr_value_read_descriptor(
-                stream, interned_string(L"write"));
+                &thread, stream, interned_string(L"write"));
             return execute_attribute_read(thread, stream, read);
         }
 
@@ -133,7 +133,7 @@ namespace cl
             std::fflush(stdout);
 
         auto read = resolve_attr_value_read_descriptor(
-            exception.raw_value(), interned_string(L"code"));
+            &thread, exception.raw_value(), interned_string(L"code"));
         Value code =
             execute_attribute_read(thread, exception.raw_value(), read);
         int status = 1;

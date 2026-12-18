@@ -663,17 +663,18 @@ namespace cl
     }
 
     AttributeReadDescriptor
-    resolve_attr_value_read_descriptor(Value obj, TValue<String> name)
+    resolve_attr_value_read_descriptor(ThreadState *thread, Value obj,
+                                       TValue<String> name)
     {
         AttributeReadDescriptor descriptor =
             resolve_attr_read_descriptor(obj, name);
         if(descriptor.plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
         {
             ClassObject *function_class =
-                active_thread()->class_for_native_layout(
-                    NativeLayoutId::Function);
+                thread->class_for_native_layout(NativeLayoutId::Function);
             descriptor.plan.constant_or_getter =
-                function_class->get_own_property(interned_string(L"__get__"));
+                function_class->get_own_property(
+                    interned_string(thread, L"__get__"));
             assert(has_native_layout<Function>(
                 descriptor.plan.constant_or_getter));
         }
