@@ -299,7 +299,7 @@ namespace cl
         }
 
         std::sort(names.begin(), names.end());
-        List *list = make_object_raw<List>();
+        List *list = thread->make_object_raw<List>();
         for(const std::wstring &name: names)
         {
             list->append(thread, thread->get_machine()
