@@ -1,4 +1,4 @@
-execute_process(COMMAND "${TOOL}" -p "${FIXTURE}"
+execute_process(COMMAND "${TOOL}" -p "${FIXTURE}" --checks=-scanner-coverage
     ERROR_VARIABLE diagnostics OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
 if(diagnostics MATCHES "can't format argument")
     message(FATAL_ERROR "Unrendered diagnostic argument in ${FIXTURE}")
@@ -28,9 +28,9 @@ endif()
 
 # This fixture exercises both checks in the same functions.
 if(FIXTURE STREQUAL "barrier_flow")
-    execute_process(COMMAND "${TOOL}" -p "${FIXTURE}" --write-barriers
+    execute_process(COMMAND "${TOOL}" -p "${FIXTURE}" --checks=-*,write-barriers
         ERROR_VARIABLE stores OUTPUT_VARIABLE listing COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(COMMAND "${TOOL}" -p "${FIXTURE}" --stale-values
+    execute_process(COMMAND "${TOOL}" -p "${FIXTURE}" --checks=-*,stale-values
         ERROR_VARIABLE stale OUTPUT_VARIABLE paths COMMAND_ERROR_IS_FATAL ANY)
     if(stores MATCHES "warning: potentially stale" OR NOT listing STREQUAL "")
         message(FATAL_ERROR "Barrier-only run included stale-value output")

@@ -1,4 +1,4 @@
-execute_process(COMMAND "${TOOL}" -p "${DATABASE}" "${SOURCE}"
+execute_process(COMMAND "${TOOL}" -p "${DATABASE}" --checks=-*,stale-values "${SOURCE}"
     ERROR_VARIABLE diagnostics OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
 string(REGEX MATCHALL "stale_cases.cpp:[0-9]+:[0-9]+: warning: potentially stale [^\n]*"
     warnings "${diagnostics}")

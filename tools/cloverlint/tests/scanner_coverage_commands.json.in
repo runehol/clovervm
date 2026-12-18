@@ -1,0 +1,12 @@
+[
+  {
+    "directory": "@CMAKE_CURRENT_SOURCE_DIR@",
+    "file": "@CMAKE_CURRENT_SOURCE_DIR@/fixtures/src/memory/native_layout_descriptor.cpp",
+    "arguments": ["@CMAKE_CXX_COMPILER@", "-std=c++20", "-c", "fixtures/src/memory/native_layout_descriptor.cpp"]
+  },
+  {
+    "directory": "@CMAKE_CURRENT_SOURCE_DIR@",
+    "file": "@CMAKE_CURRENT_SOURCE_DIR@/barrier_flow.cpp",
+    "arguments": ["@CMAKE_CXX_COMPILER@", "-std=c++20", "-c", "barrier_flow.cpp"]
+  }
+]

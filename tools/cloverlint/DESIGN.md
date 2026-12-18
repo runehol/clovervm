@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Standalone reference validity and write-barrier checks implemented. CI integration remains open. |
+| Status | Standalone reference validity, write-barrier and scanner coverage checks implemented. CI integration remains open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
@@ -617,15 +617,18 @@ build-cloverlint/clover-lint -p build-debug
 build-cloverlint/clover-lint -p build-debug src/builtin_types/dict.cpp
 ```
 
-By default both checks run. Use `--write-barriers` for store diagnostics
-alone or `--stale-values` for reference validity alone. Specifying both
-runs both. The barrier check still uses safepoint information to model
-promotion, but omits the safepoint listing. The selectors apply only to
-diagnostic runs, so omit them with `--explain` and `--indirect-calls`.
+All three checks run by default. `--checks` accepts comma-separated names
+or `*` globs. A leading `-` disables matches. Patterns apply from left to
+right, including across repeated options. `--list-checks` shows the result
+without a compilation database. The barrier check uses safepoint information
+to model promotion. The safepoint listing is part of the stale-value check
+and is available through `--explain`. Check selection and listing are separate
+from the `--explain` and `--indirect-calls` modes.
 
 ```sh
-build-cloverlint/clover-lint -p build-debug --write-barriers
-build-cloverlint/clover-lint -p build-debug --stale-values
+build-cloverlint/clover-lint --list-checks
+build-cloverlint/clover-lint -p build-debug --checks='-scanner-coverage'
+build-cloverlint/clover-lint -p build-debug --checks='-*,write-barriers'
 ```
 
 Pass 1 reads the entire database to find definitions across translation
@@ -638,6 +641,23 @@ shortest path without running Pass 2, supply a qualified function name with
 build-cloverlint/clover-lint -p build-debug \
     --explain=cl::Dict::find_entry_index_for_general_lookup src/builtin_types/dict.cpp
 ```
+
+### Scanner coverage
+
+```sh
+build-cloverlint/clover-lint -p build-debug --checks='-*,scanner-coverage'
+```
+
+This check parses the native layout descriptor translation unit
+from the compilation database. It reads the constant-evaluated descriptors
+from the registry and uses Clang's record layouts to check that each
+reference-capable `Member<T>` or `MemberHeapPtr<T>` field, including inherited
+fields, occupies an aligned cell inside its registered fixed strong span.
+The summary reports how many registered layouts the check inspected.
+File arguments select the flow analysis inputs. Scanner coverage always
+reads the registry translation unit, which must be in the compilation database.
+Dynamic spans, custom scanners, layouts with weak visitors, raw pointers,
+and managed fields inside aggregate members are outside this check's coverage.
 
 ### Indirect call inventory
 
@@ -774,7 +794,7 @@ implemented checks and their assumptions.
       against movable and unknown children.
 - [x] Compare the barrier-only VM scan with the previous 41 store sites.
 
-At `fbc01112`, `--write-barriers` reported 656 warnings at 44 distinct
+At `fbc01112`, the write-barrier check reported 656 warnings at 44 distinct
 source locations across 155 VM C++ translation units. All previous
 locations remained. The three additions were handle allocation, inline
 property initialization and the joined inline/overflow property store.
