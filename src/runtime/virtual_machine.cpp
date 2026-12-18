@@ -132,7 +132,7 @@ namespace cl
                                      const wchar_t *name, Value value)
     {
         bool installed = unwrap_bootstrap_expected(
-            active_vm(),
+            vm,
             module->set_own_property(
                 vm->get_or_create_interned_string_value(name), value),
             "installing module binding");
@@ -1547,13 +1547,13 @@ namespace cl
                 builtin_origin.raw_value(), Value::None(), Value::False(),
                 empty_package.raw_value());
         bool installed_builtins_loader = unwrap_bootstrap_expected(
-            active_vm(),
+            this,
             builtins_module.extract()->set_own_property(
                 get_or_create_interned_string_value(L"__loader__"),
                 Value::from_oop(builtins_loader)),
             "installing module binding");
         bool installed_builtins_spec = unwrap_bootstrap_expected(
-            active_vm(),
+            this,
             builtins_module.extract()->set_own_property(
                 get_or_create_interned_string_value(L"__spec__"),
                 Value::from_oop(builtins_spec)),
@@ -1594,12 +1594,12 @@ namespace cl
             get_or_create_interned_string_value(L"modules");
         TValue<String> path_name = get_or_create_interned_string_value(L"path");
         bool installed_modules = unwrap_bootstrap_expected(
-            active_vm(),
+            this,
             sys_module().extract()->set_own_property(
                 modules_name, imported_modules().raw_value()),
             "installing module binding");
         bool installed_path =
-            unwrap_bootstrap_expected(active_vm(),
+            unwrap_bootstrap_expected(this,
                                       sys_module().extract()->set_own_property(
                                           path_name, Value::from_oop(path)),
                                       "installing module binding");
@@ -1649,8 +1649,7 @@ namespace cl
         auto install_implementation_binding = [&](TValue<String> name,
                                                   Value value) {
             bool installed = unwrap_bootstrap_expected(
-                active_vm(),
-                implementation_module->set_own_property(name, value),
+                this, implementation_module->set_own_property(name, value),
                 "installing module binding");
             assert(installed);
             (void)installed;
@@ -1658,8 +1657,7 @@ namespace cl
 
         auto install_builtin_binding = [&](TValue<String> name, Value value) {
             bool installed = unwrap_bootstrap_expected(
-                active_vm(),
-                builtins_module.extract()->set_own_property(name, value),
+                this, builtins_module.extract()->set_own_property(name, value),
                 "installing module binding");
             assert(installed);
             (void)installed;

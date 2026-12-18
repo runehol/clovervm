@@ -273,7 +273,7 @@ namespace cl
         }
 
         return left_value.get_ptr<String>()
-            ->concat(right_value.get_ptr<String>())
+            ->concat(thread, right_value.get_ptr<String>())
             .raw_value();
     }
 
@@ -364,8 +364,7 @@ namespace cl
         Value operator()(ThreadState *thread, TValue<String> left,
                          TValue<String> right) const
         {
-            (void)thread;
-            return left.extract()->concat(right.extract()).raw_value();
+            return left.extract()->concat(thread, right.extract()).raw_value();
         }
     };
 
@@ -453,25 +452,27 @@ namespace cl
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
 
-    static Value require_str_receiver(Value self, const wchar_t *method_name)
+    static Value require_str_receiver(ThreadState *thread, Value self,
+                                      const wchar_t *method_name)
     {
         if(!has_native_layout<String>(self))
         {
             std::wstring message = L"str.";
             message += method_name;
             message += L" expects a str receiver";
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", message.c_str());
         }
         return Value::None();
     }
 
-    static Value require_string_argument(Value value, const wchar_t *message)
+    static Value require_string_argument(ThreadState *thread, Value value,
+                                         const wchar_t *message)
     {
         if(!has_native_layout<String>(value))
         {
-            return active_thread()->set_pending_builtin_exception_string(
-                L"TypeError", message);
+            return thread->set_pending_builtin_exception_string(L"TypeError",
+                                                                message);
         }
         return Value::None();
     }
@@ -494,7 +495,7 @@ namespace cl
 
     [[nodiscard]] static Value native_str_iter(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"__iter__"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"__iter__"));
         return thread
             ->make_object_value<StringIterator>(
                 TValue<String>::from_value_assumed(self))
@@ -504,7 +505,8 @@ namespace cl
     static Value native_str_getitem(ThreadState *thread, Value self,
                                     Value index_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"__getitem__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_str_receiver(thread, self, L"__getitem__"));
         if(has_native_layout<Slice>(index_value))
         {
             TValue<Slice> slice =
@@ -630,26 +632,27 @@ namespace cl
 
     static Value native_str_lower(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"lower"));
-        return self.get_ptr<String>()->lower().raw_value();
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"lower"));
+        return self.get_ptr<String>()->lower(thread).raw_value();
     }
 
     static Value native_str_capitalize(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"capitalize"));
-        return self.get_ptr<String>()->capitalize().raw_value();
+        CL_PROPAGATE_EXCEPTION(
+            require_str_receiver(thread, self, L"capitalize"));
+        return self.get_ptr<String>()->capitalize(thread).raw_value();
     }
 
     static Value native_str_swapcase(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"swapcase"));
-        return self.get_ptr<String>()->swapcase().raw_value();
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"swapcase"));
+        return self.get_ptr<String>()->swapcase(thread).raw_value();
     }
 
     static Value native_str_upper(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"upper"));
-        return self.get_ptr<String>()->upper().raw_value();
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"upper"));
+        return self.get_ptr<String>()->upper(thread).raw_value();
     }
 
     template <TailMatch Tail>
@@ -659,7 +662,7 @@ namespace cl
     {
         constexpr const wchar_t *method =
             Tail == TailMatch::Prefix ? L"startswith" : L"endswith";
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, method));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, method));
         size_t start, end;
         CL_PROPAGATE_EXCEPTION(
             normalize_string_range(self, start_value, end_value, start, end));
@@ -678,9 +681,9 @@ namespace cl
                                  Value needle_value, Value start_value,
                                  Value end_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"find"));
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(needle_value, L"must be str, not other"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"find"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, needle_value, L"must be str, not other"));
         size_t start = 0;
         size_t end = 0;
         CL_PROPAGATE_EXCEPTION(
@@ -693,9 +696,9 @@ namespace cl
                                   Value needle_value, Value start_value,
                                   Value end_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"rfind"));
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(needle_value, L"must be str, not other"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"rfind"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, needle_value, L"must be str, not other"));
         size_t start = 0;
         size_t end = 0;
         CL_PROPAGATE_EXCEPTION(
@@ -707,9 +710,11 @@ namespace cl
     static Value native_str_contains(ThreadState *thread, Value self,
                                      Value needle_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"__contains__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_str_receiver(thread, self, L"__contains__"));
         CL_PROPAGATE_EXCEPTION(require_string_argument(
-            needle_value, L"'in <string>' requires string as left operand"));
+            thread, needle_value,
+            L"'in <string>' requires string as left operand"));
         return self.get_ptr<String>()->find(needle_value.get_ptr<String>()) >= 0
                    ? Value::True()
                    : Value::False();
@@ -719,39 +724,39 @@ namespace cl
                                   Value needle_value, Value start_value,
                                   Value end_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"index"));
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(needle_value, L"must be str, not other"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"index"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, needle_value, L"must be str, not other"));
         size_t start = 0;
         size_t end = 0;
         CL_PROPAGATE_EXCEPTION(
             normalize_string_range(self, start_value, end_value, start, end));
-        return self.get_ptr<String>()->index(needle_value.get_ptr<String>(),
-                                             start, end);
+        return self.get_ptr<String>()->index(
+            thread, needle_value.get_ptr<String>(), start, end);
     }
 
     static Value native_str_rindex(ThreadState *thread, Value self,
                                    Value needle_value, Value start_value,
                                    Value end_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"rindex"));
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(needle_value, L"must be str, not other"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"rindex"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, needle_value, L"must be str, not other"));
         size_t start = 0;
         size_t end = 0;
         CL_PROPAGATE_EXCEPTION(
             normalize_string_range(self, start_value, end_value, start, end));
-        return self.get_ptr<String>()->rindex(needle_value.get_ptr<String>(),
-                                              start, end);
+        return self.get_ptr<String>()->rindex(
+            thread, needle_value.get_ptr<String>(), start, end);
     }
 
     static Value native_str_count(ThreadState *thread, Value self,
                                   Value needle_value, Value start_value,
                                   Value end_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"count"));
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(needle_value, L"must be str, not other"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"count"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, needle_value, L"must be str, not other"));
         size_t start = 0;
         size_t end = 0;
         CL_PROPAGATE_EXCEPTION(
@@ -763,22 +768,24 @@ namespace cl
     static Value native_str_removeprefix(ThreadState *thread, Value self,
                                          Value prefix_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"removeprefix"));
+        CL_PROPAGATE_EXCEPTION(
+            require_str_receiver(thread, self, L"removeprefix"));
         CL_PROPAGATE_EXCEPTION(require_string_argument(
-            prefix_value, L"removeprefix first arg must be str"));
+            thread, prefix_value, L"removeprefix first arg must be str"));
         return self.get_ptr<String>()
-            ->removeprefix(prefix_value.get_ptr<String>())
+            ->removeprefix(thread, prefix_value.get_ptr<String>())
             .raw_value();
     }
 
     static Value native_str_removesuffix(ThreadState *thread, Value self,
                                          Value suffix_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"removesuffix"));
+        CL_PROPAGATE_EXCEPTION(
+            require_str_receiver(thread, self, L"removesuffix"));
         CL_PROPAGATE_EXCEPTION(require_string_argument(
-            suffix_value, L"removesuffix first arg must be str"));
+            thread, suffix_value, L"removesuffix first arg must be str"));
         return self.get_ptr<String>()
-            ->removesuffix(suffix_value.get_ptr<String>())
+            ->removesuffix(thread, suffix_value.get_ptr<String>())
             .raw_value();
     }
 
@@ -787,17 +794,17 @@ namespace cl
         return require_smi_index(value, L"maxsplit must be an integer", out);
     }
 
-    static void append_string_slice(TValue<List> result,
+    static void append_string_slice(ThreadState *thread, TValue<List> result,
                                     std::wstring_view slice)
     {
         result.extract()->append(
-            active_thread()->make_object_value<String>(slice).raw_value());
+            thread->make_object_value<String>(slice).raw_value());
     }
 
-    static Value split_empty_separator_error()
+    static Value split_empty_separator_error(ThreadState *thread)
     {
-        return active_thread()->set_pending_builtin_exception_string(
-            L"ValueError", L"empty separator");
+        return thread->set_pending_builtin_exception_string(L"ValueError",
+                                                            L"empty separator");
     }
 
     [[nodiscard]] static Value pad_string(ThreadState *thread,
@@ -848,10 +855,10 @@ namespace cl
                                               PaddingKind kind,
                                               const wchar_t *method_name)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, method_name));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, method_name));
         int64_t width = CL_TRY(stored_padding_width(width_value));
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(fill_value, L"fill character must be str"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, fill_value, L"fill character must be str"));
         if(fill_value.get_ptr<String>()->count.extract() != 1)
         {
             return thread->set_pending_builtin_exception_string(
@@ -887,7 +894,7 @@ namespace cl
     [[nodiscard]] static Value native_str_zfill(ThreadState *thread, Value self,
                                                 Value width_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"zfill"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"zfill"));
         int64_t width = CL_TRY(stored_padding_width(width_value));
         return pad_string(thread, TValue<String>::from_value_assumed(self),
                           width, L'0', PaddingKind::Zero);
@@ -934,7 +941,8 @@ namespace cl
                 }
                 if(maxsplit >= 0 && splits == maxsplit)
                 {
-                    append_string_slice(result.value(), view.substr(pos));
+                    append_string_slice(thread, result.value(),
+                                        view.substr(pos));
                     return result.value().raw_value();
                 }
                 size_t start = pos;
@@ -942,7 +950,7 @@ namespace cl
                 {
                     ++pos;
                 }
-                append_string_slice(result.value(),
+                append_string_slice(thread, result.value(),
                                     view.substr(start, pos - start));
                 ++splits;
             }
@@ -977,7 +985,7 @@ namespace cl
         }
         for(auto it = pieces.rbegin(); it != pieces.rend(); ++it)
         {
-            append_string_slice(result.value(), *it);
+            append_string_slice(thread, result.value(), *it);
         }
         return result.value().raw_value();
     }
@@ -1006,7 +1014,8 @@ namespace cl
     [[nodiscard]] static Value native_str_splitlines(ThreadState *thread,
                                                      Value self, Value keepends)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"splitlines"));
+        CL_PROPAGATE_EXCEPTION(
+            require_str_receiver(thread, self, L"splitlines"));
         assert(keepends.is_bool());
         StackRoot<TValue<String>> source(
             thread, TValue<String>::from_value_assumed(self));
@@ -1040,7 +1049,8 @@ namespace cl
     [[nodiscard]] static Value
     native_str_expandtabs(ThreadState *thread, Value self, Value tabsize_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"expandtabs"));
+        CL_PROPAGATE_EXCEPTION(
+            require_str_receiver(thread, self, L"expandtabs"));
         int32_t tabsize = CL_TRY(stored_tabsize(tabsize_value));
         StackRoot<TValue<String>> source(
             thread, TValue<String>::from_value_assumed(self));
@@ -1084,7 +1094,7 @@ namespace cl
             auto view = string_view(source.value());
             auto sep = string_view(separator.value());
             if(sep.empty())
-                return split_empty_separator_error();
+                return split_empty_separator_error(thread);
             size_t start = 0;
             size_t end = view.size();
             if(maxsplit != 0 && sep.size() <= view.size())
@@ -1128,15 +1138,15 @@ namespace cl
     static Value native_str_split(ThreadState *thread, Value self,
                                   Value sep_value, Value maxsplit_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"split"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"split"));
         int64_t maxsplit = -1;
         CL_PROPAGATE_EXCEPTION(require_maxsplit(maxsplit_value, maxsplit));
         if(sep_value.is_none())
         {
             return split_whitespace(thread, self, maxsplit, false);
         }
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(sep_value, L"split arg must be str"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, sep_value, L"split arg must be str"));
         return split_explicit(thread, self, sep_value, maxsplit,
                               SearchDirection::Forward);
     }
@@ -1144,15 +1154,15 @@ namespace cl
     static Value native_str_rsplit(ThreadState *thread, Value self,
                                    Value sep_value, Value maxsplit_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"rsplit"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"rsplit"));
         int64_t maxsplit = -1;
         CL_PROPAGATE_EXCEPTION(require_maxsplit(maxsplit_value, maxsplit));
         if(sep_value.is_none())
         {
             return split_whitespace(thread, self, maxsplit, true);
         }
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(sep_value, L"rsplit arg must be str"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, sep_value, L"rsplit arg must be str"));
         return split_explicit(thread, self, sep_value, maxsplit,
                               SearchDirection::Reverse);
     }
@@ -1160,8 +1170,8 @@ namespace cl
     static Value partition_string(ThreadState *thread, Value self,
                                   Value sep_value, SearchDirection direction)
     {
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(sep_value, L"separator must be str"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, sep_value, L"separator must be str"));
         StackRoot<TValue<String>> source(
             thread, TValue<String>::from_value_assumed(self));
         StackRoot<TValue<String>> separator(
@@ -1173,7 +1183,7 @@ namespace cl
             auto view = string_view(source.value());
             auto sep = string_view(separator.value());
             if(sep.empty())
-                return split_empty_separator_error();
+                return split_empty_separator_error(thread);
             source_size = view.size();
             sep_size = sep.size();
             found = sep_size > source_size
@@ -1217,7 +1227,8 @@ namespace cl
     static Value native_str_partition(ThreadState *thread, Value self,
                                       Value sep_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"partition"));
+        CL_PROPAGATE_EXCEPTION(
+            require_str_receiver(thread, self, L"partition"));
         return partition_string(thread, self, sep_value,
                                 SearchDirection::Forward);
     }
@@ -1225,7 +1236,8 @@ namespace cl
     static Value native_str_rpartition(ThreadState *thread, Value self,
                                        Value sep_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"rpartition"));
+        CL_PROPAGATE_EXCEPTION(
+            require_str_receiver(thread, self, L"rpartition"));
         return partition_string(thread, self, sep_value,
                                 SearchDirection::Reverse);
     }
@@ -1234,69 +1246,69 @@ namespace cl
                                     Value old_value, Value new_value,
                                     Value count_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"replace"));
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(old_value, L"replace old must be str"));
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(new_value, L"replace new must be str"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"replace"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, old_value, L"replace old must be str"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, new_value, L"replace new must be str"));
         int64_t max_count = -1;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
             count_value, L"replace count must be an integer", max_count));
         return self.get_ptr<String>()
-            ->replace(old_value.get_ptr<String>(), new_value.get_ptr<String>(),
-                      max_count)
+            ->replace(thread, old_value.get_ptr<String>(),
+                      new_value.get_ptr<String>(), max_count)
             .raw_value();
     }
 
     static Value native_str_strip(ThreadState *thread, Value self,
                                   Value chars_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"strip"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"strip"));
         if(chars_value.is_none())
         {
-            return self.get_ptr<String>()->strip().raw_value();
+            return self.get_ptr<String>()->strip(thread).raw_value();
         }
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(chars_value, L"strip arg must be str"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, chars_value, L"strip arg must be str"));
         return self.get_ptr<String>()
-            ->strip(chars_value.get_ptr<String>())
+            ->strip(thread, chars_value.get_ptr<String>())
             .raw_value();
     }
 
     static Value native_str_lstrip(ThreadState *thread, Value self,
                                    Value chars_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"lstrip"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"lstrip"));
         if(chars_value.is_none())
         {
-            return self.get_ptr<String>()->lstrip().raw_value();
+            return self.get_ptr<String>()->lstrip(thread).raw_value();
         }
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(chars_value, L"lstrip arg must be str"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, chars_value, L"lstrip arg must be str"));
         return self.get_ptr<String>()
-            ->lstrip(chars_value.get_ptr<String>())
+            ->lstrip(thread, chars_value.get_ptr<String>())
             .raw_value();
     }
 
     static Value native_str_rstrip(ThreadState *thread, Value self,
                                    Value chars_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"rstrip"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"rstrip"));
         if(chars_value.is_none())
         {
-            return self.get_ptr<String>()->rstrip().raw_value();
+            return self.get_ptr<String>()->rstrip(thread).raw_value();
         }
-        CL_PROPAGATE_EXCEPTION(
-            require_string_argument(chars_value, L"rstrip arg must be str"));
+        CL_PROPAGATE_EXCEPTION(require_string_argument(
+            thread, chars_value, L"rstrip arg must be str"));
         return self.get_ptr<String>()
-            ->rstrip(chars_value.get_ptr<String>())
+            ->rstrip(thread, chars_value.get_ptr<String>())
             .raw_value();
     }
 
     [[nodiscard]] static Value
     native_str_join_sequence(ThreadState *thread, Value self, Value source)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"join"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"join"));
         if(source.is_ptr())
         {
             auto *cls = source.get_ptr<Object>()->get_shape()->get_class();
@@ -1310,7 +1322,7 @@ namespace cl
     [[nodiscard]] static Value
     native_str_join_finish(ThreadState *thread, Value self, Value sequence)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"join"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"join"));
         return join_sequence<String, cl_wchar>(
             thread, TValue<String>::from_value_assumed(self), sequence,
             [](Value item) -> std::optional<std::span<const cl_wchar>> {
@@ -1325,56 +1337,57 @@ namespace cl
 
     static Value native_str_isalpha(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"isalpha"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"isalpha"));
         return self.get_ptr<String>()->isalpha() ? Value::True()
                                                  : Value::False();
     }
 
     static Value native_str_isascii(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"isascii"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"isascii"));
         return self.get_ptr<String>()->isascii() ? Value::True()
                                                  : Value::False();
     }
 
     static Value native_str_isdigit(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"isdigit"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"isdigit"));
         return self.get_ptr<String>()->isdigit() ? Value::True()
                                                  : Value::False();
     }
 
     static Value native_str_isalnum(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"isalnum"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"isalnum"));
         return self.get_ptr<String>()->isalnum() ? Value::True()
                                                  : Value::False();
     }
 
     static Value native_str_islower(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"islower"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"islower"));
         return self.get_ptr<String>()->islower() ? Value::True()
                                                  : Value::False();
     }
 
     static Value native_str_isprintable(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"isprintable"));
+        CL_PROPAGATE_EXCEPTION(
+            require_str_receiver(thread, self, L"isprintable"));
         return self.get_ptr<String>()->isprintable() ? Value::True()
                                                      : Value::False();
     }
 
     static Value native_str_isspace(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"isspace"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"isspace"));
         return self.get_ptr<String>()->isspace() ? Value::True()
                                                  : Value::False();
     }
 
     static Value native_str_isupper(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_str_receiver(self, L"isupper"));
+        CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"isupper"));
         return self.get_ptr<String>()->isupper() ? Value::True()
                                                  : Value::False();
     }
@@ -1423,14 +1436,15 @@ namespace cl
         return result;
     }
 
-    TValue<String> String::concat(const String *other) const
+    TValue<String> String::concat(ThreadState *thread,
+                                  const String *other) const
     {
         std::wstring result(data, size_t(count.extract()));
         result.append(other->data, size_t(other->count.extract()));
-        return active_thread()->make_object_value<String>(result);
+        return thread->make_object_value<String>(result);
     }
 
-    TValue<String> String::capitalize() const
+    TValue<String> String::capitalize(ThreadState *thread) const
     {
         std::wstring result(data, size_t(count.extract()));
         if(!result.empty())
@@ -1441,20 +1455,20 @@ namespace cl
                 result[idx] = static_cast<wchar_t>(std::towlower(result[idx]));
             }
         }
-        return active_thread()->make_object_value<String>(result);
+        return thread->make_object_value<String>(result);
     }
 
-    TValue<String> String::lower() const
+    TValue<String> String::lower(ThreadState *thread) const
     {
         std::wstring result(data, size_t(count.extract()));
         for(wchar_t &ch: result)
         {
             ch = static_cast<wchar_t>(std::towlower(ch));
         }
-        return active_thread()->make_object_value<String>(result);
+        return thread->make_object_value<String>(result);
     }
 
-    TValue<String> String::swapcase() const
+    TValue<String> String::swapcase(ThreadState *thread) const
     {
         std::wstring result(data, size_t(count.extract()));
         for(wchar_t &ch: result)
@@ -1468,17 +1482,17 @@ namespace cl
                 ch = static_cast<wchar_t>(std::towlower(ch));
             }
         }
-        return active_thread()->make_object_value<String>(result);
+        return thread->make_object_value<String>(result);
     }
 
-    TValue<String> String::upper() const
+    TValue<String> String::upper(ThreadState *thread) const
     {
         std::wstring result(data, size_t(count.extract()));
         for(wchar_t &ch: result)
         {
             ch = static_cast<wchar_t>(std::towupper(ch));
         }
-        return active_thread()->make_object_value<String>(result);
+        return thread->make_object_value<String>(result);
     }
 
     bool String::startswith(const String *prefix) const
@@ -1570,33 +1584,35 @@ namespace cl
         return static_cast<int64_t>(start + found);
     }
 
-    Value String::index(const String *needle) const
+    Value String::index(ThreadState *thread, const String *needle) const
     {
-        return index(needle, 0, size_t(count.extract()));
+        return index(thread, needle, 0, size_t(count.extract()));
     }
 
-    Value String::index(const String *needle, size_t start, size_t end) const
+    Value String::index(ThreadState *thread, const String *needle, size_t start,
+                        size_t end) const
     {
         int64_t found = find(needle, start, end);
         if(found == -1)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"ValueError", L"substring not found");
         }
         return Value::from_smi(found);
     }
 
-    Value String::rindex(const String *needle) const
+    Value String::rindex(ThreadState *thread, const String *needle) const
     {
-        return rindex(needle, 0, size_t(count.extract()));
+        return rindex(thread, needle, 0, size_t(count.extract()));
     }
 
-    Value String::rindex(const String *needle, size_t start, size_t end) const
+    Value String::rindex(ThreadState *thread, const String *needle,
+                         size_t start, size_t end) const
     {
         int64_t found = rfind(needle, start, end);
         if(found == -1)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"ValueError", L"substring not found");
         }
         return Value::from_smi(found);
@@ -1638,33 +1654,35 @@ namespace cl
         return result;
     }
 
-    TValue<String> String::removeprefix(const String *prefix) const
+    TValue<String> String::removeprefix(ThreadState *thread,
+                                        const String *prefix) const
     {
         if(startswith(prefix))
         {
             size_t prefix_len = size_t(prefix->count.extract());
             std::wstring_view str(data, size_t(count.extract()));
-            return active_thread()->make_object_value<String>(
-                str.substr(prefix_len));
+            return thread->make_object_value<String>(str.substr(prefix_len));
         }
-        return active_thread()->make_object_value<String>(
+        return thread->make_object_value<String>(
             std::wstring_view(data, size_t(count.extract())));
     }
 
-    TValue<String> String::removesuffix(const String *suffix) const
+    TValue<String> String::removesuffix(ThreadState *thread,
+                                        const String *suffix) const
     {
         if(endswith(suffix))
         {
             size_t suffix_len = size_t(suffix->count.extract());
             std::wstring_view str(data, size_t(count.extract()));
-            return active_thread()->make_object_value<String>(
+            return thread->make_object_value<String>(
                 str.substr(0, str.size() - suffix_len));
         }
-        return active_thread()->make_object_value<String>(
+        return thread->make_object_value<String>(
             std::wstring_view(data, size_t(count.extract())));
     }
 
-    TValue<String> String::replace(const String *old, const String *replacement,
+    TValue<String> String::replace(ThreadState *thread, const String *old,
+                                   const String *replacement,
                                    int64_t max_count) const
     {
         std::wstring_view str(data, size_t(count.extract()));
@@ -1674,7 +1692,7 @@ namespace cl
 
         if(max_count == 0)
         {
-            return active_thread()->make_object_value<String>(str);
+            return thread->make_object_value<String>(str);
         }
 
         std::wstring result;
@@ -1695,7 +1713,7 @@ namespace cl
                     ++replacements;
                 }
             }
-            return active_thread()->make_object_value<String>(result);
+            return thread->make_object_value<String>(result);
         }
 
         size_t pos = 0;
@@ -1722,10 +1740,11 @@ namespace cl
         {
             result.append(str);
         }
-        return active_thread()->make_object_value<String>(result);
+        return thread->make_object_value<String>(result);
     }
 
-    static TValue<String> strip_string(const String *str, StripMode mode,
+    static TValue<String> strip_string(ThreadState *thread, const String *str,
+                                       StripMode mode,
                                        const String *chars = nullptr)
     {
         std::wstring_view view(str->data, size_t(str->count.extract()));
@@ -1742,38 +1761,40 @@ namespace cl
                 return chars_view.find(ch) != std::wstring_view::npos;
             });
         }
-        return active_thread()->make_object_value<String>(
+        return thread->make_object_value<String>(
             std::wstring(view.substr(range.start, range.size)));
     }
 
-    TValue<String> String::strip() const
+    TValue<String> String::strip(ThreadState *thread) const
     {
-        return strip_string(this, StripMode::Both);
+        return strip_string(thread, this, StripMode::Both);
     }
 
-    TValue<String> String::strip(const String *chars) const
+    TValue<String> String::strip(ThreadState *thread, const String *chars) const
     {
-        return strip_string(this, StripMode::Both, chars);
+        return strip_string(thread, this, StripMode::Both, chars);
     }
 
-    TValue<String> String::lstrip() const
+    TValue<String> String::lstrip(ThreadState *thread) const
     {
-        return strip_string(this, StripMode::Left);
+        return strip_string(thread, this, StripMode::Left);
     }
 
-    TValue<String> String::lstrip(const String *chars) const
+    TValue<String> String::lstrip(ThreadState *thread,
+                                  const String *chars) const
     {
-        return strip_string(this, StripMode::Left, chars);
+        return strip_string(thread, this, StripMode::Left, chars);
     }
 
-    TValue<String> String::rstrip() const
+    TValue<String> String::rstrip(ThreadState *thread) const
     {
-        return strip_string(this, StripMode::Right);
+        return strip_string(thread, this, StripMode::Right);
     }
 
-    TValue<String> String::rstrip(const String *chars) const
+    TValue<String> String::rstrip(ThreadState *thread,
+                                  const String *chars) const
     {
-        return strip_string(this, StripMode::Right, chars);
+        return strip_string(thread, this, StripMode::Right, chars);
     }
 
     template <typename Predicate>

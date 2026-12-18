@@ -119,11 +119,12 @@ namespace cl
         [[nodiscard]] TValue<String>
         get_slice(ThreadState *thread,
                   const NormalizedGeneralSlice &slice) const;
-        [[nodiscard]] TValue<String> concat(const String *other) const;
-        [[nodiscard]] TValue<String> capitalize() const;
-        [[nodiscard]] TValue<String> lower() const;
-        [[nodiscard]] TValue<String> swapcase() const;
-        [[nodiscard]] TValue<String> upper() const;
+        [[nodiscard]] TValue<String> concat(ThreadState *thread,
+                                            const String *other) const;
+        [[nodiscard]] TValue<String> capitalize(ThreadState *thread) const;
+        [[nodiscard]] TValue<String> lower(ThreadState *thread) const;
+        [[nodiscard]] TValue<String> swapcase(ThreadState *thread) const;
+        [[nodiscard]] TValue<String> upper(ThreadState *thread) const;
         // Bounded searches require end <= length. A start greater than end
         // means no match; equal bounds form a valid empty search range.
         bool startswith(const String *prefix) const;
@@ -134,26 +135,34 @@ namespace cl
         int64_t find(const String *needle, size_t start, size_t end) const;
         int64_t rfind(const String *needle) const;
         int64_t rfind(const String *needle, size_t start, size_t end) const;
-        [[nodiscard]] Value index(const String *needle) const;
-        [[nodiscard]] Value index(const String *needle, size_t start,
-                                  size_t end) const;
-        [[nodiscard]] Value rindex(const String *needle) const;
-        [[nodiscard]] Value rindex(const String *needle, size_t start,
-                                   size_t end) const;
+        [[nodiscard]] Value index(ThreadState *thread,
+                                  const String *needle) const;
+        [[nodiscard]] Value index(ThreadState *thread, const String *needle,
+                                  size_t start, size_t end) const;
+        [[nodiscard]] Value rindex(ThreadState *thread,
+                                   const String *needle) const;
+        [[nodiscard]] Value rindex(ThreadState *thread, const String *needle,
+                                   size_t start, size_t end) const;
         int64_t count_substring(const String *needle) const;
         int64_t count_substring(const String *needle, size_t start,
                                 size_t end) const;
-        [[nodiscard]] TValue<String> removeprefix(const String *prefix) const;
-        [[nodiscard]] TValue<String> removesuffix(const String *suffix) const;
-        [[nodiscard]] TValue<String> replace(const String *old,
+        [[nodiscard]] TValue<String> removeprefix(ThreadState *thread,
+                                                  const String *prefix) const;
+        [[nodiscard]] TValue<String> removesuffix(ThreadState *thread,
+                                                  const String *suffix) const;
+        [[nodiscard]] TValue<String> replace(ThreadState *thread,
+                                             const String *old,
                                              const String *replacement,
                                              int64_t max_count = -1) const;
-        [[nodiscard]] TValue<String> strip() const;
-        [[nodiscard]] TValue<String> strip(const String *chars) const;
-        [[nodiscard]] TValue<String> lstrip() const;
-        [[nodiscard]] TValue<String> lstrip(const String *chars) const;
-        [[nodiscard]] TValue<String> rstrip() const;
-        [[nodiscard]] TValue<String> rstrip(const String *chars) const;
+        [[nodiscard]] TValue<String> strip(ThreadState *thread) const;
+        [[nodiscard]] TValue<String> strip(ThreadState *thread,
+                                           const String *chars) const;
+        [[nodiscard]] TValue<String> lstrip(ThreadState *thread) const;
+        [[nodiscard]] TValue<String> lstrip(ThreadState *thread,
+                                            const String *chars) const;
+        [[nodiscard]] TValue<String> rstrip(ThreadState *thread) const;
+        [[nodiscard]] TValue<String> rstrip(ThreadState *thread,
+                                            const String *chars) const;
         bool isascii() const;
         bool isalpha() const;
         bool isdigit() const;

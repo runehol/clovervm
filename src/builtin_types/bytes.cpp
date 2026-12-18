@@ -35,14 +35,15 @@
 
 namespace cl
 {
-    static Value require_bytes_receiver(Value self, const wchar_t *method_name)
+    static Value require_bytes_receiver(ThreadState *thread, Value self,
+                                        const wchar_t *method_name)
     {
         if(!has_native_layout<Bytes>(self))
         {
             std::wstring message = L"bytes.";
             message += method_name;
             message += L" expects a bytes receiver";
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", message.c_str());
         }
         return Value::None();
@@ -52,7 +53,7 @@ namespace cl
     [[nodiscard]] static Value native_case(ThreadState *thread, Value self)
     {
         CL_PROPAGATE_EXCEPTION(
-            require_bytes_receiver(self, binary_case_name<Mode>()));
+            require_bytes_receiver(thread, self, binary_case_name<Mode>()));
         StackRoot<TValue<Bytes>> source(
             thread, TValue<Bytes>::from_value_assumed(self));
         const auto count = source.extract()->count.value();
@@ -67,12 +68,13 @@ namespace cl
         return result.raw_value();
     }
 
-    static Value require_bytes_argument(Value value, const wchar_t *message)
+    static Value require_bytes_argument(ThreadState *thread, Value value,
+                                        const wchar_t *message)
     {
         if(!has_native_layout<Bytes>(value))
         {
-            return active_thread()->set_pending_builtin_exception_string(
-                L"TypeError", message);
+            return thread->set_pending_builtin_exception_string(L"TypeError",
+                                                                message);
         }
         return Value::None();
     }
@@ -292,20 +294,23 @@ namespace cl
 
     static Value native_bytes_repr(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"__repr__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"__repr__"));
         return bytes_repr(thread, TValue<Bytes>::from_value_assumed(self))
             .raw_value();
     }
 
     static Value native_bytes_len(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"__len__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"__len__"));
         return self.get_ptr<Bytes>()->count.raw_value();
     }
 
     static Value native_bytes_hash(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"__hash__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"__hash__"));
         return bytes_hash_normalized(TValue<Bytes>::from_value_assumed(self))
             .raw_value();
     }
@@ -313,13 +318,14 @@ namespace cl
     static Value native_bytes_add(ThreadState *thread, Value left_value,
                                   Value right_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(left_value, L"__add__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, left_value, L"__add__"));
         if(!has_native_layout<Bytes>(right_value))
         {
             return Value::NotImplemented();
         }
         return left_value.get_ptr<Bytes>()
-            ->concat(right_value.get_ptr<Bytes>())
+            ->concat(thread, right_value.get_ptr<Bytes>())
             .raw_value();
     }
 
@@ -410,8 +416,7 @@ namespace cl
         Value operator()(ThreadState *thread, TValue<Bytes> left,
                          TValue<Bytes> right) const
         {
-            (void)thread;
-            return left.extract()->concat(right.extract()).raw_value();
+            return left.extract()->concat(thread, right.extract()).raw_value();
         }
     };
 
@@ -499,7 +504,8 @@ namespace cl
     static Value native_bytes_getitem(ThreadState *thread, Value self,
                                       Value index_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"__getitem__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"__getitem__"));
         if(has_native_layout<Slice>(index_value))
         {
             TValue<Slice> slice =
@@ -667,7 +673,8 @@ namespace cl
     static Value native_bytes_contains(ThreadState *thread, Value self,
                                        Value needle_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"__contains__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"__contains__"));
         if(has_native_layout<Bytes>(needle_value))
         {
             return self.get_ptr<Bytes>()->find(needle_value.get_ptr<Bytes>()) >=
@@ -711,7 +718,7 @@ namespace cl
     {
         constexpr const wchar_t *method =
             Tail == TailMatch::Prefix ? L"startswith" : L"endswith";
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, method));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, method));
         size_t start, end;
         CL_PROPAGATE_EXCEPTION(
             normalize_bytes_range(self, start_value, end_value, start, end));
@@ -730,7 +737,7 @@ namespace cl
                                    Value needle_value, Value start_value,
                                    Value end_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"find"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"find"));
         size_t start = 0;
         size_t end = 0;
         CL_PROPAGATE_EXCEPTION(
@@ -741,8 +748,8 @@ namespace cl
             return Value::from_smi(
                 self.get_ptr<Bytes>()->find_byte(needle, start, end));
         }
-        CL_PROPAGATE_EXCEPTION(
-            require_bytes_argument(needle_value, L"must be bytes, not other"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_argument(
+            thread, needle_value, L"must be bytes, not other"));
         return Value::from_smi(self.get_ptr<Bytes>()->find(
             needle_value.get_ptr<Bytes>(), start, end));
     }
@@ -751,7 +758,7 @@ namespace cl
                                     Value needle_value, Value start_value,
                                     Value end_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"rfind"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"rfind"));
         size_t start = 0;
         size_t end = 0;
         CL_PROPAGATE_EXCEPTION(
@@ -762,8 +769,8 @@ namespace cl
             return Value::from_smi(
                 self.get_ptr<Bytes>()->rfind_byte(needle, start, end));
         }
-        CL_PROPAGATE_EXCEPTION(
-            require_bytes_argument(needle_value, L"must be bytes, not other"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_argument(
+            thread, needle_value, L"must be bytes, not other"));
         return Value::from_smi(self.get_ptr<Bytes>()->rfind(
             needle_value.get_ptr<Bytes>(), start, end));
     }
@@ -772,7 +779,7 @@ namespace cl
                                     Value needle_value, Value start_value,
                                     Value end_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"index"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"index"));
         size_t start = 0;
         size_t end = 0;
         CL_PROPAGATE_EXCEPTION(
@@ -780,19 +787,20 @@ namespace cl
         if(is_intlike_value(needle_value))
         {
             uint8_t needle = CL_TRY(method_needle_as_byte(needle_value));
-            return self.get_ptr<Bytes>()->index_byte(needle, start, end);
+            return self.get_ptr<Bytes>()->index_byte(thread, needle, start,
+                                                     end);
         }
-        CL_PROPAGATE_EXCEPTION(
-            require_bytes_argument(needle_value, L"must be bytes, not other"));
-        return self.get_ptr<Bytes>()->index(needle_value.get_ptr<Bytes>(),
-                                            start, end);
+        CL_PROPAGATE_EXCEPTION(require_bytes_argument(
+            thread, needle_value, L"must be bytes, not other"));
+        return self.get_ptr<Bytes>()->index(
+            thread, needle_value.get_ptr<Bytes>(), start, end);
     }
 
     static Value native_bytes_rindex(ThreadState *thread, Value self,
                                      Value needle_value, Value start_value,
                                      Value end_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"rindex"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"rindex"));
         size_t start = 0;
         size_t end = 0;
         CL_PROPAGATE_EXCEPTION(
@@ -800,19 +808,20 @@ namespace cl
         if(is_intlike_value(needle_value))
         {
             uint8_t needle = CL_TRY(method_needle_as_byte(needle_value));
-            return self.get_ptr<Bytes>()->rindex_byte(needle, start, end);
+            return self.get_ptr<Bytes>()->rindex_byte(thread, needle, start,
+                                                      end);
         }
-        CL_PROPAGATE_EXCEPTION(
-            require_bytes_argument(needle_value, L"must be bytes, not other"));
-        return self.get_ptr<Bytes>()->rindex(needle_value.get_ptr<Bytes>(),
-                                             start, end);
+        CL_PROPAGATE_EXCEPTION(require_bytes_argument(
+            thread, needle_value, L"must be bytes, not other"));
+        return self.get_ptr<Bytes>()->rindex(
+            thread, needle_value.get_ptr<Bytes>(), start, end);
     }
 
     static Value native_bytes_count(ThreadState *thread, Value self,
                                     Value needle_value, Value start_value,
                                     Value end_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"count"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"count"));
         size_t start = 0;
         size_t end = 0;
         CL_PROPAGATE_EXCEPTION(
@@ -823,8 +832,8 @@ namespace cl
             return Value::from_smi(
                 self.get_ptr<Bytes>()->count_byte(needle, start, end));
         }
-        CL_PROPAGATE_EXCEPTION(
-            require_bytes_argument(needle_value, L"must be bytes, not other"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_argument(
+            thread, needle_value, L"must be bytes, not other"));
         return Value::from_smi(self.get_ptr<Bytes>()->count_subsequence(
             needle_value.get_ptr<Bytes>(), start, end));
     }
@@ -832,22 +841,24 @@ namespace cl
     static Value native_bytes_removeprefix(ThreadState *thread, Value self,
                                            Value prefix_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"removeprefix"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"removeprefix"));
         CL_PROPAGATE_EXCEPTION(require_bytes_argument(
-            prefix_value, L"removeprefix first arg must be bytes"));
+            thread, prefix_value, L"removeprefix first arg must be bytes"));
         return self.get_ptr<Bytes>()
-            ->removeprefix(prefix_value.get_ptr<Bytes>())
+            ->removeprefix(thread, prefix_value.get_ptr<Bytes>())
             .raw_value();
     }
 
     static Value native_bytes_removesuffix(ThreadState *thread, Value self,
                                            Value suffix_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"removesuffix"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"removesuffix"));
         CL_PROPAGATE_EXCEPTION(require_bytes_argument(
-            suffix_value, L"removesuffix first arg must be bytes"));
+            thread, suffix_value, L"removesuffix first arg must be bytes"));
         return self.get_ptr<Bytes>()
-            ->removesuffix(suffix_value.get_ptr<Bytes>())
+            ->removesuffix(thread, suffix_value.get_ptr<Bytes>())
             .raw_value();
     }
 
@@ -856,7 +867,7 @@ namespace cl
     [[nodiscard]] static Value
     native_bytes_join_sequence(ThreadState *thread, Value self, Value source)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"join"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"join"));
         if(source.is_ptr())
         {
             auto *cls = source.get_ptr<Object>()->get_shape()->get_class();
@@ -870,7 +881,7 @@ namespace cl
     [[nodiscard]] static Value
     native_bytes_join_finish(ThreadState *thread, Value self, Value sequence)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"join"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"join"));
         return join_sequence<Bytes, uint8_t>(
             thread, TValue<Bytes>::from_value_assumed(self), sequence,
             [](Value item) -> std::optional<std::span<const uint8_t>> {
@@ -883,14 +894,14 @@ namespace cl
             L"a bytes-like object", L"join() result is too long");
     }
 
-    static Value require_bytes_separator(Value value)
+    static Value require_bytes_separator(ThreadState *thread, Value value)
     {
         if(has_native_layout<Bytes>(value) ||
            has_native_layout<ByteArray>(value))
         {
             return Value::None();
         }
-        return active_thread()->set_pending_builtin_exception_string(
+        return thread->set_pending_builtin_exception_string(
             L"TypeError", L"separator must be bytes or bytearray");
     }
 
@@ -929,7 +940,7 @@ namespace cl
         constexpr const wchar_t *method = Mode == StripMode::Both   ? L"strip"
                                           : Mode == StripMode::Left ? L"lstrip"
                                                                     : L"rstrip";
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, method));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, method));
         if(!chars.is_none() && !has_native_layout<Bytes>(chars) &&
            !has_native_layout<ByteArray>(chars))
         {
@@ -995,7 +1006,7 @@ namespace cl
                                           : Kind == PaddingKind::Right
                                               ? L"rjust"
                                               : L"center";
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, method));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, method));
         int64_t width = CL_TRY(stored_padding_width(width_value));
         if(!has_native_layout<Bytes>(fill) &&
            !has_native_layout<ByteArray>(fill))
@@ -1024,7 +1035,7 @@ namespace cl
     [[nodiscard]] static Value native_bytes_zfill(ThreadState *thread,
                                                   Value self, Value width_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"zfill"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"zfill"));
         int64_t width = CL_TRY(stored_padding_width(width_value));
         return pad_bytes<PaddingKind::Zero>(
             thread, TValue<Bytes>::from_value_assumed(self), width,
@@ -1034,7 +1045,8 @@ namespace cl
     [[nodiscard]] static Value
     native_bytes_splitlines(ThreadState *thread, Value self, Value keepends)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"splitlines"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"splitlines"));
         assert(keepends.is_bool());
         StackRoot<TValue<Bytes>> source(
             thread, TValue<Bytes>::from_value_assumed(self));
@@ -1082,7 +1094,7 @@ namespace cl
     [[nodiscard]] static Value native_bytes_hex(ThreadState *thread, Value self,
                                                 Value sep, Value group)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"hex"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"hex"));
         return format_binary_hex(
             thread, TValue<Bytes>::from_value_assumed(self), sep,
             static_cast<int32_t>(
@@ -1094,7 +1106,8 @@ namespace cl
                                                        Value self,
                                                        Value tabsize_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"expandtabs"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"expandtabs"));
         int32_t tabsize = CL_TRY(stored_tabsize(tabsize_value));
         StackRoot<TValue<Bytes>> source(
             thread, TValue<Bytes>::from_value_assumed(self));
@@ -1131,7 +1144,7 @@ namespace cl
         int64_t maxsplit = CL_TRY(binary_maxsplit(limit));
         if(!separator.is_none())
         {
-            CL_PROPAGATE_EXCEPTION(require_bytes_separator(separator));
+            CL_PROPAGATE_EXCEPTION(require_bytes_separator(thread, separator));
         }
         StackRoot<TValue<Bytes>> source(
             thread, TValue<Bytes>::from_value_assumed(self));
@@ -1173,7 +1186,7 @@ namespace cl
     static Value native_bytes_split(ThreadState *thread, Value self,
                                     Value separator, Value maxsplit)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"split"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"split"));
         return split_bytes(thread, self, separator, maxsplit,
                            SearchDirection::Forward);
     }
@@ -1181,7 +1194,7 @@ namespace cl
     static Value native_bytes_rsplit(ThreadState *thread, Value self,
                                      Value separator, Value maxsplit)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"rsplit"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"rsplit"));
         return split_bytes(thread, self, separator, maxsplit,
                            SearchDirection::Reverse);
     }
@@ -1189,7 +1202,7 @@ namespace cl
     static Value partition_bytes(ThreadState *thread, Value self,
                                  Value separator, SearchDirection direction)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_separator(separator));
+        CL_PROPAGATE_EXCEPTION(require_bytes_separator(thread, separator));
         StackRoot<TValue<Bytes>> source(
             thread, TValue<Bytes>::from_value_assumed(self));
         StackRoot<Value> separator_owner(thread, separator);
@@ -1244,7 +1257,8 @@ namespace cl
     static Value native_bytes_partition(ThreadState *thread, Value self,
                                         Value separator)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"partition"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"partition"));
         return partition_bytes(thread, self, separator,
                                SearchDirection::Forward);
     }
@@ -1252,7 +1266,8 @@ namespace cl
     static Value native_bytes_rpartition(ThreadState *thread, Value self,
                                          Value separator)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"rpartition"));
+        CL_PROPAGATE_EXCEPTION(
+            require_bytes_receiver(thread, self, L"rpartition"));
         return partition_bytes(thread, self, separator,
                                SearchDirection::Reverse);
     }
@@ -1261,17 +1276,18 @@ namespace cl
                                       Value old_value, Value new_value,
                                       Value count_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_bytes_receiver(self, L"replace"));
         CL_PROPAGATE_EXCEPTION(
-            require_bytes_argument(old_value, L"replace old must be bytes"));
-        CL_PROPAGATE_EXCEPTION(
-            require_bytes_argument(new_value, L"replace new must be bytes"));
+            require_bytes_receiver(thread, self, L"replace"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_argument(
+            thread, old_value, L"replace old must be bytes"));
+        CL_PROPAGATE_EXCEPTION(require_bytes_argument(
+            thread, new_value, L"replace new must be bytes"));
         int64_t max_count = -1;
         CL_PROPAGATE_EXCEPTION(require_smi_argument(
             count_value, L"replace count must be an integer", max_count));
         return self.get_ptr<Bytes>()
-            ->replace(old_value.get_ptr<Bytes>(), new_value.get_ptr<Bytes>(),
-                      max_count)
+            ->replace(thread, old_value.get_ptr<Bytes>(),
+                      new_value.get_ptr<Bytes>(), max_count)
             .raw_value();
     }
 
@@ -1316,7 +1332,7 @@ namespace cl
         return result;
     }
 
-    TValue<Bytes> Bytes::concat(const Bytes *other) const
+    TValue<Bytes> Bytes::concat(ThreadState *thread, const Bytes *other) const
     {
         std::vector<uint8_t> result;
         result.reserve(size_t(count.extract()) +
@@ -1324,7 +1340,7 @@ namespace cl
         result.insert(result.end(), data, data + size_t(count.extract()));
         result.insert(result.end(), other->data,
                       other->data + size_t(other->count.extract()));
-        return active_thread()->make_object_value<Bytes>(
+        return thread->make_object_value<Bytes>(
             std::span<const uint8_t>(result));
     }
 
@@ -1486,65 +1502,69 @@ namespace cl
             (range.size() - 1 - static_cast<size_t>(found - range.rbegin())));
     }
 
-    Value Bytes::index(const Bytes *needle) const
+    Value Bytes::index(ThreadState *thread, const Bytes *needle) const
     {
-        return index(needle, 0, size_t(count.extract()));
+        return index(thread, needle, 0, size_t(count.extract()));
     }
 
-    Value Bytes::index(const Bytes *needle, size_t start, size_t end) const
+    Value Bytes::index(ThreadState *thread, const Bytes *needle, size_t start,
+                       size_t end) const
     {
         int64_t found = find(needle, start, end);
         if(found == -1)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"ValueError", L"subsection not found");
         }
         return Value::from_smi(found);
     }
 
-    Value Bytes::index_byte(uint8_t needle) const
+    Value Bytes::index_byte(ThreadState *thread, uint8_t needle) const
     {
-        return index_byte(needle, 0, size_t(count.extract()));
+        return index_byte(thread, needle, 0, size_t(count.extract()));
     }
 
-    Value Bytes::index_byte(uint8_t needle, size_t start, size_t end) const
+    Value Bytes::index_byte(ThreadState *thread, uint8_t needle, size_t start,
+                            size_t end) const
     {
         int64_t found = find_byte(needle, start, end);
         if(found == -1)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"ValueError", L"subsection not found");
         }
         return Value::from_smi(found);
     }
 
-    Value Bytes::rindex(const Bytes *needle) const
+    Value Bytes::rindex(ThreadState *thread, const Bytes *needle) const
     {
-        return rindex(needle, 0, size_t(count.extract()));
+        return rindex(thread, needle, 0, size_t(count.extract()));
     }
 
-    Value Bytes::rindex(const Bytes *needle, size_t start, size_t end) const
+    Value Bytes::rindex(ThreadState *thread, const Bytes *needle, size_t start,
+                        size_t end) const
     {
         int64_t found = rfind(needle, start, end);
         if(found == -1)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"ValueError", L"subsection not found");
         }
         return Value::from_smi(found);
     }
 
-    Value Bytes::rindex_byte(uint8_t needle) const
+    Value Bytes::rindex_byte(ThreadState *thread, uint8_t needle) const
     {
-        return rindex_byte(needle, 0, size_t(count.extract()));
+        return rindex_byte(thread, needle, 0, size_t(count.extract()));
     }
 
-    Value Bytes::rindex_byte(uint8_t needle, size_t start, size_t end) const
+    Value Bytes::rindex_byte(ThreadState *thread, uint8_t needle, size_t start,
+                             size_t end) const
     {
         int64_t found = rfind_byte(needle, start, end);
         if(found == -1)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"ValueError", L"subsection not found");
         }
         return Value::from_smi(found);
@@ -1611,31 +1631,33 @@ namespace cl
         return std::find(str.begin(), str.end(), needle) != str.end();
     }
 
-    TValue<Bytes> Bytes::removeprefix(const Bytes *prefix) const
+    TValue<Bytes> Bytes::removeprefix(ThreadState *thread,
+                                      const Bytes *prefix) const
     {
         std::span<const uint8_t> str(data, size_t(count.extract()));
         if(startswith(prefix))
         {
             size_t prefix_len = size_t(prefix->count.extract());
-            return active_thread()->make_object_value<Bytes>(
-                str.subspan(prefix_len));
+            return thread->make_object_value<Bytes>(str.subspan(prefix_len));
         }
-        return active_thread()->make_object_value<Bytes>(str);
+        return thread->make_object_value<Bytes>(str);
     }
 
-    TValue<Bytes> Bytes::removesuffix(const Bytes *suffix) const
+    TValue<Bytes> Bytes::removesuffix(ThreadState *thread,
+                                      const Bytes *suffix) const
     {
         std::span<const uint8_t> str(data, size_t(count.extract()));
         if(endswith(suffix))
         {
             size_t suffix_len = size_t(suffix->count.extract());
-            return active_thread()->make_object_value<Bytes>(
+            return thread->make_object_value<Bytes>(
                 str.subspan(0, str.size() - suffix_len));
         }
-        return active_thread()->make_object_value<Bytes>(str);
+        return thread->make_object_value<Bytes>(str);
     }
 
-    TValue<Bytes> Bytes::replace(const Bytes *old, const Bytes *replacement,
+    TValue<Bytes> Bytes::replace(ThreadState *thread, const Bytes *old,
+                                 const Bytes *replacement,
                                  int64_t max_count) const
     {
         std::span<const uint8_t> str(data, size_t(count.extract()));
@@ -1645,7 +1667,7 @@ namespace cl
             replacement->data, size_t(replacement->count.extract()));
         if(max_count == 0)
         {
-            return active_thread()->make_object_value<Bytes>(str);
+            return thread->make_object_value<Bytes>(str);
         }
 
         std::vector<uint8_t> result;
@@ -1668,7 +1690,7 @@ namespace cl
                     ++replacements;
                 }
             }
-            return active_thread()->make_object_value<Bytes>(
+            return thread->make_object_value<Bytes>(
                 std::span<const uint8_t>(result));
         }
 
@@ -1694,7 +1716,7 @@ namespace cl
             pos = found + old_view.size();
             ++replacements;
         }
-        return active_thread()->make_object_value<Bytes>(
+        return thread->make_object_value<Bytes>(
             std::span<const uint8_t>(result));
     }
 
@@ -1874,8 +1896,7 @@ namespace cl
         StackRoot<TValue<Tuple>> bytes_new_defaults(
             thread, thread->make_object_value<Tuple>(1));
         bytes_new_defaults.extract()->initialize_item_unchecked(
-            0, active_thread()
-                   ->make_object_value<Bytes>(std::span<const uint8_t>{})
+            0, thread->make_object_value<Bytes>(std::span<const uint8_t>{})
                    .raw_value());
         StackRoot<TValue<Tuple>> bytes_start_end_defaults(
             thread, thread->make_object_value<Tuple>(2));

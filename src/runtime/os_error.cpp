@@ -432,8 +432,7 @@ namespace cl
 
     void install_os_error_methods(VirtualMachine *vm)
     {
-        ClassObject *cls =
-            active_thread()->class_for_native_layout(NativeLayoutId::OSError);
+        ClassObject *cls = vm->class_for_native_layout(NativeLayoutId::OSError);
         auto install = [&](const wchar_t *name_text,
                            IntrinsicFunction3 target) {
             TValue<String> name =

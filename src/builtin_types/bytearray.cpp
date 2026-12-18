@@ -112,7 +112,8 @@ namespace cl
         return bigint_to_int64(view);
     }
 
-    static Expected<int64_t> item_index_or_raise(Value index)
+    static Expected<int64_t> item_index_or_raise(ThreadState *thread,
+                                                 Value index)
     {
         if(index.is_smi())
             return Expected<int64_t>::ok(index.get_smi());
@@ -126,7 +127,7 @@ namespace cl
         {
             // Indexing uses IndexError for a value outside Py_ssize_t, before
             // byte conversion for assignment. Handle that conversion locally.
-            active_thread()->clear_pending_exception();
+            thread->clear_pending_exception();
             return Expected<int64_t>::raise_exception(
                 L"IndexError",
                 L"cannot fit integer into an index-sized integer");
@@ -333,7 +334,7 @@ namespace cl
         auto array = CL_TRY(receiver(self, L"__getitem__"));
         if(has_native_layout<Slice>(index))
             return get_slice(thread, array, index);
-        return get_index(array, CL_TRY(item_index_or_raise(index)));
+        return get_index(array, CL_TRY(item_index_or_raise(thread, index)));
     }
 
     static Value validate_slice(ThreadState *thread, Value index, Value source)
@@ -532,7 +533,8 @@ namespace cl
         auto array = CL_TRY(receiver(self, L"__setitem__"));
         if(has_native_layout<Slice>(index))
             return set_slice(thread, array, index, value);
-        return set_index(array, CL_TRY(item_index_or_raise(index)), value);
+        return set_index(array, CL_TRY(item_index_or_raise(thread, index)),
+                         value);
     }
 
     static Value del_index(TValue<ByteArray> array, int64_t index)
@@ -583,12 +585,12 @@ namespace cl
         return Value::None();
     }
 
-    static Value native_delitem(ThreadState *, Value self, Value index)
+    static Value native_delitem(ThreadState *thread, Value self, Value index)
     {
         auto array = CL_TRY(receiver(self, L"__delitem__"));
         if(has_native_layout<Slice>(index))
             return del_slice(array, index);
-        return del_index(array, CL_TRY(item_index_or_raise(index)));
+        return del_index(array, CL_TRY(item_index_or_raise(thread, index)));
     }
 
     enum class ItemKeyKind
@@ -653,12 +655,13 @@ namespace cl
         return bytes_view(TValue<Bytes>::from_value_assumed(value));
     }
 
-    [[nodiscard]] static Value require_split_separator(Value separator)
+    [[nodiscard]] static Value require_split_separator(ThreadState *thread,
+                                                       Value separator)
     {
         if(has_native_layout<Bytes>(separator) ||
            has_native_layout<ByteArray>(separator))
             return Value::None();
-        return active_thread()->set_pending_builtin_exception_string(
+        return thread->set_pending_builtin_exception_string(
             L"TypeError", L"separator must be bytes or bytearray");
     }
 
@@ -856,7 +859,7 @@ namespace cl
         int64_t maxsplit = CL_TRY(binary_maxsplit(limit));
         StackRoot<Value> separator_owner(thread, separator);
         if(!separator.is_none())
-            CL_PROPAGATE_EXCEPTION(require_split_separator(separator));
+            CL_PROPAGATE_EXCEPTION(require_split_separator(thread, separator));
         std::vector<BinarySplitPiece> pieces;
         {
             std::optional<std::string_view> sep;
@@ -890,7 +893,7 @@ namespace cl
                                               : L"rpartition";
         StackRoot<TValue<ByteArray>> source(thread,
                                             CL_TRY(receiver(self, method)));
-        CL_PROPAGATE_EXCEPTION(require_split_separator(separator));
+        CL_PROPAGATE_EXCEPTION(require_split_separator(thread, separator));
         StackRoot<Value> separator_owner(thread, separator);
         BinarySplitPiece pieces[3]{};
         {

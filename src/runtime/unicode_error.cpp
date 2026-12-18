@@ -168,13 +168,14 @@ namespace cl
                 vm->get_or_create_interned_string_value(binding.helper));
             if(!has_native_layout<Function>(function))
                 fatal("missing managed UnicodeError method");
+            ClassObject *cls = vm->builtin_class_by_name(
+                vm->get_or_create_interned_string_value(
+                    std::wstring(binding.cls)));
             unwrap_bootstrap_expected(
                 vm,
-                active_thread()
-                    ->class_for_builtin_name(binding.cls)
-                    ->set_own_property(
-                        vm->get_or_create_interned_string_value(binding.method),
-                        function),
+                cls->set_own_property(
+                    vm->get_or_create_interned_string_value(binding.method),
+                    function),
                 "installing UnicodeError method");
         }
     }

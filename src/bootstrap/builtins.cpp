@@ -313,7 +313,7 @@ namespace cl
                                                  Value value)
     {
         bool installed = unwrap_bootstrap_expected(
-            active_vm(),
+            vm,
             module->set_own_property(
                 vm->get_or_create_interned_string_value(name), value),
             "installing module binding");
