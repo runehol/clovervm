@@ -916,8 +916,8 @@ namespace cl
             if(bases.empty())
             {
                 uint32_t object_constant_idx =
-                    CL_TRY(code_obj->allocate_constant(
-                        Value::from_oop(active_vm()->object_class())));
+                    CL_TRY(code_obj->allocate_constant(Value::from_oop(
+                        thread->get_machine()->object_class())));
                 CL_TRY(code_obj->emit_lda_constant(source_offset,
                                                    object_constant_idx));
                 CL_TRY(code_obj->emit_star(source_offset, base_regs));
@@ -1143,7 +1143,7 @@ namespace cl
             }
 
             TValue<String> name = ast_string_constant(av, node_idx);
-            Value value = active_vm()
+            Value value = thread->get_machine()
                               ->global_builtins_module()
                               .extract()
                               ->get_own_property(name);
@@ -1825,7 +1825,7 @@ namespace cl
                     assert(kw_arg_idx == n_kw_args);
 
                     TValue<Tuple> keyword_names =
-                        active_thread()->make_object_value<Tuple>(n_kw_args);
+                        thread->make_object_value<Tuple>(n_kw_args);
                     kw_arg_idx = 0;
                     for(int32_t arg: args)
                     {
@@ -1895,7 +1895,7 @@ namespace cl
                 assert(kw_arg_idx == n_kw_args);
 
                 TValue<Tuple> keyword_names =
-                    active_thread()->make_object_value<Tuple>(n_kw_args);
+                    thread->make_object_value<Tuple>(n_kw_args);
                 kw_arg_idx = 0;
                 for(int32_t arg: args)
                 {
@@ -2328,8 +2328,8 @@ namespace cl
 
         Expected<uint8_t> context_manager_protocol_type_error_idx()
         {
-            return code_obj->allocate_constant(Value::from_oop(
-                active_thread()->class_for_builtin_name(L"TypeError")));
+            return code_obj->allocate_constant(
+                Value::from_oop(thread->class_for_builtin_name(L"TypeError")));
         }
 
         Expected<uint8_t> context_manager_protocol_message_idx()
@@ -2564,7 +2564,7 @@ namespace cl
         Expected<uint8_t> allocate_import_fromlist_constant(AstChildren aliases)
         {
             TValue<Tuple> fromlist =
-                active_thread()->make_object_value<Tuple>(aliases.size());
+                thread->make_object_value<Tuple>(aliases.size());
             for(size_t idx = 0; idx < aliases.size(); ++idx)
             {
                 fromlist.extract()->initialize_item_unchecked(
@@ -2575,8 +2575,7 @@ namespace cl
 
         Expected<uint8_t> allocate_star_import_fromlist_constant()
         {
-            TValue<Tuple> fromlist =
-                active_thread()->make_object_value<Tuple>(1);
+            TValue<Tuple> fromlist = thread->make_object_value<Tuple>(1);
             fromlist.extract()->initialize_item_unchecked(
                 0, interned_string(thread, L"*").raw_value());
             return code_obj->allocate_constant(fromlist.raw_value());
@@ -2975,14 +2974,13 @@ namespace cl
                 interned_string(thread, L"__next__")));
             uint8_t not_iterator_type_constant_idx =
                 CL_TRY(code_obj->allocate_constant(Value::from_oop(
-                    active_thread()->class_for_builtin_name(L"TypeError"))));
+                    thread->class_for_builtin_name(L"TypeError"))));
             uint8_t not_iterator_message_constant_idx =
                 CL_TRY(code_obj->allocate_constant(
                     interned_string(thread, L"object is not an iterator")));
             uint8_t stop_iteration_constant_idx =
-                CL_TRY(code_obj->allocate_constant(
-                    Value::from_oop(active_thread()->class_for_builtin_name(
-                        L"StopIteration"))));
+                CL_TRY(code_obj->allocate_constant(Value::from_oop(
+                    thread->class_for_builtin_name(L"StopIteration"))));
 
             CL_TRY(loop_start_target.resolve());
             {
@@ -3096,7 +3094,7 @@ namespace cl
                 interned_string(thread, L"__iter__")));
             uint8_t not_iterable_type_constant_idx =
                 CL_TRY(code_obj->allocate_constant(Value::from_oop(
-                    active_thread()->class_for_builtin_name(L"TypeError"))));
+                    thread->class_for_builtin_name(L"TypeError"))));
             uint8_t not_iterable_message_constant_idx =
                 CL_TRY(code_obj->allocate_constant(
                     interned_string(thread, L"object is not iterable")));
@@ -3724,8 +3722,7 @@ namespace cl
                                 interned_string(thread, L"__iter__")));
                         uint8_t not_iterable_type_constant_idx =
                             CL_TRY(code_obj->allocate_constant(Value::from_oop(
-                                active_thread()->class_for_builtin_name(
-                                    L"TypeError"))));
+                                thread->class_for_builtin_name(L"TypeError"))));
                         uint8_t not_iterable_message_constant_idx =
                             CL_TRY(code_obj->allocate_constant(interned_string(
                                 thread, L"object is not iterable")));

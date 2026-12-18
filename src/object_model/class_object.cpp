@@ -932,10 +932,11 @@ namespace cl
                     TValue<Function> thunk = CL_TRY(
                         constructor_layout == NativeLayoutId::OSError
                             ? make_os_error_constructor_thunk_function(
-                                  this, TValue<Function>::from_value_assumed(
-                                            init_value))
+                                  vm, this,
+                                  TValue<Function>::from_value_assumed(
+                                      init_value))
                             : make_allocating_constructor_thunk_function(
-                                  this,
+                                  vm, this,
                                   TValue<Function>::from_value_assumed(
                                       init_value),
                                   constructor_layout == NativeLayoutId::Property

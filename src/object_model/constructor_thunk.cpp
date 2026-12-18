@@ -202,7 +202,7 @@ namespace cl
         else
         {
             TValue<ModuleObject> builtins_module =
-                active_vm()->global_builtins_module();
+                thread->get_machine()->global_builtins_module();
             code_storage.emplace(nullptr, builtins_module, local_scope,
                                  thunk_name);
             CodeObjectBuilder &code = *code_storage;
@@ -265,7 +265,7 @@ namespace cl
     make_exception_args_initializer_code(ThreadState *thread)
     {
         CodeObjectBuilder code(
-            nullptr, active_vm()->global_builtins_module(),
+            nullptr, thread->get_machine()->global_builtins_module(),
             make_internal_raw<Scope>(nullptr),
             interned_string(thread, L"<exception_args_initializer>"));
         code.n_parameters() = 2;
@@ -285,7 +285,8 @@ namespace cl
     make_exception_constructor_thunk(ThreadState *thread, ClassObject *cls,
                                      TValue<Function> init)
     {
-        CodeObjectBuilder code(nullptr, active_vm()->global_builtins_module(),
+        CodeObjectBuilder code(nullptr,
+                               thread->get_machine()->global_builtins_module(),
                                make_internal_raw<Scope>(nullptr),
                                interned_string(thread, L"<constructor_thunk>"));
         // Keep the original call shape: binding to __init__ would otherwise
@@ -346,7 +347,7 @@ namespace cl
     static Expected<CodeObject *> make_os_error_prepare_code(VirtualMachine *vm)
     {
         CodeObjectBuilder code(
-            nullptr, active_vm()->global_builtins_module(),
+            nullptr, vm->global_builtins_module(),
             make_internal_raw<Scope>(nullptr),
             vm->get_or_create_interned_string_value(L"<os_error_prepare>"));
         code.configure_positional_function(3);
@@ -362,7 +363,7 @@ namespace cl
     static Expected<CodeObject *> make_os_error_finish_code(VirtualMachine *vm)
     {
         CodeObjectBuilder code(
-            nullptr, active_vm()->global_builtins_module(),
+            nullptr, vm->global_builtins_module(),
             make_internal_raw<Scope>(nullptr),
             vm->get_or_create_interned_string_value(L"<os_error_finish>"));
         code.configure_positional_function(2);
@@ -375,11 +376,9 @@ namespace cl
         return code.finalize();
     }
 
-    Expected<TValue<Function>>
-    make_os_error_constructor_thunk_function(ClassObject *cls,
-                                             TValue<Function> init)
+    Expected<TValue<Function>> make_os_error_constructor_thunk_function(
+        VirtualMachine *vm, ClassObject *cls, TValue<Function> init)
     {
-        VirtualMachine *vm = active_vm();
         CodeObjectBuilder code(nullptr, vm->global_builtins_module(),
                                make_internal_raw<Scope>(nullptr),
                                vm->get_or_create_interned_string_value(
@@ -452,7 +451,7 @@ namespace cl
                                 IntrinsicFunction1 allocator)
     {
         CodeObjectBuilder code(
-            nullptr, active_vm()->global_builtins_module(),
+            nullptr, vm->global_builtins_module(),
             make_internal_raw<Scope>(nullptr),
             vm->get_or_create_interned_string_value(L"<builtin_allocator>"));
         code.configure_positional_function(1);
@@ -466,9 +465,9 @@ namespace cl
     }
 
     Expected<TValue<Function>> make_allocating_constructor_thunk_function(
-        ClassObject *cls, TValue<Function> init, IntrinsicFunction1 allocator)
+        VirtualMachine *vm, ClassObject *cls, TValue<Function> init,
+        IntrinsicFunction1 allocator)
     {
-        VirtualMachine *vm = active_vm();
         CodeObjectBuilder code(nullptr, vm->global_builtins_module(),
                                make_internal_raw<Scope>(nullptr),
                                vm->get_or_create_interned_string_value(
@@ -695,11 +694,12 @@ namespace cl
         // Keep public __new__ and subclass calls on the ordinary entry point.
         // Builtin classes are frozen, and the usual MRO validity cell still
         // owns this constructor thunk's lifetime and cache validity.
+        VirtualMachine *vm = thread->get_machine();
         if(cls->instance_native_layout_id() ==
                NativeLayoutId::EnumerateIterator &&
-           cls == active_vm()->enumerate_class())
+           cls == vm->enumerate_class())
         {
-            new_ = active_vm()->enumerate_call_function();
+            new_ = vm->enumerate_call_function();
         }
         CodeObject *code =
             CL_TRY(make_new_only_constructor_thunk_code(thread, cls, new_));
