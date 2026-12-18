@@ -65,16 +65,17 @@ namespace cl
         {
             return module_builtins_validity_cell.extract();
         }
-        ALWAYSINLINE ValidityCell *get_or_create_module_globals_validity_cell()
+        ALWAYSINLINE ValidityCell *
+        get_or_create_module_globals_validity_cell(ThreadState *thread)
         {
             ValidityCell *cell = module_globals_validity_cell.extract();
             if(likely(cell != nullptr && cell->is_valid()))
             {
                 return cell;
             }
-            return create_module_globals_validity_cell_slow();
+            return create_module_globals_validity_cell_slow(thread);
         }
-        ModuleBuiltinsLookup get_module_builtins_lookup();
+        ModuleBuiltinsLookup get_module_builtins_lookup(ThreadState *thread);
         uint32_t attached_dependent_lookup_validity_cell_count() const
         {
             return attached_dependent_lookup_validity_cells.size();
@@ -88,9 +89,10 @@ namespace cl
         static constexpr uint32_t module_extra_inline_attribute_slot_count =
             module_inline_storage_slot_count - module_predefined_slot_count;
 
-        NOINLINE ValidityCell *create_module_globals_validity_cell_slow();
+        NOINLINE ValidityCell *
+        create_module_globals_validity_cell_slow(ThreadState *thread);
         NOINLINE ValidityCell *create_module_builtins_validity_cell_slow(
-            ModuleObject *builtins_module);
+            ThreadState *thread, ModuleObject *builtins_module);
 
         Member<Value> name_binding;
         Member<Value> builtins_binding;

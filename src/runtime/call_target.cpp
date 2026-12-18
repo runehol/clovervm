@@ -13,7 +13,8 @@ namespace cl
 {
     using CallTargetLookup = Expected<std::optional<CallTargetDescriptor>>;
 
-    static CallTargetLookup resolve_direct_call_target(Value callable)
+    static CallTargetLookup resolve_direct_call_target(ThreadState *thread,
+                                                       Value callable)
     {
         if(has_native_layout<Function>(callable))
         {
@@ -25,7 +26,7 @@ namespace cl
         {
             auto *cls = native_cast<ClassObject>(callable);
             ConstructorThunkLookup constructor =
-                CL_TRY(cls->get_or_create_constructor_thunk());
+                CL_TRY(cls->get_or_create_constructor_thunk(thread));
             if(constructor.is_found())
             {
                 return CallTargetLookup::ok(CallTargetDescriptor{
@@ -39,7 +40,7 @@ namespace cl
     Expected<std::optional<CallTargetDescriptor>>
     resolve_call_target(ThreadState *thread, Value callable)
     {
-        auto direct = CL_TRY(resolve_direct_call_target(callable));
+        auto direct = CL_TRY(resolve_direct_call_target(thread, callable));
         if(direct || !callable.is_ptr() ||
            has_native_layout<ClassObject>(callable))
         {
@@ -68,7 +69,8 @@ namespace cl
         StackRoot<> callable(&thread, initial_callable);
         while(true)
         {
-            auto direct = CL_TRY(resolve_direct_call_target(callable.value()));
+            auto direct =
+                CL_TRY(resolve_direct_call_target(&thread, callable.value()));
             if(direct)
             {
                 return Expected<ResolvedCallTarget>::ok({direct->function});

@@ -12,12 +12,10 @@ namespace cl
 {
     class String;
 
-    ModuleGlobalReadDescriptor
-    resolve_module_global_read_descriptor(ModuleObject *module,
-                                          TValue<String> name);
-    ModuleGlobalWriteDescriptor
-    resolve_module_global_write_descriptor(ModuleObject *module,
-                                           TValue<String> name);
+    ModuleGlobalReadDescriptor resolve_module_global_read_descriptor(
+        ThreadState *thread, ModuleObject *module, TValue<String> name);
+    ModuleGlobalWriteDescriptor resolve_module_global_write_descriptor(
+        ThreadState *thread, ModuleObject *module, TValue<String> name);
     ModuleGlobalDeleteDescriptor
     resolve_module_global_delete_descriptor(ModuleObject *module,
                                             TValue<String> name);
@@ -41,7 +39,8 @@ namespace cl
                                         ModuleObject *module,
                                         const ModuleGlobalMutationPlan &plan);
 
-    Value load_module_global(ModuleObject *module, TValue<String> name);
+    Value load_module_global(ThreadState *thread, ModuleObject *module,
+                             TValue<String> name);
     bool store_module_global(ThreadState *thread, ModuleObject *module,
                              TValue<String> name, Value value);
     bool delete_module_global(ThreadState *thread, ModuleObject *module,

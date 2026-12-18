@@ -103,7 +103,7 @@ namespace cl
                                               Value operand)
     {
         return class_of_operand(thread, operand)
-            ->get_or_create_mro_shape_and_contents_validity_cell();
+            ->get_or_create_mro_shape_and_contents_validity_cell(thread);
     }
 
     [[noreturn]] static void debug_operator_table_exhausted()

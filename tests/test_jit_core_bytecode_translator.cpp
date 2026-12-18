@@ -508,7 +508,8 @@ namespace cl::jit
         ValidityCell *immutable_validity =
             fixture.context.vm()
                 .float_class()
-                ->get_or_create_mro_shape_and_contents_validity_cell();
+                ->get_or_create_mro_shape_and_contents_validity_cell(
+                    fixture.context.thread());
         ASSERT_EQ(ValidityCellDependencyMutability::Immutable,
                   immutable_validity->dependency_mutability());
         code_object->inline_caches.operator_caches[0] =

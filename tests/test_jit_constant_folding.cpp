@@ -107,8 +107,8 @@ namespace cl::jit
                          .is_exception_marker());
         auto name =
             context.vm().get_or_create_interned_string_value(L"FloatSubclass");
-        Value declared =
-            load_module_global(classes->get_defining_module().extract(), name);
+        Value declared = load_module_global(
+            context.thread(), classes->get_defining_module().extract(), name);
         ASSERT_TRUE(has_native_layout<ClassObject>(declared));
         StackRoot<TValue<ClassObject>> subclass_class(
             context.thread(),

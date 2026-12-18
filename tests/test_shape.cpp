@@ -426,7 +426,8 @@ TEST(ConstructorAllocatorSelection, RejectsUnsupportedLayoutBeforeCachingThunk)
             context, {context.vm().object_class()}, NativeLayoutId::Tuple, 0);
         ASSERT_FALSE(candidate.has_exception());
         StackRoot<TValue<ClassObject>> cls(context.thread(), candidate.value());
-        auto thunk = cls.extract()->get_or_create_constructor_thunk();
+        auto thunk =
+            cls.extract()->get_or_create_constructor_thunk(context.thread());
         ASSERT_TRUE(thunk.has_exception());
         EXPECT_EQ(nullptr, cls.extract()->current_constructor_thunk());
         EXPECT_EQ(context.thread()->class_for_builtin_name(L"TypeError"),
@@ -441,7 +442,8 @@ TEST(ConstructorAllocatorSelection, RejectsUnsupportedLayoutBeforeCachingThunk)
         make_storage_selection_class(context, {context.vm().object_class()});
     ASSERT_FALSE(ordinary.has_exception());
     StackRoot<TValue<ClassObject>> cls(context.thread(), ordinary.value());
-    auto thunk = cls.extract()->get_or_create_constructor_thunk();
+    auto thunk =
+        cls.extract()->get_or_create_constructor_thunk(context.thread());
     ASSERT_FALSE(thunk.has_exception());
     EXPECT_TRUE(thunk.value().is_found());
 }
@@ -454,7 +456,8 @@ TEST(ConstructorAllocatorSelection, TupleUsesInheritedAllocator)
         make_storage_selection_class(context, {context.vm().tuple_class()});
     ASSERT_FALSE(candidate.has_exception());
     StackRoot<TValue<ClassObject>> cls(context.thread(), candidate.value());
-    auto thunk = cls.extract()->get_or_create_constructor_thunk();
+    auto thunk =
+        cls.extract()->get_or_create_constructor_thunk(context.thread());
     ASSERT_FALSE(thunk.has_exception());
     ASSERT_TRUE(thunk.value().is_found());
     EXPECT_EQ(thunk.value().thunk, cls.extract()->current_constructor_thunk());
@@ -474,7 +477,8 @@ TEST(ConstructorAllocatorSelection, ListUsesDedicatedOpcode)
         make_storage_selection_class(context, {context.vm().list_class()});
     ASSERT_FALSE(candidate.has_exception());
     StackRoot<TValue<ClassObject>> cls(context.thread(), candidate.value());
-    auto thunk = cls.extract()->get_or_create_constructor_thunk();
+    auto thunk =
+        cls.extract()->get_or_create_constructor_thunk(context.thread());
     ASSERT_FALSE(thunk.has_exception());
     ASSERT_TRUE(thunk.value().is_found());
     CodeObject *code = thunk.value().thunk->code_object.extract();
@@ -497,7 +501,8 @@ TEST(ConstructorAllocatorSelection, ExceptionUsesDedicatedOpcode)
         context, {context.thread()->class_for_builtin_name(L"Exception")});
     ASSERT_FALSE(candidate.has_exception());
     StackRoot<TValue<ClassObject>> cls(context.thread(), candidate.value());
-    auto thunk = cls.extract()->get_or_create_constructor_thunk();
+    auto thunk =
+        cls.extract()->get_or_create_constructor_thunk(context.thread());
     ASSERT_FALSE(thunk.has_exception());
     ASSERT_TRUE(thunk.value().is_found());
     CodeObject *code = thunk.value().thunk->code_object.extract();
@@ -517,7 +522,8 @@ TEST(ConstructorAllocatorSelection, StopIterationUsesDedicatedOpcode)
         context, {context.thread()->class_for_builtin_name(L"StopIteration")});
     ASSERT_FALSE(candidate.has_exception());
     StackRoot<TValue<ClassObject>> cls(context.thread(), candidate.value());
-    auto thunk = cls.extract()->get_or_create_constructor_thunk();
+    auto thunk =
+        cls.extract()->get_or_create_constructor_thunk(context.thread());
     ASSERT_FALSE(thunk.has_exception());
     ASSERT_TRUE(thunk.value().is_found());
     CodeObject *code = thunk.value().thunk->code_object.extract();
@@ -2012,7 +2018,8 @@ TEST(ClassObject, MroShapeAndContentsValidityCellStartsNullAndIsCreatedLazily)
     EXPECT_EQ(nullptr, cls->current_mro_shape_and_contents_validity_cell());
 
     ValidityCell *cell =
-        cls->get_or_create_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
 
     ASSERT_NE(nullptr, cell);
     EXPECT_TRUE(cell->is_valid());
@@ -2029,7 +2036,8 @@ TEST(ClassObject, FrozenBuiltinMroProducesImmutableValidityCell)
     ValidityCell *cell =
         context.vm()
             .float_class()
-            ->get_or_create_mro_shape_and_contents_validity_cell();
+            ->get_or_create_mro_shape_and_contents_validity_cell(
+                context.thread());
 
     ASSERT_NE(nullptr, cell);
     EXPECT_EQ(ValidityCellDependencyMutability::Immutable,
@@ -2038,7 +2046,8 @@ TEST(ClassObject, FrozenBuiltinMroProducesImmutableValidityCell)
     ValidityCell *combined_cell =
         context.vm()
             .float_class()
-            ->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell();
+            ->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell(
+                context.thread());
     ASSERT_NE(nullptr, combined_cell);
     EXPECT_EQ(ValidityCellDependencyMutability::Immutable,
               combined_cell->dependency_mutability());
@@ -2055,7 +2064,8 @@ TEST(ClassObject, FreezeInvalidatesMutableShapeValidityCells)
         context.thread(), cls_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
     ValidityCell *cell =
-        cls->get_or_create_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, cell);
     ASSERT_TRUE(cell->is_valid());
     ASSERT_EQ(ValidityCellDependencyMutability::Mutable,
@@ -2068,7 +2078,8 @@ TEST(ClassObject, FreezeInvalidatesMutableShapeValidityCells)
     EXPECT_TRUE(cls->get_shape()->has_flag(ShapeFlag::IsImmutable));
 
     ValidityCell *frozen_cell =
-        cls->get_or_create_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, frozen_cell);
     EXPECT_EQ(ValidityCellDependencyMutability::Immutable,
               frozen_cell->dependency_mutability());
@@ -2091,7 +2102,8 @@ TEST(ClassObject, MutableBaseKeepsFrozenChildValidityCellMutable)
     child->freeze();
 
     ValidityCell *cell =
-        child->get_or_create_mro_shape_and_contents_validity_cell();
+        child->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, cell);
     EXPECT_EQ(ValidityCellDependencyMutability::Mutable,
               cell->dependency_mutability());
@@ -2100,7 +2112,8 @@ TEST(ClassObject, MutableBaseKeepsFrozenChildValidityCellMutable)
 
     EXPECT_FALSE(cell->is_valid());
     ValidityCell *frozen_cell =
-        child->get_or_create_mro_shape_and_contents_validity_cell();
+        child->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, frozen_cell);
     EXPECT_EQ(ValidityCellDependencyMutability::Immutable,
               frozen_cell->dependency_mutability());
@@ -2125,7 +2138,8 @@ TEST(ClassObject,
         context.thread(), child_name, 2, base, NativeLayoutId::Instance);
 
     ValidityCell *child_cell =
-        child->get_or_create_mro_shape_and_contents_validity_cell();
+        child->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, child_cell);
     ASSERT_TRUE(child_cell->is_valid());
     EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
@@ -2138,7 +2152,8 @@ TEST(ClassObject,
     EXPECT_EQ(0u, base->attached_mro_shape_and_contents_validity_cell_count());
 
     ValidityCell *delete_cell =
-        child->get_or_create_mro_shape_and_contents_validity_cell();
+        child->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, delete_cell);
     ASSERT_TRUE(delete_cell->is_valid());
     EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
@@ -2164,7 +2179,8 @@ TEST(ClassObject,
         NativeLayoutId::Instance);
 
     ValidityCell *cell =
-        cls->get_or_create_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, cell);
     ASSERT_TRUE(cell->is_valid());
 
@@ -2176,7 +2192,8 @@ TEST(ClassObject,
     EXPECT_EQ(nullptr, cls->current_mro_shape_and_contents_validity_cell());
 
     ValidityCell *updated_cell =
-        cls->get_or_create_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, updated_cell);
     ASSERT_TRUE(updated_cell->is_valid());
 
@@ -2207,7 +2224,8 @@ TEST(ClassObject,
         context.thread(), child_name, 2, base, NativeLayoutId::Instance);
 
     ValidityCell *first_cell =
-        child->get_or_create_mro_shape_and_contents_validity_cell();
+        child->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, first_cell);
     ASSERT_TRUE(first_cell->is_valid());
     EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
@@ -2219,7 +2237,8 @@ TEST(ClassObject,
     EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
 
     ValidityCell *second_cell =
-        child->get_or_create_mro_shape_and_contents_validity_cell();
+        child->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, second_cell);
     EXPECT_NE(first_cell, second_cell);
     EXPECT_TRUE(second_cell->is_valid());
@@ -2263,14 +2282,16 @@ TEST(ClassObject, CombinedMroValidityCellAttachesToBothMros)
             .value());
 
     ValidityCell *single_mro =
-        cls->get_or_create_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     uint32_t root_attachments =
         root->attached_mro_shape_and_contents_validity_cell_count();
     EXPECT_EQ(
         nullptr,
         cls->current_mro_and_metaclass_mro_shape_and_contents_validity_cell());
     ValidityCell *combined =
-        cls->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell(
+            context.thread());
 
     ASSERT_TRUE(combined->is_valid());
     EXPECT_EQ(
@@ -2293,7 +2314,8 @@ TEST(ClassObject, CombinedMroValidityCellAttachesToBothMros)
     EXPECT_TRUE(single_mro->is_valid());
 
     combined =
-        cls->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_TRUE(combined->is_valid());
     Shape *meta_base_shape = meta_base->get_shape();
     EXPECT_TRUE(
@@ -2319,7 +2341,8 @@ TEST(ClassObject, TypeCombinedValidityCellSkipsMetaclassSelfLoop)
         type->attached_mro_shape_and_contents_validity_cell_count();
 
     ValidityCell *cell =
-        type->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell();
+        type->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell(
+            context.thread());
 
     ASSERT_NE(nullptr, cell);
     EXPECT_TRUE(cell->is_valid());
@@ -2426,7 +2449,7 @@ TEST(ConstructorAllocatorSelection,
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     ClassObject *os = context.thread()->class_for_builtin_name(L"OSError");
-    auto thunk = os->get_or_create_constructor_thunk();
+    auto thunk = os->get_or_create_constructor_thunk(context.thread());
     ASSERT_FALSE(thunk.has_exception());
     ASSERT_TRUE(thunk.value().is_found());
     BytecodeDecoder decoder(*thunk.value().thunk->code_object.extract());
@@ -2466,7 +2489,8 @@ TEST(ConstructorAllocatorSelection, OSErrorRebuildsDoNotAllocateImmortalHelpers)
         context, {context.thread()->class_for_builtin_name(L"OSError")});
     ASSERT_FALSE(candidate.has_exception());
     StackRoot<TValue<ClassObject>> cls(context.thread(), candidate.value());
-    auto warm = cls.extract()->get_or_create_constructor_thunk();
+    auto warm =
+        cls.extract()->get_or_create_constructor_thunk(context.thread());
     ASSERT_FALSE(warm.has_exception());
     ASSERT_TRUE(warm.value().is_found());
     size_t immortal_bytes_before =
@@ -2475,7 +2499,8 @@ TEST(ConstructorAllocatorSelection, OSErrorRebuildsDoNotAllocateImmortalHelpers)
     {
         // Python initializer reassignment uses this same invalidation path.
         cls.extract()->invalidate_lookup_validity_cells();
-        auto lookup = cls.extract()->get_or_create_constructor_thunk();
+        auto lookup =
+            cls.extract()->get_or_create_constructor_thunk(context.thread());
         ASSERT_FALSE(lookup.has_exception());
         ASSERT_TRUE(lookup.value().is_found());
         CodeObject *code = lookup.value().thunk->code_object.extract();
@@ -2510,7 +2535,8 @@ TEST(ConstructorAllocatorSelection, IOBaseRebuildsUseReclaimableAllocator)
     ASSERT_TRUE(has_native_layout<ClassObject>(value));
     StackRoot<TValue<ClassObject>> cls(
         context.thread(), TValue<ClassObject>::from_value_assumed(value));
-    auto warm = cls.extract()->get_or_create_constructor_thunk();
+    auto warm =
+        cls.extract()->get_or_create_constructor_thunk(context.thread());
     ASSERT_FALSE(warm.has_exception());
     ASSERT_TRUE(warm.value().is_found());
     size_t immortal_bytes_before =
@@ -2518,7 +2544,8 @@ TEST(ConstructorAllocatorSelection, IOBaseRebuildsUseReclaimableAllocator)
     for(int i = 0; i < 100; ++i)
     {
         cls.extract()->invalidate_lookup_validity_cells();
-        auto lookup = cls.extract()->get_or_create_constructor_thunk();
+        auto lookup =
+            cls.extract()->get_or_create_constructor_thunk(context.thread());
         ASSERT_FALSE(lookup.has_exception());
         ASSERT_TRUE(lookup.value().is_found());
         CodeObject *code = lookup.value().thunk->code_object.extract();

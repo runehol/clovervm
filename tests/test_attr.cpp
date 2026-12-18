@@ -114,7 +114,8 @@ TEST(Attr, NonDataDescriptorReadDescriptorRunsAfterInstanceOwnProperty)
         context.vm().get_or_create_interned_string_value(L"__get__"));
 
     Value getter = load_module_global(
-        getter_code->get_defining_module().extract(), get_name);
+        context.thread(), getter_code->get_defining_module().extract(),
+        get_name);
     ASSERT_TRUE(has_native_layout<Function>(getter));
 
     ClassObject *descriptor_cls =
@@ -1137,7 +1138,8 @@ TEST(Attr, AttributeWritesInvalidateLookupCellsForClassTargets)
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
     ValidityCell *add_cell =
-        cls->get_or_create_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, add_cell);
     EXPECT_TRUE(
         cls->set_own_property(context.thread(), attr_name, Value::from_smi(5))
@@ -1146,7 +1148,8 @@ TEST(Attr, AttributeWritesInvalidateLookupCellsForClassTargets)
     EXPECT_EQ(nullptr, cls->current_mro_shape_and_contents_validity_cell());
 
     ValidityCell *update_cell =
-        cls->get_or_create_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, update_cell);
     EXPECT_TRUE(
         cls->set_own_property(context.thread(), attr_name, Value::from_smi(6))
@@ -1155,14 +1158,16 @@ TEST(Attr, AttributeWritesInvalidateLookupCellsForClassTargets)
     EXPECT_EQ(nullptr, cls->current_mro_shape_and_contents_validity_cell());
 
     ValidityCell *delete_cell =
-        cls->get_or_create_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, delete_cell);
     EXPECT_TRUE(cls->delete_own_property(context.thread(), attr_name));
     EXPECT_FALSE(delete_cell->is_valid());
     EXPECT_EQ(nullptr, cls->current_mro_shape_and_contents_validity_cell());
 
     ValidityCell *instance_add_delete_cell =
-        cls->get_or_create_mro_shape_and_contents_validity_cell();
+        cls->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
     ASSERT_NE(nullptr, instance_add_delete_cell);
     EXPECT_TRUE(
         instance
@@ -1503,7 +1508,8 @@ TEST(Attr, LoadMethodBindsSelfOnlyForClassFunctions)
         context.vm().get_or_create_interned_string_value(L"own"));
 
     Value method_value = load_module_global(
-        method_code->get_defining_module().extract(), method_name);
+        context.thread(), method_code->get_defining_module().extract(),
+        method_name);
 
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
         context.thread(), cls_name, 2, context.vm().object_class(),
@@ -1557,9 +1563,11 @@ TEST(Attr, ClassFunctionMethodPlanInvalidatesOnClassContentsWrite)
         context.vm().get_or_create_interned_string_value(L"method"));
 
     Value first_method = load_module_global(
-        method_code->get_defining_module().extract(), first_method_name);
+        context.thread(), method_code->get_defining_module().extract(),
+        first_method_name);
     Value second_method = load_module_global(
-        method_code->get_defining_module().extract(), second_method_name);
+        context.thread(), method_code->get_defining_module().extract(),
+        second_method_name);
 
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
         context.thread(), cls_name, 2, context.vm().object_class(),

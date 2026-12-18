@@ -215,17 +215,18 @@ namespace cl
             return attached_mro_shape_and_contents_validity_cells.size();
         }
         ALWAYSINLINE ValidityCell *
-        get_or_create_mro_shape_and_contents_validity_cell()
+        get_or_create_mro_shape_and_contents_validity_cell(ThreadState *thread)
         {
             ValidityCell *cell = mro_shape_and_contents_validity_cell.extract();
             if(likely(cell != nullptr && cell->is_valid()))
             {
                 return cell;
             }
-            return create_mro_shape_and_contents_validity_cell_slow();
+            return create_mro_shape_and_contents_validity_cell_slow(thread);
         }
         ALWAYSINLINE ValidityCell *
-        get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell()
+        get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell(
+            ThreadState *thread)
         {
             ValidityCell *cell =
                 mro_and_metaclass_mro_shape_and_contents_validity_cell
@@ -234,7 +235,8 @@ namespace cl
             {
                 return cell;
             }
-            return create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow();
+            return create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow(
+                thread);
         }
         void invalidate_lookup_validity_cells();
         void compact_attached_validity_cells();
@@ -243,7 +245,7 @@ namespace cl
             return constructor_thunk.extract();
         }
         ALWAYSINLINE Expected<ConstructorThunkLookup>
-        get_or_create_constructor_thunk()
+        get_or_create_constructor_thunk(ThreadState *thread)
         {
             ValidityCell *cell = mro_shape_and_contents_validity_cell.extract();
             Function *thunk = constructor_thunk.extract();
@@ -252,7 +254,7 @@ namespace cl
                 return Expected<ConstructorThunkLookup>::ok(
                     ConstructorThunkLookup{thunk, cell});
             }
-            return create_constructor_thunk_slow();
+            return create_constructor_thunk_slow(thread);
         }
 
     private:
@@ -268,11 +270,12 @@ namespace cl
                                ClassObject *single_base) const;
         static Expected<void> validate_bases(TValue<Tuple> bases);
         NOINLINE ValidityCell *
-        create_mro_shape_and_contents_validity_cell_slow();
+        create_mro_shape_and_contents_validity_cell_slow(ThreadState *thread);
         NOINLINE ValidityCell *
-        create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow();
+        create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow(
+            ThreadState *thread);
         NOINLINE Expected<ConstructorThunkLookup>
-        create_constructor_thunk_slow();
+        create_constructor_thunk_slow(ThreadState *thread);
         void attach_validity_cell_to_bases(ThreadState *thread,
                                            ValidityCell *cell) const;
         void attach_mro_validity_cell(ThreadState *thread, ValidityCell *cell);

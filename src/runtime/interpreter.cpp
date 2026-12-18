@@ -3246,7 +3246,8 @@ namespace cl
                     ValidityCell *lookup_validity_cell =
                         receiver_object->get_shape()
                             ->get_class()
-                            ->get_or_create_mro_shape_and_contents_validity_cell();
+                            ->get_or_create_mro_shape_and_contents_validity_cell(
+                                thread);
                     cache.populate(receiver, plan, lookup_validity_cell);
                     store_attr_add_own_property_inline_fast(
                         thread, receiver, cache.plan, accumulator);
@@ -3524,7 +3525,7 @@ namespace cl
         ModuleGlobalReadInlineCache &cache =
             code_object->inline_caches.module_global_read_caches[cache_idx];
         ModuleGlobalReadDescriptor descriptor =
-            resolve_module_global_read_descriptor(module, name);
+            resolve_module_global_read_descriptor(thread, module, name);
         if(descriptor.is_cacheable())
         {
             cache.populate(descriptor);
@@ -3562,7 +3563,7 @@ namespace cl
         ModuleGlobalMutationInlineCache &cache =
             code_object->inline_caches.module_global_mutation_caches[cache_idx];
         ModuleGlobalWriteDescriptor descriptor =
-            resolve_module_global_write_descriptor(module, name);
+            resolve_module_global_write_descriptor(thread, module, name);
         if(unlikely(!descriptor.is_found()))
         {
             MUSTTAIL return module_global_assignment_error(ARGS);

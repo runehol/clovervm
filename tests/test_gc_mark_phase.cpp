@@ -619,7 +619,8 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
     for(auto &cell: cells)
     {
         auto *child = make_class(L"Child", base.get());
-        cell = child->get_or_create_mro_shape_and_contents_validity_cell();
+        cell =
+            child->get_or_create_mro_shape_and_contents_validity_cell(thread);
     }
     ASSERT_EQ(cells.size(),
               base->attached_mro_shape_and_contents_validity_cell_count());

@@ -182,12 +182,14 @@ namespace cl
         invalidate_module_builtins_binding_validity_cell();
     }
 
-    ModuleBuiltinsLookup ModuleObject::get_module_builtins_lookup()
+    ModuleBuiltinsLookup
+    ModuleObject::get_module_builtins_lookup(ThreadState *thread)
     {
         Value builtins = get_builtins_binding();
         if(builtins.is_not_present())
         {
-            builtins = active_vm()->global_builtins_module().raw_value();
+            builtins =
+                thread->get_machine()->global_builtins_module().raw_value();
         }
         if(!has_native_layout<ModuleObject>(builtins))
         {
@@ -201,13 +203,14 @@ namespace cl
             return ModuleBuiltinsLookup::module(builtins_module, cell);
         }
 
-        cell = create_module_builtins_validity_cell_slow(builtins_module);
+        cell =
+            create_module_builtins_validity_cell_slow(thread, builtins_module);
         return ModuleBuiltinsLookup::module(builtins_module, cell);
     }
 
-    ValidityCell *ModuleObject::create_module_globals_validity_cell_slow()
+    ValidityCell *
+    ModuleObject::create_module_globals_validity_cell_slow(ThreadState *thread)
     {
-        auto *thread = active_thread();
         auto *cell = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
         barrier_store<BarrierStrategy::OwnerOnly>(
@@ -216,9 +219,8 @@ namespace cl
     }
 
     ValidityCell *ModuleObject::create_module_builtins_validity_cell_slow(
-        ModuleObject *builtins_module)
+        ThreadState *thread, ModuleObject *builtins_module)
     {
-        auto *thread = active_thread();
         auto *cell = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
         barrier_store<BarrierStrategy::OwnerOnly>(

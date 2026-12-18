@@ -714,11 +714,10 @@ namespace cl
         invalidate_lookup_validity_cells();
     }
 
-    ValidityCell *
-    ClassObject::create_mro_shape_and_contents_validity_cell_slow()
+    ValidityCell *ClassObject::create_mro_shape_and_contents_validity_cell_slow(
+        ThreadState *thread)
     {
         constructor_thunk = nullptr;
-        auto *thread = active_thread();
         auto *cell = thread->make_internal_raw<ValidityCell>(
             mro_dependency_mutability(this));
         barrier_store<BarrierStrategy::OwnerOnly>(
@@ -730,7 +729,8 @@ namespace cl
     }
 
     ValidityCell *ClassObject::
-        create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow()
+        create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow(
+            ThreadState *thread)
     {
         ValidityCellDependencyMutability dependency_mutability =
             mro_dependency_mutability(this);
@@ -741,7 +741,6 @@ namespace cl
         {
             dependency_mutability = mro_dependency_mutability(metaclass);
         }
-        auto *thread = active_thread();
         auto *cell =
             thread->make_internal_raw<ValidityCell>(dependency_mutability);
         barrier_store<BarrierStrategy::OwnerOnly>(
@@ -832,9 +831,8 @@ namespace cl
     }
 
     Expected<ConstructorThunkLookup>
-    ClassObject::create_constructor_thunk_slow()
+    ClassObject::create_constructor_thunk_slow(ThreadState *thread)
     {
-        auto *thread = active_thread();
         auto *vm = thread->get_machine();
         if(get_shape()->get_class() != vm->type_class())
         {
@@ -843,7 +841,7 @@ namespace cl
         }
 
         ValidityCell *lookup_cell =
-            get_or_create_mro_shape_and_contents_validity_cell();
+            get_or_create_mro_shape_and_contents_validity_cell(thread);
         Function *existing = constructor_thunk.extract();
         if(existing != nullptr && lookup_cell->is_valid())
         {

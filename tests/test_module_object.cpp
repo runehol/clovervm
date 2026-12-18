@@ -17,9 +17,10 @@ static std::wstring value_as_wstring(Value value)
     return string_as_wchar_t(TValue<String>::from_value_assumed(value));
 }
 
-static ValidityCell *module_builtins_lookup_cell(ModuleObject *module)
+static ValidityCell *module_builtins_lookup_cell(ThreadState *thread,
+                                                 ModuleObject *module)
 {
-    ModuleBuiltinsLookup lookup = module->get_module_builtins_lookup();
+    ModuleBuiltinsLookup lookup = module->get_module_builtins_lookup(thread);
     assert(lookup.is_module());
     return lookup.lookup_validity_cell;
 }
@@ -219,8 +220,9 @@ TEST(ModuleObject, BuiltinsBindingOrdinaryMutationInvalidatesBindingCell)
     TValue<String> dunder_builtins =
         context.vm().get_or_create_interned_string_value(L"__builtins__");
     ValidityCell *globals_cell =
-        module->get_or_create_module_globals_validity_cell();
-    ValidityCell *builtins_cell = module_builtins_lookup_cell(module);
+        module->get_or_create_module_globals_validity_cell(context.thread());
+    ValidityCell *builtins_cell =
+        module_builtins_lookup_cell(context.thread(), module);
 
     EXPECT_TRUE(module
                     ->set_own_property(context.thread(), dunder_builtins,
@@ -232,7 +234,7 @@ TEST(ModuleObject, BuiltinsBindingOrdinaryMutationInvalidatesBindingCell)
     EXPECT_EQ(Value::from_smi(4), module->get_own_property(dunder_builtins));
 
     module->set_builtins_binding(context.thread(), Value::from_oop(module));
-    builtins_cell = module_builtins_lookup_cell(module);
+    builtins_cell = module_builtins_lookup_cell(context.thread(), module);
     EXPECT_TRUE(module->delete_own_property(context.thread(), dunder_builtins));
     EXPECT_FALSE(globals_cell->is_valid());
     EXPECT_FALSE(builtins_cell->is_valid());
@@ -280,8 +282,9 @@ TEST(ModuleObject, ShapeChangeInvalidatesLookupCells)
     module->set_builtins_binding(context.thread(), Value::from_oop(module));
 
     ValidityCell *globals_cell =
-        module->get_or_create_module_globals_validity_cell();
-    ValidityCell *builtins_cell = module_builtins_lookup_cell(module);
+        module->get_or_create_module_globals_validity_cell(context.thread());
+    ValidityCell *builtins_cell =
+        module_builtins_lookup_cell(context.thread(), module);
 
     ASSERT_TRUE(module
                     ->set_own_property(context.thread(), global_name,
@@ -312,8 +315,9 @@ TEST(ModuleObject, DeleteShapeChangeInvalidatesLookupCells)
                                        Value::from_smi(42))
                     .value());
     ValidityCell *globals_cell =
-        module->get_or_create_module_globals_validity_cell();
-    ValidityCell *builtins_cell = module_builtins_lookup_cell(module);
+        module->get_or_create_module_globals_validity_cell(context.thread());
+    ValidityCell *builtins_cell =
+        module_builtins_lookup_cell(context.thread(), module);
 
     ASSERT_TRUE(module->delete_own_property(context.thread(), global_name));
 
@@ -338,13 +342,15 @@ TEST(ModuleObject, ValidityCellsAreCreatedLazilyAndReusedWhileValid)
     EXPECT_EQ(nullptr, module->current_module_builtins_validity_cell());
 
     ValidityCell *globals_cell =
-        module->get_or_create_module_globals_validity_cell();
-    ValidityCell *builtins_cell = module_builtins_lookup_cell(module);
+        module->get_or_create_module_globals_validity_cell(context.thread());
+    ValidityCell *builtins_cell =
+        module_builtins_lookup_cell(context.thread(), module);
     EXPECT_TRUE(globals_cell->is_valid());
     EXPECT_TRUE(builtins_cell->is_valid());
-    EXPECT_EQ(globals_cell,
-              module->get_or_create_module_globals_validity_cell());
-    EXPECT_EQ(builtins_cell, module_builtins_lookup_cell(module));
+    EXPECT_EQ(globals_cell, module->get_or_create_module_globals_validity_cell(
+                                context.thread()));
+    EXPECT_EQ(builtins_cell,
+              module_builtins_lookup_cell(context.thread(), module));
 }
 
 TEST(ModuleObject, InvalidatingModuleLookupCellsKillsOwnedCells)
@@ -359,8 +365,9 @@ TEST(ModuleObject, InvalidatingModuleLookupCellsKillsOwnedCells)
     module->set_builtins_binding(context.thread(), Value::from_oop(module));
 
     ValidityCell *globals_cell =
-        module->get_or_create_module_globals_validity_cell();
-    ValidityCell *builtins_cell = module_builtins_lookup_cell(module);
+        module->get_or_create_module_globals_validity_cell(context.thread());
+    ValidityCell *builtins_cell =
+        module_builtins_lookup_cell(context.thread(), module);
 
     module->invalidate_module_lookup_validity_cells();
 
@@ -370,8 +377,10 @@ TEST(ModuleObject, InvalidatingModuleLookupCellsKillsOwnedCells)
     EXPECT_EQ(nullptr, module->current_module_builtins_validity_cell());
 
     EXPECT_TRUE(
-        module->get_or_create_module_globals_validity_cell()->is_valid());
-    EXPECT_TRUE(module_builtins_lookup_cell(module)->is_valid());
+        module->get_or_create_module_globals_validity_cell(context.thread())
+            ->is_valid());
+    EXPECT_TRUE(
+        module_builtins_lookup_cell(context.thread(), module)->is_valid());
 }
 
 TEST(ModuleObject, InvalidatingModuleLookupCellsKillsAttachedCells)
@@ -390,7 +399,7 @@ TEST(ModuleObject, InvalidatingModuleLookupCellsKillsAttachedCells)
     consumer->set_builtins_binding(context.thread(), Value::from_oop(provider));
 
     ValidityCell *consumer_builtins_cell =
-        module_builtins_lookup_cell(consumer);
+        module_builtins_lookup_cell(context.thread(), consumer);
     EXPECT_EQ(1u, provider->attached_dependent_lookup_validity_cell_count());
 
     provider->invalidate_module_lookup_validity_cells();
@@ -416,11 +425,11 @@ TEST(ModuleObject, BuiltinsBindingAssignmentInvalidatesOnlyBindingCell)
     consumer->set_builtins_binding(context.thread(), Value::from_oop(provider));
 
     ValidityCell *provider_globals_cell =
-        provider->get_or_create_module_globals_validity_cell();
+        provider->get_or_create_module_globals_validity_cell(context.thread());
     ValidityCell *provider_builtins_cell =
-        module_builtins_lookup_cell(provider);
+        module_builtins_lookup_cell(context.thread(), provider);
     ValidityCell *consumer_builtins_cell =
-        module_builtins_lookup_cell(consumer);
+        module_builtins_lookup_cell(context.thread(), consumer);
 
     provider->set_builtins_binding(context.thread(), provider_name.raw_value());
 
@@ -450,13 +459,15 @@ TEST(ModuleObject, AttachDependentLookupValidityCellReusesInvalidEntries)
     first->set_builtins_binding(context.thread(), Value::from_oop(provider));
     second->set_builtins_binding(context.thread(), Value::from_oop(provider));
 
-    ValidityCell *first_cell = module_builtins_lookup_cell(first);
+    ValidityCell *first_cell =
+        module_builtins_lookup_cell(context.thread(), first);
     EXPECT_EQ(1u, provider->attached_dependent_lookup_validity_cell_count());
 
     first->invalidate_module_lookup_validity_cells();
     EXPECT_FALSE(first_cell->is_valid());
 
-    ValidityCell *second_cell = module_builtins_lookup_cell(second);
+    ValidityCell *second_cell =
+        module_builtins_lookup_cell(context.thread(), second);
 
     EXPECT_EQ(1u, provider->attached_dependent_lookup_validity_cell_count());
     provider->invalidate_module_lookup_validity_cells();

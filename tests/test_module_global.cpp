@@ -60,9 +60,10 @@ static uint8_t allocate_name_constant(CodeObjectBuilder &builder,
 }
 
 static ValidityCell *
-module_global_test_builtins_lookup_cell(ModuleObject *module)
+module_global_test_builtins_lookup_cell(ThreadState *thread,
+                                        ModuleObject *module)
 {
-    ModuleBuiltinsLookup lookup = module->get_module_builtins_lookup();
+    ModuleBuiltinsLookup lookup = module->get_module_builtins_lookup(thread);
     assert(lookup.is_module());
     return lookup.lookup_validity_cell;
 }
@@ -84,7 +85,8 @@ TEST(ModuleGlobal, ReadModuleSlotHitIsCacheable)
                     .value());
 
     ModuleGlobalReadDescriptor descriptor =
-        resolve_module_global_read_descriptor(module, global_name);
+        resolve_module_global_read_descriptor(context.thread(), module,
+                                              global_name);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_TRUE(descriptor.is_cacheable());
@@ -119,7 +121,8 @@ TEST(ModuleGlobal, ReadBuiltinsModuleSlotHitIsCacheableAndAttached)
     module->set_builtins_binding(context.thread(), Value::from_oop(builtins));
 
     ModuleGlobalReadDescriptor descriptor =
-        resolve_module_global_read_descriptor(module, global_name);
+        resolve_module_global_read_descriptor(context.thread(), module,
+                                              global_name);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_TRUE(descriptor.is_cacheable());
@@ -133,7 +136,8 @@ TEST(ModuleGlobal, ReadBuiltinsModuleSlotHitIsCacheableAndAttached)
     EXPECT_EQ(1u, builtins->attached_dependent_lookup_validity_cell_count());
 
     ModuleGlobalReadDescriptor second_descriptor =
-        resolve_module_global_read_descriptor(module, global_name);
+        resolve_module_global_read_descriptor(context.thread(), module,
+                                              global_name);
 
     EXPECT_TRUE(second_descriptor.is_found());
     EXPECT_EQ(descriptor.lookup_validity_cell,
@@ -155,7 +159,8 @@ TEST(ModuleGlobal, NonModuleBuiltinsBindingProducesUncacheablePlan)
     module->set_builtins_binding(context.thread(), Value::from_smi(4));
 
     ModuleGlobalReadDescriptor descriptor =
-        resolve_module_global_read_descriptor(module, global_name);
+        resolve_module_global_read_descriptor(context.thread(), module,
+                                              global_name);
 
     EXPECT_EQ(ModuleGlobalReadStatus::UncacheableBuiltinsObject,
               descriptor.status);
@@ -184,7 +189,8 @@ TEST(ModuleGlobal, MissingNameInModuleBuiltinsIsUncacheableMiss)
     module->set_builtins_binding(context.thread(), Value::from_oop(builtins));
 
     ModuleGlobalReadDescriptor descriptor =
-        resolve_module_global_read_descriptor(module, global_name);
+        resolve_module_global_read_descriptor(context.thread(), module,
+                                              global_name);
 
     EXPECT_FALSE(descriptor.is_found());
     EXPECT_EQ(ModuleGlobalReadStatus::NotFound, descriptor.status);
@@ -211,7 +217,8 @@ TEST(ModuleGlobal, StoreExistingModuleSlotIsCacheableAndDoesNotInvalidate)
                     .value());
 
     ModuleGlobalWriteDescriptor descriptor =
-        resolve_module_global_write_descriptor(module, global_name);
+        resolve_module_global_write_descriptor(context.thread(), module,
+                                               global_name);
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_TRUE(descriptor.is_cacheable());
     ValidityCell *cell = descriptor.lookup_validity_cell;
@@ -236,12 +243,13 @@ TEST(ModuleGlobal, StoreBuiltinsBindingIsUncacheableAndInvalidatesBindingCell)
     ModuleObject *module = context.make_test_module_object(
         module_name, context.vm().global_builtins_module().raw_value());
     ValidityCell *globals_cell =
-        module->get_or_create_module_globals_validity_cell();
+        module->get_or_create_module_globals_validity_cell(context.thread());
     ValidityCell *builtins_cell =
-        module_global_test_builtins_lookup_cell(module);
+        module_global_test_builtins_lookup_cell(context.thread(), module);
 
     ModuleGlobalWriteDescriptor descriptor =
-        resolve_module_global_write_descriptor(module, dunder_builtins);
+        resolve_module_global_write_descriptor(context.thread(), module,
+                                               dunder_builtins);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_FALSE(descriptor.is_cacheable());
@@ -308,13 +316,15 @@ TEST(ModuleGlobal, UndoLastAddReusesShapeAndSlotWithoutReorderingGlobals)
     for(int i = 0; i < 3; ++i)
     {
         auto *before_delete =
-            module->get_or_create_module_globals_validity_cell();
+            module->get_or_create_module_globals_validity_cell(
+                context.thread());
         ASSERT_TRUE(delete_module_global(context.thread(), module, b));
         EXPECT_FALSE(before_delete->is_valid());
         ASSERT_EQ(with_a, module->get_shape());
         EXPECT_TRUE(module->read_storage_location(slot).is_not_present());
 
-        auto *before_add = module->get_or_create_module_globals_validity_cell();
+        auto *before_add = module->get_or_create_module_globals_validity_cell(
+            context.thread());
         ASSERT_TRUE(store_module_global(context.thread(), module, b,
                                         Value::from_smi(i)));
         EXPECT_FALSE(before_add->is_valid());
@@ -329,8 +339,10 @@ TEST(ModuleGlobal, UndoLastAddReusesShapeAndSlotWithoutReorderingGlobals)
     Shape *with_ba = module->get_shape();
     EXPECT_LT(with_ba->lookup_descriptor_index(b),
               with_ba->lookup_descriptor_index(a));
-    EXPECT_EQ(Value::from_smi(2), load_module_global(module, b));
-    EXPECT_EQ(Value::from_smi(3), load_module_global(module, a));
+    EXPECT_EQ(Value::from_smi(2),
+              load_module_global(context.thread(), module, b));
+    EXPECT_EQ(Value::from_smi(3),
+              load_module_global(context.thread(), module, a));
 }
 
 TEST(ModuleGlobal, DeleteMissingModuleSlotIsNotFound)
@@ -364,9 +376,9 @@ TEST(ModuleGlobal, DeleteBuiltinsBindingIsUncacheableAndInvalidatesBindingCell)
     ModuleObject *module = context.make_test_module_object(
         module_name, context.vm().global_builtins_module().raw_value());
     ValidityCell *globals_cell =
-        module->get_or_create_module_globals_validity_cell();
+        module->get_or_create_module_globals_validity_cell(context.thread());
     ValidityCell *builtins_cell =
-        module_global_test_builtins_lookup_cell(module);
+        module_global_test_builtins_lookup_cell(context.thread(), module);
 
     ModuleGlobalDeleteDescriptor descriptor =
         resolve_module_global_delete_descriptor(module, dunder_builtins);

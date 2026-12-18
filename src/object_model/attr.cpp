@@ -130,12 +130,13 @@ namespace cl
                 layout == NativeLayoutId::ModuleObject);
     }
 
-    static bool descriptor_type_has_stable_protocol(ClassObject *type)
+    static bool descriptor_type_has_stable_protocol(ThreadState *thread,
+                                                    ClassObject *type)
     {
         // The receiver's validity cell cannot see changes in the descriptor
         // MRO.
         return type->get_shape()->has_flag(ShapeFlag::IsImmutable) &&
-               type->get_or_create_mro_shape_and_contents_validity_cell()
+               type->get_or_create_mro_shape_and_contents_validity_cell(thread)
                        ->dependency_mutability() ==
                    ValidityCellDependencyMutability::Immutable;
     }
@@ -147,7 +148,7 @@ namespace cl
         // the selected class slot or invalidate its lookup cell.
         if(value.is_ptr() && (can_change_class(value.get_ptr<Object>()) ||
                               !descriptor_type_has_stable_protocol(
-                                  thread->class_of_value(value))))
+                                  thread, thread->class_of_value(value))))
         {
             return attribute_cache_blocker(
                 AttributeCacheBlocker::MutableDescriptorType);
@@ -233,7 +234,8 @@ namespace cl
 
     static AttributeReadDescriptor
     with_mro_shape_and_contents_validity_cell_if_unblocked(
-        AttributeReadDescriptor descriptor, ClassObject *cls)
+        ThreadState *thread, AttributeReadDescriptor descriptor,
+        ClassObject *cls)
     {
         descriptor.lookup_validity_cell = nullptr;
         if(descriptor.is_found() &&
@@ -241,14 +243,15 @@ namespace cl
            !descriptor.plan.is_descriptor_get())
         {
             descriptor.lookup_validity_cell =
-                cls->get_or_create_mro_shape_and_contents_validity_cell();
+                cls->get_or_create_mro_shape_and_contents_validity_cell(thread);
         }
         return descriptor;
     }
 
     static AttributeReadDescriptor
     with_mro_and_metaclass_mro_shape_and_contents_validity_cell_if_unblocked(
-        AttributeReadDescriptor descriptor, ClassObject *cls)
+        ThreadState *thread, AttributeReadDescriptor descriptor,
+        ClassObject *cls)
     {
         descriptor.lookup_validity_cell = nullptr;
         if(descriptor.is_found() &&
@@ -256,35 +259,38 @@ namespace cl
            !descriptor.plan.is_descriptor_get())
         {
             descriptor.lookup_validity_cell =
-                cls->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell();
+                cls->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell(
+                    thread);
         }
         return descriptor;
     }
 
     static AttributeWriteDescriptor
     with_mro_shape_and_contents_validity_cell_if_unblocked(
-        AttributeWriteDescriptor descriptor, ClassObject *cls)
+        ThreadState *thread, AttributeWriteDescriptor descriptor,
+        ClassObject *cls)
     {
         descriptor.lookup_validity_cell = nullptr;
         if(descriptor.is_found() &&
            attribute_cache_blockers_are_none(descriptor.cache_blockers))
         {
             descriptor.lookup_validity_cell =
-                cls->get_or_create_mro_shape_and_contents_validity_cell();
+                cls->get_or_create_mro_shape_and_contents_validity_cell(thread);
         }
         return descriptor;
     }
 
     static AttributeDeleteDescriptor
     with_mro_shape_and_contents_validity_cell_if_unblocked(
-        AttributeDeleteDescriptor descriptor, ClassObject *cls)
+        ThreadState *thread, AttributeDeleteDescriptor descriptor,
+        ClassObject *cls)
     {
         descriptor.lookup_validity_cell = nullptr;
         if(descriptor.is_found() &&
            attribute_cache_blockers_are_none(descriptor.cache_blockers))
         {
             descriptor.lookup_validity_cell =
-                cls->get_or_create_mro_shape_and_contents_validity_cell();
+                cls->get_or_create_mro_shape_and_contents_validity_cell(thread);
         }
         return descriptor;
     }
@@ -518,12 +524,13 @@ namespace cl
            descriptor.plan.constant_or_getter.is_not_present())
         {
             return with_mro_shape_and_contents_validity_cell_if_unblocked(
-                descriptor, receiver_class);
+                thread, descriptor, receiver_class);
         }
 
         Value value = descriptor.lookup_value;
         if((value.is_ptr() && can_change_class(value.get_ptr<Object>())) ||
-           !descriptor_type_has_stable_protocol(thread->class_of_value(value)))
+           !descriptor_type_has_stable_protocol(thread,
+                                                thread->class_of_value(value)))
         {
             return descriptor;
         }
@@ -531,17 +538,18 @@ namespace cl
         descriptor.cache_blockers =
             attribute_cache_blocker(AttributeCacheBlocker::None);
         descriptor.lookup_validity_cell =
-            receiver_class
-                ->get_or_create_mro_shape_and_contents_validity_cell();
+            receiver_class->get_or_create_mro_shape_and_contents_validity_cell(
+                thread);
         return descriptor;
     }
 
     static AttributeCacheBlockers mutation_cache_blockers_for_class_value(
-        const AttributeReadDescriptor &descriptor, ClassObject *type)
+        ThreadState *thread, const AttributeReadDescriptor &descriptor,
+        ClassObject *type)
     {
         Value value = descriptor.lookup_value;
         if((value.is_ptr() && can_change_class(value.get_ptr<Object>())) ||
-           !descriptor_type_has_stable_protocol(type))
+           !descriptor_type_has_stable_protocol(thread, type))
         {
             return attribute_cache_blockers(
                 descriptor.cache_blockers,
@@ -575,7 +583,7 @@ namespace cl
         if(class_descriptor.is_found())
         {
             return with_mro_and_metaclass_mro_shape_and_contents_validity_cell_if_unblocked(
-                guard_plain_class_slot(thread, class_descriptor), cls);
+                thread, guard_plain_class_slot(thread, class_descriptor), cls);
         }
 
         ClassObject *metaclass = cls->get_shape()->get_class();
@@ -589,7 +597,7 @@ namespace cl
                 thread, lookup_metaclass_attribute_read_descriptor(
                             thread, metaclass, name, cls));
         return with_mro_and_metaclass_mro_shape_and_contents_validity_cell_if_unblocked(
-            guard_plain_class_slot(thread, metaclass_descriptor), cls);
+            thread, guard_plain_class_slot(thread, metaclass_descriptor), cls);
     }
 
     AttributeReadDescriptor resolve_attr_read_descriptor(ThreadState *thread,
@@ -627,6 +635,7 @@ namespace cl
                own_lookup.info.has_flag(DescriptorFlag::SpecialRead))
             {
                 return with_mro_shape_and_contents_validity_cell_if_unblocked(
+                    thread,
                     with_cache_blockers(
                         special_read_descriptor(thread, obj, own_lookup.info),
                         superseded_class_read_descriptor_cache_blockers(
@@ -639,6 +648,7 @@ namespace cl
             if(own_descriptor.is_found())
             {
                 return with_mro_shape_and_contents_validity_cell_if_unblocked(
+                    thread,
                     with_cache_blockers(
                         own_descriptor,
                         superseded_class_read_descriptor_cache_blockers(
@@ -706,7 +716,7 @@ namespace cl
             return uncacheable_inline_receiver_descriptor(descriptor);
         }
         return with_mro_shape_and_contents_validity_cell_if_unblocked(
-            descriptor, class_object);
+            thread, descriptor, class_object);
     }
 
     bool is_callable(ThreadState *thread, Value obj)
@@ -752,7 +762,7 @@ namespace cl
             return uncacheable_inline_receiver_descriptor(descriptor);
         }
         return with_mro_shape_and_contents_validity_cell_if_unblocked(
-            descriptor, receiver_class);
+            thread, descriptor, receiver_class);
     }
 
     DescriptorGetCall
@@ -890,7 +900,7 @@ namespace cl
                     return setter;
                 }
                 setter.cache_blockers = mutation_cache_blockers_for_class_value(
-                    class_descriptor, type);
+                    thread, class_descriptor, type);
                 if(attribute_cache_blockers_are_none(setter.cache_blockers) &&
                    type == thread->class_for_native_layout(
                                NativeLayoutId::Property))
@@ -899,10 +909,10 @@ namespace cl
                         AttributeMutationPlanKind::ExactPropertySet;
                 }
                 return with_mro_shape_and_contents_validity_cell_if_unblocked(
-                    setter, lookup_class);
+                    thread, setter, lookup_class);
             }
-            cache_blockers =
-                mutation_cache_blockers_for_class_value(class_descriptor, type);
+            cache_blockers = mutation_cache_blockers_for_class_value(
+                thread, class_descriptor, type);
         }
 
         AttributeWriteDescriptor own_descriptor =
@@ -919,7 +929,7 @@ namespace cl
         }
 
         return with_mro_shape_and_contents_validity_cell_if_unblocked(
-            own_descriptor, lookup_class);
+            thread, own_descriptor, lookup_class);
     }
 
     AttributeDeleteDescriptor
@@ -959,13 +969,13 @@ namespace cl
                     return deleter;
                 }
                 deleter.cache_blockers =
-                    mutation_cache_blockers_for_class_value(class_descriptor,
-                                                            type);
+                    mutation_cache_blockers_for_class_value(
+                        thread, class_descriptor, type);
                 return with_mro_shape_and_contents_validity_cell_if_unblocked(
-                    deleter, lookup_class);
+                    thread, deleter, lookup_class);
             }
-            cache_blockers =
-                mutation_cache_blockers_for_class_value(class_descriptor, type);
+            cache_blockers = mutation_cache_blockers_for_class_value(
+                thread, class_descriptor, type);
         }
 
         AttributeDeleteDescriptor own_descriptor =
@@ -977,7 +987,7 @@ namespace cl
 
         own_descriptor.cache_blockers |= cache_blockers;
         return with_mro_shape_and_contents_validity_cell_if_unblocked(
-            own_descriptor, lookup_class);
+            thread, own_descriptor, lookup_class);
     }
 
     Expected<bool> store_attr_from_plan(ThreadState *thread, Value receiver,
