@@ -2526,7 +2526,8 @@ TEST(Codegen, expression_assigned_operand_is_copied_before_later_evaluation)
         ast.children[binary_idx][1] = assign_idx;
 
         auto code = codegen_module(
-            ast, parsed.vm.get_or_create_interned_string_value(L"<test>"));
+            parsed.vm.get_default_thread(), ast,
+            parsed.vm.get_or_create_interned_string_value(L"<test>"));
         ASSERT_FALSE(code.has_exception());
         std::string bytecode = fmt::to_string(*code.value());
         if(reassign_operand)

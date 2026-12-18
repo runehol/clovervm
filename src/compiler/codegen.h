@@ -22,13 +22,14 @@ namespace cl
     class ModuleObject;
     class Scope;
     class String;
+    class ThreadState;
     template <typename T> class TValue;
 
     Expected<CodeObject *> codegen_module(
-        const AstVector &av, TValue<String> module_name,
+        ThreadState *thread, const AstVector &av, TValue<String> module_name,
         LanguageMode language_mode = LanguageMode::StandardsCompliant);
     Expected<CodeObject *> codegen_module_in_module(
-        const AstVector &av, ModuleObject *module,
+        ThreadState *thread, const AstVector &av, ModuleObject *module,
         LanguageMode language_mode = LanguageMode::StandardsCompliant,
         ModuleResultMode result_mode = ModuleResultMode::File);
 

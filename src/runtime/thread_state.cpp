@@ -560,7 +560,8 @@ namespace cl
         ModuleResultMode result_mode = start_rule == StartRule::Interactive
                                            ? ModuleResultMode::Interactive
                                            : ModuleResultMode::File;
-        return codegen_module_in_module(av, module, language_mode, result_mode);
+        return codegen_module_in_module(this, av, module, language_mode,
+                                        result_mode);
     }
 
 }  // namespace cl
