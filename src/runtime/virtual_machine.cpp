@@ -592,7 +592,8 @@ namespace cl
         thread->clear_pending_exception();
         Value flush_streams =
             builtin_implementation_module().extract()->get_own_property(
-                interned_string(L"_clover_flush_standard_streams"));
+                get_or_create_interned_string_value(
+                    L"_clover_flush_standard_streams"));
         assert(has_native_layout<Function>(flush_streams));
         Value result = thread->call_clovervm_function(
             TValue<Function>::from_value_assumed(flush_streams));
@@ -606,7 +607,8 @@ namespace cl
         assert(!thread->has_pending_exception());
         Value flush_streams =
             builtin_implementation_module().extract()->get_own_property(
-                interned_string(L"_clover_flush_current_output_streams"));
+                get_or_create_interned_string_value(
+                    L"_clover_flush_current_output_streams"));
         assert(has_native_layout<Function>(flush_streams));
         Value result = thread->call_clovervm_function(
             TValue<Function>::from_value_assumed(flush_streams));
@@ -1672,9 +1674,10 @@ namespace cl
                                     Value::from_oop(definition.cls));
         }
 
-        install_builtin_binding(interned_string(L"__clover_method_type__"),
-                                Value::from_oop(class_for_native_layout(
-                                    NativeLayoutId::BoundMethod)));
+        install_builtin_binding(
+            get_or_create_interned_string_value(L"__clover_method_type__"),
+            Value::from_oop(
+                class_for_native_layout(NativeLayoutId::BoundMethod)));
 
         install_builtin_binding(get_or_create_interned_string_value(L"True"),
                                 Value::True());
@@ -1759,7 +1762,8 @@ namespace cl
         // installing Python dict methods later replaces the __new__ slot.
         install_implementation_binding(
             get_or_create_interned_string_value(L"_clover_dict_allocate"),
-            dict_class()->get_own_property(interned_string(L"__new__")));
+            dict_class()->get_own_property(
+                get_or_create_interned_string_value(L"__new__")));
 
         install_implementation_binding(
             get_or_create_interned_string_value(
@@ -1775,14 +1779,14 @@ namespace cl
                 .raw_value());
 
         install_implementation_binding(
-            interned_string(L"_clover_io_unsupported"),
+            get_or_create_interned_string_value(L"_clover_io_unsupported"),
             Value::from_oop(
                 thread->class_for_builtin_name(L"UnsupportedOperation")));
         for(auto entry:
             {std::pair{L"IOBase", NativeLayoutId::IOBase},
              std::pair{L"BufferedIOBase", NativeLayoutId::BufferedIOBase}})
             install_implementation_binding(
-                interned_string(entry.first),
+                get_or_create_interned_string_value(entry.first),
                 Value::from_oop(thread->class_for_native_layout(entry.second)));
         install_io_base_helpers(this, implementation_module);
         install_unicode_error_helpers(this, implementation_module);
@@ -2021,9 +2025,10 @@ namespace cl
         if(!has_native_layout<ModuleObject>(result))
             fatal("trusted _textio did not produce a module");
         Value wrapper = native_cast<ModuleObject>(result)->get_own_property(
-            interned_string(L"TextIOWrapper"));
+            get_or_create_interned_string_value(L"TextIOWrapper"));
         Value install_streams = implementation.extract()->get_own_property(
-            interned_string(L"_clover_install_standard_streams"));
+            get_or_create_interned_string_value(
+                L"_clover_install_standard_streams"));
         if(!has_native_layout<ClassObject>(wrapper) ||
            !has_native_layout<Function>(install_streams))
             fatal("trusted bootstrap did not define standard stream setup");
