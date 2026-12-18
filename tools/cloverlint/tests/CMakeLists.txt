@@ -56,3 +56,9 @@ foreach(fixture IN ITEMS barrier_cases barrier_flow barrier_storage)
             -DFIXTURE=${fixture} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${fixture}.cpp
             -P ${CMAKE_CURRENT_SOURCE_DIR}/check_barriers.cmake)
 endforeach()
+
+configure_file(scanner_coverage_commands.json.in scanner_coverage/compile_commands.json @ONLY)
+add_test(NAME Driver.ScannerCoverage
+    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:clover-lint>
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/barrier_flow.cpp
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_scanner_coverage.cmake)

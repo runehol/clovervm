@@ -1,6 +1,7 @@
 #include "call_graph.h"
 #include "collect_calls.h"
 #include "safepoint_analysis.h"
+#include "scanner_coverage.h"
 
 #include <clang/Tooling/ArgumentsAdjusters.h>
 #include <clang/Tooling/JSONCompilationDatabase.h>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 int main(int argc, const char **argv)
 {
@@ -27,6 +29,9 @@ int main(int argc, const char **argv)
                          cli::desc("Check stale values across safepoints"));
     cli::opt<bool> barriers("write-barriers", cli::cat(category),
                             cli::desc("Check stores to traced heap slots"));
+    cli::opt<bool> scanner_coverage(
+        "scanner-coverage", cli::cat(category),
+        cli::desc("Check strong fields against registered fixed GC spans"));
     cli::opt<bool> indirect(
         "indirect-calls", cli::cat(category),
         cli::desc("Inventory indirect calls outside interpreter dispatch"));
@@ -34,10 +39,9 @@ int main(int argc, const char **argv)
         "explain", cli::cat(category),
         cli::desc("Show shortest paths for a qualified function name"));
     cli::HideUnrelatedOptions(category);
-    cli::ParseCommandLineOptions(argc, argv,
-                                 "CloverLint GC checks (default: both)\n");
+    cli::ParseCommandLineOptions(argc, argv, "CloverLint GC checks\n");
 
-    const bool defaults = !stale && !barriers;
+    const bool defaults = !stale && !barriers && !scanner_coverage;
     if(!defaults && (indirect || !explain.empty()))
     {
         llvm::errs() << "clover-lint: check selectors cannot be combined with "
@@ -88,6 +92,35 @@ int main(int argc, const char **argv)
     auto resource_dir = tooling::getInsertArgumentAdjuster(
         "-resource-dir=" CLOVERLINT_RESOURCE_DIR,
         tooling::ArgumentInsertPosition::END);
+    if(scanner_coverage)
+    {
+        std::vector<std::string> registry_sources;
+        const bool use_source_filter = !enabled.any() && !filter.empty();
+        for(const auto &file: files)
+        {
+            const auto path = std::filesystem::path(file);
+            const bool selected =
+                use_source_filter
+                    ? filter.contains(
+                          std::filesystem::weakly_canonical(path).string())
+                    : path.filename() == "native_layout_descriptor.cpp" &&
+                          path.parent_path().filename() == "memory";
+            if(selected)
+                registry_sources.push_back(file);
+        }
+        if(registry_sources.size() != 1)
+        {
+            llvm::errs()
+                << "clover-lint: --scanner-coverage requires one native "
+                   "layout registry translation unit in the database\n";
+            return 1;
+        }
+        tooling::ClangTool registry_tool(*database, registry_sources);
+        registry_tool.appendArgumentsAdjuster(resource_dir);
+        const int status = cloverlint::check_scanner_coverage(registry_tool);
+        if(status || !enabled.any())
+            return status;
+    }
     if(indirect && !filter.empty())
         files.assign(filter.begin(), filter.end());
     tooling::ClangTool tool(*database, files);

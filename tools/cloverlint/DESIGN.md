@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document type | Tooling design |
-| Status | Standalone reference validity and write-barrier checks implemented. CI integration remains open. |
+| Status | Standalone reference validity, write-barrier and scanner coverage checks implemented. CI integration remains open. |
 | Implementation | C++20 and Clang LibTooling |
 | First deliverable | Diagnose stale keys in all three native dictionary probes starting from `cl::run_interpreter` |
 
@@ -617,11 +617,12 @@ build-cloverlint/clover-lint -p build-debug
 build-cloverlint/clover-lint -p build-debug src/builtin_types/dict.cpp
 ```
 
-By default both checks run. Use `--write-barriers` for store diagnostics
-alone or `--stale-values` for reference validity alone. Specifying both
-runs both. The barrier check still uses safepoint information to model
-promotion, but omits the safepoint listing. The selectors apply only to
-diagnostic runs, so omit them with `--explain` and `--indirect-calls`.
+By default the reference validity and write-barrier checks run. Use
+`--write-barriers` for store diagnostics or `--stale-values` for reference
+validity. Check selectors can be combined. The barrier check uses
+safepoint information to model promotion, but omits the safepoint listing.
+The selectors apply only to diagnostic runs, so omit them with `--explain`
+and `--indirect-calls`.
 
 ```sh
 build-cloverlint/clover-lint -p build-debug --write-barriers
@@ -638,6 +639,24 @@ shortest path without running Pass 2, supply a qualified function name with
 build-cloverlint/clover-lint -p build-debug \
     --explain=cl::Dict::find_entry_index_for_general_lookup src/builtin_types/dict.cpp
 ```
+
+### Scanner coverage
+
+```sh
+build-cloverlint/clover-lint -p build-debug --scanner-coverage
+build-cloverlint/clover-lint -p build-debug --scanner-coverage --stale-values --write-barriers
+```
+
+This opt-in check parses the native layout descriptor translation unit
+from the compilation database. It reads the constant-evaluated descriptors
+from the registry and uses Clang's record layouts to check that each
+reference-capable `Member<T>` or `MemberHeapPtr<T>` field, including inherited
+fields, occupies an aligned cell inside its registered fixed strong span.
+The summary reports how many registered layouts the check inspected.
+When checks are combined, file arguments select the flow analysis inputs
+and scanner coverage still reads the registry translation unit.
+Dynamic spans, custom scanners, layouts with weak visitors, raw pointers,
+and managed fields inside aggregate members are outside this check's coverage.
 
 ### Indirect call inventory
 
