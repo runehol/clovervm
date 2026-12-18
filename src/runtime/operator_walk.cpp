@@ -285,7 +285,7 @@ namespace cl
             case OperatorStepApplicability::Always:
             case OperatorStepApplicability::IfMethodFound:
                 method_descriptor = resolve_special_method_read_descriptor(
-                    receiver, method_name);
+                    thread, receiver, method_name);
                 return method_descriptor.is_found();
 
             case OperatorStepApplicability::
@@ -296,7 +296,7 @@ namespace cl
                     return false;
                 }
                 method_descriptor = resolve_special_method_read_descriptor(
-                    receiver, method_name);
+                    thread, receiver, method_name);
                 return method_descriptor.is_found();
 
             case OperatorStepApplicability::IfArithmeticReflectedPriority:
@@ -318,7 +318,7 @@ namespace cl
                         return false;
                     }
                     method_descriptor = resolve_special_method_read_descriptor(
-                        receiver, method_name);
+                        thread, receiver, method_name);
                     return method_descriptor.is_found();
                 }
         }
