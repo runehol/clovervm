@@ -457,11 +457,12 @@ defines how allocators publish new owners and how mutators protect direct
 and bulk stores. Recording an old owner once covers all its traced slots.
 The `Old` to `OldRemembered` transition prevents duplicate entries.
 
-Each `ThreadState` should own a remembered set. That keeps ordinary barriers
-lock-free in the common case: a mutator records old-to-young stores in its own
-thread-local reusable block sequence. In a future no-GIL implementation where multiple threads
-can write the same old object, the `Old -> OldRemembered` transition must become
-atomic so only one thread records the object.
+With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, the VM owns one remembered
+set per thread. Each `ThreadState` borrows its set. Thread exit leaves the
+set in the VM inventory alongside the thread's heaps. If multiple threads
+can write the same old object in a future no-GIL implementation, the
+`Old -> OldRemembered` transition must become atomic so only one thread
+records the object.
 
 During stop-the-world minor GC, the collector scans the remembered sets for all
 threads. For each remembered old object, it scans and updates references using
@@ -492,8 +493,8 @@ calling the primitive; no combinatorial mode-template API is introduced.
 Rollover seals the old current block with its used count before advancing. No
 sealed-count access is added to ordinary append.
 
-After minor strong closure and weak repair, `clear_after_collection()` resets
-recorded owners from OldRemembered to Old, then resets the cursor/count while
+`RememberedSet::reset()` changes recorded owners from `OldRemembered` to
+`Old`, then resets the cursor and count while
 retaining the block chain for reuse. Destruction requires no outstanding records
 and frees blocks iteratively without touching inactive owner pointers. Peak block
 capacity is retained by reset; handoff may relinquish spare capacity as described
@@ -522,15 +523,17 @@ counts: they are ignored until overwritten when a block is sealed again.
 
 Tests preserve entry-cell addresses through handoff and verify spare-chain exchange,
 append after a partial splice, reset/refill/resealing, and collection after source
-destruction. The component has only been exercised with test-owned objects,
-including real-layout evacuation tests. Runtime stores and thread buffers
-remain unwired.
+destruction.
 
-Before enabling minor collection, define thread publication and handoff for
-these borrowed pointers. During a full collection, discard obsolete records
-and reset surviving membership before reusing owner storage. The minor reset
-requires valid, unforwarded owners. Verify dead stable, surviving stable and
-forwarded owners together.
+A full collection resets every set before discovering the first root, which
+can immediately forward an owner. The full trace derives liveness from roots
+and promotes all nursery survivors. Shutdown and bootstrap cleanup reset the
+sets before stable sweep. In all three paths every recorded header is still
+valid and unforwarded at reset. A minor collection must wait until strong
+closure and weak repair finish before resetting the sets.
+
+The [VM retirement fixture](../tests/test_thread_state.cpp) seeds records
+directly. Production store barriers and minor collection are pending.
 
 This object-level remembered policy is intentionally coarse. Large backing
 stores, module globals, or other high-churn structures can later receive more

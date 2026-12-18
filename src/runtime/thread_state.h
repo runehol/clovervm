@@ -460,7 +460,7 @@ namespace cl
 
         BumpHeap &young_heap_for_testing() { return *young_heap_; }
 #if CLOVERVM_ENABLE_GENERATIONAL_GC
-        const gc::RememberedSet &remembered_set_for_testing() const
+        gc::RememberedSet &remembered_set_for_testing()
         {
             return *remembered_set_;
         }

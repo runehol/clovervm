@@ -478,6 +478,7 @@ namespace cl
         StableHeap *make_stable_heap();
 #if CLOVERVM_ENABLE_GENERATIONAL_GC
         gc::RememberedSet *make_remembered_set();
+        void reset_remembered_sets();
 #endif
         std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();

@@ -665,6 +665,11 @@ namespace cl
             .emplace_back(std::make_unique<gc::RememberedSet>())
             .get();
     }
+
+    void VirtualMachine::reset_remembered_sets()
+    {
+        visit_remembered_sets([](gc::RememberedSet &set) { set.reset(); });
+    }
 #endif
 
     std::vector<StableHeap *> VirtualMachine::stable_heap_inventory() const
@@ -678,6 +683,9 @@ namespace cl
 
     void VirtualMachine::retire_stable_objects()
     {
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        reset_remembered_sets();
+#endif
         // No survivors at shutdown. Only invoke native destruction.
         gc::StableSpaces spaces(stable_heap_inventory());
         spaces.sweep(gc::destroy_stable_object);
@@ -700,6 +708,10 @@ namespace cl
 
     void VirtualMachine::trace_roots(gc::CloverHeapAdapter &adapter)
     {
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        // Full tracing needs only roots. The first root can forward an owner.
+        reset_remembered_sets();
+#endif
         gc::TracingCollector collector(adapter);
         auto add_root = [&collector](HeapReferenceSlot slot) {
             collector.add_root(slot);

@@ -79,7 +79,7 @@ namespace cl::gc
         source.used_ = 0;
     }
 
-    void RememberedSet::clear_after_collection() noexcept
+    void RememberedSet::reset() noexcept
     {
         for_each_owner([](HeapObject *owner) {
             assert(!owner->is_forwarded());

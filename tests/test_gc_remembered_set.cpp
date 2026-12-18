@@ -38,8 +38,8 @@ namespace
         EXPECT_TRUE(set.empty());
         size_t visits = 0;
         set.for_each_owner([&](HeapObject *) { ++visits; });
-        set.clear_after_collection();
-        set.clear_after_collection();
+        set.reset();
+        set.reset();
         set.for_each_owner([&](HeapObject *) { ++visits; });
         EXPECT_EQ(0u, visits);
     }
@@ -73,7 +73,7 @@ namespace
             ++visits;
         });
         EXPECT_EQ(1u, visits);
-        set.clear_after_collection();
+        set.reset();
         EXPECT_EQ(HeapGenerationState::Old, owner->generation_state());
         EXPECT_EQ(HeapGenerationState::Young, young->generation_state());
     }
@@ -113,7 +113,7 @@ namespace
                           owners[index]->generation_state());
                 EXPECT_EQ(index % 2 == 0, owners[index]->is_non_moving());
             }
-            set.clear_after_collection();
+            set.reset();
         }
     }
 
@@ -134,7 +134,7 @@ namespace
             EXPECT_EQ(uint32_t{0x1234beef}, owner->property_slot_count());
             EXPECT_EQ(NativeLayoutId::TestOnly, owner->native_layout_id());
             EXPECT_EQ(owner == fixed, owner->is_non_moving());
-            set.clear_after_collection();
+            set.reset();
             EXPECT_EQ(before, std::bit_cast<Bytes>(*owner));
         }
     }
@@ -174,7 +174,7 @@ namespace
             });
             EXPECT_EQ(expected, actual);
             EXPECT_EQ(count == 0, set.empty());
-            set.clear_after_collection();
+            set.reset();
             size_t visits = 0;
             set.for_each_owner([&](HeapObject *) { ++visits; });
             EXPECT_EQ(0u, visits);
@@ -197,12 +197,12 @@ namespace
                 set.record_store(make_header(objects, HeapGenerationState::Old),
                                  young);
             }
-            set.clear_after_collection();
+            set.reset();
         }
         size_t visits = 0;
         set.for_each_owner([&](HeapObject *) { ++visits; });
         EXPECT_EQ(0u, visits);
-        set.clear_after_collection();
+        set.reset();
         {
             SlabPool pool;
             BumpHeap replacement(pool, value_collectible_ptr_tag);
@@ -214,7 +214,7 @@ namespace
                 ++visits;
             });
             EXPECT_EQ(1u, visits);
-            set.clear_after_collection();
+            set.reset();
         }
         // Destruction must also ignore inactive cells whose owners are gone.
     }
@@ -263,7 +263,7 @@ namespace
                             {
                                 set->record_store(owner, young);
                             }
-                            set->clear_after_collection();
+                            set->reset();
                         }
                     }
                     std::unordered_set<HeapObject *> expected;
@@ -303,7 +303,7 @@ namespace
                     EXPECT_EQ(0u, source_visits);
                     // An empty source reset must not clear transferred flags,
                     // including stale pointers in its retained spare blocks.
-                    source.clear_after_collection();
+                    source.reset();
                     std::unordered_set<HeapObject *> actual;
                     destination.for_each_owner([&](HeapObject *const &owner) {
                         EXPECT_TRUE(actual.insert(owner).second);
@@ -320,7 +320,7 @@ namespace
                         EXPECT_EQ(before[index],
                                   std::bit_cast<Bytes>(*owners[index]));
                     }
-                    destination.clear_after_collection();
+                    destination.reset();
                     for(HeapObject *owner: owners)
                     {
                         EXPECT_EQ(HeapGenerationState::Old,
@@ -359,7 +359,7 @@ namespace
         source.for_each_owner([&](HeapObject *const &owner) {
             source_cells.emplace(owner, &owner);
         });
-        source.clear_after_collection();
+        source.reset();
         for(HeapObject *owner: destination_owners)
         {
             destination.record_store(owner, young);
@@ -367,7 +367,7 @@ namespace
         destination.for_each_owner([&](HeapObject *const &owner) {
             destination_cells.emplace(owner, &owner);
         });
-        destination.clear_after_collection();
+        destination.reset();
 
         ASSERT_TRUE(source_cells.contains(source_owners[1530]));
         ASSERT_TRUE(source_cells.contains(source_owners[1021]));
@@ -413,8 +413,8 @@ namespace
             }
         });
         EXPECT_EQ(37u + 1021u + 510u, visits);
-        source.clear_after_collection();
-        destination.clear_after_collection();
+        source.reset();
+        destination.reset();
 
         // Refill past the formerly 37-entry sealed block. Rollover must replace
         // its stale sealed_count with 510, rather than dropping those entries.
@@ -429,7 +429,7 @@ namespace
             EXPECT_TRUE(actual.insert(owner).second);
         });
         EXPECT_EQ(expected, actual);
-        destination.clear_after_collection();
+        destination.reset();
         for(HeapObject *owner: expected)
         {
             EXPECT_EQ(HeapGenerationState::Old, owner->generation_state());
@@ -470,7 +470,7 @@ namespace
                         EXPECT_EQ(replacement, entry);
                         EXPECT_EQ(previous_cell, &entry);
                     });
-                    source.clear_after_collection();
+                    source.reset();
                 }
                 previous_cell = incoming_cell;
                 EXPECT_EQ(HeapGenerationState::OldRemembered,
@@ -484,7 +484,7 @@ namespace
                 ++visits;
             });
             EXPECT_EQ(1u, visits);
-            receiver.clear_after_collection();
+            receiver.reset();
         }
     }
 
@@ -530,7 +530,7 @@ namespace
             EXPECT_EQ(HeapGenerationState::OldRemembered,
                       owner->generation_state());
         }
-        receiver.clear_after_collection();
+        receiver.reset();
     }
 
     TEST(GCRememberedSet, SourceCanBeReusedWithoutLosingTransferredMembership)
@@ -557,13 +557,13 @@ namespace
         size_t visits = 0;
         destination.for_each_owner([&](HeapObject *) { ++visits; });
         EXPECT_EQ(2u, visits);
-        destination.clear_after_collection();
+        destination.reset();
         // After the actual collection reset, either buffer may record again.
         // NOLINTNEXTLINE(bugprone-use-after-move)
         source.record_store(first, young);
         EXPECT_FALSE(source.empty());
         EXPECT_TRUE(destination.empty());
-        source.clear_after_collection();
+        source.reset();
     }
 
 #ifndef NDEBUG
@@ -588,11 +588,11 @@ namespace
         EXPECT_TRUE(second.empty());
         // Serialized stand-in for per-thread buffers. All buffers participate
         // in the same collection; this does not test concurrent publication.
-        first.clear_after_collection();
-        second.clear_after_collection();
+        first.reset();
+        second.reset();
         second.record_store(owner, young);
         EXPECT_TRUE(first.empty());
         EXPECT_FALSE(second.empty());
-        second.clear_after_collection();
+        second.reset();
     }
 }  // namespace

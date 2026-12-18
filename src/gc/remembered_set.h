@@ -14,7 +14,7 @@ namespace cl::gc
 {
     // Single-writer, borrowed old owners. Header generation state deduplicates
     // records across all sets participating in the same collection. Owners
-    // must remain alive and non-forwarded through clear_after_collection().
+    // must remain alive and non-forwarded through reset().
     // Recording an owner does not root it or trigger a safepoint.
     class RememberedSet
     {
@@ -77,10 +77,10 @@ namespace cl::gc
             }
         }
 
-        // Only after minor strong closure and weak repair, with all recorded
-        // owners still valid. Retains blocks, ignores stale inactive cells.
-        // Full moving/sweeping collections need a separate retirement protocol.
-        void clear_after_collection() noexcept;
+        // Requires valid, unforwarded owners. Reset before full root discovery
+        // or teardown, or after minor strong closure and weak repair.
+        // Retain blocks for reuse and ignore inactive cells.
+        void reset() noexcept;
 
         // Serialized handoff between distinct sets in the same collection.
         // Splice active source blocks without changing owner flags or entry

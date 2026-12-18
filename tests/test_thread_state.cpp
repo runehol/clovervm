@@ -8,6 +8,7 @@
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
 #if CLOVERVM_ENABLE_GENERATIONAL_GC
+#include "api/extension_handle.h"
 #include "gc/remembered_set.h"
 #endif
 #include "import_system/module_global.h"
@@ -131,6 +132,73 @@ namespace cl
         EXPECT_EQ(sets[1], child);
         EXPECT_TRUE(sets[0]->empty());
         EXPECT_TRUE(sets[1]->empty());
+    }
+
+    TEST(ThreadState, FullCollectionRetiresRememberedOwnersBeforeForwarding)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        StackHeapRoot<List> moving(thread, thread->make_object_raw<List>());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        List *source = moving.get();
+        ASSERT_EQ(source->generation_state(), HeapGenerationState::Old);
+
+        // Isolate the two chunks in one size class with a single reusable hole.
+        ThreadState *allocator = vm.make_new_thread();
+        StackHeapRoot<HandleChunk> live(
+            thread, allocator->make_internal_raw<HandleChunk>());
+        HandleChunk *dead = allocator->make_internal_raw<HandleChunk>();
+        auto &records = thread->remembered_set_for_testing();
+        records.record_unremembered_owner(source);
+        records.record_unremembered_owner(dead);
+        ThreadState *retiring = vm.make_new_thread();
+        retiring->remembered_set_for_testing().record_unremembered_owner(
+            live.get());
+        vm.pop_thread_for_testing();
+
+        ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+            EXPECT_TRUE(source->is_forwarded());
+            EXPECT_EQ(source->generation_state(), HeapGenerationState::Old);
+            EXPECT_EQ(source->forwarding_target(), moving.get());
+            EXPECT_TRUE(marks.is_marked(live.get()));
+            EXPECT_FALSE(marks.is_marked(dead));
+            EXPECT_EQ(dead->generation_state(), HeapGenerationState::Old);
+            vm.visit_remembered_sets(
+                [](const gc::RememberedSet &set) { EXPECT_TRUE(set.empty()); });
+        }));
+        EXPECT_EQ(moving.get()->generation_state(), HeapGenerationState::Old);
+        EXPECT_EQ(live.get()->generation_state(), HeapGenerationState::Old);
+
+        HandleChunk *replacement = allocator->make_internal_raw<HandleChunk>();
+        ASSERT_EQ(replacement, dead);
+        List *young = thread->make_object_raw<List>();
+        for(size_t i = 0; i < 2; ++i)
+        {
+            replacement->slots[i] = Value::from_oop(young);
+            records.record_store(replacement, young);
+        }
+        size_t count = 0;
+        records.for_each_owner([&](HeapObject *owner) {
+            EXPECT_EQ(owner, replacement);
+            ++count;
+        });
+        EXPECT_EQ(count, 1u);
+        EXPECT_EQ(replacement->generation_state(),
+                  HeapGenerationState::OldRemembered);
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_TRUE(records.empty());
+    }
+
+    TEST(ThreadState, ShutdownRetiresOutstandingRememberedOwners)
+    {
+        VirtualMachine vm;
+        ThreadState *thread = vm.make_new_thread();
+        auto *chunk = thread->make_internal_raw<HandleChunk>();
+        thread->remembered_set_for_testing().record_unremembered_owner(chunk);
+        vm.pop_thread_for_testing();
+        // RememberedSet destruction asserts that shutdown emptied every set.
     }
 #endif
 
