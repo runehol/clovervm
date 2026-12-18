@@ -322,11 +322,15 @@ namespace cl
         ThreadState *thread, Value self, Value index_value)
     {
         TValue<Slice> slice = TValue<Slice>::from_value_assumed(index_value);
-        NormalizedNonstridedSlice normalized =
-            CL_TRY(normalize_nonstrided_slice_for_length(
-                thread, slice,
-                static_cast<int64_t>(self.get_ptr<Tuple>()->size())));
-        return self.get_ptr<Tuple>()->get_slice(thread, normalized).raw_value();
+        auto normalized = normalize_nonstrided_slice_for_length(
+            thread, slice, static_cast<int64_t>(self.get_ptr<Tuple>()->size()));
+        if(!normalized.has_value())
+        {
+            return propagate_exception_for_expected(thread);
+        }
+        return self.get_ptr<Tuple>()
+            ->get_slice(thread, *normalized)
+            .raw_value();
     }
 
     static Value
@@ -334,11 +338,15 @@ namespace cl
                                                 Value index_value)
     {
         TValue<Slice> slice = TValue<Slice>::from_value_assumed(index_value);
-        NormalizedGeneralSlice normalized =
-            CL_TRY(normalize_general_slice_for_length(
-                thread, slice,
-                static_cast<int64_t>(self.get_ptr<Tuple>()->size())));
-        return self.get_ptr<Tuple>()->get_slice(thread, normalized).raw_value();
+        auto normalized = normalize_general_slice_for_length(
+            thread, slice, static_cast<int64_t>(self.get_ptr<Tuple>()->size()));
+        if(!normalized.has_value())
+        {
+            return propagate_exception_for_expected(thread);
+        }
+        return self.get_ptr<Tuple>()
+            ->get_slice(thread, *normalized)
+            .raw_value();
     }
 
     static TrustedResolution resolve_trusted_tuple_getitem_handler(
