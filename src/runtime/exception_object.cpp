@@ -125,7 +125,7 @@ namespace cl
     {
         if(!is_subclass_of(thread->class_of_value(self),
                            thread->get_machine()->builtin_class_by_name(
-                               interned_string(L"SystemExit"))))
+                               interned_string(thread, L"SystemExit"))))
         {
             return thread->set_pending_builtin_exception_string(
                 L"TypeError",
@@ -143,7 +143,7 @@ namespace cl
         Value code =
             tuple->size() == 1 ? tuple->item_unchecked(0) : args.raw_value();
         if(!CL_TRY(exception.extract()->set_own_property(
-               interned_string(L"code"), code)))
+               interned_string(thread, L"code"), code)))
         {
             return thread->set_pending_builtin_exception_string(
                 L"AttributeError", L"cannot set SystemExit.code");
