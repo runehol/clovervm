@@ -48,6 +48,11 @@ namespace cl
             header_.set_property_slot_count(count);
         }
 
+        HeapGenerationState normal_generation_state() const
+        {
+            return header_.normal_generation();
+        }
+
         HeapGenerationState generation_state() const
         {
             return header_.generation();

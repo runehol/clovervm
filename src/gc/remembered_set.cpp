@@ -83,7 +83,7 @@ namespace cl::gc
     {
         for_each_owner([](HeapObject *owner) {
             assert(!owner->is_forwarded());
-            assert(owner->generation_state() ==
+            assert(owner->normal_generation_state() ==
                    HeapGenerationState::OldRemembered);
             owner->set_generation_state(HeapGenerationState::Old);
         });

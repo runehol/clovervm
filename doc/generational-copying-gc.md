@@ -346,7 +346,8 @@ The GC-specific object state needed for ordinary copied objects is much smaller:
 - forwarding target when the object has been evacuated.
 
 The [eight-byte header](gc-object-header.md) has one byte of GC state, one
-byte of native layout ID, two reserved bytes and a 32-bit property slot count.
+byte of native layout ID, a generation byte, a reserved byte and a 32-bit
+property slot count.
 Forwarding replaces the entire header with the destination address and the
 source generation in bits 0–1. Bit 2 indicates NonMoving in a normal header.
 Pointer tags in bits 3–4 identify forwarding. Bits 5–7 are spare in normal

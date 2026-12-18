@@ -32,13 +32,13 @@ namespace cl::gc
         void record_store(HeapObject *owner, HeapObject *child) noexcept
         {
             assert(owner != nullptr && !owner->is_forwarded());
-            if(owner->generation_state() != HeapGenerationState::Old ||
+            if(owner->normal_generation_state() != HeapGenerationState::Old ||
                child == nullptr)
             {
                 return;
             }
             assert(!child->is_forwarded());
-            if(child->generation_state() != HeapGenerationState::Young)
+            if(child->normal_generation_state() != HeapGenerationState::Young)
             {
                 return;
             }
@@ -51,7 +51,8 @@ namespace cl::gc
         void record_unremembered_owner(HeapObject *owner) noexcept
         {
             assert(owner != nullptr && !owner->is_forwarded());
-            assert(owner->generation_state() == HeapGenerationState::Old);
+            assert(owner->normal_generation_state() ==
+                   HeapGenerationState::Old);
             remember(owner);
         }
 
@@ -61,7 +62,8 @@ namespace cl::gc
         {
             assert(owner != nullptr && !owner->is_forwarded());
             assert(owner->is_non_moving());
-            assert(owner->generation_state() == HeapGenerationState::Young);
+            assert(owner->normal_generation_state() ==
+                   HeapGenerationState::Young);
             remember(owner);
         }
 

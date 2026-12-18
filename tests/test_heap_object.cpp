@@ -42,10 +42,10 @@ TEST(HeapObjectHeader, EightByteLayoutKeepsFloatPayloadAndStride)
     EXPECT_EQ(8u, sizeof(HeapHeader));
     EXPECT_EQ(8u, alignof(HeapHeader));
     HeapHeader header(NativeLayoutId::TestOnly, 0x1234beef);
-    HeaderBytes expected{0x01u, static_cast<uint8_t>(NativeLayoutId::TestOnly),
-                         0,     0,
-                         0xef,  0xbe,
-                         0x34,  0x12};
+    HeaderBytes expected{0,    static_cast<uint8_t>(NativeLayoutId::TestOnly),
+                         0x01, 0,
+                         0xef, 0xbe,
+                         0x34, 0x12};
     EXPECT_EQ(expected, std::bit_cast<HeaderBytes>(header));
     EXPECT_EQ(32u, sizeof(Float));
     EXPECT_EQ(24u, Float::value_offset());
@@ -58,7 +58,7 @@ TEST(HeapObjectHeader, ConstructorsInitializeGeneration)
     HeapObject bootstrap;
     EXPECT_FALSE(bootstrap.is_forwarded());
     EXPECT_FALSE(bootstrap.is_non_moving());
-    EXPECT_EQ(0x01u, std::bit_cast<HeaderBytes>(bootstrap)[0]);
+    EXPECT_EQ(0u, std::bit_cast<HeaderBytes>(bootstrap)[0]);
     EXPECT_EQ(HeapGenerationState::Young, bootstrap.generation_state());
     EXPECT_EQ(NativeLayoutId::Invalid, bootstrap.native_layout_id());
     EXPECT_EQ(0u, bootstrap.property_slot_count());
@@ -66,7 +66,7 @@ TEST(HeapObjectHeader, ConstructorsInitializeGeneration)
     HeapObject ordinary(NativeLayoutId::TestOnly, 0xabcd);
     EXPECT_FALSE(ordinary.is_forwarded());
     EXPECT_FALSE(ordinary.is_non_moving());
-    EXPECT_EQ(0x01u, std::bit_cast<HeaderBytes>(ordinary)[0]);
+    EXPECT_EQ(0u, std::bit_cast<HeaderBytes>(ordinary)[0]);
     EXPECT_EQ(HeapGenerationState::Young, ordinary.generation_state());
     EXPECT_EQ(NativeLayoutId::TestOnly, ordinary.native_layout_id());
     EXPECT_EQ(0xabcdu, ordinary.property_slot_count());
@@ -83,11 +83,15 @@ TEST(HeapObjectHeader, GenerationUpdatesPreserveOtherState)
 
         for(HeapGenerationState next: generations)
         {
+            auto expected = std::bit_cast<HeaderBytes>(object);
+            expected[2] = static_cast<uint8_t>(next);
             object.set_generation(next);
+            EXPECT_EQ(expected, std::bit_cast<HeaderBytes>(object));
+            EXPECT_EQ(next, object.normal_generation());
             EXPECT_EQ(next, object.generation());
             EXPECT_FALSE(object.is_forwarded());
             EXPECT_TRUE(object.is_non_moving());
-            EXPECT_EQ(0xe4u, state_byte(object) & 0xfc);
+            EXPECT_EQ(0xe4u, state_byte(object));
         }
         EXPECT_EQ(NativeLayoutId::TestOnly, object.native_layout());
         EXPECT_EQ(0x1234beefu, object.property_slot_count());
@@ -201,6 +205,7 @@ TEST(HeapObjectHeaderDeathTest, NormalOnlyAccessorsRejectForwardedHeaders)
     EXPECT_EQ(HeapGenerationState::Young, source.generation());
     EXPECT_FALSE(source.is_non_moving());
     EXPECT_EQ(destination, source.forwarding_target());
+    EXPECT_DEATH((void)source.normal_generation(), "!is_forwarded");
     EXPECT_DEATH(source.make_non_moving(), "!is_forwarded");
     EXPECT_DEATH((void)source.native_layout(), "!is_forwarded");
     EXPECT_DEATH((void)source.property_slot_count(), "!is_forwarded");
@@ -211,19 +216,22 @@ TEST(HeapObjectHeaderDeathTest, NormalOnlyAccessorsRejectForwardedHeaders)
                  "!is_forwarded");
 }
 
-TEST(HeapObjectHeaderDeathTest, GenerationZeroIsInvalidInEitherForm)
+TEST(HeapObjectHeaderDeathTest, InvalidGenerationIsRejectedInEitherForm)
 {
     HeapHeader source(NativeLayoutId::TestOnly);
-    set_state_byte(source, 0);
-    EXPECT_FALSE(source.is_forwarded());
-    EXPECT_DEATH((void)source.generation(), "bits >=");
-    set_state_byte(source, 0x04);
-    EXPECT_FALSE(source.is_forwarded());
-    EXPECT_TRUE(source.is_non_moving());
-    EXPECT_DEATH((void)source.generation(), "bits >=");
+    for(uint8_t invalid: {uint8_t{0}, uint8_t{5}})
+    {
+        EXPECT_DEATH(
+            source.set_generation(static_cast<HeapGenerationState>(invalid)),
+            "valid_generation");
+        auto bytes = std::bit_cast<HeaderBytes>(source);
+        bytes[2] = invalid;
+        std::memcpy(&source, bytes.data(), sizeof(source));
+        EXPECT_DEATH((void)source.generation(), "valid_generation");
+    }
     set_state_byte(source, 0x10);
     EXPECT_TRUE(source.is_forwarded());
-    EXPECT_DEATH((void)source.generation(), "bits >=");
+    EXPECT_DEATH((void)source.generation(), "valid_generation");
 }
 
 TEST(HeapObjectHeaderDeathTest, ForwardingRequiresAMovableSourceAndTaggedTarget)
