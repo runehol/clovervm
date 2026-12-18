@@ -850,7 +850,7 @@ namespace cl
         {
             TValue<Function> thunk =
                 CL_TRY(make_init_only_constructor_thunk_function(
-                    this, Optional<TValue<Function>>::none()));
+                    thread, this, Optional<TValue<Function>>::none()));
             return cache_thunk(thunk);
         }
         if(new_descriptor.is_found() && !init_descriptor.is_found())
@@ -875,7 +875,8 @@ namespace cl
 
             TValue<Function> thunk =
                 CL_TRY(make_new_only_constructor_thunk_function(
-                    this, TValue<Function>::from_value_assumed(new_value)));
+                    thread, this,
+                    TValue<Function>::from_value_assumed(new_value)));
             return cache_thunk(thunk);
         }
         if(new_descriptor.is_found())
@@ -952,8 +953,9 @@ namespace cl
 
         TValue<Function> thunk =
             CL_TRY(make_init_only_constructor_thunk_function(
-                this, Optional<TValue<Function>>::some(
-                          TValue<Function>::from_value_assumed(init_value))));
+                thread, this,
+                Optional<TValue<Function>>::some(
+                    TValue<Function>::from_value_assumed(init_value))));
         return cache_thunk(thunk);
     }
 

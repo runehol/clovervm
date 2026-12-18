@@ -167,11 +167,12 @@ namespace cl
     }
 
     static Expected<CodeObject *>
-    make_init_only_constructor_thunk_code(ClassObject *cls,
+    make_init_only_constructor_thunk_code(ThreadState *thread, ClassObject *cls,
                                           Optional<TValue<Function>> init)
     {
         Scope *local_scope = make_internal_raw<Scope>(nullptr);
-        TValue<String> thunk_name(interned_string(L"<constructor_thunk>"));
+        TValue<String> thunk_name(
+            interned_string(thread, L"<constructor_thunk>"));
         std::optional<CodeObjectBuilder> code_storage;
         CodeObject *init_code = nullptr;
         uint32_t init_n_parameters = 0;
@@ -260,12 +261,13 @@ namespace cl
         return Value::None();
     }
 
-    static Expected<CodeObject *> make_exception_args_initializer_code()
+    static Expected<CodeObject *>
+    make_exception_args_initializer_code(ThreadState *thread)
     {
         CodeObjectBuilder code(
             nullptr, active_vm()->global_builtins_module(),
             make_internal_raw<Scope>(nullptr),
-            interned_string(L"<exception_args_initializer>"));
+            interned_string(thread, L"<exception_args_initializer>"));
         code.n_parameters() = 2;
         code.n_positional_parameters() = 2;
         code.function_signature().n_pos_or_kw_parameters = 2;
@@ -280,11 +282,12 @@ namespace cl
     }
 
     static Expected<TValue<Function>>
-    make_exception_constructor_thunk(ClassObject *cls, TValue<Function> init)
+    make_exception_constructor_thunk(ThreadState *thread, ClassObject *cls,
+                                     TValue<Function> init)
     {
         CodeObjectBuilder code(nullptr, active_vm()->global_builtins_module(),
                                make_internal_raw<Scope>(nullptr),
-                               interned_string(L"<constructor_thunk>"));
+                               interned_string(thread, L"<constructor_thunk>"));
         // Keep the original call shape: binding to __init__ would otherwise
         // lose which arguments were positional, including defaulted values.
         code.n_parameters() = 2;
@@ -294,7 +297,7 @@ namespace cl
         uint32_t class_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(cls)));
         CodeObject *args_initializer =
-            CL_TRY(make_exception_args_initializer_code());
+            CL_TRY(make_exception_args_initializer_code(thread));
         uint32_t args_initializer_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(args_initializer)));
         {
@@ -583,7 +586,7 @@ namespace cl
     }
 
     static Expected<CodeObject *>
-    make_new_only_constructor_thunk_code(ClassObject *cls,
+    make_new_only_constructor_thunk_code(ThreadState *thread, ClassObject *cls,
                                          TValue<Function> new_)
     {
         CodeObject *new_code = new_.extract()->code_object.extract();
@@ -596,7 +599,8 @@ namespace cl
         }
 
         Scope *local_scope = make_internal_raw<Scope>(nullptr);
-        TValue<String> thunk_name(interned_string(L"<constructor_thunk>"));
+        TValue<String> thunk_name(
+            interned_string(thread, L"<constructor_thunk>"));
         CodeObjectBuilder code(new_code->compilation_unit,
                                new_code->get_defining_module(), local_scope,
                                thunk_name);
@@ -632,18 +636,17 @@ namespace cl
             new_defaults, new_signature, L"__new__");
     }
 
-    Expected<TValue<Function>>
-    make_init_only_constructor_thunk_function(ClassObject *cls,
-                                              Optional<TValue<Function>> init)
+    Expected<TValue<Function>> make_init_only_constructor_thunk_function(
+        ThreadState *thread, ClassObject *cls, Optional<TValue<Function>> init)
     {
         if(init.has_value() &&
            (cls->instance_native_layout_id() == NativeLayoutId::Exception ||
             cls->instance_native_layout_id() == NativeLayoutId::StopIteration))
         {
-            return make_exception_constructor_thunk(cls, init.value());
+            return make_exception_constructor_thunk(thread, cls, init.value());
         }
         CodeObject *code =
-            CL_TRY(make_init_only_constructor_thunk_code(cls, init));
+            CL_TRY(make_init_only_constructor_thunk_code(thread, cls, init));
         if(!init.has_value())
         {
             return Expected<TValue<Function>>::ok(
@@ -685,9 +688,8 @@ namespace cl
             Optional<TValue<Tuple>>::some(thunk_defaults)));
     }
 
-    Expected<TValue<Function>>
-    make_new_only_constructor_thunk_function(ClassObject *cls,
-                                             TValue<Function> new_)
+    Expected<TValue<Function>> make_new_only_constructor_thunk_function(
+        ThreadState *thread, ClassObject *cls, TValue<Function> new_)
     {
         // Exact enumerate calls have CPython's vectorcall keyword rules.
         // Keep public __new__ and subclass calls on the ordinary entry point.
@@ -700,7 +702,7 @@ namespace cl
             new_ = active_vm()->enumerate_call_function();
         }
         CodeObject *code =
-            CL_TRY(make_new_only_constructor_thunk_code(cls, new_));
+            CL_TRY(make_new_only_constructor_thunk_code(thread, cls, new_));
         Optional<TValue<Tuple>> defaults =
             new_.extract()->default_parameters.value();
         if(!defaults.has_value())
