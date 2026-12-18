@@ -617,16 +617,18 @@ build-cloverlint/clover-lint -p build-debug
 build-cloverlint/clover-lint -p build-debug src/builtin_types/dict.cpp
 ```
 
-By default the reference validity and write-barrier checks run. Use
-`--write-barriers` for store diagnostics or `--stale-values` for reference
-validity. Check selectors can be combined. The barrier check uses
-safepoint information to model promotion, but omits the safepoint listing.
-The selectors apply only to diagnostic runs, so omit them with `--explain`
-and `--indirect-calls`.
+All three checks run by default. `--checks` accepts comma-separated names
+or `*` globs. A leading `-` disables matches. Patterns apply from left to
+right, including across repeated options. `--list-checks` shows the result
+without a compilation database. The barrier check uses safepoint information
+to model promotion. The safepoint listing is part of the stale-value check
+and is available through `--explain`. Check selection and listing are separate
+from the `--explain` and `--indirect-calls` modes.
 
 ```sh
-build-cloverlint/clover-lint -p build-debug --write-barriers
-build-cloverlint/clover-lint -p build-debug --stale-values
+build-cloverlint/clover-lint --list-checks
+build-cloverlint/clover-lint -p build-debug --checks='-scanner-coverage'
+build-cloverlint/clover-lint -p build-debug --checks='-*,write-barriers'
 ```
 
 Pass 1 reads the entire database to find definitions across translation
@@ -643,18 +645,17 @@ build-cloverlint/clover-lint -p build-debug \
 ### Scanner coverage
 
 ```sh
-build-cloverlint/clover-lint -p build-debug --scanner-coverage
-build-cloverlint/clover-lint -p build-debug --scanner-coverage --stale-values --write-barriers
+build-cloverlint/clover-lint -p build-debug --checks='-*,scanner-coverage'
 ```
 
-This opt-in check parses the native layout descriptor translation unit
+This check parses the native layout descriptor translation unit
 from the compilation database. It reads the constant-evaluated descriptors
 from the registry and uses Clang's record layouts to check that each
 reference-capable `Member<T>` or `MemberHeapPtr<T>` field, including inherited
 fields, occupies an aligned cell inside its registered fixed strong span.
 The summary reports how many registered layouts the check inspected.
-When checks are combined, file arguments select the flow analysis inputs
-and scanner coverage still reads the registry translation unit.
+File arguments select the flow analysis inputs. Scanner coverage always
+reads the registry translation unit, which must be in the compilation database.
 Dynamic spans, custom scanners, layouts with weak visitors, raw pointers,
 and managed fields inside aggregate members are outside this check's coverage.
 
@@ -793,7 +794,7 @@ implemented checks and their assumptions.
       against movable and unknown children.
 - [x] Compare the barrier-only VM scan with the previous 41 store sites.
 
-At `fbc01112`, `--write-barriers` reported 656 warnings at 44 distinct
+At `fbc01112`, the write-barrier check reported 656 warnings at 44 distinct
 source locations across 155 VM C++ translation units. All previous
 locations remained. The three additions were handle allocation, inline
 property initialization and the joined inline/overflow property store.

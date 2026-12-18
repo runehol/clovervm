@@ -3,9 +3,11 @@
 #include "safepoint_analysis.h"
 #include "scanner_coverage.h"
 
+#include <clang-tidy/GlobList.h>
 #include <clang/Tooling/ArgumentsAdjusters.h>
 #include <clang/Tooling/JSONCompilationDatabase.h>
 #include <clang/Tooling/Tooling.h>
+#include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/raw_ostream.h>
 
@@ -21,17 +23,16 @@ int main(int argc, const char **argv)
     namespace tooling = clang::tooling;
     cli::OptionCategory category("CloverLint options");
     cli::opt<std::string> build_dir(
-        "p", cli::Required, cli::cat(category),
+        "p", cli::cat(category),
         cli::desc("Directory containing compile_commands.json"));
     cli::list<std::string> sources(cli::Positional, cli::cat(category),
                                    cli::desc("[source files...]"));
-    cli::opt<bool> stale("stale-values", cli::cat(category),
-                         cli::desc("Check stale values across safepoints"));
-    cli::opt<bool> barriers("write-barriers", cli::cat(category),
-                            cli::desc("Check stores to traced heap slots"));
-    cli::opt<bool> scanner_coverage(
-        "scanner-coverage", cli::cat(category),
-        cli::desc("Check strong fields against registered fixed GC spans"));
+    cli::list<std::string> checks(
+        "checks", cli::cat(category),
+        cli::desc("Comma-separated check globs applied in order (default: *). "
+                  "Prefix a glob with '-' to disable matches"));
+    cli::opt<bool> list_checks("list-checks", cli::cat(category),
+                               cli::desc("List the enabled checks and exit"));
     cli::opt<bool> indirect(
         "indirect-calls", cli::cat(category),
         cli::desc("Inventory indirect calls outside interpreter dispatch"));
@@ -41,19 +42,48 @@ int main(int argc, const char **argv)
     cli::HideUnrelatedOptions(category);
     cli::ParseCommandLineOptions(argc, argv, "CloverLint GC checks\n");
 
-    const bool defaults = !stale && !barriers && !scanner_coverage;
-    if(!defaults && (indirect || !explain.empty()))
+    const bool inspecting = indirect || !explain.empty();
+    if(inspecting && (!checks.empty() || list_checks))
     {
-        llvm::errs() << "clover-lint: check selectors cannot be combined with "
+        llvm::errs() << "clover-lint: --checks and --list-checks cannot be "
+                        "combined with "
                         "--indirect-calls or --explain\n";
         return 1;
     }
-    cloverlint::Selection enabled{.references = defaults || stale,
-                                  .barriers = defaults || barriers};
     if(indirect && !explain.empty())
     {
         llvm::errs() << "clover-lint: --indirect-calls and --explain are "
                         "mutually exclusive\n";
+        return 1;
+    }
+
+    constexpr auto scanner_name = "scanner-coverage";
+    constexpr auto references_name = "stale-values";
+    constexpr auto barriers_name = "write-barriers";
+    const auto patterns = "*," + llvm::join(checks, ",");
+    const clang::tidy::GlobList selected(patterns);
+    if(list_checks)
+    {
+        llvm::outs() << "Enabled checks:\n";
+        for(const auto *name: {scanner_name, references_name, barriers_name})
+            if(selected.contains(name))
+                llvm::outs() << "    " << name << '\n';
+        return 0;
+    }
+    const cloverlint::Selection enabled{
+        .references = !inspecting && selected.contains(references_name),
+        .barriers = !inspecting && selected.contains(barriers_name)};
+    const bool scanner_coverage =
+        !inspecting && selected.contains(scanner_name);
+    if(!inspecting && !enabled.any() && !scanner_coverage)
+    {
+        llvm::errs() << "clover-lint: no checks enabled\n";
+        return 1;
+    }
+    if(build_dir.empty())
+    {
+        llvm::errs()
+            << "clover-lint: -p is required to locate compile_commands.json\n";
         return 1;
     }
 
@@ -95,23 +125,17 @@ int main(int argc, const char **argv)
     if(scanner_coverage)
     {
         std::vector<std::string> registry_sources;
-        const bool use_source_filter = !enabled.any() && !filter.empty();
         for(const auto &file: files)
         {
             const auto path = std::filesystem::path(file);
-            const bool selected =
-                use_source_filter
-                    ? filter.contains(
-                          std::filesystem::weakly_canonical(path).string())
-                    : path.filename() == "native_layout_descriptor.cpp" &&
-                          path.parent_path().filename() == "memory";
-            if(selected)
+            if(path.filename() == "native_layout_descriptor.cpp" &&
+               path.parent_path().filename() == "memory")
                 registry_sources.push_back(file);
         }
         if(registry_sources.size() != 1)
         {
             llvm::errs()
-                << "clover-lint: --scanner-coverage requires one native "
+                << "clover-lint: scanner-coverage requires one native "
                    "layout registry translation unit in the database\n";
             return 1;
         }
@@ -141,7 +165,7 @@ int main(int argc, const char **argv)
                 : cloverlint::collect_calls(tool, graph))
         return status;
     cloverlint::SafepointAnalysis analysis(graph);
-    if(enabled.references)
+    if(enabled.references || !explain.empty())
         for(cloverlint::FunctionId id = 0; id < graph.size(); ++id)
         {
             if(!analysis.may_safepoint(id) ||

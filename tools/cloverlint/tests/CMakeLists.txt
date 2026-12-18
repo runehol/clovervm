@@ -24,7 +24,7 @@ add_test(NAME Driver.UnknownFile COMMAND clover-lint -p . missing.cpp)
 # Without the fixture define the same source produces a preprocessor error.
 set(fixture_flag "-UFIXTURE")
 configure_file(compile_commands.json.in invalid/compile_commands.json @ONLY)
-add_test(NAME Driver.InvalidSource COMMAND clover-lint -p invalid)
+add_test(NAME Driver.InvalidSource COMMAND clover-lint -p invalid --checks=-*,stale-values)
 set_tests_properties(Driver.MissingDatabase Driver.UnknownFile Driver.InvalidSource
     PROPERTIES WILL_FAIL TRUE)
 add_custom_target(check

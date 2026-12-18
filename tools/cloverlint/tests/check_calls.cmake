@@ -1,4 +1,4 @@
-execute_process(COMMAND "${TOOL}" -p . "${SOURCE}"
+execute_process(COMMAND "${TOOL}" -p . --checks=-*,stale-values "${SOURCE}"
     OUTPUT_VARIABLE result COMMAND_ERROR_IS_FATAL ANY)
 foreach(name IN ITEMS "Caller::unsafe_template" "through_member" "managed_branch"
         "construct_member" "construct_default_member" "construct_cross_unit")
