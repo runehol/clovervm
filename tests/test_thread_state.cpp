@@ -7,6 +7,9 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+#include "gc/remembered_set.h"
+#endif
 #include "import_system/module_global.h"
 #include "memory/safepoint_requests.h"
 #include "object_model/class_object.h"
@@ -109,6 +112,27 @@ namespace cl
         EXPECT_EQ(slot + value_ptr_granularity, child.allocate(1));
         EXPECT_NE(slot, parent.allocate(1));
     }
+
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+    TEST(ThreadState, RememberedSetsOutliveTheirThreads)
+    {
+        VirtualMachine vm;
+        const auto *parent =
+            &vm.get_default_thread()->remembered_set_for_testing();
+        const auto *child = &vm.make_new_thread()->remembered_set_for_testing();
+        EXPECT_NE(parent, child);
+        vm.pop_thread_for_testing();
+
+        std::vector<const gc::RememberedSet *> sets;
+        vm.visit_remembered_sets(
+            [&](const gc::RememberedSet &set) { sets.push_back(&set); });
+        ASSERT_EQ(sets.size(), 2u);
+        EXPECT_EQ(sets[0], parent);
+        EXPECT_EQ(sets[1], child);
+        EXPECT_TRUE(sets[0]->empty());
+        EXPECT_TRUE(sets[1]->empty());
+    }
+#endif
 
     TEST(ThreadState, OnlyMutatorHeapsChargeTheCollectionBudget)
     {

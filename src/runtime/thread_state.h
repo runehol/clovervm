@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 
+#include "build_config.h"
 #include "jit/transition_executor.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_construction.h"
@@ -24,6 +25,11 @@
 
 namespace cl
 {
+    namespace gc
+    {
+        class RememberedSet;
+    }
+
     namespace jit
     {
         class CodeCache;
@@ -453,6 +459,12 @@ namespace cl
             CompileContinuationInfo *compile_continuation_info = nullptr);
 
         BumpHeap &young_heap_for_testing() { return *young_heap_; }
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        const gc::RememberedSet &remembered_set_for_testing() const
+        {
+            return *remembered_set_;
+        }
+#endif
         VirtualMachine *get_machine() const { return machine; }
         jit::CodeCache &code_cache() const
         {
@@ -508,6 +520,9 @@ namespace cl
 
         BumpHeap *young_heap_;
         StableHeap *stable_heap_;
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        gc::RememberedSet *remembered_set_;
+#endif
         std::array<ClassObject *, static_cast<size_t>(NativeLayoutId::Count)>
             class_for_native_layouts = {};
         Shape *exact_string_shape_ = nullptr;

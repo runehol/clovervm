@@ -16,6 +16,7 @@
 #include <absl/container/flat_hash_map.h>
 
 #include "api/clover_entry.h"
+#include "build_config.h"
 #include "builtin_types/intern_store.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
@@ -46,6 +47,7 @@ namespace cl
     namespace gc
     {
         class CloverHeapAdapter;
+        class RememberedSet;
     }  // namespace gc
 
     class ThreadState;
@@ -135,6 +137,15 @@ namespace cl
 
         SlabPool &get_slab_pool() { return slab_pool; }
         BumpHeap &old_heap_for_testing() { return old_heap; }
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        template <typename Visitor> void visit_remembered_sets(Visitor &&visit)
+        {
+            for(const auto &set: remembered_sets_)
+            {
+                visit(*set);
+            }
+        }
+#endif
         size_t immortal_bytes_reserved_for_testing();
 
         template <typename Source>
@@ -465,6 +476,9 @@ namespace cl
         jit::CodeCache *make_code_cache();
         BumpHeap *make_young_heap();
         StableHeap *make_stable_heap();
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        gc::RememberedSet *make_remembered_set();
+#endif
         std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();
         void trace_roots(gc::CloverHeapAdapter &adapter);
@@ -519,6 +533,10 @@ namespace cl
         // Thread exit leaves its allocations available to future collections.
         std::vector<std::unique_ptr<BumpHeap>> young_heaps;
         std::vector<std::unique_ptr<StableHeap>> stable_heaps;
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        // Retain each thread's records in the VM inventory after thread exit.
+        std::vector<std::unique_ptr<gc::RememberedSet>> remembered_sets_;
+#endif
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;
         // Populated only during builtin registration; immutable afterward.

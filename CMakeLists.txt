@@ -51,6 +51,8 @@ option(CLOVERVM_BUILD_BENCHMARK
        "Build the benchmark binary as part of the default target" ON)
 option(CLOVERVM_ENABLE_JIT
        "Enable JIT compilation during ordinary program execution" OFF)
+option(CLOVERVM_ENABLE_GENERATIONAL_GC
+       "Enable generational GC infrastructure" OFF)
 
 if(CLOVERVM_ENABLE_JIT AND
    NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")

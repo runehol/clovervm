@@ -6,6 +6,9 @@
 #include "api/extension_handle.h"
 #include "bootstrap/builtins.h"
 #include "build_config.h"
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+#include "gc/remembered_set.h"
+#endif
 #include "builtin_types/bool.h"
 #include "builtin_types/bytearray.h"
 #include "builtin_types/bytes.h"
@@ -654,6 +657,15 @@ namespace cl
                 std::make_unique<StableHeap>(slab_pool, &allocation_pressure_))
             .get();
     }
+
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+    gc::RememberedSet *VirtualMachine::make_remembered_set()
+    {
+        return remembered_sets_
+            .emplace_back(std::make_unique<gc::RememberedSet>())
+            .get();
+    }
+#endif
 
     std::vector<StableHeap *> VirtualMachine::stable_heap_inventory() const
     {
