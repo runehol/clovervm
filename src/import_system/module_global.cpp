@@ -183,7 +183,8 @@ namespace cl
         __builtin_unreachable();
     }
 
-    bool store_module_global_from_plan(ModuleObject *module,
+    bool store_module_global_from_plan(ThreadState *thread,
+                                       ModuleObject *module,
                                        const ModuleGlobalMutationPlan &plan,
                                        Value value)
     {
@@ -192,7 +193,7 @@ namespace cl
         {
             case ModuleGlobalMutationPlanKind::StoreExisting:
                 store_module_global_from_store_existing_plan(
-                    active_thread(), plan.store_existing_plan, value);
+                    thread, plan.store_existing_plan, value);
                 return true;
             case ModuleGlobalMutationPlanKind::AddOwnProperty:
                 {
@@ -201,7 +202,7 @@ namespace cl
                     assert(plan.storage_location.kind == StorageKind::Inline);
                     module->set_shape(plan.next_shape);
                     module->write_empty_storage_location(
-                        active_thread(), plan.storage_location, value);
+                        thread, plan.storage_location, value);
                     return true;
                 }
             case ModuleGlobalMutationPlanKind::DeleteOwnProperty:
@@ -241,7 +242,8 @@ namespace cl
         {
             return false;
         }
-        return store_module_global_from_plan(module, descriptor.plan, value);
+        return store_module_global_from_plan(active_thread(), module,
+                                             descriptor.plan, value);
     }
 
     bool delete_module_global(ModuleObject *module, TValue<String> name)

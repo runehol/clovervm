@@ -3563,8 +3563,8 @@ namespace cl
         {
             cache.populate(descriptor);
         }
-        bool stored =
-            store_module_global_from_plan(module, descriptor.plan, accumulator);
+        bool stored = store_module_global_from_plan(
+            thread, module, descriptor.plan, accumulator);
         if(unlikely(!stored))
         {
             MUSTTAIL return module_global_assignment_error(ARGS);

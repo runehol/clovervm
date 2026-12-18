@@ -211,8 +211,8 @@ TEST(ModuleGlobal, StoreExistingModuleSlotIsCacheableAndDoesNotInvalidate)
     ValidityCell *cell = descriptor.lookup_validity_cell;
     ASSERT_TRUE(cell->is_valid());
 
-    EXPECT_TRUE(store_module_global_from_plan(module, descriptor.plan,
-                                              Value::from_smi(2)));
+    EXPECT_TRUE(store_module_global_from_plan(
+        context.thread(), module, descriptor.plan, Value::from_smi(2)));
 
     EXPECT_TRUE(cell->is_valid());
     EXPECT_EQ(Value::from_smi(2), module->get_own_property(global_name));
@@ -243,8 +243,8 @@ TEST(ModuleGlobal, StoreBuiltinsBindingIsUncacheableAndInvalidatesBindingCell)
               descriptor.plan.kind);
     EXPECT_EQ(nullptr, descriptor.lookup_validity_cell);
 
-    EXPECT_TRUE(store_module_global_from_plan(module, descriptor.plan,
-                                              Value::from_smi(4)));
+    EXPECT_TRUE(store_module_global_from_plan(
+        context.thread(), module, descriptor.plan, Value::from_smi(4)));
 
     EXPECT_TRUE(globals_cell->is_valid());
     EXPECT_FALSE(builtins_cell->is_valid());

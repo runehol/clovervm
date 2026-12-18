@@ -33,7 +33,8 @@ namespace cl
             thread, plan.storage_location(), value);
     }
 
-    bool store_module_global_from_plan(ModuleObject *module,
+    bool store_module_global_from_plan(ThreadState *thread,
+                                       ModuleObject *module,
                                        const ModuleGlobalMutationPlan &plan,
                                        Value value);
     bool delete_module_global_from_plan(ModuleObject *module,
