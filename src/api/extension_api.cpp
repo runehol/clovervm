@@ -708,7 +708,7 @@ extern "C" CL_EXPORT clover_handle clover_dict_copy(clover_context *ctx,
     {
         return clover_propagate_error(ctx);
     }
-    return cl::allocate_handle(ctx, unwrapped->copy().raw_value());
+    return cl::allocate_handle(ctx, unwrapped->copy(ctx->thread).raw_value());
 }
 
 extern "C" CL_EXPORT clover_status clover_dict_size(clover_context *ctx,

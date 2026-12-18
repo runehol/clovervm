@@ -23,16 +23,18 @@
 namespace cl
 {
 
-    static TValue<SMI> string_keyed_hash(TValue<String> key)
+    static TValue<SMI> string_keyed_hash(ThreadState *thread,
+                                         TValue<String> key)
     {
-        assert(is_exact_string(active_thread(), key.raw_value()));
+        assert(is_exact_string(thread, key.raw_value()));
         return string_hash_normalized(key);
     }
 
-    static bool string_keyed_equal(TValue<String> a, TValue<String> b)
+    static bool string_keyed_equal(ThreadState *thread, TValue<String> a,
+                                   TValue<String> b)
     {
-        assert(is_exact_string(active_thread(), a.raw_value()));
-        assert(is_exact_string(active_thread(), b.raw_value()));
+        assert(is_exact_string(thread, a.raw_value()));
+        assert(is_exact_string(thread, b.raw_value()));
         return string_eq(a, b);
     }
 
@@ -49,12 +51,11 @@ namespace cl
     {
     }
 
-    Dict::Dict(ClassObject *cls, const Dict &other)
+    Dict::Dict(ClassObject *cls, ThreadState *thread, const Dict &other)
         : Object(cls, native_layout),
           hash_table(this, min_table_size, not_present), n_valid_entries(0),
           table_generation_(TValue<SMI>::from_smi(0))
     {
-        ThreadState *thread = active_thread();
         if(!is_exact_dict_string_key_shape(thread, &other))
         {
             promote_to_general_shape(thread);
@@ -84,7 +85,7 @@ namespace cl
         }
 
         TValue<String> string_key = TValue<String>::from_value_unchecked(key);
-        int32_t entry_idx = *dict->find_entry(string_key);
+        int32_t entry_idx = *dict->find_entry(thread, string_key);
         if(entry_idx >= 0)
         {
             assert(static_cast<size_t>(entry_idx) < dict->entries.size());
@@ -92,7 +93,7 @@ namespace cl
             return {true, dict->entries[entry_idx].value};
         }
 
-        dict->string_keyed_insert(string_key, default_value);
+        dict->string_keyed_insert(thread, string_key, default_value);
         return {true, default_value};
     }
 
@@ -109,7 +110,7 @@ namespace cl
         }
 
         int32_t *entry =
-            dict->find_entry(TValue<String>::from_value_unchecked(key));
+            dict->find_entry(thread, TValue<String>::from_value_unchecked(key));
         int32_t entry_idx = *entry;
         if(entry_idx < 0)
         {
@@ -220,14 +221,15 @@ namespace cl
         return make_object_value<DictKeyIterator>(dict).raw_value();
     }
 
-    static Value require_dict_receiver(Value self, const wchar_t *method_name)
+    static Value require_dict_receiver(ThreadState *thread, Value self,
+                                       const wchar_t *method_name)
     {
         if(!has_native_layout<Dict>(self))
         {
             std::wstring message = L"dict.";
             message += method_name;
             message += L" expects a dict receiver";
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", message.c_str());
         }
         return Value::None();
@@ -235,15 +237,15 @@ namespace cl
 
     static Value native_dict_clear(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_dict_receiver(self, L"clear"));
+        CL_PROPAGATE_EXCEPTION(require_dict_receiver(thread, self, L"clear"));
         self.get_ptr<Dict>()->clear();
         return Value::None();
     }
 
     static Value native_dict_copy(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_dict_receiver(self, L"copy"));
-        return self.get_ptr<Dict>()->copy().raw_value();
+        CL_PROPAGATE_EXCEPTION(require_dict_receiver(thread, self, L"copy"));
+        return self.get_ptr<Dict>()->copy(thread).raw_value();
     }
 
     static Value trusted_dict_getitem_str_handler(ThreadState *thread,
@@ -358,32 +360,32 @@ namespace cl
 
     static Value native_dict_keys(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_dict_receiver(self, L"keys"));
+        CL_PROPAGATE_EXCEPTION(require_dict_receiver(thread, self, L"keys"));
         return self.get_ptr<Dict>()->keys();
     }
 
     static Value native_dict_values(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_dict_receiver(self, L"values"));
+        CL_PROPAGATE_EXCEPTION(require_dict_receiver(thread, self, L"values"));
         return self.get_ptr<Dict>()->values();
     }
 
     static Value native_dict_items(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_dict_receiver(self, L"items"));
+        CL_PROPAGATE_EXCEPTION(require_dict_receiver(thread, self, L"items"));
         return self.get_ptr<Dict>()->items();
     }
 
     static Value native_dict_popitem(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_dict_receiver(self, L"popitem"));
+        CL_PROPAGATE_EXCEPTION(require_dict_receiver(thread, self, L"popitem"));
         return self.get_ptr<Dict>()->popitem(thread);
     }
 
     static Value native_dict_update(ThreadState *thread, Value self,
                                     Value other)
     {
-        CL_PROPAGATE_EXCEPTION(require_dict_receiver(self, L"update"));
+        CL_PROPAGATE_EXCEPTION(require_dict_receiver(thread, self, L"update"));
         if(other == Value::None())
         {
             return Value::None();
@@ -1828,12 +1830,15 @@ namespace cl
             StorageLocation location =
                 dict_class->get_shape()->resolve_present_property(method_name);
             assert(location.is_found());
-            dict_class->write_storage_location(active_thread(), location,
-                                               function);
+            dict_class->write_storage_location(vm->get_default_thread(),
+                                               location, function);
         }
     }
 
-    TValue<Dict> Dict::copy() const { return make_object_value<Dict>(*this); }
+    TValue<Dict> Dict::copy(ThreadState *thread) const
+    {
+        return thread->make_object_value<Dict>(thread, *this);
+    }
 
     Value Dict::keys()
     {
@@ -1920,7 +1925,7 @@ namespace cl
             if(can_use_string_keyed_dict(thread, dst, entry.key))
             {
                 dst->string_keyed_insert(
-                    TValue<String>::from_value_unchecked(entry.key),
+                    thread, TValue<String>::from_value_unchecked(entry.key),
                     entry.value);
                 continue;
             }
@@ -1952,7 +1957,7 @@ namespace cl
             if(can_use_string_keyed_dict(thread, dst, key))
             {
                 dst->string_keyed_insert(
-                    TValue<String>::from_value_unchecked(key), fill);
+                    thread, TValue<String>::from_value_unchecked(key), fill);
                 continue;
             }
             StackRoot<> live_key(thread, key);
@@ -2058,7 +2063,7 @@ namespace cl
         if(can_use_string_keyed_dict(thread, this, key))
         {
             auto str = TValue<String>::from_value_unchecked(key);
-            ItemResult result = string_keyed_get_if_present(str);
+            ItemResult result = string_keyed_get_if_present(thread, str);
             if(result.found)
                 return Expected<Value>::ok(result.value);
             return Expected<Value>::from_value_unchecked(
@@ -2075,7 +2080,8 @@ namespace cl
         if(can_use_string_keyed_dict(thread, this, key))
         {
             auto str = TValue<String>::from_value_unchecked(key);
-            return Expected<ItemResult>::ok(string_keyed_get_if_present(str));
+            return Expected<ItemResult>::ok(
+                string_keyed_get_if_present(thread, str));
         }
         StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
         StackRoot<> live_key(thread, key);
@@ -2089,7 +2095,7 @@ namespace cl
         if(can_use_string_keyed_dict(thread, this, key))
         {
             auto str = TValue<String>::from_value_unchecked(key);
-            ItemResult result = string_keyed_get_if_present(str);
+            ItemResult result = string_keyed_get_if_present(thread, str);
             return Expected<Value>::ok(result.found ? result.value
                                                     : default_value);
         }
@@ -2105,7 +2111,7 @@ namespace cl
         if(can_use_string_keyed_dict(thread, this, key))
         {
             auto str = TValue<String>::from_value_unchecked(key);
-            string_keyed_insert(str, value);
+            string_keyed_insert(thread, str, value);
             return Expected<void>::ok();
         }
         StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
@@ -2120,7 +2126,7 @@ namespace cl
         if(can_use_string_keyed_dict(thread, this, key))
         {
             auto str = TValue<String>::from_value_unchecked(key);
-            if(string_keyed_delete(str).is_exception_marker())
+            if(string_keyed_delete(thread, str).is_exception_marker())
                 return Expected<void>::propagate_exception();
             return Expected<void>::ok();
         }
@@ -2134,7 +2140,7 @@ namespace cl
         if(can_use_string_keyed_dict(thread, this, key))
         {
             auto str = TValue<String>::from_value_unchecked(key);
-            return Expected<bool>::ok(string_keyed_contains(str));
+            return Expected<bool>::ok(string_keyed_contains(thread, str));
         }
         StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
         StackRoot<> live_key(thread, key);
@@ -2187,7 +2193,7 @@ namespace cl
         {
             auto str = TValue<String>::from_value_unchecked(key);
             return Expected<SetDefaultResult>::ok(
-                string_keyed_setdefault(str, default_value));
+                string_keyed_setdefault(thread, str, default_value));
         }
         StackRoot<TValue<Dict>> self(thread, TValue<Dict>::from_oop(this));
         StackRoot<> live_key(thread, key);
@@ -2232,9 +2238,10 @@ namespace cl
         return setdefault(thread, key.raw_value(), default_value);
     }
 
-    Dict::ItemResult Dict::string_keyed_get_if_present(TValue<String> key) const
+    Dict::ItemResult Dict::string_keyed_get_if_present(ThreadState *thread,
+                                                       TValue<String> key) const
     {
-        int32_t idx = *find_entry(key);
+        int32_t idx = *find_entry(thread, key);
         if(idx < 0)
             return {Value::None(), false};
         return {entries[idx].value, true};
@@ -2243,7 +2250,7 @@ namespace cl
     Dict::ItemResult Dict::string_keyed_pop_if_present(ThreadState *thread,
                                                        TValue<String> key)
     {
-        int32_t *entry = find_entry(key);
+        int32_t *entry = find_entry(thread, key);
         int32_t idx = *entry;
         if(idx < 0)
             return {Value::None(), false};
@@ -2255,13 +2262,14 @@ namespace cl
         return {result.value(), true};
     }
 
-    Dict::SetDefaultResult Dict::string_keyed_setdefault(TValue<String> key,
+    Dict::SetDefaultResult Dict::string_keyed_setdefault(ThreadState *thread,
+                                                         TValue<String> key,
                                                          Value default_value)
     {
-        int32_t idx = *find_entry(key);
+        int32_t idx = *find_entry(thread, key);
         if(idx >= 0)
             return {entries[idx].value, true};
-        string_keyed_insert(key, default_value);
+        string_keyed_insert(thread, key, default_value);
         return {default_value, false};
     }
 
@@ -2477,7 +2485,7 @@ namespace cl
         {
             auto str = TValue<String>::from_value_unchecked(key_value);
             return Expected<ItemResult>::ok(
-                dict->string_keyed_get_if_present(str));
+                dict->string_keyed_get_if_present(thread, str));
         }
         dict->maybe_promote_to_general_shape(thread);
         key_value.assert_not_vm_sentinel();
@@ -2513,7 +2521,7 @@ namespace cl
         if(can_use_string_keyed_dict(thread, dict, key_value))
         {
             auto str = TValue<String>::from_value_unchecked(key_value);
-            dict->string_keyed_insert(str, value.value());
+            dict->string_keyed_insert(thread, str, value.value());
             return Expected<void>::ok();
         }
         dict->maybe_promote_to_general_shape(thread);
@@ -2533,7 +2541,7 @@ namespace cl
         if(can_use_string_keyed_dict(thread, dict, key_value))
         {
             auto str = TValue<String>::from_value_unchecked(key_value);
-            if(dict->string_keyed_delete(str).is_exception_marker())
+            if(dict->string_keyed_delete(thread, str).is_exception_marker())
                 return Expected<void>::propagate_exception();
             return Expected<void>::ok();
         }
@@ -2565,7 +2573,7 @@ namespace cl
         if(can_use_string_keyed_dict(thread, dict, key_value))
         {
             auto str = TValue<String>::from_value_unchecked(key_value);
-            return Expected<bool>::ok(dict->string_keyed_contains(str));
+            return Expected<bool>::ok(dict->string_keyed_contains(thread, str));
         }
         dict->maybe_promote_to_general_shape(thread);
         key_value.assert_not_vm_sentinel();
@@ -2638,8 +2646,8 @@ namespace cl
         if(can_use_string_keyed_dict(thread, dict, key_value))
         {
             auto str = TValue<String>::from_value_unchecked(key_value);
-            return Expected<SetDefaultResult>::ok(
-                dict->string_keyed_setdefault(str, default_value.value()));
+            return Expected<SetDefaultResult>::ok(dict->string_keyed_setdefault(
+                thread, str, default_value.value()));
         }
         dict->maybe_promote_to_general_shape(thread);
         key_value.assert_not_vm_sentinel();
@@ -2686,26 +2694,30 @@ namespace cl
         return Expected<void>::ok();
     }
 
-    const int32_t *Dict::find_entry(TValue<String> key) const
+    const int32_t *Dict::find_entry(ThreadState *thread,
+                                    TValue<String> key) const
     {
-        return find_entry_with_provided_hash(key, string_keyed_hash(key));
+        return find_entry_with_provided_hash(thread, key,
+                                             string_keyed_hash(thread, key));
     }
 
-    int32_t *Dict::find_entry(TValue<String> key)
+    int32_t *Dict::find_entry(ThreadState *thread, TValue<String> key)
     {
-        return find_entry_with_provided_hash(key, string_keyed_hash(key));
+        return find_entry_with_provided_hash(thread, key,
+                                             string_keyed_hash(thread, key));
     }
 
-    int32_t *Dict::find_entry_with_provided_hash(TValue<String> key,
+    int32_t *Dict::find_entry_with_provided_hash(ThreadState *thread,
+                                                 TValue<String> key,
                                                  TValue<SMI> hash_smi)
     {
         const Dict *self = this;
         return const_cast<int32_t *>(
-            self->find_entry_with_provided_hash(key, hash_smi));
+            self->find_entry_with_provided_hash(thread, key, hash_smi));
     }
 
     const int32_t *
-    Dict::find_entry_with_provided_hash(TValue<String> key,
+    Dict::find_entry_with_provided_hash(ThreadState *thread, TValue<String> key,
                                         TValue<SMI> hash_smi) const
     {
         uint64_t hash = hash_smi.extract();
@@ -2731,8 +2743,9 @@ namespace cl
                 hash_idx = (hash_idx + 1) & hash_table_size_m1;
                 continue;
             }
-            if(string_keyed_equal(key, TValue<String>::from_value_unchecked(
-                                           entries[entry_idx].key)))
+            if(string_keyed_equal(thread, key,
+                                  TValue<String>::from_value_unchecked(
+                                      entries[entry_idx].key)))
             {
                 return &hash_table[hash_idx];
             }
@@ -2741,9 +2754,10 @@ namespace cl
         }
     }
 
-    Value Dict::string_keyed_lookup(TValue<String> key) const
+    Value Dict::string_keyed_lookup(ThreadState *thread,
+                                    TValue<String> key) const
     {
-        const int32_t *iidx = find_entry(key);
+        const int32_t *iidx = find_entry(thread, key);
         int32_t idx = *iidx;
         if(idx >= 0)
         {
@@ -2753,12 +2767,12 @@ namespace cl
                 return e.value;
             }
         }
-        return dict_missing_key_error(active_thread(), key.raw_value());
+        return dict_missing_key_error(thread, key.raw_value());
     }
 
-    Value Dict::string_keyed_delete(TValue<String> key)
+    Value Dict::string_keyed_delete(ThreadState *thread, TValue<String> key)
     {
-        int32_t *iidx = find_entry(key);
+        int32_t *iidx = find_entry(thread, key);
         int32_t idx = *iidx;
         if(idx >= 0)
         {
@@ -2768,22 +2782,23 @@ namespace cl
             --n_valid_entries;
             return Value::None();
         }
-        return dict_missing_key_error(active_thread(), key.raw_value());
+        return dict_missing_key_error(thread, key.raw_value());
     }
 
-    void Dict::string_keyed_insert(TValue<String> key, Value value)
+    void Dict::string_keyed_insert(ThreadState *thread, TValue<String> key,
+                                   Value value)
     {
         value.assert_not_vm_sentinel();
 
-        TValue<SMI> hash = string_keyed_hash(key);
-        int32_t *entry = find_entry_with_provided_hash(key, hash);
+        TValue<SMI> hash = string_keyed_hash(thread, key);
+        int32_t *entry = find_entry_with_provided_hash(thread, key, hash);
         int32_t idx = *entry;
         if(idx < 0)
         {
             if(needs_resize_for_insert())
             {
                 grow();
-                entry = find_entry_with_provided_hash(key, hash);
+                entry = find_entry_with_provided_hash(thread, key, hash);
             }
             idx = entries.size();
             *entry = idx;
@@ -2797,13 +2812,14 @@ namespace cl
         }
     }
 
-    bool Dict::string_keyed_insert_if_absent(TValue<String> key, Value value)
+    bool Dict::string_keyed_insert_if_absent(ThreadState *thread,
+                                             TValue<String> key, Value value)
     {
-        assert(is_exact_dict_string_key_shape(active_thread(), this));
+        assert(is_exact_dict_string_key_shape(thread, this));
         value.assert_not_vm_sentinel();
 
-        TValue<SMI> hash = string_keyed_hash(key);
-        int32_t *entry = find_entry_with_provided_hash(key, hash);
+        TValue<SMI> hash = string_keyed_hash(thread, key);
+        int32_t *entry = find_entry_with_provided_hash(thread, key, hash);
         if(*entry >= 0)
         {
             return false;
@@ -2811,22 +2827,23 @@ namespace cl
         if(needs_resize_for_insert())
         {
             grow();
-            entry = find_entry_with_provided_hash(key, hash);
+            entry = find_entry_with_provided_hash(thread, key, hash);
         }
         write_new_at_slot(static_cast<size_t>(entry - hash_table.data()), hash,
                           key.raw_value(), value);
         return true;
     }
 
-    Optional<TValue<String>> Dict::merge_string_keyed_unique(const Dict *source)
+    Optional<TValue<String>>
+    Dict::merge_string_keyed_unique(ThreadState *thread, const Dict *source)
     {
-        assert(is_exact_dict_string_key_shape(active_thread(), this));
-        assert(is_exact_dict_string_key_shape(active_thread(), source));
+        assert(is_exact_dict_string_key_shape(thread, this));
+        assert(is_exact_dict_string_key_shape(thread, source));
         for(EntryView entry: *source)
         {
             TValue<String> key =
                 TValue<String>::from_value_unchecked(entry.key);
-            if(!string_keyed_insert_if_absent(key, entry.value))
+            if(!string_keyed_insert_if_absent(thread, key, entry.value))
             {
                 return Optional<TValue<String>>::some(key);
             }
@@ -2834,9 +2851,10 @@ namespace cl
         return Optional<TValue<String>>::none();
     }
 
-    bool Dict::string_keyed_contains(TValue<String> key) const
+    bool Dict::string_keyed_contains(ThreadState *thread,
+                                     TValue<String> key) const
     {
-        return *find_entry(key) >= 0;
+        return *find_entry(thread, key) >= 0;
     }
 
     void Dict::clear()

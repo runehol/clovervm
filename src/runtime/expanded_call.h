@@ -66,18 +66,19 @@ namespace cl
     };
 
     // The keyword transport must have exact string-keyed dict storage.
-    bool expanded_call_cached_plan_matches(const ExpandedCallCachedPlan &cached,
+    bool expanded_call_cached_plan_matches(ThreadState *thread,
+                                           const ExpandedCallCachedPlan &cached,
                                            uint32_t positional_count,
                                            TValue<Dict> keywords);
 
-    std::unique_ptr<ExpandedCallCachedPlan>
-    make_expanded_call_cache_entry(uint32_t positional_count,
-                                   TValue<Dict> keywords,
-                                   ExpandedCallBindingPlan &&plan);
+    std::unique_ptr<ExpandedCallCachedPlan> make_expanded_call_cache_entry(
+        ThreadState *thread, uint32_t positional_count, TValue<Dict> keywords,
+        ExpandedCallBindingPlan &&plan);
 
     // The caller roots the transport and function during binding.
     [[nodiscard]] Expected<ExpandedCallBindingPlan>
-    build_expanded_call_binding_plan(TValue<Function> function,
+    build_expanded_call_binding_plan(ThreadState *thread,
+                                     TValue<Function> function,
                                      uint32_t positional_count,
                                      TValue<Dict> keywords);
 

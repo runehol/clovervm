@@ -1779,6 +1779,7 @@ namespace cl
                     if(cache.keyword_dest_regs[idx] == KeywordDestKwargsDict)
                     {
                         kwargs->string_keyed_insert(
+                            thread,
                             TValue<String>::from_value_unchecked(
                                 names.extract()->item_unchecked(idx)),
                             fp[first_kw_value_reg - int32_t(idx)]);
@@ -1868,8 +1869,9 @@ namespace cl
         }
         else if(CacheUse == ExpandedCallCacheUse::CallSite &&
                 cache.binding_plan != nullptr &&
-                expanded_call_cached_plan_matches(
-                    *cache.binding_plan, uint32_t(positional.size()), keywords))
+                expanded_call_cached_plan_matches(thread, *cache.binding_plan,
+                                                  uint32_t(positional.size()),
+                                                  keywords))
         {
             apply_expanded_call_binding_plan(thread, function.value(),
                                              positional, keywords,
@@ -1879,13 +1881,15 @@ namespace cl
         {
             ExpandedCallBindingPlan plan =
                 CL_TRY(build_expanded_call_binding_plan(
-                    function.value(), uint32_t(positional.size()), keywords));
+                    thread, function.value(), uint32_t(positional.size()),
+                    keywords));
             const ExpandedCallBindingPlan *binding_plan = &plan;
             if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
             {
                 assert(cache.guard.kind != CallTargetGuardKind::Empty);
                 cache.binding_plan = make_expanded_call_cache_entry(
-                    uint32_t(positional.size()), keywords, std::move(plan));
+                    thread, uint32_t(positional.size()), keywords,
+                    std::move(plan));
                 binding_plan = &cache.binding_plan->plan;
             }
             apply_expanded_call_binding_plan(thread, function.value(),
@@ -5277,7 +5281,7 @@ namespace cl
             if(is_exact_string(thread, fp[key_reg]))
             {
                 bool inserted = dict->string_keyed_insert_if_absent(
-                    TValue<String>::from_value_unchecked(fp[key_reg]),
+                    thread, TValue<String>::from_value_unchecked(fp[key_reg]),
                     fp[value_reg]);
                 fp[result_reg] = inserted ? Value::True() : Value::False();
                 accumulator = Value::True();
@@ -5338,7 +5342,8 @@ namespace cl
         }
         if(copy_source)
         {
-            fp[dict_reg] = accumulator.get_ptr<Dict>()->copy().raw_value();
+            fp[dict_reg] =
+                accumulator.get_ptr<Dict>()->copy(thread).raw_value();
             accumulator = Value::None();
             START(3);
             COMPLETE();
@@ -5376,7 +5381,7 @@ namespace cl
         {
             Optional<TValue<String>> duplicate =
                 destination->merge_string_keyed_unique(
-                    accumulator.get_ptr<Dict>());
+                    thread, accumulator.get_ptr<Dict>());
             if(duplicate.has_value())
             {
                 accumulator = raise_duplicate_call_keyword(
@@ -5415,7 +5420,8 @@ namespace cl
         if(destination->get_shape() ==
            thread->get_exact_dict_string_key_shape())
         {
-            if(!destination->string_keyed_insert_if_absent(key, fp[value_reg]))
+            if(!destination->string_keyed_insert_if_absent(thread, key,
+                                                           fp[value_reg]))
             {
                 accumulator =
                     raise_duplicate_call_keyword(thread, fp[callable_reg], key);

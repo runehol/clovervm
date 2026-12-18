@@ -87,7 +87,7 @@ namespace cl
 
         explicit Dict(ClassObject *cls);
 
-        Dict(ClassObject *cls, const Dict &other);
+        Dict(ClassObject *cls, ThreadState *thread, const Dict &other);
 
         [[nodiscard]] Expected<Value> get_item(ThreadState *thread, Value key);
         [[nodiscard]] Expected<ItemResult>
@@ -165,7 +165,7 @@ namespace cl
         bool entry_at(size_t idx, EntryView &out) const;
 
         void clear();
-        [[nodiscard]] TValue<Dict> copy() const;
+        [[nodiscard]] TValue<Dict> copy(ThreadState *thread) const;
         [[nodiscard]] Value keys();
         [[nodiscard]] Value values();
         [[nodiscard]] Value items();
@@ -190,16 +190,21 @@ namespace cl
         // dictionaries whose shape and contents are known string-keyed, or for
         // trusted handlers after exact receiver/key guards. Python-visible dict
         // operations must use the semantic APIs above.
-        [[nodiscard]] Value string_keyed_lookup(TValue<String> key) const;
-        void string_keyed_insert(TValue<String> key, Value value);
+        [[nodiscard]] Value string_keyed_lookup(ThreadState *thread,
+                                                TValue<String> key) const;
+        void string_keyed_insert(ThreadState *thread, TValue<String> key,
+                                 Value value);
         // Report duplicates without replacing their key or value. Merge keeps
         // the inserted prefix and returns the conflicting source key.
-        [[nodiscard]] bool string_keyed_insert_if_absent(TValue<String> key,
+        [[nodiscard]] bool string_keyed_insert_if_absent(ThreadState *thread,
+                                                         TValue<String> key,
                                                          Value value);
         [[nodiscard]] Optional<TValue<String>>
-        merge_string_keyed_unique(const Dict *source);
-        [[nodiscard]] Value string_keyed_delete(TValue<String> key);
-        bool string_keyed_contains(TValue<String> key) const;
+        merge_string_keyed_unique(ThreadState *thread, const Dict *source);
+        [[nodiscard]] Value string_keyed_delete(ThreadState *thread,
+                                                TValue<String> key);
+        bool string_keyed_contains(ThreadState *thread,
+                                   TValue<String> key) const;
 
     private:
         constexpr static uint32_t max_load_nom = 3;
@@ -208,12 +213,14 @@ namespace cl
         constexpr static int32_t not_present = -1;
         constexpr static size_t min_table_size = 16;
 
-        const int32_t *find_entry(TValue<String> key) const;
+        const int32_t *find_entry(ThreadState *thread,
+                                  TValue<String> key) const;
         const int32_t *
-        find_entry_with_provided_hash(TValue<String> key,
+        find_entry_with_provided_hash(ThreadState *thread, TValue<String> key,
                                       TValue<SMI> hash_smi) const;
-        int32_t *find_entry(TValue<String> key);
-        int32_t *find_entry_with_provided_hash(TValue<String> key,
+        int32_t *find_entry(ThreadState *thread, TValue<String> key);
+        int32_t *find_entry_with_provided_hash(ThreadState *thread,
+                                               TValue<String> key,
                                                TValue<SMI> hash_smi);
 
         struct Probe
@@ -348,10 +355,12 @@ namespace cl
         insert_with_known_hash(ThreadState *thread, Borrowed<TValue<Dict>> self,
                                Borrowed<> key, Borrowed<> value,
                                TValue<SMI> hash);
-        ItemResult string_keyed_get_if_present(TValue<String> key) const;
+        ItemResult string_keyed_get_if_present(ThreadState *thread,
+                                               TValue<String> key) const;
         ItemResult string_keyed_pop_if_present(ThreadState *thread,
                                                TValue<String> key);
-        SetDefaultResult string_keyed_setdefault(TValue<String> key,
+        SetDefaultResult string_keyed_setdefault(ThreadState *thread,
+                                                 TValue<String> key,
                                                  Value default_value);
         void promote_to_general_shape(ThreadState *thread);
         void maybe_promote_to_general_shape(ThreadState *thread);

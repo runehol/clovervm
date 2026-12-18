@@ -3000,13 +3000,16 @@ TEST(DictKeywordStorage, CopyPreservesStringEntriesAndOwnsReferences)
     StackRoot<TValue<String>> second(
         thread, thread->make_object_value<String>(L"second"));
     StackRoot<TValue<List>> item(thread, thread->make_object_value<List>());
-    source.extract()->string_keyed_insert(removed.value(), Value::None());
-    source.extract()->string_keyed_insert(first.value(), item.raw_value());
-    source.extract()->string_keyed_insert(second.value(), Value::from_smi(2));
-    ASSERT_EQ(Value::None(),
-              source.extract()->string_keyed_delete(removed.value()));
+    source.extract()->string_keyed_insert(context.thread(), removed.value(),
+                                          Value::None());
+    source.extract()->string_keyed_insert(context.thread(), first.value(),
+                                          item.raw_value());
+    source.extract()->string_keyed_insert(context.thread(), second.value(),
+                                          Value::from_smi(2));
+    ASSERT_EQ(Value::None(), source.extract()->string_keyed_delete(
+                                 context.thread(), removed.value()));
 
-    StackRoot<TValue<Dict>> copy(thread, source.extract()->copy());
+    StackRoot<TValue<Dict>> copy(thread, source.extract()->copy(thread));
     EXPECT_NE(source.extract(), copy.extract());
     EXPECT_EQ(thread->get_exact_dict_string_key_shape(),
               copy.extract()->get_shape());
@@ -3018,8 +3021,8 @@ TEST(DictKeywordStorage, CopyPreservesStringEntriesAndOwnsReferences)
     ++it;
     EXPECT_EQ(second.raw_value(), (*it).key);
     EXPECT_EQ(Value::from_smi(2), (*it).value);
-    EXPECT_EQ(item.raw_value(),
-              copy.extract()->string_keyed_lookup(first.value()));
+    EXPECT_EQ(item.raw_value(), copy.extract()->string_keyed_lookup(
+                                    context.thread(), first.value()));
     EXPECT_TRUE(source.extract()->empty());
 }
 
@@ -3058,7 +3061,7 @@ d
     {
         original.push_back(entry);
     }
-    StackRoot<TValue<Dict>> copy(thread, source.extract()->copy());
+    StackRoot<TValue<Dict>> copy(thread, source.extract()->copy(thread));
     EXPECT_NE(source.extract(), copy.extract());
     EXPECT_EQ(thread->get_exact_dict_general_shape(),
               copy.extract()->get_shape());
@@ -3087,16 +3090,16 @@ TEST(DictKeywordStorage, UniqueInsertionPreservesDuplicateAndReusesTombstone)
     StackRoot<TValue<List>> value(thread, thread->make_object_value<List>());
     ASSERT_NE(first.raw_value(), equal.raw_value());
     ASSERT_TRUE(dict.extract()->string_keyed_insert_if_absent(
-        first.value(), value.raw_value()));
-    EXPECT_FALSE(dict.extract()->string_keyed_insert_if_absent(equal.value(),
-                                                               Value::None()));
+        context.thread(), first.value(), value.raw_value()));
+    EXPECT_FALSE(dict.extract()->string_keyed_insert_if_absent(
+        context.thread(), equal.value(), Value::None()));
     ASSERT_EQ(1u, dict.extract()->size());
     EXPECT_EQ(first.raw_value(), (*dict.extract()->begin()).key);
     EXPECT_EQ(value.raw_value(), (*dict.extract()->begin()).value);
-    ASSERT_EQ(Value::None(),
-              dict.extract()->string_keyed_delete(first.value()));
+    ASSERT_EQ(Value::None(), dict.extract()->string_keyed_delete(
+                                 context.thread(), first.value()));
     EXPECT_TRUE(dict.extract()->string_keyed_insert_if_absent(
-        equal.value(), Value::from_smi(9)));
+        context.thread(), equal.value(), Value::from_smi(9)));
     EXPECT_EQ(equal.raw_value(), (*dict.extract()->begin()).key);
     EXPECT_EQ(Value::from_smi(9), (*dict.extract()->begin()).value);
 }
@@ -3117,13 +3120,16 @@ TEST(DictKeywordStorage, UniqueMergeStopsAtFirstConflictAndHandlesSelfMerge)
         thread, thread->make_object_value<String>(L"prefix"));
     StackRoot<TValue<String>> suffix(
         thread, thread->make_object_value<String>(L"suffix"));
-    destination.extract()->string_keyed_insert(existing.value(),
-                                               Value::from_smi(1));
-    source.extract()->string_keyed_insert(prefix.value(), Value::from_smi(2));
-    source.extract()->string_keyed_insert(equal.value(), Value::from_smi(3));
-    source.extract()->string_keyed_insert(suffix.value(), Value::from_smi(4));
-    auto conflict =
-        destination.extract()->merge_string_keyed_unique(source.extract());
+    destination.extract()->string_keyed_insert(
+        context.thread(), existing.value(), Value::from_smi(1));
+    source.extract()->string_keyed_insert(context.thread(), prefix.value(),
+                                          Value::from_smi(2));
+    source.extract()->string_keyed_insert(context.thread(), equal.value(),
+                                          Value::from_smi(3));
+    source.extract()->string_keyed_insert(context.thread(), suffix.value(),
+                                          Value::from_smi(4));
+    auto conflict = destination.extract()->merge_string_keyed_unique(
+        context.thread(), source.extract());
     ASSERT_TRUE(conflict.has_value());
     EXPECT_EQ(equal.raw_value(), conflict.value().raw_value());
     ASSERT_EQ(2u, destination.extract()->size());
@@ -3133,20 +3139,23 @@ TEST(DictKeywordStorage, UniqueMergeStopsAtFirstConflictAndHandlesSelfMerge)
     ++it;
     EXPECT_EQ(prefix.raw_value(), (*it).key);
     EXPECT_EQ(Value::from_smi(2), (*it).value);
-    EXPECT_FALSE(destination.extract()->string_keyed_contains(suffix.value()));
+    EXPECT_FALSE(destination.extract()->string_keyed_contains(context.thread(),
+                                                              suffix.value()));
     EXPECT_EQ(3u, source.extract()->size());
-    conflict =
-        destination.extract()->merge_string_keyed_unique(destination.extract());
+    conflict = destination.extract()->merge_string_keyed_unique(
+        context.thread(), destination.extract());
     ASSERT_TRUE(conflict.has_value());
     EXPECT_EQ(existing.raw_value(), conflict.value().raw_value());
     EXPECT_EQ(2u, destination.extract()->size());
     source.extract()->clear();
-    EXPECT_FALSE(source.extract()
-                     ->merge_string_keyed_unique(source.extract())
-                     .has_value());
-    EXPECT_FALSE(destination.extract()
-                     ->merge_string_keyed_unique(source.extract())
-                     .has_value());
+    EXPECT_FALSE(
+        source.extract()
+            ->merge_string_keyed_unique(context.thread(), source.extract())
+            .has_value());
+    EXPECT_FALSE(
+        destination.extract()
+            ->merge_string_keyed_unique(context.thread(), source.extract())
+            .has_value());
 }
 
 TEST(DictKeywordStorage, UniqueMergeGrowsAndRetainsReferencesInOrder)
@@ -3164,11 +3173,12 @@ TEST(DictKeywordStorage, UniqueMergeGrowsAndRetainsReferencesInOrder)
             thread, thread->make_object_value<String>(
                         (L"key" + std::to_wstring(i)).c_str()));
         ASSERT_TRUE(source.extract()->string_keyed_insert_if_absent(
-            key.value(), item.raw_value()));
+            context.thread(), key.value(), item.raw_value()));
     }
-    ASSERT_FALSE(destination.extract()
-                     ->merge_string_keyed_unique(source.extract())
-                     .has_value());
+    ASSERT_FALSE(
+        destination.extract()
+            ->merge_string_keyed_unique(context.thread(), source.extract())
+            .has_value());
     ASSERT_EQ(80u, destination.extract()->size());
     source.extract()->clear();
     int64_t index = 0;
@@ -3181,7 +3191,7 @@ TEST(DictKeywordStorage, UniqueMergeGrowsAndRetainsReferencesInOrder)
             thread, thread->make_object_value<String>(
                         (L"key" + std::to_wstring(index)).c_str()));
         EXPECT_EQ(item.raw_value(), destination.extract()->string_keyed_lookup(
-                                        equal_key.value()));
+                                        context.thread(), equal_key.value()));
         ++index;
     }
     EXPECT_EQ(80, index);
@@ -3206,7 +3216,7 @@ TEST(Dict, CopyConstructorPreservesLiveEntriesOnly)
     EXPECT_EQ(Value::None(),
               del_dict_item(thread, dict.extract(), first.raw_value()));
 
-    Dict copy(thread->class_for_native_layout(Dict::native_layout),
+    Dict copy(thread->class_for_native_layout(Dict::native_layout), thread,
               *dict.extract());
 
     EXPECT_EQ(1u, copy.size());

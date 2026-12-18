@@ -777,7 +777,8 @@ TEST(BytecodeInstruction, call_keyword_builders_and_traversal_effects)
     StackRoot<TValue<Dict>> source(context.thread(),
                                    context.thread()->make_object_value<Dict>());
     auto key = context.thread()->make_object_value<String>(L"source");
-    source.extract()->string_keyed_insert(key, Value::from_smi(7));
+    source.extract()->string_keyed_insert(context.thread(), key,
+                                          Value::from_smi(7));
     StackRoot<TValue<Dict>> empty(context.thread(),
                                   context.thread()->make_object_value<Dict>());
     CodeObjectBuilder builder(
