@@ -185,23 +185,27 @@ namespace cl
         return builder.finish(thread);
     }
 
-    static void install_exception_instance_root_shape(ClassObject *cls)
+    static void install_exception_instance_root_shape(VirtualMachine *vm,
+                                                      ClassObject *cls)
     {
         BuiltinInstanceShapeBuilder(
             cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             ExceptionObject::kInlineSlotCount)
-            .add_slot(interned_string(L"args"), ExceptionObject::kArgsSlot,
+            .add_slot(vm->get_or_create_interned_string_value(L"args"),
+                      ExceptionObject::kArgsSlot,
                       descriptor_flag(DescriptorFlag::ReadOnly) |
                           descriptor_flag(DescriptorFlag::StableSlot))
             .install(mutable_attribute_shape_flags());
     }
 
-    static void install_stop_iteration_instance_root_shape(ClassObject *cls)
+    static void install_stop_iteration_instance_root_shape(VirtualMachine *vm,
+                                                           ClassObject *cls)
     {
         BuiltinInstanceShapeBuilder(
             cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             StopIterationObject::kInlineSlotCount)
-            .add_slot(interned_string(L"args"), ExceptionObject::kArgsSlot,
+            .add_slot(vm->get_or_create_interned_string_value(L"args"),
+                      ExceptionObject::kArgsSlot,
                       descriptor_flag(DescriptorFlag::ReadOnly) |
                           descriptor_flag(DescriptorFlag::StableSlot))
             .add_slot(L"value", StopIterationObject::kValueSlot)
@@ -216,7 +220,7 @@ namespace cl
             vm->get_or_create_interned_string_value(name),
             ExceptionObject::kInlineSlotCount, nullptr, 0, base,
             SubclassPolicy::Allowed);
-        install_exception_instance_root_shape(cls);
+        install_exception_instance_root_shape(vm, cls);
         return cls;
     }
 
@@ -301,7 +305,7 @@ namespace cl
             vm->get_or_create_interned_string_value(L"StopIteration"),
             StopIterationObject::kInlineSlotCount, nullptr, 0, base,
             SubclassPolicy::Allowed);
-        install_stop_iteration_instance_root_shape(cls);
+        install_stop_iteration_instance_root_shape(vm, cls);
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Public);
     }

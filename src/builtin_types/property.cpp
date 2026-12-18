@@ -29,11 +29,11 @@ namespace cl
         return thread->make_internal_value<Property>(cls).raw_value();
     }
 
-    [[nodiscard]] static Expected<void> write_property_doc(Property *property,
-                                                           Value doc)
+    [[nodiscard]] static Expected<void>
+    write_property_doc(ThreadState *thread, Property *property, Value doc)
     {
-        if(!CL_TRY(
-               property->set_own_property(interned_string(L"__doc__"), doc)))
+        if(!CL_TRY(property->set_own_property(
+               interned_string(thread, L"__doc__"), doc)))
         {
             return Expected<void>::raise_exception(
                 L"SystemError", L"could not write property __doc__ slot");
@@ -50,16 +50,16 @@ namespace cl
         property->fget = fget;
         property->fset = fset;
         property->fdel = fdel;
-        CL_TRY(write_property_doc(property, Value::None()));
+        CL_TRY(write_property_doc(thread, property, Value::None()));
         property->doc_from_getter = TValue<Bool>::False();
         return Value::None();
     }
 
-    [[nodiscard]] static Value set_doc(ThreadState *, Value self, Value doc,
-                                       Value from_getter)
+    [[nodiscard]] static Value set_doc(ThreadState *thread, Value self,
+                                       Value doc, Value from_getter)
     {
         Property *property = CL_TRY(property_receiver(self)).extract();
-        CL_TRY(write_property_doc(property, doc));
+        CL_TRY(write_property_doc(thread, property, doc));
         property->doc_from_getter =
             TValue<Bool>::from_value_assumed(from_getter);
         return Value::None();

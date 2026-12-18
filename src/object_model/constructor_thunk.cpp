@@ -340,11 +340,12 @@ namespace cl
             thunk_code, Optional<TValue<String>>::none()));
     }
 
-    static Expected<CodeObject *> make_os_error_prepare_code()
+    static Expected<CodeObject *> make_os_error_prepare_code(VirtualMachine *vm)
     {
-        CodeObjectBuilder code(nullptr, active_vm()->global_builtins_module(),
-                               make_internal_raw<Scope>(nullptr),
-                               interned_string(L"<os_error_prepare>"));
+        CodeObjectBuilder code(
+            nullptr, active_vm()->global_builtins_module(),
+            make_internal_raw<Scope>(nullptr),
+            vm->get_or_create_interned_string_value(L"<os_error_prepare>"));
         code.configure_positional_function(3);
         NativeFunctionTarget target{};
         target.fixed3 = prepare_os_error_new;
@@ -355,11 +356,12 @@ namespace cl
         return code.finalize();
     }
 
-    static Expected<CodeObject *> make_os_error_finish_code()
+    static Expected<CodeObject *> make_os_error_finish_code(VirtualMachine *vm)
     {
-        CodeObjectBuilder code(nullptr, active_vm()->global_builtins_module(),
-                               make_internal_raw<Scope>(nullptr),
-                               interned_string(L"<os_error_finish>"));
+        CodeObjectBuilder code(
+            nullptr, active_vm()->global_builtins_module(),
+            make_internal_raw<Scope>(nullptr),
+            vm->get_or_create_interned_string_value(L"<os_error_finish>"));
         code.configure_positional_function(2);
         NativeFunctionTarget target{};
         target.fixed2 = finish_os_error_new;
@@ -388,10 +390,10 @@ namespace cl
         // exception-args initializer. Do not allocate permanent builtin
         // wrappers here: class mutation may rebuild the constructor arbitrarily
         // often.
-        CodeObject *prepare = CL_TRY(make_os_error_prepare_code());
+        CodeObject *prepare = CL_TRY(make_os_error_prepare_code(vm));
         uint32_t prepare_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(prepare)));
-        CodeObject *finish = CL_TRY(make_os_error_finish_code());
+        CodeObject *finish = CL_TRY(make_os_error_finish_code(vm));
         uint32_t finish_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(finish)));
         {
@@ -443,11 +445,13 @@ namespace cl
     }
 
     static Expected<CodeObject *>
-    make_builtin_allocator_code(IntrinsicFunction1 allocator)
+    make_builtin_allocator_code(VirtualMachine *vm,
+                                IntrinsicFunction1 allocator)
     {
-        CodeObjectBuilder code(nullptr, active_vm()->global_builtins_module(),
-                               make_internal_raw<Scope>(nullptr),
-                               interned_string(L"<builtin_allocator>"));
+        CodeObjectBuilder code(
+            nullptr, active_vm()->global_builtins_module(),
+            make_internal_raw<Scope>(nullptr),
+            vm->get_or_create_interned_string_value(L"<builtin_allocator>"));
         code.configure_positional_function(1);
         NativeFunctionTarget target{};
         target.fixed1 = allocator;
@@ -471,7 +475,8 @@ namespace cl
                                  FunctionParameterFlags::HasKwArgs;
         code.reserve_parameter_slots_and_frame_header();
         uint32_t cls_idx = CL_TRY(code.allocate_constant(Value::from_oop(cls)));
-        CodeObject *allocate = CL_TRY(make_builtin_allocator_code(allocator));
+        CodeObject *allocate =
+            CL_TRY(make_builtin_allocator_code(vm, allocator));
         uint32_t allocate_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(allocate)));
         {

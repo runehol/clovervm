@@ -268,10 +268,13 @@ namespace cl
         invalidate_module_builtins_binding_validity_cell();
     }
 
-    static void install_module_instance_root_shape(ClassObject *cls)
+    static void install_module_instance_root_shape(VirtualMachine *vm,
+                                                   ClassObject *cls)
     {
-        TValue<String> dunder_name_name = interned_string(L"__name__");
-        TValue<String> dunder_builtins_name = interned_string(L"__builtins__");
+        TValue<String> dunder_name_name =
+            vm->get_or_create_interned_string_value(L"__name__");
+        TValue<String> dunder_builtins_name =
+            vm->get_or_create_interned_string_value(L"__builtins__");
         BuiltinInstanceShapeBuilder(
             cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             ModuleObject::module_predefined_slot_count)
@@ -297,7 +300,7 @@ namespace cl
             vm->get_or_create_interned_string_value(L"module"),
             ModuleObject::module_inline_storage_slot_count, nullptr, 0,
             vm->object_class(), SubclassPolicy::Allowed);
-        install_module_instance_root_shape(cls);
+        install_module_instance_root_shape(vm, cls);
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }

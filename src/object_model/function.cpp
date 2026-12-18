@@ -46,7 +46,8 @@ namespace cl
         }
     }
 
-    static void install_function_instance_root_shape(ClassObject *cls)
+    static void install_function_instance_root_shape(VirtualMachine *vm,
+                                                     ClassObject *cls)
     {
         constexpr DescriptorFlags read_only =
             descriptor_flag(DescriptorFlag::ReadOnly) |
@@ -54,17 +55,17 @@ namespace cl
         BuiltinInstanceShapeBuilder(
             cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             Function::kInlineSlotCount)
-            .add_slot(interned_string(L"__code__"), Function::kCodeObjectSlot,
-                      read_only)
+            .add_slot(vm->get_or_create_interned_string_value(L"__code__"),
+                      Function::kCodeObjectSlot, read_only)
             .reserve_slot(Function::kDefaultParametersSlot)
             .add_slot(L"__doc__", Function::kDocstringSlot)
             .reserve_slot(Function::kClosureSlot)
-            .add_slot(interned_string(L"__name__"), Function::kNameSlot,
-                      read_only)
-            .add_slot(interned_string(L"__qualname__"), Function::kQualnameSlot,
-                      read_only)
-            .add_slot(interned_string(L"__module__"), Function::kModuleSlot,
-                      read_only)
+            .add_slot(vm->get_or_create_interned_string_value(L"__name__"),
+                      Function::kNameSlot, read_only)
+            .add_slot(vm->get_or_create_interned_string_value(L"__qualname__"),
+                      Function::kQualnameSlot, read_only)
+            .add_slot(vm->get_or_create_interned_string_value(L"__module__"),
+                      Function::kModuleSlot, read_only)
             .install(shape_flag(ShapeFlag::DisallowAttributeAddDelete));
     }
 
@@ -76,7 +77,7 @@ namespace cl
             vm->get_or_create_interned_string_value(L"function"),
             Function::kInlineSlotCount, nullptr, 0, vm->object_class(),
             SubclassPolicy::Disallowed);
-        install_function_instance_root_shape(cls);
+        install_function_instance_root_shape(vm, cls);
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }
