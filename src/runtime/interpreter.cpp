@@ -6335,7 +6335,8 @@ namespace cl
         Value callable;
         Value self;
         AttributeReadDescriptor descriptor =
-            resolve_special_method_read_descriptor(receiver, method_name);
+            resolve_special_method_read_descriptor(thread, receiver,
+                                                   method_name);
         MethodCallTargetStatus target_status =
             prepare_method_call_target_from_descriptor(receiver, descriptor,
                                                        callable, self);
