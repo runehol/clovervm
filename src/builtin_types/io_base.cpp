@@ -579,8 +579,9 @@ namespace cl
         ClassObject *io =
             thread->class_for_native_layout(NativeLayoutId::IOBase);
         // A bootstrap-only wrapper with cls followed by packed *args/**kwargs.
-        CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
-                               nullptr, interned_string(L"__new__"));
+        CodeObjectBuilder code(
+            vm, nullptr, vm->global_builtins_module(), nullptr,
+            vm->get_or_create_interned_string_value(L"__new__"));
         code.n_parameters() = 3;
         code.n_positional_parameters() = 1;
         code.function_signature().n_posonly_parameters = 1;
@@ -604,8 +605,9 @@ namespace cl
             Optional<TValue<String>>::none());
         unwrap_bootstrap_expected(
             vm,
-            io->set_own_property(interned_string(L"__new__"),
-                                 function.raw_value()),
+            io->set_own_property(
+                vm->get_or_create_interned_string_value(L"__new__"),
+                function.raw_value()),
             "installing IOBase allocator");
         StackRoot<TValue<Tuple>> zero(thread,
                                       thread->make_object_value<Tuple>(1));
@@ -666,28 +668,33 @@ namespace cl
     {
         Value runtime_type =
             vm->global_builtins_module().extract()->get_own_property(
-                interned_string(L"__clover_runtime_type__"));
+                vm->get_or_create_interned_string_value(
+                    L"__clover_runtime_type__"));
         assert(has_native_layout<Function>(runtime_type));
         unwrap_bootstrap_expected(
             vm,
-            module->set_own_property(
-                interned_string(L"_clover_io_runtime_type"), runtime_type),
+            module->set_own_property(vm->get_or_create_interned_string_value(
+                                         L"_clover_io_runtime_type"),
+                                     runtime_type),
             "retaining runtime type lookup for I/O");
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
-                interned_string(L"_clover_bufferedio_default_buffer_size"),
+                vm->get_or_create_interned_string_value(
+                    L"_clover_bufferedio_default_buffer_size"),
                 Value::from_smi(default_buffer_size)),
             "installing buffered I/O default size");
         unwrap_bootstrap_expected(
             vm,
-            module->set_own_property(interned_string(L"_clover_io_eagain"),
-                                     Value::from_smi(EAGAIN)),
+            module->set_own_property(
+                vm->get_or_create_interned_string_value(L"_clover_io_eagain"),
+                Value::from_smi(EAGAIN)),
             "installing buffered I/O would-block errno");
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
-                interned_string(L"_clover_bufferedio_property_type"),
+                vm->get_or_create_interned_string_value(
+                    L"_clover_bufferedio_property_type"),
                 Value::from_oop(
                     vm->class_for_native_layout(NativeLayoutId::Property))),
             "installing buffered I/O property type");
@@ -744,12 +751,14 @@ namespace cl
         // Keep the actual native read, independent of public module bindings or
         // Python subclass overrides. This callable receives self explicitly.
         Value read = vm->class_for_native_layout(NativeLayoutId::FileIO)
-                         ->get_own_property(interned_string(L"read"));
+                         ->get_own_property(
+                             vm->get_or_create_interned_string_value(L"read"));
         assert(has_native_layout<Function>(read));
         unwrap_bootstrap_expected(
             vm,
-            module->set_own_property(
-                interned_string(L"_clover_fileio_native_read"), read),
+            module->set_own_property(vm->get_or_create_interned_string_value(
+                                         L"_clover_fileio_native_read"),
+                                     read),
             "retaining FileIO native read");
     }
 
@@ -784,14 +793,15 @@ namespace cl
         };
         for(const auto &binding: bindings)
         {
-            Value function =
-                module->get_own_property(interned_string(binding.helper));
+            Value function = module->get_own_property(
+                vm->get_or_create_interned_string_value(binding.helper));
             if(!has_native_layout<Function>(function))
                 fatal("missing managed raw I/O method");
             bool stored =
                 vm->class_for_native_layout(binding.layout)
                     ->define_own_property(
-                        interned_string(binding.name), function,
+                        vm->get_or_create_interned_string_value(binding.name),
+                        function,
                         descriptor_flag(DescriptorFlag::ReadOnly) |
                             descriptor_flag(DescriptorFlag::StableSlot));
             assert(stored);
