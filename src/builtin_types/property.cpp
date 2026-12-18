@@ -107,12 +107,12 @@ namespace cl
         BuiltinInstanceShapeBuilder(cls,
                                     BuiltinInstanceShapeDefaults::DunderClass,
                                     Property::kPredefinedInlineSlotCount)
-            .add_slot(interned_string(L"fget"), Property::kGetSlot,
-                      accessor_flags)
-            .add_slot(interned_string(L"fset"), Property::kSetSlot,
-                      accessor_flags)
-            .add_slot(interned_string(L"fdel"), Property::kDeleteSlot,
-                      accessor_flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"fget"),
+                      Property::kGetSlot, accessor_flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"fset"),
+                      Property::kSetSlot, accessor_flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"fdel"),
+                      Property::kDeleteSlot, accessor_flags)
             .add_slot(L"__doc__", Property::kDocSlot)
             .reserve_slot(Property::kDocFromGetterSlot)
             .install(shape_flag(ShapeFlag::DisallowAttributeAddDelete));
@@ -144,8 +144,9 @@ namespace cl
                 "creating a property helper");
             unwrap_bootstrap_expected(
                 vm,
-                module->set_own_property(interned_string(helper.name),
-                                         function.raw_value()),
+                module->set_own_property(
+                    vm->get_or_create_interned_string_value(helper.name),
+                    function.raw_value()),
                 "installing a property helper");
         }
     }
@@ -170,10 +171,12 @@ namespace cl
             descriptor_flag(DescriptorFlag::StableSlot);
         for(const auto &[name, helper]: methods)
         {
-            Value function = module->get_own_property(interned_string(helper));
+            Value function = module->get_own_property(
+                vm->get_or_create_interned_string_value(helper));
             if(!has_native_layout<Function>(function) ||
-               !cls->define_own_property(interned_string(name), function,
-                                         flags))
+               !cls->define_own_property(
+                   vm->get_or_create_interned_string_value(name), function,
+                   flags))
             {
                 fatal("failed to install a property method");
             }

@@ -139,8 +139,9 @@ namespace cl
                 "creating UnicodeError helper");
             unwrap_bootstrap_expected(
                 vm,
-                module->set_own_property(interned_string(helper.name),
-                                         function.raw_value()),
+                module->set_own_property(
+                    vm->get_or_create_interned_string_value(helper.name),
+                    function.raw_value()),
                 "installing UnicodeError helper");
         }
     }
@@ -163,16 +164,17 @@ namespace cl
         };
         for(const auto &binding: bindings)
         {
-            Value function =
-                module->get_own_property(interned_string(binding.helper));
+            Value function = module->get_own_property(
+                vm->get_or_create_interned_string_value(binding.helper));
             if(!has_native_layout<Function>(function))
                 fatal("missing managed UnicodeError method");
             unwrap_bootstrap_expected(
                 vm,
                 active_thread()
                     ->class_for_builtin_name(binding.cls)
-                    ->set_own_property(interned_string(binding.method),
-                                       function),
+                    ->set_own_property(
+                        vm->get_or_create_interned_string_value(binding.method),
+                        function),
                 "installing UnicodeError method");
         }
     }
