@@ -12594,7 +12594,7 @@ inputs = (original, replacement)
     for(const Case &test_case: cases)
     {
         auto selected = resolve_special_method_read_descriptor(
-            operand.value(), interned_string(test_case.hook));
+            thread, operand.value(), interned_string(thread, test_case.hook));
         ASSERT_TRUE(selected.is_found());
         CodeObject *code = rewrite.from;
         const uint8_t *pc = code->interpreted_pc_for_offset(offset);

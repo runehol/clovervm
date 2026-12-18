@@ -38,8 +38,6 @@ namespace cl
     AttributeReadDescriptor
     resolve_special_method_read_descriptor(ThreadState *thread, Value obj,
                                            TValue<String> name);
-    AttributeReadDescriptor
-    resolve_special_method_read_descriptor(Value obj, TValue<String> name);
     bool is_callable(ThreadState *thread, Value obj);
     AttributeReadDescriptor
     resolve_reflected_priority_special_method_read_descriptor(
@@ -72,8 +70,6 @@ namespace cl
     [[nodiscard]] Expected<bool> delete_attr(Value obj, TValue<String> name);
     bool load_method(ThreadState *thread, Value obj, TValue<String> name,
                      Value &callable_out, Value &self_out);
-    bool load_special_method(Value obj, TValue<String> name,
-                             Value &callable_out, Value &self_out);
 }  // namespace cl
 
 #endif  // CL_ATTR_H

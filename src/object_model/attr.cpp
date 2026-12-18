@@ -700,13 +700,6 @@ namespace cl
             descriptor, class_object);
     }
 
-    AttributeReadDescriptor
-    resolve_special_method_read_descriptor(Value obj, TValue<String> name)
-    {
-        return resolve_special_method_read_descriptor(active_thread(), obj,
-                                                      name);
-    }
-
     bool is_callable(ThreadState *thread, Value obj)
     {
         if(has_native_layout<Function>(obj) ||
@@ -831,21 +824,6 @@ namespace cl
     {
         AttributeReadDescriptor descriptor =
             resolve_attr_read_descriptor(thread, obj, name);
-        if(!descriptor.is_found())
-        {
-            callable_out = Value::not_present();
-            self_out = Value::not_present();
-            return false;
-        }
-        return load_method_from_plan(obj, descriptor.plan, callable_out,
-                                     self_out);
-    }
-
-    bool load_special_method(Value obj, TValue<String> name,
-                             Value &callable_out, Value &self_out)
-    {
-        AttributeReadDescriptor descriptor =
-            resolve_special_method_read_descriptor(obj, name);
         if(!descriptor.is_found())
         {
             callable_out = Value::not_present();
