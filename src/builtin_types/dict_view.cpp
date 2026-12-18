@@ -14,7 +14,7 @@ namespace cl
     {
         TValue<DictKeysView> view =
             CL_TRY(TValue<DictKeysView>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"dict_keys.__len__ expects a dict_keys receiver"));
         return Value::from_smi(
             static_cast<int64_t>(view.extract()->dict.extract()->size()));
@@ -24,7 +24,7 @@ namespace cl
     {
         TValue<DictValuesView> view =
             CL_TRY(TValue<DictValuesView>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"dict_values.__len__ expects a dict_values receiver"));
         return Value::from_smi(
             static_cast<int64_t>(view.extract()->dict.extract()->size()));
@@ -34,7 +34,7 @@ namespace cl
     {
         TValue<DictItemsView> view =
             CL_TRY(TValue<DictItemsView>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"dict_items.__len__ expects a dict_items receiver"));
         return Value::from_smi(
             static_cast<int64_t>(view.extract()->dict.extract()->size()));
@@ -44,7 +44,7 @@ namespace cl
     {
         TValue<DictKeysView> view =
             CL_TRY(TValue<DictKeysView>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"dict_keys.__iter__ expects a dict_keys receiver"));
         return make_object_value<DictKeyIterator>(view.extract()->dict)
             .raw_value();
@@ -54,7 +54,7 @@ namespace cl
     {
         TValue<DictValuesView> view =
             CL_TRY(TValue<DictValuesView>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"dict_values.__iter__ expects a dict_values receiver"));
         return make_object_value<DictValueIterator>(view.extract()->dict)
             .raw_value();
@@ -64,7 +64,7 @@ namespace cl
     {
         TValue<DictItemsView> view =
             CL_TRY(TValue<DictItemsView>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"dict_items.__iter__ expects a dict_items receiver"));
         return make_object_value<DictItemIterator>(view.extract()->dict)
             .raw_value();
@@ -73,7 +73,7 @@ namespace cl
     static Value native_dict_key_iterator_iter(ThreadState *thread, Value self)
     {
         (void)CL_TRY(TValue<DictKeyIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"dict_keyiterator.__iter__ expects a dict_keyiterator receiver"));
         return self;
     }
@@ -82,7 +82,7 @@ namespace cl
                                                  Value self)
     {
         (void)CL_TRY(TValue<DictValueIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"dict_valueiterator.__iter__ expects a dict_valueiterator "
             L"receiver"));
         return self;
@@ -91,7 +91,7 @@ namespace cl
     static Value native_dict_item_iterator_iter(ThreadState *thread, Value self)
     {
         (void)CL_TRY(TValue<DictItemIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"dict_itemiterator.__iter__ expects a dict_itemiterator "
             L"receiver"));
         return self;
@@ -114,7 +114,8 @@ namespace cl
         {
             state->expected_size = TValue<SMI>::from_smi(-1);
             return Expected<Dict::EntryView>::raise_exception(
-                L"RuntimeError", L"dictionary changed size during iteration");
+                thread, L"RuntimeError",
+                L"dictionary changed size during iteration");
         }
         size_t index = static_cast<size_t>(state->index.extract());
         Dict::EntryView entry;
@@ -126,7 +127,7 @@ namespace cl
                 {
                     state->dict = Optional<TValue<Dict>>::none();
                     return Expected<Dict::EntryView>::raise_exception(
-                        L"RuntimeError",
+                        thread, L"RuntimeError",
                         L"dictionary keys changed during iteration");
                 }
                 state->index =
@@ -148,7 +149,7 @@ namespace cl
     {
         TValue<Iterator> iterator =
             CL_TRY(TValue<Iterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"dictionary iterator.__length_hint__ expects a matching "
                 L"iterator receiver"));
         Iterator *state = iterator.extract();
@@ -167,7 +168,7 @@ namespace cl
     {
         TValue<DictKeyIterator> iterator =
             CL_TRY(TValue<DictKeyIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"dict_keyiterator.__next__ expects a dict_keyiterator "
                 L"receiver"));
         return CL_TRY(next_entry(thread, iterator)).key;
@@ -178,7 +179,7 @@ namespace cl
     {
         TValue<DictValueIterator> iterator =
             CL_TRY(TValue<DictValueIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"dict_valueiterator.__next__ expects a dict_valueiterator "
                 L"receiver"));
         return CL_TRY(next_entry(thread, iterator)).value;
@@ -189,7 +190,7 @@ namespace cl
     {
         TValue<DictItemIterator> iterator =
             CL_TRY(TValue<DictItemIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"dict_itemiterator.__next__ expects a dict_itemiterator "
                 L"receiver"));
         Dict::EntryView entry = CL_TRY(next_entry(thread, iterator));

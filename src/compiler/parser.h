@@ -28,7 +28,7 @@ namespace cl
     };
 
     Expected<AstVector>
-    parse(VirtualMachine &vm, const TokenVector &tv, StartRule start_rule,
+    parse(ThreadState *thread, const TokenVector &tv, StartRule start_rule,
           CompileContinuationInfo *compile_continuation_info = nullptr);
 
 }  // namespace cl

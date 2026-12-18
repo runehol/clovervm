@@ -164,14 +164,15 @@ namespace cl
         if(!can_change_class(object))
         {
             return Expected<bool>::raise_exception(
-                L"TypeError",
+                thread, L"TypeError",
                 L"__class__ assignment only supported for mutable types or "
                 L"ModuleType subclasses");
         }
         if(!has_native_layout<ClassObject>(value))
         {
             return Expected<bool>::raise_exception(
-                L"TypeError", L"__class__ assignment requires a class object");
+                thread, L"TypeError",
+                L"__class__ assignment requires a class object");
         }
         TValue<ClassObject> new_class =
             TValue<ClassObject>::from_value_assumed(value);
@@ -179,7 +180,7 @@ namespace cl
            object->native_layout_id())
         {
             return Expected<bool>::raise_exception(
-                L"TypeError",
+                thread, L"TypeError",
                 L"__class__ assignment only supported for mutable types or "
                 L"ModuleType subclasses");
         }

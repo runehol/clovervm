@@ -59,7 +59,8 @@ namespace cl
             if(handle == 0)
             {
                 return Expected<Value>::raise_exception(
-                    L"TypeError", L"native extension value handle is null");
+                    ctx->thread, L"TypeError",
+                    L"native extension value handle is null");
             }
             Value value;
             if(!unwrap_extension_value(ctx, handle, value))
@@ -70,7 +71,8 @@ namespace cl
                !has_native_layout<ByteArray>(value))
             {
                 return Expected<Value>::raise_exception(
-                    L"TypeError", L"a bytes-like object is required");
+                    ctx->thread, L"TypeError",
+                    L"a bytes-like object is required");
             }
             return Expected<Value>::ok(value);
         }
@@ -473,8 +475,8 @@ extern "C" CL_EXPORT clover_status clover_int_as_int64(clover_context *ctx,
 
     if(cl::has_native_layout<cl::BigInt>(unwrapped))
     {
-        cl::Expected<int64_t> result =
-            cl::bigint_to_int64(unwrapped.get_ptr<cl::BigInt>()->view());
+        cl::Expected<int64_t> result = cl::bigint_to_int64(
+            ctx->thread, unwrapped.get_ptr<cl::BigInt>()->view());
         if(result.has_exception())
         {
             return CLOVER_STATUS_ERROR;
@@ -520,7 +522,7 @@ extern "C" CL_EXPORT clover_status clover_int_as_uint64(clover_context *ctx,
         return cl::set_extension_api_error(ctx, L"TypeError",
                                            L"value cannot be converted to int");
     }
-    cl::Expected<uint64_t> result = cl::bigint_to_uint64(view);
+    cl::Expected<uint64_t> result = cl::bigint_to_uint64(ctx->thread, view);
     if(result.has_exception())
     {
         return CLOVER_STATUS_ERROR;

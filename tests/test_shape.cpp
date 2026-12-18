@@ -94,6 +94,7 @@ TEST(InstanceStorageSelection, InstanceOnlyUsesSuppliedCapacity)
     StackRoot<TValue<ClassObject>> retained_candidate(context.thread(),
                                                       candidate.value());
     auto selected = select_instance_storage(
+        context.thread(),
         TValue<Tuple>::from_value_assumed(
             retained_candidate.extract()->get_mro_value()),
         4);
@@ -129,6 +130,7 @@ TEST(InstanceStorageSelection, FindsBuiltinBehindInstanceMixinsAndSubclasses)
     StackRoot<TValue<ClassObject>> retained_candidate(context.thread(),
                                                       candidate.value());
     auto selected = select_instance_storage(
+        context.thread(),
         TValue<Tuple>::from_value_assumed(
             retained_candidate.extract()->get_mro_value()),
         10);
@@ -153,6 +155,7 @@ TEST(InstanceStorageSelection, SkipsCandidateStorageAndUsesAncestorCapacity)
     StackRoot<TValue<ClassObject>> retained_candidate(context.thread(),
                                                       candidate.value());
     auto selected = select_instance_storage(
+        context.thread(),
         TValue<Tuple>::from_value_assumed(
             retained_candidate.extract()->get_mro_value()),
         10);
@@ -180,6 +183,7 @@ TEST(InstanceStorageSelection, StopIterationKeepsTwoSlotsWithExceptionAncestors)
         StackRoot<TValue<ClassObject>> retained_candidate(context.thread(),
                                                           candidate.value());
         auto selected = select_instance_storage(
+            context.thread(),
             TValue<Tuple>::from_value_assumed(
                 retained_candidate.extract()->get_mro_value()),
             10);
@@ -201,6 +205,7 @@ TEST(InstanceStorageSelection, RepeatedExceptionLayoutsKeepFirstProvider)
     StackRoot<TValue<ClassObject>> retained_candidate(context.thread(),
                                                       candidate.value());
     auto selected = select_instance_storage(
+        context.thread(),
         TValue<Tuple>::from_value_assumed(
             retained_candidate.extract()->get_mro_value()),
         10);
@@ -232,7 +237,8 @@ TEST(InstanceStorageSelection, RejectsDistinctLayouts)
             mro.extract()->initialize_item_unchecked(context.thread(), index++,
                                                      Value::from_oop(base));
         }
-        auto selected = select_instance_storage(mro.value(), 10);
+        auto selected =
+            select_instance_storage(context.thread(), mro.value(), 10);
         ASSERT_TRUE(selected.has_exception());
         EXPECT_EQ(context.thread()->class_for_builtin_name(L"TypeError"),
                   context.thread()
@@ -280,7 +286,7 @@ TEST(InstanceStorageSelection, UpgradesExceptionSubclassToStopIterationStorage)
             EXPECT_EQ(Value::from_oop(exception_first ? retained_e.extract()
                                                       : stop_provider),
                       mro.extract()->item_unchecked(1));
-            auto selected = select_instance_storage(mro, 10);
+            auto selected = select_instance_storage(context.thread(), mro, 10);
             ASSERT_FALSE(selected.has_exception());
             EXPECT_EQ(stop_provider, selected.value().builtin_provider);
             EXPECT_EQ(NativeLayoutId::StopIteration, selected.value().layout);
@@ -2434,6 +2440,7 @@ TEST(InstanceStorageSelection, OSErrorPreservesProviderAndCapacity)
         ASSERT_FALSE(candidate.has_exception());
         StackRoot<TValue<ClassObject>> cls(context.thread(), candidate.value());
         auto selected = select_instance_storage(
+            context.thread(),
             TValue<Tuple>::from_value_assumed(cls.extract()->get_mro_value()),
             10);
         ASSERT_FALSE(selected.has_exception());

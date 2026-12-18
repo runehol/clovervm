@@ -2826,7 +2826,8 @@ TEST(Codegen, sibling_scopes_share_ast_indexed_access_annotations)
                   L"(arg=seed):\n    local = arg\n    return local\n";
     }
     test::ParsedFile parsed(source.c_str());
-    auto analysis = analyze_compilation_scopes(parsed.ast);
+    auto analysis =
+        analyze_compilation_scopes(parsed.vm.get_default_thread(), parsed.ast);
     ASSERT_TRUE(analysis.has_value());
     const CompilationScopeAnalysis &result = analysis.value();
     EXPECT_EQ(sibling_count + 1, result.scopes_by_body.size());

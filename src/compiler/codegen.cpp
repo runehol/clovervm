@@ -723,7 +723,7 @@ namespace cl
             if(free_bindings.size() > UINT8_MAX)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError", L"too many free variables");
+                    thread, L"SyntaxError", L"too many free variables");
             }
             TemporaryReg cells(*code_obj, free_bindings.size());
             for(size_t index = 0; index < free_bindings.size(); ++index)
@@ -828,7 +828,7 @@ namespace cl
                 if(default_span_size > 64)
                 {
                     return Expected<void>::raise_exception(
-                        L"SyntaxError",
+                        thread, L"SyntaxError",
                         L"default parameter span exceeds mask capacity");
                 }
                 TemporaryReg default_values(*code_obj, default_span_size);
@@ -931,7 +931,7 @@ namespace cl
                        AstNodeKind::CALL_ARGUMENT_POSITIONAL)
                     {
                         return Expected<void>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"class keyword arguments are not implemented "
                             L"yet");
                     }
@@ -1116,7 +1116,7 @@ namespace cl
                     TrustedCloverCall::AddCallKeyword);
             }
             return Expected<TrustedCloverCall>::raise_exception(
-                L"SyntaxError", L"unknown trusted __clover_* helper");
+                thread, L"SyntaxError", L"unknown trusted __clover_* helper");
         }
 
         Expected<Value>
@@ -1127,7 +1127,7 @@ namespace cl
             if(kind.node_kind != AstNodeKind::EXPRESSION_LITERAL ||
                kind.operator_kind != AstOperatorKind::STRING)
             {
-                return Expected<Value>::raise_exception(L"SyntaxError",
+                return Expected<Value>::raise_exception(thread, L"SyntaxError",
                                                         error_message);
             }
             return Expected<Value>::ok(av.constants[node_idx]);
@@ -1139,7 +1139,7 @@ namespace cl
             if(av.kinds[node_idx].node_kind !=
                AstNodeKind::EXPRESSION_VARIABLE_REFERENCE)
             {
-                return Expected<Value>::raise_exception(L"SyntaxError",
+                return Expected<Value>::raise_exception(thread, L"SyntaxError",
                                                         error_message);
             }
 
@@ -1151,7 +1151,7 @@ namespace cl
             if(!value.is_ptr() || value.get_ptr<Object>()->native_layout_id() !=
                                       NativeLayoutId::ClassObject)
             {
-                return Expected<Value>::raise_exception(L"SyntaxError",
+                return Expected<Value>::raise_exception(thread, L"SyntaxError",
                                                         error_message);
             }
             return Expected<Value>::ok(value);
@@ -1204,8 +1204,8 @@ namespace cl
                 {
                     std::wstring message = helper_name;
                     message += L" does not accept keyword arguments";
-                    return Expected<void>::raise_exception(L"SyntaxError",
-                                                           message.c_str());
+                    return Expected<void>::raise_exception(
+                        thread, L"SyntaxError", message.c_str());
                 }
             }
             return Expected<void>::ok();
@@ -1220,7 +1220,7 @@ namespace cl
             if(args.size() < 4)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_call_special__ expects at least 4 arguments");
             }
 
@@ -1270,7 +1270,7 @@ namespace cl
             {
                 std::wstring message = helper_name;
                 message += L" expects exactly 0 arguments";
-                return Expected<void>::raise_exception(L"SyntaxError",
+                return Expected<void>::raise_exception(thread, L"SyntaxError",
                                                        message.c_str());
             }
 
@@ -1286,7 +1286,7 @@ namespace cl
             if(args.size() != 1)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_sqrt__ expects exactly 1 argument");
             }
 
@@ -1305,7 +1305,7 @@ namespace cl
             if(args.size() != 3)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_ternary_pow__ expects exactly 3 arguments");
             }
 
@@ -1329,7 +1329,7 @@ namespace cl
             if(args.size() != 1)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_canonicalize_hash__ expects exactly 1 "
                     L"argument");
             }
@@ -1350,7 +1350,7 @@ namespace cl
             if(args.size() != 2)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_list_append__ expects exactly 2 arguments");
             }
             TemporaryReg builder(*code_obj);
@@ -1371,8 +1371,9 @@ namespace cl
             if(args.size() != 2)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError", L"__clover_build_call_keywords__ expects "
-                                    L"exactly 2 arguments");
+                    thread, L"SyntaxError",
+                    L"__clover_build_call_keywords__ expects "
+                    L"exactly 2 arguments");
             }
             TemporaryReg regs(*code_obj, 2);
             uint32_t callable = regs, destination = regs + 1;
@@ -1394,8 +1395,9 @@ namespace cl
             if(args.size() != 3)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError", L"__clover_merge_call_keywords__ expects "
-                                    L"exactly 3 arguments");
+                    thread, L"SyntaxError",
+                    L"__clover_merge_call_keywords__ expects "
+                    L"exactly 3 arguments");
             }
             TemporaryReg regs(*code_obj, 2);
             uint32_t callable = regs, destination = regs + 1;
@@ -1417,7 +1419,7 @@ namespace cl
             if(args.size() != 4)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_add_call_keyword__ expects exactly 4 arguments");
             }
             Value name = CL_TRY(literal_string_constant(
@@ -1446,7 +1448,7 @@ namespace cl
             if(args.size() != 2)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_list_extend__ expects exactly 2 arguments");
             }
             TemporaryReg builder(*code_obj);
@@ -1466,7 +1468,7 @@ namespace cl
             if(args.size() != 1)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_list_to_tuple__ expects exactly 1 argument");
             }
             // The opcode overwrites its register, not the Python source local.
@@ -1487,7 +1489,7 @@ namespace cl
             if(args.size() != 1)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_to_exact_tuple__ expects exactly 1 argument");
             }
             TemporaryReg source(*code_obj);
@@ -1506,7 +1508,7 @@ namespace cl
             if(args.size() != 1)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_to_exact_list__ expects exactly 1 argument");
             }
             TemporaryReg source(*code_obj);
@@ -2558,7 +2560,7 @@ namespace cl
             }
 
             return Expected<void>::raise_exception(
-                L"SyntaxError",
+                thread, L"SyntaxError",
                 L"We don't support assignment to anything but simple "
                 L"variables, attributes, and subscripts yet");
         }
@@ -3139,7 +3141,7 @@ namespace cl
                 case AstNodeKind::CALL_ARGUMENT_STARRED:
                 case AstNodeKind::CALL_ARGUMENT_KEYWORD:
                     return Expected<void>::raise_exception(
-                        L"SystemError",
+                        thread, L"SystemError",
                         L"call argument nodes must be lowered by call codegen");
 
                 case AstNodeKind::STATEMENT_ASSIGN:
@@ -3156,7 +3158,7 @@ namespace cl
                                  AstOperatorKind::SUBSCRIPT))
                         {
                             return Expected<void>::raise_exception(
-                                L"SyntaxError",
+                                thread, L"SyntaxError",
                                 L"We don't support assignment to anything but "
                                 L"simple variables, attributes, and "
                                 L"subscripts yet");
@@ -3256,7 +3258,7 @@ namespace cl
                         if(level < 0 || level > 255)
                         {
                             return Expected<void>::raise_exception(
-                                L"SyntaxError",
+                                thread, L"SyntaxError",
                                 L"relative import level out of range");
                         }
                         CL_TRY(code_obj->emit_lda_constant(source_offset,
@@ -3373,7 +3375,7 @@ namespace cl
                             continue;
                         }
                         return Expected<void>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"We don't support del targets except variables "
                             L"and attributes and subscripts yet");
                     }
@@ -3845,7 +3847,7 @@ namespace cl
 
                 case AstNodeKind::EXPRESSION_COMPARISON_FRAGMENT:
                     return Expected<void>::raise_exception(
-                        L"SystemError",
+                        thread, L"SystemError",
                         L"should not end here - this is handled by "
                         L"EXPRESSION_COMPARISON");
 
@@ -3853,7 +3855,7 @@ namespace cl
                 case AstNodeKind::STATEMENT_ELSE_HANDLER:
                 case AstNodeKind::STATEMENT_FINALLY_HANDLER:
                     return Expected<void>::raise_exception(
-                        L"SystemError",
+                        thread, L"SystemError",
                         L"should not end here - this is handled by "
                         L"STATEMENT_TRY");
 
@@ -3861,7 +3863,7 @@ namespace cl
                 case AstNodeKind::IMPORT_ALIAS:
                 case AstNodeKind::IMPORT_STAR:
                     return Expected<void>::raise_exception(
-                        L"SystemError",
+                        thread, L"SystemError",
                         L"should not end here - this is handled by the owning "
                         L"statement");
 
@@ -3872,7 +3874,7 @@ namespace cl
                 case AstNodeKind::PARAMETER_SIGNATURE:
                 case AstNodeKind::DECORATOR_SEQUENCE:
                     return Expected<void>::raise_exception(
-                        L"SystemError",
+                        thread, L"SystemError",
                         L"should not end here - this is handled by function "
                         L"definitions");
             }
@@ -4137,7 +4139,7 @@ namespace cl
                              uint32_t(-INT8_MIN)))
         {
             return Expected<CodeObject *>::raise_exception(
-                L"SyntaxError",
+                thread, L"SyntaxError",
                 L"closure frame exceeds bytecode register range");
         }
         return Expected<CodeObject *>::ok(code);
@@ -4156,9 +4158,9 @@ namespace cl
                              ModuleObject *module, LanguageMode language_mode,
                              ModuleResultMode result_mode)
     {
-        CL_TRY(validate_ast(av));
+        CL_TRY(validate_ast(thread, av));
         CompilationScopeAnalysis scopes =
-            CL_TRY(analyze_compilation_scopes(av));
+            CL_TRY(analyze_compilation_scopes(thread, av));
         TValue<ModuleObject> defining_module =
             TValue<ModuleObject>::from_oop(module);
         CodeObjectBuilder module_obj(

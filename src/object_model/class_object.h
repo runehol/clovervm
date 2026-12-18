@@ -94,7 +94,7 @@ namespace cl
     // mro is the candidate class's completed C3 MRO. Entry zero is the
     // candidate itself, whose instance storage has not yet been selected.
     [[nodiscard]] Expected<InstanceStorageSelection>
-    select_instance_storage(TValue<Tuple> mro,
+    select_instance_storage(ThreadState *thread, TValue<Tuple> mro,
                             uint32_t ordinary_instance_capacity);
 
     class ClassObject : public InlineSlotObject
@@ -269,7 +269,8 @@ namespace cl
 
         Value make_bases_tuple(ThreadState *thread,
                                ClassObject *single_base) const;
-        static Expected<void> validate_bases(TValue<Tuple> bases);
+        static Expected<void> validate_bases(ThreadState *thread,
+                                             TValue<Tuple> bases);
         NOINLINE ValidityCell *
         create_mro_shape_and_contents_validity_cell_slow(ThreadState *thread);
         NOINLINE ValidityCell *

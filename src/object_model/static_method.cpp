@@ -30,7 +30,7 @@ namespace cl
     static_method_get(ThreadState *thread, Value self, Value obj, Value owner)
     {
         auto method = CL_TRY(TValue<StaticMethod>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"staticmethod.__get__ expects a staticmethod receiver"));
         if(obj.is_none() && owner.is_none())
         {

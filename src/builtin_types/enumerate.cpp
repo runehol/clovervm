@@ -32,7 +32,7 @@ namespace cl
     {
         (void)thread;
         (void)CL_TRY(TValue<EnumerateIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"enumerate.__iter__ expects an enumerate receiver"));
         return self;
     }
@@ -74,7 +74,7 @@ namespace cl
     {
         (void)thread;
         auto iterator = CL_TRY(TValue<EnumerateIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"enumerate.__next__ expects an enumerate receiver"));
         return iterator.extract()->source.raw_value();
     }
@@ -82,7 +82,7 @@ namespace cl
     [[nodiscard]] static Value take_index(ThreadState *thread, Value self)
     {
         auto iterator = CL_TRY(TValue<EnumerateIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"enumerate.__next__ expects an enumerate receiver"));
         // The source callback has returned. Re-read the shared counter now so
         // a nested next(self) gets the earlier index. Retain the old index

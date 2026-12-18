@@ -116,18 +116,19 @@ namespace cl
 
     // Public argument policy, separate from the unchecked payload algorithms.
     // Accept stored integer payloads only; no general __index__ dispatch.
-    [[nodiscard]] inline Expected<int32_t> stored_tabsize(Value value)
+    [[nodiscard]] inline Expected<int32_t> stored_tabsize(ThreadState *thread,
+                                                          Value value)
     {
         if(!is_intlike_value(value))
             return Expected<int32_t>::raise_exception(
-                L"TypeError", L"tabsize must be an integer");
+                thread, L"TypeError", L"tabsize must be an integer");
         SmiViewStorage storage;
-        int64_t size =
-            CL_TRY(bigint_to_int64(intlike_value_bigint_view(value, &storage)));
+        int64_t size = CL_TRY(bigint_to_int64(
+            thread, intlike_value_bigint_view(value, &storage)));
         if(size < std::numeric_limits<int32_t>::min() ||
            size > std::numeric_limits<int32_t>::max())
             return Expected<int32_t>::raise_exception(
-                L"OverflowError", L"tabsize exceeds C int range");
+                thread, L"OverflowError", L"tabsize exceeds C int range");
         return Expected<int32_t>::ok(static_cast<int32_t>(size));
     }
 }  // namespace cl

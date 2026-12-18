@@ -143,8 +143,8 @@ namespace cl
         else if(is_intlike_value(code))
         {
             SmiViewStorage storage;
-            auto integer =
-                bigint_to_int64(intlike_value_bigint_view(code, &storage));
+            auto integer = bigint_to_int64(
+                &thread, intlike_value_bigint_view(code, &storage));
             status = integer.has_exception()
                          ? -1
                          : static_cast<int>(integer.value());

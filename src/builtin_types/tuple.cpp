@@ -125,7 +125,8 @@ namespace cl
     static Value native_tuple_iter(ThreadState *thread, Value self)
     {
         TValue<Tuple> tuple = CL_TRY(TValue<Tuple>::from_value_or_raise(
-            self, L"TypeError", L"tuple.__iter__ expects a tuple receiver"));
+            thread, self, L"TypeError",
+            L"tuple.__iter__ expects a tuple receiver"));
         return make_object_value<TupleIterator>(tuple).raw_value();
     }
 
@@ -262,10 +263,11 @@ namespace cl
         }
     };
 
-    static Value require_smi_index(Value value, const wchar_t *message,
-                                   int64_t &out)
+    static Value require_smi_index(ThreadState *thread, Value value,
+                                   const wchar_t *message, int64_t &out)
     {
-        TValue<SMI> index = CL_TRY(try_intlike_value_to_smi(value, message));
+        TValue<SMI> index =
+            CL_TRY(try_intlike_value_to_smi(thread, value, message));
         out = index.extract();
         return Value::None();
     }
@@ -303,7 +305,8 @@ namespace cl
         }
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"tuple indices must be integers or slices", py_idx));
+            thread, index_value, L"tuple indices must be integers or slices",
+            py_idx));
         return self.get_ptr<Tuple>()->get_item(thread, py_idx);
     }
 

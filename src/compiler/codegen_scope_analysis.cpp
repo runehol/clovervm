@@ -140,8 +140,8 @@ namespace cl
         class ScopeAnalyzer
         {
         public:
-            explicit ScopeAnalyzer(const AstVector &_av)
-                : av(_av), compilation(_av.size())
+            explicit ScopeAnalyzer(ThreadState *thread, const AstVector &_av)
+                : thread(thread), av(_av), compilation(_av.size())
             {
             }
 
@@ -154,6 +154,7 @@ namespace cl
             }
 
         private:
+            ThreadState *const thread;
             const AstVector &av;
             CompilationScopeAnalysis compilation;
 
@@ -284,7 +285,7 @@ namespace cl
                    analysis.result.mode == CodegenMode::Module)
                 {
                     return Expected<void>::raise_exception(
-                        L"SyntaxError",
+                        thread, L"SyntaxError",
                         L"nonlocal declaration not allowed at module level");
                 }
                 if(find_binding_idx(analysis, name) >= 0)
@@ -317,7 +318,7 @@ namespace cl
                     if(crosses_class)
                     {
                         return Expected<void>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"closures across class bodies are not supported");
                     }
                     if(binding.scope == BindingScope::Local)
@@ -332,8 +333,8 @@ namespace cl
                     std::wstring message = L"no binding for nonlocal ";
                     message += quoted_name(name);
                     message += L" found";
-                    return Expected<void>::raise_exception(L"SyntaxError",
-                                                           message.c_str());
+                    return Expected<void>::raise_exception(
+                        thread, L"SyntaxError", message.c_str());
                 }
                 return Expected<void>::ok();
             }
@@ -626,11 +627,11 @@ namespace cl
                        L"'";
             }
 
-            static Expected<void> nonlocal_annotation_error(Value name)
+            Expected<void> nonlocal_annotation_error(Value name)
             {
                 std::wstring message = L"annotated name " + quoted_name(name) +
                                        L" can't be nonlocal";
-                return Expected<void>::raise_exception(L"SyntaxError",
+                return Expected<void>::raise_exception(thread, L"SyntaxError",
                                                        message.c_str());
             }
 
@@ -663,7 +664,8 @@ namespace cl
                    state.mode == CodegenMode::Function)
                 {
                     return Expected<void>::raise_exception(
-                        L"SyntaxError", L"annotated name can't be global");
+                        thread, L"SyntaxError",
+                        L"annotated name can't be global");
                 }
                 entry.annotated = true;
                 return Expected<void>::ok();
@@ -678,8 +680,8 @@ namespace cl
                 auto named_error = [&](const wchar_t *suffix) {
                     std::wstring message =
                         L"name " + quoted_name(name) + suffix;
-                    return Expected<void>::raise_exception(L"SyntaxError",
-                                                           message.c_str());
+                    return Expected<void>::raise_exception(
+                        thread, L"SyntaxError", message.c_str());
                 };
                 if(entry.parameter)
                 {
@@ -688,7 +690,8 @@ namespace cl
                         return named_error(L" is parameter and nonlocal");
                     }
                     return Expected<void>::raise_exception(
-                        L"SyntaxError", L"name is parameter and global");
+                        thread, L"SyntaxError",
+                        L"name is parameter and global");
                 }
                 if(nonlocal && entry.used)
                 {
@@ -702,7 +705,8 @@ namespace cl
                         return nonlocal_annotation_error(name);
                     }
                     return Expected<void>::raise_exception(
-                        L"SyntaxError", L"annotated name can't be global");
+                        thread, L"SyntaxError",
+                        L"annotated name can't be global");
                 }
                 if(entry.assigned)
                 {
@@ -712,13 +716,13 @@ namespace cl
                             L" is assigned to before nonlocal declaration");
                     }
                     return Expected<void>::raise_exception(
-                        L"SyntaxError",
+                        thread, L"SyntaxError",
                         L"name is assigned to before global declaration");
                 }
                 if(entry.used)
                 {
                     return Expected<void>::raise_exception(
-                        L"SyntaxError",
+                        thread, L"SyntaxError",
                         L"name is used prior to global declaration");
                 }
                 if(entry.declaration != DeclarationKind::None &&
@@ -2437,9 +2441,9 @@ namespace cl
     }  // namespace
 
     Expected<CompilationScopeAnalysis>
-    analyze_compilation_scopes(const AstVector &av)
+    analyze_compilation_scopes(ThreadState *thread, const AstVector &av)
     {
-        return ScopeAnalyzer(av).run();
+        return ScopeAnalyzer(thread, av).run();
     }
 
 }  // namespace cl

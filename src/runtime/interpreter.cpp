@@ -664,7 +664,7 @@ namespace cl
             if(load_method(thread, value, set_name_name, callable, self))
             {
                 return Expected<void>::raise_exception(
-                    L"TypeError",
+                    thread, L"TypeError",
                     L"__set_name__ notifications are not implemented yet");
             }
         }
@@ -704,13 +704,14 @@ namespace cl
             if(string_eq(name, thread->get_machine()->dunder_class_name()))
             {
                 return Expected<Value>::raise_exception(
-                    L"TypeError",
+                    thread, L"TypeError",
                     L"__class__ shadowing in class bodies is not supported");
             }
             if(!CL_TRY(cls.extract()->set_own_property(thread, name, value)))
             {
                 return Expected<Value>::raise_exception(
-                    L"TypeError", L"cannot set read-only class attribute");
+                    thread, L"TypeError",
+                    L"cannot set read-only class attribute");
             }
         }
         CL_TRY(reject_set_name_notifications_until_supported(thread, fp,
@@ -773,7 +774,8 @@ namespace cl
                 thread,
                 TValue<ClassObject>::from_oop(
                     thread->class_for_builtin_name(L"AssertionError")),
-                INTERP_TRY(TValue<String>::from_value_checked(accumulator))
+                INTERP_TRY(
+                    TValue<String>::from_value_checked(thread, accumulator))
                     .raw_value()));
         ExceptionalTarget target =
             resolve_exceptional_frame_exit(thread, fp, pc, code_object);
@@ -1286,7 +1288,8 @@ namespace cl
     }
 
     [[nodiscard]] static Expected<void>
-    build_and_populate_positional_call_cache(FunctionCallInlineCache &cache,
+    build_and_populate_positional_call_cache(ThreadState *thread,
+                                             FunctionCallInlineCache &cache,
                                              const CallTargetDescriptor &target,
                                              uint32_t n_args)
     {
@@ -1296,7 +1299,7 @@ namespace cl
                n_bound_args))
         {
             return Expected<void>::raise_exception(
-                L"TypeError", L"wrong number of arguments");
+                thread, L"TypeError", L"wrong number of arguments");
         }
         populate_function_call_cache(cache, target, n_args, n_bound_args);
         return Expected<void>::ok();
@@ -1350,8 +1353,9 @@ namespace cl
     }
 
     static Expected<void> build_and_populate_keyword_call_cache(
-        KeywordCallInlineCache &cache, const CallTargetDescriptor &target,
-        Value keyword_names_value, uint32_t n_pos_args, uint32_t n_kw_args)
+        ThreadState *thread, KeywordCallInlineCache &cache,
+        const CallTargetDescriptor &target, Value keyword_names_value,
+        uint32_t n_pos_args, uint32_t n_kw_args)
     {
         KeywordCallInlineCache candidate;
         TValue<Function> fun = target.function;
@@ -1363,7 +1367,7 @@ namespace cl
            !signature.has_varargs())
         {
             return Expected<void>::raise_exception(
-                L"TypeError", L"wrong number of arguments");
+                thread, L"TypeError", L"wrong number of arguments");
         }
 
         TValue<Tuple> keyword_names =
@@ -1393,7 +1397,7 @@ namespace cl
                    keyword_name)
                 {
                     return Expected<void>::raise_exception(
-                        L"TypeError", L"invalid keyword argument");
+                        thread, L"TypeError", L"invalid keyword argument");
                 }
             }
 
@@ -1413,7 +1417,7 @@ namespace cl
                 if(!signature.has_kwargs())
                 {
                     return Expected<void>::raise_exception(
-                        L"TypeError", L"invalid keyword argument");
+                        thread, L"TypeError", L"invalid keyword argument");
                 }
                 keyword_dest_regs[kw_idx] = KeywordDestKwargsDict;
                 continue;
@@ -1421,7 +1425,7 @@ namespace cl
             if(filled[parameter_idx])
             {
                 return Expected<void>::raise_exception(
-                    L"TypeError", L"invalid keyword argument");
+                    thread, L"TypeError", L"invalid keyword argument");
             }
 
             filled[parameter_idx] = true;
@@ -1450,7 +1454,7 @@ namespace cl
             if(!function->has_default_for_parameter(parameter_idx))
             {
                 return Expected<void>::raise_exception(
-                    L"TypeError", L"wrong number of arguments");
+                    thread, L"TypeError", L"wrong number of arguments");
             }
         }
 
@@ -1738,7 +1742,8 @@ namespace cl
     {
         FunctionCallInlineCache local_cache;
         CL_TRY(build_and_populate_positional_call_cache(
-            local_cache, CallTargetDescriptor{function, {}}, args.size()));
+            thread, local_cache, CallTargetDescriptor{function, {}},
+            args.size()));
         return Expected<DispatchTableEntry>::ok(
             enter_positional_call_from_cache(accumulator, thread, fp, pc,
                                              dispatch, code_object, local_cache,
@@ -1853,7 +1858,7 @@ namespace cl
         if(unlikely(keywords.extract()->get_shape() !=
                     thread->get_exact_dict_string_key_shape()))
         {
-            return Expected<void>::raise_exception(L"TypeError",
+            return Expected<void>::raise_exception(thread, L"TypeError",
                                                    L"keywords must be strings");
         }
 
@@ -4557,8 +4562,8 @@ namespace cl
     static INTERP_CC Value op_canonicalize_hash(PARAMS)
     {
         START(1);
-        accumulator =
-            INTERP_TRY(canonicalize_hash_result(accumulator)).raw_value();
+        accumulator = INTERP_TRY(canonicalize_hash_result(thread, accumulator))
+                          .raw_value();
         COMPLETE();
     }
 
@@ -4864,7 +4869,7 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"__bool__ should return bool");
         }
-        auto length = validate_length_result(result);
+        auto length = validate_length_result(thread, result);
         if(length.has_exception())
             return Value::exception_marker();
         return length.value() != 0 ? Value::True() : Value::False();
@@ -5796,14 +5801,14 @@ namespace cl
         {
             uint8_t keyword_names_idx = pc[method ? 5 : 6];
             CL_TRY(build_and_populate_keyword_call_cache(
-                named, binding,
+                thread, named, binding,
                 code_object->constant_table[keyword_names_idx].value(),
                 n_args + has_receiver, pc[method ? 4 : 5]));
         }
         else
         {
             CL_TRY(build_and_populate_positional_call_cache(
-                positional, binding, n_args + has_receiver));
+                thread, positional, binding, n_args + has_receiver));
         }
 
         PositionalCallArguments args{fp + first_arg_reg - (method ? 1 : 0),
@@ -5875,8 +5880,8 @@ namespace cl
         {
             MUSTTAIL return op_call_generic<Bytecode::CallPositional>(ARGS);
         }
-        INTERP_TRY(
-            build_and_populate_positional_call_cache(cache, *target, n_args));
+        INTERP_TRY(build_and_populate_positional_call_cache(thread, cache,
+                                                            *target, n_args));
         MUSTTAIL return op_call_positional_cached(ARGS);
     }
 
@@ -6073,7 +6078,7 @@ namespace cl
             MUSTTAIL return op_call_generic<Bytecode::CallKeyword>(ARGS);
         }
         INTERP_TRY(build_and_populate_keyword_call_cache(
-            cache, *target, keyword_names, n_pos_args, n_kw_args));
+            thread, cache, *target, keyword_names, n_pos_args, n_kw_args));
         MUSTTAIL return op_call_keyword_cached(ARGS);
     }
 
@@ -6149,7 +6154,7 @@ namespace cl
                     MUSTTAIL return op_call_generic<Op>(ARGS);
                 }
                 INTERP_TRY(build_and_populate_positional_call_cache(
-                    cache, *target, n_args));
+                    thread, cache, *target, n_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
             jit_entry = enter_positional_call_from_cache(
@@ -6177,7 +6182,7 @@ namespace cl
                     MUSTTAIL return op_call_generic<Op>(ARGS);
                 }
                 INTERP_TRY(build_and_populate_keyword_call_cache(
-                    cache, *target, keyword_names, n_args, n_kw_args));
+                    thread, cache, *target, keyword_names, n_args, n_kw_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
             jit_entry = enter_function_frame_from_keyword_args(
@@ -7059,7 +7064,7 @@ namespace cl
         else
         {
             TValue<SMI> stop = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 1], L"range() arguments must be integers"));
+                thread, fp[reg - 1], L"range() arguments must be integers"));
             fp[reg] = Value::from_smi(0);
             fp[reg - 1] = stop.raw_value();
         }
@@ -7081,9 +7086,9 @@ namespace cl
         else
         {
             TValue<SMI> start = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 1], L"range() arguments must be integers"));
+                thread, fp[reg - 1], L"range() arguments must be integers"));
             TValue<SMI> stop = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 2], L"range() arguments must be integers"));
+                thread, fp[reg - 2], L"range() arguments must be integers"));
             fp[reg] = start.raw_value();
             fp[reg - 1] = stop.raw_value();
         }
@@ -7105,11 +7110,11 @@ namespace cl
         else
         {
             TValue<SMI> start = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 1], L"range() arguments must be integers"));
+                thread, fp[reg - 1], L"range() arguments must be integers"));
             TValue<SMI> stop = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 2], L"range() arguments must be integers"));
+                thread, fp[reg - 2], L"range() arguments must be integers"));
             TValue<SMI> step = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 3], L"range() arguments must be integers"));
+                thread, fp[reg - 3], L"range() arguments must be integers"));
             if(unlikely(step.extract() == 0))
             {
                 MUSTTAIL return range_zero_step_error(ARGS);

@@ -14,7 +14,8 @@
 namespace cl
 {
     // The public length check has already run and may have called Python.
-    [[nodiscard]] inline Expected<wchar_t> binary_hex_separator(Value value)
+    [[nodiscard]] inline Expected<wchar_t>
+    binary_hex_separator(ThreadState *thread, Value value)
     {
         wchar_t separator;
         if(has_native_layout<String>(value))
@@ -25,7 +26,7 @@ namespace cl
             if(std::any_of(text.begin(), text.end(),
                            [](wchar_t c) { return c > 255; }))
                 return Expected<wchar_t>::raise_exception(
-                    L"ValueError", L"sep must be ASCII.");
+                    thread, L"ValueError", L"sep must be ASCII.");
             separator = text.empty() ? 0 : text.front();
         }
         else if(has_native_layout<Bytes>(value))
@@ -35,10 +36,10 @@ namespace cl
         }
         else
             return Expected<wchar_t>::raise_exception(
-                L"TypeError", L"sep must be str or bytes.");
+                thread, L"TypeError", L"sep must be str or bytes.");
 
         if(separator > 127)
-            return Expected<wchar_t>::raise_exception(L"ValueError",
+            return Expected<wchar_t>::raise_exception(thread, L"ValueError",
                                                       L"sep must be ASCII.");
         return Expected<wchar_t>::ok(separator);
     }
@@ -52,7 +53,7 @@ namespace cl
         if(sep.is_none())
             group = 0;
         else
-            separator = CL_TRY(binary_hex_separator(sep));
+            separator = CL_TRY(binary_hex_separator(thread, sep));
         // Widen before negation so the minimum C int is representable.
         const size_t width =
             group < 0 ? size_t(-int64_t(group)) : size_t(group);

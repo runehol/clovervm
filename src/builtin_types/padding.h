@@ -85,18 +85,20 @@ namespace cl
     // Public argument policy, separate from the unchecked payload algorithms.
     // Stored integers include bools and native int subclasses; custom __index__
     // dispatch remains outside this bounded API.
-    [[nodiscard]] inline Expected<int64_t> stored_padding_width(Value value)
+    [[nodiscard]] inline Expected<int64_t>
+    stored_padding_width(ThreadState *thread, Value value)
     {
         if(!is_intlike_value(value))
             return Expected<int64_t>::raise_exception(
-                L"TypeError", L"width must be an integer");
+                thread, L"TypeError", L"width must be an integer");
         SmiViewStorage storage;
-        int64_t width =
-            CL_TRY(bigint_to_int64(intlike_value_bigint_view(value, &storage)));
+        int64_t width = CL_TRY(bigint_to_int64(
+            thread, intlike_value_bigint_view(value, &storage)));
         if(width < std::numeric_limits<ptrdiff_t>::min() ||
            width > std::numeric_limits<ptrdiff_t>::max())
             return Expected<int64_t>::raise_exception(
-                L"OverflowError", L"width exceeds platform index range");
+                thread, L"OverflowError",
+                L"width exceeds platform index range");
         return Expected<int64_t>::ok(width);
     }
 }  // namespace cl

@@ -26,7 +26,7 @@ namespace cl
     [[nodiscard]] static Value builtin_validate_length(ThreadState *thread,
                                                        Value result)
     {
-        int64_t length = CL_TRY(validate_length_result(result));
+        int64_t length = CL_TRY(validate_length_result(thread, result));
         return CL_TRY(int_value_from_int64(thread, length));
     }
 
@@ -219,7 +219,8 @@ namespace cl
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"chr() arg not in range(0x110000)");
             }
-            TValue<SMI> smi = CL_TRY(try_intlike_value_to_smi(code_value));
+            TValue<SMI> smi =
+                CL_TRY(try_intlike_value_to_smi(thread, code_value));
             code = smi.extract();
         }
         if(code < 0 || code > 0x10ffff)

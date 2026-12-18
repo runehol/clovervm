@@ -97,7 +97,7 @@ namespace cl
                 if(!signature.has_kwargs())
                 {
                     return Expected<ExpandedCallBindingPlan>::raise_exception(
-                        L"TypeError", L"invalid keyword argument");
+                        thread, L"TypeError", L"invalid keyword argument");
                 }
             }
             else
@@ -106,7 +106,7 @@ namespace cl
                 if(filled[destination])
                 {
                     return Expected<ExpandedCallBindingPlan>::raise_exception(
-                        L"TypeError", L"invalid keyword argument");
+                        thread, L"TypeError", L"invalid keyword argument");
                 }
                 filled[destination] = true;
                 matched_keyword = true;
@@ -118,7 +118,7 @@ namespace cl
            !signature.has_varargs())
         {
             return Expected<ExpandedCallBindingPlan>::raise_exception(
-                L"TypeError", L"wrong number of arguments");
+                thread, L"TypeError", L"wrong number of arguments");
         }
 
         for(uint32_t idx = 0; idx < signature.n_parameters; ++idx)
@@ -133,7 +133,7 @@ namespace cl
             if(!function.extract()->has_default_for_parameter(idx))
             {
                 return Expected<ExpandedCallBindingPlan>::raise_exception(
-                    L"TypeError", L"wrong number of arguments");
+                    thread, L"TypeError", L"wrong number of arguments");
             }
             plan.default_slots.push_back(idx);
         }

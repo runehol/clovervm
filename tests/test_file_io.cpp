@@ -93,6 +93,7 @@ TEST(IOBase, NativePrefixMetadataAndMostDerivedStorage)
     ClassObject *file =
         context.thread()->class_for_native_layout(NativeLayoutId::FileIO);
     auto selected = select_instance_storage(
+        context.thread(),
         TValue<Tuple>::from_value_assumed(file->get_mro_value()), 10);
     ASSERT_FALSE(selected.has_exception());
     EXPECT_EQ(NativeLayoutId::RawIOBase, selected.value().layout);

@@ -87,7 +87,7 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
     ASSERT_NE(nullptr, code);
     StackRoot<TValue<CodeObject>> program(&thread,
                                           TValue<CodeObject>::from_oop(code));
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     auto name = vm.get_or_create_interned_string_value(L"ResourceWarning");
     ClassObject *canonical = vm.builtin_class_by_name(name);

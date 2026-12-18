@@ -9,7 +9,7 @@ namespace cl
     static Value native_tuple_iterator_iter(ThreadState *thread, Value self)
     {
         (void)CL_TRY(TValue<TupleIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"tuple_iterator.__iter__ expects a tuple_iterator receiver"));
         return self;
     }
@@ -18,7 +18,7 @@ namespace cl
     {
         TValue<TupleIterator> iterator_value =
             CL_TRY(TValue<TupleIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"tuple_iterator.__next__ expects a tuple_iterator receiver"));
         TupleIterator *iterator = iterator_value.extract();
         int64_t index_smi = iterator->index.extract();

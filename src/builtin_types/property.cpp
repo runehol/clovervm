@@ -10,10 +10,11 @@
 
 namespace cl
 {
-    static Expected<TValue<Property>> property_receiver(Value self)
+    static Expected<TValue<Property>> property_receiver(ThreadState *thread,
+                                                        Value self)
     {
         return TValue<Property>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"property method requires a property receiver");
     }
 
@@ -36,7 +37,8 @@ namespace cl
                thread, interned_string(thread, L"__doc__"), doc)))
         {
             return Expected<void>::raise_exception(
-                L"SystemError", L"could not write property __doc__ slot");
+                thread, L"SystemError",
+                L"could not write property __doc__ slot");
         }
         return Expected<void>::ok();
     }
@@ -45,7 +47,7 @@ namespace cl
                                                Value fget, Value fset,
                                                Value fdel)
     {
-        Property *property = CL_TRY(property_receiver(self)).extract();
+        Property *property = CL_TRY(property_receiver(thread, self)).extract();
         ensure_write_barrier(thread, property);
         property->fget = fget;
         property->fset = fset;
@@ -58,7 +60,7 @@ namespace cl
     [[nodiscard]] static Value set_doc(ThreadState *thread, Value self,
                                        Value doc, Value from_getter)
     {
-        Property *property = CL_TRY(property_receiver(self)).extract();
+        Property *property = CL_TRY(property_receiver(thread, self)).extract();
         CL_TRY(write_property_doc(thread, property, doc));
         property->doc_from_getter =
             TValue<Bool>::from_value_assumed(from_getter);
@@ -66,15 +68,15 @@ namespace cl
     }
 
     template <Member<Value> Property::*Accessor>
-    [[nodiscard]] static Value read_accessor(ThreadState *, Value self)
+    [[nodiscard]] static Value read_accessor(ThreadState *thread, Value self)
     {
-        Property *property = CL_TRY(property_receiver(self)).extract();
+        Property *property = CL_TRY(property_receiver(thread, self)).extract();
         return (property->*Accessor).raw_value();
     }
 
     [[nodiscard]] static Value copy_state(ThreadState *thread, Value self)
     {
-        auto property = CL_TRY(property_receiver(self));
+        auto property = CL_TRY(property_receiver(thread, self));
         auto result = thread->make_object_value<Tuple>(5);
         Property *object = property.extract();
         result.extract()->initialize_item_unchecked(

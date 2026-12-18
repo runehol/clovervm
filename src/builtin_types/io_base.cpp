@@ -27,19 +27,21 @@ namespace cl
         constexpr int64_t default_buffer_size = 128 * 1024;
         // This validates the native prefix without weakening exact-layout
         // casts.
-        [[nodiscard]] Expected<TValue<IOBaseObject>> io_receiver(Value self)
+        [[nodiscard]] Expected<TValue<IOBaseObject>>
+        io_receiver(ThreadState *thread, Value self)
         {
             if(!self.is_ptr() ||
                !is_io_base_layout(self.get_ptr<Object>()->native_layout_id()))
                 return Expected<TValue<IOBaseObject>>::raise_exception(
-                    L"TypeError", L"IOBase method requires an IOBase instance");
+                    thread, L"TypeError",
+                    L"IOBase method requires an IOBase instance");
             return Expected<TValue<IOBaseObject>>::ok(
                 TValue<IOBaseObject>::from_value_unchecked(self));
         }
 
-        [[nodiscard]] Value native_io_validate(ThreadState *, Value self)
+        [[nodiscard]] Value native_io_validate(ThreadState *thread, Value self)
         {
-            (void)CL_TRY(io_receiver(self));
+            (void)CL_TRY(io_receiver(thread, self));
             return Value::None();
         }
 
@@ -47,7 +49,7 @@ namespace cl
                             Value kwargs)
         {
             auto type = CL_TRY(TValue<ClassObject>::from_value_or_raise(
-                cls, L"TypeError", L"IOBase.__new__ requires a class"));
+                thread, cls, L"TypeError", L"IOBase.__new__ requires a class"));
             if(!TValue<Tuple>::from_value_assumed(args).extract()->empty() ||
                TValue<Dict>::from_value_assumed(kwargs).extract()->size() != 0)
             {
@@ -65,16 +67,16 @@ namespace cl
 
         Value native_io_flush(ThreadState *thread, Value self)
         {
-            auto io = CL_TRY(io_receiver(self));
+            auto io = CL_TRY(io_receiver(thread, self));
             if(io.extract()->base_closed.value().extract())
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"I/O operation on closed file.");
             return Value::None();
         }
 
-        Value native_io_false(ThreadState *, Value self)
+        Value native_io_false(ThreadState *thread, Value self)
         {
-            (void)CL_TRY(io_receiver(self));
+            (void)CL_TRY(io_receiver(thread, self));
             return Value::False();
         }
 
@@ -82,7 +84,7 @@ namespace cl
         Value native_io_check(ThreadState *thread, Value self)
         {
             StackRoot<Value> retained(thread, self);
-            (void)CL_TRY(io_receiver(self));
+            (void)CL_TRY(io_receiver(thread, self));
             StackRoot<Value> result(thread,
                                     thread->call_clovervm_method(
                                         self, interned_string(thread, Name)));
@@ -98,26 +100,26 @@ namespace cl
 
         Value native_io_fileno(ThreadState *thread, Value self)
         {
-            (void)CL_TRY(io_receiver(self));
+            (void)CL_TRY(io_receiver(thread, self));
             return thread->set_pending_builtin_exception_string(
                 L"UnsupportedOperation", L"fileno");
         }
         Value native_io_seek(ThreadState *thread, Value self, Value, Value)
         {
-            (void)CL_TRY(io_receiver(self));
+            (void)CL_TRY(io_receiver(thread, self));
             return thread->set_pending_builtin_exception_string(
                 L"UnsupportedOperation", L"seek");
         }
         Value native_io_truncate(ThreadState *thread, Value self, Value)
         {
-            (void)CL_TRY(io_receiver(self));
+            (void)CL_TRY(io_receiver(thread, self));
             return thread->set_pending_builtin_exception_string(
                 L"UnsupportedOperation", L"truncate");
         }
         Value native_io_tell(ThreadState *thread, Value self)
         {
             StackRoot<Value> retained(thread, self);
-            (void)CL_TRY(io_receiver(self));
+            (void)CL_TRY(io_receiver(thread, self));
             return thread->call_clovervm_method(
                 self, interned_string(thread, L"seek"), Value::from_smi(0),
                 Value::from_smi(1));
@@ -126,7 +128,7 @@ namespace cl
                              Value)
         {
             StackRoot<Value> retained(thread, self);
-            (void)CL_TRY(io_receiver(self));
+            (void)CL_TRY(io_receiver(thread, self));
             return thread->call_clovervm_method(
                 self, interned_string(thread, L"close"));
         }
@@ -161,8 +163,8 @@ namespace cl
                 return thread->set_pending_builtin_exception_string(
                     L"TypeError", L"read size must be an integer");
             SmiViewStorage storage;
-            int64_t count = CL_TRY(
-                bigint_to_int64(intlike_value_bigint_view(size, &storage)));
+            int64_t count = CL_TRY(bigint_to_int64(
+                thread, intlike_value_bigint_view(size, &storage)));
             // The abstract stubs use C int, unlike raw read's index-sized size.
             if(count < INT_MIN || count > INT_MAX)
                 return thread->set_pending_builtin_exception_string(
@@ -176,7 +178,7 @@ namespace cl
         {
             CL_PROPAGATE_EXCEPTION(native_buffered_validate(thread, self));
             auto destination = CL_TRY(TValue<ByteArray>::from_value_or_raise(
-                buffer, L"TypeError",
+                thread, buffer, L"TypeError",
                 L"readinto destination must be bytearray"));
             return Value::from_smi(
                 static_cast<int64_t>(destination.extract()->size()));
@@ -187,14 +189,15 @@ namespace cl
         {
             StackRoot<TValue<ByteArray>> destination(
                 thread, CL_TRY(TValue<ByteArray>::from_value_or_raise(
-                            buffer, L"TypeError",
+                            thread, buffer, L"TypeError",
                             L"readinto destination must be bytearray")));
             StackRoot<TValue<Bytes>> source(
-                thread,
-                CL_TRY(TValue<Bytes>::from_value_or_raise(
-                    data, L"TypeError", L"read() should return bytes")));
+                thread, CL_TRY(TValue<Bytes>::from_value_or_raise(
+                            thread, data, L"TypeError",
+                            L"read() should return bytes")));
             auto bound = CL_TRY(TValue<SMI>::from_value_or_raise(
-                requested, L"TypeError", L"invalid requested read size"));
+                thread, requested, L"TypeError",
+                L"invalid requested read size"));
             int64_t count = source.extract()->count.value().extract();
             if(count > bound.extract() ||
                static_cast<size_t>(count) > destination.extract()->size())
@@ -215,8 +218,8 @@ namespace cl
         {
             CL_PROPAGATE_EXCEPTION(native_buffered_read_size(thread, whence));
             SmiViewStorage storage;
-            int64_t value = CL_TRY(
-                bigint_to_int64(intlike_value_bigint_view(whence, &storage)));
+            int64_t value = CL_TRY(bigint_to_int64(
+                thread, intlike_value_bigint_view(whence, &storage)));
             if(!platform_file_seek_whence_is_valid(static_cast<int>(value)))
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"unsupported whence value");
@@ -228,8 +231,8 @@ namespace cl
         {
             CL_PROPAGATE_EXCEPTION(native_buffered_validate(thread, self));
             auto state = CL_TRY(TValue<Bool>::from_value_or_raise(
-                closed, L"TypeError", L"closed state must be bool"));
-            auto io = CL_TRY(io_receiver(self));
+                thread, closed, L"TypeError", L"closed state must be bool"));
+            auto io = CL_TRY(io_receiver(thread, self));
             io.extract()->base_closed = state;
             return Value::None();
         }
@@ -238,7 +241,7 @@ namespace cl
         native_buffered_is_locally_closed(ThreadState *thread, Value self)
         {
             CL_PROPAGATE_EXCEPTION(native_buffered_validate(thread, self));
-            auto io = CL_TRY(io_receiver(self));
+            auto io = CL_TRY(io_receiver(thread, self));
             return io.extract()->base_closed.raw_value();
         }
 
@@ -246,13 +249,13 @@ namespace cl
                                    Value offset, Value count)
         {
             StackRoot<TValue<ByteArray>> source(
-                thread,
-                CL_TRY(TValue<ByteArray>::from_value_or_raise(
-                    buffer, L"TypeError", L"buffer must be bytearray")));
+                thread, CL_TRY(TValue<ByteArray>::from_value_or_raise(
+                            thread, buffer, L"TypeError",
+                            L"buffer must be bytearray")));
             auto start = CL_TRY(TValue<SMI>::from_value_or_raise(
-                offset, L"TypeError", L"invalid buffer offset"));
+                thread, offset, L"TypeError", L"invalid buffer offset"));
             auto length = CL_TRY(TValue<SMI>::from_value_or_raise(
-                count, L"TypeError", L"invalid buffer length"));
+                thread, count, L"TypeError", L"invalid buffer length"));
             if(start.extract() < 0 || length.extract() < 0 ||
                static_cast<size_t>(start.extract()) >
                    source.extract()->size() ||
@@ -279,15 +282,16 @@ namespace cl
                                         Value source_offset, Value count)
         {
             auto destination = CL_TRY(TValue<ByteArray>::from_value_or_raise(
-                buffer, L"TypeError", L"destination must be bytearray"));
+                thread, buffer, L"TypeError",
+                L"destination must be bytearray"));
             auto source = CL_TRY(TValue<ByteArray>::from_value_or_raise(
-                data, L"TypeError", L"source must be bytearray"));
+                thread, data, L"TypeError", L"source must be bytearray"));
             auto start = CL_TRY(TValue<SMI>::from_value_or_raise(
-                offset, L"TypeError", L"invalid destination offset"));
+                thread, offset, L"TypeError", L"invalid destination offset"));
             auto source_start = CL_TRY(TValue<SMI>::from_value_or_raise(
-                source_offset, L"TypeError", L"invalid source offset"));
+                thread, source_offset, L"TypeError", L"invalid source offset"));
             auto length = CL_TRY(TValue<SMI>::from_value_or_raise(
-                count, L"TypeError", L"invalid copy length"));
+                thread, count, L"TypeError", L"invalid copy length"));
             if(start.extract() < 0 || source_start.extract() < 0 ||
                length.extract() < 0 ||
                static_cast<size_t>(start.extract()) >
@@ -320,9 +324,10 @@ namespace cl
                                          Value count, Value requested)
         {
             auto destination = CL_TRY(TValue<ByteArray>::from_value_or_raise(
-                buffer, L"TypeError", L"buffer must be bytearray"));
+                thread, buffer, L"TypeError", L"buffer must be bytearray"));
             auto bound = CL_TRY(TValue<SMI>::from_value_or_raise(
-                requested, L"TypeError", L"invalid requested read size"));
+                thread, requested, L"TypeError",
+                L"invalid requested read size"));
             if(!is_intlike_value(count))
                 return thread->set_pending_builtin_exception_string(
                     L"OSError", L"raw readinto() failed");
@@ -334,7 +339,7 @@ namespace cl
                    view, smi_bigint_view(bound.extract(), &bound_storage)) > 0)
                 return thread->set_pending_builtin_exception_string(
                     L"OSError", L"raw readinto() returned an invalid count");
-            int64_t result = CL_TRY(bigint_to_int64(view));
+            int64_t result = CL_TRY(bigint_to_int64(thread, view));
             if(static_cast<size_t>(result) > destination.extract()->size())
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError",
@@ -342,10 +347,10 @@ namespace cl
             return Value::from_smi(result);
         }
 
-        Value native_buffered_bytes_size(ThreadState *, Value data)
+        Value native_buffered_bytes_size(ThreadState *thread, Value data)
         {
             auto bytes = CL_TRY(TValue<Bytes>::from_value_or_raise(
-                data, L"TypeError", L"read() should return bytes"));
+                thread, data, L"TypeError", L"read() should return bytes"));
             return bytes.extract()->count.raw_value();
         }
 
@@ -369,7 +374,8 @@ namespace cl
                                           Value requested)
         {
             auto bound = CL_TRY(TValue<SMI>::from_value_or_raise(
-                requested, L"TypeError", L"invalid requested write size"));
+                thread, requested, L"TypeError",
+                L"invalid requested write size"));
             if(!is_intlike_value(count))
                 return thread->set_pending_builtin_exception_string(
                     L"OSError", L"raw write() returned an invalid count");
@@ -381,7 +387,7 @@ namespace cl
                    view, smi_bigint_view(bound.extract(), &bound_storage)) > 0)
                 return thread->set_pending_builtin_exception_string(
                     L"OSError", L"raw write() returned an invalid count");
-            return Value::from_smi(CL_TRY(bigint_to_int64(view)));
+            return Value::from_smi(CL_TRY(bigint_to_int64(thread, view)));
         }
 
         Value native_buffered_write(ThreadState *thread, Value self, Value)
@@ -403,8 +409,8 @@ namespace cl
                 return thread->set_pending_builtin_exception_string(
                     L"TypeError", L"read size must be an integer");
             SmiViewStorage storage;
-            int64_t count = CL_TRY(
-                bigint_to_int64(intlike_value_bigint_view(size, &storage)));
+            int64_t count = CL_TRY(bigint_to_int64(
+                thread, intlike_value_bigint_view(size, &storage)));
             // Canonicalize stored payloads so int-subclass comparison hooks
             // cannot affect the managed negative-size dispatch.
             return CL_TRY(int_value_from_int64(thread, count));
@@ -415,10 +421,11 @@ namespace cl
         {
             StackRoot<TValue<ByteArray>> destination(
                 thread, CL_TRY(TValue<ByteArray>::from_value_or_raise(
-                            buffer, L"TypeError",
+                            thread, buffer, L"TypeError",
                             L"read destination must be bytearray")));
             auto bound = CL_TRY(TValue<SMI>::from_value_or_raise(
-                requested, L"TypeError", L"invalid requested read size"));
+                thread, requested, L"TypeError",
+                L"invalid requested read size"));
             if(!is_intlike_value(count))
                 return thread->set_pending_builtin_exception_string(
                     L"TypeError", L"readinto result must be an integer");
@@ -431,7 +438,7 @@ namespace cl
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"readinto returned a count outside the "
                                    L"requested buffer size");
-            int64_t filled = CL_TRY(bigint_to_int64(view));
+            int64_t filled = CL_TRY(bigint_to_int64(thread, view));
             if(static_cast<size_t>(filled) > destination.extract()->size())
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError",
@@ -473,7 +480,8 @@ namespace cl
     Value allocate_io_base(ThreadState *thread, Value cls_value)
     {
         auto cls = CL_TRY(TValue<ClassObject>::from_value_or_raise(
-            cls_value, L"TypeError", L"IOBase allocator requires a class"));
+            thread, cls_value, L"TypeError",
+            L"IOBase allocator requires a class"));
         switch(cls.extract()->instance_native_layout_id())
         {
             case NativeLayoutId::IOBase:
@@ -495,7 +503,8 @@ namespace cl
 
     Value close_io_base(ThreadState *thread, Value self)
     {
-        StackRoot<TValue<IOBaseObject>> io(thread, CL_TRY(io_receiver(self)));
+        StackRoot<TValue<IOBaseObject>> io(thread,
+                                           CL_TRY(io_receiver(thread, self)));
         if(io.extract()->base_closed.value().extract())
             return Value::None();
         Value result = thread->call_clovervm_method(

@@ -48,7 +48,7 @@ namespace cl
         }
 
         [[nodiscard]] Expected<ClCodecEncoding>
-        lookup_encoding(TValue<String> name)
+        lookup_encoding(ThreadState *thread, TValue<String> name)
         {
             // Match CPython's normalization: collapse punctuation, strip edge
             // separators, preserve dots, and lowercase ASCII letters.
@@ -91,8 +91,8 @@ namespace cl
                     return Expected<ClCodecEncoding>::ok(CL_CODEC_LATIN1);
             std::wstring message = L"unknown encoding: ";
             message += string_view(name);
-            return Expected<ClCodecEncoding>::raise_exception(L"LookupError",
-                                                              message.c_str());
+            return Expected<ClCodecEncoding>::raise_exception(
+                thread, L"LookupError", message.c_str());
         }
 
         [[nodiscard]] Value
@@ -191,7 +191,7 @@ namespace cl
             for(size_t option = 0; option < 2; ++option)
             {
                 auto text = CL_TRY(TValue<String>::from_value_or_raise(
-                    options[option], L"TypeError",
+                    thread, options[option], L"TypeError",
                     option == 0 ? L"encoding must be str"
                                 : L"errors must be str"));
                 bool has_null = false;
@@ -212,9 +212,9 @@ namespace cl
             // CPython's empty bytes shortcut still validates option types/NULs,
             // but does not resolve the encoding name.
             if constexpr(Dir == Direction::Encode)
-                codec = CL_TRY(lookup_encoding(name));
+                codec = CL_TRY(lookup_encoding(thread, name));
             else if(native_cast<Bytes>(input.value())->count.extract() != 0)
-                codec = CL_TRY(lookup_encoding(name));
+                codec = CL_TRY(lookup_encoding(thread, name));
             if(string_view(policy) != L"strict")
                 return thread->set_pending_builtin_exception_string(
                     L"NotImplementedError",
@@ -357,9 +357,9 @@ namespace cl
     Value decode_utf8_stream_chunk(ThreadState *thread, Value data, Value final)
     {
         auto input = CL_TRY(TValue<Bytes>::from_value_or_raise(
-            data, L"TypeError", L"UTF-8 stream input must be bytes"));
+            thread, data, L"TypeError", L"UTF-8 stream input must be bytes"));
         auto at_end = CL_TRY(TValue<Bool>::from_value_or_raise(
-            final, L"TypeError", L"UTF-8 final flag must be bool"));
+            thread, final, L"TypeError", L"UTF-8 final flag must be bool"));
         size_t consumed;
         Value result = decode_bytes_prefix(
             thread, input, CL_CODEC_UTF8,

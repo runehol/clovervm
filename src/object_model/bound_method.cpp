@@ -46,7 +46,8 @@ namespace cl
                                                   Value self)
     {
         auto method = CL_TRY(TValue<BoundMethod>::from_value_or_raise(
-            self, L"TypeError", L"method.__repr__ expects a method receiver"));
+            thread, self, L"TypeError",
+            L"method.__repr__ expects a method receiver"));
         StringBuilder builder;
         builder.append_c_str(L"<bound method ");
         if(auto *function =

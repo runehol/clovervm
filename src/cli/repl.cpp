@@ -77,7 +77,7 @@ namespace cl
         }
 
         std::wstring text = cl_string_to_wstring(
-            TValue<String>::from_value_checked(repr).value());
+            TValue<String>::from_value_checked(thread, repr).value());
         flush_python_output(thread);
         std::wcout << text << L"\n" << std::flush;
     }

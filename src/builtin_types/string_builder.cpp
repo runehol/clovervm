@@ -32,7 +32,7 @@ namespace cl
     {
         Value str = value_to_repr_string(thread, value);
         CL_PROPAGATE_EXCEPTION(str);
-        append_string(CL_TRY(TValue<String>::from_value_checked(str)));
+        append_string(CL_TRY(TValue<String>::from_value_checked(thread, str)));
         return Value::None();
     }
 
@@ -40,7 +40,7 @@ namespace cl
     {
         Value str = value_to_str_string(thread, value);
         CL_PROPAGATE_EXCEPTION(str);
-        append_string(CL_TRY(TValue<String>::from_value_checked(str)));
+        append_string(CL_TRY(TValue<String>::from_value_checked(thread, str)));
         return Value::None();
     }
 

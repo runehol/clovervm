@@ -16,7 +16,7 @@
 namespace cl
 {
     static Expected<FunctionSignature> constructor_thunk_signature_drop_first(
-        FunctionSignature source_signature,
+        ThreadState *thread, FunctionSignature source_signature,
         const wchar_t *dropped_parameter_description)
     {
         FunctionSignature signature = source_signature;
@@ -62,7 +62,7 @@ namespace cl
                 std::wstring message = dropped_parameter_description;
                 message += L" requires a parameter";
                 return Expected<FunctionSignature>::raise_exception(
-                    L"TypeError", message.c_str());
+                    thread, L"TypeError", message.c_str());
             }
             --signature.n_pos_or_kw_parameters;
         }
@@ -100,21 +100,24 @@ namespace cl
     }
 
     static Expected<FunctionSignature>
-    init_only_constructor_thunk_signature(FunctionSignature init_signature)
+    init_only_constructor_thunk_signature(ThreadState *thread,
+                                          FunctionSignature init_signature)
     {
-        return constructor_thunk_signature_drop_first(init_signature,
+        return constructor_thunk_signature_drop_first(thread, init_signature,
                                                       L"__init__");
     }
 
     static Expected<FunctionSignature>
-    new_only_constructor_thunk_signature(FunctionSignature new_signature)
+    new_only_constructor_thunk_signature(ThreadState *thread,
+                                         FunctionSignature new_signature)
     {
-        return constructor_thunk_signature_drop_first(new_signature,
+        return constructor_thunk_signature_drop_first(thread, new_signature,
                                                       L"__new__");
     }
 
     static Expected<uint32_t>
-    emit_default_instance_allocation(CodeObjectBuilder &code, ClassObject *cls,
+    emit_default_instance_allocation(ThreadState *thread,
+                                     CodeObjectBuilder &code, ClassObject *cls,
                                      uint8_t class_const_idx)
     {
         switch(cls->instance_native_layout_id())
@@ -142,7 +145,7 @@ namespace cl
                     0, class_const_idx);
             default:
                 return Expected<uint32_t>::raise_exception(
-                    L"TypeError",
+                    thread, L"TypeError",
                     L"native instance layout requires a builtin allocator");
         }
     }
@@ -187,7 +190,8 @@ namespace cl
                init_code->function_signature.n_positional_parameters == 0)
             {
                 return Expected<CodeObject *>::raise_exception(
-                    L"TypeError", L"__init__ requires a self parameter");
+                    thread, L"TypeError",
+                    L"__init__ requires a self parameter");
             }
 
             code_storage.emplace(thread, init_code->compilation_unit,
@@ -196,7 +200,7 @@ namespace cl
             CodeObjectBuilder &code = *code_storage;
             code.function_signature() =
                 CL_TRY(init_only_constructor_thunk_signature(
-                    init_code->function_signature));
+                    thread, init_code->function_signature));
             copy_keyword_remap_drop_first(code, init_code);
         }
         else
@@ -216,7 +220,8 @@ namespace cl
 
         uint32_t class_const_idx =
             CL_TRY(code.allocate_constant(Value::from_oop(cls)));
-        CL_TRY(emit_default_instance_allocation(code, cls, class_const_idx));
+        CL_TRY(emit_default_instance_allocation(thread, code, cls,
+                                                class_const_idx));
         if(!has_init)
         {
             CL_TRY(code.emit_return(0));
@@ -303,7 +308,8 @@ namespace cl
             CL_TRY(code.allocate_constant(Value::from_oop(args_initializer)));
         {
             CodeObjectBuilder::TemporaryReg instance(code);
-            CL_TRY(emit_default_instance_allocation(code, cls, class_idx));
+            CL_TRY(
+                emit_default_instance_allocation(thread, code, cls, class_idx));
             CL_TRY(code.emit_star(0, instance));
             {
                 CodeObjectBuilder::TemporaryReg args(
@@ -533,13 +539,13 @@ namespace cl
             std::wstring message = L"unsupported ";
             message += source_parameter_layout_description;
             message += L" default parameter layout";
-            return Expected<TValue<Tuple>>::raise_exception(L"SystemError",
-                                                            message.c_str());
+            return Expected<TValue<Tuple>>::raise_exception(
+                thread, L"SystemError", message.c_str());
         }
 
         FunctionSignature thunk_signature =
             CL_TRY(constructor_thunk_signature_drop_first(
-                source_signature, source_parameter_layout_description));
+                thread, source_signature, source_parameter_layout_description));
         uint32_t thunk_default_span_size =
             Function::default_span_size(thunk_signature);
         TValue<Tuple> thunk_defaults = make_object_value<Tuple>(
@@ -599,7 +605,7 @@ namespace cl
            new_code->function_signature.n_positional_parameters == 0)
         {
             return Expected<CodeObject *>::raise_exception(
-                L"TypeError", L"__new__ requires a cls parameter");
+                thread, L"TypeError", L"__new__ requires a cls parameter");
         }
 
         Scope *local_scope = make_internal_raw<Scope>(thread, nullptr);
@@ -608,8 +614,8 @@ namespace cl
         CodeObjectBuilder code(thread, new_code->compilation_unit,
                                new_code->get_defining_module(), local_scope,
                                thunk_name);
-        code.function_signature() = CL_TRY(
-            new_only_constructor_thunk_signature(new_code->function_signature));
+        code.function_signature() = CL_TRY(new_only_constructor_thunk_signature(
+            thread, new_code->function_signature));
         copy_keyword_remap_drop_first(code, new_code);
         code.reserve_parameter_slots_and_frame_header();
 
@@ -684,7 +690,7 @@ namespace cl
            Function::default_span_size(code->function_signature))
         {
             return Expected<TValue<Function>>::raise_exception(
-                L"SystemError",
+                thread, L"SystemError",
                 L"unsupported __init__ default parameter layout");
         }
         return Expected<TValue<Function>>::ok(make_object_value<Function>(
@@ -733,7 +739,7 @@ namespace cl
            Function::default_span_size(code->function_signature))
         {
             return Expected<TValue<Function>>::raise_exception(
-                L"SystemError",
+                thread, L"SystemError",
                 L"unsupported __new__ default parameter layout");
         }
         return Expected<TValue<Function>>::ok(make_object_value<Function>(

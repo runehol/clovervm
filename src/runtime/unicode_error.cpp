@@ -26,14 +26,16 @@ namespace cl
             Decode
         };
 
-        [[nodiscard]] Expected<int64_t> position(Value value)
+        [[nodiscard]] Expected<int64_t> position(ThreadState *thread,
+                                                 Value value)
         {
             if(!is_intlike_value(value))
                 return Expected<int64_t>::raise_exception(
-                    L"TypeError", L"UnicodeError position must be an integer");
+                    thread, L"TypeError",
+                    L"UnicodeError position must be an integer");
             SmiViewStorage storage;
-            int64_t result = CL_TRY(
-                bigint_to_int64(intlike_value_bigint_view(value, &storage)));
+            int64_t result = CL_TRY(bigint_to_int64(
+                thread, intlike_value_bigint_view(value, &storage)));
             static_assert(sizeof(ptrdiff_t) == sizeof(int64_t));
             return Expected<int64_t>::ok(result);
         }
@@ -46,8 +48,8 @@ namespace cl
             StackRoot<Value> encoding_owner(thread, encoding);
             StackRoot<Value> object_owner(thread, object);
             StackRoot<Value> reason_owner(thread, reason);
-            int64_t start = CL_TRY(position(start_value));
-            int64_t end = CL_TRY(position(end_value));
+            int64_t start = CL_TRY(position(thread, start_value));
+            int64_t end = CL_TRY(position(thread, end_value));
             // Construction stores arbitrary objects unchanged. Check the
             // payload before reading character or byte storage.
             if constexpr(Kind == UnicodeErrorKind::Encode)

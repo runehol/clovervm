@@ -271,9 +271,9 @@ namespace cl
     }
 
     [[nodiscard]] static Expected<TValue<SMI>>
-    require_range_integer_arg(Value arg)
+    require_range_integer_arg(ThreadState *thread, Value arg)
     {
-        return try_intlike_value_to_smi(arg,
+        return try_intlike_value_to_smi(thread, arg,
                                         L"range() arguments must be integers");
     }
 
@@ -302,9 +302,10 @@ namespace cl
             step = step_arg;
         }
 
-        TValue<SMI> start_smi = CL_TRY(require_range_integer_arg(start));
-        TValue<SMI> stop_smi = CL_TRY(require_range_integer_arg(stop));
-        TValue<SMI> step_smi = CL_TRY(require_range_integer_arg(step));
+        TValue<SMI> start_smi =
+            CL_TRY(require_range_integer_arg(thread, start));
+        TValue<SMI> stop_smi = CL_TRY(require_range_integer_arg(thread, stop));
+        TValue<SMI> step_smi = CL_TRY(require_range_integer_arg(thread, step));
         if(step_smi.extract() == 0)
         {
             return thread->set_pending_builtin_exception_string(
@@ -765,19 +766,20 @@ namespace cl
     }
 
     Expected<CodeObject *>
-    VirtualMachine::clover_function_entry_adapter(uint32_t n_args)
+    VirtualMachine::clover_function_entry_adapter(ThreadState *thread,
+                                                  uint32_t n_args)
     {
         if(n_args >= clover_function_entry_adapters.size())
         {
             return Expected<CodeObject *>::raise_exception(
-                L"SystemError",
+                thread, L"SystemError",
                 L"unsupported Clover function entry adapter arity");
         }
         CodeObject *&adapter = clover_function_entry_adapters[n_args];
         if(adapter == nullptr)
         {
-            adapter = CL_TRY(
-                make_clover_function_entry_adapter_code_object(this, n_args));
+            adapter = CL_TRY(make_clover_function_entry_adapter_code_object(
+                thread, this, n_args));
         }
         return Expected<CodeObject *>::ok(adapter);
     }

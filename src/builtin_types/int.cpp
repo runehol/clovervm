@@ -64,7 +64,7 @@ namespace cl
         return is_smi_or_bool_value(value) || has_native_layout<BigInt>(value);
     }
 
-    Expected<int64_t> validate_length_result(Value value)
+    Expected<int64_t> validate_length_result(ThreadState *thread, Value value)
     {
         int64_t length;
         if(is_smi_or_bool_value(value))
@@ -77,24 +77,24 @@ namespace cl
             if(view.signum < 0)
             {
                 return Expected<int64_t>::raise_exception(
-                    L"ValueError", L"__len__() should return >= 0");
+                    thread, L"ValueError", L"__len__() should return >= 0");
             }
-            length = CL_TRY(bigint_to_int64(view));
+            length = CL_TRY(bigint_to_int64(thread, view));
         }
         else
         {
             return Expected<int64_t>::raise_exception(
-                L"TypeError", L"__len__() should return an integer");
+                thread, L"TypeError", L"__len__() should return an integer");
         }
         if(length < 0)
         {
             return Expected<int64_t>::raise_exception(
-                L"ValueError", L"__len__() should return >= 0");
+                thread, L"ValueError", L"__len__() should return >= 0");
         }
         if(length > std::numeric_limits<ptrdiff_t>::max())
         {
             return Expected<int64_t>::raise_exception(
-                L"OverflowError",
+                thread, L"OverflowError",
                 L"cannot fit length into an index-sized integer");
         }
         return Expected<int64_t>::ok(length);
@@ -106,7 +106,7 @@ namespace cl
     }
 
     NOINLINE Expected<TValue<SMI>>
-    try_intlike_value_to_smi_slow(Value value,
+    try_intlike_value_to_smi_slow(ThreadState *thread, Value value,
                                   const wchar_t *type_error_message)
     {
         if(value.is_bool())
@@ -116,13 +116,14 @@ namespace cl
         }
         if(has_native_layout<BigInt>(value))
         {
-            return bigint_to_smi(value.get_ptr<BigInt>()->view());
+            return bigint_to_smi(thread, value.get_ptr<BigInt>()->view());
         }
-        return Expected<TValue<SMI>>::raise_exception(L"TypeError",
+        return Expected<TValue<SMI>>::raise_exception(thread, L"TypeError",
                                                       type_error_message);
     }
 
-    Expected<IntToSmiStatus> try_exact_int_value_to_smi(Value value,
+    Expected<IntToSmiStatus> try_exact_int_value_to_smi(ThreadState *thread,
+                                                        Value value,
                                                         TValue<SMI> *out)
     {
         if(value.is_smi())
@@ -133,7 +134,7 @@ namespace cl
         if(has_native_layout<BigInt>(value))
         {
             Expected<TValue<SMI>> smi =
-                bigint_to_smi(value.get_ptr<BigInt>()->view());
+                bigint_to_smi(thread, value.get_ptr<BigInt>()->view());
             if(smi.has_exception())
             {
                 return Expected<IntToSmiStatus>::propagate_exception();
@@ -294,8 +295,9 @@ namespace cl
                                                     const Integer &input)
     {
         Buffer output;
-        std::wstring_view text = CL_TRY(
-            int_format_detail::format_power_of_two<DigitBits>(input, output));
+        std::wstring_view text =
+            CL_TRY(int_format_detail::format_power_of_two<DigitBits>(
+                thread, input, output));
         return thread->make_object_value<String>(text).raw_value();
     }
 
@@ -460,42 +462,46 @@ namespace cl
             L"TypeError", L"int.bit_count expects an int receiver");
     }
 
-    [[nodiscard]] static Expected<int64_t> int_to_bytes_length(Value length)
+    [[nodiscard]] static Expected<int64_t>
+    int_to_bytes_length(ThreadState *thread, Value length)
     {
         if(is_smi_or_bool_value(length))
             return Expected<int64_t>::ok(smi_or_bool_as_int(length));
         if(!has_native_layout<BigInt>(length))
             return Expected<int64_t>::raise_exception(
-                L"TypeError", L"int.to_bytes length must be an integer");
+                thread, L"TypeError",
+                L"int.to_bytes length must be an integer");
 
         int64_t count =
-            CL_TRY(bigint_to_int64(length.get_ptr<BigInt>()->view()));
+            CL_TRY(bigint_to_int64(thread, length.get_ptr<BigInt>()->view()));
         if(count < std::numeric_limits<ptrdiff_t>::min() ||
            count > std::numeric_limits<ptrdiff_t>::max())
             return Expected<int64_t>::raise_exception(
-                L"OverflowError",
+                thread, L"OverflowError",
                 L"Python int too large to convert to C ssize_t");
         return Expected<int64_t>::ok(count);
     }
 
     [[nodiscard]] static Expected<int64_t>
-    validate_int_to_bytes_args(Value self, Value length, Value byteorder)
+    validate_int_to_bytes_args(ThreadState *thread, Value self, Value length,
+                               Value byteorder)
     {
         if(!is_intlike_value(self))
             return Expected<int64_t>::raise_exception(
-                L"TypeError", L"int.to_bytes expects an int receiver");
-        int64_t count = CL_TRY(int_to_bytes_length(length));
+                thread, L"TypeError", L"int.to_bytes expects an int receiver");
+        int64_t count = CL_TRY(int_to_bytes_length(thread, length));
         if(!has_native_layout<String>(byteorder))
             return Expected<int64_t>::raise_exception(
-                L"TypeError", L"int.to_bytes byteorder must be str");
+                thread, L"TypeError", L"int.to_bytes byteorder must be str");
         return Expected<int64_t>::ok(count);
     }
 
-    [[nodiscard]] static Value int_to_bytes_preflight(ThreadState *, Value self,
-                                                      Value length,
+    [[nodiscard]] static Value int_to_bytes_preflight(ThreadState *thread,
+                                                      Value self, Value length,
                                                       Value byteorder)
     {
-        (void)CL_TRY(validate_int_to_bytes_args(self, length, byteorder));
+        (void)CL_TRY(
+            validate_int_to_bytes_args(thread, self, length, byteorder));
         return Value::None();
     }
 
@@ -568,7 +574,7 @@ namespace cl
         // Preflight runs before the truth callback. Read the same immutable
         // payloads again here, with no borrowed native view crossing the call.
         int64_t length_value =
-            CL_TRY(validate_int_to_bytes_args(self, length, byteorder));
+            CL_TRY(validate_int_to_bytes_args(thread, self, length, byteorder));
         assert(is_signed.is_bool());
         const auto *text = byteorder.get_ptr<String>();
         std::wstring_view order_text(text->data, size_t(text->count.extract()));
@@ -622,7 +628,8 @@ namespace cl
     int_from_bytes_is_little_endian(ThreadState *thread, Value byteorder)
     {
         auto text = CL_TRY(TValue<String>::from_value_or_raise(
-            byteorder, L"TypeError", L"int.from_bytes byteorder must be str"));
+            thread, byteorder, L"TypeError",
+            L"int.from_bytes byteorder must be str"));
         std::wstring_view order = string_view(text);
         if(order == L"big")
             return Value::False();
@@ -715,15 +722,15 @@ namespace cl
                 thread, bytes_view(TValue<Bytes>::from_value_assumed(source)),
                 order, signedness);
         auto array = CL_TRY(TValue<ByteArray>::from_value_or_raise(
-            source, L"TypeError",
+            thread, source, L"TypeError",
             L"int.from_bytes expects bytes or bytearray storage"));
         return read_int_bytes(thread, array.extract()->view(), order,
                               signedness);
     }
 
-    static Value intlike_hash_value(Value self)
+    static Value intlike_hash_value(ThreadState *thread, Value self)
     {
-        Expected<TValue<SMI>> hash = canonicalize_hash_result(self);
+        Expected<TValue<SMI>> hash = canonicalize_hash_result(thread, self);
         return hash.value().raw_value();
     }
 
@@ -734,7 +741,7 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"int.__hash__ expects an int receiver");
         }
-        return intlike_hash_value(self);
+        return intlike_hash_value(thread, self);
     }
 
     static Value intlike_bool_value(Value self)
@@ -953,7 +960,7 @@ namespace cl
         Value operator()(ThreadState *thread, ConstBigIntView left,
                          ConstBigIntView right) const
         {
-            double result = CL_TRY(bigint_true_divide(left, right));
+            double result = CL_TRY(bigint_true_divide(thread, left, right));
             return thread->make_object_value<Float>(result).raw_value();
         }
     };
@@ -1032,12 +1039,12 @@ namespace cl
                                                   ConstBigIntView exponent)
     {
         assert(exponent.signum < 0);
-        Expected<double> exponent_double = bigint_to_double(exponent);
+        Expected<double> exponent_double = bigint_to_double(thread, exponent);
         if(exponent_double.has_exception())
         {
             return Value::exception_marker();
         }
-        Expected<double> base_double = bigint_to_double(base);
+        Expected<double> base_double = bigint_to_double(thread, base);
         if(base_double.has_exception())
         {
             return Value::exception_marker();
@@ -1199,13 +1206,14 @@ namespace cl
     };
 
     static Expected<ShiftCountStatus>
-    bigint_view_to_shift_count(ConstBigIntView view, uint64_t *out)
+    bigint_view_to_shift_count(ThreadState *thread, ConstBigIntView view,
+                               uint64_t *out)
     {
         assert(is_normalized_bigint_view(view));
         if(view.signum < 0)
         {
             return Expected<ShiftCountStatus>::raise_exception(
-                L"ValueError", L"negative shift count");
+                thread, L"ValueError", L"negative shift count");
         }
         if(view.n_digits > 2)
         {
@@ -1372,7 +1380,7 @@ namespace cl
         {
             uint64_t shift_amount = 0;
             Expected<ShiftCountStatus> status =
-                bigint_view_to_shift_count(right, &shift_amount);
+                bigint_view_to_shift_count(thread, right, &shift_amount);
             if(status.has_exception())
             {
                 return Value::exception_marker();
@@ -1426,7 +1434,7 @@ namespace cl
         {
             uint64_t shift_amount = 0;
             Expected<ShiftCountStatus> status =
-                bigint_view_to_shift_count(right, &shift_amount);
+                bigint_view_to_shift_count(thread, right, &shift_amount);
             if(status.has_exception())
             {
                 return Value::exception_marker();
@@ -2069,7 +2077,7 @@ namespace cl
     static Value trusted_bigint_hash(ThreadState *thread, Value value)
     {
         (void)thread;
-        return intlike_hash_value(value);
+        return intlike_hash_value(thread, value);
     }
 
     static bool is_smi_or_bool_shape_key(ShapeKey key)

@@ -94,7 +94,7 @@ namespace cl
     {
         TValue<Exception> exception =
             CL_TRY(TValue<Exception>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"BaseException.__init__ expects an exception receiver"));
         TValue<Tuple> args = TValue<Tuple>::from_value_assumed(packed_args);
         barrier_store<BarrierStrategy::OwnerFirst>(
@@ -108,7 +108,7 @@ namespace cl
     {
         TValue<StopIterationObject> exception =
             CL_TRY(TValue<StopIterationObject>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"StopIteration.__init__ expects a StopIteration receiver"));
         TValue<Tuple> args = TValue<Tuple>::from_value_assumed(packed_args);
         barrier_store<BarrierStrategy::OwnerFirst>(
@@ -155,7 +155,7 @@ namespace cl
     {
         TValue<Exception> exception =
             CL_TRY(TValue<Exception>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"BaseException.__str__ expects an exception receiver"));
         return exception_args_to_string(thread, exception);
     }
@@ -164,7 +164,7 @@ namespace cl
     {
         TValue<Exception> exception =
             CL_TRY(TValue<Exception>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"BaseException.__repr__ expects an exception receiver"));
         StackRoot<TValue<Tuple>> args(thread,
                                       exception.extract()->args.value());

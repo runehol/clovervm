@@ -32,25 +32,26 @@ namespace
             cl::test::native_exception_message(exception).extract()->data);
     }
 
-    static Value require_smi_for_test(Value value)
+    static Value require_smi_for_test(ThreadState *thread, Value value)
     {
         TValue<SMI> smi = CL_TRY(TValue<SMI>::from_value_or_raise(
-            value, L"TypeError", L"test expected an SMI"));
+            thread, value, L"TypeError", L"test expected an SMI"));
         return smi.raw_value();
     }
 
     static Expected<TValue<Bool>>
-    require_smi_then_return_bool_for_test(Value value)
+    require_smi_then_return_bool_for_test(ThreadState *thread, Value value)
     {
-        (void)CL_TRY(TValue<SMI>::from_value_or_raise(value, L"TypeError",
-                                                      L"test expected an SMI"));
+        (void)CL_TRY(TValue<SMI>::from_value_or_raise(
+            thread, value, L"TypeError", L"test expected an SMI"));
         return Expected<TValue<Bool>>::ok(TValue<Bool>::True());
     }
 
-    static Expected<int32_t> require_smi_then_return_int_for_test(Value value)
+    static Expected<int32_t>
+    require_smi_then_return_int_for_test(ThreadState *thread, Value value)
     {
-        (void)CL_TRY(TValue<SMI>::from_value_or_raise(value, L"TypeError",
-                                                      L"test expected an SMI"));
+        (void)CL_TRY(TValue<SMI>::from_value_or_raise(
+            thread, value, L"TypeError", L"test expected an SMI"));
         return Expected<int32_t>::ok(42);
     }
 
@@ -243,8 +244,8 @@ TEST(TValue, CheckedConstructionReturnsExpectedSuccess)
     ThreadState::ActivationScope activation_scope(context.thread());
 
     String *string = context.thread()->make_internal_raw<String>(L"v2");
-    Expected<TValue<String>> typed_string =
-        TValue<String>::from_value_checked(Value::from_oop(string));
+    Expected<TValue<String>> typed_string = TValue<String>::from_value_checked(
+        context.thread(), Value::from_oop(string));
 
     ASSERT_TRUE(typed_string.has_value());
     EXPECT_EQ(string, typed_string.value().extract());
@@ -256,8 +257,8 @@ TEST(TValue, CheckedConstructionSetsTypeErrorOnFailure)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    Expected<TValue<String>> typed_string =
-        TValue<String>::from_value_checked(Value::from_smi(42));
+    Expected<TValue<String>> typed_string = TValue<String>::from_value_checked(
+        context.thread(), Value::from_smi(42));
 
     EXPECT_TRUE(typed_string.has_exception());
     EXPECT_TRUE(typed_string.raw_value().is_exception_marker());
@@ -270,7 +271,8 @@ TEST(TValue, CheckedSmiConstructionNamesTargetTypeOnFailure)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    Expected<TValue<SMI>> smi = TValue<SMI>::from_value_checked(Value::True());
+    Expected<TValue<SMI>> smi =
+        TValue<SMI>::from_value_checked(context.thread(), Value::True());
 
     EXPECT_TRUE(smi.has_exception());
     EXPECT_TRUE(smi.raw_value().is_exception_marker());
@@ -280,6 +282,7 @@ TEST(TValue, CheckedSmiConstructionNamesTargetTypeOnFailure)
 
 TEST(TValue, NoneFactoryAndCheckedConstructionUseNoneSingleton)
 {
+    test::VmTestContext context;
     TValue<None> none = TValue<None>::None();
 
     static_assert(std::is_same_v<TValue<None>::semantic_type, None>);
@@ -287,7 +290,7 @@ TEST(TValue, NoneFactoryAndCheckedConstructionUseNoneSingleton)
     EXPECT_EQ(Value::None(), none.raw_value());
 
     Expected<TValue<None>> checked =
-        TValue<None>::from_value_checked(Value::None());
+        TValue<None>::from_value_checked(context.thread(), Value::None());
     ASSERT_TRUE(checked.has_value());
     EXPECT_EQ(Value::None(), checked.value().raw_value());
 }
@@ -298,7 +301,7 @@ TEST(TValue, CheckedNoneConstructionNamesTargetTypeOnFailure)
     ThreadState::ActivationScope activation_scope(context.thread());
 
     Expected<TValue<None>> none =
-        TValue<None>::from_value_checked(Value::from_smi(42));
+        TValue<None>::from_value_checked(context.thread(), Value::from_smi(42));
 
     EXPECT_TRUE(none.has_exception());
     EXPECT_TRUE(none.raw_value().is_exception_marker());
@@ -327,7 +330,7 @@ TEST(TValue, CheckedBoolConstructionNamesTargetTypeOnFailure)
     ThreadState::ActivationScope activation_scope(context.thread());
 
     Expected<TValue<Bool>> boolean =
-        TValue<Bool>::from_value_checked(Value::None());
+        TValue<Bool>::from_value_checked(context.thread(), Value::None());
 
     EXPECT_TRUE(boolean.has_exception());
     EXPECT_TRUE(boolean.raw_value().is_exception_marker());
@@ -344,8 +347,8 @@ TEST(TValue, CheckedExceptionConstructionAcceptsExceptionObjects)
     TValue<Exception> exception = make_exception_object_with_string(
         active_thread(), base_exception, L"boom");
 
-    Expected<TValue<Exception>> checked =
-        TValue<Exception>::from_value_checked(exception.raw_value());
+    Expected<TValue<Exception>> checked = TValue<Exception>::from_value_checked(
+        context.thread(), exception.raw_value());
 
     ASSERT_TRUE(checked.has_value());
     EXPECT_EQ(exception.raw_value(), checked.value().raw_value());
@@ -358,7 +361,8 @@ TEST(TValue, CheckedExceptionConstructionNamesTargetTypeOnFailure)
     ThreadState::ActivationScope activation_scope(context.thread());
 
     Expected<TValue<Exception>> exception =
-        TValue<Exception>::from_value_checked(Value::from_smi(42));
+        TValue<Exception>::from_value_checked(context.thread(),
+                                              Value::from_smi(42));
 
     EXPECT_TRUE(exception.has_exception());
     EXPECT_TRUE(exception.raw_value().is_exception_marker());
@@ -423,8 +427,10 @@ TEST(Value, InlineSingletonsHaveDistinctLowTags)
 
 TEST(TValue, CustomCheckedConstructionReturnsExpectedSuccess)
 {
-    Expected<TValue<SMI>> smi = TValue<SMI>::from_value_or_raise(
-        Value::from_smi(42), L"TypeError", L"expected an SMI");
+    test::VmTestContext context;
+    Expected<TValue<SMI>> smi =
+        TValue<SMI>::from_value_or_raise(context.thread(), Value::from_smi(42),
+                                         L"TypeError", L"expected an SMI");
 
     ASSERT_TRUE(smi.has_value());
     EXPECT_EQ(42, smi.value().extract());
@@ -436,7 +442,7 @@ TEST(TValue, CustomCheckedConstructionRaisesSuppliedExceptionOnFailure)
     ThreadState::ActivationScope activation_scope(context.thread());
 
     Expected<TValue<SMI>> smi = TValue<SMI>::from_value_or_raise(
-        Value::None(), L"TypeError", L"expected an SMI");
+        context.thread(), Value::None(), L"TypeError", L"expected an SMI");
 
     EXPECT_TRUE(smi.has_exception());
     EXPECT_TRUE(smi.raw_value().is_exception_marker());
@@ -449,7 +455,8 @@ TEST(TValue, CheckedBorrowUsesTypedValueError)
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     StackRoot<> owner(context.thread(), Value::True());
-    auto result = Borrowed<TValue<SMI>>::from_value_checked(owner.borrow());
+    auto result = Borrowed<TValue<SMI>>::from_value_checked(context.thread(),
+                                                            owner.borrow());
     EXPECT_TRUE(result.has_exception());
     EXPECT_EQ(Value::True(), owner.value());
     expect_pending_exception(context.thread(), L"TypeError",
@@ -462,7 +469,7 @@ TEST(TValue, CheckedBorrowRaisesSuppliedException)
     ThreadState::ActivationScope activation(context.thread());
     StackRoot<> owner(context.thread(), Value::None());
     auto result = Borrowed<TValue<SMI>>::from_value_or_raise(
-        owner.borrow(), L"ValueError", L"expected an SMI");
+        context.thread(), owner.borrow(), L"ValueError", L"expected an SMI");
     EXPECT_TRUE(result.has_exception());
     EXPECT_EQ(Value::None(), owner.value());
     expect_pending_exception(context.thread(), L"ValueError",
@@ -478,7 +485,9 @@ TEST(TValue, AssumedConstructionAssertsTypeAndReturnsTypedValue)
 
 TEST(Expected, TryMacroUnwrapsSuccess)
 {
-    EXPECT_EQ(Value::from_smi(42), require_smi_for_test(Value::from_smi(42)));
+    test::VmTestContext context;
+    EXPECT_EQ(Value::from_smi(42),
+              require_smi_for_test(context.thread(), Value::from_smi(42)));
 }
 
 TEST(Expected, TryMacroPropagatesExceptionMarker)
@@ -486,7 +495,7 @@ TEST(Expected, TryMacroPropagatesExceptionMarker)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    Value result = require_smi_for_test(Value::None());
+    Value result = require_smi_for_test(context.thread(), Value::None());
 
     EXPECT_TRUE(result.is_exception_marker());
     expect_pending_exception(context.thread(), L"TypeError",
@@ -499,7 +508,7 @@ TEST(Expected, TryMacroPropagatesIntoDifferentExpectedPayload)
     ThreadState::ActivationScope activation_scope(context.thread());
 
     Expected<TValue<Bool>> result =
-        require_smi_then_return_bool_for_test(Value::None());
+        require_smi_then_return_bool_for_test(context.thread(), Value::None());
 
     EXPECT_TRUE(result.has_exception());
     EXPECT_TRUE(result.raw_value().is_exception_marker());
@@ -509,8 +518,9 @@ TEST(Expected, TryMacroPropagatesIntoDifferentExpectedPayload)
 
 TEST(Expected, TryMacroUnwrapsSuccessInExpectedReturningFunction)
 {
-    Expected<TValue<Bool>> result =
-        require_smi_then_return_bool_for_test(Value::from_smi(42));
+    test::VmTestContext context;
+    Expected<TValue<Bool>> result = require_smi_then_return_bool_for_test(
+        context.thread(), Value::from_smi(42));
 
     ASSERT_TRUE(result.has_value());
     EXPECT_TRUE(result.value().extract());
@@ -541,8 +551,8 @@ TEST(Expected, ValueBackedExceptionUsesExceptionMarkerNiche)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    Expected<Value> expected =
-        Expected<Value>::raise_exception(L"TypeError", L"bad value");
+    Expected<Value> expected = Expected<Value>::raise_exception(
+        context.thread(), L"TypeError", L"bad value");
 
     EXPECT_FALSE(expected.has_value());
     EXPECT_TRUE(expected.has_exception());
@@ -611,8 +621,8 @@ TEST(Expected, NonValueBackedExceptionTracksPendingException)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    Expected<int32_t> expected =
-        Expected<int32_t>::raise_exception(L"TypeError", L"bad value");
+    Expected<int32_t> expected = Expected<int32_t>::raise_exception(
+        context.thread(), L"TypeError", L"bad value");
 
     EXPECT_FALSE(expected.has_value());
     EXPECT_TRUE(expected.has_exception());
@@ -622,8 +632,9 @@ TEST(Expected, NonValueBackedExceptionTracksPendingException)
 
 TEST(Expected, TryMacroUnwrapsSuccessInNonValueExpectedReturningFunction)
 {
-    Expected<int32_t> result =
-        require_smi_then_return_int_for_test(Value::from_smi(42));
+    test::VmTestContext context;
+    Expected<int32_t> result = require_smi_then_return_int_for_test(
+        context.thread(), Value::from_smi(42));
 
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(42, result.value());
@@ -653,8 +664,8 @@ TEST(Expected, NonValueBackedExceptionDoesNotConstructPayload)
 
     {
         Expected<NonTrivialPayload> expected =
-            Expected<NonTrivialPayload>::raise_exception(L"TypeError",
-                                                         L"bad value");
+            Expected<NonTrivialPayload>::raise_exception(
+                context.thread(), L"TypeError", L"bad value");
 
         EXPECT_TRUE(expected.has_exception());
         EXPECT_EQ(0, NonTrivialPayload::live);

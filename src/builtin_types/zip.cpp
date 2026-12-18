@@ -26,7 +26,8 @@ namespace cl
     {
         (void)thread;
         (void)CL_TRY(TValue<ZipIterator>::from_value_or_raise(
-            self, L"TypeError", L"zip.__iter__ expects a zip receiver"));
+            thread, self, L"TypeError",
+            L"zip.__iter__ expects a zip receiver"));
         return self;
     }
 
@@ -46,7 +47,8 @@ namespace cl
     {
         (void)thread;
         auto iterator = CL_TRY(TValue<ZipIterator>::from_value_or_raise(
-            self, L"TypeError", L"zip.__next__ expects a zip receiver"));
+            thread, self, L"TypeError",
+            L"zip.__next__ expects a zip receiver"));
         return iterator.extract()->sources.raw_value();
     }
 
@@ -54,7 +56,8 @@ namespace cl
     {
         (void)thread;
         auto iterator = CL_TRY(TValue<ZipIterator>::from_value_or_raise(
-            self, L"TypeError", L"zip.__next__ expects a zip receiver"));
+            thread, self, L"TypeError",
+            L"zip.__next__ expects a zip receiver"));
         return iterator.extract()->strict.raw_value();
     }
 

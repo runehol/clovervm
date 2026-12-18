@@ -159,7 +159,7 @@ namespace cl
             if(candidate == nullptr)
             {
                 return Expected<TValue<Tuple>>::raise_exception(
-                    L"TypeError",
+                    thread, L"TypeError",
                     L"cannot create a consistent method resolution order");
             }
 
@@ -172,7 +172,7 @@ namespace cl
     }
 
     Expected<InstanceStorageSelection>
-    select_instance_storage(TValue<Tuple> mro,
+    select_instance_storage(ThreadState *thread, TValue<Tuple> mro,
                             uint32_t ordinary_instance_capacity)
     {
         assert(!mro.extract()->empty());
@@ -221,12 +221,13 @@ namespace cl
                 continue;
             }
             return Expected<InstanceStorageSelection>::raise_exception(
-                L"TypeError", L"incompatible native instance layouts");
+                thread, L"TypeError", L"incompatible native instance layouts");
         }
         return Expected<InstanceStorageSelection>::ok(selected);
     }
 
-    Expected<void> ClassObject::validate_bases(TValue<Tuple> bases)
+    Expected<void> ClassObject::validate_bases(ThreadState *thread,
+                                               TValue<Tuple> bases)
     {
         Tuple *bases_tuple = bases.extract();
         std::vector<ClassObject *> seen_bases;
@@ -238,17 +239,18 @@ namespace cl
             if(base == nullptr)
             {
                 return Expected<void>::raise_exception(
-                    L"TypeError", L"class bases must be class objects");
+                    thread, L"TypeError", L"class bases must be class objects");
             }
             if(!base->allows_subclasses())
             {
                 return Expected<void>::raise_exception(
-                    L"TypeError", L"type is not an acceptable base type");
+                    thread, L"TypeError",
+                    L"type is not an acceptable base type");
             }
             if(std::find(seen_bases.begin(), seen_bases.end(), base) !=
                seen_bases.end())
             {
-                return Expected<void>::raise_exception(L"TypeError",
+                return Expected<void>::raise_exception(thread, L"TypeError",
                                                        L"duplicate base class");
             }
             seen_bases.push_back(base);
@@ -412,13 +414,13 @@ namespace cl
             instance_shape_flags);
         StackRoot<TValue<ClassObject>> cls(thread, fresh);
         fresh.extract()->install_bootstrap_class(thread, metaclass);
-        CL_TRY(validate_bases(bases));
+        CL_TRY(validate_bases(thread, bases));
         fresh.extract()->bases = bases.raw_value();
         fresh.extract()->mro =
             CL_TRY(compute_mro(thread, fresh.extract(), bases.extract()))
                 .raw_value();
         InstanceStorageSelection storage = CL_TRY(select_instance_storage(
-            TValue<Tuple>::from_value_assumed(cls.extract()->mro),
+            thread, TValue<Tuple>::from_value_assumed(cls.extract()->mro),
             instance_inline_slot_count));
         if(storage.builtin_provider != nullptr)
         {

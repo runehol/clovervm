@@ -21,21 +21,23 @@ namespace cl
         size_t size;
     };
 
-    [[nodiscard]] inline Expected<int64_t> binary_maxsplit(Value value)
+    [[nodiscard]] inline Expected<int64_t> binary_maxsplit(ThreadState *thread,
+                                                           Value value)
     {
         if(!is_intlike_value(value))
         {
             return Expected<int64_t>::raise_exception(
-                L"TypeError", L"maxsplit must be an integer");
+                thread, L"TypeError", L"maxsplit must be an integer");
         }
         SmiViewStorage storage;
-        int64_t count =
-            CL_TRY(bigint_to_int64(intlike_value_bigint_view(value, &storage)));
+        int64_t count = CL_TRY(bigint_to_int64(
+            thread, intlike_value_bigint_view(value, &storage)));
         if(count < std::numeric_limits<ptrdiff_t>::min() ||
            count > std::numeric_limits<ptrdiff_t>::max())
         {
             return Expected<int64_t>::raise_exception(
-                L"OverflowError", L"maxsplit exceeds platform index range");
+                thread, L"OverflowError",
+                L"maxsplit exceeds platform index range");
         }
         return Expected<int64_t>::ok(count);
     }

@@ -62,28 +62,32 @@ namespace cl
                                   Value::None());
         }
 
-        [[nodiscard]] Expected<int64_t> file_integer(Value value)
+        [[nodiscard]] Expected<int64_t> file_integer(ThreadState *thread,
+                                                     Value value)
         {
             if(!is_intlike_value(value))
                 return Expected<int64_t>::raise_exception(
-                    L"TypeError", L"an integer is required");
+                    thread, L"TypeError", L"an integer is required");
             SmiViewStorage storage;
-            return bigint_to_int64(intlike_value_bigint_view(value, &storage));
-        }
-
-        [[nodiscard]] Expected<TValue<FileIOObject>> file_receiver(Value self)
-        {
-            return TValue<FileIOObject>::from_value_or_raise(
-                self, L"TypeError", L"FileIO method expects a FileIO receiver");
+            return bigint_to_int64(thread,
+                                   intlike_value_bigint_view(value, &storage));
         }
 
         [[nodiscard]] Expected<TValue<FileIOObject>>
-        open_file_receiver(Value self)
+        file_receiver(ThreadState *thread, Value self)
         {
-            TValue<FileIOObject> file = CL_TRY(file_receiver(self));
+            return TValue<FileIOObject>::from_value_or_raise(
+                thread, self, L"TypeError",
+                L"FileIO method expects a FileIO receiver");
+        }
+
+        [[nodiscard]] Expected<TValue<FileIOObject>>
+        open_file_receiver(ThreadState *thread, Value self)
+        {
+            TValue<FileIOObject> file = CL_TRY(file_receiver(thread, self));
             if(file.extract()->fd < 0)
                 return Expected<TValue<FileIOObject>>::raise_exception(
-                    L"ValueError", L"I/O operation on closed file");
+                    thread, L"ValueError", L"I/O operation on closed file");
             return Expected<TValue<FileIOObject>>::ok(file);
         }
 
@@ -93,10 +97,11 @@ namespace cl
             std::wstring canonical;
         };
 
-        [[nodiscard]] Expected<ParsedMode> parse_mode(Value value)
+        [[nodiscard]] Expected<ParsedMode> parse_mode(ThreadState *thread,
+                                                      Value value)
         {
             TValue<String> text = CL_TRY(TValue<String>::from_value_or_raise(
-                value, L"TypeError", L"mode must be a string"));
+                thread, value, L"TypeError", L"mode must be a string"));
             std::wstring_view mode = string_view(text);
             wchar_t primary = 0;
             bool plus = false;
@@ -106,7 +111,7 @@ namespace cl
                 {
                     if(primary)
                         return Expected<ParsedMode>::raise_exception(
-                            L"ValueError", L"invalid FileIO mode");
+                            thread, L"ValueError", L"invalid FileIO mode");
                     primary = ch;
                 }
                 else if(ch == L'+' && !plus)
@@ -115,11 +120,11 @@ namespace cl
                     continue;
                 else
                     return Expected<ParsedMode>::raise_exception(
-                        L"ValueError", L"invalid FileIO mode");
+                        thread, L"ValueError", L"invalid FileIO mode");
             }
             if(!primary)
                 return Expected<ParsedMode>::raise_exception(
-                    L"ValueError", L"invalid FileIO mode");
+                    thread, L"ValueError", L"invalid FileIO mode");
             uint8_t flags = primary == L'r' ? FileReadable : FileWritable;
             if(plus)
                 flags |= FileReadable | FileWritable;
@@ -143,9 +148,9 @@ namespace cl
                               Value mode_value, Value closefd_value)
         {
             StackRoot<TValue<ClassObject>> type(
-                thread,
-                CL_TRY(TValue<ClassObject>::from_value_or_raise(
-                    cls, L"TypeError", L"FileIO.__new__ requires a class")));
+                thread, CL_TRY(TValue<ClassObject>::from_value_or_raise(
+                            thread, cls, L"TypeError",
+                            L"FileIO.__new__ requires a class")));
             if(type.extract()->instance_native_layout_id() !=
                NativeLayoutId::FileIO)
                 return thread->set_pending_builtin_exception_string(
@@ -155,7 +160,8 @@ namespace cl
             StackRoot<Value> retained_closefd(thread, closefd_value);
             TValue<String> mode_text =
                 CL_TRY(TValue<String>::from_value_or_raise(
-                    mode_value, L"TypeError", L"mode must be a string"));
+                    thread, mode_value, L"TypeError",
+                    L"mode must be a string"));
             if(string_view(mode_text).find(L'\0') != std::wstring_view::npos)
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"embedded null character");
@@ -175,12 +181,12 @@ namespace cl
             if(from_path)
             {
                 (void)CL_TRY(TValue<String>::from_value_or_raise(
-                    source, L"TypeError",
+                    thread, source, L"TypeError",
                     L"FileIO expects a string path or integer descriptor"));
             }
             else
             {
-                int64_t number = CL_TRY(file_integer(source));
+                int64_t number = CL_TRY(file_integer(thread, source));
                 if(number < 0)
                     return thread->set_pending_builtin_exception_string(
                         L"ValueError", L"negative file descriptor");
@@ -190,7 +196,7 @@ namespace cl
                         L"file descriptor outside C int range");
                 fd = static_cast<int>(number);
             }
-            ParsedMode mode = CL_TRY(parse_mode(mode_value));
+            ParsedMode mode = CL_TRY(parse_mode(thread, mode_value));
             StackRoot<TValue<String>> normalized_mode(
                 thread, string_value(thread, mode.canonical));
             // No safepoint on the success path before the descriptor is
@@ -202,7 +208,7 @@ namespace cl
             {
                 TValue<String> path =
                     CL_TRY(TValue<String>::from_value_or_raise(
-                        source, L"TypeError",
+                        thread, source, L"TypeError",
                         L"FileIO expects a string path or integer descriptor"));
                 if(!owns)
                     return thread->set_pending_builtin_exception_string(
@@ -243,8 +249,8 @@ namespace cl
 
         Value native_file_close(ThreadState *thread, Value self)
         {
-            StackRoot<TValue<FileIOObject>> file(thread,
-                                                 CL_TRY(file_receiver(self)));
+            StackRoot<TValue<FileIOObject>> file(
+                thread, CL_TRY(file_receiver(thread, self)));
             Value flushed = close_io_base(thread, self);
             int fd = file.extract()->detach_fd();
             if(fd >= 0 && file.extract()->closefd.value().extract())
@@ -262,13 +268,13 @@ namespace cl
 
         Value native_file_fileno(ThreadState *thread, Value self)
         {
-            auto file = CL_TRY(open_file_receiver(self));
+            auto file = CL_TRY(open_file_receiver(thread, self));
             return CL_TRY(int_value_from_int64(thread, file.extract()->fd));
         }
 
-        [[nodiscard]] Value native_file_isatty(ThreadState *, Value self)
+        [[nodiscard]] Value native_file_isatty(ThreadState *thread, Value self)
         {
-            auto file = CL_TRY(open_file_receiver(self));
+            auto file = CL_TRY(open_file_receiver(thread, self));
             return platform_file_isatty(file.extract()->fd) ? Value::True()
                                                             : Value::False();
         }
@@ -277,12 +283,13 @@ namespace cl
                                Value size_value)
         {
             StackRoot<TValue<FileIOObject>> file(
-                thread, CL_TRY(open_file_receiver(self)));
+                thread, CL_TRY(open_file_receiver(thread, self)));
             if(!(file.extract()->access_flags & FileReadable))
                 return thread->set_pending_builtin_exception_string(
                     L"UnsupportedOperation", L"File not open for reading");
-            int64_t size =
-                size_value.is_none() ? -1 : CL_TRY(file_integer(size_value));
+            int64_t size = size_value.is_none()
+                               ? -1
+                               : CL_TRY(file_integer(thread, size_value));
             if(size < 0)
                 return thread->set_pending_builtin_exception_string(
                     L"NotImplementedError",
@@ -312,13 +319,13 @@ namespace cl
 
         Value native_file_readinto(ThreadState *thread, Value self, Value data)
         {
-            StackRoot<TValue<FileIOObject>> file(thread,
-                                                 CL_TRY(file_receiver(self)));
+            StackRoot<TValue<FileIOObject>> file(
+                thread, CL_TRY(file_receiver(thread, self)));
             // Like CPython's writable-buffer argument binding, validate the
             // destination before checking the descriptor's state or mode.
             StackRoot<TValue<ByteArray>> destination(
                 thread, CL_TRY(TValue<ByteArray>::from_value_or_raise(
-                            data, L"TypeError",
+                            thread, data, L"TypeError",
                             L"FileIO.readinto expects a bytearray")));
             if(file.extract()->fd < 0)
                 return thread->set_pending_builtin_exception_string(
@@ -345,14 +352,14 @@ namespace cl
         Value native_file_write(ThreadState *thread, Value self, Value data)
         {
             StackRoot<TValue<FileIOObject>> file(
-                thread, CL_TRY(open_file_receiver(self)));
+                thread, CL_TRY(open_file_receiver(thread, self)));
             if(!(file.extract()->access_flags & FileWritable))
                 return thread->set_pending_builtin_exception_string(
                     L"UnsupportedOperation", L"File not open for writing");
             StackRoot<TValue<Bytes>> bytes(
-                thread,
-                CL_TRY(TValue<Bytes>::from_value_or_raise(
-                    data, L"TypeError", L"FileIO.write expects bytes")));
+                thread, CL_TRY(TValue<Bytes>::from_value_or_raise(
+                            thread, data, L"TypeError",
+                            L"FileIO.write expects bytes")));
             auto view = bytes_view(bytes.value());
             FileResult write = platform_file_write(file.extract()->fd,
                                                    view.data(), view.size());
@@ -367,9 +374,9 @@ namespace cl
                                Value offset_value, Value whence_value)
         {
             StackRoot<TValue<FileIOObject>> file(
-                thread, CL_TRY(open_file_receiver(self)));
-            int64_t offset = CL_TRY(file_integer(offset_value));
-            int64_t whence = CL_TRY(file_integer(whence_value));
+                thread, CL_TRY(open_file_receiver(thread, self)));
+            int64_t offset = CL_TRY(file_integer(thread, offset_value));
+            int64_t whence = CL_TRY(file_integer(thread, whence_value));
             if(whence < 0)
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"invalid whence");
@@ -392,21 +399,21 @@ namespace cl
 
         Value native_file_readable(ThreadState *thread, Value self)
         {
-            auto file = CL_TRY(open_file_receiver(self));
+            auto file = CL_TRY(open_file_receiver(thread, self));
             return ((file.extract()->access_flags & FileReadable)
                         ? Value::True()
                         : Value::False());
         }
         Value native_file_writable(ThreadState *thread, Value self)
         {
-            auto file = CL_TRY(open_file_receiver(self));
+            auto file = CL_TRY(open_file_receiver(thread, self));
             return ((file.extract()->access_flags & FileWritable)
                         ? Value::True()
                         : Value::False());
         }
         Value native_file_seekable(ThreadState *thread, Value self)
         {
-            auto file = CL_TRY(open_file_receiver(self));
+            auto file = CL_TRY(open_file_receiver(thread, self));
             if(file.extract()->seekable < 0)
             {
                 FileResult result =

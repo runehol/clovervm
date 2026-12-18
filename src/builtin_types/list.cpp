@@ -78,7 +78,8 @@ namespace cl
     static Value native_list_iter(ThreadState *thread, Value self)
     {
         TValue<List> list = CL_TRY(TValue<List>::from_value_or_raise(
-            self, L"TypeError", L"list.__iter__ expects a list receiver"));
+            thread, self, L"TypeError",
+            L"list.__iter__ expects a list receiver"));
         return make_object_value<ListIterator>(list).raw_value();
     }
 
@@ -203,10 +204,11 @@ namespace cl
         }
     };
 
-    static Value require_smi_index(Value value, const wchar_t *message,
-                                   int64_t &out)
+    static Value require_smi_index(ThreadState *thread, Value value,
+                                   const wchar_t *message, int64_t &out)
     {
-        TValue<SMI> index = CL_TRY(try_intlike_value_to_smi(value, message));
+        TValue<SMI> index =
+            CL_TRY(try_intlike_value_to_smi(thread, value, message));
         out = index.extract();
         return Value::None();
     }
@@ -240,7 +242,8 @@ namespace cl
         }
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"list indices must be integers or slices", py_idx));
+            thread, index_value, L"list indices must be integers or slices",
+            py_idx));
         return self.get_ptr<List>()->get_item(thread, py_idx);
     }
 
@@ -251,7 +254,7 @@ namespace cl
             require_list_receiver(thread, self, L"__setitem__"));
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"list indices must be integers", py_idx));
+            thread, index_value, L"list indices must be integers", py_idx));
         return self.get_ptr<List>()->set_item(thread, py_idx, value);
     }
 
@@ -262,7 +265,7 @@ namespace cl
             require_list_receiver(thread, self, L"__delitem__"));
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"list indices must be integers", py_idx));
+            thread, index_value, L"list indices must be integers", py_idx));
         CL_PROPAGATE_EXCEPTION(self.get_ptr<List>()->pop_item(thread, py_idx));
         return Value::None();
     }
@@ -429,7 +432,7 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_list_receiver(thread, self, L"insert"));
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"list indices must be integers", py_idx));
+            thread, index_value, L"list indices must be integers", py_idx));
         self.get_ptr<List>()->insert_item(thread, py_idx, value);
         return Value::None();
     }
@@ -440,7 +443,7 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_list_receiver(thread, self, L"pop"));
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"list indices must be integers", py_idx));
+            thread, index_value, L"list indices must be integers", py_idx));
         return self.get_ptr<List>()->pop_item(thread, py_idx);
     }
 

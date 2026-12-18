@@ -9,7 +9,7 @@ namespace cl
     static Value native_list_iterator_iter(ThreadState *thread, Value self)
     {
         (void)CL_TRY(TValue<ListIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"list_iterator.__iter__ expects a list_iterator receiver"));
         return self;
     }
@@ -18,7 +18,7 @@ namespace cl
     {
         TValue<ListIterator> iterator_value =
             CL_TRY(TValue<ListIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"list_iterator.__next__ expects a list_iterator receiver"));
         ListIterator *iterator = iterator_value.extract();
         int64_t index_smi = iterator->index.extract();

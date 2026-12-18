@@ -148,7 +148,7 @@ namespace cl
     {
         TValue<ClassObject> cls =
             CL_TRY(TValue<ClassObject>::from_value_or_raise(
-                cls_value, L"TypeError",
+                thread, cls_value, L"TypeError",
                 L"dict.__new__ expects a dict subclass"));
         if(!is_subclass_of(cls.extract(),
                            thread->get_machine()->dict_class()) ||
@@ -218,7 +218,8 @@ namespace cl
     [[nodiscard]] static Value native_dict_iter(ThreadState *thread, Value self)
     {
         TValue<Dict> dict = CL_TRY(TValue<Dict>::from_value_or_raise(
-            self, L"TypeError", L"dict.__iter__ expects a dict receiver"));
+            thread, self, L"TypeError",
+            L"dict.__iter__ expects a dict receiver"));
         return make_object_value<DictKeyIterator>(dict).raw_value();
     }
 

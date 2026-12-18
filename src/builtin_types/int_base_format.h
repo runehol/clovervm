@@ -31,7 +31,7 @@ namespace cl::int_format_detail
         }
 
         bool negative() const { return negative_; }
-        Expected<size_t> bit_length() const
+        Expected<size_t> bit_length(ThreadState *) const
         {
             return Expected<size_t>::ok(std::bit_width(magnitude_));
         }
@@ -54,13 +54,13 @@ namespace cl::int_format_detail
         }
 
         bool negative() const { return view_.signum < 0; }
-        Expected<size_t> bit_length() const
+        Expected<size_t> bit_length(ThreadState *thread) const
         {
             if(view_.n_digits >
                (std::numeric_limits<size_t>::max() - kDigitBits) / kDigitBits)
             {
                 return Expected<size_t>::raise_exception(
-                    L"OverflowError", L"int too large to format");
+                    thread, L"OverflowError", L"int too large to format");
             }
             return Expected<size_t>::ok(bigint_abs_bit_length(view_));
         }
@@ -128,10 +128,11 @@ namespace cl::int_format_detail
     // Read borrowed BigInt limbs before allocating the final VM String.
     template <unsigned DigitBits, typename Integer, typename Buffer>
     [[nodiscard]] Expected<std::wstring_view>
-    format_power_of_two(const Integer &value, Buffer &output)
+    format_power_of_two(ThreadState *thread, const Integer &value,
+                        Buffer &output)
     {
         static_assert(DigitBits == 1 || DigitBits == 3 || DigitBits == 4);
-        const size_t bit_length = CL_TRY(value.bit_length());
+        const size_t bit_length = CL_TRY(value.bit_length(thread));
         const size_t digits =
             bit_length == 0 ? 1 : (bit_length - 1) / DigitBits + 1;
         const size_t prefix_size = value.negative() ? 3 : 2;
@@ -139,7 +140,7 @@ namespace cl::int_format_detail
            digits > output.max_size() - prefix_size)
         {
             return Expected<std::wstring_view>::raise_exception(
-                L"OverflowError", L"int too large to format");
+                thread, L"OverflowError", L"int too large to format");
         }
         const size_t size = digits + prefix_size;
         output.resize(size);

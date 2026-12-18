@@ -78,7 +78,8 @@ namespace cl
                 L"TypeError", L"slice.__new__ expects slice as cls");
         }
         TValue<Tuple> args = CL_TRY(TValue<Tuple>::from_value_or_raise(
-            args_value, L"TypeError", L"slice.__new__ expects argument tuple"));
+            thread, args_value, L"TypeError",
+            L"slice.__new__ expects argument tuple"));
         switch(args.extract()->size())
         {
             case 1:
@@ -109,7 +110,7 @@ namespace cl
     {
         StackRoot<TValue<Slice>> slice(
             thread, CL_TRY(TValue<Slice>::from_value_or_raise(
-                        self, L"TypeError",
+                        thread, self, L"TypeError",
                         L"slice.__repr__ expects a slice receiver")));
         StringBuilder builder;
         builder.append_c_str(L"slice(");
@@ -129,8 +130,10 @@ namespace cl
                                       Value length_value)
     {
         TValue<Slice> slice = CL_TRY(TValue<Slice>::from_value_or_raise(
-            self, L"TypeError", L"slice.indices expects a slice receiver"));
-        int64_t sequence_length = CL_TRY(slice_field_to_smi(length_value));
+            thread, self, L"TypeError",
+            L"slice.indices expects a slice receiver"));
+        int64_t sequence_length =
+            CL_TRY(slice_field_to_smi(thread, length_value));
         if(sequence_length < 0)
         {
             return thread->set_pending_builtin_exception_string(

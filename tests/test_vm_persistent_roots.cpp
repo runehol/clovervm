@@ -75,13 +75,13 @@ TEST(VMPersistentRoots, PopulatedCachesAreRootedAndReused)
     EXPECT_TRUE(vm_has_root(vm, original_map));
 
     ThreadState::ActivationScope activation(context.thread());
-    auto adapter =
-        vm.clover_function_entry_adapter(MaxCloverFunctionEntryAdapterArgs);
+    auto adapter = vm.clover_function_entry_adapter(
+        context.thread(), MaxCloverFunctionEntryAdapterArgs);
     ASSERT_FALSE(adapter.has_exception());
     EXPECT_TRUE(vm_has_root(vm, adapter.value()));
 
-    auto cached_adapter =
-        vm.clover_function_entry_adapter(MaxCloverFunctionEntryAdapterArgs);
+    auto cached_adapter = vm.clover_function_entry_adapter(
+        context.thread(), MaxCloverFunctionEntryAdapterArgs);
     ASSERT_FALSE(cached_adapter.has_exception());
     EXPECT_EQ(adapter.value(), cached_adapter.value());
     EXPECT_EQ(original_map, initialized_vm.os_error_errno_map().extract());
@@ -260,7 +260,7 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     ASSERT_NE(nullptr, code);
     StackRoot<TValue<CodeObject>> program(&thread,
                                           TValue<CodeObject>::from_oop(code));
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     ModuleObject *original = vm.global_builtins_module().extract();
     auto name = vm.get_or_create_interned_string_value(L"rooted-builtins");

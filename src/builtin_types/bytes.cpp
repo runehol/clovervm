@@ -79,12 +79,12 @@ namespace cl
         return Value::None();
     }
 
-    static Expected<uint8_t> value_to_byte(Value value)
+    static Expected<uint8_t> value_to_byte(ThreadState *thread, Value value)
     {
         if(!is_exact_int_value(value))
         {
             return Expected<uint8_t>::raise_exception(
-                L"TypeError", L"bytes item must be an integer");
+                thread, L"TypeError", L"bytes item must be an integer");
         }
 
         SmiViewStorage value_storage;
@@ -98,12 +98,12 @@ namespace cl
            compare_bigint(value_view, upper) > 0)
         {
             return Expected<uint8_t>::raise_exception(
-                L"ValueError", L"bytes must be in range(0, 256)");
+                thread, L"ValueError", L"bytes must be in range(0, 256)");
         }
 
         TValue<SMI> smi = TValue<SMI>::from_smi(0);
         Expected<IntToSmiStatus> status =
-            try_exact_int_value_to_smi(value, &smi);
+            try_exact_int_value_to_smi(thread, value, &smi);
         if(status.has_exception())
         {
             return Expected<uint8_t>::propagate_exception();
@@ -113,45 +113,50 @@ namespace cl
         return Expected<uint8_t>::ok(static_cast<uint8_t>(raw));
     }
 
-    static Expected<std::vector<uint8_t>> bytes_from_list(List *list)
+    static Expected<std::vector<uint8_t>> bytes_from_list(ThreadState *thread,
+                                                          List *list)
     {
         std::vector<uint8_t> result;
         result.reserve(list->size());
         for(size_t idx = 0; idx < list->size(); ++idx)
         {
-            result.push_back(CL_TRY(value_to_byte(list->item_unchecked(idx))));
+            result.push_back(
+                CL_TRY(value_to_byte(thread, list->item_unchecked(idx))));
         }
         return Expected<std::vector<uint8_t>>::ok(std::move(result));
     }
 
-    static Expected<std::vector<uint8_t>> bytes_from_tuple(Tuple *tuple)
+    static Expected<std::vector<uint8_t>> bytes_from_tuple(ThreadState *thread,
+                                                           Tuple *tuple)
     {
         std::vector<uint8_t> result;
         result.reserve(tuple->size());
         for(size_t idx = 0; idx < tuple->size(); ++idx)
         {
-            result.push_back(CL_TRY(value_to_byte(tuple->item_unchecked(idx))));
+            result.push_back(
+                CL_TRY(value_to_byte(thread, tuple->item_unchecked(idx))));
         }
         return Expected<std::vector<uint8_t>>::ok(std::move(result));
     }
 
-    [[nodiscard]] static Expected<TValue<SMI>> bytes_count_to_smi(Value source)
+    [[nodiscard]] static Expected<TValue<SMI>>
+    bytes_count_to_smi(ThreadState *thread, Value source)
     {
         assert(is_intlike_value(source));
         // Convert before checking the sign: an out-of-int64 negative count
         // raises OverflowError rather than ValueError.
         SmiViewStorage storage;
-        int64_t count = CL_TRY(
-            bigint_to_int64(intlike_value_bigint_view(source, &storage)));
+        int64_t count = CL_TRY(bigint_to_int64(
+            thread, intlike_value_bigint_view(source, &storage)));
         if(count < 0)
         {
-            return Expected<TValue<SMI>>::raise_exception(L"ValueError",
+            return Expected<TValue<SMI>>::raise_exception(thread, L"ValueError",
                                                           L"negative count");
         }
         if(count > value_smi_max)
         {
             return Expected<TValue<SMI>>::raise_exception(
-                L"OverflowError", L"bytes count exceeds storage limit");
+                thread, L"OverflowError", L"bytes count exceeds storage limit");
         }
         return Expected<TValue<SMI>>::ok(TValue<SMI>::from_smi(count));
     }
@@ -198,7 +203,7 @@ namespace cl
         assert(cls.extract()->get_instance_inline_slot_capacity() == 0);
         if(is_intlike_value(source))
         {
-            TValue<SMI> count = CL_TRY(bytes_count_to_smi(source));
+            TValue<SMI> count = CL_TRY(bytes_count_to_smi(thread, source));
             return allocate_zero_filled_bytes(thread, cls, count).raw_value();
         }
         if(has_native_layout<ByteArray>(source))
@@ -219,7 +224,7 @@ namespace cl
         if(has_native_layout<List>(source))
         {
             std::vector<uint8_t> bytes =
-                CL_TRY(bytes_from_list(source.get_ptr<List>()));
+                CL_TRY(bytes_from_list(thread, source.get_ptr<List>()));
             return thread
                 ->make_internal_value<Bytes>(cls.extract(),
                                              std::span<const uint8_t>(bytes))
@@ -228,7 +233,7 @@ namespace cl
         if(has_native_layout<Tuple>(source))
         {
             std::vector<uint8_t> bytes =
-                CL_TRY(bytes_from_tuple(source.get_ptr<Tuple>()));
+                CL_TRY(bytes_from_tuple(thread, source.get_ptr<Tuple>()));
             return thread
                 ->make_internal_value<Bytes>(cls.extract(),
                                              std::span<const uint8_t>(bytes))
@@ -247,7 +252,7 @@ namespace cl
         }
         if(is_intlike_value(source))
         {
-            TValue<SMI> count = CL_TRY(bytes_count_to_smi(source));
+            TValue<SMI> count = CL_TRY(bytes_count_to_smi(thread, source));
             return allocate_zero_filled_bytes(
                        thread,
                        TValue<ClassObject>::from_value_assumed(cls_value),
@@ -275,7 +280,7 @@ namespace cl
         if(has_native_layout<List>(source))
         {
             std::vector<uint8_t> bytes =
-                CL_TRY(bytes_from_list(source.get_ptr<List>()));
+                CL_TRY(bytes_from_list(thread, source.get_ptr<List>()));
             return thread
                 ->make_object_value<Bytes>(std::span<const uint8_t>(bytes))
                 .raw_value();
@@ -283,7 +288,7 @@ namespace cl
         if(has_native_layout<Tuple>(source))
         {
             std::vector<uint8_t> bytes =
-                CL_TRY(bytes_from_tuple(source.get_ptr<Tuple>()));
+                CL_TRY(bytes_from_tuple(thread, source.get_ptr<Tuple>()));
             return thread
                 ->make_object_value<Bytes>(std::span<const uint8_t>(bytes))
                 .raw_value();
@@ -529,7 +534,7 @@ namespace cl
 
         TValue<SMI> index = TValue<SMI>::from_smi(0);
         Expected<IntToSmiStatus> status =
-            try_exact_int_value_to_smi(index_value, &index);
+            try_exact_int_value_to_smi(thread, index_value, &index);
         if(status.has_exception())
         {
             return Value::exception_marker();
@@ -603,11 +608,12 @@ namespace cl
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
 
-    static Expected<uint8_t> contains_needle_as_byte(Value needle)
+    static Expected<uint8_t> contains_needle_as_byte(ThreadState *thread,
+                                                     Value needle)
     {
         TValue<SMI> smi = TValue<SMI>::from_smi(0);
         Expected<IntToSmiStatus> status =
-            try_exact_int_value_to_smi(needle, &smi);
+            try_exact_int_value_to_smi(thread, needle, &smi);
         if(status.has_exception())
         {
             return Expected<uint8_t>::propagate_exception();
@@ -615,24 +621,26 @@ namespace cl
         if(status.value() == IntToSmiStatus::NotInt)
         {
             return Expected<uint8_t>::raise_exception(
-                L"TypeError",
+                thread, L"TypeError",
                 L"a bytes-like object or integer is required, not other");
         }
         int64_t raw = smi.extract();
         if(raw < 0 || raw > 255)
         {
             return Expected<uint8_t>::raise_exception(
-                L"ValueError", L"byte must be in range(0, 256)");
+                thread, L"ValueError", L"byte must be in range(0, 256)");
         }
         return Expected<uint8_t>::ok(static_cast<uint8_t>(raw));
     }
 
-    static Expected<uint8_t> method_needle_as_byte(Value needle)
+    static Expected<uint8_t> method_needle_as_byte(ThreadState *thread,
+                                                   Value needle)
     {
         if(!is_intlike_value(needle))
         {
             return Expected<uint8_t>::raise_exception(
-                L"TypeError", L"a bytes-like object is required, not other");
+                thread, L"TypeError",
+                L"a bytes-like object is required, not other");
         }
 
         SmiViewStorage value_storage;
@@ -646,27 +654,28 @@ namespace cl
            compare_bigint(value_view, upper) > 0)
         {
             return Expected<uint8_t>::raise_exception(
-                L"ValueError", L"byte must be in range(0, 256)");
+                thread, L"ValueError", L"byte must be in range(0, 256)");
         }
 
-        TValue<SMI> smi = CL_TRY(try_intlike_value_to_smi(needle));
+        TValue<SMI> smi = CL_TRY(try_intlike_value_to_smi(thread, needle));
         return Expected<uint8_t>::ok(static_cast<uint8_t>(smi.extract()));
     }
 
-    static Value require_smi_argument(Value value, const wchar_t *message,
-                                      int64_t &out)
+    static Value require_smi_argument(ThreadState *thread, Value value,
+                                      const wchar_t *message, int64_t &out)
     {
-        TValue<SMI> smi = CL_TRY(try_intlike_value_to_smi(value, message));
+        TValue<SMI> smi =
+            CL_TRY(try_intlike_value_to_smi(thread, value, message));
         out = smi.extract();
         return Value::None();
     }
 
-    [[nodiscard]] static Value normalize_bytes_range(Value self,
-                                                     Value start_value,
-                                                     Value end_value,
-                                                     size_t &start, size_t &end)
+    [[nodiscard]] static Value
+    normalize_bytes_range(ThreadState *thread, Value self, Value start_value,
+                          Value end_value, size_t &start, size_t &end)
     {
-        return normalize_search_range(self.get_ptr<Bytes>()->count.extract(),
+        return normalize_search_range(thread,
+                                      self.get_ptr<Bytes>()->count.extract(),
                                       start_value, end_value, start, end);
     }
 
@@ -682,7 +691,7 @@ namespace cl
                        ? Value::True()
                        : Value::False();
         }
-        uint8_t byte = CL_TRY(contains_needle_as_byte(needle_value));
+        uint8_t byte = CL_TRY(contains_needle_as_byte(thread, needle_value));
         return self.get_ptr<Bytes>()->contains_byte(byte) ? Value::True()
                                                           : Value::False();
     }
@@ -720,8 +729,8 @@ namespace cl
             Tail == TailMatch::Prefix ? L"startswith" : L"endswith";
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, method));
         size_t start, end;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_bytes_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_bytes_range(thread, self, start_value,
+                                                     end_value, start, end));
         return match_tail_candidates<Tail>(
             thread, TValue<Bytes>::from_value_assumed(self), candidate, start,
             end,
@@ -740,11 +749,12 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"find"));
         size_t start = 0;
         size_t end = 0;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_bytes_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_bytes_range(thread, self, start_value,
+                                                     end_value, start, end));
         if(is_intlike_value(needle_value))
         {
-            uint8_t needle = CL_TRY(method_needle_as_byte(needle_value));
+            uint8_t needle =
+                CL_TRY(method_needle_as_byte(thread, needle_value));
             return Value::from_smi(
                 self.get_ptr<Bytes>()->find_byte(needle, start, end));
         }
@@ -761,11 +771,12 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"rfind"));
         size_t start = 0;
         size_t end = 0;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_bytes_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_bytes_range(thread, self, start_value,
+                                                     end_value, start, end));
         if(is_intlike_value(needle_value))
         {
-            uint8_t needle = CL_TRY(method_needle_as_byte(needle_value));
+            uint8_t needle =
+                CL_TRY(method_needle_as_byte(thread, needle_value));
             return Value::from_smi(
                 self.get_ptr<Bytes>()->rfind_byte(needle, start, end));
         }
@@ -782,11 +793,12 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"index"));
         size_t start = 0;
         size_t end = 0;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_bytes_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_bytes_range(thread, self, start_value,
+                                                     end_value, start, end));
         if(is_intlike_value(needle_value))
         {
-            uint8_t needle = CL_TRY(method_needle_as_byte(needle_value));
+            uint8_t needle =
+                CL_TRY(method_needle_as_byte(thread, needle_value));
             return self.get_ptr<Bytes>()->index_byte(thread, needle, start,
                                                      end);
         }
@@ -803,11 +815,12 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"rindex"));
         size_t start = 0;
         size_t end = 0;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_bytes_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_bytes_range(thread, self, start_value,
+                                                     end_value, start, end));
         if(is_intlike_value(needle_value))
         {
-            uint8_t needle = CL_TRY(method_needle_as_byte(needle_value));
+            uint8_t needle =
+                CL_TRY(method_needle_as_byte(thread, needle_value));
             return self.get_ptr<Bytes>()->rindex_byte(thread, needle, start,
                                                       end);
         }
@@ -824,11 +837,12 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"count"));
         size_t start = 0;
         size_t end = 0;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_bytes_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_bytes_range(thread, self, start_value,
+                                                     end_value, start, end));
         if(is_intlike_value(needle_value))
         {
-            uint8_t needle = CL_TRY(method_needle_as_byte(needle_value));
+            uint8_t needle =
+                CL_TRY(method_needle_as_byte(thread, needle_value));
             return Value::from_smi(
                 self.get_ptr<Bytes>()->count_byte(needle, start, end));
         }
@@ -1007,7 +1021,7 @@ namespace cl
                                               ? L"rjust"
                                               : L"center";
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, method));
-        int64_t width = CL_TRY(stored_padding_width(width_value));
+        int64_t width = CL_TRY(stored_padding_width(thread, width_value));
         if(!has_native_layout<Bytes>(fill) &&
            !has_native_layout<ByteArray>(fill))
             return thread->set_pending_builtin_exception_string(
@@ -1036,7 +1050,7 @@ namespace cl
                                                   Value self, Value width_value)
     {
         CL_PROPAGATE_EXCEPTION(require_bytes_receiver(thread, self, L"zfill"));
-        int64_t width = CL_TRY(stored_padding_width(width_value));
+        int64_t width = CL_TRY(stored_padding_width(thread, width_value));
         return pad_bytes<PaddingKind::Zero>(
             thread, TValue<Bytes>::from_value_assumed(self), width,
             uint8_t('0'));
@@ -1082,8 +1096,8 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"bytes_per_sep must be an integer");
         SmiViewStorage storage;
-        int64_t group =
-            CL_TRY(bigint_to_int64(intlike_value_bigint_view(value, &storage)));
+        int64_t group = CL_TRY(bigint_to_int64(
+            thread, intlike_value_bigint_view(value, &storage)));
         if(group < std::numeric_limits<int32_t>::min() ||
            group > std::numeric_limits<int32_t>::max())
             return thread->set_pending_builtin_exception_string(
@@ -1108,7 +1122,7 @@ namespace cl
     {
         CL_PROPAGATE_EXCEPTION(
             require_bytes_receiver(thread, self, L"expandtabs"));
-        int32_t tabsize = CL_TRY(stored_tabsize(tabsize_value));
+        int32_t tabsize = CL_TRY(stored_tabsize(thread, tabsize_value));
         StackRoot<TValue<Bytes>> source(
             thread, TValue<Bytes>::from_value_assumed(self));
         const size_t limit =
@@ -1141,7 +1155,7 @@ namespace cl
     static Value split_bytes(ThreadState *thread, Value self, Value separator,
                              Value limit, SearchDirection direction)
     {
-        int64_t maxsplit = CL_TRY(binary_maxsplit(limit));
+        int64_t maxsplit = CL_TRY(binary_maxsplit(thread, limit));
         if(!separator.is_none())
         {
             CL_PROPAGATE_EXCEPTION(require_bytes_separator(thread, separator));
@@ -1287,7 +1301,8 @@ namespace cl
             thread, new_value, L"replace new must be bytes"));
         int64_t max_count = -1;
         CL_PROPAGATE_EXCEPTION(require_smi_argument(
-            count_value, L"replace count must be an integer", max_count));
+            thread, count_value, L"replace count must be an integer",
+            max_count));
         return self.get_ptr<Bytes>()
             ->replace(thread, old_value.get_ptr<Bytes>(),
                       new_value.get_ptr<Bytes>(), max_count)
@@ -1831,14 +1846,16 @@ namespace cl
                                                  Value self)
     {
         auto source = CL_TRY(TValue<Bytes>::from_value_or_raise(
-            self, L"TypeError", L"bytes.__iter__ expects a bytes receiver"));
+            thread, self, L"TypeError",
+            L"bytes.__iter__ expects a bytes receiver"));
         return thread->make_object_value<BytesIterator>(source).raw_value();
     }
 
-    [[nodiscard]] static Value bytes_iterator_iter(ThreadState *, Value self)
+    [[nodiscard]] static Value bytes_iterator_iter(ThreadState *thread,
+                                                   Value self)
     {
         (void)CL_TRY(TValue<BytesIterator>::from_value_or_raise(
-            self, L"TypeError", L"expected bytes_iterator receiver"));
+            thread, self, L"TypeError", L"expected bytes_iterator receiver"));
         return self;
     }
 
@@ -1846,7 +1863,7 @@ namespace cl
                                                    Value self)
     {
         auto iterator = CL_TRY(TValue<BytesIterator>::from_value_or_raise(
-            self, L"TypeError", L"expected bytes_iterator receiver"));
+            thread, self, L"TypeError", L"expected bytes_iterator receiver"));
         if(!iterator.extract()->source.value())
             return thread->set_pending_stop_iteration_no_value();
         auto source = iterator.extract()->source.value().value();

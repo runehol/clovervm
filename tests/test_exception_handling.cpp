@@ -263,7 +263,8 @@ TEST(ExceptionHandling,
     Value actual = test_context.thread()->run_clovervm_code_object(code_obj);
 
     Expected<TValue<StopIterationObject>> maybe_exception =
-        TValue<StopIterationObject>::from_value_checked(actual);
+        TValue<StopIterationObject>::from_value_checked(test_context.thread(),
+                                                        actual);
     ASSERT_TRUE(maybe_exception.has_value());
     TValue<StopIterationObject> exception = maybe_exception.value();
     EXPECT_EQ(Value::from_smi(7), exception.extract()->value);

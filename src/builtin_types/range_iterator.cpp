@@ -9,7 +9,7 @@ namespace cl
     static Value native_range_iterator_iter(ThreadState *thread, Value self)
     {
         (void)CL_TRY(TValue<RangeIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"range_iterator.__iter__ expects a range_iterator receiver"));
         return self;
     }
@@ -18,7 +18,7 @@ namespace cl
     {
         TValue<RangeIterator> iterator_value =
             CL_TRY(TValue<RangeIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"range_iterator.__next__ expects a range_iterator receiver"));
 
         RangeIterator *iterator = iterator_value.extract();

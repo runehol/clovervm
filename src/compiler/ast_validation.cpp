@@ -24,18 +24,18 @@ namespace cl
         };
 
         [[nodiscard]] Expected<void>
-        validate_statement(const AstVector &av, int32_t node_idx,
-                           StatementContext context)
+        validate_statement(ThreadState *thread, const AstVector &av,
+                           int32_t node_idx, StatementContext context)
         {
             AstNodeKind kind = av.kinds[node_idx].node_kind;
             const AstChildren &children = av.children[node_idx];
             switch(kind)
             {
                 case AstNodeKind::STATEMENT_FUNCTION_DEF:
-                    return validate_statement(av, children[1],
+                    return validate_statement(thread, av, children[1],
                                               {BodyKind::Function});
                 case AstNodeKind::STATEMENT_CLASS_DEF:
-                    return validate_statement(av, children[1],
+                    return validate_statement(thread, av, children[1],
                                               {BodyKind::Class});
 
                 case AstNodeKind::STATEMENT_FOR:
@@ -45,12 +45,13 @@ namespace cl
                             kind == AstNodeKind::STATEMENT_FOR ? 2 : 1;
                         auto loop_context = context;
                         loop_context.in_loop = true;
-                        CL_TRY(validate_statement(av, children[body_offset],
-                                                  loop_context));
+                        CL_TRY(validate_statement(
+                            thread, av, children[body_offset], loop_context));
                         if(children.size() > body_offset + 1)
                         {
-                            CL_TRY(validate_statement(
-                                av, children[body_offset + 1], context));
+                            CL_TRY(validate_statement(thread, av,
+                                                      children[body_offset + 1],
+                                                      context));
                         }
                         break;
                     }
@@ -60,7 +61,8 @@ namespace cl
                 case AstNodeKind::STATEMENT_TRY:
                     for(int32_t child_idx: children)
                     {
-                        CL_TRY(validate_statement(av, child_idx, context));
+                        CL_TRY(
+                            validate_statement(thread, av, child_idx, context));
                     }
                     break;
 
@@ -68,27 +70,30 @@ namespace cl
                 case AstNodeKind::STATEMENT_EXCEPT_HANDLER:
                 case AstNodeKind::STATEMENT_ELSE_HANDLER:
                 case AstNodeKind::STATEMENT_FINALLY_HANDLER:
-                    return validate_statement(av, children.back(), context);
+                    return validate_statement(thread, av, children.back(),
+                                              context);
 
                 case AstNodeKind::STATEMENT_BREAK:
                     if(!context.in_loop)
                     {
                         return Expected<void>::raise_exception(
-                            L"SyntaxError", L"'break' outside loop");
+                            thread, L"SyntaxError", L"'break' outside loop");
                     }
                     break;
                 case AstNodeKind::STATEMENT_CONTINUE:
                     if(!context.in_loop)
                     {
                         return Expected<void>::raise_exception(
-                            L"SyntaxError", L"'continue' not properly in loop");
+                            thread, L"SyntaxError",
+                            L"'continue' not properly in loop");
                     }
                     break;
                 case AstNodeKind::STATEMENT_RETURN:
                     if(context.body != BodyKind::Function)
                     {
                         return Expected<void>::raise_exception(
-                            L"SyntaxError", L"'return' outside function");
+                            thread, L"SyntaxError",
+                            L"'return' outside function");
                     }
                     break;
                 case AstNodeKind::STATEMENT_IMPORT_FROM:
@@ -98,7 +103,7 @@ namespace cl
                            AstNodeKind::IMPORT_STAR)
                     {
                         return Expected<void>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"import * only allowed at module level");
                     }
                     break;
@@ -110,7 +115,7 @@ namespace cl
         }
     }  // namespace
 
-    Expected<void> validate_ast(const AstVector &av)
+    Expected<void> validate_ast(ThreadState *thread, const AstVector &av)
     {
         absl::flat_hash_set<std::wstring_view> parameter_names;
         // Parsed nodes in discarded annotations remain in the AST arena.
@@ -130,19 +135,20 @@ namespace cl
                     if(name == L"__debug__")
                     {
                         return Expected<void>::raise_exception(
-                            L"SyntaxError", L"cannot assign to __debug__");
+                            thread, L"SyntaxError",
+                            L"cannot assign to __debug__");
                     }
                     if(!parameter_names.insert(name).second)
                     {
                         std::wstring message = L"duplicate argument '";
                         message += name;
                         message += L"' in function definition";
-                        return Expected<void>::raise_exception(L"SyntaxError",
-                                                               message.c_str());
+                        return Expected<void>::raise_exception(
+                            thread, L"SyntaxError", message.c_str());
                     }
                 }
             }
         }
-        return validate_statement(av, av.root_node, {BodyKind::Module});
+        return validate_statement(thread, av, av.root_node, {BodyKind::Module});
     }
 }  // namespace cl

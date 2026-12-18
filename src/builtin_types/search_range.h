@@ -27,8 +27,8 @@ namespace cl
         return static_cast<size_t>(std::min(value, length + 1));
     }
 
-    [[nodiscard]] inline Expected<size_t> normalize_search_index(Value value,
-                                                                 int64_t length)
+    [[nodiscard]] inline Expected<size_t>
+    normalize_search_index(ThreadState *thread, Value value, int64_t length)
     {
         if(has_native_layout<BigInt>(value))
         {
@@ -43,11 +43,11 @@ namespace cl
                 return Expected<size_t>::ok(
                     index.signum < 0 ? 0 : static_cast<size_t>(length) + 1);
             }
-            return Expected<size_t>::ok(
-                normalize_search_bound(CL_TRY(bigint_to_int64(index)), length));
+            return Expected<size_t>::ok(normalize_search_bound(
+                CL_TRY(bigint_to_int64(thread, index)), length));
         }
-        TValue<SMI> index = CL_TRY(
-            try_intlike_value_to_smi(value, L"slice indices must be integers"));
+        TValue<SMI> index = CL_TRY(try_intlike_value_to_smi(
+            thread, value, L"slice indices must be integers"));
         return Expected<size_t>::ok(
             normalize_search_bound(index.extract(), length));
     }
@@ -55,8 +55,9 @@ namespace cl
     // Preserve starts beyond the end and reversed ranges as no-match ranges.
     // Only the end is capped at the sequence length.
     [[nodiscard]] inline Value
-    normalize_search_range(int64_t length, Value start_value, Value end_value,
-                           size_t &start, size_t &end)
+    normalize_search_range(ThreadState *thread, int64_t length,
+                           Value start_value, Value end_value, size_t &start,
+                           size_t &end)
     {
         // str and bytes both store their lengths as SMIs. This also leaves
         // room for the length + 1 sentinel used for starts past the end.
@@ -65,11 +66,11 @@ namespace cl
         end = static_cast<size_t>(length);
         if(!start_value.is_none())
         {
-            start = CL_TRY(normalize_search_index(start_value, length));
+            start = CL_TRY(normalize_search_index(thread, start_value, length));
         }
         if(!end_value.is_none())
         {
-            end = CL_TRY(normalize_search_index(end_value, length));
+            end = CL_TRY(normalize_search_index(thread, end_value, length));
         }
         end = std::min(end, static_cast<size_t>(length));
         return Value::None();

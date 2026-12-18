@@ -141,7 +141,8 @@ namespace cl
     bool bigint_is_odd(ConstBigIntView view);
     size_t bigint_abs_bit_length(ConstBigIntView view);
     size_t bigint_abs_bit_count(ConstBigIntView view);
-    [[nodiscard]] Expected<TValue<SMI>> bigint_to_smi(ConstBigIntView view);
+    [[nodiscard]] Expected<TValue<SMI>> bigint_to_smi(ThreadState *thread,
+                                                      ConstBigIntView view);
     TValue<SMI> bigint_hash(ConstBigIntView view);
     [[nodiscard]] Expected<Value> finalize_bigint(ThreadState *thread,
                                                   ConstBigIntView view);
@@ -153,13 +154,17 @@ namespace cl
     // ValueError and infinity raises OverflowError.
     [[nodiscard]] Expected<Value> int_value_from_double(ThreadState *thread,
                                                         double value);
-    [[nodiscard]] Expected<int64_t> bigint_to_int64(ConstBigIntView view);
-    [[nodiscard]] Expected<uint64_t> bigint_to_uint64(ConstBigIntView view);
-    [[nodiscard]] Expected<double> bigint_to_double(ConstBigIntView view);
+    [[nodiscard]] Expected<int64_t> bigint_to_int64(ThreadState *thread,
+                                                    ConstBigIntView view);
+    [[nodiscard]] Expected<uint64_t> bigint_to_uint64(ThreadState *thread,
+                                                      ConstBigIntView view);
+    [[nodiscard]] Expected<double> bigint_to_double(ThreadState *thread,
+                                                    ConstBigIntView view);
     // Round the exact integer ratio to binary64, including subnormals and
     // signed zero. Raises on a zero denominator or an overflowing result.
     [[nodiscard]] Expected<double>
-    bigint_true_divide(ConstBigIntView numerator, ConstBigIntView denominator);
+    bigint_true_divide(ThreadState *thread, ConstBigIntView numerator,
+                       ConstBigIntView denominator);
     [[nodiscard]] Expected<Value> bigint_negate(ThreadState *thread,
                                                 ConstBigIntView view);
     [[nodiscard]] Expected<Value> bigint_add(ThreadState *thread,

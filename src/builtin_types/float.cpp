@@ -121,7 +121,7 @@ namespace cl
         }
         if(has_native_layout<BigInt>(input))
         {
-            return bigint_to_double(input.get_ptr<BigInt>()->view());
+            return bigint_to_double(thread, input.get_ptr<BigInt>()->view());
         }
         std::optional<double> parsed;
         if(has_native_layout<String>(input))
@@ -138,14 +138,14 @@ namespace cl
         else
         {
             return Expected<double>::raise_exception(
-                L"TypeError",
+                thread, L"TypeError",
                 L"float conversion is only implemented for float, "
                 L"int, bool, str and bytes");
         }
         if(!parsed)
         {
             return Expected<double>::raise_exception(
-                L"ValueError", L"could not convert string to float");
+                thread, L"ValueError", L"could not convert string to float");
         }
         return Expected<double>::ok(*parsed);
     }
@@ -431,7 +431,8 @@ namespace cl
                                                     Value input)
     {
         auto source = CL_TRY(TValue<String>::from_value_or_raise(
-            input, L"TypeError", L"bad argument type for built-in operation"));
+            thread, input, L"TypeError",
+            L"bad argument type for built-in operation"));
         auto invalid = [&]() -> Value {
             return float_fromhex_error(
                 thread, source, L"ValueError",
@@ -924,7 +925,8 @@ namespace cl
                 auto *integer = try_native_cast<BigInt>(other);
                 if(integer == nullptr)
                     return Value::NotImplemented();
-                Expected<double> converted = bigint_to_double(integer->view());
+                Expected<double> converted =
+                    bigint_to_double(thread, integer->view());
                 if(converted.has_exception())
                     return Value::exception_marker();
                 right = converted.value();
@@ -975,7 +977,7 @@ namespace cl
             Value integer = float_first ? right : left;
             Value number = float_first ? left : right;
             Expected<double> converted =
-                bigint_to_double(native_cast<BigInt>(integer)->view());
+                bigint_to_double(thread, native_cast<BigInt>(integer)->view());
             if(converted.has_exception())
                 return Value::exception_marker();
             double value = native_cast<Float>(number)->value();

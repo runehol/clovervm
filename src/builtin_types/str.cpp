@@ -478,19 +478,21 @@ namespace cl
         return Value::None();
     }
 
-    static Value require_smi_index(Value value, const wchar_t *message,
-                                   int64_t &out)
+    static Value require_smi_index(ThreadState *thread, Value value,
+                                   const wchar_t *message, int64_t &out)
     {
-        TValue<SMI> index = CL_TRY(try_intlike_value_to_smi(value, message));
+        TValue<SMI> index =
+            CL_TRY(try_intlike_value_to_smi(thread, value, message));
         out = index.extract();
         return Value::None();
     }
 
     [[nodiscard]] static Value
-    normalize_string_range(Value self, Value start_value, Value end_value,
-                           size_t &start, size_t &end)
+    normalize_string_range(ThreadState *thread, Value self, Value start_value,
+                           Value end_value, size_t &start, size_t &end)
     {
-        return normalize_search_range(self.get_ptr<String>()->count.extract(),
+        return normalize_search_range(thread,
+                                      self.get_ptr<String>()->count.extract(),
                                       start_value, end_value, start, end);
     }
 
@@ -531,7 +533,8 @@ namespace cl
         }
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"string indices must be integers or slices", py_idx));
+            thread, index_value, L"string indices must be integers or slices",
+            py_idx));
         return self.get_ptr<String>()->char_at(thread, py_idx);
     }
 
@@ -665,8 +668,8 @@ namespace cl
             Tail == TailMatch::Prefix ? L"startswith" : L"endswith";
         CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, method));
         size_t start, end;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_string_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_string_range(thread, self, start_value,
+                                                      end_value, start, end));
         return match_tail_candidates<Tail>(
             thread, TValue<String>::from_value_assumed(self), candidate, start,
             end,
@@ -687,8 +690,8 @@ namespace cl
             thread, needle_value, L"must be str, not other"));
         size_t start = 0;
         size_t end = 0;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_string_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_string_range(thread, self, start_value,
+                                                      end_value, start, end));
         return Value::from_smi(self.get_ptr<String>()->find(
             needle_value.get_ptr<String>(), start, end));
     }
@@ -702,8 +705,8 @@ namespace cl
             thread, needle_value, L"must be str, not other"));
         size_t start = 0;
         size_t end = 0;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_string_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_string_range(thread, self, start_value,
+                                                      end_value, start, end));
         return Value::from_smi(self.get_ptr<String>()->rfind(
             needle_value.get_ptr<String>(), start, end));
     }
@@ -730,8 +733,8 @@ namespace cl
             thread, needle_value, L"must be str, not other"));
         size_t start = 0;
         size_t end = 0;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_string_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_string_range(thread, self, start_value,
+                                                      end_value, start, end));
         return self.get_ptr<String>()->index(
             thread, needle_value.get_ptr<String>(), start, end);
     }
@@ -745,8 +748,8 @@ namespace cl
             thread, needle_value, L"must be str, not other"));
         size_t start = 0;
         size_t end = 0;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_string_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_string_range(thread, self, start_value,
+                                                      end_value, start, end));
         return self.get_ptr<String>()->rindex(
             thread, needle_value.get_ptr<String>(), start, end);
     }
@@ -760,8 +763,8 @@ namespace cl
             thread, needle_value, L"must be str, not other"));
         size_t start = 0;
         size_t end = 0;
-        CL_PROPAGATE_EXCEPTION(
-            normalize_string_range(self, start_value, end_value, start, end));
+        CL_PROPAGATE_EXCEPTION(normalize_string_range(thread, self, start_value,
+                                                      end_value, start, end));
         return Value::from_smi(self.get_ptr<String>()->count_substring(
             needle_value.get_ptr<String>(), start, end));
     }
@@ -790,9 +793,11 @@ namespace cl
             .raw_value();
     }
 
-    static Value require_maxsplit(Value value, int64_t &out)
+    static Value require_maxsplit(ThreadState *thread, Value value,
+                                  int64_t &out)
     {
-        return require_smi_index(value, L"maxsplit must be an integer", out);
+        return require_smi_index(thread, value, L"maxsplit must be an integer",
+                                 out);
     }
 
     static void append_string_slice(ThreadState *thread, TValue<List> result,
@@ -857,7 +862,7 @@ namespace cl
                                               const wchar_t *method_name)
     {
         CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, method_name));
-        int64_t width = CL_TRY(stored_padding_width(width_value));
+        int64_t width = CL_TRY(stored_padding_width(thread, width_value));
         CL_PROPAGATE_EXCEPTION(require_string_argument(
             thread, fill_value, L"fill character must be str"));
         if(fill_value.get_ptr<String>()->count.extract() != 1)
@@ -896,7 +901,7 @@ namespace cl
                                                 Value width_value)
     {
         CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"zfill"));
-        int64_t width = CL_TRY(stored_padding_width(width_value));
+        int64_t width = CL_TRY(stored_padding_width(thread, width_value));
         return pad_string(thread, TValue<String>::from_value_assumed(self),
                           width, L'0', PaddingKind::Zero);
     }
@@ -1052,7 +1057,7 @@ namespace cl
     {
         CL_PROPAGATE_EXCEPTION(
             require_str_receiver(thread, self, L"expandtabs"));
-        int32_t tabsize = CL_TRY(stored_tabsize(tabsize_value));
+        int32_t tabsize = CL_TRY(stored_tabsize(thread, tabsize_value));
         StackRoot<TValue<String>> source(
             thread, TValue<String>::from_value_assumed(self));
         const size_t limit =
@@ -1141,7 +1146,8 @@ namespace cl
     {
         CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"split"));
         int64_t maxsplit = -1;
-        CL_PROPAGATE_EXCEPTION(require_maxsplit(maxsplit_value, maxsplit));
+        CL_PROPAGATE_EXCEPTION(
+            require_maxsplit(thread, maxsplit_value, maxsplit));
         if(sep_value.is_none())
         {
             return split_whitespace(thread, self, maxsplit, false);
@@ -1157,7 +1163,8 @@ namespace cl
     {
         CL_PROPAGATE_EXCEPTION(require_str_receiver(thread, self, L"rsplit"));
         int64_t maxsplit = -1;
-        CL_PROPAGATE_EXCEPTION(require_maxsplit(maxsplit_value, maxsplit));
+        CL_PROPAGATE_EXCEPTION(
+            require_maxsplit(thread, maxsplit_value, maxsplit));
         if(sep_value.is_none())
         {
             return split_whitespace(thread, self, maxsplit, true);
@@ -1255,8 +1262,9 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(require_string_argument(
             thread, new_value, L"replace new must be str"));
         int64_t max_count = -1;
-        CL_PROPAGATE_EXCEPTION(require_smi_index(
-            count_value, L"replace count must be an integer", max_count));
+        CL_PROPAGATE_EXCEPTION(
+            require_smi_index(thread, count_value,
+                              L"replace count must be an integer", max_count));
         return self.get_ptr<String>()
             ->replace(thread, old_value.get_ptr<String>(),
                       new_value.get_ptr<String>(), max_count)

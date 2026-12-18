@@ -11,7 +11,7 @@ namespace cl
                                                            Value self)
     {
         (void)CL_TRY(TValue<StringIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"str_iterator.__iter__ expects a str_iterator receiver"));
         return self;
     }
@@ -21,7 +21,7 @@ namespace cl
     {
         TValue<StringIterator> iterator_value =
             CL_TRY(TValue<StringIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"str_iterator.__next__ expects a str_iterator receiver"));
         StringIterator *iterator = iterator_value.extract();
         int64_t index_smi = iterator->index.extract();

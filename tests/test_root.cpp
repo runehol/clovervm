@@ -385,9 +385,9 @@ TEST(Root, NarrowedBorrowsShareTheOriginalRootAcrossRewrites)
     auto second = thread->make_object_value<Float>(2);
     StackRoot<> owner(thread, first.raw_value());
     auto view = owner.borrow();
-    auto checked = FloatView::from_value_checked(view);
-    auto custom =
-        FloatView::from_value_or_raise(view, L"TypeError", L"expected float");
+    auto checked = FloatView::from_value_checked(thread, view);
+    auto custom = FloatView::from_value_or_raise(thread, view, L"TypeError",
+                                                 L"expected float");
     ASSERT_TRUE(checked.has_value());
     ASSERT_TRUE(custom.has_value());
     auto assumed = FloatView::from_value_assumed(view);

@@ -22,14 +22,13 @@ namespace cl
         local_scope->reserve_empty_slots(thread, FrameHeaderSize);
     }
 
-    Expected<CodeObject *>
-    make_clover_function_entry_adapter_code_object(VirtualMachine *vm,
-                                                   uint32_t n_args)
+    Expected<CodeObject *> make_clover_function_entry_adapter_code_object(
+        ThreadState *thread, VirtualMachine *vm, uint32_t n_args)
     {
         if(n_args > MaxCloverFunctionEntryAdapterArgs)
         {
             return Expected<CodeObject *>::raise_exception(
-                L"SystemError",
+                thread, L"SystemError",
                 L"unsupported Clover function entry adapter arity");
         }
 

@@ -50,20 +50,20 @@ namespace cl
         // Validate the current value once, then keep the original cell.
         // All aliases must preserve its type for the lifetime of the view.
         [[nodiscard]] static Expected<Root, false>
-        from_value_checked(ValueBorrow value)
+        from_value_checked(ThreadState *thread, ValueBorrow value)
         requires typed_borrow
         {
-            if(T::from_value_checked(value.value()).has_exception())
+            if(T::from_value_checked(thread, value.value()).has_exception())
                 return Expected<Root>::propagate_exception();
             return Expected<Root>::ok(from_value_unchecked(value));
         }
 
         [[nodiscard]] static Expected<Root, false>
-        from_value_or_raise(ValueBorrow value, const wchar_t *type_name,
-                            const wchar_t *message)
+        from_value_or_raise(ThreadState *thread, ValueBorrow value,
+                            const wchar_t *type_name, const wchar_t *message)
         requires typed_borrow
         {
-            if(T::from_value_or_raise(value.value(), type_name, message)
+            if(T::from_value_or_raise(thread, value.value(), type_name, message)
                    .has_exception())
                 return Expected<Root>::propagate_exception();
             return Expected<Root>::ok(from_value_unchecked(value));

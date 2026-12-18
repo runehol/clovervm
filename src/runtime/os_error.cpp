@@ -141,7 +141,8 @@ namespace cl
     {
         TValue<ClassObject> cls =
             CL_TRY(TValue<ClassObject>::from_value_or_raise(
-                cls_value, L"TypeError", L"OSError.__new__ expects a class"));
+                thread, cls_value, L"TypeError",
+                L"OSError.__new__ expects a class"));
         if(cls.extract()->instance_native_layout_id() !=
            NativeLayoutId::OSError)
             return thread->set_pending_builtin_exception_string(
@@ -196,8 +197,8 @@ namespace cl
                     return thread->set_pending_builtin_exception_string(
                         L"TypeError", L"an integer is required");
                 SmiViewStorage storage;
-                Expected<int64_t> converted =
-                    bigint_to_int64(intlike_value_bigint_view(path, &storage));
+                Expected<int64_t> converted = bigint_to_int64(
+                    thread, intlike_value_bigint_view(path, &storage));
                 if(converted.has_exception())
                 {
                     // bigint_to_int64 can fail only with OverflowError. This
@@ -328,7 +329,7 @@ namespace cl
     {
         TValue<OSErrorObject> object =
             CL_TRY(TValue<OSErrorObject>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"OSError.__init__ expects an OSError receiver"));
         if(!defer_os_error_init(thread,
                                 object.extract()->get_shape()->get_class()))
@@ -389,7 +390,7 @@ namespace cl
     {
         return os_error_args_to_string(
             thread, CL_TRY(TValue<OSErrorObject>::from_value_or_raise(
-                        self, L"TypeError",
+                        thread, self, L"TypeError",
                         L"OSError.__str__ expects an OSError receiver")));
     }
 

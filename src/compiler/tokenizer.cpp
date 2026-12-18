@@ -291,7 +291,7 @@ namespace cl
         return keywords;
     }
 
-    Expected<TokenVector> tokenize(CompilationUnit &cu)
+    Expected<TokenVector> tokenize(ThreadState *thread, CompilationUnit &cu)
     {
         const std::wstring &source_code = cu.source_code;
         TokenVector tokens(&cu);
@@ -304,7 +304,7 @@ namespace cl
         if(source_code.size() > std::numeric_limits<uint32_t>::max())
         {
             return Expected<TokenVector>::raise_exception(
-                L"SyntaxError", L"source file too large");
+                thread, L"SyntaxError", L"source file too large");
         }
         uint32_t pos = 0;
         uint32_t end = source_code.size();
@@ -410,7 +410,8 @@ namespace cl
                                     L"indentation level " +
                                     std::to_wstring(column);
                                 return Expected<TokenVector>::raise_exception(
-                                    L"IndentationError", message.c_str());
+                                    thread, L"IndentationError",
+                                    message.c_str());
                             }
 
                             while(column < indents.back())

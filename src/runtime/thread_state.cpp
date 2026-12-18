@@ -255,7 +255,7 @@ namespace cl
     {
         ActivationScope activation_scope(this);
         CodeObject *adapter =
-            CL_TRY(machine->clover_function_entry_adapter(n_args));
+            CL_TRY(machine->clover_function_entry_adapter(this, n_args));
         Value *caller_low = clover_frame_frontier();
         Value *adapter_fp = adapter->interpreter_frame_pointer(caller_low);
         link_native_entry_frame(adapter_fp);
@@ -554,9 +554,9 @@ namespace cl
             *compile_continuation_info = CompileContinuationInfo{};
         }
         CompilationUnit input(str);
-        TokenVector tv = CL_TRY(tokenize(input));
+        TokenVector tv = CL_TRY(tokenize(this, input));
         AstVector av =
-            CL_TRY(parse(*machine, tv, start_rule, compile_continuation_info));
+            CL_TRY(parse(this, tv, start_rule, compile_continuation_info));
         ModuleResultMode result_mode = start_rule == StartRule::Interactive
                                            ? ModuleResultMode::Interactive
                                            : ModuleResultMode::File;

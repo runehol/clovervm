@@ -29,7 +29,7 @@ namespace cl
                                                 Value obj, Value owner)
     {
         auto method = CL_TRY(TValue<ClassMethod>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"classmethod.__get__ expects a classmethod receiver"));
         if(owner.is_none())
         {

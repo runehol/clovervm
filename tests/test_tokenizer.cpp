@@ -12,8 +12,9 @@ using namespace cl;
 static void expect_number_spellings(const wchar_t *source,
                                     const std::vector<std::wstring> &expected)
 {
+    test::VmTestContext context;
     CompilationUnit input(source);
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
 
     std::vector<std::wstring> actual;
     for(size_t i = 0; i < tv.tokens.size(); ++i)
@@ -36,7 +37,7 @@ static void expect_tokenize_error(const wchar_t *source,
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     CompilationUnit input(source);
-    Expected<TokenVector> result = tokenize(input);
+    Expected<TokenVector> result = tokenize(context.thread(), input);
     EXPECT_TRUE(result.has_exception());
     ASSERT_EQ(PendingExceptionKind::Object,
               context.thread()->pending_exception_kind());
@@ -50,79 +51,86 @@ static void expect_tokenize_error(const wchar_t *source,
 
 TEST(Tokenizer, simple)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"amiga + windows");
     std::vector<Token> expected_tokens = {Token::NAME, Token::PLUS, Token::NAME,
                                           Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, simple2)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"12 + 345");
     std::vector<Token> expected_tokens = {Token::INT_NUMBER, Token::PLUS,
                                           Token::INT_NUMBER, Token::NEWLINE,
                                           Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, unterminated_single_string_emits_error_token)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"x = \"abc\n");
     std::vector<Token> expected_tokens = {Token::NAME, Token::EQUAL,
                                           Token::ERRORTOKEN_UNTERMINATED_STRING,
                                           Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, invalid_character_emits_error_token)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"\u2764\ufe0f\n");
     std::vector<Token> expected_tokens = {Token::ERRORTOKEN_INVALID_CHARACTER,
                                           Token::ERRORTOKEN_INVALID_CHARACTER,
                                           Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, unterminated_triple_string_emits_error_token)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"x = \"\"\"abc\n");
     std::vector<Token> expected_tokens = {
         Token::NAME, Token::EQUAL, Token::ERRORTOKEN_UNTERMINATED_TRIPLE_STRING,
         Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, open_bracket_at_eof_emits_error_token)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"x = (1 +\n");
     std::vector<Token> expected_tokens = {
         Token::NAME,       Token::EQUAL, Token::LPAR,
         Token::INT_NUMBER, Token::PLUS,  Token::ERRORTOKEN_OPEN_BRACKET_EOF,
         Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, number_formats)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"0xff + 0b1010 + 0o77 + 1_000_000");
     std::vector<Token> expected_tokens = {
         Token::INT_NUMBER, Token::PLUS,       Token::INT_NUMBER,
         Token::PLUS,       Token::INT_NUMBER, Token::PLUS,
         Token::INT_NUMBER, Token::NEWLINE,    Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
     expect_number_spellings(L"0xff + 0b1010 + 0o77 + 1_000_000",
                             {L"0xff", L"0b1010", L"0o77", L"1_000_000"});
@@ -130,6 +138,7 @@ TEST(Tokenizer, number_formats)
 
 TEST(Tokenizer, float_number_formats)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"1.0 + 1. + .5 + 1e3 + 1E3 + 1.2e-3 + 1_2.3_4");
     std::vector<Token> expected_tokens = {
         Token::FLOAT_NUMBER, Token::PLUS,    Token::FLOAT_NUMBER, Token::PLUS,
@@ -137,7 +146,7 @@ TEST(Tokenizer, float_number_formats)
         Token::FLOAT_NUMBER, Token::PLUS,    Token::FLOAT_NUMBER, Token::PLUS,
         Token::FLOAT_NUMBER, Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
     expect_number_spellings(
         L"1.0 + 1. + .5 + 1e3 + 1E3 + 1.2e-3 + 1_2.3_4",
@@ -151,6 +160,7 @@ TEST(Tokenizer, invalid_float_exponent_does_not_extend_number_token)
 
 TEST(Tokenizer, factorial)
 {
+    test::VmTestContext context;
     std::wstring source = L"def recur_factorial(n):\n"
                           "    if n == 1:\n"
                           "        return n\n"
@@ -169,12 +179,13 @@ TEST(Tokenizer, factorial)
         Token::NAME,    Token::MINUS,   Token::INT_NUMBER, Token::RPAR,
         Token::NEWLINE, Token::DEDENT,  Token::DEDENT,     Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, factorial_with_comments)
 {
+    test::VmTestContext context;
     std::wstring source = L" #zomg\n"
                           "def recur_factorial(n):\n"
                           "    if n == 1:#rofl\n"
@@ -195,30 +206,32 @@ TEST(Tokenizer, factorial_with_comments)
         Token::RPAR,       Token::NEWLINE, Token::DEDENT,  Token::DEDENT,
         Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, simple_strings)
 {
+    test::VmTestContext context;
     std::wstring source = L"\"abc\" \"def\"\n";
     CompilationUnit input(source);
     std::vector<Token> expected_tokens = {Token::STRING, Token::STRING,
                                           Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, strings_support_prefixes_single_quotes_and_escapes)
 {
+    test::VmTestContext context;
     CompilationUnit input(
         L"'a\\'b' \"line\\n\" r\"raw\\\\n\" u'uni\\u263A' b'bytes' br'raw'\n");
     std::vector<Token> expected_tokens = {
         Token::STRING, Token::STRING, Token::STRING,  Token::STRING,
         Token::STRING, Token::STRING, Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 
     std::vector<std::wstring> expected_spellings = {
@@ -238,6 +251,7 @@ TEST(Tokenizer, strings_support_prefixes_single_quotes_and_escapes)
 
 TEST(Tokenizer, triple_quoted_strings_may_span_lines)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"\"\"\"first\n"
                           L"second\"\"\"\n"
                           L"r'''raw\n"
@@ -246,7 +260,7 @@ TEST(Tokenizer, triple_quoted_strings_may_span_lines)
                                           Token::STRING, Token::NEWLINE,
                                           Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 
     std::vector<std::wstring> expected_spellings = {
@@ -265,6 +279,7 @@ TEST(Tokenizer, triple_quoted_strings_may_span_lines)
 
 TEST(Tokenizer, comment_issue)
 {
+    test::VmTestContext context;
     std::wstring source =
         L""
         "# Program to display the Fibonacci sequence up to n-th term\n"
@@ -285,12 +300,13 @@ TEST(Tokenizer, comment_issue)
         Token::COMMA,   Token::INT_NUMBER, Token::NEWLINE, Token::NAME,
         Token::EQUAL,   Token::INT_NUMBER, Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, leading_comment_and_blank_lines_collapse_to_one_newline)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"# first comment\n"
                           L"\n"
                           L"   # second comment\n"
@@ -299,12 +315,13 @@ TEST(Tokenizer, leading_comment_and_blank_lines_collapse_to_one_newline)
                                           Token::EQUAL,   Token::INT_NUMBER,
                                           Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, interior_comment_and_blank_lines_collapse_to_one_newline)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"a = 1\n"
                           L"# comment between statements\n"
                           L"\n"
@@ -315,12 +332,13 @@ TEST(Tokenizer, interior_comment_and_blank_lines_collapse_to_one_newline)
         Token::NEWLINE,    Token::NAME,    Token::EQUAL,
         Token::INT_NUMBER, Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, blank_line_inside_block_emits_newline_without_indent_changes)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"if True:\n"
                           L"    a = 1\n"
                           L"\n"
@@ -332,12 +350,13 @@ TEST(Tokenizer, blank_line_inside_block_emits_newline_without_indent_changes)
         Token::NEWLINE, Token::NAME,   Token::EQUAL,    Token::INT_NUMBER,
         Token::NEWLINE, Token::DEDENT, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, newlines_inside_brackets_do_not_emit_newline_or_indent_tokens)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"value = f(\n"
                           L"    [1,\n"
                           L"     2],\n"
@@ -350,22 +369,24 @@ TEST(Tokenizer, newlines_inside_brackets_do_not_emit_newline_or_indent_tokens)
         Token::COLON,   Token::INT_NUMBER, Token::RBRACE, Token::RPAR,
         Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, ellipsis_token)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"...\n");
     std::vector<Token> expected_tokens = {Token::ELLIPSIS, Token::NEWLINE,
                                           Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, comments_inside_brackets_do_not_end_statement)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"value = (\n"
                           L"    1,  # first\n"
                           L"    2\n"
@@ -375,12 +396,13 @@ TEST(Tokenizer, comments_inside_brackets_do_not_end_statement)
         Token::INT_NUMBER, Token::COMMA,   Token::INT_NUMBER,
         Token::RPAR,       Token::NEWLINE, Token::ENDMARKER};
 
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens, expected_tokens);
 }
 
 TEST(Tokenizer, explicit_line_joins_preserve_physical_token_offsets)
 {
+    test::VmTestContext context;
     for(std::wstring_view newline: {L"\n", L"\r\n", L"\r"})
     {
         std::wstring source = L"x = 1 + \\";
@@ -390,7 +412,7 @@ TEST(Tokenizer, explicit_line_joins_preserve_physical_token_offsets)
         const uint32_t newline_offset = source.size();
         source += newline;
         CompilationUnit input(source);
-        TokenVector tv = tokenize(input).value();
+        TokenVector tv = tokenize(context.thread(), input).value();
 
         EXPECT_EQ(tv.tokens,
                   (std::vector{Token::NAME, Token::EQUAL, Token::INT_NUMBER,
@@ -406,6 +428,7 @@ TEST(Tokenizer, explicit_line_joins_preserve_physical_token_offsets)
 
 TEST(Tokenizer, explicit_line_joins_before_code_preserve_indentation)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"if True:\n"
                           L"    \\\n"  // Joined blank line.
                           L"\n"
@@ -413,7 +436,7 @@ TEST(Tokenizer, explicit_line_joins_before_code_preserve_indentation)
                           L"  \\\n"
                           L"x = 1\n"
                           L"y = 2\n");
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens,
               (std::vector{Token::IF, Token::TRUE, Token::COLON, Token::NEWLINE,
                            Token::INDENT, Token::NAME, Token::EQUAL,
@@ -424,12 +447,13 @@ TEST(Tokenizer, explicit_line_joins_before_code_preserve_indentation)
 
 TEST(Tokenizer, explicit_line_joins_keep_token_and_comment_boundaries)
 {
+    test::VmTestContext context;
     CompilationUnit input(L"(first\\\n"
                           L"second)  # comment \\\n"
                           L"third \\\n"
                           L"\n"
                           L"fourth\n");
-    TokenVector tv = tokenize(input).value();
+    TokenVector tv = tokenize(context.thread(), input).value();
     EXPECT_EQ(tv.tokens,
               (std::vector{Token::LPAR, Token::NAME, Token::NAME, Token::RPAR,
                            Token::NEWLINE, Token::NAME, Token::NEWLINE,
@@ -438,6 +462,7 @@ TEST(Tokenizer, explicit_line_joins_keep_token_and_comment_boundaries)
 
 TEST(Tokenizer, explicit_line_join_errors_point_after_the_backslash)
 {
+    test::VmTestContext context;
     struct Case
     {
         const wchar_t *source;
@@ -455,7 +480,7 @@ TEST(Tokenizer, explicit_line_join_errors_point_after_the_backslash)
     {
         SCOPED_TRACE(test.source);
         CompilationUnit input(test.source);
-        TokenVector tv = tokenize(input).value();
+        TokenVector tv = tokenize(context.thread(), input).value();
         ASSERT_GE(tv.size(), 3u);
         const size_t error_index = tv.size() - 3;
         EXPECT_EQ(tv.tokens[error_index], test.error);

@@ -403,7 +403,8 @@ namespace cl
                 operator_dispatch_table_by_id(table_id);
             return table.step(row);
         }
-        Expected<CodeObject *> clover_function_entry_adapter(uint32_t n_args);
+        Expected<CodeObject *>
+        clover_function_entry_adapter(ThreadState *thread, uint32_t n_args);
         [[nodiscard]] Expected<CodeObject *> native_module_initializer_layout();
 
         void install_slice_shapes(ClassObject *cls,

@@ -320,7 +320,7 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
     ASSERT_NE(nullptr, program);
     cl::TValue<cl::CodeObject> code(
         cl::TValue<cl::CodeObject>::from_oop(program));
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
     cl::Value constant = cl::test::make_stable_test_code(thread).raw_value();
     program->constant_table.emplace_back(constant);
 
@@ -546,7 +546,7 @@ TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
     cl::StackHeapRoot<cl::CodeObject> program(&thread,
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     // Slot reuse is a stable-heap guarantee. Use constant tables for the
     // cycle and keep a neighbor live in each slab to prevent slab recycling.
@@ -785,7 +785,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
     cl::StackHeapRoot<cl::CodeObject> program(&thread,
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     constexpr uint32_t inline_capacity = 7;
     auto class_name =
@@ -866,7 +866,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     cl::StackHeapRoot<cl::CodeObject> program(&thread,
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     cl::TValue<cl::String> class_name =
         vm.get_or_create_interned_string_value(L"ShapeTrace");
@@ -972,7 +972,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
     cl::StackHeapRoot<cl::CodeObject> program(&thread,
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     auto *list = thread.make_object_raw<cl::List>();
     list->reserve(&thread, 2);
@@ -1066,7 +1066,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
     cl::StackHeapRoot<cl::CodeObject> program(&thread,
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     auto class_name = vm.get_or_create_interned_string_value(L"OverflowTrace");
     auto *cls = thread.make_internal_raw<cl::ClassObject>(

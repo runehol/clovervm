@@ -7441,7 +7441,9 @@ TEST(Interpreter, clover_function_entry_adapter_bytecode_shape)
     ThreadState::ActivationScope activation_scope(test_context.thread());
 
     CodeObject *adapter =
-        test_context.vm().clover_function_entry_adapter(2).value();
+        test_context.vm()
+            .clover_function_entry_adapter(test_context.thread(), 2)
+            .value();
 
     std::string actual = fmt::to_string(*adapter);
     std::string expected = "Code object:\n"
@@ -7465,7 +7467,9 @@ TEST(Interpreter, clover_function_entry_adapter_calls_managed_function)
                                         L"def f(a, b):\n"
                                         L"    return a + b\n");
     CodeObject *adapter =
-        test_context.vm().clover_function_entry_adapter(2).value();
+        test_context.vm()
+            .clover_function_entry_adapter(test_context.thread(), 2)
+            .value();
     Value args[] = {Value::from_smi(20), Value::from_smi(22)};
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
     Value *adapter_fp = prepare_clover_function_entry_adapter_frame(
@@ -7487,7 +7491,9 @@ TEST(Interpreter, clover_function_entry_adapter_returns_pending_exception)
                                         L"def f():\n"
                                         L"    raise ValueError\n");
     CodeObject *adapter =
-        test_context.vm().clover_function_entry_adapter(0).value();
+        test_context.vm()
+            .clover_function_entry_adapter(test_context.thread(), 0)
+            .value();
     Value *caller_fp = test_context.thread()->clover_frame_frontier();
     Value *adapter_fp = prepare_clover_function_entry_adapter_frame(
         test_context.thread(), adapter, function, nullptr, 0);
@@ -10482,8 +10488,10 @@ TEST(Interpreter, negative_immediate_arithmetic_promotes_on_smi_overflow)
         Value result = context.thread()->run_clovervm_code_object(
             builder.finalize().value());
         ASSERT_TRUE(has_native_layout<BigInt>(result));
-        EXPECT_EQ(test_case.expected,
-                  bigint_to_int64(result.get_ptr<BigInt>()->view()).value());
+        EXPECT_EQ(
+            test_case.expected,
+            bigint_to_int64(context.thread(), result.get_ptr<BigInt>()->view())
+                .value());
     }
 }
 

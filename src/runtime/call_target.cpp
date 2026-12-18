@@ -105,6 +105,6 @@ namespace cl
             callable = next;
         }
         return Expected<ResolvedCallTarget>::raise_exception(
-            L"TypeError", L"object is not callable");
+            &thread, L"TypeError", L"object is not callable");
     }
 }  // namespace cl
