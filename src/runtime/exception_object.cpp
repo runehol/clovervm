@@ -84,9 +84,9 @@ namespace cl
             {
                 return arg;
             }
-            return value_to_str_string(arg);
+            return value_to_str_string(thread, arg);
         }
-        return value_to_repr_string(args.raw_value());
+        return value_to_repr_string(thread, args.raw_value());
     }
 
     [[nodiscard]] static Value
@@ -179,10 +179,10 @@ namespace cl
                 builder.append_c_str(L", ");
             }
             CL_PROPAGATE_EXCEPTION(
-                builder.append_repr(args.extract()->item_unchecked(i)));
+                builder.append_repr(thread, args.extract()->item_unchecked(i)));
         }
         builder.append_char(L')');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static void install_exception_instance_root_shape(ClassObject *cls)

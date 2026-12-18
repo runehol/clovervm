@@ -235,7 +235,7 @@ namespace cl
             }
         }
         builder.append_char(L'\'');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_str_len(ThreadState *thread, Value self)

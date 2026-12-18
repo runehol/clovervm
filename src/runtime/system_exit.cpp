@@ -74,7 +74,8 @@ namespace cl
                (!writer.raw_value().is_not_present() &&
                 !writer.raw_value().is_exception_marker()))
             {
-                Value text = value_to_str_string(retained_payload.raw_value());
+                Value text =
+                    value_to_str_string(&thread, retained_payload.raw_value());
                 if(!text.is_exception_marker())
                 {
                     if(use_process_stderr)

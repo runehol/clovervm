@@ -106,8 +106,8 @@ e = Element()
         Rewrite rewrite{inputs.borrow(), index};
         context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
         context.vm().set_safepoint_callback_for_testing(Rewrite::run, &rewrite);
-        Value result =
-            value_to_repr_string(inputs.extract()->item_unchecked(index));
+        Value result = value_to_repr_string(
+            context.thread(), inputs.extract()->item_unchecked(index));
         context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
         ASSERT_TRUE(rewrite.done);
         ASSERT_TRUE(has_native_layout<String>(result));

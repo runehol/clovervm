@@ -56,11 +56,11 @@ namespace cl
             {
                 builder.append_c_str(L", ");
             }
-            CL_PROPAGATE_EXCEPTION(
-                builder.append_repr(list.extract()->item_unchecked(idx)));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(
+                thread, list.extract()->item_unchecked(idx)));
         }
         builder.append_char(L']');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_list_len(ThreadState *thread, Value self)

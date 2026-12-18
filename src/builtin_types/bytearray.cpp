@@ -1210,7 +1210,7 @@ namespace cl
         return TrustedResolution::call_trusted(trusted_compare<NormalOperator>);
     }
 
-    static Value native_repr(ThreadState *, Value self)
+    static Value native_repr(ThreadState *thread, Value self)
     {
         auto array = CL_TRY(receiver(self, L"__repr__"));
         auto view = array.extract()->view();
@@ -1250,7 +1250,7 @@ namespace cl
         }
         builder.append_char(quote);
         builder.append_char(L')');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_iter(ThreadState *thread, Value self)

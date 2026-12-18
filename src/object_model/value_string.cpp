@@ -29,20 +29,10 @@ namespace cl
                                       L"__repr__ returned non-str");
     }
 
-    Value value_to_repr_string(Value value)
-    {
-        return value_to_repr_string(active_thread(), value);
-    }
-
     Value value_to_str_string(ThreadState *thread, Value value)
     {
         return value_to_dunder_string(thread, value, L"__str__",
                                       L"__str__ returned non-str");
-    }
-
-    Value value_to_str_string(Value value)
-    {
-        return value_to_str_string(active_thread(), value);
     }
 
 }  // namespace cl

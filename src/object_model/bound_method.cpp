@@ -42,7 +42,8 @@ namespace cl
         return make_bound_method(thread, callable, receiver).raw_value();
     }
 
-    [[nodiscard]] static Value native_method_repr(ThreadState *, Value self)
+    [[nodiscard]] static Value native_method_repr(ThreadState *thread,
+                                                  Value self)
     {
         auto method = CL_TRY(TValue<BoundMethod>::from_value_or_raise(
             self, L"TypeError", L"method.__repr__ expects a method receiver"));
@@ -59,9 +60,9 @@ namespace cl
         }
         builder.append_c_str(L" of ");
         CL_PROPAGATE_EXCEPTION(
-            builder.append_repr(method.extract()->receiver()));
+            builder.append_repr(thread, method.extract()->receiver()));
         builder.append_char(L'>');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     BuiltinClassDefinition make_bound_method_class(VirtualMachine *vm)

@@ -119,7 +119,7 @@ namespace cl
         builder.append_c_str(L"<function ");
         builder.append_string(function->qualname());
         builder.append_char(L'>');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     void install_function_class_methods(VirtualMachine *vm)

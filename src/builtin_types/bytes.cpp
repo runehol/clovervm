@@ -1765,7 +1765,6 @@ namespace cl
 
     TValue<String> bytes_repr(ThreadState *thread, TValue<Bytes> value)
     {
-        (void)thread;
         StringBuilder builder;
         builder.append_c_str(L"b'");
         for(uint8_t byte: bytes_view(value))
@@ -1800,7 +1799,7 @@ namespace cl
             }
         }
         builder.append_char(L'\'');
-        return TValue<String>::from_value_assumed(builder.finish());
+        return TValue<String>::from_value_assumed(builder.finish(thread));
     }
 
     [[nodiscard]] static Value native_bytes_iter(ThreadState *thread,

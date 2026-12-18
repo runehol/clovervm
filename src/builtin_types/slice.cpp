@@ -113,13 +113,16 @@ namespace cl
                         L"slice.__repr__ expects a slice receiver")));
         StringBuilder builder;
         builder.append_c_str(L"slice(");
-        CL_PROPAGATE_EXCEPTION(builder.append_repr(slice.extract()->start));
+        CL_PROPAGATE_EXCEPTION(
+            builder.append_repr(thread, slice.extract()->start));
         builder.append_c_str(L", ");
-        CL_PROPAGATE_EXCEPTION(builder.append_repr(slice.extract()->stop));
+        CL_PROPAGATE_EXCEPTION(
+            builder.append_repr(thread, slice.extract()->stop));
         builder.append_c_str(L", ");
-        CL_PROPAGATE_EXCEPTION(builder.append_repr(slice.extract()->step));
+        CL_PROPAGATE_EXCEPTION(
+            builder.append_repr(thread, slice.extract()->step));
         builder.append_char(L')');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_slice_indices(ThreadState *thread, Value self,

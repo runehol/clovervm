@@ -364,20 +364,21 @@ namespace cl
                 TValue<Exception>::from_value_assumed(self.raw_value()));
         StringBuilder builder;
         builder.append_c_str(L"[Errno ");
-        CL_PROPAGATE_EXCEPTION(builder.append_str(number.value()));
+        CL_PROPAGATE_EXCEPTION(builder.append_str(thread, number.value()));
         builder.append_c_str(L"] ");
-        CL_PROPAGATE_EXCEPTION(builder.append_str(message.value()));
+        CL_PROPAGATE_EXCEPTION(builder.append_str(thread, message.value()));
         if(has_path)
         {
             builder.append_c_str(L": ");
-            CL_PROPAGATE_EXCEPTION(builder.append_repr(path.value()));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(thread, path.value()));
             if(has_path2)
             {
                 builder.append_c_str(L" -> ");
-                CL_PROPAGATE_EXCEPTION(builder.append_repr(path2.value()));
+                CL_PROPAGATE_EXCEPTION(
+                    builder.append_repr(thread, path2.value()));
             }
         }
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_os_error_str(ThreadState *thread, Value self)

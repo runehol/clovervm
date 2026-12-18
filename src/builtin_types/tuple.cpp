@@ -111,15 +111,15 @@ namespace cl
             {
                 builder.append_c_str(L", ");
             }
-            CL_PROPAGATE_EXCEPTION(
-                builder.append_repr(tuple.extract()->item_unchecked(idx)));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(
+                thread, tuple.extract()->item_unchecked(idx)));
         }
         if(count == 1)
         {
             builder.append_char(L',');
         }
         builder.append_char(L')');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_tuple_iter(ThreadState *thread, Value self)

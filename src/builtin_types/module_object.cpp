@@ -104,20 +104,20 @@ namespace cl
             builder.append_c_str(L" from '");
             builder.append_string(TValue<String>::from_value_assumed(file));
             builder.append_c_str(L"'>");
-            return builder.finish();
+            return builder.finish(thread);
         }
 
         Value path = module->get_own_property(interned_string(L"__path__"));
         if(!path.is_not_present())
         {
             builder.append_c_str(L" (namespace) from ");
-            CL_PROPAGATE_EXCEPTION(builder.append_repr(path));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(thread, path));
             builder.append_char(L'>');
-            return builder.finish();
+            return builder.finish(thread);
         }
 
         builder.append_c_str(L" (built-in)>");
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     ModuleObject::ModuleObject(ClassObject *cls, TValue<String> _name,

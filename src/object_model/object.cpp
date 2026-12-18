@@ -166,7 +166,7 @@ namespace cl
         builder.append_char(L'<');
         builder.append_string(class_name);
         builder.append_c_str(L" object>");
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_object_str(ThreadState *thread, Value self)

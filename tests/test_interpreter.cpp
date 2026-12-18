@@ -7607,7 +7607,8 @@ TEST(Interpreter, value_repr_uses_special_method_lookup)
                     ->set_own_property(dunder_repr_name, instance_repr)
                     .value());
 
-    Value actual = value_to_repr_string(instance.raw_value());
+    Value actual =
+        value_to_repr_string(test_context.thread(), instance.raw_value());
 
     ASSERT_FALSE(actual.is_exception_marker());
     ASSERT_TRUE(has_native_layout<String>(actual));

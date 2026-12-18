@@ -192,13 +192,13 @@ namespace cl
             first = false;
             // The key's repr can replace or remove this entry.
             StackRoot<> value(thread, entry.value);
-            CL_PROPAGATE_EXCEPTION(builder.append_repr(entry.key));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(thread, entry.key));
             builder.append_c_str(L": ");
-            CL_PROPAGATE_EXCEPTION(builder.append_repr(value.value()));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(thread, value.value()));
             dict = owner.extract();
         }
         builder.append_char(L'}');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_dict_len(ThreadState *thread, Value self)

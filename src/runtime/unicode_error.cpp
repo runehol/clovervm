@@ -78,7 +78,8 @@ namespace cl
             }
             StringBuilder builder;
             builder.append_char(L'\'');
-            CL_PROPAGATE_EXCEPTION(builder.append_str(encoding_owner.value()));
+            CL_PROPAGATE_EXCEPTION(
+                builder.append_str(thread, encoding_owner.value()));
             builder.append_c_str(Kind == UnicodeErrorKind::Encode
                                      ? L"' codec can't encode character"
                                      : L"' codec can't decode byte");
@@ -117,8 +118,9 @@ namespace cl
                 builder.append_c_str(inclusive_end.c_str());
             }
             builder.append_c_str(L": ");
-            CL_PROPAGATE_EXCEPTION(builder.append_str(reason_owner.value()));
-            return builder.finish();
+            CL_PROPAGATE_EXCEPTION(
+                builder.append_str(thread, reason_owner.value()));
+            return builder.finish(thread);
         }
     }  // namespace
 

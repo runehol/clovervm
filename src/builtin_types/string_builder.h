@@ -8,6 +8,8 @@
 
 namespace cl
 {
+    class ThreadState;
+
     class StringBuilder
     {
     public:
@@ -16,9 +18,9 @@ namespace cl
         void append_string(TValue<String> string);
         // Append exactly width lowercase hex digits, zero-padded on the left.
         void append_hex(uint32_t value, unsigned width);
-        [[nodiscard]] Value append_repr(Value value);
-        [[nodiscard]] Value append_str(Value value);
-        Value finish();
+        [[nodiscard]] Value append_repr(ThreadState *thread, Value value);
+        [[nodiscard]] Value append_str(ThreadState *thread, Value value);
+        Value finish(ThreadState *thread);
 
     private:
         std::wstring buffer;

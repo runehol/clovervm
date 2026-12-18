@@ -69,7 +69,7 @@ namespace cl
             return;
         }
 
-        Value repr = value_to_repr_string(value);
+        Value repr = value_to_repr_string(thread, value);
         if(repr.is_exception_marker())
         {
             print_pending_exception_and_clear(thread);

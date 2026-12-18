@@ -555,7 +555,8 @@ namespace cl
         Value text = exception_args_to_string(thread, exception.value());
         ASSERT_FALSE(text.is_exception_marker());
         EXPECT_STREQ(L"('bad', 42)", text.get_ptr<String>()->data);
-        Value representation = value_to_repr_string(exception.raw_value());
+        Value representation =
+            value_to_repr_string(thread, exception.raw_value());
         ASSERT_FALSE(representation.is_exception_marker());
         EXPECT_STREQ(L"ValueError('bad', 42)",
                      representation.get_ptr<String>()->data);

@@ -59,7 +59,7 @@ namespace cl
             }
             first = false;
             StackRoot<> value(thread, entry.value);
-            CL_PROPAGATE_EXCEPTION(builder.append_repr(entry.key));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(thread, entry.key));
             builder.append_c_str(L": ");
             Value current = value.value();
             if(current == owner.raw_value())
@@ -68,12 +68,12 @@ namespace cl
             }
             else
             {
-                CL_PROPAGATE_EXCEPTION(builder.append_repr(current));
+                CL_PROPAGATE_EXCEPTION(builder.append_repr(thread, current));
             }
             dict = owner.extract();
         }
         builder.append_char(L'}');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_slotdict_len(ThreadState *thread, Value self)
