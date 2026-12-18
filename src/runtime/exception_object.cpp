@@ -259,12 +259,14 @@ namespace cl
                 stop_iteration_methods, std::size(stop_iteration_methods)),
             "installing StopIteration initializer");
 
-        ClassObject *system_exit =
-            vm->builtin_class_by_name(interned_string(L"SystemExit"));
-        unwrap_bootstrap_expected(vm,
-                                  system_exit->set_own_property(
-                                      interned_string(L"code"), Value::None()),
-                                  "installing SystemExit default code");
+        ClassObject *system_exit = vm->builtin_class_by_name(
+            vm->get_or_create_interned_string_value(L"SystemExit"));
+        unwrap_bootstrap_expected(
+            vm,
+            system_exit->set_own_property(
+                vm->get_or_create_interned_string_value(L"code"),
+                Value::None()),
+            "installing SystemExit default code");
         const auto init = with_varargs(
             builtin_intrinsic_method(L"__init__", native_system_exit_init,
                                      L"Initialize exit arguments."));

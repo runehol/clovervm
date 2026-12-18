@@ -375,10 +375,10 @@ namespace cl
                                              TValue<Function> init)
     {
         VirtualMachine *vm = active_vm();
-        CodeObjectBuilder code(
-            nullptr, vm->global_builtins_module(),
-            make_internal_raw<Scope>(nullptr),
-            interned_string(L"<os_error_constructor_thunk>"));
+        CodeObjectBuilder code(nullptr, vm->global_builtins_module(),
+                               make_internal_raw<Scope>(nullptr),
+                               vm->get_or_create_interned_string_value(
+                                   L"<os_error_constructor_thunk>"));
         code.n_parameters() = 2;
         code.parameter_flags() = FunctionParameterFlags::HasVarArgs |
                                  FunctionParameterFlags::HasKwArgs;
@@ -462,10 +462,10 @@ namespace cl
         ClassObject *cls, TValue<Function> init, IntrinsicFunction1 allocator)
     {
         VirtualMachine *vm = active_vm();
-        CodeObjectBuilder code(
-            nullptr, vm->global_builtins_module(),
-            make_internal_raw<Scope>(nullptr),
-            interned_string(L"<allocating_constructor_thunk>"));
+        CodeObjectBuilder code(nullptr, vm->global_builtins_module(),
+                               make_internal_raw<Scope>(nullptr),
+                               vm->get_or_create_interned_string_value(
+                                   L"<allocating_constructor_thunk>"));
         code.n_parameters() = 2;
         code.parameter_flags() = FunctionParameterFlags::HasVarArgs |
                                  FunctionParameterFlags::HasKwArgs;

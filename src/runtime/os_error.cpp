@@ -32,7 +32,8 @@ namespace cl
             cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             OSErrorObject::kInlineSlotCount);
         builder
-            .add_slot(interned_string(L"args"), ExceptionObject::kArgsSlot,
+            .add_slot(vm->get_or_create_interned_string_value(L"args"),
+                      ExceptionObject::kArgsSlot,
                       descriptor_flag(DescriptorFlag::ReadOnly) |
                           descriptor_flag(DescriptorFlag::StableSlot))
             .add_slot(L"errno", OSErrorObject::kErrnoSlot)
@@ -85,9 +86,10 @@ namespace cl
         ClassObject *base =
             thread->class_for_native_layout(NativeLayoutId::OSError);
         return mro_method(cls, L"__new__") ==
-                   base->get_own_property(interned_string(L"__new__")) &&
+                   base->get_own_property(
+                       interned_string(thread, L"__new__")) &&
                mro_method(cls, L"__init__") !=
-                   base->get_own_property(interned_string(L"__init__"));
+                   base->get_own_property(interned_string(thread, L"__init__"));
     }
 
     Expected<TValue<Dict>> make_os_error_errno_map(ThreadState *thread)
@@ -433,7 +435,8 @@ namespace cl
             active_thread()->class_for_native_layout(NativeLayoutId::OSError);
         auto install = [&](const wchar_t *name_text,
                            IntrinsicFunction3 target) {
-            TValue<String> name = interned_string(name_text);
+            TValue<String> name =
+                vm->get_or_create_interned_string_value(name_text);
             unwrap_bootstrap_expected(
                 vm,
                 cls->set_own_property(
@@ -447,7 +450,10 @@ namespace cl
             {L"errno", L"strerror", L"filename", L"filename2"})
         {
             unwrap_bootstrap_expected(
-                vm, cls->set_own_property(interned_string(name), Value::None()),
+                vm,
+                cls->set_own_property(
+                    vm->get_or_create_interned_string_value(name),
+                    Value::None()),
                 "installing OSError field default");
         }
         BuiltinIntrinsicMethod methods[] = {

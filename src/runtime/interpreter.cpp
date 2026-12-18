@@ -643,7 +643,7 @@ namespace cl
     static Expected<void> reject_set_name_notifications_until_supported(
         ThreadState *thread, Value *fp, CodeObject *body_code)
     {
-        TValue<String> set_name_name(interned_string(L"__set_name__"));
+        TValue<String> set_name_name(interned_string(thread, L"__set_name__"));
 
         Scope *local_scope = body_code->get_local_scope_ptr();
         for(uint32_t slot_idx = 0; slot_idx < local_scope->size(); ++slot_idx)

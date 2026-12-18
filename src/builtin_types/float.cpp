@@ -1798,16 +1798,17 @@ namespace cl
             vm, make_intrinsic_function(vm, helper), "creating float helper");
         unwrap_bootstrap_expected(
             vm,
-            module->set_own_property(interned_string(helper.name),
-                                     function.raw_value()),
+            module->set_own_property(
+                vm->get_or_create_interned_string_value(helper.name),
+                function.raw_value()),
             "installing float helper");
     }
 
     void install_float_python_methods(VirtualMachine *vm, ModuleObject *module)
     {
         ThreadState *thread = vm->get_default_thread();
-        Value function =
-            module->get_own_property(interned_string(L"_clover_float_fromhex"));
+        Value function = module->get_own_property(
+            vm->get_or_create_interned_string_value(L"_clover_float_fromhex"));
         if(!has_native_layout<Function>(function))
             fatal("missing float.fromhex Python method");
         StackRoot<TValue<ClassMethod>> method(
@@ -1815,8 +1816,9 @@ namespace cl
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
-        if(!vm->float_class()->define_own_property(interned_string(L"fromhex"),
-                                                   method.raw_value(), flags))
+        if(!vm->float_class()->define_own_property(
+               vm->get_or_create_interned_string_value(L"fromhex"),
+               method.raw_value(), flags))
             fatal("failed to install float.fromhex");
     }
 
