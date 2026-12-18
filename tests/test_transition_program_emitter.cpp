@@ -44,8 +44,10 @@ namespace cl::jit
                     &vm, nullptr, vm.global_builtins_module(), scope,
                     vm.get_or_create_interned_string_value(L"<transition>"));
                 code.configure_positional_function(0);
-                scope->register_slot_index_for_write(interned_string(L"left"));
-                scope->register_slot_index_for_write(interned_string(L"right"));
+                scope->register_slot_index_for_write(
+                    interned_string(context.thread(), L"left"));
+                scope->register_slot_index_for_write(
+                    interned_string(context.thread(), L"right"));
                 {
                     CodeObjectBuilder::TemporaryReg temporary(code, 1);
                 }

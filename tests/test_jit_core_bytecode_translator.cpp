@@ -767,7 +767,8 @@ namespace cl::jit
                     ShapeKey right = reflected ? float_key : integer_key;
                     Value method =
                         fixture.context.vm().float_class()->get_own_property(
-                            interned_string(not_equal ? L"__ne__" : L"__eq__"));
+                            interned_string(fixture.context.thread(),
+                                            not_equal ? L"__ne__" : L"__eq__"));
                     auto resolver = method.get_ptr<Function>()
                                         ->code_object.extract()
                                         ->trusted_handler_resolver;
@@ -853,7 +854,8 @@ namespace cl::jit
                     ShapeKey right = reflected ? float_key : integer_key;
                     Value method_value =
                         fixture.context.vm().float_class()->get_own_property(
-                            interned_string(reflected ? method.reflected_name
+                            interned_string(fixture.context.thread(),
+                                            reflected ? method.reflected_name
                                                       : method.name));
                     auto resolver = method_value.get_ptr<Function>()
                                         ->code_object.extract()

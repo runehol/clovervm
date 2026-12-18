@@ -682,8 +682,9 @@ TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritable)
         rewrite(original.extract(), replacement.extract());
         for(auto field: {L"__name__", L"__qualname__", L"__module__"})
         {
-            EXPECT_EQ(replacement.raw_value(),
-                      fn.extract()->get_own_property(interned_string(field)));
+            EXPECT_EQ(
+                replacement.raw_value(),
+                fn.extract()->get_own_property(interned_string(thread, field)));
         }
         rewrite(replacement.extract(), original.extract());
     }

@@ -1298,7 +1298,8 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
     for(bool reflected: {false, true})
     {
         Value method = context.vm().int_class()->get_own_property(
-            interned_string(reflected ? L"__rtruediv__" : L"__truediv__"));
+            interned_string(context.thread(),
+                            reflected ? L"__rtruediv__" : L"__truediv__"));
         auto resolver = method.get_ptr<Function>()
                             ->code_object.extract()
                             ->trusted_handler_resolver;

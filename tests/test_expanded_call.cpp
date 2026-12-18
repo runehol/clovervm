@@ -363,7 +363,9 @@ namespace
                                    name);
             code.configure_positional_function(3);
             uint8_t method =
-                code.allocate_constant(interned_string(L"method")).value();
+                code.allocate_constant(
+                        interned_string(context.thread(), L"method"))
+                    .value();
             {
                 CodeObjectBuilder::TemporaryReg pair(code, 2);
                 CodeObjectBuilder::TemporaryReg outgoing(

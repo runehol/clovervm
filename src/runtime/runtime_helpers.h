@@ -18,11 +18,6 @@ namespace cl
         return thread->get_machine()->get_or_create_interned_string_value(str);
     }
 
-    template <typename Source> TValue<String> interned_string(const Source &str)
-    {
-        return interned_string(active_thread(), str);
-    }
-
     template <typename Source>
     TValue<String> string_value(ThreadState *thread, const Source &str)
     {

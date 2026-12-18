@@ -548,7 +548,7 @@ namespace cl
         StackRoot<TValue<Tuple>> args(thread,
                                       thread->make_object_value<Tuple>(2));
         args.extract()->initialize_item_unchecked(
-            0, interned_string(L"bad").raw_value());
+            0, interned_string(thread, L"bad").raw_value());
         args.extract()->initialize_item_unchecked(1, Value::from_smi(42));
         StackRoot<TValue<Exception>> exception(
             thread, make_exception_object(thread, cls, args.value()));

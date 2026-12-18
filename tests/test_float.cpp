@@ -112,8 +112,9 @@ namespace cl
             for(bool reflected: {false, true})
             {
                 Value method = context.vm().float_class()->get_own_property(
-                    interned_string(reflected ? operation.reflected
-                                              : operation.normal));
+                    interned_string(context.thread(), reflected
+                                                          ? operation.reflected
+                                                          : operation.normal));
                 auto resolver = method.get_ptr<Function>()
                                     ->code_object.extract()
                                     ->trusted_handler_resolver;
@@ -224,7 +225,7 @@ namespace cl
             }
             // Existing float/SMI/bool targets keep their narrower effects.
             Value method = context.vm().float_class()->get_own_property(
-                interned_string(operation.normal));
+                interned_string(context.thread(), operation.normal));
             auto resolver = method.get_ptr<Function>()
                                 ->code_object.extract()
                                 ->trusted_handler_resolver;
@@ -274,7 +275,7 @@ namespace cl
         {
             bool not_equal = std::wstring_view(method_name) == L"__ne__";
             Value method = context.vm().float_class()->get_own_property(
-                interned_string(method_name));
+                interned_string(context.thread(), method_name));
             auto resolver = method.get_ptr<Function>()
                                 ->code_object.extract()
                                 ->trusted_handler_resolver;
@@ -347,7 +348,7 @@ namespace cl
                         // handler runs through the existing continuation.
                         Value int_method =
                             context.vm().int_class()->get_own_property(
-                                interned_string(method_name));
+                                interned_string(context.thread(), method_name));
                         EXPECT_TRUE(cache.trusted_handler.is_null());
                         EXPECT_EQ(int_method.get_ptr<Function>(),
                                   cache.function);
@@ -438,7 +439,8 @@ namespace cl
         {
             auto resolver = context.vm()
                                 .float_class()
-                                ->get_own_property(interned_string(method.name))
+                                ->get_own_property(interned_string(
+                                    context.thread(), method.name))
                                 .get_ptr<Function>()
                                 ->code_object.extract()
                                 ->trusted_handler_resolver;
@@ -638,7 +640,7 @@ namespace cl
             ASSERT_TRUE(code->get_defining_module()
                             .extract()
                             ->set_own_property(
-                                interned_string(L"value"),
+                                interned_string(context.thread(), L"value"),
                                 context.thread()
                                     ->make_object_value<Float>(sample.value)
                                     .raw_value())
@@ -748,7 +750,7 @@ True
                 ASSERT_TRUE(code->get_defining_module()
                                 .extract()
                                 ->set_own_property(
-                                    interned_string(name),
+                                    interned_string(context.thread(), name),
                                     context.thread()
                                         ->make_object_value<Float>(number)
                                         .raw_value())
@@ -767,7 +769,7 @@ True
                   context.run_file(L"hash(1.0)\nhash(2.0)\n"));
         Value function =
             context.vm().global_builtins_module().extract()->get_own_property(
-                interned_string(L"hash"));
+                interned_string(context.thread(), L"hash"));
         CodeObject *hash_code =
             function.get_ptr<Function>()->code_object.extract();
         ASSERT_EQ(1u, hash_code->inline_caches.operator_caches.size());
@@ -809,7 +811,7 @@ True
         test::VmTestContext context;
         ThreadState::ActivationScope activation(context.thread());
         Value method = context.vm().float_class()->get_own_property(
-            interned_string(L"__bool__"));
+            interned_string(context.thread(), L"__bool__"));
         ASSERT_TRUE(has_native_layout<Function>(method));
         auto resolver = method.get_ptr<Function>()
                             ->code_object.extract()
@@ -830,11 +832,12 @@ True
                 context.thread(),
                 context.thread()->make_object_value<Float>(number).raw_value());
             Value expected = number != 0.0 ? Value::True() : Value::False();
-            ASSERT_TRUE(
-                code->get_defining_module()
-                    .extract()
-                    ->set_own_property(interned_string(L"value"), value.value())
-                    .value());
+            ASSERT_TRUE(code->get_defining_module()
+                            .extract()
+                            ->set_own_property(
+                                interned_string(context.thread(), L"value"),
+                                value.value())
+                            .value());
             EXPECT_EQ(expected,
                       context.thread()->run_clovervm_code_object(code.get()));
             auto resolution = resolver(
