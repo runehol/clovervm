@@ -442,6 +442,12 @@ namespace cl
             T *object =
                 construct_object_at<T>(memory, std::forward<Args>(args)...);
             object->make_non_moving();
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+            if constexpr(T::may_initialize_young_references)
+                record_new_immortal_owner(object);
+            else
+#endif
+                object->set_generation_state(HeapGenerationState::Old);
             return object;
         }
 
@@ -478,6 +484,7 @@ namespace cl
         StableHeap *make_stable_heap();
 #if CLOVERVM_ENABLE_GENERATIONAL_GC
         gc::RememberedSet *make_remembered_set();
+        void record_new_immortal_owner(HeapObject *owner);
         void reset_remembered_sets();
 #endif
         std::vector<StableHeap *> stable_heap_inventory() const;
@@ -537,6 +544,8 @@ namespace cl
 #if CLOVERVM_ENABLE_GENERATIONAL_GC
         // Retain each thread's records in the VM inventory after thread exit.
         std::vector<std::unique_ptr<gc::RememberedSet>> remembered_sets_;
+        gc::RememberedSet *const immortal_remembered_set_ =
+            make_remembered_set();
 #endif
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;

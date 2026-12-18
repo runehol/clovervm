@@ -8,6 +8,9 @@
 #include <vector>
 
 #include "build_config.h"
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+#include "gc/remembered_set.h"
+#endif
 #include "jit/transition_executor.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_construction.h"
@@ -25,11 +28,6 @@
 
 namespace cl
 {
-    namespace gc
-    {
-        class RememberedSet;
-    }
-
     namespace jit
     {
         class CodeCache;
@@ -336,16 +334,20 @@ namespace cl
             static_assert(IsRegisteredNativeLayout<T>::value);
             if constexpr(T::mobility == Mobility::Movable)
             {
-                T *obj = construct_object<T>(*young_heap_,
-                                             std::forward<Args>(args)...);
-                obj->set_generation_state(HeapGenerationState::Young);
-                return obj;
+                return construct_object<T>(*young_heap_,
+                                           std::forward<Args>(args)...);
             }
             else
             {
                 T *obj = construct_object<T>(*stable_heap_,
                                              std::forward<Args>(args)...);
                 obj->make_non_moving();
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+                if constexpr(T::may_initialize_young_references)
+                    remembered_set_->record_new_owner(obj);
+                else
+#endif
+                    obj->set_generation_state(HeapGenerationState::Old);
                 return obj;
             }
         }
@@ -460,10 +462,7 @@ namespace cl
 
         BumpHeap &young_heap_for_testing() { return *young_heap_; }
 #if CLOVERVM_ENABLE_GENERATIONAL_GC
-        gc::RememberedSet &remembered_set_for_testing()
-        {
-            return *remembered_set_;
-        }
+        gc::RememberedSet &remembered_set() { return *remembered_set_; }
 #endif
         VirtualMachine *get_machine() const { return machine; }
         jit::CodeCache &code_cache() const

@@ -41,10 +41,10 @@ using namespace cl;
 
 namespace
 {
-    class UnregisteredFloat : public Float
+    class UnregisteredList : public List
     {
     };
-    static_assert(!IsRegisteredNativeLayout<UnregisteredFloat>::value);
+    static_assert(!IsRegisteredNativeLayout<UnregisteredList>::value);
     static_assert(Float::mobility == Mobility::Movable);
     static_assert(CodeObject::mobility == Mobility::Stable);
     static_assert(jit::JitCodeObject::mobility == Mobility::Stable);

@@ -202,7 +202,7 @@ every cell and uses this count as its sole capacity. Its logical size remains
 separate. Other production layouts leave the field zero.
 
 The header is eight-byte aligned. Constructors initialize the generation to
-Old and clear the remaining state bits. Generation updates preserve NonMoving
+Young and clear the remaining state bits. Generation updates preserve NonMoving
 and the spare bits. The VM identifies immortal storage by its pointer tag.
 Forwarding overwrites all eight bytes.
 
@@ -255,7 +255,7 @@ stop-the-world collection contract.
   Bare aligned stack addresses are not necessarily valid VM target encodings.
   Verify exact pointer recovery after masking only bits 0--1 and preservation of
   source generation regardless of source spare bits.
-- Verify constructors produce Old, and generation zero is rejected.
+- Verify the initial generation in each build and rejection of generation zero.
 - Verify a Young source forwarding to an Old destination still reports Young.
 - Verify movable-to-NonMoving destination forwarding: source remains movable,
   destination reports NonMoving, and the target pointer is recovered exactly.

@@ -21,6 +21,8 @@ namespace cl
     {
     public:
         static constexpr Mobility mobility = Mobility::Movable;
+        // Includes edges installed by base and member constructors.
+        static constexpr bool may_initialize_young_references = true;
 
         HeapObject() : header_(NativeLayoutId::Invalid) {}
 

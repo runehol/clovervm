@@ -12,12 +12,13 @@ namespace cl
     class ThreadState;
     class VirtualMachine;
 
-    class Float : public Object
+    class Float final : public Object
     {
     public:
         static constexpr uint32_t kPredefinedInlineSlotCount = 0;
 
         static constexpr NativeLayoutId native_layout = NativeLayoutId::Float;
+        static constexpr bool may_initialize_young_references = false;
 
         Float(ClassObject *cls, double value)
             : Object(cls, native_layout), value_(value)

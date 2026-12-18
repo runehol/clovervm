@@ -666,6 +666,14 @@ namespace cl
             .get();
     }
 
+    void VirtualMachine::record_new_immortal_owner(HeapObject *owner)
+    {
+        // Constructors can allocate recursively. Reacquire only for
+        // publication.
+        const std::lock_guard<std::mutex> lock(immortal_allocator_mutex);
+        immortal_remembered_set_->record_new_owner(owner);
+    }
+
     void VirtualMachine::reset_remembered_sets()
     {
         visit_remembered_sets([](gc::RememberedSet &set) { set.reset(); });

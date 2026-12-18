@@ -28,7 +28,7 @@ namespace cl
     {
         explicit HeapHeader(NativeLayoutId layout,
                             uint32_t property_slot_count = 0)
-            : state_(static_cast<uint8_t>(HeapGenerationState::Old)),
+            : state_(static_cast<uint8_t>(HeapGenerationState::Young)),
               layout_(layout), reserved_(0),
               property_slot_count_(property_slot_count)
         {

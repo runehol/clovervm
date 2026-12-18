@@ -76,12 +76,13 @@ namespace cl
     {
     };
 
-    class BigInt : public Object
+    class BigInt final : public Object
     {
     public:
         static constexpr uint32_t kPredefinedInlineSlotCount = 0;
 
         static constexpr NativeLayoutId native_layout = NativeLayoutId::BigInt;
+        static constexpr bool may_initialize_young_references = false;
 
         BigInt(ClassObject *cls, UninitializedBigIntDigitsTag, size_t n_digits,
                signum_t signum)

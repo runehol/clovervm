@@ -28,12 +28,14 @@ namespace cl
     struct NormalizedNonstridedSlice;
     struct NormalizedGeneralSlice;
 
-    class String : public Object
+    class String final : public Object
     {
     public:
         static constexpr uint32_t kPredefinedInlineSlotCount = 0;
 
         static constexpr NativeLayoutId native_layout = NativeLayoutId::String;
+        // Construction leaves only an old or null shape and no overflow.
+        static constexpr bool may_initialize_young_references = false;
 
         String(ClassObject *cls, const cl_wchar *_data, TValue<SMI> _count)
             : Object(cls, native_layout), count(_count)

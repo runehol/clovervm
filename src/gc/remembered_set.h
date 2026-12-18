@@ -52,8 +52,17 @@ namespace cl::gc
         {
             assert(owner != nullptr && !owner->is_forwarded());
             assert(owner->generation_state() == HeapGenerationState::Old);
-            append(owner);
-            owner->set_generation_state(HeapGenerationState::OldRemembered);
+            remember(owner);
+        }
+
+        // Publish a fully constructed stable or immortal owner directly from
+        // its provisional generation, before it becomes visible to a collector.
+        void record_new_owner(HeapObject *owner) noexcept
+        {
+            assert(owner != nullptr && !owner->is_forwarded());
+            assert(owner->is_non_moving());
+            assert(owner->generation_state() == HeapGenerationState::Young);
+            remember(owner);
         }
 
         bool empty() const noexcept { return used_ == 0; }
@@ -108,13 +117,14 @@ namespace cl::gc
         static std::unique_ptr<Block> allocate_block() noexcept;
         void advance_block_slow() noexcept;
 
-        void append(HeapObject *owner) noexcept
+        void remember(HeapObject *owner) noexcept
         {
             if(unlikely(current_ == nullptr || used_ == entries_per_block))
             {
                 advance_block_slow();
             }
             current_->entries[used_++] = owner;
+            owner->set_generation_state(HeapGenerationState::OldRemembered);
         }
 
         // Blocks preceding current_ are sealed (possibly partial). Blocks

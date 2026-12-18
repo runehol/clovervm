@@ -458,8 +458,9 @@ and bulk stores. Recording an old owner once covers all its traced slots.
 The `Old` to `OldRemembered` transition prevents duplicate entries.
 
 With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, the VM owns one remembered
-set per thread. Each `ThreadState` borrows its set. Thread exit leaves the
-set in the VM inventory alongside the thread's heaps. If multiple threads
+set for immortal allocations and one per thread. Each `ThreadState` borrows
+its set. Thread exit leaves the set in the VM inventory alongside the
+thread's heaps. If multiple threads
 can write the same old object in a future no-GIL implementation, the
 `Old -> OldRemembered` transition must become atomic so only one thread
 records the object.
@@ -532,8 +533,9 @@ sets before stable sweep. In all three paths every recorded header is still
 valid and unforwarded at reset. A minor collection must wait until strong
 closure and weak repair finish before resetting the sets.
 
-The [VM retirement fixture](../tests/test_thread_state.cpp) seeds records
-directly. Production store barriers and minor collection are pending.
+The [VM retirement fixture](../tests/test_thread_state.cpp) uses allocation
+records for stable owners and seeds a promoted owner's record directly.
+Production store barriers and minor collection are pending.
 
 This object-level remembered policy is intentionally coarse. Large backing
 stores, module globals, or other high-churn structures can later receive more
