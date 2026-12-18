@@ -23,11 +23,12 @@ namespace cl
                descriptor_flag(DescriptorFlag::SpecialMutate);
     }
 
-    static void ensure_module_builtins_descriptor_present(VirtualMachine *vm,
+    static void ensure_module_builtins_descriptor_present(ThreadState *thread,
                                                           ModuleObject *module)
     {
         TValue<String> dunder_builtins_name =
-            vm->get_or_create_interned_string_value(L"__builtins__");
+            thread->get_machine()->get_or_create_interned_string_value(
+                L"__builtins__");
         if(module->get_shape()
                ->resolve_present_property(dunder_builtins_name)
                .is_found())
@@ -35,16 +36,18 @@ namespace cl
             return;
         }
 
-        module->set_shape(module->get_shape()->derive_transition(
-            dunder_builtins_name, ShapeTransitionVerb::Add,
-            module_builtins_descriptor_flags()));
+        Shape *next_shape = module->get_shape()->derive_transition(
+            thread, dunder_builtins_name, ShapeTransitionVerb::Add,
+            module_builtins_descriptor_flags());
+        module->set_shape(thread, next_shape);
     }
 
-    static void ensure_module_builtins_descriptor_absent(VirtualMachine *vm,
+    static void ensure_module_builtins_descriptor_absent(ThreadState *thread,
                                                          ModuleObject *module)
     {
         TValue<String> dunder_builtins_name =
-            vm->get_or_create_interned_string_value(L"__builtins__");
+            thread->get_machine()->get_or_create_interned_string_value(
+                L"__builtins__");
         if(!module->get_shape()
                 ->resolve_present_property(dunder_builtins_name)
                 .is_found())
@@ -52,8 +55,9 @@ namespace cl
             return;
         }
 
-        module->set_shape(module->get_shape()->derive_transition(
-            dunder_builtins_name, ShapeTransitionVerb::Delete));
+        Shape *next_shape = module->get_shape()->derive_transition(
+            thread, dunder_builtins_name, ShapeTransitionVerb::Delete);
+        module->set_shape(thread, next_shape);
     }
 
     ModuleBuiltinsLookup
@@ -140,8 +144,7 @@ namespace cl
     {
         if(!_builtins.is_not_present())
         {
-            ensure_module_builtins_descriptor_present(thread->get_machine(),
-                                                      this);
+            ensure_module_builtins_descriptor_present(thread, this);
         }
         for(uint32_t slot_idx = 0;
             slot_idx < module_extra_inline_attribute_slot_count; ++slot_idx)
@@ -159,17 +162,17 @@ namespace cl
         }
     }
 
-    void ModuleObject::set_name_binding(Value value)
+    void ModuleObject::set_name_binding(ThreadState *thread, Value value)
     {
         value.assert_not_vm_sentinel();
         barrier_store<BarrierStrategy::ChildFirst>(
-            active_thread(), this, &ModuleObject::name_binding, value);
+            thread, this, &ModuleObject::name_binding, value);
     }
 
     void ModuleObject::set_builtins_binding(ThreadState *thread, Value value)
     {
         value.assert_not_vm_sentinel();
-        ensure_module_builtins_descriptor_present(thread->get_machine(), this);
+        ensure_module_builtins_descriptor_present(thread, this);
         barrier_store<BarrierStrategy::ChildFirst>(
             thread, this, &ModuleObject::builtins_binding, value);
         invalidate_module_builtins_binding_validity_cell();
@@ -178,7 +181,7 @@ namespace cl
     void ModuleObject::delete_builtins_binding(ThreadState *thread)
     {
         builtins_binding = Value::not_present();
-        ensure_module_builtins_descriptor_absent(thread->get_machine(), this);
+        ensure_module_builtins_descriptor_absent(thread, this);
         invalidate_module_builtins_binding_validity_cell();
     }
 

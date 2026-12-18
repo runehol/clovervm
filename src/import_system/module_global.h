@@ -16,9 +16,8 @@ namespace cl
         ThreadState *thread, ModuleObject *module, TValue<String> name);
     ModuleGlobalWriteDescriptor resolve_module_global_write_descriptor(
         ThreadState *thread, ModuleObject *module, TValue<String> name);
-    ModuleGlobalDeleteDescriptor
-    resolve_module_global_delete_descriptor(ModuleObject *module,
-                                            TValue<String> name);
+    ModuleGlobalDeleteDescriptor resolve_module_global_delete_descriptor(
+        ThreadState *thread, ModuleObject *module, TValue<String> name);
 
     Value load_module_global_from_slot_plan(const ModuleGlobalSlotPlan &plan);
     Value load_module_global_from_plan(const ModuleGlobalReadPlan &plan);

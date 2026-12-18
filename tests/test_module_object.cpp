@@ -165,7 +165,7 @@ TEST(ModuleObject, NameBindingAccessorUsesPredefinedSlotAndAllowsAnyValue)
         name, context.vm().global_builtins_module().raw_value());
     Value replacement = Value::from_smi(4);
 
-    module->set_name_binding(replacement);
+    module->set_name_binding(context.thread(), replacement);
 
     TValue<String> dunder_name =
         context.vm().get_or_create_interned_string_value(L"__name__");

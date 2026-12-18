@@ -343,11 +343,13 @@ namespace cl
                                                      StorageKind::Inline},
                                      class_predefined_flags)},
         };
-        set_shape(Shape::make_root_with_descriptors(
-            TValue<ClassObject>::from_oop(this), descriptors,
-            class_predefined_descriptor_count, class_predefined_slot_count,
-            class_metadata_slot_count + 2, class_inline_storage_slot_count,
-            class_shape_flags));
+        set_shape(thread,
+                  Shape::make_root_with_descriptors(
+                      TValue<ClassObject>::from_oop(this), descriptors,
+                      class_predefined_descriptor_count,
+                      class_predefined_slot_count,
+                      class_metadata_slot_count + 2,
+                      class_inline_storage_slot_count, class_shape_flags));
 
         for(uint32_t slot_idx = 0;
             slot_idx < class_extra_inline_attribute_slot_count; ++slot_idx)
@@ -382,7 +384,7 @@ namespace cl
                       instance_native_layout_id, class_shape_flags,
                       instance_shape_flags)
     {
-        install_bootstrap_class(metaclass);
+        install_bootstrap_class(thread, metaclass);
     }
 
     ClassObject::ClassObject(ThreadState *thread, TValue<String> _name,
@@ -409,7 +411,7 @@ namespace cl
             nullptr, NativeLayoutId::Instance, class_shape_flags,
             instance_shape_flags);
         StackRoot<TValue<ClassObject>> cls(thread, fresh);
-        fresh.extract()->install_bootstrap_class(metaclass);
+        fresh.extract()->install_bootstrap_class(thread, metaclass);
         CL_TRY(validate_bases(bases));
         fresh.extract()->bases = bases.raw_value();
         fresh.extract()->mro =
@@ -456,7 +458,7 @@ namespace cl
             vm->get_default_thread(), BootstrapObjectTag{}, name,
             instance_inline_slot_count, nullptr, instance_native_layout_id,
             class_shape_flags, instance_shape_flags);
-        cls->install_bootstrap_class(type);
+        cls->install_bootstrap_class(vm->get_default_thread(), type);
 
         cls->subclass_policy_ = subclass_policy;
 
@@ -507,13 +509,13 @@ namespace cl
         return cls;
     }
 
-    void ClassObject::freeze()
+    void ClassObject::freeze(ThreadState *thread)
     {
         Shape *shape = get_shape();
         assert(shape->has_flag(ShapeFlag::IsClassObject));
         assert(!shape->has_flag(ShapeFlag::IsImmutable));
-        set_shape(
-            shape->clone_with_flags(shape->flags() | immutable_shape_flags()));
+        set_shape(thread, shape->clone_with_flags(shape->flags() |
+                                                  immutable_shape_flags()));
     }
 
     void ClassObject::validate_inline_slot_layout()
@@ -572,7 +574,7 @@ namespace cl
             ClassObject::class_inline_storage_slot_count, nullptr,
             NativeLayoutId::ClassObject, class_shape_flags,
             fixed_attribute_shape_flags());
-        cls->install_bootstrap_class(cls);
+        cls->install_bootstrap_class(vm->get_default_thread(), cls);
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Public);
     }
@@ -703,12 +705,13 @@ namespace cl
             uint32_t(descriptors.size()) - latent_count, shape_flags);
     }
 
-    void ClassObject::install_bootstrap_inheritance(Value bases_tuple,
+    void ClassObject::install_bootstrap_inheritance(ThreadState *thread,
+                                                    Value bases_tuple,
                                                     Value mro_tuple)
     {
         assert(has_native_layout<Tuple>(bases_tuple));
         assert(has_native_layout<Tuple>(mro_tuple));
-        ensure_write_barrier(active_thread(), this);
+        ensure_write_barrier(thread, this);
         bases = bases_tuple;
         mro = mro_tuple;
         invalidate_lookup_validity_cells();

@@ -52,18 +52,19 @@ namespace cl
         {
         }
 
-        void install_bootstrap_class(ClassObject *new_cls);
+        void install_bootstrap_class(ThreadState *thread, ClassObject *new_cls);
 
         bool is_class_bootstrapped() const { return shape != nullptr; }
         Shape *get_shape() const { return shape; }
-        void set_shape(Shape *new_shape);
+        void set_shape(ThreadState *thread, Shape *new_shape);
         Value get_own_property(TValue<String> name) const;
         AttributeReadDescriptor
         lookup_own_attribute_descriptor(TValue<String> name) const;
         AttributeWriteDescriptor
         lookup_own_attribute_write_descriptor(TValue<String> name);
         AttributeDeleteDescriptor
-        lookup_own_attribute_delete_descriptor(TValue<String> name);
+        lookup_own_attribute_delete_descriptor(ThreadState *thread,
+                                               TValue<String> name);
         bool add_own_property(ThreadState *thread, TValue<String> name,
                               Value value);
         bool define_own_property(ThreadState *thread, TValue<String> name,
@@ -99,8 +100,9 @@ namespace cl
         {
             return overflow_storage.get();
         }
-        void ensure_storage_for_shape(Shape *new_shape);
-        OverflowSlots *ensure_overflow_slot(int32_t physical_idx);
+        void ensure_storage_for_shape(ThreadState *thread, Shape *new_shape);
+        OverflowSlots *ensure_overflow_slot(ThreadState *thread,
+                                            int32_t physical_idx);
 
     protected:
         ALWAYSINLINE void initialize_shape(Shape *instance_root_shape,

@@ -111,7 +111,7 @@ namespace cl
             this->data[size_t(count.extract())] = 0;
         }
 
-        void install_bootstrap_class(ClassObject *new_cls);
+        void install_bootstrap_class(ThreadState *thread, ClassObject *new_cls);
         [[nodiscard]] Value char_at(ThreadState *thread, int64_t py_idx) const;
         [[nodiscard]] TValue<String>
         get_slice(ThreadState *thread,

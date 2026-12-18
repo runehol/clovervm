@@ -81,7 +81,8 @@ namespace cl
         }
 
         AttributeDeleteDescriptor
-        lookup_existing_own_property_delete_descriptor(Object *object,
+        lookup_existing_own_property_delete_descriptor(ThreadState *thread,
+                                                       Object *object,
                                                        TValue<String> name)
         {
             Shape *current_shape = object->get_shape();
@@ -113,7 +114,7 @@ namespace cl
                                 ->invalidate_module_builtins_binding_validity_cell();
                             Shape *next_shape =
                                 current_shape->derive_transition(
-                                    name, ShapeTransitionVerb::Delete);
+                                    thread, name, ShapeTransitionVerb::Delete);
                             return AttributeDeleteDescriptor::found(
                                 AttributeMutationPlan::delete_own_property(
                                     next_shape, info.storage_location()));
@@ -133,7 +134,7 @@ namespace cl
             }
 
             Shape *next_shape = current_shape->derive_transition(
-                name, ShapeTransitionVerb::Delete);
+                thread, name, ShapeTransitionVerb::Delete);
             return AttributeDeleteDescriptor::found(
                 AttributeMutationPlan::delete_own_property(
                     next_shape, info.storage_location()));
@@ -294,20 +295,21 @@ namespace cl
         (void)stored;
     }
 
-    void Object::install_bootstrap_class(ClassObject *new_cls)
+    void Object::install_bootstrap_class(ThreadState *thread,
+                                         ClassObject *new_cls)
     {
         assert(new_cls != nullptr);
         assert(new_cls->instance_native_layout_id() == native_layout_id());
         if(shape == nullptr)
         {
-            set_shape(new_cls->get_instance_root_shape());
+            set_shape(thread, new_cls->get_instance_root_shape());
             return;
         }
-        set_shape(
-            shape->clone_with_class(TValue<ClassObject>::from_oop(new_cls)));
+        set_shape(thread, shape->clone_with_class(
+                              TValue<ClassObject>::from_oop(new_cls)));
     }
 
-    void Object::set_shape(Shape *new_shape)
+    void Object::set_shape(ThreadState *thread, Shape *new_shape)
     {
         Shape *old_shape = shape;
         assert(new_shape != nullptr);
@@ -336,7 +338,7 @@ namespace cl
                old_shape == new_shape);
         // GC-invariant: Shapes are always allocated old.
         shape = new_shape;
-        ensure_storage_for_shape(new_shape);
+        ensure_storage_for_shape(thread, new_shape);
 
         if(old_shape != nullptr && old_shape != new_shape &&
            new_shape != nullptr &&
@@ -387,9 +389,11 @@ namespace cl
     }
 
     AttributeDeleteDescriptor
-    Object::lookup_own_attribute_delete_descriptor(TValue<String> name)
+    Object::lookup_own_attribute_delete_descriptor(ThreadState *thread,
+                                                   TValue<String> name)
     {
-        return lookup_existing_own_property_delete_descriptor(this, name);
+        return lookup_existing_own_property_delete_descriptor(thread, this,
+                                                              name);
     }
 
     bool Object::add_own_property(ThreadState *thread, TValue<String> name,
@@ -409,9 +413,9 @@ namespace cl
         }
 
         Shape *next_shape = current_shape->derive_transition(
-            name, ShapeTransitionVerb::Add,
+            thread, name, ShapeTransitionVerb::Add,
             descriptor_flag(DescriptorFlag::None));
-        set_shape(next_shape);
+        set_shape(thread, next_shape);
 
         StorageLocation new_location =
             next_shape->resolve_present_property(name);
@@ -438,8 +442,8 @@ namespace cl
         }
 
         Shape *next_shape = current_shape->derive_transition(
-            name, ShapeTransitionVerb::Add, descriptor_flags);
-        set_shape(next_shape);
+            thread, name, ShapeTransitionVerb::Add, descriptor_flags);
+        set_shape(thread, next_shape);
 
         StorageLocation new_location =
             next_shape->resolve_present_property(name);
@@ -486,7 +490,7 @@ namespace cl
     bool Object::delete_own_property(ThreadState *thread, TValue<String> name)
     {
         AttributeDeleteDescriptor descriptor =
-            lookup_own_attribute_delete_descriptor(name);
+            lookup_own_attribute_delete_descriptor(thread, name);
         if(!descriptor.is_found())
         {
             return false;
@@ -546,7 +550,7 @@ namespace cl
         __builtin_unreachable();
     }
 
-    void Object::ensure_storage_for_shape(Shape *new_shape)
+    void Object::ensure_storage_for_shape(ThreadState *thread, Shape *new_shape)
     {
         if(new_shape == nullptr)
         {
@@ -562,14 +566,15 @@ namespace cl
         }
 
         OverflowSlots *overflow_slots =
-            ensure_overflow_slot(overflow_slot_count - 1);
+            ensure_overflow_slot(thread, overflow_slot_count - 1);
         if(overflow_slots->get_size() < uint32_t(overflow_slot_count))
         {
             overflow_slots->set_size(overflow_slot_count);
         }
     }
 
-    OverflowSlots *Object::ensure_overflow_slot(int32_t physical_idx)
+    OverflowSlots *Object::ensure_overflow_slot(ThreadState *thread,
+                                                int32_t physical_idx)
     {
         assert(physical_idx >= 0);
         OverflowSlots *overflow_slots = get_overflow_slots();
@@ -587,7 +592,6 @@ namespace cl
             new_capacity *= 2;
         }
 
-        auto *thread = active_thread();
         auto *new_overflow_slots = thread->make_internal_raw<OverflowSlots>(
             overflow_slots == nullptr ? 0 : overflow_slots->get_size(),
             new_capacity);

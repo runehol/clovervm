@@ -156,7 +156,8 @@ namespace cl
         return attribute_cache_blocker(AttributeCacheBlocker::None);
     }
 
-    static Expected<bool> store_attr_change_class(Value receiver, Value value)
+    static Expected<bool> store_attr_change_class(ThreadState *thread,
+                                                  Value receiver, Value value)
     {
         assert(receiver.is_ptr());
         Object *object = receiver.get_ptr<Object>();
@@ -183,7 +184,8 @@ namespace cl
                 L"ModuleType subclasses");
         }
 
-        object->set_shape(object->get_shape()->clone_with_class(new_class));
+        object->set_shape(thread,
+                          object->get_shape()->clone_with_class(new_class));
         return Expected<bool>::ok(true);
     }
 
@@ -979,7 +981,7 @@ namespace cl
         }
 
         AttributeDeleteDescriptor own_descriptor =
-            object->lookup_own_attribute_delete_descriptor(name);
+            object->lookup_own_attribute_delete_descriptor(thread, name);
         if(!own_descriptor.is_found())
         {
             return own_descriptor;
@@ -998,7 +1000,7 @@ namespace cl
 
         if(unlikely(plan.is_change_class()))
         {
-            return store_attr_change_class(receiver, value);
+            return store_attr_change_class(thread, receiver, value);
         }
         assert(!plan.is_descriptor_set());
         if(likely(!plan.is_add_own_property()))
@@ -1021,7 +1023,7 @@ namespace cl
         assert(plan.next_shape != nullptr);
         assert(plan.storage_kind == StorageKind::Inline);
         Object *object = receiver.get_ptr<Object>();
-        object->set_shape(plan.next_shape);
+        object->set_shape(thread, plan.next_shape);
         object->write_empty_storage_location(thread, plan.storage_location(),
                                              value);
         return Expected<bool>::ok(true);
@@ -1034,7 +1036,7 @@ namespace cl
         assert(receiver.is_ptr());
         assert(plan.next_shape != nullptr);
         Object *object = receiver.get_ptr<Object>();
-        object->set_shape(plan.next_shape);
+        object->set_shape(thread, plan.next_shape);
         object->write_storage_location(thread, plan.storage_location(),
                                        Value::not_present());
         return true;

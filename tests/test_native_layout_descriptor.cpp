@@ -538,7 +538,7 @@ TEST(NativeLayoutDescriptor, ShapeInstallationRejectsFixedCapacityOverflow)
     Shape *shape(Shape::make_root_with_descriptors(
         TValue<ClassObject>::from_oop(context.vm().slice_class()), nullptr, 0,
         0, 0, 4, immutable_shape_flags()));
-    EXPECT_DEATH(slice.extract()->set_shape(shape),
+    EXPECT_DEATH(slice.extract()->set_shape(context.thread(), shape),
                  "native_inline_slot_capacity_is_valid");
 }
 

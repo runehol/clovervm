@@ -255,7 +255,7 @@ namespace cl
 
         Object *object = get_target();
         AttributeDeleteDescriptor descriptor =
-            object->lookup_own_attribute_delete_descriptor(name);
+            object->lookup_own_attribute_delete_descriptor(thread, name);
         if(descriptor.is_found())
         {
             delete_attr_from_plan(thread, Value::from_oop(object),

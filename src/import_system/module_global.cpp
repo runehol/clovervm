@@ -100,16 +100,15 @@ namespace cl
         }
 
         Shape *next_shape =
-            shape->derive_transition(name, ShapeTransitionVerb::Add);
+            shape->derive_transition(thread, name, ShapeTransitionVerb::Add);
         StorageLocation location = next_shape->resolve_present_property(name);
         assert(location.is_found());
         return ModuleGlobalWriteDescriptor::found(
             ModuleGlobalMutationPlan::add_own_property(next_shape, location));
     }
 
-    ModuleGlobalDeleteDescriptor
-    resolve_module_global_delete_descriptor(ModuleObject *module,
-                                            TValue<String> name)
+    ModuleGlobalDeleteDescriptor resolve_module_global_delete_descriptor(
+        ThreadState *thread, ModuleObject *module, TValue<String> name)
     {
         assert(module != nullptr);
         Shape *shape = module->get_shape();
@@ -136,7 +135,7 @@ namespace cl
                         module
                             ->invalidate_module_builtins_binding_validity_cell();
                         Shape *next_shape = shape->derive_transition(
-                            name, ShapeTransitionVerb::Delete);
+                            thread, name, ShapeTransitionVerb::Delete);
                         return ModuleGlobalDeleteDescriptor::found(
                             ModuleGlobalMutationPlan::delete_own_property(
                                 next_shape,
@@ -156,7 +155,7 @@ namespace cl
         }
 
         Shape *next_shape =
-            shape->derive_transition(name, ShapeTransitionVerb::Delete);
+            shape->derive_transition(thread, name, ShapeTransitionVerb::Delete);
         return ModuleGlobalDeleteDescriptor::found(
             ModuleGlobalMutationPlan::delete_own_property(
                 next_shape, descriptor.info.storage_location()));
@@ -198,7 +197,7 @@ namespace cl
                     assert(module != nullptr);
                     assert(plan.next_shape != nullptr);
                     assert(plan.storage_location.kind == StorageKind::Inline);
-                    module->set_shape(plan.next_shape);
+                    module->set_shape(thread, plan.next_shape);
                     module->write_empty_storage_location(
                         thread, plan.storage_location, value);
                     return true;
@@ -219,7 +218,7 @@ namespace cl
         }
         assert(module != nullptr);
         assert(plan.next_shape != nullptr);
-        module->set_shape(plan.next_shape);
+        module->set_shape(thread, plan.next_shape);
         module->write_storage_location(thread, plan.storage_location,
                                        Value::not_present());
         return true;
@@ -250,7 +249,7 @@ namespace cl
                               TValue<String> name)
     {
         ModuleGlobalDeleteDescriptor descriptor =
-            resolve_module_global_delete_descriptor(module, name);
+            resolve_module_global_delete_descriptor(thread, module, name);
         if(!descriptor.is_found())
         {
             return false;

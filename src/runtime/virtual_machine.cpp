@@ -851,10 +851,11 @@ namespace cl
         assert(str_instance_root_shape_ != nullptr);
 
         ClassObject *cls = str_class_;
-        interned_strings.for_each_raw([cls](String *string) {
+        ThreadState *thread = get_default_thread();
+        interned_strings.for_each_raw([cls, thread](String *string) {
             if(!string->Object::is_class_bootstrapped())
             {
-                string->install_bootstrap_class(cls);
+                string->install_bootstrap_class(thread, cls);
             }
         });
     }
@@ -1163,18 +1164,19 @@ namespace cl
                                    OperatorStep::raise_ordering());
     }
 
-    static void install_bootstrap_tuple_class_on_value(Value value,
+    static void install_bootstrap_tuple_class_on_value(ThreadState *thread,
+                                                       Value value,
                                                        ClassObject *tuple_class)
     {
         assert(has_native_layout<Tuple>(value));
         Object *object = value.get_ptr<Object>();
         if(!object->is_class_bootstrapped())
         {
-            object->install_bootstrap_class(tuple_class);
+            object->install_bootstrap_class(thread, tuple_class);
         }
         if(object->get_shape() == nullptr)
         {
-            object->set_shape(tuple_class->get_instance_root_shape());
+            object->set_shape(thread, tuple_class->get_instance_root_shape());
         }
     }
 
@@ -1183,16 +1185,19 @@ namespace cl
     {
         ClassObject *tuple = tuple_class();
         assert(tuple != nullptr);
+        ThreadState *thread = get_default_thread();
 
         for(const BuiltinClassDefinition &definition: builtin_classes)
         {
             ClassObject *cls = definition.cls;
             install_bootstrap_tuple_class_on_value(
+                thread,
                 cls->read_storage_location(
                     StorageLocation{ClassObject::class_metadata_slot_bases,
                                     StorageKind::Inline}),
                 tuple);
             install_bootstrap_tuple_class_on_value(
+                thread,
                 cls->read_storage_location(StorageLocation{
                     ClassObject::class_metadata_slot_mro, StorageKind::Inline}),
                 tuple);
@@ -1234,18 +1239,19 @@ namespace cl
         ClassObject *tuple = tuple_class();
         assert(tuple != nullptr);
 
+        ThreadState *thread = get_default_thread();
         object->install_bootstrap_inheritance(
-            make_class_tuple(get_default_thread(), {}),
-            make_class_tuple(get_default_thread(), {object}));
+            thread, make_class_tuple(thread, {}),
+            make_class_tuple(thread, {object}));
         type->install_bootstrap_inheritance(
-            make_class_tuple(get_default_thread(), {object}),
-            make_class_tuple(get_default_thread(), {type, object}));
+            thread, make_class_tuple(thread, {object}),
+            make_class_tuple(thread, {type, object}));
         str->install_bootstrap_inheritance(
-            make_class_tuple(get_default_thread(), {object}),
-            make_class_tuple(get_default_thread(), {str, object}));
+            thread, make_class_tuple(thread, {object}),
+            make_class_tuple(thread, {str, object}));
         tuple->install_bootstrap_inheritance(
-            make_class_tuple(get_default_thread(), {object}),
-            make_class_tuple(get_default_thread(), {tuple, object}));
+            thread, make_class_tuple(thread, {object}),
+            make_class_tuple(thread, {tuple, object}));
 
         install_bootstrap_tuple_class(builtin_classes);
         BuiltinClassDefinition int_definition = make_int_class(this);
@@ -2042,7 +2048,7 @@ namespace cl
 
         for(const BuiltinClassDefinition &definition: builtin_classes)
         {
-            definition.cls->freeze();
+            definition.cls->freeze(thread);
         }
 
         // Preload the bundled implementation so startup imports cannot
@@ -2167,12 +2173,12 @@ namespace cl
         return membership_acquired_iterator_function_.value();
     }
 
-    Expected<Borrowed<TValue<Dict>>> VirtualMachine::os_error_errno_map()
+    Expected<Borrowed<TValue<Dict>>>
+    VirtualMachine::os_error_errno_map(ThreadState *thread)
     {
         if(os_error_errno_map_.value().is_none())
         {
-            TValue<Dict> mapping =
-                CL_TRY(make_os_error_errno_map(active_thread()));
+            TValue<Dict> mapping = CL_TRY(make_os_error_errno_map(thread));
             os_error_errno_map_ = Optional<TValue<Dict>>::some(mapping);
         }
         return Expected<Borrowed<TValue<Dict>>>::ok(

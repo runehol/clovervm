@@ -2892,7 +2892,7 @@ namespace cl
         assert(plan.next_shape != nullptr);
         assert(plan.storage_kind == StorageKind::Inline);
         Object *object = receiver.get_ptr<Object>();
-        object->set_shape(plan.next_shape);
+        object->set_shape(thread, plan.next_shape);
         object->write_empty_storage_location(thread, plan.storage_location(),
                                              value);
     }
@@ -2904,7 +2904,7 @@ namespace cl
         assert(receiver.is_ptr());
         assert(plan.next_shape != nullptr);
         Object *object = receiver.get_ptr<Object>();
-        object->set_shape(plan.next_shape);
+        object->set_shape(thread, plan.next_shape);
         object->write_storage_location(thread, plan.storage_location(),
                                        Value::not_present());
     }
@@ -3234,7 +3234,7 @@ namespace cl
                receiver_shape->allows_attribute_add_delete())
             {
                 Shape *next_shape = receiver_shape->derive_transition(
-                    attr_name, ShapeTransitionVerb::Add);
+                    thread, attr_name, ShapeTransitionVerb::Add);
                 StorageLocation storage_location =
                     next_shape->resolve_present_property(attr_name);
                 assert(storage_location.is_found());
@@ -3604,7 +3604,7 @@ namespace cl
             code_object->constant_table[name_idx].value());
         ModuleObject *module = code_object->get_defining_module().extract();
         ModuleGlobalDeleteDescriptor descriptor =
-            resolve_module_global_delete_descriptor(module, name);
+            resolve_module_global_delete_descriptor(thread, module, name);
         if(unlikely(!descriptor.is_found()))
         {
             MUSTTAIL return module_global_name_error(ARGS);

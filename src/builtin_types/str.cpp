@@ -81,12 +81,13 @@ namespace cl
         return result.raw_value();
     }
 
-    void String::install_bootstrap_class(ClassObject *new_cls)
+    void String::install_bootstrap_class(ThreadState *thread,
+                                         ClassObject *new_cls)
     {
         assert(new_cls != nullptr);
         if(!Object::is_class_bootstrapped())
         {
-            Object::install_bootstrap_class(new_cls);
+            Object::install_bootstrap_class(thread, new_cls);
         }
         else
         {
@@ -94,7 +95,7 @@ namespace cl
         }
         if(Object::get_shape() == nullptr)
         {
-            Object::set_shape(new_cls->get_instance_root_shape());
+            Object::set_shape(thread, new_cls->get_instance_root_shape());
         }
     }
 

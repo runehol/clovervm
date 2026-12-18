@@ -4493,21 +4493,22 @@ def read_bad(obj):
     };
 
     auto *descriptor_type = native_cast<ClassObject>(global(L"Descriptor"));
-    descriptor_type->freeze();
+    descriptor_type->freeze(context.thread());
     EXPECT_EQ(Value::from_smi(23), read(first.value()));
     EXPECT_EQ(nullptr,
               cache.lookup_validity_cell);  // __class__ can still change.
 
-    auto freeze_object = [](Object *object) {
+    auto freeze_object = [](ThreadState *thread, Object *object) {
         Shape *shape = object->get_shape();
         object->set_shape(
+            thread,
             shape->clone_with_flags(shape->flags() | immutable_shape_flags()));
     };
-    freeze_object(global(L"descriptor").get_ptr<Object>());
+    freeze_object(context.thread(), global(L"descriptor").get_ptr<Object>());
     EXPECT_EQ(Value::from_smi(23), read(first.value()));
     EXPECT_EQ(nullptr, cache.lookup_validity_cell);  // Hooks is still mutable.
 
-    native_cast<ClassObject>(global(L"Hooks"))->freeze();
+    native_cast<ClassObject>(global(L"Hooks"))->freeze(context.thread());
     EXPECT_EQ(Value::from_smi(23), read(first.value()));
     ASSERT_TRUE(cache.matches(second.value()));
     ASSERT_EQ(AttributeReadPlanKind::NonDataDescriptorGet, cache.plan.kind);
@@ -4537,9 +4538,9 @@ def read_bad(obj):
     EXPECT_FALSE(cache.matches(second.value()));
     EXPECT_EQ(Value::from_smi(61), read(second.value()));
 
-    native_cast<ClassObject>(global(L"Bad"))->freeze();
+    native_cast<ClassObject>(global(L"Bad"))->freeze(context.thread());
     StackRoot<Value> bad{context.thread(), global(L"bad")};
-    freeze_object(bad.value().get_ptr<Object>());
+    freeze_object(context.thread(), bad.value().get_ptr<Object>());
     ASSERT_TRUE(
         base->set_own_property(context.thread(), name, bad.value()).value());
     StackRoot<TValue<Function>> bad_reader{
@@ -4857,7 +4858,7 @@ def store(obj, value):
             writer.value(), receiver, Value::from_smi(rhs));
     };
 
-    native_cast<ClassObject>(global(L"Descriptor"))->freeze();
+    native_cast<ClassObject>(global(L"Descriptor"))->freeze(context.thread());
     EXPECT_EQ(Value::None(), store(first.value(), 1));
     EXPECT_EQ(nullptr, cache.lookup_validity_cell);
 
@@ -4866,12 +4867,13 @@ def store(obj, value):
         Object *object = global(name).get_ptr<Object>();
         Shape *shape = object->get_shape();
         object->set_shape(
+            context.thread(),
             shape->clone_with_flags(shape->flags() | immutable_shape_flags()));
     }
     EXPECT_EQ(Value::None(), store(first.value(), 2));
     EXPECT_EQ(nullptr, cache.lookup_validity_cell);  // Hooks is still mutable.
 
-    native_cast<ClassObject>(global(L"Hooks"))->freeze();
+    native_cast<ClassObject>(global(L"Hooks"))->freeze(context.thread());
     EXPECT_EQ(Value::None(), store(first.value(), 38));
     ASSERT_TRUE(cache.matches(second.value()));
     ASSERT_TRUE(cache.plan.is_descriptor_set());
@@ -5132,8 +5134,8 @@ def erase(obj):
     };
     auto stored = interned_string(context.thread(), L"stored");
 
-    native_cast<ClassObject>(global(L"Descriptor"))->freeze();
-    native_cast<ClassObject>(global(L"Hooks"))->freeze();
+    native_cast<ClassObject>(global(L"Descriptor"))->freeze(context.thread());
+    native_cast<ClassObject>(global(L"Hooks"))->freeze(context.thread());
     EXPECT_EQ(Value::None(), erase(first.value()));
     EXPECT_EQ(nullptr, cache.lookup_validity_cell);
 
@@ -5142,6 +5144,7 @@ def erase(obj):
         Object *object = global(name).get_ptr<Object>();
         Shape *shape = object->get_shape();
         object->set_shape(
+            context.thread(),
             shape->clone_with_flags(shape->flags() | immutable_shape_flags()));
     }
     ASSERT_TRUE(

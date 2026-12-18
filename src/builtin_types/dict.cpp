@@ -2290,7 +2290,7 @@ namespace cl
     void Dict::promote_to_general_shape(ThreadState *thread)
     {
         assert(is_exact_dict_string_key_shape(thread, this));
-        set_shape(thread->get_exact_dict_general_shape());
+        set_shape(thread, thread->get_exact_dict_general_shape());
         increment_table_generation();
     }
 

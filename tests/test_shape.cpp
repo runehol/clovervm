@@ -389,10 +389,11 @@ TEST(NativeAllocationValidationDeathTest, RejectsBootstrapAndShapeMismatch)
     ThreadState::ActivationScope activation(context.thread());
     StackRoot<TValue<List>> list(context.thread(),
                                  context.thread()->make_object_value<List>());
-    EXPECT_DEATH(
-        list.extract()->install_bootstrap_class(context.vm().float_class()),
-        "instance_native_layout_id");
+    EXPECT_DEATH(list.extract()->install_bootstrap_class(
+                     context.thread(), context.vm().float_class()),
+                 "instance_native_layout_id");
     EXPECT_DEATH(list.extract()->set_shape(
+                     context.thread(),
                      context.vm().float_class()->get_instance_root_shape()),
                  "instance_native_layout_id");
 }
@@ -816,16 +817,16 @@ TEST(Shape, AddAndDeleteTransitionsAreCached)
         NativeLayoutId::Instance);
 
     Shape *root_shape = cls->get_instance_root_shape();
-    Shape *shape_with_a =
-        root_shape->derive_transition(a_name, ShapeTransitionVerb::Add);
-    Shape *shape_with_a_again =
-        root_shape->derive_transition(a_name, ShapeTransitionVerb::Add);
-    Shape *shape_with_ab =
-        shape_with_a->derive_transition(b_name, ShapeTransitionVerb::Add);
-    Shape *shape_with_b =
-        shape_with_ab->derive_transition(a_name, ShapeTransitionVerb::Delete);
-    Shape *shape_with_b_again =
-        shape_with_ab->derive_transition(a_name, ShapeTransitionVerb::Delete);
+    Shape *shape_with_a = root_shape->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Add);
+    Shape *shape_with_a_again = root_shape->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Add);
+    Shape *shape_with_ab = shape_with_a->derive_transition(
+        context.thread(), b_name, ShapeTransitionVerb::Add);
+    Shape *shape_with_b = shape_with_ab->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Delete);
+    Shape *shape_with_b_again = shape_with_ab->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Delete);
 
     EXPECT_EQ(shape_with_a, shape_with_a_again);
     EXPECT_EQ(shape_with_b, shape_with_b_again);
@@ -888,8 +889,8 @@ TEST(Shape, DescriptorLookupReportsPresentAndAbsentProperties)
         NativeLayoutId::Instance);
 
     Shape *root_shape = cls->get_instance_root_shape();
-    Shape *shape_with_a =
-        root_shape->derive_transition(a_name, ShapeTransitionVerb::Add);
+    Shape *shape_with_a = root_shape->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Add);
 
     DescriptorLookup a_lookup =
         shape_with_a->lookup_descriptor_including_latent(a_name);
@@ -951,8 +952,8 @@ TEST(Shape, AddTransitionCanCarryDescriptorFlags)
     flags |= descriptor_flag(DescriptorFlag::StableSlot);
 
     Shape *root_shape = cls->get_instance_root_shape();
-    Shape *shape_with_a =
-        root_shape->derive_transition(a_name, ShapeTransitionVerb::Add, flags);
+    Shape *shape_with_a = root_shape->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Add, flags);
 
     DescriptorLookup lookup =
         shape_with_a->lookup_descriptor_including_latent(a_name);
@@ -981,10 +982,10 @@ TEST(Shape, InstanceRejectsStoreToReadOnlyDescriptor)
 
     Shape *shape_with_readonly =
         cls->get_instance_root_shape()->derive_transition(
-            a_name, ShapeTransitionVerb::Add, flags);
+            context.thread(), a_name, ShapeTransitionVerb::Add, flags);
     StackHeapRoot<Instance> instance(
         context.thread(), context.thread()->make_internal_raw<Instance>(cls));
-    instance->set_shape(shape_with_readonly);
+    instance->set_shape(context.thread(), shape_with_readonly);
     StorageLocation location =
         shape_with_readonly->resolve_present_property(a_name);
     ASSERT_TRUE(location.is_found());
@@ -1020,10 +1021,10 @@ TEST(Shape, StableSlotDeleteMovesDescriptorToLatentAndReAddReusesSlot)
     DescriptorFlags flags = descriptor_flag(DescriptorFlag::StableSlot);
 
     Shape *root_shape = cls->get_instance_root_shape();
-    Shape *shape_with_a =
-        root_shape->derive_transition(a_name, ShapeTransitionVerb::Add, flags);
-    Shape *shape_without_a =
-        shape_with_a->derive_transition(a_name, ShapeTransitionVerb::Delete);
+    Shape *shape_with_a = root_shape->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Add, flags);
+    Shape *shape_without_a = shape_with_a->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Delete);
 
     EXPECT_EQ(3u, shape_without_a->property_count());
     EXPECT_EQ(2u, shape_without_a->present_count());
@@ -1037,8 +1038,8 @@ TEST(Shape, StableSlotDeleteMovesDescriptorToLatentAndReAddReusesSlot)
     EXPECT_EQ(1, shape_without_a->get_next_slot_index());
     EXPECT_FALSE(shape_without_a->resolve_present_property(a_name).is_found());
 
-    Shape *shape_with_a_again =
-        shape_without_a->derive_transition(a_name, ShapeTransitionVerb::Add);
+    Shape *shape_with_a_again = shape_without_a->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Add);
     DescriptorLookup present_lookup =
         shape_with_a_again->lookup_descriptor_including_latent(a_name);
     EXPECT_TRUE(present_lookup.is_present());
@@ -1065,14 +1066,14 @@ TEST(Shape, ReAddAfterDeleteAppendsAndAllocatesFreshPhysicalSlot)
         NativeLayoutId::Instance);
 
     Shape *root_shape = cls->get_instance_root_shape();
-    Shape *shape_with_a =
-        root_shape->derive_transition(a_name, ShapeTransitionVerb::Add);
-    Shape *shape_with_ab =
-        shape_with_a->derive_transition(b_name, ShapeTransitionVerb::Add);
-    Shape *shape_with_b =
-        shape_with_ab->derive_transition(a_name, ShapeTransitionVerb::Delete);
-    Shape *shape_with_ba =
-        shape_with_b->derive_transition(a_name, ShapeTransitionVerb::Add);
+    Shape *shape_with_a = root_shape->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Add);
+    Shape *shape_with_ab = shape_with_a->derive_transition(
+        context.thread(), b_name, ShapeTransitionVerb::Add);
+    Shape *shape_with_b = shape_with_ab->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Delete);
+    Shape *shape_with_ba = shape_with_b->derive_transition(
+        context.thread(), a_name, ShapeTransitionVerb::Add);
 
     ASSERT_EQ(4u, shape_with_ba->property_count());
     EXPECT_STREQ(L"__class__",
@@ -1798,7 +1799,7 @@ TEST(ClassObject, BuiltinClassFreezesAfterMethodInstallation)
         descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot)));
 
-    cls->freeze();
+    cls->freeze(context.thread());
     Shape *before_shape = cls->get_shape();
     EXPECT_TRUE(before_shape->has_flag(ShapeFlag::IsImmutable));
     EXPECT_FALSE(before_shape->allows_attribute_updates());
@@ -2071,7 +2072,7 @@ TEST(ClassObject, FreezeInvalidatesMutableShapeValidityCells)
     ASSERT_EQ(ValidityCellDependencyMutability::Mutable,
               cell->dependency_mutability());
 
-    cls->freeze();
+    cls->freeze(context.thread());
 
     EXPECT_FALSE(cell->is_valid());
     EXPECT_EQ(nullptr, cls->current_mro_shape_and_contents_validity_cell());
@@ -2099,7 +2100,7 @@ TEST(ClassObject, MutableBaseKeepsFrozenChildValidityCellMutable)
         NativeLayoutId::Instance);
     ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
         context.thread(), child_name, 2, base, NativeLayoutId::Instance);
-    child->freeze();
+    child->freeze(context.thread());
 
     ValidityCell *cell =
         child->get_or_create_mro_shape_and_contents_validity_cell(
@@ -2108,7 +2109,7 @@ TEST(ClassObject, MutableBaseKeepsFrozenChildValidityCellMutable)
     EXPECT_EQ(ValidityCellDependencyMutability::Mutable,
               cell->dependency_mutability());
 
-    base->freeze();
+    base->freeze(context.thread());
 
     EXPECT_FALSE(cell->is_valid());
     ValidityCell *frozen_cell =
@@ -2398,8 +2399,8 @@ TEST(ClassObject, ClassLookupContinuesPastLatentDescriptor)
     base->set_own_property(context.thread(), attr_name, Value::from_smi(7))
         .value();
     Shape *shape_with_attr = child->get_shape()->derive_transition(
-        attr_name, ShapeTransitionVerb::Add, flags);
-    child->set_shape(shape_with_attr);
+        context.thread(), attr_name, ShapeTransitionVerb::Add, flags);
+    child->set_shape(context.thread(), shape_with_attr);
     StorageLocation location =
         shape_with_attr->resolve_present_property(attr_name);
     ASSERT_TRUE(location.is_found());

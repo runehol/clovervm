@@ -648,8 +648,8 @@ TEST(Attr, LoadAttrClassFallbackContinuesPastLatentDescriptor)
     base->set_own_property(context.thread(), attr_name, Value::from_smi(7))
         .value();
     Shape *shape_with_attr = child->get_shape()->derive_transition(
-        attr_name, ShapeTransitionVerb::Add, flags);
-    child->set_shape(shape_with_attr);
+        context.thread(), attr_name, ShapeTransitionVerb::Add, flags);
+    child->set_shape(context.thread(), shape_with_attr);
     StorageLocation location =
         shape_with_attr->resolve_present_property(attr_name);
     ASSERT_TRUE(location.is_found());

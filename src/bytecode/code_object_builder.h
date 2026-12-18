@@ -219,7 +219,7 @@ namespace cl
         {
             assert_not_finalized();
             barrier_store<BarrierStrategy::OwnerFirst>(
-                active_thread(), code_obj, &CodeObject::lexical_qualname,
+                thread, code_obj, &CodeObject::lexical_qualname,
                 Optional<TValue<String>>::some(qualname));
         }
 
@@ -227,7 +227,7 @@ namespace cl
         {
             assert_not_finalized();
             barrier_store<BarrierStrategy::ChildFirst>(
-                active_thread(), code_obj, &CodeObject::docstring, docstring);
+                thread, code_obj, &CodeObject::docstring, docstring);
         }
 
         void set_n_freevars(uint32_t n_freevars)

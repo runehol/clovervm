@@ -53,7 +53,7 @@ namespace cl
                      Value spec, Value file);
 
         Value get_name_binding() const { return name_binding.value(); }
-        void set_name_binding(Value value);
+        void set_name_binding(ThreadState *thread, Value value);
         Value get_builtins_binding() const { return builtins_binding.value(); }
         void set_builtins_binding(ThreadState *thread, Value value);
         void delete_builtins_binding(ThreadState *thread);

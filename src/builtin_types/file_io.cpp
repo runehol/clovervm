@@ -477,8 +477,8 @@ namespace cl
             vm->object_class()};
         StackRoot<Value> bases_tuple(thread, tuple_from_vector(thread, bases));
         StackRoot<Value> mro_tuple(thread, tuple_from_vector(thread, mro));
-        definition.cls->install_bootstrap_inheritance(bases_tuple.value(),
-                                                      mro_tuple.value());
+        definition.cls->install_bootstrap_inheritance(
+            thread, bases_tuple.value(), mro_tuple.value());
         return definition;
     }
 

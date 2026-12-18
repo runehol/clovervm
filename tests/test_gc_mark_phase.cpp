@@ -881,12 +881,12 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
         cl::TValue<cl::ClassObject>::from_oop(cls), nullptr, 0, 0, 2,
         cl::shape_flag(cl::ShapeFlag::None), 0);
     cl::Shape *predecessor = ancestor->derive_transition(
-        latent_name, cl::ShapeTransitionVerb::Add,
+        &thread, latent_name, cl::ShapeTransitionVerb::Add,
         cl::descriptor_flag(cl::DescriptorFlag::StableSlot));
     cl::Shape *middle = predecessor->derive_transition(
-        latent_name, cl::ShapeTransitionVerb::Delete);
-    cl::Shape *successor =
-        middle->derive_transition(added_name, cl::ShapeTransitionVerb::Add);
+        &thread, latent_name, cl::ShapeTransitionVerb::Delete);
+    cl::Shape *successor = middle->derive_transition(
+        &thread, added_name, cl::ShapeTransitionVerb::Add);
     ASSERT_EQ(predecessor, middle->get_previous_shape());
     ASSERT_TRUE(
         middle->lookup_descriptor_including_latent(latent_name).is_latent());
@@ -1179,7 +1179,7 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
         auto *shape = thread->make_internal_raw<Shape>(
             TValue<ClassObject>::from_oop(cls), nullptr, frontier, 0, 0,
             shape_flag(ShapeFlag::None), 0);
-        instance.extract()->set_shape(shape);
+        instance.extract()->set_shape(thread, shape);
         return instance.extract()->overflow_storage.get();
     };
     auto *first = grow(32768);

@@ -203,9 +203,10 @@ TEST(StrongReferenceSlots,
         DescriptorInfo::make({0, StorageKind::Inline},
                              descriptor_flag(DescriptorFlag::StableSlot)),
         1, 2, shape_flag(ShapeFlag::None)));
-    Shape *latent = root->derive_transition(name, ShapeTransitionVerb::Delete);
+    Shape *latent =
+        root->derive_transition(thread, name, ShapeTransitionVerb::Delete);
     Shape *successor =
-        latent->derive_transition(name, ShapeTransitionVerb::Add);
+        latent->derive_transition(thread, name, ShapeTransitionVerb::Add);
     Shape *new_successor(successor->clone_with_flags(successor->flags()));
     ASSERT_EQ(1u, latent->latent_count());
     ASSERT_EQ(root, latent->get_previous_shape());

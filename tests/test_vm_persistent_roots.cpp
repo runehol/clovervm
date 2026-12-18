@@ -74,7 +74,8 @@ TEST(VMPersistentRoots, PopulatedCachesAreRootedAndReused)
     auto adapter =
         vm.clover_function_entry_adapter(MaxCloverFunctionEntryAdapterArgs);
     ASSERT_FALSE(adapter.has_exception());
-    Expected<Borrowed<TValue<Dict>>> errno_map = vm.os_error_errno_map();
+    Expected<Borrowed<TValue<Dict>>> errno_map =
+        vm.os_error_errno_map(context.thread());
     ASSERT_FALSE(errno_map.has_exception());
     EXPECT_TRUE(vm_has_root(vm, adapter.value()));
     auto *original_map = errno_map.value().extract();
@@ -83,7 +84,8 @@ TEST(VMPersistentRoots, PopulatedCachesAreRootedAndReused)
     auto cached_adapter =
         vm.clover_function_entry_adapter(MaxCloverFunctionEntryAdapterArgs);
     ASSERT_FALSE(cached_adapter.has_exception());
-    Expected<Borrowed<TValue<Dict>>> cached_errno_map = vm.os_error_errno_map();
+    Expected<Borrowed<TValue<Dict>>> cached_errno_map =
+        vm.os_error_errno_map(context.thread());
     ASSERT_FALSE(cached_errno_map.has_exception());
     EXPECT_EQ(adapter.value(), cached_adapter.value());
     EXPECT_EQ(original_map, cached_errno_map.value().extract());
@@ -95,7 +97,8 @@ TEST(VMPersistentRoots, DictionaryAndModuleBorrowsFollowPersistentSlotRewrites)
     VirtualMachine &vm = context.vm();
     ThreadState::ActivationScope activation(context.thread());
     Borrowed<TValue<Dict>> modules = vm.imported_modules();
-    Expected<Borrowed<TValue<Dict>>> errno_map = vm.os_error_errno_map();
+    Expected<Borrowed<TValue<Dict>>> errno_map =
+        vm.os_error_errno_map(context.thread());
     ASSERT_FALSE(errno_map.has_exception());
 
     auto check = [&]<typename T>(Borrowed<TValue<T>> view, T *replacement) {

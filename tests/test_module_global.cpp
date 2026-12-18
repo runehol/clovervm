@@ -282,7 +282,8 @@ TEST(ModuleGlobal, DeleteExistingModuleSlotIsUncacheable)
                     .value());
 
     ModuleGlobalDeleteDescriptor descriptor =
-        resolve_module_global_delete_descriptor(module, global_name);
+        resolve_module_global_delete_descriptor(context.thread(), module,
+                                                global_name);
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_FALSE(descriptor.is_cacheable());
     EXPECT_EQ(ModuleGlobalMutationPlanKind::DeleteOwnProperty,
@@ -358,7 +359,8 @@ TEST(ModuleGlobal, DeleteMissingModuleSlotIsNotFound)
         module_name, context.vm().global_builtins_module().raw_value());
 
     ModuleGlobalDeleteDescriptor descriptor =
-        resolve_module_global_delete_descriptor(module, global_name);
+        resolve_module_global_delete_descriptor(context.thread(), module,
+                                                global_name);
 
     EXPECT_FALSE(descriptor.is_found());
     EXPECT_EQ(ModuleGlobalDeleteStatus::NotFound, descriptor.status);
@@ -381,7 +383,8 @@ TEST(ModuleGlobal, DeleteBuiltinsBindingIsUncacheableAndInvalidatesBindingCell)
         module_global_test_builtins_lookup_cell(context.thread(), module);
 
     ModuleGlobalDeleteDescriptor descriptor =
-        resolve_module_global_delete_descriptor(module, dunder_builtins);
+        resolve_module_global_delete_descriptor(context.thread(), module,
+                                                dunder_builtins);
 
     ASSERT_TRUE(descriptor.is_found());
     EXPECT_FALSE(descriptor.is_cacheable());

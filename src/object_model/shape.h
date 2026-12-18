@@ -242,7 +242,8 @@ namespace cl
         lookup_transition(TValue<String> name, ShapeTransitionVerb verb,
                           DescriptorFlags descriptor_flags =
                               descriptor_flag(DescriptorFlag::None)) const;
-        Shape *derive_transition(TValue<String> name, ShapeTransitionVerb verb,
+        Shape *derive_transition(ThreadState *thread, TValue<String> name,
+                                 ShapeTransitionVerb verb,
                                  DescriptorFlags descriptor_flags =
                                      descriptor_flag(DescriptorFlag::None));
         Shape *clone_with_flags(ShapeFlags new_shape_flags) const;
