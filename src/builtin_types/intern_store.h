@@ -9,6 +9,12 @@ namespace cl
     template <typename BasicType, typename CLType> class InternStore
     {
     public:
+        template <typename Source> CLType *find_raw(const Source &src) const
+        {
+            auto it = map.find(src);
+            return it == map.end() ? nullptr : it->second;
+        }
+
         template <typename Source, typename Factory>
         CLType *get_or_create_raw_with_factory(const Source &src,
                                                Factory &&factory)

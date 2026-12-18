@@ -17,7 +17,8 @@ namespace cl
         (int64_t{1} << clover_hash_modulus_bits) - 1;
     static_assert(clover_hash_modulus <= value_smi_max);
 
-    [[nodiscard]] Expected<TValue<SMI>> canonicalize_hash_result(Value value);
+    [[nodiscard]] Expected<TValue<SMI>>
+    canonicalize_hash_result(ThreadState *thread, Value value);
     TValue<SMI> canonicalize_nonnegative_raw_hash(uint64_t hash);
 
 }  // namespace cl

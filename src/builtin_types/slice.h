@@ -63,11 +63,13 @@ namespace cl
         size_t selected_sequence_length;
     };
 
-    ALWAYSINLINE Expected<int64_t> slice_field_to_smi(Value value)
+    ALWAYSINLINE Expected<int64_t> slice_field_to_smi(ThreadState *thread,
+                                                      Value value)
     {
         TValue<SMI> smi = CL_TRY(try_intlike_value_to_smi(
-            value, L"slice indices must be integers or None or have an "
-                   L"__index__ method"));
+            thread, value,
+            L"slice indices must be integers or None or have an "
+            L"__index__ method"));
         return Expected<int64_t>::ok(smi.extract());
     }
 
@@ -112,16 +114,18 @@ namespace cl
     {
         (void)thread;
         Slice *raw_slice = slice.extract();
-        int64_t start = raw_slice->start.raw_value().is_none()
-                            ? 0
-                            : normalize_slice_field(
-                                  CL_TRY(slice_field_to_smi(raw_slice->start)),
-                                  sequence_length, 0, sequence_length);
-        int64_t stop = raw_slice->stop.raw_value().is_none()
-                           ? sequence_length
-                           : normalize_slice_field(
-                                 CL_TRY(slice_field_to_smi(raw_slice->stop)),
-                                 sequence_length, 0, sequence_length);
+        int64_t start =
+            raw_slice->start.raw_value().is_none()
+                ? 0
+                : normalize_slice_field(
+                      CL_TRY(slice_field_to_smi(thread, raw_slice->start)),
+                      sequence_length, 0, sequence_length);
+        int64_t stop =
+            raw_slice->stop.raw_value().is_none()
+                ? sequence_length
+                : normalize_slice_field(
+                      CL_TRY(slice_field_to_smi(thread, raw_slice->stop)),
+                      sequence_length, 0, sequence_length);
         size_t selected_sequence_length =
             start < stop ? static_cast<size_t>(stop - start) : 0;
         return Expected<NormalizedNonstridedSlice>::ok(
@@ -137,26 +141,28 @@ namespace cl
         int64_t step = 1;
         if(!raw_slice->step.raw_value().is_none())
         {
-            step = CL_TRY(slice_field_to_smi(raw_slice->step));
+            step = CL_TRY(slice_field_to_smi(thread, raw_slice->step));
             if(step == 0)
             {
                 return Expected<NormalizedGeneralSlice>::raise_exception(
-                    L"ValueError", L"slice step cannot be zero");
+                    thread, L"ValueError", L"slice step cannot be zero");
             }
         }
 
         int64_t lower = step < 0 ? -1 : 0;
         int64_t upper = step < 0 ? sequence_length - 1 : sequence_length;
-        int64_t start = raw_slice->start.raw_value().is_none()
-                            ? (step < 0 ? sequence_length - 1 : 0)
-                            : normalize_slice_field(
-                                  CL_TRY(slice_field_to_smi(raw_slice->start)),
-                                  sequence_length, lower, upper);
-        int64_t stop = raw_slice->stop.raw_value().is_none()
-                           ? (step < 0 ? -1 : sequence_length)
-                           : normalize_slice_field(
-                                 CL_TRY(slice_field_to_smi(raw_slice->stop)),
-                                 sequence_length, lower, upper);
+        int64_t start =
+            raw_slice->start.raw_value().is_none()
+                ? (step < 0 ? sequence_length - 1 : 0)
+                : normalize_slice_field(
+                      CL_TRY(slice_field_to_smi(thread, raw_slice->start)),
+                      sequence_length, lower, upper);
+        int64_t stop =
+            raw_slice->stop.raw_value().is_none()
+                ? (step < 0 ? -1 : sequence_length)
+                : normalize_slice_field(
+                      CL_TRY(slice_field_to_smi(thread, raw_slice->stop)),
+                      sequence_length, lower, upper);
         size_t selected_sequence_length =
             selected_sequence_length_for_general_slice(start, stop, step);
         return Expected<NormalizedGeneralSlice>::ok(NormalizedGeneralSlice{

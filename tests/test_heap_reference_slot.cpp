@@ -94,14 +94,19 @@ TEST(HeapReferenceSlot, WalksMixedInstanceFieldsAndOnlyInitializedInlineCells)
     auto pointer_name = context.vm().get_or_create_interned_string_value(L"p");
     auto integer_name = context.vm().get_or_create_interned_string_value(L"n");
     ClassObject *cls = thread->make_internal_raw<ClassObject>(
-        cls_name, 4, context.vm().object_class(), NativeLayoutId::Instance);
+        thread, cls_name, 4, context.vm().object_class(),
+        NativeLayoutId::Instance);
     Instance *instance = thread->make_internal_raw<Instance>(cls);
     TValue<Float> original(thread->make_object_value<Float>(1));
     TValue<Float> replacement(thread->make_object_value<Float>(2));
-    ASSERT_TRUE(
-        instance->set_own_property(pointer_name, original.raw_value()).value());
-    ASSERT_TRUE(
-        instance->set_own_property(integer_name, Value::from_smi(42)).value());
+    ASSERT_TRUE(instance
+                    ->set_own_property(context.thread(), pointer_name,
+                                       original.raw_value())
+                    .value());
+    ASSERT_TRUE(instance
+                    ->set_own_property(context.thread(), integer_name,
+                                       Value::from_smi(42))
+                    .value());
     OverflowSlots *original_overflow(
         thread->make_internal_raw<OverflowSlots>(0, 1));
     OverflowSlots *replacement_overflow(

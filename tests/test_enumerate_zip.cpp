@@ -67,7 +67,8 @@ TEST(EnumerateZip, NativeStateEdgesRetainSourcesAndCounter)
             thread->make_object_value<TupleIterator>(source.value()));
         StackRoot<TValue<Tuple>> sources(context.thread(),
                                          thread->make_object_value<Tuple>(1));
-        sources.extract()->initialize_item_unchecked(0, iterator.raw_value());
+        sources.extract()->initialize_item_unchecked(thread, 0,
+                                                     iterator.raw_value());
         StackRoot<TValue<EnumerateIterator>> enumerate(
             thread, thread->make_object_value<EnumerateIterator>(
                         iterator.raw_value(), Value::from_smi(42)));

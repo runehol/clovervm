@@ -186,10 +186,11 @@ TEST(BigInt, IntSubclassSmallValuesRemainHeapBigInts)
         ASSERT_TRUE(has_native_layout<BigInt>(result.value()));
         EXPECT_FALSE(result.value().is_smi());
         Expected<TValue<SMI>> converted =
-            try_intlike_value_to_smi(result.value());
+            try_intlike_value_to_smi(context.thread(), result.value());
         ASSERT_TRUE(converted.has_value());
         EXPECT_EQ(value, converted.value().extract());
-        EXPECT_EQ(value, bigint_to_smi(result.value().get_ptr<BigInt>()->view())
+        EXPECT_EQ(value, bigint_to_smi(context.thread(),
+                                       result.value().get_ptr<BigInt>()->view())
                              .value()
                              .extract());
         EXPECT_NE(context.vm().int_class(),
@@ -216,9 +217,11 @@ TEST(BigInt, FinalizeReturnsSmiForSmallValues)
 
 TEST(BigInt, BigIntToSmiConvertsSmallValue)
 {
+    test::VmTestContext context;
     digit_t digits[] = {123};
 
-    Expected<TValue<SMI>> value = bigint_to_smi(ConstBigIntView{1, 1, digits});
+    Expected<TValue<SMI>> value =
+        bigint_to_smi(context.thread(), ConstBigIntView{1, 1, digits});
 
     ASSERT_TRUE(value.has_value());
     EXPECT_EQ(Value::from_smi(123), value.value().raw_value());
@@ -232,7 +235,8 @@ TEST(BigInt, BigIntToSmiRejectsOverflow)
     digit_t digits[] = {static_cast<digit_t>(magnitude),
                         static_cast<digit_t>(magnitude >> kDigitBits)};
 
-    Expected<TValue<SMI>> value = bigint_to_smi(ConstBigIntView{2, 1, digits});
+    Expected<TValue<SMI>> value =
+        bigint_to_smi(context.thread(), ConstBigIntView{2, 1, digits});
 
     EXPECT_TRUE(value.has_exception());
     expect_pending_exception(context.thread(), L"OverflowError",
@@ -293,11 +297,14 @@ TEST(BigInt, BigIntFromInt64CanProduceHeapBigInt)
 
 TEST(BigInt, BigIntToInt64ConvertsSignedBoundaryValues)
 {
+    test::VmTestContext context;
     digit_t max_digits[] = {0xffffffffu, 0x7fffffffu};
     digit_t min_digits[] = {0, 0x80000000u};
 
-    Expected<int64_t> max = bigint_to_int64(ConstBigIntView{2, 1, max_digits});
-    Expected<int64_t> min = bigint_to_int64(ConstBigIntView{2, -1, min_digits});
+    Expected<int64_t> max =
+        bigint_to_int64(context.thread(), ConstBigIntView{2, 1, max_digits});
+    Expected<int64_t> min =
+        bigint_to_int64(context.thread(), ConstBigIntView{2, -1, min_digits});
 
     ASSERT_TRUE(max.has_value());
     ASSERT_TRUE(min.has_value());
@@ -421,7 +428,8 @@ TEST(BigInt, BigIntToInt64RejectsOverflow)
     ThreadState::ActivationScope activation_scope(context.thread());
     digit_t digits[] = {0, 0, 1};
 
-    Expected<int64_t> value = bigint_to_int64(ConstBigIntView{3, 1, digits});
+    Expected<int64_t> value =
+        bigint_to_int64(context.thread(), ConstBigIntView{3, 1, digits});
 
     EXPECT_TRUE(value.has_exception());
     expect_pending_exception(context.thread(), L"OverflowError",
@@ -430,17 +438,19 @@ TEST(BigInt, BigIntToInt64RejectsOverflow)
 
 TEST(BigInt, BigIntToDoubleConvertsExactValues)
 {
+    test::VmTestContext context;
     digit_t zero[] = {0};
     digit_t one[] = {1};
     digit_t two_to_53[] = {0, 1u << 21};
 
     Expected<double> zero_result =
-        bigint_to_double(ConstBigIntView{0, 0, zero});
-    Expected<double> one_result = bigint_to_double(ConstBigIntView{1, 1, one});
+        bigint_to_double(context.thread(), ConstBigIntView{0, 0, zero});
+    Expected<double> one_result =
+        bigint_to_double(context.thread(), ConstBigIntView{1, 1, one});
     Expected<double> negative_one_result =
-        bigint_to_double(ConstBigIntView{1, -1, one});
+        bigint_to_double(context.thread(), ConstBigIntView{1, -1, one});
     Expected<double> two_to_53_result =
-        bigint_to_double(ConstBigIntView{2, 1, two_to_53});
+        bigint_to_double(context.thread(), ConstBigIntView{2, 1, two_to_53});
 
     ASSERT_TRUE(zero_result.has_value());
     ASSERT_TRUE(one_result.has_value());
@@ -454,15 +464,16 @@ TEST(BigInt, BigIntToDoubleConvertsExactValues)
 
 TEST(BigInt, BigIntToDoubleRoundsToNearestEven)
 {
+    test::VmTestContext context;
     digit_t tie_down[] = {1, 1u << 21};
     digit_t round_up[] = {3, 1u << 21};
 
     Expected<double> tie_down_result =
-        bigint_to_double(ConstBigIntView{2, 1, tie_down});
+        bigint_to_double(context.thread(), ConstBigIntView{2, 1, tie_down});
     Expected<double> round_up_result =
-        bigint_to_double(ConstBigIntView{2, 1, round_up});
+        bigint_to_double(context.thread(), ConstBigIntView{2, 1, round_up});
     Expected<double> negative_round_up_result =
-        bigint_to_double(ConstBigIntView{2, -1, round_up});
+        bigint_to_double(context.thread(), ConstBigIntView{2, -1, round_up});
 
     ASSERT_TRUE(tie_down_result.has_value());
     ASSERT_TRUE(round_up_result.has_value());
@@ -482,11 +493,11 @@ TEST(BigInt, BigIntToDoubleHandlesLargeFiniteAndOverflow)
     std::fill_n(overflow_digits, 32, 0xffffffffu);
 
     Expected<double> finite =
-        bigint_to_double(ConstBigIntView{32, 1, two_to_1023});
-    Expected<double> negative_finite =
-        bigint_to_double(ConstBigIntView{32, -1, two_to_1023});
-    Expected<double> overflow =
-        bigint_to_double(ConstBigIntView{32, 1, overflow_digits});
+        bigint_to_double(context.thread(), ConstBigIntView{32, 1, two_to_1023});
+    Expected<double> negative_finite = bigint_to_double(
+        context.thread(), ConstBigIntView{32, -1, two_to_1023});
+    Expected<double> overflow = bigint_to_double(
+        context.thread(), ConstBigIntView{32, 1, overflow_digits});
 
     ASSERT_TRUE(finite.has_value());
     ASSERT_TRUE(negative_finite.has_value());
@@ -565,6 +576,7 @@ TEST(BigInt, DecimalStringFormatsLargePositiveAndNegativeValues)
 
 TEST(BigInt, PowerOfTwoStringsFormatNormalizedPayloads)
 {
+    test::VmTestContext context;
     digit_t digits[] = {0x89abcdefu, 0x01234567u, 1};
     struct Case
     {
@@ -606,6 +618,7 @@ TEST(BigInt, PowerOfTwoStringsFormatNormalizedPayloads)
         auto check = [&]<unsigned DigitBits>(size_t index) {
             int_format_detail::GrowableBuffer output;
             auto text = int_format_detail::format_power_of_two<DigitBits>(
+                context.thread(),
                 int_format_detail::BigIntMagnitude(
                     ConstBigIntView{entry.n_digits, entry.signum, digits}),
                 output);
@@ -620,8 +633,9 @@ TEST(BigInt, PowerOfTwoStringsFormatNormalizedPayloads)
 
 TEST(BigInt, IntegerFormattingInputAndBufferChoicesAreIndependent)
 {
+    test::VmTestContext context;
     using namespace int_format_detail;
-    auto check = []<unsigned DigitBits>() {
+    auto check = [&context]<unsigned DigitBits>() {
         // Exercise the asymmetric SMI endpoint and the full fixed capacity.
         SmiMagnitude smi(value_smi_min);
         SmiViewStorage storage;
@@ -630,10 +644,14 @@ TEST(BigInt, IntegerFormattingInputAndBufferChoicesAreIndependent)
         FixedBuffer<max_smi_result_chars<DigitBits>> fixed_bigint;
         GrowableBuffer growable_smi;
         GrowableBuffer growable_bigint;
-        auto a = format_power_of_two<DigitBits>(smi, fixed_smi);
-        auto b = format_power_of_two<DigitBits>(bigint, fixed_bigint);
-        auto c = format_power_of_two<DigitBits>(smi, growable_smi);
-        auto d = format_power_of_two<DigitBits>(bigint, growable_bigint);
+        auto a =
+            format_power_of_two<DigitBits>(context.thread(), smi, fixed_smi);
+        auto b = format_power_of_two<DigitBits>(context.thread(), bigint,
+                                                fixed_bigint);
+        auto c =
+            format_power_of_two<DigitBits>(context.thread(), smi, growable_smi);
+        auto d = format_power_of_two<DigitBits>(context.thread(), bigint,
+                                                growable_bigint);
         ASSERT_TRUE(a.has_value());
         ASSERT_TRUE(b.has_value());
         ASSERT_TRUE(c.has_value());
@@ -650,15 +668,18 @@ TEST(BigInt, IntegerFormattingInputAndBufferChoicesAreIndependent)
 
 TEST(BigInt, IntegerFormattingReusesGrowableStorageWithoutStaleText)
 {
+    test::VmTestContext context;
     using namespace int_format_detail;
     GrowableBuffer output;
-    auto large = format_power_of_two<1>(SmiMagnitude(value_smi_min), output);
+    auto large = format_power_of_two<1>(context.thread(),
+                                        SmiMagnitude(value_smi_min), output);
     ASSERT_TRUE(large.has_value());
     wchar_t *storage = output.data();
     const size_t capacity = large.value().size();
     std::fill_n(storage, capacity, L'?');
 
-    auto zero = format_power_of_two<3>(SmiMagnitude(0), output);
+    auto zero =
+        format_power_of_two<3>(context.thread(), SmiMagnitude(0), output);
     ASSERT_TRUE(zero.has_value());
     EXPECT_EQ(storage, output.data());
     EXPECT_EQ(std::wstring_view(L"0o0"), zero.value());
@@ -669,7 +690,8 @@ TEST(BigInt, IntegerFormattingReusesGrowableStorageWithoutStaleText)
     {
         EXPECT_EQ(L'?', output.data()[idx]);
     }
-    auto negative = format_power_of_two<4>(SmiMagnitude(-35), output);
+    auto negative =
+        format_power_of_two<4>(context.thread(), SmiMagnitude(-35), output);
     ASSERT_TRUE(negative.has_value());
     EXPECT_EQ(std::wstring_view(L"-0x23"), negative.value());
 }
@@ -680,7 +702,7 @@ TEST(BigInt, IntegerFormattingRejectsInsufficientFixedBuffer)
     ThreadState::ActivationScope activation_scope(context.thread());
     int_format_detail::FixedBuffer<2> output;
     auto text = int_format_detail::format_power_of_two<1>(
-        int_format_detail::SmiMagnitude(0), output);
+        context.thread(), int_format_detail::SmiMagnitude(0), output);
     EXPECT_TRUE(text.has_exception());
     expect_pending_exception(context.thread(), L"OverflowError",
                              L"int too large to format");
@@ -1092,11 +1114,13 @@ TEST(BigInt, CompareBigIntViewsUsesSignedMagnitude)
 
 TEST(BigInt, IntlikeValueToSmiAcceptsInlineIntegersAndBool)
 {
+    test::VmTestContext context;
     for(Value input:
         {Value::from_smi(-7), Value::from_smi(0),
          Value::from_smi(value_smi_max), Value::False(), Value::True()})
     {
-        Expected<TValue<SMI>> result = try_intlike_value_to_smi(input);
+        Expected<TValue<SMI>> result =
+            try_intlike_value_to_smi(context.thread(), input);
         ASSERT_TRUE(result.has_value());
         EXPECT_EQ(input.is_bool() ? (input == Value::True() ? 1 : 0)
                                   : input.get_smi(),
@@ -1108,11 +1132,13 @@ TEST(BigInt, IntlikeValueToSmiRejectsNonIntegersWithRequestedMessage)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    EXPECT_TRUE(try_intlike_value_to_smi(Value::None()).has_exception());
+    EXPECT_TRUE(try_intlike_value_to_smi(context.thread(), Value::None())
+                    .has_exception());
     expect_pending_exception(context.thread(), L"TypeError",
                              L"expected an integer");
     context.thread()->clear_pending_exception();
-    EXPECT_TRUE(try_intlike_value_to_smi(Value::None(), L"custom integer error")
+    EXPECT_TRUE(try_intlike_value_to_smi(context.thread(), Value::None(),
+                                         L"custom integer error")
                     .has_exception());
     expect_pending_exception(context.thread(), L"TypeError",
                              L"custom integer error");
@@ -1120,9 +1146,10 @@ TEST(BigInt, IntlikeValueToSmiRejectsNonIntegersWithRequestedMessage)
 
 TEST(BigInt, ExactIntValueToSmiExcludesBool)
 {
+    test::VmTestContext context;
     TValue<SMI> bool_smi = TValue<SMI>::from_smi(7);
     Expected<IntToSmiStatus> bool_result =
-        try_exact_int_value_to_smi(Value::True(), &bool_smi);
+        try_exact_int_value_to_smi(context.thread(), Value::True(), &bool_smi);
 
     ASSERT_TRUE(bool_result.has_value());
     EXPECT_EQ(IntToSmiStatus::NotInt, bool_result.value());
@@ -1156,7 +1183,7 @@ TEST(BigInt, LengthValidationAcceptsBoxedPayloadsThroughInt64Max)
     for(Value value: {Value::False(), Value::True(), Value::from_smi(0),
                       Value::from_smi(value_smi_max)})
     {
-        auto result = validate_length_result(value);
+        auto result = validate_length_result(context.thread(), value);
         ASSERT_TRUE(result.has_value());
         EXPECT_EQ(value.is_bool() ? int64_t(value == Value::True())
                                   : value.get_smi(),
@@ -1178,7 +1205,8 @@ class I(int):
     for(size_t idx = 0; idx < tuple->size(); ++idx)
     {
         ASSERT_TRUE(has_native_layout<BigInt>(tuple->item_unchecked(idx)));
-        auto result = validate_length_result(tuple->item_unchecked(idx));
+        auto result = validate_length_result(context.thread(),
+                                             tuple->item_unchecked(idx));
         ASSERT_TRUE(result.has_value());
         EXPECT_EQ(expected[idx], result.value());
     }
@@ -1211,7 +1239,7 @@ TEST(BigInt, LengthValidationRejectsInvalidNegativeAndOverflowResults)
         StackRoot<Value> value(context.thread(),
                                context.run_file(test_case.source));
         ASSERT_FALSE(value.value().is_exception_marker());
-        auto result = validate_length_result(value.value());
+        auto result = validate_length_result(context.thread(), value.value());
         ASSERT_TRUE(result.has_exception());
         EXPECT_EQ(context.thread()->class_for_builtin_name(test_case.exception),
                   context.thread()
@@ -1259,6 +1287,7 @@ TEST(BigInt, TrueDivisionRoundsTheRatioOnce)
         SmiViewStorage numerator_storage;
         SmiViewStorage denominator_storage;
         auto result = bigint_true_divide(
+            context.thread(),
             intlike_value_bigint_view(numerator.value(), &numerator_storage),
             intlike_value_bigint_view(denominator.value(),
                                       &denominator_storage));
@@ -1268,14 +1297,15 @@ TEST(BigInt, TrueDivisionRoundsTheRatioOnce)
     }
     StackRoot<Value> huge(context.thread(), context.run_file(L"2**1024"));
     SmiViewStorage storage;
-    auto overflow =
-        bigint_true_divide(native_cast<BigInt>(huge.value())->view(),
-                           smi_bigint_view(1, &storage));
+    auto overflow = bigint_true_divide(
+        context.thread(), native_cast<BigInt>(huge.value())->view(),
+        smi_bigint_view(1, &storage));
     ASSERT_TRUE(overflow.has_exception());
     expect_pending_exception(context.thread(), L"OverflowError",
                              L"integer division result too large for a float");
     context.thread()->clear_pending_exception();
-    auto zero = bigint_true_divide(native_cast<BigInt>(huge.value())->view(),
+    auto zero = bigint_true_divide(context.thread(),
+                                   native_cast<BigInt>(huge.value())->view(),
                                    smi_bigint_view(0, &storage));
     ASSERT_TRUE(zero.has_exception());
     expect_pending_exception(context.thread(), L"ZeroDivisionError",
@@ -1298,7 +1328,8 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
     for(bool reflected: {false, true})
     {
         Value method = context.vm().int_class()->get_own_property(
-            interned_string(reflected ? L"__rtruediv__" : L"__truediv__"));
+            interned_string(context.thread(),
+                            reflected ? L"__rtruediv__" : L"__truediv__"));
         auto resolver = method.get_ptr<Function>()
                             ->code_object.extract()
                             ->trusted_handler_resolver;

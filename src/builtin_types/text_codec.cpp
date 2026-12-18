@@ -48,7 +48,7 @@ namespace cl
         }
 
         [[nodiscard]] Expected<ClCodecEncoding>
-        lookup_encoding(TValue<String> name)
+        lookup_encoding(ThreadState *thread, TValue<String> name)
         {
             // Match CPython's normalization: collapse punctuation, strip edge
             // separators, preserve dots, and lowercase ASCII letters.
@@ -91,8 +91,8 @@ namespace cl
                     return Expected<ClCodecEncoding>::ok(CL_CODEC_LATIN1);
             std::wstring message = L"unknown encoding: ";
             message += string_view(name);
-            return Expected<ClCodecEncoding>::raise_exception(L"LookupError",
-                                                              message.c_str());
+            return Expected<ClCodecEncoding>::raise_exception(
+                thread, L"LookupError", message.c_str());
         }
 
         [[nodiscard]] Value
@@ -107,13 +107,16 @@ namespace cl
                                              string_value(thread, reason));
             StackRoot<TValue<Tuple>> args(thread,
                                           thread->make_object_value<Tuple>(5));
-            args.extract()->initialize_item_unchecked(0, name.raw_value());
-            args.extract()->initialize_item_unchecked(1, source.value());
+            args.extract()->initialize_item_unchecked(thread, 0,
+                                                      name.raw_value());
+            args.extract()->initialize_item_unchecked(thread, 1,
+                                                      source.value());
             args.extract()->initialize_item_unchecked(
-                2, Value::from_smi(int64_t(start)));
+                thread, 2, Value::from_smi(int64_t(start)));
             args.extract()->initialize_item_unchecked(
-                3, Value::from_smi(int64_t(end)));
-            args.extract()->initialize_item_unchecked(4, detail.raw_value());
+                thread, 3, Value::from_smi(int64_t(end)));
+            args.extract()->initialize_item_unchecked(thread, 4,
+                                                      detail.raw_value());
             auto cls =
                 TValue<ClassObject>::from_oop(thread->class_for_builtin_name(
                     direction == Direction::Encode ? L"UnicodeEncodeError"
@@ -127,7 +130,7 @@ namespace cl
             // overrides.
             for(size_t i = 0; i < 5; ++i)
                 if(!CL_TRY(error.extract()->set_own_property(
-                       interned_string(fields[i]),
+                       thread, interned_string(thread, fields[i]),
                        args.extract()->item_unchecked(i))))
                     return thread->set_pending_builtin_exception_string(
                         L"SystemError",
@@ -188,7 +191,7 @@ namespace cl
             for(size_t option = 0; option < 2; ++option)
             {
                 auto text = CL_TRY(TValue<String>::from_value_or_raise(
-                    options[option], L"TypeError",
+                    thread, options[option], L"TypeError",
                     option == 0 ? L"encoding must be str"
                                 : L"errors must be str"));
                 bool has_null = false;
@@ -209,9 +212,9 @@ namespace cl
             // CPython's empty bytes shortcut still validates option types/NULs,
             // but does not resolve the encoding name.
             if constexpr(Dir == Direction::Encode)
-                codec = CL_TRY(lookup_encoding(name));
+                codec = CL_TRY(lookup_encoding(thread, name));
             else if(native_cast<Bytes>(input.value())->count.extract() != 0)
-                codec = CL_TRY(lookup_encoding(name));
+                codec = CL_TRY(lookup_encoding(thread, name));
             if(string_view(policy) != L"strict")
                 return thread->set_pending_builtin_exception_string(
                     L"NotImplementedError",
@@ -354,9 +357,9 @@ namespace cl
     Value decode_utf8_stream_chunk(ThreadState *thread, Value data, Value final)
     {
         auto input = CL_TRY(TValue<Bytes>::from_value_or_raise(
-            data, L"TypeError", L"UTF-8 stream input must be bytes"));
+            thread, data, L"TypeError", L"UTF-8 stream input must be bytes"));
         auto at_end = CL_TRY(TValue<Bool>::from_value_or_raise(
-            final, L"TypeError", L"UTF-8 final flag must be bool"));
+            thread, final, L"TypeError", L"UTF-8 final flag must be bool"));
         size_t consumed;
         Value result = decode_bytes_prefix(
             thread, input, CL_CODEC_UTF8,
@@ -364,9 +367,9 @@ namespace cl
         CL_PROPAGATE_EXCEPTION(result);
         StackRoot<Value> text(thread, result);
         auto chunk = thread->make_object_value<Tuple>(2);
-        chunk.extract()->initialize_item_unchecked(0, text.value());
+        chunk.extract()->initialize_item_unchecked(thread, 0, text.value());
         chunk.extract()->initialize_item_unchecked(
-            1, Value::from_smi(static_cast<int64_t>(consumed)));
+            thread, 1, Value::from_smi(static_cast<int64_t>(consumed)));
         return chunk.raw_value();
     }
 
@@ -376,9 +379,11 @@ namespace cl
         StackRoot<TValue<Tuple>> defaults(thread,
                                           thread->make_object_value<Tuple>(2));
         defaults.extract()->initialize_item_unchecked(
-            0, vm->get_or_create_interned_string_value(L"utf-8").raw_value());
+            thread, 0,
+            vm->get_or_create_interned_string_value(L"utf-8").raw_value());
         defaults.extract()->initialize_item_unchecked(
-            1, vm->get_or_create_interned_string_value(L"strict").raw_value());
+            thread, 1,
+            vm->get_or_create_interned_string_value(L"strict").raw_value());
         static constexpr const wchar_t *names[] = {L"encoding", L"errors"};
         const auto encode =
             with_defaults(with_keyword_parameter_names(

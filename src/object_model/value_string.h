@@ -5,8 +5,10 @@
 
 namespace cl
 {
-    [[nodiscard]] Value value_to_repr_string(Value value);
-    [[nodiscard]] Value value_to_str_string(Value value);
+    class ThreadState;
+
+    [[nodiscard]] Value value_to_repr_string(ThreadState *thread, Value value);
+    [[nodiscard]] Value value_to_str_string(ThreadState *thread, Value value);
 
 }  // namespace cl
 

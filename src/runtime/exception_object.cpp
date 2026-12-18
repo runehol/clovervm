@@ -84,9 +84,9 @@ namespace cl
             {
                 return arg;
             }
-            return value_to_str_string(arg);
+            return value_to_str_string(thread, arg);
         }
-        return value_to_repr_string(args.raw_value());
+        return value_to_repr_string(thread, args.raw_value());
     }
 
     [[nodiscard]] static Value
@@ -94,7 +94,7 @@ namespace cl
     {
         TValue<Exception> exception =
             CL_TRY(TValue<Exception>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"BaseException.__init__ expects an exception receiver"));
         TValue<Tuple> args = TValue<Tuple>::from_value_assumed(packed_args);
         barrier_store<BarrierStrategy::OwnerFirst>(
@@ -108,7 +108,7 @@ namespace cl
     {
         TValue<StopIterationObject> exception =
             CL_TRY(TValue<StopIterationObject>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"StopIteration.__init__ expects a StopIteration receiver"));
         TValue<Tuple> args = TValue<Tuple>::from_value_assumed(packed_args);
         barrier_store<BarrierStrategy::OwnerFirst>(
@@ -125,7 +125,7 @@ namespace cl
     {
         if(!is_subclass_of(thread->class_of_value(self),
                            thread->get_machine()->builtin_class_by_name(
-                               interned_string(L"SystemExit"))))
+                               interned_string(thread, L"SystemExit"))))
         {
             return thread->set_pending_builtin_exception_string(
                 L"TypeError",
@@ -143,7 +143,7 @@ namespace cl
         Value code =
             tuple->size() == 1 ? tuple->item_unchecked(0) : args.raw_value();
         if(!CL_TRY(exception.extract()->set_own_property(
-               interned_string(L"code"), code)))
+               thread, interned_string(thread, L"code"), code)))
         {
             return thread->set_pending_builtin_exception_string(
                 L"AttributeError", L"cannot set SystemExit.code");
@@ -155,7 +155,7 @@ namespace cl
     {
         TValue<Exception> exception =
             CL_TRY(TValue<Exception>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"BaseException.__str__ expects an exception receiver"));
         return exception_args_to_string(thread, exception);
     }
@@ -164,7 +164,7 @@ namespace cl
     {
         TValue<Exception> exception =
             CL_TRY(TValue<Exception>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"BaseException.__repr__ expects an exception receiver"));
         StackRoot<TValue<Tuple>> args(thread,
                                       exception.extract()->args.value());
@@ -179,29 +179,33 @@ namespace cl
                 builder.append_c_str(L", ");
             }
             CL_PROPAGATE_EXCEPTION(
-                builder.append_repr(args.extract()->item_unchecked(i)));
+                builder.append_repr(thread, args.extract()->item_unchecked(i)));
         }
         builder.append_char(L')');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
-    static void install_exception_instance_root_shape(ClassObject *cls)
+    static void install_exception_instance_root_shape(VirtualMachine *vm,
+                                                      ClassObject *cls)
     {
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             ExceptionObject::kInlineSlotCount)
-            .add_slot(interned_string(L"args"), ExceptionObject::kArgsSlot,
+            .add_slot(vm->get_or_create_interned_string_value(L"args"),
+                      ExceptionObject::kArgsSlot,
                       descriptor_flag(DescriptorFlag::ReadOnly) |
                           descriptor_flag(DescriptorFlag::StableSlot))
             .install(mutable_attribute_shape_flags());
     }
 
-    static void install_stop_iteration_instance_root_shape(ClassObject *cls)
+    static void install_stop_iteration_instance_root_shape(VirtualMachine *vm,
+                                                           ClassObject *cls)
     {
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             StopIterationObject::kInlineSlotCount)
-            .add_slot(interned_string(L"args"), ExceptionObject::kArgsSlot,
+            .add_slot(vm->get_or_create_interned_string_value(L"args"),
+                      ExceptionObject::kArgsSlot,
                       descriptor_flag(DescriptorFlag::ReadOnly) |
                           descriptor_flag(DescriptorFlag::StableSlot))
             .add_slot(L"value", StopIterationObject::kValueSlot)
@@ -213,10 +217,10 @@ namespace cl
                                                  ClassObject *base)
     {
         ClassObject *cls = ClassObject::make_builtin_class<ExceptionObject>(
-            vm->get_or_create_interned_string_value(name),
+            vm, vm->get_or_create_interned_string_value(name),
             ExceptionObject::kInlineSlotCount, nullptr, 0, base,
             SubclassPolicy::Allowed);
-        install_exception_instance_root_shape(cls);
+        install_exception_instance_root_shape(vm, cls);
         return cls;
     }
 
@@ -259,12 +263,15 @@ namespace cl
                 stop_iteration_methods, std::size(stop_iteration_methods)),
             "installing StopIteration initializer");
 
-        ClassObject *system_exit =
-            vm->builtin_class_by_name(interned_string(L"SystemExit"));
-        unwrap_bootstrap_expected(vm,
-                                  system_exit->set_own_property(
-                                      interned_string(L"code"), Value::None()),
-                                  "installing SystemExit default code");
+        ClassObject *system_exit = vm->builtin_class_by_name(
+            vm->get_or_create_interned_string_value(L"SystemExit"));
+        unwrap_bootstrap_expected(
+            vm,
+            system_exit->set_own_property(
+                vm->get_default_thread(),
+                vm->get_or_create_interned_string_value(L"code"),
+                Value::None()),
+            "installing SystemExit default code");
         const auto init = with_varargs(
             builtin_intrinsic_method(L"__init__", native_system_exit_init,
                                      L"Initialize exit arguments."));
@@ -296,10 +303,10 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::StopIteration};
         ClassObject *cls = ClassObject::make_builtin_class<StopIterationObject>(
-            vm->get_or_create_interned_string_value(L"StopIteration"),
+            vm, vm->get_or_create_interned_string_value(L"StopIteration"),
             StopIterationObject::kInlineSlotCount, nullptr, 0, base,
             SubclassPolicy::Allowed);
-        install_stop_iteration_instance_root_shape(cls);
+        install_stop_iteration_instance_root_shape(vm, cls);
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Public);
     }
@@ -365,7 +372,8 @@ namespace cl
         StackRoot<Value> retained_arg(thread, arg);
         StackRoot<TValue<Tuple>> args(thread,
                                       thread->make_object_value<Tuple>(1));
-        args.extract()->initialize_item_unchecked(0, retained_arg.raw_value());
+        args.extract()->initialize_item_unchecked(thread, 0,
+                                                  retained_arg.raw_value());
         return make_exception_object(thread, cls, args.value());
     }
 
@@ -394,7 +402,7 @@ namespace cl
         StackRoot<Value> retained_value(thread, value);
         StackRoot<TValue<Tuple>> args(thread,
                                       thread->make_object_value<Tuple>(1));
-        args.extract()->initialize_item_unchecked(0,
+        args.extract()->initialize_item_unchecked(thread, 0,
                                                   retained_value.raw_value());
         return allocate_stop_iteration_object(thread, cls, args.value());
     }

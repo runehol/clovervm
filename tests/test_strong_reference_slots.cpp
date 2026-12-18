@@ -56,14 +56,14 @@ TEST(StrongReferenceSlots, CodeObjectVisitsMemberCellsAndTracingCacheSlots)
         thread->make_object_value<String>(L"replacement"));
     ModuleObject *module(context.make_test_module_object(
         name, context.vm().global_builtins_module().raw_value()));
-    Scope *scope(thread->make_internal_raw<Scope>(nullptr));
+    Scope *scope(thread->make_internal_raw<Scope>(thread, nullptr));
     OverflowSlots *overflow(thread->make_internal_raw<OverflowSlots>(0, 1));
     CodeObject *code(thread->make_object_raw<CodeObject>(
         nullptr, TValue<ModuleObject>::from_oop(module), scope, name));
     code->overflow_storage = overflow;
     code->lexical_qualname = Optional<TValue<String>>::some(name);
     code->docstring = Optional<TValue<String>>(name);
-    code->function_keyword_remap.add(code, name, 7);
+    code->function_keyword_remap.add(thread, code, name, 7);
     code->constant_table.reserve(12);
     code->constant_table.emplace_back(name.raw_value());
     code->constant_table.emplace_back(name.raw_value());
@@ -145,8 +145,8 @@ TEST(StrongReferenceSlots, RewritesArrayBackingHandlesWithoutVisitingElements)
     TValue<String> other(thread->make_object_value<String>(L"second"));
     auto &original_remap = code->function_keyword_remap;
     auto &new_remap = replacement->function_keyword_remap;
-    original_remap.add(code.get(), name, 7);
-    new_remap.add(replacement, other, 9);
+    original_remap.add(thread, code.get(), name, 7);
+    new_remap.add(thread, replacement, other, 9);
     HeapObject *old_names =
         array_backing(original_remap.keyword_bindable_names);
     HeapObject *old_indexes =
@@ -196,15 +196,17 @@ TEST(StrongReferenceSlots,
     TValue<String> replacement(thread->make_object_value<String>(L"b"));
     auto cls_name = context.vm().get_or_create_interned_string_value(L"Slots");
     ClassObject *cls(thread->make_internal_raw<ClassObject>(
-        cls_name, 2, context.vm().object_class(), NativeLayoutId::Instance));
+        thread, cls_name, 2, context.vm().object_class(),
+        NativeLayoutId::Instance));
     Shape *root(Shape::make_root_with_single_descriptor(
         TValue<ClassObject>::from_oop(cls), name,
         DescriptorInfo::make({0, StorageKind::Inline},
                              descriptor_flag(DescriptorFlag::StableSlot)),
         1, 2, shape_flag(ShapeFlag::None)));
-    Shape *latent = root->derive_transition(name, ShapeTransitionVerb::Delete);
+    Shape *latent =
+        root->derive_transition(thread, name, ShapeTransitionVerb::Delete);
     Shape *successor =
-        latent->derive_transition(name, ShapeTransitionVerb::Add);
+        latent->derive_transition(thread, name, ShapeTransitionVerb::Add);
     Shape *new_successor(successor->clone_with_flags(successor->flags()));
     ASSERT_EQ(1u, latent->latent_count());
     ASSERT_EQ(root, latent->get_previous_shape());

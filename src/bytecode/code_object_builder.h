@@ -163,7 +163,8 @@ namespace cl
             RegisterReservation reservation;
         };
 
-        CodeObjectBuilder(const CompilationUnit *compilation_unit,
+        CodeObjectBuilder(ThreadState *thread,
+                          const CompilationUnit *compilation_unit,
                           TValue<ModuleObject> defining_module,
                           Scope *local_scope, TValue<String> name,
                           uint32_t entry_source_offset = 0);
@@ -176,7 +177,8 @@ namespace cl
         CodeObjectBuilder &operator=(const CodeObjectBuilder &) = delete;
 
         CodeObjectBuilder(CodeObjectBuilder &&other) noexcept
-            : code_obj(other.code_obj), finalized(other.finalized),
+            : thread(other.thread), code_obj(other.code_obj),
+              finalized(other.finalized),
               has_continuation_slots(other.has_continuation_slots),
               temporary_reg(other.temporary_reg),
               max_temporary_reg(other.max_temporary_reg),
@@ -217,7 +219,7 @@ namespace cl
         {
             assert_not_finalized();
             barrier_store<BarrierStrategy::OwnerFirst>(
-                active_thread(), code_obj, &CodeObject::lexical_qualname,
+                thread, code_obj, &CodeObject::lexical_qualname,
                 Optional<TValue<String>>::some(qualname));
         }
 
@@ -225,7 +227,7 @@ namespace cl
         {
             assert_not_finalized();
             barrier_store<BarrierStrategy::ChildFirst>(
-                active_thread(), code_obj, &CodeObject::docstring, docstring);
+                thread, code_obj, &CodeObject::docstring, docstring);
         }
 
         void set_n_freevars(uint32_t n_freevars)
@@ -273,7 +275,8 @@ namespace cl
         void add_keyword_binding(TValue<String> name, uint16_t parameter_idx)
         {
             assert_not_finalized();
-            code_obj->function_keyword_remap.add(code_obj, name, parameter_idx);
+            code_obj->function_keyword_remap.add(thread, code_obj, name,
+                                                 parameter_idx);
         }
 
         uint32_t get_padded_n_parameters() const
@@ -585,6 +588,7 @@ namespace cl
 
     private:
         friend class JumpTarget;
+        friend class ExceptionTableRangeBuilder;
 
         Expected<uint8_t> allocate_attribute_read_cache();
         Expected<uint8_t> allocate_attribute_mutation_cache();
@@ -658,6 +662,7 @@ namespace cl
                                               RegisterAlignment alignment);
         void release_registers(RegisterReservation reservation);
 
+        ThreadState *const thread;
         CodeObject *code_obj;
         bool finalized = false;
         bool has_continuation_slots = false;

@@ -12,15 +12,12 @@ namespace cl
 {
     class String;
 
-    ModuleGlobalReadDescriptor
-    resolve_module_global_read_descriptor(ModuleObject *module,
-                                          TValue<String> name);
-    ModuleGlobalWriteDescriptor
-    resolve_module_global_write_descriptor(ModuleObject *module,
-                                           TValue<String> name);
-    ModuleGlobalDeleteDescriptor
-    resolve_module_global_delete_descriptor(ModuleObject *module,
-                                            TValue<String> name);
+    ModuleGlobalReadDescriptor resolve_module_global_read_descriptor(
+        ThreadState *thread, ModuleObject *module, TValue<String> name);
+    ModuleGlobalWriteDescriptor resolve_module_global_write_descriptor(
+        ThreadState *thread, ModuleObject *module, TValue<String> name);
+    ModuleGlobalDeleteDescriptor resolve_module_global_delete_descriptor(
+        ThreadState *thread, ModuleObject *module, TValue<String> name);
 
     Value load_module_global_from_slot_plan(const ModuleGlobalSlotPlan &plan);
     Value load_module_global_from_plan(const ModuleGlobalReadPlan &plan);
@@ -33,16 +30,20 @@ namespace cl
             thread, plan.storage_location(), value);
     }
 
-    bool store_module_global_from_plan(ModuleObject *module,
+    bool store_module_global_from_plan(ThreadState *thread,
+                                       ModuleObject *module,
                                        const ModuleGlobalMutationPlan &plan,
                                        Value value);
-    bool delete_module_global_from_plan(ModuleObject *module,
+    bool delete_module_global_from_plan(ThreadState *thread,
+                                        ModuleObject *module,
                                         const ModuleGlobalMutationPlan &plan);
 
-    Value load_module_global(ModuleObject *module, TValue<String> name);
-    bool store_module_global(ModuleObject *module, TValue<String> name,
-                             Value value);
-    bool delete_module_global(ModuleObject *module, TValue<String> name);
+    Value load_module_global(ThreadState *thread, ModuleObject *module,
+                             TValue<String> name);
+    bool store_module_global(ThreadState *thread, ModuleObject *module,
+                             TValue<String> name, Value value);
+    bool delete_module_global(ThreadState *thread, ModuleObject *module,
+                              TValue<String> name);
 
 }  // namespace cl
 

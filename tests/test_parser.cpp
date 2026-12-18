@@ -29,9 +29,11 @@ static std::string parse_with_start_rule(
     VirtualMachine vm;
     ThreadState::ActivationScope active_thread(vm.get_default_thread());
     CompilationUnit compilation_unit(in_str);
-    TokenVector tokens(tokenize(compilation_unit).value());
-    AstVector ast =
-        cl::parse(vm, tokens, start_rule, compile_continuation_info).value();
+    TokenVector tokens(
+        tokenize(vm.get_default_thread(), compilation_unit).value());
+    AstVector ast = cl::parse(vm.get_default_thread(), tokens, start_rule,
+                              compile_continuation_info)
+                        .value();
     return fmt::to_string(ast);
 }
 
@@ -42,8 +44,10 @@ static Expected<AstVector> parse_ast_with_start_rule(
     VirtualMachine vm;
     ThreadState::ActivationScope active_thread(vm.get_default_thread());
     CompilationUnit compilation_unit(in_str);
-    TokenVector tokens(tokenize(compilation_unit).value());
-    return cl::parse(vm, tokens, start_rule, compile_continuation_info);
+    TokenVector tokens(
+        tokenize(vm.get_default_thread(), compilation_unit).value());
+    return cl::parse(vm.get_default_thread(), tokens, start_rule,
+                     compile_continuation_info);
 }
 
 static void expect_parse_error(const wchar_t *source,
@@ -52,8 +56,10 @@ static void expect_parse_error(const wchar_t *source,
     VirtualMachine vm;
     ThreadState::ActivationScope active_thread(vm.get_default_thread());
     CompilationUnit compilation_unit(source);
-    TokenVector tokens(tokenize(compilation_unit).value());
-    Expected<AstVector> ast = cl::parse(vm, tokens, StartRule::File);
+    TokenVector tokens(
+        tokenize(vm.get_default_thread(), compilation_unit).value());
+    Expected<AstVector> ast =
+        cl::parse(vm.get_default_thread(), tokens, StartRule::File);
     EXPECT_TRUE(ast.has_exception());
     ASSERT_EQ(PendingExceptionKind::Object,
               vm.get_default_thread()->pending_exception_kind());
@@ -1385,16 +1391,18 @@ TEST(Parser, walrus_expressions_round_trip_with_required_parentheses)
         VirtualMachine vm;
         ThreadState::ActivationScope activation(vm.get_default_thread());
         CompilationUnit unit(source);
-        TokenVector tokens = tokenize(unit).value();
-        auto ast = cl::parse(vm, tokens, StartRule::File);
+        TokenVector tokens = tokenize(vm.get_default_thread(), unit).value();
+        auto ast = cl::parse(vm.get_default_thread(), tokens, StartRule::File);
         ASSERT_FALSE(ast.has_exception());
         std::string rendered = fmt::to_string(ast.value());
         SCOPED_TRACE(rendered);
         auto decoded = unicode::decode_utf8(rendered);
         ASSERT_TRUE(decoded.has_value());
         CompilationUnit round_trip_unit(decoded->c_str());
-        TokenVector round_trip_tokens = tokenize(round_trip_unit).value();
-        auto round_trip_ast = cl::parse(vm, round_trip_tokens, StartRule::File);
+        TokenVector round_trip_tokens =
+            tokenize(vm.get_default_thread(), round_trip_unit).value();
+        auto round_trip_ast = cl::parse(vm.get_default_thread(),
+                                        round_trip_tokens, StartRule::File);
         ASSERT_FALSE(round_trip_ast.has_exception());
         EXPECT_EQ(rendered, fmt::to_string(round_trip_ast.value()));
     }

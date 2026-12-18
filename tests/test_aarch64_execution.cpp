@@ -250,9 +250,7 @@ namespace cl::jit
         class PythonJitExecutionFixture
         {
         public:
-            PythonJitExecutionFixture() : activation_scope_(context_.thread())
-            {
-            }
+            PythonJitExecutionFixture() : activation_scope_(thread_) {}
 
             void execute_module(const wchar_t *source)
             {
@@ -304,14 +302,16 @@ namespace cl::jit
             TValue<Function> function(const wchar_t *name) const
             {
                 assert(module_ != nullptr);
-                Value value = module_->get_own_property(interned_string(name));
+                Value value =
+                    module_->get_own_property(interned_string(thread_, name));
                 assert(has_native_layout<Function>(value));
                 return TValue<Function>::from_oop(native_cast<Function>(value));
             }
 
             test::VmTestContext context_;
+            ThreadState *const thread_ = context_.thread();
             ThreadState::ActivationScope activation_scope_;
-            StackHeapRoot<ModuleObject> module_{context_.thread()};
+            StackHeapRoot<ModuleObject> module_{thread_};
         };
 
     }  // namespace
@@ -1713,9 +1713,9 @@ second_read = second[0]
         CodeObject *code = fixture.code_object(L"first_read");
         ASSERT_EQ(code, fixture.code_object(L"second_read"));
         ASSERT_FALSE(fixture.is_jit_compiled(L"first_read"));
-        auto global = [code](const wchar_t *name) {
+        auto global = [code, thread = fixture.thread()](const wchar_t *name) {
             return code->get_defining_module().extract()->get_own_property(
-                interned_string(name));
+                interned_string(thread, name));
         };
         Observation observation{code, {fixture.thread(), Value::not_present()}};
         VirtualMachine *machine = fixture.thread()->get_machine();
@@ -1833,7 +1833,7 @@ def run(): return reduce(subtract, [10, 2, 3])
                                                      *compiled.get());
             Value function =
                 code->get_defining_module().extract()->get_own_property(
-                    interned_string(name));
+                    interned_string(fixture.thread(), name));
             observation = {code, name == std::wstring_view(L"run")
                                      ? function
                                      : Value::from_smi(9)};
@@ -1852,12 +1852,12 @@ def run(): return reduce(subtract, [10, 2, 3])
         ThreadState::ActivationScope activation(thread);
         auto name =
             context.vm().get_or_create_interned_string_value(L"capture");
-        Scope *scope = thread->make_internal_raw<Scope>(nullptr);
+        Scope *scope = thread->make_internal_raw<Scope>(thread, nullptr);
         CodeObjectBuilder builder(&context.vm(), nullptr,
                                   context.vm().global_builtins_module(), scope,
                                   name);
         builder.configure_positional_function(0);
-        uint32_t slot = scope->register_slot_index_for_write(name);
+        uint32_t slot = scope->register_slot_index_for_write(thread, name);
         builder.set_n_freevars(1);
         uint32_t copy_pc = builder.emit_copy_free_vars(0).value();
         builder.emit_load_cell_checked(0, slot).value();
@@ -1893,7 +1893,8 @@ def run(): return reduce(subtract, [10, 2, 3])
                 thread->make_object_value<Cell>(Value::from_smi(captured));
             StackRoot<TValue<Tuple>> closure(
                 context.thread(), thread->make_object_value<Tuple>(1));
-            closure.extract()->initialize_item_unchecked(0, cell.raw_value());
+            closure.extract()->initialize_item_unchecked(thread, 0,
+                                                         cell.raw_value());
             return thread->make_object_value<Function>(
                 TValue<CodeObject>::from_oop(code),
                 Optional<TValue<String>>::none(),
@@ -1997,7 +1998,7 @@ def run(fail):
                 EXPECT_EQ(caller_fp[caller->encode_reg(0)], caller_low[0]);
                 int32_t held_reg =
                     caller->get_local_scope_ptr()->lookup_slot_index_local(
-                        interned_string(L"held"));
+                        interned_string(current_thread, L"held"));
                 ASSERT_GE(held_reg, 0);
                 Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
                 ASSERT_TRUE(held.is_collectible_ptr());
@@ -2048,7 +2049,7 @@ def probe():
         ASSERT_TRUE(fixture.jit_compile(L"contains_impl"));
         CodeObject *code = fixture.code_object(L"contains_impl");
         Value target = code->get_defining_module().extract()->get_own_property(
-            interned_string(L"contains_impl"));
+            interned_string(fixture.thread(), L"contains_impl"));
         Observation observation{
             code,
             {fixture.thread(), TValue<Function>::from_value_assumed(target)}};

@@ -62,10 +62,10 @@ namespace cl
     {
         if(!has_native_layout<Float>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"float.__str__ expects a float receiver");
         }
-        return active_thread()
+        return thread
             ->make_object_value<String>(
                 format_float_value(self.get_ptr<Float>()->value()))
             .raw_value();
@@ -75,10 +75,10 @@ namespace cl
     {
         if(!has_native_layout<Float>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"float.__repr__ expects a float receiver");
         }
-        return active_thread()
+        return thread
             ->make_object_value<String>(
                 format_float_value(self.get_ptr<Float>()->value()))
             .raw_value();
@@ -121,7 +121,7 @@ namespace cl
         }
         if(has_native_layout<BigInt>(input))
         {
-            return bigint_to_double(input.get_ptr<BigInt>()->view());
+            return bigint_to_double(thread, input.get_ptr<BigInt>()->view());
         }
         std::optional<double> parsed;
         if(has_native_layout<String>(input))
@@ -138,14 +138,14 @@ namespace cl
         else
         {
             return Expected<double>::raise_exception(
-                L"TypeError",
+                thread, L"TypeError",
                 L"float conversion is only implemented for float, "
                 L"int, bool, str and bytes");
         }
         if(!parsed)
         {
             return Expected<double>::raise_exception(
-                L"ValueError", L"could not convert string to float");
+                thread, L"ValueError", L"could not convert string to float");
         }
         return Expected<double>::ok(*parsed);
     }
@@ -431,7 +431,8 @@ namespace cl
                                                     Value input)
     {
         auto source = CL_TRY(TValue<String>::from_value_or_raise(
-            input, L"TypeError", L"bad argument type for built-in operation"));
+            thread, input, L"TypeError",
+            L"bad argument type for built-in operation"));
         auto invalid = [&]() -> Value {
             return float_fromhex_error(
                 thread, source, L"ValueError",
@@ -616,8 +617,10 @@ namespace cl
                 thread, smi_bigint_view(1, &storage), uint64_t(-exponent)));
         }
         TValue<Tuple> result = thread->make_object_value<Tuple>(2);
-        result.extract()->initialize_item_unchecked(0, numerator.value());
-        result.extract()->initialize_item_unchecked(1, denominator.value());
+        result.extract()->initialize_item_unchecked(thread, 0,
+                                                    numerator.value());
+        result.extract()->initialize_item_unchecked(thread, 1,
+                                                    denominator.value());
         return result.raw_value();
     }
 
@@ -922,7 +925,8 @@ namespace cl
                 auto *integer = try_native_cast<BigInt>(other);
                 if(integer == nullptr)
                     return Value::NotImplemented();
-                Expected<double> converted = bigint_to_double(integer->view());
+                Expected<double> converted =
+                    bigint_to_double(thread, integer->view());
                 if(converted.has_exception())
                     return Value::exception_marker();
                 right = converted.value();
@@ -973,7 +977,7 @@ namespace cl
             Value integer = float_first ? right : left;
             Value number = float_first ? left : right;
             Expected<double> converted =
-                bigint_to_double(native_cast<BigInt>(integer)->view());
+                bigint_to_double(thread, native_cast<BigInt>(integer)->view());
             if(converted.has_exception())
                 return Value::exception_marker();
             double value = native_cast<Float>(number)->value();
@@ -1648,8 +1652,8 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::Float};
         ClassObject *cls = ClassObject::make_builtin_class<Float>(
-            vm->get_or_create_interned_string_value(L"float"), 0, nullptr, 0,
-            vm->object_class(), SubclassPolicy::Allowed,
+            vm, vm->get_or_create_interned_string_value(L"float"), 0, nullptr,
+            0, vm->object_class(), SubclassPolicy::Allowed,
             immutable_shape_flags());
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Public);
@@ -1660,7 +1664,8 @@ namespace cl
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(1));
-        defaults.extract()->initialize_item_unchecked(0, Value::from_smi(0));
+        defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                      Value::from_smi(0));
         BuiltinIntrinsicMethod methods[] = {
             with_defaults(builtin_intrinsic_method(
                               L"__new__", native_float_new,
@@ -1798,16 +1803,18 @@ namespace cl
             vm, make_intrinsic_function(vm, helper), "creating float helper");
         unwrap_bootstrap_expected(
             vm,
-            module->set_own_property(interned_string(helper.name),
-                                     function.raw_value()),
+            module->set_own_property(
+                vm->get_default_thread(),
+                vm->get_or_create_interned_string_value(helper.name),
+                function.raw_value()),
             "installing float helper");
     }
 
     void install_float_python_methods(VirtualMachine *vm, ModuleObject *module)
     {
         ThreadState *thread = vm->get_default_thread();
-        Value function =
-            module->get_own_property(interned_string(L"_clover_float_fromhex"));
+        Value function = module->get_own_property(
+            vm->get_or_create_interned_string_value(L"_clover_float_fromhex"));
         if(!has_native_layout<Function>(function))
             fatal("missing float.fromhex Python method");
         StackRoot<TValue<ClassMethod>> method(
@@ -1815,8 +1822,10 @@ namespace cl
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
-        if(!vm->float_class()->define_own_property(interned_string(L"fromhex"),
-                                                   method.raw_value(), flags))
+        if(!vm->float_class()->define_own_property(
+               vm->get_default_thread(),
+               vm->get_or_create_interned_string_value(L"fromhex"),
+               method.raw_value(), flags))
             fatal("failed to install float.fromhex");
     }
 

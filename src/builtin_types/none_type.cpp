@@ -60,17 +60,17 @@ namespace cl
     {
         if(!self.is_none())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"NoneType.__str__ expects a NoneType receiver");
         }
-        return active_thread()->make_object_value<String>(L"None").raw_value();
+        return thread->make_object_value<String>(L"None").raw_value();
     }
 
     BuiltinClassDefinition make_none_type_class(VirtualMachine *vm)
     {
         ClassObject *cls = ClassObject::make_builtin_class(
-            vm->get_or_create_interned_string_value(L"NoneType"), 0, nullptr, 0,
-            vm->object_class(), NativeLayoutId::Invalid,
+            vm, vm->get_or_create_interned_string_value(L"NoneType"), 0,
+            nullptr, 0, vm->object_class(), NativeLayoutId::Invalid,
             SubclassPolicy::Disallowed, immutable_shape_flags());
         return builtin_class_definition(cls, BuiltinsVisibility::Internal);
     }

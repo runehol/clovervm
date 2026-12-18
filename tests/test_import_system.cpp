@@ -57,7 +57,8 @@ namespace
         bool stored = context.vm()
                           .sys_module()
                           .extract()
-                          ->set_own_property(path_name, Value::from_oop(path))
+                          ->set_own_property(context.thread(), path_name,
+                                             Value::from_oop(path))
                           .value();
         ASSERT_TRUE(stored);
     }
@@ -120,7 +121,8 @@ namespace
     void use_source_tree_python_path(test::VmTestContext &context)
     {
         List *path = make_sys_path(context);
-        path->append(module_name(context, L"tests/python").raw_value());
+        path->append(context.thread(),
+                     module_name(context, L"tests/python").raw_value());
         replace_sys_path(context, path);
     }
 }  // namespace
@@ -132,7 +134,8 @@ TEST(ImportSystem, FunctionsSnapshotTheDefiningModulesName)
     TemporaryImportRoot root;
     root.write_file(L"sample.py", "def make(): return lambda: 1\n");
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
     EXPECT_EQ(Value::True(), context.run_file(LR"(
 import sample
@@ -153,7 +156,8 @@ TEST(ImportSystem, SourceFinderFindsModuleFileOnSysPath)
     root.write_file(L"sample.py");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     std::optional<ModuleSpec> spec = find_source_module_spec(
@@ -175,7 +179,8 @@ TEST(ImportSystem, SourceFinderFindsPackageInitBeforeModuleFile)
     root.write_file(L"sample/__init__.py");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     std::optional<ModuleSpec> spec = find_source_module_spec(
@@ -199,7 +204,8 @@ TEST(ImportSystem, SourceFinderFindsNamespacePackageDirectory)
     std::filesystem::create_directories(root.path / L"sample");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     std::optional<ModuleSpec> spec = find_source_module_spec(
@@ -221,8 +227,9 @@ TEST(ImportSystem, SourceFinderIgnoresNonStringSysPathEntries)
     root.write_file(L"sample.py");
 
     List *path = make_sys_path(context);
-    path->append(Value::from_smi(1));
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(), Value::from_smi(1));
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     std::optional<ModuleSpec> spec = find_source_module_spec(
@@ -239,7 +246,8 @@ TEST(ImportSystem, SourceFinderReturnsEmptyForMissesAndDottedNames)
     TemporaryImportRoot root;
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     EXPECT_FALSE(find_source_module_spec(context.thread(),
@@ -340,7 +348,8 @@ del sys.modules['single_probe']
 sys.modules[Key()] = calls
 )");
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     StackRoot<TValue<String>> name(context.thread(),
@@ -379,7 +388,7 @@ True
     replace_sys_path(context, empty);
     StackHeapRoot<List> replacement(thread, make_sys_path(context));
     replacement->append(
-        module_name(context, root.path.wstring().c_str()).raw_value());
+        thread, module_name(context, root.path.wstring().c_str()).raw_value());
     struct Rewrite
     {
         List *original;
@@ -443,7 +452,8 @@ TEST(ImportSystem, ImportModuleAbsoluteReturnsSysModulesReplacementAfterExec)
                                        "sys.modules[\"replacement\"] = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     TValue<String> name = module_name(context, L"replacement");
@@ -460,7 +470,8 @@ TEST(ImportSystem, RemovedSysModulesEntryAfterExecutionRaisesImportError)
     TemporaryImportRoot root;
     root.write_file(L"removed.py", "import sys\ndel sys.modules['removed']\n");
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(thread,
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value result =
@@ -482,7 +493,8 @@ TEST(ImportSystem, ImportModuleAbsoluteInstallsPackagePath)
     root.write_file(L"pkg/__init__.py", "value = 12\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value imported =
@@ -512,7 +524,8 @@ TEST(ImportSystem, ImportModuleAbsoluteUsesCachedModuleWithoutReexecution)
     StackRoot<TValue<ModuleObject>> module(
         context.thread(), TValue<ModuleObject>::from_value_assumed(first));
     ASSERT_TRUE(module.extract()
-                    ->set_own_property(module_name(context, L"marker"),
+                    ->set_own_property(context.thread(),
+                                       module_name(context, L"marker"),
                                        Value::from_smi(99))
                     .value());
 
@@ -534,7 +547,8 @@ TEST(ImportSystem, ImportModuleAbsoluteAllowsSelfImportDuringExecution)
                                        "started = 2\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value imported = import_module_absolute(
@@ -557,7 +571,8 @@ TEST(ImportSystem, ImportModuleAbsoluteAllowsSelfStarImportDuringExecution)
                                        "started = 2\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value imported = import_module_absolute(
@@ -578,7 +593,8 @@ TEST(ImportSystem, ImportModuleAbsoluteLoadsDottedModuleAndBindsParentAttribute)
     root.write_file(L"pkg/mod.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value imported = import_module_absolute(context.thread(),
@@ -628,7 +644,8 @@ TEST(ImportSystem, ImportModuleAbsoluteRaisesWhenParentIsNotPackage)
     root.write_file(L"pkg.py", "value = 1\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     TValue<String> name = module_name(context, L"pkg.mod");
@@ -654,7 +671,8 @@ TEST(ImportSystem, ImportModuleAbsoluteRemovesModuleOnExecutionFailure)
     root.write_file(L"broken.py", "raise ValueError\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     TValue<String> name = module_name(context, L"broken");
@@ -679,7 +697,8 @@ TEST(ImportSystem, ImportModuleAbsoluteRemovesModuleOnCompileFailure)
     root.write_file(L"broken.py", "def nope(:\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     TValue<String> name = module_name(context, L"broken");
@@ -795,7 +814,8 @@ TEST(ImportSystem, BuiltinImportOfDottedModuleReturnsTopLevelPackage)
     root.write_file(L"pkg/mod.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value imported = context.run_file(L"__import__('pkg.mod')\n");
@@ -819,7 +839,8 @@ TEST(ImportSystem, BuiltinImportChecksFromlistAfterModuleExecution)
                     "import pkg\npkg.names.append('value')\nvalue = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(
@@ -871,7 +892,8 @@ TEST(ImportSystem, BuiltinImportRelativeUsesSpecParentWhenPackageIsNone)
     root.write_file(L"pkg/sibling.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(
@@ -893,7 +915,8 @@ TEST(ImportSystem, RelativeImportUsesSpecAfterModuleClearsPackage)
     root.write_file(L"pkg/sibling.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"import pkg.current\n"
@@ -911,7 +934,8 @@ TEST(ImportSystem, BuiltinImportRelativeUsesSpecParentWhenPackageIsMissing)
     root.write_file(L"pkg/sibling.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual =
@@ -979,7 +1003,8 @@ TEST(ImportSystem, ImportStatementLoadsDottedModuleAndStoresTopLevelBinding)
     root.write_file(L"pkg/mod.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value marker = context.run_file(L"import pkg.mod\n"
@@ -995,7 +1020,8 @@ TEST(ImportSystem, ModuleReprFormatsSourceModule)
     root.write_file(L"mod.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"import mod\n"
@@ -1015,7 +1041,8 @@ TEST(ImportSystem, SourceModuleExposesSpecAndLoader)
     root.write_file(L"mod.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual =
@@ -1040,7 +1067,8 @@ TEST(ImportSystem, SourcePackageExposesSpecSearchLocations)
     root.write_file(L"pkg/__init__.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(
@@ -1066,8 +1094,10 @@ TEST(ImportSystem, ImportStatementSupportsMultipleImportsAndAliases)
     root.write_file(L"pkg/mod.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
-    path->append(module_name(context, L"tests/python").raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, L"tests/python").raw_value());
     replace_sys_path(context, path);
 
     Value actual =
@@ -1085,7 +1115,8 @@ TEST(ImportSystem, ImportStatementExplicitAliasToHeadStoresLeafModule)
     root.write_file(L"pkg/mod.py", "value = 42\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"import pkg.mod as pkg\n"
@@ -1107,7 +1138,8 @@ TEST(ImportSystem, ImportStatementUsesParentPackagePathForChildLookup)
     root.write_file(L"childroot/mod.py", "value = 99\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, sysroot.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, sysroot.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value marker = context.run_file(L"import pkg.mod\n"
@@ -1123,7 +1155,8 @@ TEST(ImportSystem, ImportStatementLoadsDottedModuleThroughNamespacePackages)
     root.write_file(L"tests/python/arithmetic.py", "value = 37\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"import tests.python.arithmetic\n"
@@ -1139,7 +1172,8 @@ TEST(ImportSystem, ModuleReprFormatsNamespacePackage)
     root.write_file(L"tests/python/arithmetic.py", "value = 37\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"import tests.python.arithmetic\n"
@@ -1159,7 +1193,8 @@ TEST(ImportSystem, NamespacePackageExposesSpecAndLoader)
     root.write_file(L"tests/python/arithmetic.py", "value = 37\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual =
@@ -1185,7 +1220,8 @@ TEST(ImportSystem, FromImportLoadsModuleThroughNamespacePackages)
     root.write_file(L"tests/python/arithmetic.py", "value = 38\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"from tests.python import arithmetic\n"
@@ -1380,7 +1416,8 @@ TEST(ImportSystem, FromImportPreservesMissingTransitiveDependency)
                     "import missing_transitive_dependency_r2\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value imported = context.run_file(L"from pkg import child\n");
@@ -1402,7 +1439,8 @@ TEST(ImportSystem, FromImportMissingPackageChildRaisesImportError)
     root.write_file(L"pkg/__init__.py", "");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value imported = context.run_file(L"from pkg import child\n");
@@ -1425,7 +1463,8 @@ TEST(ImportSystem,
     root.write_file(L"pkg/__init__.py", "");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value package = context.run_file(L"import pkg\npkg\n");
@@ -1490,7 +1529,8 @@ TEST(ImportSystem, FromImportStarLoadsPublicNamesWithoutAll)
     root.write_file(L"mod.py", "public = 7\n_private = 9\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"from mod import *\n"
@@ -1513,7 +1553,8 @@ TEST(ImportSystem, FromImportStarUsesAll)
                                "public = 7\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"from mod import *\n"
@@ -1546,7 +1587,8 @@ __all__ = Names()
 public1 = 42
 )");
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     bool saw_names = false;
@@ -1586,7 +1628,8 @@ TEST(ImportSystem, FromImportStarMissingAllNameRaisesAttributeError)
     root.write_file(L"mod.py", "__all__ = (\"missing\",)\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value imported = context.run_file(L"from mod import *\n");
@@ -1609,7 +1652,8 @@ TEST(ImportSystem, FromImportStarAllCanImportPackageSubmodule)
     root.write_file(L"pkg/child.py", "value = 12\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"from pkg import *\n"
@@ -1625,7 +1669,8 @@ TEST(ImportSystem, FromImportStarRejectsBadAllItem)
     root.write_file(L"mod.py", "__all__ = (1,)\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value imported = context.run_file(L"from mod import *\n");
@@ -1681,7 +1726,8 @@ TEST(ImportSystem, RelativeFromImportLoadsSiblingModule)
     root.write_file(L"pkg/sibling.py", "value = 12\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"import pkg\n"
@@ -1698,7 +1744,8 @@ TEST(ImportSystem, RelativeFromImportLoadsSiblingModuleAttribute)
     root.write_file(L"pkg/sibling.py", "value = 13\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"import pkg\n"
@@ -1718,7 +1765,8 @@ TEST(ImportSystem, RelativeFromImportCanClimbToParentPackage)
                                        "value = sibling.value\n");
 
     List *path = make_sys_path(context);
-    path->append(module_name(context, root.path.wstring().c_str()).raw_value());
+    path->append(context.thread(),
+                 module_name(context, root.path.wstring().c_str()).raw_value());
     replace_sys_path(context, path);
 
     Value actual = context.run_file(L"import pkg.sub.mod\n"

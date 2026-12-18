@@ -59,18 +59,20 @@ namespace cl
             if(handle == 0)
             {
                 return Expected<Value>::raise_exception(
-                    L"TypeError", L"native extension value handle is null");
+                    ctx->thread, L"TypeError",
+                    L"native extension value handle is null");
             }
             Value value;
             if(!unwrap_extension_value(ctx, handle, value))
             {
-                return Expected<Value>::propagate_exception();
+                return Expected<Value>::propagate_exception(ctx->thread);
             }
             if(!has_native_layout<Bytes>(value) &&
                !has_native_layout<ByteArray>(value))
             {
                 return Expected<Value>::raise_exception(
-                    L"TypeError", L"a bytes-like object is required");
+                    ctx->thread, L"TypeError",
+                    L"a bytes-like object is required");
             }
             return Expected<Value>::ok(value);
         }
@@ -161,24 +163,26 @@ namespace cl
 
             StackRoot<TValue<List>> result(
                 ctx->thread, ctx->thread->make_object_value<List>());
-            result.extract()->reserve(dict->size());
+            result.extract()->reserve(ctx->thread, dict->size());
             for(Dict::EntryView entry: *dict)
             {
                 if(kind == DictSnapshotKind::Keys)
                 {
-                    result.extract()->append(entry.key);
+                    result.extract()->append(ctx->thread, entry.key);
                 }
                 else if(kind == DictSnapshotKind::Values)
                 {
-                    result.extract()->append(entry.value);
+                    result.extract()->append(ctx->thread, entry.value);
                 }
                 else
                 {
                     TValue<Tuple> item =
                         ctx->thread->make_object_value<Tuple>(2);
-                    item.extract()->initialize_item_unchecked(0, entry.key);
-                    item.extract()->initialize_item_unchecked(1, entry.value);
-                    result.extract()->append(item.raw_value());
+                    item.extract()->initialize_item_unchecked(ctx->thread, 0,
+                                                              entry.key);
+                    item.extract()->initialize_item_unchecked(ctx->thread, 1,
+                                                              entry.value);
+                    result.extract()->append(ctx->thread, item.raw_value());
                 }
             }
             return allocate_handle(ctx, result.raw_value());
@@ -285,7 +289,7 @@ extern "C" CL_EXPORT clover_handle clover_tuple_from_array(
         {
             return clover_propagate_error(ctx);
         }
-        tuple.extract()->initialize_item_unchecked(idx, item);
+        tuple.extract()->initialize_item_unchecked(ctx->thread, idx, item);
     }
     return cl::allocate_handle(ctx, tuple.raw_value());
 }
@@ -471,8 +475,8 @@ extern "C" CL_EXPORT clover_status clover_int_as_int64(clover_context *ctx,
 
     if(cl::has_native_layout<cl::BigInt>(unwrapped))
     {
-        cl::Expected<int64_t> result =
-            cl::bigint_to_int64(unwrapped.get_ptr<cl::BigInt>()->view());
+        cl::Expected<int64_t> result = cl::bigint_to_int64(
+            ctx->thread, unwrapped.get_ptr<cl::BigInt>()->view());
         if(result.has_exception())
         {
             return CLOVER_STATUS_ERROR;
@@ -518,7 +522,7 @@ extern "C" CL_EXPORT clover_status clover_int_as_uint64(clover_context *ctx,
         return cl::set_extension_api_error(ctx, L"TypeError",
                                            L"value cannot be converted to int");
     }
-    cl::Expected<uint64_t> result = cl::bigint_to_uint64(view);
+    cl::Expected<uint64_t> result = cl::bigint_to_uint64(ctx->thread, view);
     if(result.has_exception())
     {
         return CLOVER_STATUS_ERROR;
@@ -685,7 +689,7 @@ extern "C" CL_EXPORT clover_status clover_dict_check_exact(clover_context *ctx,
 extern "C" CL_EXPORT clover_handle clover_dict_new(clover_context *ctx)
 {
     return cl::allocate_handle(
-        ctx, ctx->thread->make_object_value<cl::Dict>().raw_value());
+        ctx, ctx->thread->make_object_value<cl::Dict>(ctx->thread).raw_value());
 }
 
 extern "C" CL_EXPORT clover_status clover_dict_clear(clover_context *ctx,
@@ -708,7 +712,7 @@ extern "C" CL_EXPORT clover_handle clover_dict_copy(clover_context *ctx,
     {
         return clover_propagate_error(ctx);
     }
-    return cl::allocate_handle(ctx, unwrapped->copy().raw_value());
+    return cl::allocate_handle(ctx, unwrapped->copy(ctx->thread).raw_value());
 }
 
 extern "C" CL_EXPORT clover_status clover_dict_size(clover_context *ctx,

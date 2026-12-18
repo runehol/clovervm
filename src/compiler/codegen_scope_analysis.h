@@ -86,7 +86,7 @@ namespace cl
     };
 
     Expected<CompilationScopeAnalysis>
-    analyze_compilation_scopes(const AstVector &av);
+    analyze_compilation_scopes(ThreadState *thread, const AstVector &av);
 
 }  // namespace cl
 

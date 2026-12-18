@@ -13,7 +13,8 @@ namespace cl
 {
     using CallTargetLookup = Expected<std::optional<CallTargetDescriptor>>;
 
-    static CallTargetLookup resolve_direct_call_target(Value callable)
+    static CallTargetLookup resolve_direct_call_target(ThreadState *thread,
+                                                       Value callable)
     {
         if(has_native_layout<Function>(callable))
         {
@@ -25,7 +26,7 @@ namespace cl
         {
             auto *cls = native_cast<ClassObject>(callable);
             ConstructorThunkLookup constructor =
-                CL_TRY(cls->get_or_create_constructor_thunk());
+                CL_TRY(cls->get_or_create_constructor_thunk(thread));
             if(constructor.is_found())
             {
                 return CallTargetLookup::ok(CallTargetDescriptor{
@@ -37,9 +38,9 @@ namespace cl
     }
 
     Expected<std::optional<CallTargetDescriptor>>
-    resolve_call_target(Value callable)
+    resolve_call_target(ThreadState *thread, Value callable)
     {
-        auto direct = CL_TRY(resolve_direct_call_target(callable));
+        auto direct = CL_TRY(resolve_direct_call_target(thread, callable));
         if(direct || !callable.is_ptr() ||
            has_native_layout<ClassObject>(callable))
         {
@@ -47,7 +48,7 @@ namespace cl
         }
 
         AttributeReadDescriptor lookup = resolve_special_method_read_descriptor(
-            callable, interned_string(L"__call__"));
+            thread, callable, interned_string(thread, L"__call__"));
         if(lookup.is_found() &&
            lookup.plan.kind == AttributeReadPlanKind::BindFunctionReceiver &&
            lookup.is_cacheable())
@@ -68,7 +69,8 @@ namespace cl
         StackRoot<> callable(&thread, initial_callable);
         while(true)
         {
-            auto direct = CL_TRY(resolve_direct_call_target(callable.value()));
+            auto direct =
+                CL_TRY(resolve_direct_call_target(&thread, callable.value()));
             if(direct)
             {
                 return Expected<ResolvedCallTarget>::ok({direct->function});
@@ -80,7 +82,8 @@ namespace cl
 
             AttributeReadDescriptor lookup =
                 resolve_special_method_read_descriptor(
-                    callable.value(), interned_string(L"__call__"));
+                    &thread, callable.value(),
+                    interned_string(&thread, L"__call__"));
             if(!lookup.is_found())
             {
                 break;
@@ -96,12 +99,13 @@ namespace cl
                 execute_attribute_read(thread, callable.value(), lookup);
             if(next.is_exception_marker())
             {
-                return Expected<ResolvedCallTarget>::propagate_exception();
+                return Expected<ResolvedCallTarget>::propagate_exception(
+                    &thread);
             }
             assert(!next.is_not_present());
             callable = next;
         }
         return Expected<ResolvedCallTarget>::raise_exception(
-            L"TypeError", L"object is not callable");
+            &thread, L"TypeError", L"object is not callable");
     }
 }  // namespace cl

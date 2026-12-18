@@ -9,7 +9,7 @@ namespace cl
     static Value native_tuple_iterator_iter(ThreadState *thread, Value self)
     {
         (void)CL_TRY(TValue<TupleIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"tuple_iterator.__iter__ expects a tuple_iterator receiver"));
         return self;
     }
@@ -18,7 +18,7 @@ namespace cl
     {
         TValue<TupleIterator> iterator_value =
             CL_TRY(TValue<TupleIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"tuple_iterator.__next__ expects a tuple_iterator receiver"));
         TupleIterator *iterator = iterator_value.extract();
         int64_t index_smi = iterator->index.extract();
@@ -28,7 +28,7 @@ namespace cl
         size_t index = static_cast<size_t>(index_smi);
         if(index >= static_cast<size_t>(length_smi))
         {
-            return active_thread()->set_pending_stop_iteration_no_value();
+            return thread->set_pending_stop_iteration_no_value();
         }
 
         iterator->index =
@@ -42,7 +42,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::TupleIterator};
         ClassObject *cls = ClassObject::make_builtin_class<TupleIterator>(
-            vm->get_or_create_interned_string_value(L"tuple_iterator"), 0,
+            vm, vm->get_or_create_interned_string_value(L"tuple_iterator"), 0,
             nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", native_tuple_iterator_iter),

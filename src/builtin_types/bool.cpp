@@ -30,7 +30,8 @@ namespace cl
     static Expected<TValue<Function>>
     make_bool_new_function(VirtualMachine *vm, TValue<String> name)
     {
-        Scope *scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(), scope,
                                name);
         code.configure_positional_function(2);  // cls, object
@@ -60,7 +61,8 @@ namespace cl
             CL_TRY(code.emit_return(0));
         }
         TValue<Tuple> defaults = vm->make_immortal_object_value<Tuple>(1);
-        defaults.extract()->initialize_item_unchecked(0, Value::False());
+        defaults.extract()->initialize_item_unchecked(vm->get_default_thread(),
+                                                      0, Value::False());
         TValue<CodeObject> object =
             TValue<CodeObject>::from_oop(CL_TRY(code.finalize()));
         return Expected<TValue<Function>>::ok(
@@ -76,10 +78,10 @@ namespace cl
     {
         if(!self.is_bool())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"bool.__str__ expects a bool receiver");
         }
-        return active_thread()
+        return thread
             ->make_object_value<String>(self == Value::True() ? L"True"
                                                               : L"False")
             .raw_value();
@@ -89,7 +91,7 @@ namespace cl
                                            ClassObject *int_class)
     {
         ClassObject *cls = ClassObject::make_builtin_class(
-            vm->get_or_create_interned_string_value(L"bool"), 0, nullptr, 0,
+            vm, vm->get_or_create_interned_string_value(L"bool"), 0, nullptr, 0,
             int_class, NativeLayoutId::Invalid, SubclassPolicy::Disallowed,
             immutable_shape_flags());
         return builtin_class_definition(cls, BuiltinsVisibility::Public);
@@ -114,7 +116,7 @@ namespace cl
         TValue<Function> new_function = unwrap_bootstrap_expected(
             vm, make_bool_new_function(vm, name), "creating bool.__new__");
         bool stored = vm->bool_class()->define_own_property(
-            name, new_function.raw_value(),
+            vm->get_default_thread(), name, new_function.raw_value(),
             descriptor_flag(DescriptorFlag::ReadOnly) |
                 descriptor_flag(DescriptorFlag::StableSlot));
         assert(stored);

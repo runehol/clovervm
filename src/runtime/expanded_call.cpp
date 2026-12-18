@@ -13,12 +13,13 @@
 
 namespace cl
 {
-    bool expanded_call_cached_plan_matches(const ExpandedCallCachedPlan &cached,
+    bool expanded_call_cached_plan_matches(ThreadState *thread,
+                                           const ExpandedCallCachedPlan &cached,
                                            uint32_t positional_count,
                                            TValue<Dict> keywords)
     {
         assert(keywords.extract()->get_shape() ==
-               active_thread()->get_exact_dict_string_key_shape());
+               thread->get_exact_dict_string_key_shape());
         if(cached.positional_count != positional_count ||
            cached.keyword_names.size() != keywords.extract()->size())
         {
@@ -36,13 +37,12 @@ namespace cl
         return true;
     }
 
-    std::unique_ptr<ExpandedCallCachedPlan>
-    make_expanded_call_cache_entry(uint32_t positional_count,
-                                   TValue<Dict> keywords,
-                                   ExpandedCallBindingPlan &&plan)
+    std::unique_ptr<ExpandedCallCachedPlan> make_expanded_call_cache_entry(
+        ThreadState *thread, uint32_t positional_count, TValue<Dict> keywords,
+        ExpandedCallBindingPlan &&plan)
     {
         assert(keywords.extract()->get_shape() ==
-               active_thread()->get_exact_dict_string_key_shape());
+               thread->get_exact_dict_string_key_shape());
         auto cached = std::make_unique<ExpandedCallCachedPlan>();
         cached->positional_count = positional_count;
         cached->keyword_names.reserve(keywords.extract()->size());
@@ -55,13 +55,12 @@ namespace cl
         return cached;
     }
 
-    Expected<ExpandedCallBindingPlan>
-    build_expanded_call_binding_plan(TValue<Function> function,
-                                     uint32_t positional_count,
-                                     TValue<Dict> keywords)
+    Expected<ExpandedCallBindingPlan> build_expanded_call_binding_plan(
+        ThreadState *thread, TValue<Function> function,
+        uint32_t positional_count, TValue<Dict> keywords)
     {
         assert(keywords.extract()->get_shape() ==
-               active_thread()->get_exact_dict_string_key_shape());
+               thread->get_exact_dict_string_key_shape());
 
         ExpandedCallBindingPlan plan;
         plan.keyword_destinations.reserve(keywords.extract()->size());
@@ -98,7 +97,7 @@ namespace cl
                 if(!signature.has_kwargs())
                 {
                     return Expected<ExpandedCallBindingPlan>::raise_exception(
-                        L"TypeError", L"invalid keyword argument");
+                        thread, L"TypeError", L"invalid keyword argument");
                 }
             }
             else
@@ -107,7 +106,7 @@ namespace cl
                 if(filled[destination])
                 {
                     return Expected<ExpandedCallBindingPlan>::raise_exception(
-                        L"TypeError", L"invalid keyword argument");
+                        thread, L"TypeError", L"invalid keyword argument");
                 }
                 filled[destination] = true;
                 matched_keyword = true;
@@ -119,7 +118,7 @@ namespace cl
            !signature.has_varargs())
         {
             return Expected<ExpandedCallBindingPlan>::raise_exception(
-                L"TypeError", L"wrong number of arguments");
+                thread, L"TypeError", L"wrong number of arguments");
         }
 
         for(uint32_t idx = 0; idx < signature.n_parameters; ++idx)
@@ -134,7 +133,7 @@ namespace cl
             if(!function.extract()->has_default_for_parameter(idx))
             {
                 return Expected<ExpandedCallBindingPlan>::raise_exception(
-                    L"TypeError", L"wrong number of arguments");
+                    thread, L"TypeError", L"wrong number of arguments");
             }
             plan.default_slots.push_back(idx);
         }
@@ -178,7 +177,7 @@ namespace cl
                         .value()
                         .extract()
                         ->initialize_item_unchecked(
-                            idx - positional_fills,
+                            thread, idx - positional_fills,
                             positional.item_unchecked(idx));
                 }
             }
@@ -192,8 +191,8 @@ namespace cl
         }
         else if(plan.kwargs_action == KwargsAction::BuildLeftovers)
         {
-            collector =
-                Optional<TValue<Dict>>::some(thread->make_object_value<Dict>());
+            collector = Optional<TValue<Dict>>::some(
+                thread->make_object_value<Dict>(thread));
             size_t keyword_idx = 0;
             for(Dict::EntryView entry: *keywords.extract())
             {
@@ -202,7 +201,7 @@ namespace cl
                    ExpandedCallBindingPlan::UnmatchedKeyword)
                 {
                     collector.value().value().extract()->string_keyed_insert(
-                        TValue<String>::from_value_unchecked(entry.key),
+                        thread, TValue<String>::from_value_unchecked(entry.key),
                         entry.value);
                 }
             }

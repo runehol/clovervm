@@ -421,10 +421,10 @@ namespace cl
     }
 
     [[nodiscard]] static Expected<void>
-    lookup_guarded_call_target(Value callable,
+    lookup_guarded_call_target(ThreadState *thread, Value callable,
                                std::optional<CallTargetDescriptor> &out)
     {
-        out = CL_TRY(resolve_call_target(callable));
+        out = CL_TRY(resolve_call_target(thread, callable));
         return Expected<void>::ok();
     }
 
@@ -640,11 +640,10 @@ namespace cl
         }
     }
 
-    static Expected<void>
-    reject_set_name_notifications_until_supported(Value *fp,
-                                                  CodeObject *body_code)
+    static Expected<void> reject_set_name_notifications_until_supported(
+        ThreadState *thread, Value *fp, CodeObject *body_code)
     {
-        TValue<String> set_name_name(interned_string(L"__set_name__"));
+        TValue<String> set_name_name(interned_string(thread, L"__set_name__"));
 
         Scope *local_scope = body_code->get_local_scope_ptr();
         for(uint32_t slot_idx = 0; slot_idx < local_scope->size(); ++slot_idx)
@@ -662,10 +661,10 @@ namespace cl
 
             Value callable;
             Value self;
-            if(load_method(value, set_name_name, callable, self))
+            if(load_method(thread, value, set_name_name, callable, self))
             {
                 return Expected<void>::raise_exception(
-                    L"TypeError",
+                    thread, L"TypeError",
                     L"__set_name__ notifications are not implemented yet");
             }
         }
@@ -705,16 +704,18 @@ namespace cl
             if(string_eq(name, thread->get_machine()->dunder_class_name()))
             {
                 return Expected<Value>::raise_exception(
-                    L"TypeError",
+                    thread, L"TypeError",
                     L"__class__ shadowing in class bodies is not supported");
             }
-            if(!CL_TRY(cls.extract()->set_own_property(name, value)))
+            if(!CL_TRY(cls.extract()->set_own_property(thread, name, value)))
             {
                 return Expected<Value>::raise_exception(
-                    L"TypeError", L"cannot set read-only class attribute");
+                    thread, L"TypeError",
+                    L"cannot set read-only class attribute");
             }
         }
-        CL_TRY(reject_set_name_notifications_until_supported(fp, body_code));
+        CL_TRY(reject_set_name_notifications_until_supported(thread, fp,
+                                                             body_code));
         return Expected<Value>::ok(Value::from_oop(cls.extract()));
     }
 
@@ -773,7 +774,8 @@ namespace cl
                 thread,
                 TValue<ClassObject>::from_oop(
                     thread->class_for_builtin_name(L"AssertionError")),
-                INTERP_TRY(TValue<String>::from_value_checked(accumulator))
+                INTERP_TRY(
+                    TValue<String>::from_value_checked(thread, accumulator))
                     .raw_value()));
         ExceptionalTarget target =
             resolve_exceptional_frame_exit(thread, fp, pc, code_object);
@@ -940,6 +942,7 @@ namespace cl
                           Value context)
     {
         [[maybe_unused]] bool ok = CL_TRY(raised.extract()->set_own_property(
+            thread,
             thread->get_machine()->get_or_create_interned_string_value(
                 L"__context__"),
             context));
@@ -1285,7 +1288,8 @@ namespace cl
     }
 
     [[nodiscard]] static Expected<void>
-    build_and_populate_positional_call_cache(FunctionCallInlineCache &cache,
+    build_and_populate_positional_call_cache(ThreadState *thread,
+                                             FunctionCallInlineCache &cache,
                                              const CallTargetDescriptor &target,
                                              uint32_t n_args)
     {
@@ -1295,7 +1299,7 @@ namespace cl
                n_bound_args))
         {
             return Expected<void>::raise_exception(
-                L"TypeError", L"wrong number of arguments");
+                thread, L"TypeError", L"wrong number of arguments");
         }
         populate_function_call_cache(cache, target, n_args, n_bound_args);
         return Expected<void>::ok();
@@ -1349,8 +1353,9 @@ namespace cl
     }
 
     static Expected<void> build_and_populate_keyword_call_cache(
-        KeywordCallInlineCache &cache, const CallTargetDescriptor &target,
-        Value keyword_names_value, uint32_t n_pos_args, uint32_t n_kw_args)
+        ThreadState *thread, KeywordCallInlineCache &cache,
+        const CallTargetDescriptor &target, Value keyword_names_value,
+        uint32_t n_pos_args, uint32_t n_kw_args)
     {
         KeywordCallInlineCache candidate;
         TValue<Function> fun = target.function;
@@ -1362,7 +1367,7 @@ namespace cl
            !signature.has_varargs())
         {
             return Expected<void>::raise_exception(
-                L"TypeError", L"wrong number of arguments");
+                thread, L"TypeError", L"wrong number of arguments");
         }
 
         TValue<Tuple> keyword_names =
@@ -1392,7 +1397,7 @@ namespace cl
                    keyword_name)
                 {
                     return Expected<void>::raise_exception(
-                        L"TypeError", L"invalid keyword argument");
+                        thread, L"TypeError", L"invalid keyword argument");
                 }
             }
 
@@ -1412,7 +1417,7 @@ namespace cl
                 if(!signature.has_kwargs())
                 {
                     return Expected<void>::raise_exception(
-                        L"TypeError", L"invalid keyword argument");
+                        thread, L"TypeError", L"invalid keyword argument");
                 }
                 keyword_dest_regs[kw_idx] = KeywordDestKwargsDict;
                 continue;
@@ -1420,7 +1425,7 @@ namespace cl
             if(filled[parameter_idx])
             {
                 return Expected<void>::raise_exception(
-                    L"TypeError", L"invalid keyword argument");
+                    thread, L"TypeError", L"invalid keyword argument");
             }
 
             filled[parameter_idx] = true;
@@ -1449,7 +1454,7 @@ namespace cl
             if(!function->has_default_for_parameter(parameter_idx))
             {
                 return Expected<void>::raise_exception(
-                    L"TypeError", L"wrong number of arguments");
+                    thread, L"TypeError", L"wrong number of arguments");
             }
         }
 
@@ -1529,10 +1534,10 @@ namespace cl
         }
 
         TValue<Tuple> tuple = thread->make_object_value<Tuple>(args.size());
-        tuple.extract()->initialize_item_unchecked(0, args.receiver);
+        tuple.extract()->initialize_item_unchecked(thread, 0, args.receiver);
         for(uint32_t i = 0; i < args.count; ++i)
         {
-            tuple.extract()->initialize_item_unchecked(i + 1,
+            tuple.extract()->initialize_item_unchecked(thread, i + 1,
                                                        args.first[-int32_t(i)]);
         }
         return tuple;
@@ -1551,19 +1556,22 @@ namespace cl
         {
             if(index > 0)
             {
-                tuple.extract()->initialize_item_unchecked(--index, second);
+                tuple.extract()->initialize_item_unchecked(thread, --index,
+                                                           second);
             }
         }
         if constexpr(Count >= 1)
         {
             if(index > 0)
             {
-                tuple.extract()->initialize_item_unchecked(--index, first);
+                tuple.extract()->initialize_item_unchecked(thread, --index,
+                                                           first);
             }
         }
         if(index > 0)
         {
-            tuple.extract()->initialize_item_unchecked(--index, receiver);
+            tuple.extract()->initialize_item_unchecked(thread, --index,
+                                                       receiver);
         }
         return tuple;
     }
@@ -1597,7 +1605,7 @@ namespace cl
 
     static ALWAYSINLINE TValue<Dict> make_kwargs_argument(ThreadState *thread)
     {
-        return thread->make_object_value<Dict>();
+        return thread->make_object_value<Dict>(thread);
     }
 
     static ALWAYSINLINE void store_kwargs_argument(Value *new_fp,
@@ -1734,7 +1742,8 @@ namespace cl
     {
         FunctionCallInlineCache local_cache;
         CL_TRY(build_and_populate_positional_call_cache(
-            local_cache, CallTargetDescriptor{function, {}}, args.size()));
+            thread, local_cache, CallTargetDescriptor{function, {}},
+            args.size()));
         return Expected<DispatchTableEntry>::ok(
             enter_positional_call_from_cache(accumulator, thread, fp, pc,
                                              dispatch, code_object, local_cache,
@@ -1778,6 +1787,7 @@ namespace cl
                     if(cache.keyword_dest_regs[idx] == KeywordDestKwargsDict)
                     {
                         kwargs->string_keyed_insert(
+                            thread,
                             TValue<String>::from_value_unchecked(
                                 names.extract()->item_unchecked(idx)),
                             fp[first_kw_value_reg - int32_t(idx)]);
@@ -1848,7 +1858,7 @@ namespace cl
         if(unlikely(keywords.extract()->get_shape() !=
                     thread->get_exact_dict_string_key_shape()))
         {
-            return Expected<void>::raise_exception(L"TypeError",
+            return Expected<void>::raise_exception(thread, L"TypeError",
                                                    L"keywords must be strings");
         }
 
@@ -1867,8 +1877,9 @@ namespace cl
         }
         else if(CacheUse == ExpandedCallCacheUse::CallSite &&
                 cache.binding_plan != nullptr &&
-                expanded_call_cached_plan_matches(
-                    *cache.binding_plan, uint32_t(positional.size()), keywords))
+                expanded_call_cached_plan_matches(thread, *cache.binding_plan,
+                                                  uint32_t(positional.size()),
+                                                  keywords))
         {
             apply_expanded_call_binding_plan(thread, function.value(),
                                              positional, keywords,
@@ -1878,13 +1889,15 @@ namespace cl
         {
             ExpandedCallBindingPlan plan =
                 CL_TRY(build_expanded_call_binding_plan(
-                    function.value(), uint32_t(positional.size()), keywords));
+                    thread, function.value(), uint32_t(positional.size()),
+                    keywords));
             const ExpandedCallBindingPlan *binding_plan = &plan;
             if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
             {
                 assert(cache.guard.kind != CallTargetGuardKind::Empty);
                 cache.binding_plan = make_expanded_call_cache_entry(
-                    uint32_t(positional.size()), keywords, std::move(plan));
+                    thread, uint32_t(positional.size()), keywords,
+                    std::move(plan));
                 binding_plan = &cache.binding_plan->plan;
             }
             apply_expanded_call_binding_plan(thread, function.value(),
@@ -2884,7 +2897,7 @@ namespace cl
         assert(plan.next_shape != nullptr);
         assert(plan.storage_kind == StorageKind::Inline);
         Object *object = receiver.get_ptr<Object>();
-        object->set_shape(plan.next_shape);
+        object->set_shape(thread, plan.next_shape);
         object->write_empty_storage_location(thread, plan.storage_location(),
                                              value);
     }
@@ -2896,7 +2909,7 @@ namespace cl
         assert(receiver.is_ptr());
         assert(plan.next_shape != nullptr);
         Object *object = receiver.get_ptr<Object>();
-        object->set_shape(plan.next_shape);
+        object->set_shape(thread, plan.next_shape);
         object->write_storage_location(thread, plan.storage_location(),
                                        Value::not_present());
     }
@@ -2957,7 +2970,7 @@ namespace cl
                               CodeObject *&code_object, Value &accumulator,
                               Value getter, uint32_t instr_len)
     {
-        auto cached_target = CL_TRY(resolve_call_target(getter));
+        auto cached_target = CL_TRY(resolve_call_target(thread, getter));
         ResolvedCallTarget target =
             cached_target
                 ? ResolvedCallTarget{cached_target->function,
@@ -3025,7 +3038,7 @@ namespace cl
         AttributeReadInlineCache &cache =
             code_object->inline_caches.attribute_read_caches[cache_idx];
         AttributeReadDescriptor descriptor =
-            resolve_attr_value_read_descriptor(receiver, attr_name);
+            resolve_attr_value_read_descriptor(thread, receiver, attr_name);
         if(!descriptor.is_found())
         {
             MUSTTAIL return attribute_error(ARGS);
@@ -3073,7 +3086,7 @@ namespace cl
             if(descriptor.generic_getter.is_not_present())
             {
                 DescriptorGetCall call =
-                    prepare_descriptor_get_call(receiver, descriptor);
+                    prepare_descriptor_get_call(thread, receiver, descriptor);
                 auto function =
                     TValue<Function>::from_value_assumed(call.getter);
                 Value args[] = {call.owner, call.object, call.descriptor};
@@ -3144,7 +3157,7 @@ namespace cl
                             receiver, accumulator);
                         if(value.is_exception_marker())
                         {
-                            return Expected<void>::propagate_exception();
+                            return Expected<void>::propagate_exception(thread);
                         }
                         return Expected<void>::ok();
                     }
@@ -3168,7 +3181,7 @@ namespace cl
         AttributeMutationInlineCache &cache =
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
         AttributeWriteDescriptor descriptor =
-            resolve_attr_write_descriptor(receiver, attr_name);
+            resolve_attr_write_descriptor(thread, receiver, attr_name);
         if(descriptor.is_found())
         {
             if(descriptor.plan.is_descriptor_set())
@@ -3198,7 +3211,7 @@ namespace cl
             {
                 // Destroy the nontrivial Expected before either MUSTTAIL edge.
                 Expected<bool> result = store_attr_from_plan(
-                    receiver, descriptor.plan, accumulator);
+                    thread, receiver, descriptor.plan, accumulator);
                 has_exception = result.has_exception();
                 if(!has_exception)
                 {
@@ -3226,7 +3239,7 @@ namespace cl
                receiver_shape->allows_attribute_add_delete())
             {
                 Shape *next_shape = receiver_shape->derive_transition(
-                    attr_name, ShapeTransitionVerb::Add);
+                    thread, attr_name, ShapeTransitionVerb::Add);
                 StorageLocation storage_location =
                     next_shape->resolve_present_property(attr_name);
                 assert(storage_location.is_found());
@@ -3238,15 +3251,16 @@ namespace cl
                     ValidityCell *lookup_validity_cell =
                         receiver_object->get_shape()
                             ->get_class()
-                            ->get_or_create_mro_shape_and_contents_validity_cell();
+                            ->get_or_create_mro_shape_and_contents_validity_cell(
+                                thread);
                     cache.populate(receiver, plan, lookup_validity_cell);
                     store_attr_add_own_property_inline_fast(
                         thread, receiver, cache.plan, accumulator);
                     COMPLETE();
                 }
             }
-            if(likely(
-                   receiver_object->add_own_property(attr_name, accumulator)))
+            if(likely(receiver_object->add_own_property(thread, attr_name,
+                                                        accumulator)))
             {
                 COMPLETE();
             }
@@ -3266,7 +3280,7 @@ namespace cl
         AttributeMutationInlineCache &cache =
             code_object->inline_caches.attribute_mutation_caches[cache_idx];
         AttributeDeleteDescriptor descriptor =
-            resolve_attr_delete_descriptor(receiver, attr_name);
+            resolve_attr_delete_descriptor(thread, receiver, attr_name);
         if(descriptor.is_found())
         {
             if(descriptor.is_cacheable())
@@ -3280,7 +3294,7 @@ namespace cl
                     receiver));
                 COMPLETE();
             }
-            delete_attr_from_plan(receiver, descriptor.plan);
+            delete_attr_from_plan(thread, receiver, descriptor.plan);
             COMPLETE();
         }
         MUSTTAIL return attribute_error(ARGS);
@@ -3516,7 +3530,7 @@ namespace cl
         ModuleGlobalReadInlineCache &cache =
             code_object->inline_caches.module_global_read_caches[cache_idx];
         ModuleGlobalReadDescriptor descriptor =
-            resolve_module_global_read_descriptor(module, name);
+            resolve_module_global_read_descriptor(thread, module, name);
         if(descriptor.is_cacheable())
         {
             cache.populate(descriptor);
@@ -3554,7 +3568,7 @@ namespace cl
         ModuleGlobalMutationInlineCache &cache =
             code_object->inline_caches.module_global_mutation_caches[cache_idx];
         ModuleGlobalWriteDescriptor descriptor =
-            resolve_module_global_write_descriptor(module, name);
+            resolve_module_global_write_descriptor(thread, module, name);
         if(unlikely(!descriptor.is_found()))
         {
             MUSTTAIL return module_global_assignment_error(ARGS);
@@ -3563,8 +3577,8 @@ namespace cl
         {
             cache.populate(descriptor);
         }
-        bool stored =
-            store_module_global_from_plan(module, descriptor.plan, accumulator);
+        bool stored = store_module_global_from_plan(
+            thread, module, descriptor.plan, accumulator);
         if(unlikely(!stored))
         {
             MUSTTAIL return module_global_assignment_error(ARGS);
@@ -3595,12 +3609,13 @@ namespace cl
             code_object->constant_table[name_idx].value());
         ModuleObject *module = code_object->get_defining_module().extract();
         ModuleGlobalDeleteDescriptor descriptor =
-            resolve_module_global_delete_descriptor(module, name);
+            resolve_module_global_delete_descriptor(thread, module, name);
         if(unlikely(!descriptor.is_found()))
         {
             MUSTTAIL return module_global_name_error(ARGS);
         }
-        bool deleted = delete_module_global_from_plan(module, descriptor.plan);
+        bool deleted =
+            delete_module_global_from_plan(thread, module, descriptor.plan);
         if(unlikely(!deleted))
         {
             MUSTTAIL return module_global_name_error(ARGS);
@@ -3692,8 +3707,8 @@ namespace cl
             bool has_exception;
             {
                 // Destroy the nontrivial Expected before either MUSTTAIL edge.
-                Expected<bool> result =
-                    store_attr_from_plan(receiver, cache.plan, accumulator);
+                Expected<bool> result = store_attr_from_plan(
+                    thread, receiver, cache.plan, accumulator);
                 has_exception = result.has_exception();
                 if(!has_exception)
                 {
@@ -4547,8 +4562,8 @@ namespace cl
     static INTERP_CC Value op_canonicalize_hash(PARAMS)
     {
         START(1);
-        accumulator =
-            INTERP_TRY(canonicalize_hash_result(accumulator)).raw_value();
+        accumulator = INTERP_TRY(canonicalize_hash_result(thread, accumulator))
+                          .raw_value();
         COMPLETE();
     }
 
@@ -4771,7 +4786,7 @@ namespace cl
         int8_t receiver_reg = pc[1];
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::resize_for_insert(
-            fp[receiver_reg].get_ptr<Dict>());
+            thread, fp[receiver_reg].get_ptr<Dict>());
         COMPLETE();
     }
 
@@ -4804,7 +4819,7 @@ namespace cl
         assert(fp[first_tombstone_idx_reg].is_smi());
         assert(fp[hash_reg].is_smi());
         TrustedDictBytecodeAccess::insert_new(
-            fp[receiver_reg].get_ptr<Dict>(),
+            thread, fp[receiver_reg].get_ptr<Dict>(),
             static_cast<size_t>(fp[hash_idx_reg].get_smi()),
             fp[first_tombstone_idx_reg].get_smi(),
             TValue<SMI>::from_value_unchecked(fp[hash_reg]), fp[key_reg],
@@ -4823,7 +4838,7 @@ namespace cl
         assert(fp[entry_idx_reg].is_smi());
         assert(fp[entry_idx_reg].get_smi() >= 0);
         TrustedDictBytecodeAccess::overwrite_entry(
-            fp[receiver_reg].get_ptr<Dict>(),
+            thread, fp[receiver_reg].get_ptr<Dict>(),
             static_cast<int32_t>(fp[entry_idx_reg].get_smi()), fp[value_reg]);
         accumulator = Value::None();
         COMPLETE();
@@ -4838,7 +4853,7 @@ namespace cl
         assert(fp[hash_idx_reg].is_smi());
         assert(fp[hash_idx_reg].get_smi() >= 0);
         TrustedDictBytecodeAccess::delete_entry(
-            fp[receiver_reg].get_ptr<Dict>(),
+            thread, fp[receiver_reg].get_ptr<Dict>(),
             static_cast<size_t>(fp[hash_idx_reg].get_smi()));
         accumulator = Value::None();
         COMPLETE();
@@ -4854,7 +4869,7 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"__bool__ should return bool");
         }
-        auto length = validate_length_result(result);
+        auto length = validate_length_result(thread, result);
         if(length.has_exception())
             return Value::exception_marker();
         return length.value() != 0 ? Value::True() : Value::False();
@@ -5237,10 +5252,11 @@ namespace cl
         int8_t reg = pc[1];
         uint8_t n_items = pc[2];
 
-        TValue<List> list = thread->make_object_value<List>(n_items);
+        TValue<List> list = thread->make_object_value<List>(thread, n_items);
         for(uint8_t idx = 0; idx < n_items; ++idx)
         {
-            list.extract()->set_item_unchecked(idx, fp[reg - int8_t(idx)]);
+            list.extract()->set_item_unchecked(thread, idx,
+                                               fp[reg - int8_t(idx)]);
         }
         accumulator = list.raw_value();
 
@@ -5255,7 +5271,7 @@ namespace cl
         List *builder = fp[reg].get_ptr<List>();
         assert(builder->get_shape() ==
                thread->get_machine()->list_class()->get_instance_root_shape());
-        builder->append(accumulator);
+        builder->append(thread, accumulator);
         COMPLETE();
     }
 
@@ -5274,7 +5290,7 @@ namespace cl
             if(is_exact_string(thread, fp[key_reg]))
             {
                 bool inserted = dict->string_keyed_insert_if_absent(
-                    TValue<String>::from_value_unchecked(fp[key_reg]),
+                    thread, TValue<String>::from_value_unchecked(fp[key_reg]),
                     fp[value_reg]);
                 fp[result_reg] = inserted ? Value::True() : Value::False();
                 accumulator = Value::True();
@@ -5335,14 +5351,15 @@ namespace cl
         }
         if(copy_source)
         {
-            fp[dict_reg] = accumulator.get_ptr<Dict>()->copy().raw_value();
+            fp[dict_reg] =
+                accumulator.get_ptr<Dict>()->copy(thread).raw_value();
             accumulator = Value::None();
             START(3);
             COMPLETE();
         }
         // Install the fresh destination before callbacks; normal helper returns
         // produce None in the accumulator without a result-store continuation.
-        fp[dict_reg] = thread->make_object_value<Dict>().raw_value();
+        fp[dict_reg] = thread->make_object_value<Dict>(thread).raw_value();
         Value args[] = {accumulator, fp[dict_reg], fp[callable_reg]};
         TValue<Function> function =
             exact_general
@@ -5373,7 +5390,7 @@ namespace cl
         {
             Optional<TValue<String>> duplicate =
                 destination->merge_string_keyed_unique(
-                    accumulator.get_ptr<Dict>());
+                    thread, accumulator.get_ptr<Dict>());
             if(duplicate.has_value())
             {
                 accumulator = raise_duplicate_call_keyword(
@@ -5412,7 +5429,8 @@ namespace cl
         if(destination->get_shape() ==
            thread->get_exact_dict_string_key_shape())
         {
-            if(!destination->string_keyed_insert_if_absent(key, fp[value_reg]))
+            if(!destination->string_keyed_insert_if_absent(thread, key,
+                                                           fp[value_reg]))
             {
                 accumulator =
                     raise_duplicate_call_keyword(thread, fp[callable_reg], key);
@@ -5448,14 +5466,14 @@ namespace cl
             source.is_ptr() ? source.get_ptr<Object>()->get_shape() : nullptr;
         if(source_shape == thread->get_exact_tuple_shape())
         {
-            builder->extend_from_tuple(source.get_ptr<Tuple>());
+            builder->extend_from_tuple(thread, source.get_ptr<Tuple>());
             accumulator = Value::None();
             START(2);
             COMPLETE();
         }
         if(source_shape == thread->get_exact_list_shape())
         {
-            builder->extend_from_list(source.get_ptr<List>());
+            builder->extend_from_list(thread, source.get_ptr<List>());
             accumulator = Value::None();
             START(2);
             COMPLETE();
@@ -5591,7 +5609,8 @@ namespace cl
         // Insertion may execute __hash__ or __eq__ and run reclamation. The
         // inputs are in the published caller frame, but the partial dictionary
         // is not in that frame or the accumulator yet.
-        StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+        StackRoot<TValue<Dict>> dict(thread,
+                                     thread->make_object_value<Dict>(thread));
         for(uint8_t idx = 0; idx < n_items; ++idx)
         {
             Value key = fp[int32_t(reg) - int32_t(idx) * 2];
@@ -5782,14 +5801,14 @@ namespace cl
         {
             uint8_t keyword_names_idx = pc[method ? 5 : 6];
             CL_TRY(build_and_populate_keyword_call_cache(
-                named, binding,
+                thread, named, binding,
                 code_object->constant_table[keyword_names_idx].value(),
                 n_args + has_receiver, pc[method ? 4 : 5]));
         }
         else
         {
             CL_TRY(build_and_populate_positional_call_cache(
-                positional, binding, n_args + has_receiver));
+                thread, positional, binding, n_args + has_receiver));
         }
 
         PositionalCallArguments args{fp + first_arg_reg - (method ? 1 : 0),
@@ -5856,13 +5875,13 @@ namespace cl
         FunctionCallInlineCache &cache =
             code_object->inline_caches.function_call_caches[pc[4]];
         std::optional<CallTargetDescriptor> target;
-        INTERP_TRY(lookup_guarded_call_target(callable, target));
+        INTERP_TRY(lookup_guarded_call_target(thread, callable, target));
         if(!target)
         {
             MUSTTAIL return op_call_generic<Bytecode::CallPositional>(ARGS);
         }
-        INTERP_TRY(
-            build_and_populate_positional_call_cache(cache, *target, n_args));
+        INTERP_TRY(build_and_populate_positional_call_cache(thread, cache,
+                                                            *target, n_args));
         MUSTTAIL return op_call_positional_cached(ARGS);
     }
 
@@ -5988,7 +6007,7 @@ namespace cl
             code_object->inline_caches.expanded_call_caches[pc[4]];
         if(!cache.guard.matches(callable))
         {
-            auto target = CL_TRY(resolve_call_target(callable));
+            auto target = CL_TRY(resolve_call_target(thread, callable));
             if(!target)
             {
                 assert(receiver.is_not_present());
@@ -6053,13 +6072,13 @@ namespace cl
         KeywordCallInlineCache &cache =
             code_object->inline_caches.keyword_call_caches[pc[7]];
         std::optional<CallTargetDescriptor> target;
-        INTERP_TRY(lookup_guarded_call_target(callable, target));
+        INTERP_TRY(lookup_guarded_call_target(thread, callable, target));
         if(!target)
         {
             MUSTTAIL return op_call_generic<Bytecode::CallKeyword>(ARGS);
         }
         INTERP_TRY(build_and_populate_keyword_call_cache(
-            cache, *target, keyword_names, n_pos_args, n_kw_args));
+            thread, cache, *target, keyword_names, n_pos_args, n_kw_args));
         MUSTTAIL return op_call_keyword_cached(ARGS);
     }
 
@@ -6128,13 +6147,14 @@ namespace cl
                         !cache.guard.matches(callable)))
             {
                 std::optional<CallTargetDescriptor> target;
-                INTERP_TRY(lookup_guarded_call_target(callable, target));
+                INTERP_TRY(
+                    lookup_guarded_call_target(thread, callable, target));
                 if(!target)
                 {
                     MUSTTAIL return op_call_generic<Op>(ARGS);
                 }
                 INTERP_TRY(build_and_populate_positional_call_cache(
-                    cache, *target, n_args));
+                    thread, cache, *target, n_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
             jit_entry = enter_positional_call_from_cache(
@@ -6155,13 +6175,14 @@ namespace cl
                 Value keyword_names =
                     code_object->constant_table[keyword_names_idx].value();
                 std::optional<CallTargetDescriptor> target;
-                INTERP_TRY(lookup_guarded_call_target(callable, target));
+                INTERP_TRY(
+                    lookup_guarded_call_target(thread, callable, target));
                 if(!target)
                 {
                     MUSTTAIL return op_call_generic<Op>(ARGS);
                 }
                 INTERP_TRY(build_and_populate_keyword_call_cache(
-                    cache, *target, keyword_names, n_args, n_kw_args));
+                    thread, cache, *target, keyword_names, n_args, n_kw_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
             jit_entry = enter_function_frame_from_keyword_args(
@@ -6332,7 +6353,8 @@ namespace cl
         Value callable;
         Value self;
         AttributeReadDescriptor descriptor =
-            resolve_special_method_read_descriptor(receiver, method_name);
+            resolve_special_method_read_descriptor(thread, receiver,
+                                                   method_name);
         MethodCallTargetStatus target_status =
             prepare_method_call_target_from_descriptor(receiver, descriptor,
                                                        callable, self);
@@ -7042,7 +7064,7 @@ namespace cl
         else
         {
             TValue<SMI> stop = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 1], L"range() arguments must be integers"));
+                thread, fp[reg - 1], L"range() arguments must be integers"));
             fp[reg] = Value::from_smi(0);
             fp[reg - 1] = stop.raw_value();
         }
@@ -7064,9 +7086,9 @@ namespace cl
         else
         {
             TValue<SMI> start = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 1], L"range() arguments must be integers"));
+                thread, fp[reg - 1], L"range() arguments must be integers"));
             TValue<SMI> stop = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 2], L"range() arguments must be integers"));
+                thread, fp[reg - 2], L"range() arguments must be integers"));
             fp[reg] = start.raw_value();
             fp[reg - 1] = stop.raw_value();
         }
@@ -7088,11 +7110,11 @@ namespace cl
         else
         {
             TValue<SMI> start = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 1], L"range() arguments must be integers"));
+                thread, fp[reg - 1], L"range() arguments must be integers"));
             TValue<SMI> stop = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 2], L"range() arguments must be integers"));
+                thread, fp[reg - 2], L"range() arguments must be integers"));
             TValue<SMI> step = INTERP_TRY(try_intlike_value_to_smi(
-                fp[reg - 3], L"range() arguments must be integers"));
+                thread, fp[reg - 3], L"range() arguments must be integers"));
             if(unlikely(step.extract() == 0))
             {
                 MUSTTAIL return range_zero_step_error(ARGS);

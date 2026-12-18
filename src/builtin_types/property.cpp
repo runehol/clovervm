@@ -10,10 +10,11 @@
 
 namespace cl
 {
-    static Expected<TValue<Property>> property_receiver(Value self)
+    static Expected<TValue<Property>> property_receiver(ThreadState *thread,
+                                                        Value self)
     {
         return TValue<Property>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"property method requires a property receiver");
     }
 
@@ -29,14 +30,15 @@ namespace cl
         return thread->make_internal_value<Property>(cls).raw_value();
     }
 
-    [[nodiscard]] static Expected<void> write_property_doc(Property *property,
-                                                           Value doc)
+    [[nodiscard]] static Expected<void>
+    write_property_doc(ThreadState *thread, Property *property, Value doc)
     {
-        if(!CL_TRY(
-               property->set_own_property(interned_string(L"__doc__"), doc)))
+        if(!CL_TRY(property->set_own_property(
+               thread, interned_string(thread, L"__doc__"), doc)))
         {
             return Expected<void>::raise_exception(
-                L"SystemError", L"could not write property __doc__ slot");
+                thread, L"SystemError",
+                L"could not write property __doc__ slot");
         }
         return Expected<void>::ok();
     }
@@ -45,52 +47,52 @@ namespace cl
                                                Value fget, Value fset,
                                                Value fdel)
     {
-        Property *property = CL_TRY(property_receiver(self)).extract();
+        Property *property = CL_TRY(property_receiver(thread, self)).extract();
         ensure_write_barrier(thread, property);
         property->fget = fget;
         property->fset = fset;
         property->fdel = fdel;
-        CL_TRY(write_property_doc(property, Value::None()));
+        CL_TRY(write_property_doc(thread, property, Value::None()));
         property->doc_from_getter = TValue<Bool>::False();
         return Value::None();
     }
 
-    [[nodiscard]] static Value set_doc(ThreadState *, Value self, Value doc,
-                                       Value from_getter)
+    [[nodiscard]] static Value set_doc(ThreadState *thread, Value self,
+                                       Value doc, Value from_getter)
     {
-        Property *property = CL_TRY(property_receiver(self)).extract();
-        CL_TRY(write_property_doc(property, doc));
+        Property *property = CL_TRY(property_receiver(thread, self)).extract();
+        CL_TRY(write_property_doc(thread, property, doc));
         property->doc_from_getter =
             TValue<Bool>::from_value_assumed(from_getter);
         return Value::None();
     }
 
     template <Member<Value> Property::*Accessor>
-    [[nodiscard]] static Value read_accessor(ThreadState *, Value self)
+    [[nodiscard]] static Value read_accessor(ThreadState *thread, Value self)
     {
-        Property *property = CL_TRY(property_receiver(self)).extract();
+        Property *property = CL_TRY(property_receiver(thread, self)).extract();
         return (property->*Accessor).raw_value();
     }
 
     [[nodiscard]] static Value copy_state(ThreadState *thread, Value self)
     {
-        auto property = CL_TRY(property_receiver(self));
+        auto property = CL_TRY(property_receiver(thread, self));
         auto result = thread->make_object_value<Tuple>(5);
         Property *object = property.extract();
         result.extract()->initialize_item_unchecked(
-            0, Value::from_oop(object->get_shape()->get_class()));
-        result.extract()->initialize_item_unchecked(1,
+            thread, 0, Value::from_oop(object->get_shape()->get_class()));
+        result.extract()->initialize_item_unchecked(thread, 1,
                                                     object->fget.raw_value());
-        result.extract()->initialize_item_unchecked(2,
+        result.extract()->initialize_item_unchecked(thread, 2,
                                                     object->fset.raw_value());
-        result.extract()->initialize_item_unchecked(3,
+        result.extract()->initialize_item_unchecked(thread, 3,
                                                     object->fdel.raw_value());
         Value doc = object->doc.raw_value();
         if(doc.is_not_present() || object->doc_from_getter.value().extract())
         {
             doc = Value::None();
         }
-        result.extract()->initialize_item_unchecked(4, doc);
+        result.extract()->initialize_item_unchecked(thread, 4, doc);
         return result.raw_value();
     }
 
@@ -98,21 +100,21 @@ namespace cl
     {
         static constexpr NativeLayoutId layouts[] = {NativeLayoutId::Property};
         ClassObject *cls = ClassObject::make_builtin_class<Property>(
-            vm->get_or_create_interned_string_value(L"property"),
+            vm, vm->get_or_create_interned_string_value(L"property"),
             Property::kPredefinedInlineSlotCount, nullptr, 0,
             vm->object_class(), SubclassPolicy::Allowed);
         constexpr DescriptorFlags accessor_flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
-        BuiltinInstanceShapeBuilder(cls,
+        BuiltinInstanceShapeBuilder(vm, cls,
                                     BuiltinInstanceShapeDefaults::DunderClass,
                                     Property::kPredefinedInlineSlotCount)
-            .add_slot(interned_string(L"fget"), Property::kGetSlot,
-                      accessor_flags)
-            .add_slot(interned_string(L"fset"), Property::kSetSlot,
-                      accessor_flags)
-            .add_slot(interned_string(L"fdel"), Property::kDeleteSlot,
-                      accessor_flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"fget"),
+                      Property::kGetSlot, accessor_flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"fset"),
+                      Property::kSetSlot, accessor_flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"fdel"),
+                      Property::kDeleteSlot, accessor_flags)
             .add_slot(L"__doc__", Property::kDocSlot)
             .reserve_slot(Property::kDocFromGetterSlot)
             .install(shape_flag(ShapeFlag::DisallowAttributeAddDelete));
@@ -144,8 +146,10 @@ namespace cl
                 "creating a property helper");
             unwrap_bootstrap_expected(
                 vm,
-                module->set_own_property(interned_string(helper.name),
-                                         function.raw_value()),
+                module->set_own_property(
+                    vm->get_default_thread(),
+                    vm->get_or_create_interned_string_value(helper.name),
+                    function.raw_value()),
                 "installing a property helper");
         }
     }
@@ -170,10 +174,13 @@ namespace cl
             descriptor_flag(DescriptorFlag::StableSlot);
         for(const auto &[name, helper]: methods)
         {
-            Value function = module->get_own_property(interned_string(helper));
+            Value function = module->get_own_property(
+                vm->get_or_create_interned_string_value(helper));
             if(!has_native_layout<Function>(function) ||
-               !cls->define_own_property(interned_string(name), function,
-                                         flags))
+               !cls->define_own_property(
+                   vm->get_default_thread(),
+                   vm->get_or_create_interned_string_value(name), function,
+                   flags))
             {
                 fatal("failed to install a property method");
             }

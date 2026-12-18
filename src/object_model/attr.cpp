@@ -86,22 +86,24 @@ namespace cl
         return descriptor;
     }
 
-    static AttributeReadDescriptor shape_class_value_descriptor(Value receiver)
+    static AttributeReadDescriptor
+    shape_class_value_descriptor(ThreadState *thread, Value receiver)
     {
-        Value class_value = Value::from_oop(
-            active_thread()->shape_of_value(receiver)->get_class());
+        Value class_value =
+            Value::from_oop(thread->shape_of_value(receiver)->get_class());
         return AttributeReadDescriptor::found(
             AttributeReadPlan::constant(class_value), class_value);
     }
 
-    static AttributeReadDescriptor special_read_descriptor(Value receiver,
+    static AttributeReadDescriptor special_read_descriptor(ThreadState *thread,
+                                                           Value receiver,
                                                            DescriptorInfo info)
     {
         assert(info.has_flag(DescriptorFlag::SpecialRead));
         switch(info.special_kind())
         {
             case DescriptorSpecialKind::ShapeClass:
-                return shape_class_value_descriptor(receiver);
+                return shape_class_value_descriptor(thread, receiver);
             case DescriptorSpecialKind::SlotDict:
                 {
                     assert(receiver.is_ptr());
@@ -128,24 +130,25 @@ namespace cl
                 layout == NativeLayoutId::ModuleObject);
     }
 
-    static bool descriptor_type_has_stable_protocol(ClassObject *type)
+    static bool descriptor_type_has_stable_protocol(ThreadState *thread,
+                                                    ClassObject *type)
     {
         // The receiver's validity cell cannot see changes in the descriptor
         // MRO.
         return type->get_shape()->has_flag(ShapeFlag::IsImmutable) &&
-               type->get_or_create_mro_shape_and_contents_validity_cell()
+               type->get_or_create_mro_shape_and_contents_validity_cell(thread)
                        ->dependency_mutability() ==
                    ValidityCellDependencyMutability::Immutable;
     }
 
     static AttributeCacheBlockers
-    attribute_cache_blockers_for_class_value(Value value)
+    attribute_cache_blockers_for_class_value(ThreadState *thread, Value value)
     {
         // A change to the stored value's descriptor protocol need not write
         // the selected class slot or invalidate its lookup cell.
         if(value.is_ptr() && (can_change_class(value.get_ptr<Object>()) ||
                               !descriptor_type_has_stable_protocol(
-                                  active_thread()->class_of_value(value))))
+                                  thread, thread->class_of_value(value))))
         {
             return attribute_cache_blocker(
                 AttributeCacheBlocker::MutableDescriptorType);
@@ -153,21 +156,23 @@ namespace cl
         return attribute_cache_blocker(AttributeCacheBlocker::None);
     }
 
-    static Expected<bool> store_attr_change_class(Value receiver, Value value)
+    static Expected<bool> store_attr_change_class(ThreadState *thread,
+                                                  Value receiver, Value value)
     {
         assert(receiver.is_ptr());
         Object *object = receiver.get_ptr<Object>();
         if(!can_change_class(object))
         {
             return Expected<bool>::raise_exception(
-                L"TypeError",
+                thread, L"TypeError",
                 L"__class__ assignment only supported for mutable types or "
                 L"ModuleType subclasses");
         }
         if(!has_native_layout<ClassObject>(value))
         {
             return Expected<bool>::raise_exception(
-                L"TypeError", L"__class__ assignment requires a class object");
+                thread, L"TypeError",
+                L"__class__ assignment requires a class object");
         }
         TValue<ClassObject> new_class =
             TValue<ClassObject>::from_value_assumed(value);
@@ -175,12 +180,13 @@ namespace cl
            object->native_layout_id())
         {
             return Expected<bool>::raise_exception(
-                L"TypeError",
+                thread, L"TypeError",
                 L"__class__ assignment only supported for mutable types or "
                 L"ModuleType subclasses");
         }
 
-        object->set_shape(object->get_shape()->clone_with_class(new_class));
+        object->set_shape(thread,
+                          object->get_shape()->clone_with_class(new_class));
         return Expected<bool>::ok(true);
     }
 
@@ -197,12 +203,12 @@ namespace cl
     }
 
     static AttributeReadDescriptor
-    lookup_inline_shape_attribute_read_descriptor(Value receiver,
+    lookup_inline_shape_attribute_read_descriptor(ThreadState *thread,
+                                                  Value receiver,
                                                   TValue<String> name)
     {
         DescriptorLookup lookup =
-            active_thread()
-                ->shape_of_value(receiver)
+            thread->shape_of_value(receiver)
                 ->lookup_descriptor_including_latent(name);
         if(!lookup.is_present())
         {
@@ -210,14 +216,14 @@ namespace cl
         }
         if(lookup.info.has_flag(DescriptorFlag::SpecialRead))
         {
-            return special_read_descriptor(receiver, lookup.info);
+            return special_read_descriptor(thread, receiver, lookup.info);
         }
         return AttributeReadDescriptor::not_found();
     }
 
     static AttributeCacheBlockers
     superseded_class_read_descriptor_cache_blockers(
-        const AttributeReadDescriptor &descriptor)
+        ThreadState *thread, const AttributeReadDescriptor &descriptor)
     {
         if(!descriptor.is_found())
         {
@@ -226,12 +232,13 @@ namespace cl
 
         return descriptor.cache_blockers |
                attribute_cache_blockers_for_class_value(
-                   descriptor.lookup_value);
+                   thread, descriptor.lookup_value);
     }
 
     static AttributeReadDescriptor
     with_mro_shape_and_contents_validity_cell_if_unblocked(
-        AttributeReadDescriptor descriptor, ClassObject *cls)
+        ThreadState *thread, AttributeReadDescriptor descriptor,
+        ClassObject *cls)
     {
         descriptor.lookup_validity_cell = nullptr;
         if(descriptor.is_found() &&
@@ -239,14 +246,15 @@ namespace cl
            !descriptor.plan.is_descriptor_get())
         {
             descriptor.lookup_validity_cell =
-                cls->get_or_create_mro_shape_and_contents_validity_cell();
+                cls->get_or_create_mro_shape_and_contents_validity_cell(thread);
         }
         return descriptor;
     }
 
     static AttributeReadDescriptor
     with_mro_and_metaclass_mro_shape_and_contents_validity_cell_if_unblocked(
-        AttributeReadDescriptor descriptor, ClassObject *cls)
+        ThreadState *thread, AttributeReadDescriptor descriptor,
+        ClassObject *cls)
     {
         descriptor.lookup_validity_cell = nullptr;
         if(descriptor.is_found() &&
@@ -254,47 +262,51 @@ namespace cl
            !descriptor.plan.is_descriptor_get())
         {
             descriptor.lookup_validity_cell =
-                cls->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell();
+                cls->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell(
+                    thread);
         }
         return descriptor;
     }
 
     static AttributeWriteDescriptor
     with_mro_shape_and_contents_validity_cell_if_unblocked(
-        AttributeWriteDescriptor descriptor, ClassObject *cls)
+        ThreadState *thread, AttributeWriteDescriptor descriptor,
+        ClassObject *cls)
     {
         descriptor.lookup_validity_cell = nullptr;
         if(descriptor.is_found() &&
            attribute_cache_blockers_are_none(descriptor.cache_blockers))
         {
             descriptor.lookup_validity_cell =
-                cls->get_or_create_mro_shape_and_contents_validity_cell();
+                cls->get_or_create_mro_shape_and_contents_validity_cell(thread);
         }
         return descriptor;
     }
 
     static AttributeDeleteDescriptor
     with_mro_shape_and_contents_validity_cell_if_unblocked(
-        AttributeDeleteDescriptor descriptor, ClassObject *cls)
+        ThreadState *thread, AttributeDeleteDescriptor descriptor,
+        ClassObject *cls)
     {
         descriptor.lookup_validity_cell = nullptr;
         if(descriptor.is_found() &&
            attribute_cache_blockers_are_none(descriptor.cache_blockers))
         {
             descriptor.lookup_validity_cell =
-                cls->get_or_create_mro_shape_and_contents_validity_cell();
+                cls->get_or_create_mro_shape_and_contents_validity_cell(thread);
         }
         return descriptor;
     }
 
     static AttributeReadDescriptor class_chain_read_descriptor_from_lookup(
-        const ClassObject *class_object, ClassObject *storage_class,
-        DescriptorLookup lookup, AttributeReadPlanPath path,
-        AttributeBindingContext binding)
+        ThreadState *thread, const ClassObject *class_object,
+        ClassObject *storage_class, DescriptorLookup lookup,
+        AttributeReadPlanPath path, AttributeBindingContext binding)
     {
         if(lookup.info.has_flag(DescriptorFlag::SpecialRead))
         {
             return special_read_descriptor(
+                thread,
                 class_chain_shape_class_receiver(class_object, path, binding),
                 lookup.info);
         }
@@ -309,8 +321,9 @@ namespace cl
     }
 
     static AttributeReadDescriptor lookup_class_chain_read_descriptor(
-        const ClassObject *class_object, TValue<String> name,
-        AttributeReadPlanPath path, AttributeBindingContext binding)
+        ThreadState *thread, const ClassObject *class_object,
+        TValue<String> name, AttributeReadPlanPath path,
+        AttributeBindingContext binding)
     {
         Value mro_value = class_object->get_mro_value();
         assert(has_native_layout<Tuple>(mro_value));
@@ -331,7 +344,7 @@ namespace cl
                 continue;
             }
             return class_chain_read_descriptor_from_lookup(
-                class_object, cls, lookup, path, binding);
+                thread, class_object, cls, lookup, path, binding);
         }
 
         return AttributeReadDescriptor::not_found();
@@ -353,8 +366,8 @@ namespace cl
 
     static AttributeReadDescriptor
     lookup_class_chain_read_descriptor_until_mro_index(
-        const ClassObject *class_object, Tuple *mro, uint32_t stop_mro_idx,
-        TValue<String> name, AttributeReadPlanPath path,
+        ThreadState *thread, const ClassObject *class_object, Tuple *mro,
+        uint32_t stop_mro_idx, TValue<String> name, AttributeReadPlanPath path,
         AttributeBindingContext binding)
     {
         assert(stop_mro_idx <= mro->size());
@@ -374,50 +387,55 @@ namespace cl
                 continue;
             }
             return class_chain_read_descriptor_from_lookup(
-                class_object, cls, lookup, path, binding);
+                thread, class_object, cls, lookup, path, binding);
         }
 
         return AttributeReadDescriptor::not_found();
     }
 
     static AttributeReadDescriptor lookup_instance_attribute_read_descriptor(
-        const ClassObject *class_object, TValue<String> name, Value receiver)
+        ThreadState *thread, const ClassObject *class_object,
+        TValue<String> name, Value receiver)
     {
         return lookup_class_chain_read_descriptor(
-            class_object, name, AttributeReadPlanPath::InstanceClassChain,
+            thread, class_object, name,
+            AttributeReadPlanPath::InstanceClassChain,
             AttributeBindingContext{receiver, class_object});
     }
 
     static AttributeReadDescriptor
-    lookup_class_attribute_read_descriptor(const ClassObject *class_object,
+    lookup_class_attribute_read_descriptor(ThreadState *thread,
+                                           const ClassObject *class_object,
                                            TValue<String> name)
     {
         return lookup_class_chain_read_descriptor(
-            class_object, name, AttributeReadPlanPath::ClassObjectChain,
+            thread, class_object, name, AttributeReadPlanPath::ClassObjectChain,
             AttributeBindingContext{Value::None(), class_object});
     }
 
-    static AttributeReadDescriptor
-    lookup_metaclass_attribute_read_descriptor(const ClassObject *metaclass,
-                                               TValue<String> name,
-                                               ClassObject *receiver_class)
+    static AttributeReadDescriptor lookup_metaclass_attribute_read_descriptor(
+        ThreadState *thread, const ClassObject *metaclass, TValue<String> name,
+        ClassObject *receiver_class)
     {
         return lookup_class_chain_read_descriptor(
-            metaclass, name, AttributeReadPlanPath::MetaclassChain,
+            thread, metaclass, name, AttributeReadPlanPath::MetaclassChain,
             AttributeBindingContext{Value::from_oop(receiver_class),
                                     metaclass});
     }
 
-    static DescriptorProtocol lookup_descriptor_protocol(ClassObject *type)
+    static DescriptorProtocol lookup_descriptor_protocol(ThreadState *thread,
+                                                         ClassObject *type)
     {
-        TValue<String> get_name(interned_string(L"__get__"));
-        TValue<String> set_name(interned_string(L"__set__"));
-        TValue<String> delete_name(interned_string(L"__delete__"));
+        TValue<String> get_name(interned_string(thread, L"__get__"));
+        TValue<String> set_name(interned_string(thread, L"__set__"));
+        TValue<String> delete_name(interned_string(thread, L"__delete__"));
 
         return DescriptorProtocol{
-            lookup_class_attribute_read_descriptor(type, get_name).lookup_value,
-            lookup_class_attribute_read_descriptor(type, set_name).lookup_value,
-            lookup_class_attribute_read_descriptor(type, delete_name)
+            lookup_class_attribute_read_descriptor(thread, type, get_name)
+                .lookup_value,
+            lookup_class_attribute_read_descriptor(thread, type, set_name)
+                .lookup_value,
+            lookup_class_attribute_read_descriptor(thread, type, delete_name)
                 .lookup_value};
     }
 
@@ -427,27 +445,28 @@ namespace cl
         InstanceAttribute,
     };
 
-    static AttributeReadDescriptor
-    classify_class_read_descriptor(AttributeReadDescriptor descriptor,
-                                   DescriptorReadClassification classification =
-                                       DescriptorReadClassification::General)
+    static bool needs_class_read_descriptor_classification(
+        const AttributeReadDescriptor &descriptor)
     {
         if(!descriptor.is_found() ||
            descriptor.plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
         {
-            return descriptor;
+            return false;
         }
 
         // The function getter returns the function unchanged on class reads.
-        if(descriptor.plan.path == AttributeReadPlanPath::ClassObjectChain &&
-           has_native_layout<Function>(descriptor.lookup_value))
-        {
-            return descriptor;
-        }
+        return descriptor.plan.path !=
+                   AttributeReadPlanPath::ClassObjectChain ||
+               !has_native_layout<Function>(descriptor.lookup_value);
+    }
 
-        ThreadState *thread = active_thread();
+    NOINLINE static AttributeReadDescriptor
+    classify_found_class_read_descriptor(
+        ThreadState *thread, AttributeReadDescriptor descriptor,
+        DescriptorReadClassification classification)
+    {
         ClassObject *type = thread->class_of_value(descriptor.lookup_value);
-        DescriptorProtocol protocol = lookup_descriptor_protocol(type);
+        DescriptorProtocol protocol = lookup_descriptor_protocol(thread, type);
         if(!protocol.has_get())
         {
             return descriptor;
@@ -481,8 +500,24 @@ namespace cl
         return descriptor;
     }
 
+    // Keep the early return in the resolver so a missing class descriptor
+    // does not add a call to an own-slot read.
+    static ALWAYSINLINE AttributeReadDescriptor classify_class_read_descriptor(
+        ThreadState *thread, AttributeReadDescriptor descriptor,
+        DescriptorReadClassification classification =
+            DescriptorReadClassification::General)
+    {
+        if(!needs_class_read_descriptor_classification(descriptor))
+        {
+            return descriptor;
+        }
+        return classify_found_class_read_descriptor(thread, descriptor,
+                                                    classification);
+    }
+
     static AttributeReadDescriptor
-    finalize_instance_class_read(AttributeReadDescriptor descriptor,
+    finalize_instance_class_read(ThreadState *thread,
+                                 AttributeReadDescriptor descriptor,
                                  ClassObject *receiver_class)
     {
         if(descriptor.cache_blockers !=
@@ -492,13 +527,13 @@ namespace cl
            descriptor.plan.constant_or_getter.is_not_present())
         {
             return with_mro_shape_and_contents_validity_cell_if_unblocked(
-                descriptor, receiver_class);
+                thread, descriptor, receiver_class);
         }
 
         Value value = descriptor.lookup_value;
         if((value.is_ptr() && can_change_class(value.get_ptr<Object>())) ||
-           !descriptor_type_has_stable_protocol(
-               active_thread()->class_of_value(value)))
+           !descriptor_type_has_stable_protocol(thread,
+                                                thread->class_of_value(value)))
         {
             return descriptor;
         }
@@ -506,17 +541,18 @@ namespace cl
         descriptor.cache_blockers =
             attribute_cache_blocker(AttributeCacheBlocker::None);
         descriptor.lookup_validity_cell =
-            receiver_class
-                ->get_or_create_mro_shape_and_contents_validity_cell();
+            receiver_class->get_or_create_mro_shape_and_contents_validity_cell(
+                thread);
         return descriptor;
     }
 
     static AttributeCacheBlockers mutation_cache_blockers_for_class_value(
-        const AttributeReadDescriptor &descriptor, ClassObject *type)
+        ThreadState *thread, const AttributeReadDescriptor &descriptor,
+        ClassObject *type)
     {
         Value value = descriptor.lookup_value;
         if((value.is_ptr() && can_change_class(value.get_ptr<Object>())) ||
-           !descriptor_type_has_stable_protocol(type))
+           !descriptor_type_has_stable_protocol(thread, type))
         {
             return attribute_cache_blockers(
                 descriptor.cache_blockers,
@@ -526,28 +562,31 @@ namespace cl
     }
 
     static AttributeReadDescriptor
-    guard_plain_class_slot(AttributeReadDescriptor descriptor)
+    guard_plain_class_slot(ThreadState *thread,
+                           AttributeReadDescriptor descriptor)
     {
         if(descriptor.is_found() &&
            descriptor.plan.kind == AttributeReadPlanKind::ReceiverSlot)
         {
             descriptor.cache_blockers |=
                 attribute_cache_blockers_for_class_value(
-                    descriptor.lookup_value);
+                    thread, descriptor.lookup_value);
         }
         return descriptor;
     }
 
     static AttributeReadDescriptor
-    resolve_class_attr_read_descriptor(ClassObject *cls, TValue<String> name)
+    resolve_class_attr_read_descriptor(ThreadState *thread, ClassObject *cls,
+                                       TValue<String> name)
     {
         AttributeReadDescriptor class_descriptor =
             classify_class_read_descriptor(
-                lookup_class_attribute_read_descriptor(cls, name));
+                thread,
+                lookup_class_attribute_read_descriptor(thread, cls, name));
         if(class_descriptor.is_found())
         {
             return with_mro_and_metaclass_mro_shape_and_contents_validity_cell_if_unblocked(
-                guard_plain_class_slot(class_descriptor), cls);
+                thread, guard_plain_class_slot(thread, class_descriptor), cls);
         }
 
         ClassObject *metaclass = cls->get_shape()->get_class();
@@ -558,13 +597,14 @@ namespace cl
 
         AttributeReadDescriptor metaclass_descriptor =
             classify_class_read_descriptor(
-                lookup_metaclass_attribute_read_descriptor(metaclass, name,
-                                                           cls));
+                thread, lookup_metaclass_attribute_read_descriptor(
+                            thread, metaclass, name, cls));
         return with_mro_and_metaclass_mro_shape_and_contents_validity_cell_if_unblocked(
-            guard_plain_class_slot(metaclass_descriptor), cls);
+            thread, guard_plain_class_slot(thread, metaclass_descriptor), cls);
     }
 
-    AttributeReadDescriptor resolve_attr_read_descriptor(Value obj,
+    AttributeReadDescriptor resolve_attr_read_descriptor(ThreadState *thread,
+                                                         Value obj,
                                                          TValue<String> name)
     {
         if(likely(obj.is_ptr()))
@@ -575,19 +615,20 @@ namespace cl
                 assert(object->native_layout_id() ==
                        NativeLayoutId::ClassObject);
                 return resolve_class_attr_read_descriptor(
-                    static_cast<ClassObject *>(object), name);
+                    thread, static_cast<ClassObject *>(object), name);
             }
 
             ClassObject *class_object = object->get_shape()->get_class();
             AttributeReadDescriptor class_descriptor =
                 classify_class_read_descriptor(
-                    lookup_instance_attribute_read_descriptor(class_object,
-                                                              name, obj),
+                    thread,
+                    lookup_instance_attribute_read_descriptor(
+                        thread, class_object, name, obj),
                     DescriptorReadClassification::InstanceAttribute);
             if(class_descriptor.is_found() &&
                class_descriptor.plan.is_data_descriptor_get())
             {
-                return finalize_instance_class_read(class_descriptor,
+                return finalize_instance_class_read(thread, class_descriptor,
                                                     class_object);
             }
 
@@ -597,10 +638,11 @@ namespace cl
                own_lookup.info.has_flag(DescriptorFlag::SpecialRead))
             {
                 return with_mro_shape_and_contents_validity_cell_if_unblocked(
+                    thread,
                     with_cache_blockers(
-                        special_read_descriptor(obj, own_lookup.info),
+                        special_read_descriptor(thread, obj, own_lookup.info),
                         superseded_class_read_descriptor_cache_blockers(
-                            class_descriptor)),
+                            thread, class_descriptor)),
                     class_object);
             }
 
@@ -609,45 +651,48 @@ namespace cl
             if(own_descriptor.is_found())
             {
                 return with_mro_shape_and_contents_validity_cell_if_unblocked(
+                    thread,
                     with_cache_blockers(
                         own_descriptor,
                         superseded_class_read_descriptor_cache_blockers(
-                            class_descriptor)),
+                            thread, class_descriptor)),
                     class_object);
             }
 
             // Replacing the class slot value can change how the read binds.
             return finalize_instance_class_read(
-                guard_plain_class_slot(class_descriptor), class_object);
+                thread, guard_plain_class_slot(thread, class_descriptor),
+                class_object);
         }
 
         AttributeReadDescriptor inline_shape_descriptor =
-            lookup_inline_shape_attribute_read_descriptor(obj, name);
+            lookup_inline_shape_attribute_read_descriptor(thread, obj, name);
         if(inline_shape_descriptor.is_found())
         {
             return uncacheable_inline_receiver_descriptor(
                 inline_shape_descriptor);
         }
 
-        ClassObject *class_object = active_thread()->class_of_value(obj);
+        ClassObject *class_object = thread->class_of_value(obj);
         return uncacheable_inline_receiver_descriptor(
             classify_class_read_descriptor(
-                lookup_instance_attribute_read_descriptor(class_object, name,
-                                                          obj)));
+                thread, lookup_instance_attribute_read_descriptor(
+                            thread, class_object, name, obj)));
     }
 
     AttributeReadDescriptor
-    resolve_attr_value_read_descriptor(Value obj, TValue<String> name)
+    resolve_attr_value_read_descriptor(ThreadState *thread, Value obj,
+                                       TValue<String> name)
     {
         AttributeReadDescriptor descriptor =
-            resolve_attr_read_descriptor(obj, name);
+            resolve_attr_read_descriptor(thread, obj, name);
         if(descriptor.plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
         {
             ClassObject *function_class =
-                active_thread()->class_for_native_layout(
-                    NativeLayoutId::Function);
+                thread->class_for_native_layout(NativeLayoutId::Function);
             descriptor.plan.constant_or_getter =
-                function_class->get_own_property(interned_string(L"__get__"));
+                function_class->get_own_property(
+                    interned_string(thread, L"__get__"));
             assert(has_native_layout<Function>(
                 descriptor.plan.constant_or_getter));
         }
@@ -662,20 +707,22 @@ namespace cl
     }
 
     AttributeReadDescriptor
-    resolve_special_method_read_descriptor(Value obj, TValue<String> name)
+    resolve_special_method_read_descriptor(ThreadState *thread, Value obj,
+                                           TValue<String> name)
     {
-        ClassObject *class_object = active_thread()->class_of_value(obj);
+        ClassObject *class_object = thread->class_of_value(obj);
         AttributeReadDescriptor descriptor = classify_class_read_descriptor(
-            lookup_instance_attribute_read_descriptor(class_object, name, obj));
+            thread, lookup_instance_attribute_read_descriptor(
+                        thread, class_object, name, obj));
         if(!obj.is_ptr())
         {
             return uncacheable_inline_receiver_descriptor(descriptor);
         }
         return with_mro_shape_and_contents_validity_cell_if_unblocked(
-            descriptor, class_object);
+            thread, descriptor, class_object);
     }
 
-    bool is_callable(Value obj)
+    bool is_callable(ThreadState *thread, Value obj)
     {
         if(has_native_layout<Function>(obj) ||
            has_native_layout<ClassObject>(obj))
@@ -683,17 +730,17 @@ namespace cl
             return true;
         }
         return resolve_special_method_read_descriptor(
-                   obj, interned_string(L"__call__"))
+                   thread, obj, interned_string(thread, L"__call__"))
             .is_found();
     }
 
     AttributeReadDescriptor
     resolve_reflected_priority_special_method_read_descriptor(
-        Value receiver, Value alternate, TValue<String> name)
+        ThreadState *thread, Value receiver, Value alternate,
+        TValue<String> name)
     {
-        ClassObject *receiver_class = active_thread()->class_of_value(receiver);
-        ClassObject *alternate_class =
-            active_thread()->class_of_value(alternate);
+        ClassObject *receiver_class = thread->class_of_value(receiver);
+        ClassObject *alternate_class = thread->class_of_value(alternate);
         if(receiver_class == alternate_class)
         {
             return AttributeReadDescriptor::not_found();
@@ -709,20 +756,20 @@ namespace cl
         }
 
         AttributeReadDescriptor descriptor = classify_class_read_descriptor(
-            lookup_class_chain_read_descriptor_until_mro_index(
-                receiver_class, mro, alternate_mro_idx, name,
-                AttributeReadPlanPath::InstanceClassChain,
-                AttributeBindingContext{receiver, receiver_class}));
+            thread, lookup_class_chain_read_descriptor_until_mro_index(
+                        thread, receiver_class, mro, alternate_mro_idx, name,
+                        AttributeReadPlanPath::InstanceClassChain,
+                        AttributeBindingContext{receiver, receiver_class}));
         if(!receiver.is_ptr())
         {
             return uncacheable_inline_receiver_descriptor(descriptor);
         }
         return with_mro_shape_and_contents_validity_cell_if_unblocked(
-            descriptor, receiver_class);
+            thread, descriptor, receiver_class);
     }
 
     DescriptorGetCall
-    prepare_descriptor_get_call(Value receiver,
+    prepare_descriptor_get_call(ThreadState *thread, Value receiver,
                                 const AttributeReadDescriptor &read)
     {
         assert(read.plan.needs_getter_for_value_read());
@@ -734,9 +781,8 @@ namespace cl
         {
             case AttributeReadPlanPath::InstanceClassChain:
             case AttributeReadPlanPath::MetaclassChain:
-                return {
-                    getter, read.lookup_value, receiver,
-                    Value::from_oop(active_thread()->class_of_value(receiver))};
+                return {getter, read.lookup_value, receiver,
+                        Value::from_oop(thread->class_of_value(receiver))};
             case AttributeReadPlanPath::ClassObjectChain:
                 return {getter, read.lookup_value, Value::None(), receiver};
             case AttributeReadPlanPath::ReceiverOwnProperty:
@@ -794,11 +840,11 @@ namespace cl
         return true;
     }
 
-    bool load_method(Value obj, TValue<String> name, Value &callable_out,
-                     Value &self_out)
+    bool load_method(ThreadState *thread, Value obj, TValue<String> name,
+                     Value &callable_out, Value &self_out)
     {
         AttributeReadDescriptor descriptor =
-            resolve_attr_read_descriptor(obj, name);
+            resolve_attr_read_descriptor(thread, obj, name);
         if(!descriptor.is_found())
         {
             callable_out = Value::not_present();
@@ -809,25 +855,10 @@ namespace cl
                                      self_out);
     }
 
-    bool load_special_method(Value obj, TValue<String> name,
-                             Value &callable_out, Value &self_out)
+    Value load_attr(ThreadState *thread, Value obj, TValue<String> name)
     {
         AttributeReadDescriptor descriptor =
-            resolve_special_method_read_descriptor(obj, name);
-        if(!descriptor.is_found())
-        {
-            callable_out = Value::not_present();
-            self_out = Value::not_present();
-            return false;
-        }
-        return load_method_from_plan(obj, descriptor.plan, callable_out,
-                                     self_out);
-    }
-
-    Value load_attr(Value obj, TValue<String> name)
-    {
-        AttributeReadDescriptor descriptor =
-            resolve_attr_read_descriptor(obj, name);
+            resolve_attr_read_descriptor(thread, obj, name);
         if(!descriptor.is_found())
         {
             return Value::not_present();
@@ -835,7 +866,8 @@ namespace cl
         return load_attr_from_plan(obj, descriptor.plan);
     }
 
-    AttributeWriteDescriptor resolve_attr_write_descriptor(Value obj,
+    AttributeWriteDescriptor resolve_attr_write_descriptor(ThreadState *thread,
+                                                           Value obj,
                                                            TValue<String> name)
     {
         if(!obj.is_ptr())
@@ -846,14 +878,14 @@ namespace cl
         Object *object = obj.get_ptr<Object>();
         ClassObject *lookup_class = object->get_shape()->get_class();
         AttributeReadDescriptor class_descriptor =
-            lookup_class_attribute_read_descriptor(lookup_class, name);
+            lookup_class_attribute_read_descriptor(thread, lookup_class, name);
         AttributeCacheBlockers cache_blockers = class_descriptor.cache_blockers;
         if(class_descriptor.is_found())
         {
             Value value = class_descriptor.lookup_value;
-            ThreadState *thread = active_thread();
             ClassObject *type = thread->class_of_value(value);
-            DescriptorProtocol protocol = lookup_descriptor_protocol(type);
+            DescriptorProtocol protocol =
+                lookup_descriptor_protocol(thread, type);
             if(protocol.has_set_or_delete())
             {
                 if(protocol.set.is_not_present())
@@ -871,7 +903,7 @@ namespace cl
                     return setter;
                 }
                 setter.cache_blockers = mutation_cache_blockers_for_class_value(
-                    class_descriptor, type);
+                    thread, class_descriptor, type);
                 if(attribute_cache_blockers_are_none(setter.cache_blockers) &&
                    type == thread->class_for_native_layout(
                                NativeLayoutId::Property))
@@ -880,10 +912,10 @@ namespace cl
                         AttributeMutationPlanKind::ExactPropertySet;
                 }
                 return with_mro_shape_and_contents_validity_cell_if_unblocked(
-                    setter, lookup_class);
+                    thread, setter, lookup_class);
             }
-            cache_blockers =
-                mutation_cache_blockers_for_class_value(class_descriptor, type);
+            cache_blockers = mutation_cache_blockers_for_class_value(
+                thread, class_descriptor, type);
         }
 
         AttributeWriteDescriptor own_descriptor =
@@ -891,7 +923,7 @@ namespace cl
         own_descriptor.cache_blockers |= cache_blockers;
         if(!own_descriptor.is_found())
         {
-            if(string_eq(name, active_vm()->dunder_class_name()))
+            if(string_eq(name, thread->get_machine()->dunder_class_name()))
             {
                 return AttributeWriteDescriptor::found(
                     AttributeMutationPlan::change_class());
@@ -900,11 +932,12 @@ namespace cl
         }
 
         return with_mro_shape_and_contents_validity_cell_if_unblocked(
-            own_descriptor, lookup_class);
+            thread, own_descriptor, lookup_class);
     }
 
     AttributeDeleteDescriptor
-    resolve_attr_delete_descriptor(Value obj, TValue<String> name)
+    resolve_attr_delete_descriptor(ThreadState *thread, Value obj,
+                                   TValue<String> name)
     {
         if(!obj.is_ptr())
         {
@@ -914,13 +947,14 @@ namespace cl
         Object *object = obj.get_ptr<Object>();
         ClassObject *lookup_class = object->get_shape()->get_class();
         AttributeReadDescriptor class_descriptor =
-            lookup_class_attribute_read_descriptor(lookup_class, name);
+            lookup_class_attribute_read_descriptor(thread, lookup_class, name);
         AttributeCacheBlockers cache_blockers = class_descriptor.cache_blockers;
         if(class_descriptor.is_found())
         {
             Value value = class_descriptor.lookup_value;
-            ClassObject *type = active_thread()->class_of_value(value);
-            DescriptorProtocol protocol = lookup_descriptor_protocol(type);
+            ClassObject *type = thread->class_of_value(value);
+            DescriptorProtocol protocol =
+                lookup_descriptor_protocol(thread, type);
             if(protocol.has_set_or_delete())
             {
                 if(protocol.delete_.is_not_present())
@@ -938,17 +972,17 @@ namespace cl
                     return deleter;
                 }
                 deleter.cache_blockers =
-                    mutation_cache_blockers_for_class_value(class_descriptor,
-                                                            type);
+                    mutation_cache_blockers_for_class_value(
+                        thread, class_descriptor, type);
                 return with_mro_shape_and_contents_validity_cell_if_unblocked(
-                    deleter, lookup_class);
+                    thread, deleter, lookup_class);
             }
-            cache_blockers =
-                mutation_cache_blockers_for_class_value(class_descriptor, type);
+            cache_blockers = mutation_cache_blockers_for_class_value(
+                thread, class_descriptor, type);
         }
 
         AttributeDeleteDescriptor own_descriptor =
-            object->lookup_own_attribute_delete_descriptor(name);
+            object->lookup_own_attribute_delete_descriptor(thread, name);
         if(!own_descriptor.is_found())
         {
             return own_descriptor;
@@ -956,10 +990,10 @@ namespace cl
 
         own_descriptor.cache_blockers |= cache_blockers;
         return with_mro_shape_and_contents_validity_cell_if_unblocked(
-            own_descriptor, lookup_class);
+            thread, own_descriptor, lookup_class);
     }
 
-    Expected<bool> store_attr_from_plan(Value receiver,
+    Expected<bool> store_attr_from_plan(ThreadState *thread, Value receiver,
                                         const AttributeMutationPlan &plan,
                                         Value value)
     {
@@ -967,7 +1001,7 @@ namespace cl
 
         if(unlikely(plan.is_change_class()))
         {
-            return store_attr_change_class(receiver, value);
+            return store_attr_change_class(thread, receiver, value);
         }
         assert(!plan.is_descriptor_set());
         if(likely(!plan.is_add_own_property()))
@@ -980,7 +1014,7 @@ namespace cl
             }
 
             storage_owner->write_storage_location(
-                active_thread(), plan.storage_location(), value);
+                thread, plan.storage_location(), value);
             invalidate_lookup_cells_for_class_target(storage_owner);
             return Expected<bool>::ok(true);
         }
@@ -990,21 +1024,21 @@ namespace cl
         assert(plan.next_shape != nullptr);
         assert(plan.storage_kind == StorageKind::Inline);
         Object *object = receiver.get_ptr<Object>();
-        object->set_shape(plan.next_shape);
-        object->write_empty_storage_location(active_thread(),
-                                             plan.storage_location(), value);
+        object->set_shape(thread, plan.next_shape);
+        object->write_empty_storage_location(thread, plan.storage_location(),
+                                             value);
         return Expected<bool>::ok(true);
     }
 
-    bool delete_attr_from_plan(Value receiver,
+    bool delete_attr_from_plan(ThreadState *thread, Value receiver,
                                const AttributeMutationPlan &plan)
     {
         assert(plan.is_delete_own_property());
         assert(receiver.is_ptr());
         assert(plan.next_shape != nullptr);
         Object *object = receiver.get_ptr<Object>();
-        object->set_shape(plan.next_shape);
-        object->write_storage_location(active_thread(), plan.storage_location(),
+        object->set_shape(thread, plan.next_shape);
+        object->write_storage_location(thread, plan.storage_location(),
                                        Value::not_present());
         return true;
     }
@@ -1048,7 +1082,8 @@ namespace cl
         return true;
     }
 
-    Value load_own_attribute_mapping_entry(Object *object, TValue<String> name)
+    Value load_own_attribute_mapping_entry(ThreadState *thread, Object *object,
+                                           TValue<String> name)
     {
         assert(object != nullptr);
         Shape *shape = object->get_shape();
@@ -1056,16 +1091,14 @@ namespace cl
         int32_t descriptor_idx = shape->lookup_descriptor_index(name);
         if(descriptor_idx < 0)
         {
-            return active_thread()->set_pending_builtin_exception_none(
-                L"KeyError");
+            return thread->set_pending_builtin_exception_none(L"KeyError");
         }
 
         AttributeMappingEntry entry;
         if(!own_attribute_mapping_entry_at(
                object, static_cast<uint32_t>(descriptor_idx), entry))
         {
-            return active_thread()->set_pending_builtin_exception_none(
-                L"KeyError");
+            return thread->set_pending_builtin_exception_none(L"KeyError");
         }
         return entry.value;
     }
@@ -1087,44 +1120,46 @@ namespace cl
         return count;
     }
 
-    Expected<bool> store_attr(Value obj, TValue<String> name, Value value)
+    Expected<bool> store_attr(ThreadState *thread, Value obj,
+                              TValue<String> name, Value value)
     {
         value.assert_not_vm_sentinel();
 
         AttributeWriteDescriptor descriptor =
-            resolve_attr_write_descriptor(obj, name);
+            resolve_attr_write_descriptor(thread, obj, name);
         if(descriptor.is_found())
         {
             if(descriptor.plan.is_descriptor_set())
             {
-                CL_TRY(execute_descriptor_mutation(
-                    *active_thread(), descriptor.plan, obj, value));
+                CL_TRY(execute_descriptor_mutation(*thread, descriptor.plan,
+                                                   obj, value));
                 return Expected<bool>::ok(true);
             }
-            return store_attr_from_plan(obj, descriptor.plan, value);
+            return store_attr_from_plan(thread, obj, descriptor.plan, value);
         }
         if(descriptor.status == AttributeWriteStatus::NotFound && obj.is_ptr())
         {
             return Expected<bool>::ok(
-                obj.get_ptr<Object>()->add_own_property(name, value));
+                obj.get_ptr<Object>()->add_own_property(thread, name, value));
         }
         return Expected<bool>::ok(false);
     }
 
-    Expected<bool> delete_attr(Value obj, TValue<String> name)
+    Expected<bool> delete_attr(ThreadState *thread, Value obj,
+                               TValue<String> name)
     {
         AttributeDeleteDescriptor descriptor =
-            resolve_attr_delete_descriptor(obj, name);
+            resolve_attr_delete_descriptor(thread, obj, name);
         if(descriptor.is_found())
         {
             if(descriptor.plan.is_descriptor_delete())
             {
-                CL_TRY(execute_descriptor_mutation(
-                    *active_thread(), descriptor.plan, obj, Value::None()));
+                CL_TRY(execute_descriptor_mutation(*thread, descriptor.plan,
+                                                   obj, Value::None()));
                 return Expected<bool>::ok(true);
             }
             return Expected<bool>::ok(
-                delete_attr_from_plan(obj, descriptor.plan));
+                delete_attr_from_plan(thread, obj, descriptor.plan));
         }
         return Expected<bool>::ok(false);
     }

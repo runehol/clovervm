@@ -15,21 +15,16 @@ namespace cl
     {
         static constexpr uint32_t kMaxU8Operand = 255;
 
-        bool pending_exception_is_propagating()
-        {
-            ThreadState *thread = ThreadState::get_active_or_null();
-            return thread != nullptr && thread->has_pending_exception();
-        }
-
-        Expected<uint8_t> check_u8_operand_index(uint32_t idx,
+        Expected<uint8_t> check_u8_operand_index(ThreadState *thread,
+                                                 uint32_t idx,
                                                  const wchar_t *table_name)
         {
             if(idx > kMaxU8Operand)
             {
                 std::wstring message = table_name;
                 message += L" index out of range";
-                return Expected<uint8_t>::raise_exception(L"SystemError",
-                                                          message.c_str());
+                return Expected<uint8_t>::raise_exception(
+                    thread, L"SystemError", message.c_str());
             }
             return Expected<uint8_t>::ok(uint8_t(idx));
         }
@@ -37,7 +32,8 @@ namespace cl
 
     JumpTarget::~JumpTarget()
     {
-        if(std::uncaught_exceptions() > 0 || pending_exception_is_propagating())
+        if(std::uncaught_exceptions() > 0 ||
+           builder->thread->has_pending_exception())
         {
             return;
         }
@@ -104,7 +100,8 @@ namespace cl
                     if(rel_dest != int16_t(rel_dest))
                     {
                         return Expected<void>::raise_exception(
-                            L"SystemError", L"Relocation out of range");
+                            builder->thread, L"SystemError",
+                            L"Relocation out of range");
                     }
                     builder->set_int16(pos, rel_dest);
                     break;
@@ -144,7 +141,8 @@ namespace cl
 
     ExceptionTableRangeBuilder::~ExceptionTableRangeBuilder()
     {
-        if(std::uncaught_exceptions() > 0 || pending_exception_is_propagating())
+        if(std::uncaught_exceptions() > 0 ||
+           builder->thread->has_pending_exception())
         {
             return;
         }
@@ -254,10 +252,11 @@ namespace cl
     }
 
     CodeObjectBuilder::CodeObjectBuilder(
-        const CompilationUnit *compilation_unit,
+        ThreadState *thread, const CompilationUnit *compilation_unit,
         TValue<ModuleObject> defining_module, Scope *local_scope,
         TValue<String> name, uint32_t entry_source_offset)
-        : code_obj(make_object_raw<CodeObject>(
+        : thread(thread),
+          code_obj(thread->make_object_raw<CodeObject>(
               compilation_unit, defining_module, local_scope, name))
     {
         emit_enter(entry_source_offset);
@@ -267,7 +266,8 @@ namespace cl
         VirtualMachine *vm, const CompilationUnit *compilation_unit,
         TValue<ModuleObject> defining_module, Scope *local_scope,
         TValue<String> name)
-        : code_obj(vm->make_immortal_object_raw<CodeObject>(
+        : thread(vm->get_default_thread()),
+          code_obj(vm->make_immortal_object_raw<CodeObject>(
               compilation_unit, defining_module, local_scope, name))
     {
         emit_enter(0);
@@ -310,11 +310,11 @@ namespace cl
     void CodeObjectBuilder::reserve_parameter_slots_and_frame_header()
     {
         Scope *local_scope = get_local_scope_ptr();
-        local_scope->reserve_empty_slots(n_parameters());
+        local_scope->reserve_empty_slots(thread, n_parameters());
         uint32_t n_parameter_padding =
             get_padded_n_parameters() - n_parameters();
-        local_scope->reserve_empty_slots(n_parameter_padding);
-        local_scope->reserve_empty_slots(FrameHeaderSize);
+        local_scope->reserve_empty_slots(thread, n_parameter_padding);
+        local_scope->reserve_empty_slots(thread, FrameHeaderSize);
     }
 
     void
@@ -849,7 +849,7 @@ namespace cl
                 break;
             default:
                 return Expected<uint32_t>::raise_exception(
-                    L"OverflowError",
+                    thread, L"OverflowError",
                     L"special method calls support at most 3 arguments");
         }
         uint8_t cache_idx = CL_TRY(allocate_operator_cache());
@@ -1353,7 +1353,7 @@ namespace cl
 
         uint32_t idx = code_obj->constant_table.size();
         uint8_t encoded_idx =
-            CL_TRY(check_u8_operand_index(idx, L"constant table"));
+            CL_TRY(check_u8_operand_index(thread, idx, L"constant table"));
         code_obj->constant_table.emplace_back(val);
         constant_indices_by_raw_value.emplace(raw_value, idx);
         return Expected<uint8_t>::ok(encoded_idx);
@@ -1363,8 +1363,8 @@ namespace cl
     CodeObjectBuilder::add_native_function_target(NativeFunctionTarget target)
     {
         uint32_t idx = code_obj->native_function_targets.size();
-        uint8_t encoded_idx = CL_TRY(
-            check_u8_operand_index(idx, L"native function target table"));
+        uint8_t encoded_idx = CL_TRY(check_u8_operand_index(
+            thread, idx, L"native function target table"));
         code_obj->native_function_targets.push_back(target);
         return Expected<uint8_t>::ok(encoded_idx);
     }
@@ -1417,7 +1417,7 @@ namespace cl
         if(n_slots > UINT16_MAX)
         {
             return Expected<CodeObject *>::raise_exception(
-                L"SystemError", L"Enter slot count out of range");
+                thread, L"SystemError", L"Enter slot count out of range");
         }
         assert((n_slots & 1) == 0);
         assert(Bytecode(code_obj->code[0]) == Bytecode::Enter);
@@ -1448,8 +1448,8 @@ namespace cl
     Expected<uint8_t> CodeObjectBuilder::allocate_attribute_read_cache()
     {
         uint32_t idx = code_obj->inline_caches.attribute_read_caches.size();
-        uint8_t encoded_idx =
-            CL_TRY(check_u8_operand_index(idx, L"attribute read cache table"));
+        uint8_t encoded_idx = CL_TRY(
+            check_u8_operand_index(thread, idx, L"attribute read cache table"));
         code_obj->inline_caches.attribute_read_caches.emplace_back();
         return Expected<uint8_t>::ok(encoded_idx);
     }
@@ -1457,8 +1457,8 @@ namespace cl
     Expected<uint8_t> CodeObjectBuilder::allocate_attribute_mutation_cache()
     {
         uint32_t idx = code_obj->inline_caches.attribute_mutation_caches.size();
-        uint8_t encoded_idx = CL_TRY(
-            check_u8_operand_index(idx, L"attribute mutation cache table"));
+        uint8_t encoded_idx = CL_TRY(check_u8_operand_index(
+            thread, idx, L"attribute mutation cache table"));
         code_obj->inline_caches.attribute_mutation_caches.emplace_back();
         return Expected<uint8_t>::ok(encoded_idx);
     }
@@ -1466,8 +1466,8 @@ namespace cl
     Expected<uint8_t> CodeObjectBuilder::allocate_module_global_read_cache()
     {
         uint32_t idx = code_obj->inline_caches.module_global_read_caches.size();
-        uint8_t encoded_idx = CL_TRY(
-            check_u8_operand_index(idx, L"module global read cache table"));
+        uint8_t encoded_idx = CL_TRY(check_u8_operand_index(
+            thread, idx, L"module global read cache table"));
         code_obj->inline_caches.module_global_read_caches.emplace_back();
         return Expected<uint8_t>::ok(encoded_idx);
     }
@@ -1476,8 +1476,8 @@ namespace cl
     {
         uint32_t idx =
             code_obj->inline_caches.module_global_mutation_caches.size();
-        uint8_t encoded_idx = CL_TRY(
-            check_u8_operand_index(idx, L"module global mutation cache table"));
+        uint8_t encoded_idx = CL_TRY(check_u8_operand_index(
+            thread, idx, L"module global mutation cache table"));
         code_obj->inline_caches.module_global_mutation_caches.emplace_back();
         return Expected<uint8_t>::ok(encoded_idx);
     }
@@ -1485,8 +1485,8 @@ namespace cl
     Expected<uint8_t> CodeObjectBuilder::allocate_function_call_cache()
     {
         uint32_t idx = code_obj->inline_caches.function_call_caches.size();
-        uint8_t encoded_idx =
-            CL_TRY(check_u8_operand_index(idx, L"function call cache table"));
+        uint8_t encoded_idx = CL_TRY(
+            check_u8_operand_index(thread, idx, L"function call cache table"));
         code_obj->inline_caches.function_call_caches.emplace_back();
         return Expected<uint8_t>::ok(encoded_idx);
     }
@@ -1494,8 +1494,8 @@ namespace cl
     Expected<uint8_t> CodeObjectBuilder::allocate_operator_cache()
     {
         uint32_t idx = code_obj->inline_caches.operator_caches.size();
-        uint8_t encoded_idx =
-            CL_TRY(check_u8_operand_index(idx, L"operator cache table"));
+        uint8_t encoded_idx = CL_TRY(
+            check_u8_operand_index(thread, idx, L"operator cache table"));
         code_obj->inline_caches.operator_caches.emplace_back();
         return Expected<uint8_t>::ok(encoded_idx);
     }
@@ -1532,8 +1532,8 @@ namespace cl
     Expected<uint8_t> CodeObjectBuilder::allocate_expanded_call_cache()
     {
         uint32_t idx = code_obj->inline_caches.expanded_call_caches.size();
-        uint8_t encoded_idx =
-            CL_TRY(check_u8_operand_index(idx, L"expanded call cache table"));
+        uint8_t encoded_idx = CL_TRY(
+            check_u8_operand_index(thread, idx, L"expanded call cache table"));
         code_obj->inline_caches.expanded_call_caches.emplace_back();
         return Expected<uint8_t>::ok(encoded_idx);
     }
@@ -1541,8 +1541,8 @@ namespace cl
     Expected<uint8_t> CodeObjectBuilder::allocate_keyword_call_cache()
     {
         uint32_t idx = code_obj->inline_caches.keyword_call_caches.size();
-        uint8_t encoded_idx =
-            CL_TRY(check_u8_operand_index(idx, L"keyword call cache table"));
+        uint8_t encoded_idx = CL_TRY(
+            check_u8_operand_index(thread, idx, L"keyword call cache table"));
         code_obj->inline_caches.keyword_call_caches.emplace_back();
         return Expected<uint8_t>::ok(encoded_idx);
     }

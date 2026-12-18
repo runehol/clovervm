@@ -70,23 +70,21 @@ TEST(VMPersistentRoots, PopulatedCachesAreRootedAndReused)
 {
     test::VmTestContext context;
     VirtualMachine &vm = context.vm();
-    ThreadState::ActivationScope activation(context.thread());
-    auto adapter =
-        vm.clover_function_entry_adapter(MaxCloverFunctionEntryAdapterArgs);
-    ASSERT_FALSE(adapter.has_exception());
-    Expected<Borrowed<TValue<Dict>>> errno_map = vm.os_error_errno_map();
-    ASSERT_FALSE(errno_map.has_exception());
-    EXPECT_TRUE(vm_has_root(vm, adapter.value()));
-    auto *original_map = errno_map.value().extract();
+    const VirtualMachine &initialized_vm = vm;
+    auto *original_map = initialized_vm.os_error_errno_map().extract();
     EXPECT_TRUE(vm_has_root(vm, original_map));
 
-    auto cached_adapter =
-        vm.clover_function_entry_adapter(MaxCloverFunctionEntryAdapterArgs);
+    ThreadState::ActivationScope activation(context.thread());
+    auto adapter = vm.clover_function_entry_adapter(
+        context.thread(), MaxCloverFunctionEntryAdapterArgs);
+    ASSERT_FALSE(adapter.has_exception());
+    EXPECT_TRUE(vm_has_root(vm, adapter.value()));
+
+    auto cached_adapter = vm.clover_function_entry_adapter(
+        context.thread(), MaxCloverFunctionEntryAdapterArgs);
     ASSERT_FALSE(cached_adapter.has_exception());
-    Expected<Borrowed<TValue<Dict>>> cached_errno_map = vm.os_error_errno_map();
-    ASSERT_FALSE(cached_errno_map.has_exception());
     EXPECT_EQ(adapter.value(), cached_adapter.value());
-    EXPECT_EQ(original_map, cached_errno_map.value().extract());
+    EXPECT_EQ(original_map, initialized_vm.os_error_errno_map().extract());
 }
 
 TEST(VMPersistentRoots, DictionaryAndModuleBorrowsFollowPersistentSlotRewrites)
@@ -95,8 +93,7 @@ TEST(VMPersistentRoots, DictionaryAndModuleBorrowsFollowPersistentSlotRewrites)
     VirtualMachine &vm = context.vm();
     ThreadState::ActivationScope activation(context.thread());
     Borrowed<TValue<Dict>> modules = vm.imported_modules();
-    Expected<Borrowed<TValue<Dict>>> errno_map = vm.os_error_errno_map();
-    ASSERT_FALSE(errno_map.has_exception());
+    Borrowed<TValue<Dict>> errno_map = vm.os_error_errno_map();
 
     auto check = [&]<typename T>(Borrowed<TValue<T>> view, T *replacement) {
         T *original = view.extract();
@@ -114,9 +111,10 @@ TEST(VMPersistentRoots, DictionaryAndModuleBorrowsFollowPersistentSlotRewrites)
     };
     check(vm.global_builtins_module(), vm.sys_module().extract());
     check(vm.sys_module(), vm.global_builtins_module().extract());
-    check(modules, vm.make_immortal_object_raw<Dict>());
-    check(errno_map.value(),
-          context.thread()->make_object_value<Dict>().extract());
+    check(modules, vm.make_immortal_object_raw<Dict>(context.thread()));
+    check(
+        errno_map,
+        context.thread()->make_object_value<Dict>(context.thread()).extract());
 }
 
 TEST(VMPersistentRoots, CachedHelperRewritesAreGetterVisibleAndRCNeutral)
@@ -262,7 +260,7 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     ASSERT_NE(nullptr, code);
     StackRoot<TValue<CodeObject>> program(&thread,
                                           TValue<CodeObject>::from_oop(code));
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     ModuleObject *original = vm.global_builtins_module().extract();
     auto name = vm.get_or_create_interned_string_value(L"rooted-builtins");
@@ -270,7 +268,7 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
     ModuleObject *module =
         context.make_test_module_object(name, Value::from_oop(original));
     Value child = test::make_stable_test_code(thread).raw_value();
-    auto stored = module->set_own_property(attribute, child);
+    auto stored = module->set_own_property(context.thread(), attribute, child);
     ASSERT_FALSE(stored.has_exception());
     ASSERT_TRUE(stored.value());
 

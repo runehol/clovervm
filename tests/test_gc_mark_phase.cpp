@@ -320,7 +320,7 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
     ASSERT_NE(nullptr, program);
     cl::TValue<cl::CodeObject> code(
         cl::TValue<cl::CodeObject>::from_oop(program));
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
     cl::Value constant = cl::test::make_stable_test_code(thread).raw_value();
     program->constant_table.emplace_back(constant);
 
@@ -494,7 +494,7 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
     cl::Borrowed<> alias_view(&alias);
     cl::StackHeapRoot<cl::List> list(&thread,
                                      thread.make_object_raw<cl::List>());
-    list->append(cl::Value::from_oop(local));
+    list->append(context.thread(), cl::Value::from_oop(local));
     auto &departed = vm.make_new_thread()->young_heap_for_testing();
     auto *other = make_young(departed, 2.5);
     cl::StackRoot<cl::TValue<cl::Float>> other_root(
@@ -546,7 +546,7 @@ TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
     cl::StackHeapRoot<cl::CodeObject> program(&thread,
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     // Slot reuse is a stable-heap guarantee. Use constant tables for the
     // cycle and keep a neighbor live in each slab to prevent slab recycling.
@@ -608,6 +608,7 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
     ASSERT_NE(nullptr, program.get());
     auto make_class = [&](const wchar_t *name, cl::ClassObject *parent) {
         return thread->make_internal_raw<cl::ClassObject>(
+            thread,
             cl::TValue<cl::String>(
                 vm.get_or_create_interned_string_value(name)),
             2, parent, cl::NativeLayoutId::Instance);
@@ -618,7 +619,8 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
     for(auto &cell: cells)
     {
         auto *child = make_class(L"Child", base.get());
-        cell = child->get_or_create_mro_shape_and_contents_validity_cell();
+        cell =
+            child->get_or_create_mro_shape_and_contents_validity_cell(thread);
     }
     ASSERT_EQ(cells.size(),
               base->attached_mro_shape_and_contents_validity_cell_count());
@@ -783,7 +785,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
     cl::StackHeapRoot<cl::CodeObject> program(&thread,
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     constexpr uint32_t inline_capacity = 7;
     auto class_name =
@@ -791,17 +793,21 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
     auto first_name = vm.get_or_create_interned_string_value(L"first");
     auto second_name = vm.get_or_create_interned_string_value(L"second");
     auto *cls = thread.make_internal_raw<cl::ClassObject>(
-        class_name, inline_capacity, vm.object_class(),
+        &thread, class_name, inline_capacity, vm.object_class(),
         cl::NativeLayoutId::Instance);
     auto *instance = thread.make_internal_raw<cl::Instance>(cls);
     cl::StackRoot<> cell(&thread, cl::Value::from_oop(instance));
 
     auto deleted = cl::test::make_stable_test_code(thread);
     cl::Value survivor = cl::test::make_stable_test_code(thread).raw_value();
+    ASSERT_TRUE(instance
+                    ->set_own_property(context.thread(), first_name,
+                                       deleted.raw_value())
+                    .value());
     ASSERT_TRUE(
-        instance->set_own_property(first_name, deleted.raw_value()).value());
-    ASSERT_TRUE(instance->set_own_property(second_name, survivor).value());
-    ASSERT_TRUE(instance->delete_own_property(first_name));
+        instance->set_own_property(context.thread(), second_name, survivor)
+            .value());
+    ASSERT_TRUE(instance->delete_own_property(context.thread(), first_name));
     ASSERT_EQ(2u, instance->property_slot_count());
     ASSERT_TRUE(instance->inline_slot_base()[0].is_not_present());
     ASSERT_EQ(survivor, instance->inline_slot_base()[1]);
@@ -860,12 +866,13 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     cl::StackHeapRoot<cl::CodeObject> program(&thread,
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     cl::TValue<cl::String> class_name =
         vm.get_or_create_interned_string_value(L"ShapeTrace");
     cl::ClassObject *cls = thread.make_internal_raw<cl::ClassObject>(
-        class_name, 2, vm.object_class(), cl::NativeLayoutId::Instance);
+        &thread, class_name, 2, vm.object_class(),
+        cl::NativeLayoutId::Instance);
     cl::TValue<cl::String> latent_name =
         thread.make_object_value<cl::String>(L"trace-latent");
     cl::TValue<cl::String> added_name =
@@ -874,12 +881,12 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
         cl::TValue<cl::ClassObject>::from_oop(cls), nullptr, 0, 0, 2,
         cl::shape_flag(cl::ShapeFlag::None), 0);
     cl::Shape *predecessor = ancestor->derive_transition(
-        latent_name, cl::ShapeTransitionVerb::Add,
+        &thread, latent_name, cl::ShapeTransitionVerb::Add,
         cl::descriptor_flag(cl::DescriptorFlag::StableSlot));
     cl::Shape *middle = predecessor->derive_transition(
-        latent_name, cl::ShapeTransitionVerb::Delete);
-    cl::Shape *successor =
-        middle->derive_transition(added_name, cl::ShapeTransitionVerb::Add);
+        &thread, latent_name, cl::ShapeTransitionVerb::Delete);
+    cl::Shape *successor = middle->derive_transition(
+        &thread, added_name, cl::ShapeTransitionVerb::Add);
     ASSERT_EQ(predecessor, middle->get_previous_shape());
     ASSERT_TRUE(
         middle->lookup_descriptor_including_latent(latent_name).is_latent());
@@ -965,15 +972,15 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
     cl::StackHeapRoot<cl::CodeObject> program(&thread,
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     auto *list = thread.make_object_raw<cl::List>();
-    list->reserve(2);
+    list->reserve(&thread, 2);
     const std::array values{
         cl::test::make_stable_test_code(thread).raw_value(),
         cl::test::make_stable_test_code(thread).raw_value()};
     for(cl::Value value: values)
-        list->append(value);
+        list->append(&thread, value);
 
     auto find_backing = [list] {
         cl::ValueArrayBacking *backing = nullptr;
@@ -991,7 +998,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
     cl::ValueArrayBacking *retired(find_backing());
     ASSERT_NE(nullptr, retired);
     constexpr size_t replacement_capacity = 8;
-    list->reserve(replacement_capacity);
+    list->reserve(&thread, replacement_capacity);
     cl::ValueArrayBacking *replacement = find_backing();
     ASSERT_NE(nullptr, replacement);
     ASSERT_NE(retired, replacement);
@@ -1059,11 +1066,12 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
     cl::StackHeapRoot<cl::CodeObject> program(&thread,
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(0).has_exception());
+    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
 
     auto class_name = vm.get_or_create_interned_string_value(L"OverflowTrace");
     auto *cls = thread.make_internal_raw<cl::ClassObject>(
-        class_name, 1, vm.object_class(), cl::NativeLayoutId::Instance);
+        &thread, class_name, 1, vm.object_class(),
+        cl::NativeLayoutId::Instance);
     cl::StackHeapRoot<cl::Instance> cell(
         &thread, thread.make_internal_raw<cl::Instance>(cls));
 
@@ -1078,7 +1086,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
     auto add_property = [&](size_t index) {
         values[index] = cl::test::make_stable_test_code(thread).raw_value();
         return cell.get()
-            ->set_own_property(names[index], values[index])
+            ->set_own_property(context.thread(), names[index], values[index])
             .value();
     };
 
@@ -1161,7 +1169,7 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
     auto &vm = context.vm();
     auto name = vm.get_or_create_interned_string_value(L"WideOverflow");
     auto *cls = thread->make_internal_raw<ClassObject>(
-        name, 0, vm.object_class(), NativeLayoutId::Instance);
+        thread, name, 0, vm.object_class(), NativeLayoutId::Instance);
     StackRoot<TValue<Instance>> instance(
         thread, thread->make_internal_value<Instance>(cls));
 
@@ -1171,7 +1179,7 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
         auto *shape = thread->make_internal_raw<Shape>(
             TValue<ClassObject>::from_oop(cls), nullptr, frontier, 0, 0,
             shape_flag(ShapeFlag::None), 0);
-        instance.extract()->set_shape(shape);
+        instance.extract()->set_shape(thread, shape);
         return instance.extract()->overflow_storage.get();
     };
     auto *first = grow(32768);

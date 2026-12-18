@@ -330,8 +330,8 @@ run_import()
     ASSERT_NE(nullptr, importer);
     auto *first = thread->make_object_raw<List>();
     auto *second = thread->make_object_raw<List>();
-    first->append(Value::from_oop(second));
-    second->append(Value::from_oop(first));
+    first->append(thread, Value::from_oop(second));
+    second->append(thread, Value::from_oop(first));
 
     struct Observation
     {
@@ -797,7 +797,7 @@ TEST(NativeModuleBuild, BorrowedHandlesFollowSlotRewritesAcrossReentry)
     StackRoot<> callback(thread, context.run_file(L"def poll(): pass\npoll\n"));
     ASSERT_TRUE(has_native_layout<Function>(callback.value()));
     auto extension = make_extension_function(
-        &context.vm(), interned_string(L"borrow_handles"),
+        &context.vm(), interned_string(thread, L"borrow_handles"),
         exercise_handle_borrows, Optional<TValue<String>>::none());
     ASSERT_FALSE(extension.has_exception());
     StackRoot<TValue<Float>> original(thread,

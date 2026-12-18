@@ -24,7 +24,7 @@ namespace cl
         [[nodiscard]] Value stderr_writer(ThreadState &thread, Value stream)
         {
             auto read = resolve_attr_value_read_descriptor(
-                stream, interned_string(L"write"));
+                &thread, stream, interned_string(&thread, L"write"));
             return execute_attribute_read(thread, stream, read);
         }
 
@@ -61,7 +61,7 @@ namespace cl
         {
             StackRoot<Value> retained_payload(&thread, payload);
             auto *vm = thread.get_machine();
-            auto name = interned_string(L"stderr");
+            auto name = interned_string(&thread, L"stderr");
             StackRoot<Value> stream(
                 &thread, vm->sys_module().extract()->get_own_property(name));
             bool use_process_stderr = stream.raw_value().is_none() ||
@@ -74,7 +74,8 @@ namespace cl
                (!writer.raw_value().is_not_present() &&
                 !writer.raw_value().is_exception_marker()))
             {
-                Value text = value_to_str_string(retained_payload.raw_value());
+                Value text =
+                    value_to_str_string(&thread, retained_payload.raw_value());
                 if(!text.is_exception_marker())
                 {
                     if(use_process_stderr)
@@ -97,7 +98,7 @@ namespace cl
                 if(!writer.raw_value().is_not_present() &&
                    !writer.raw_value().is_exception_marker())
                 {
-                    Value newline = interned_string(L"\n").raw_value();
+                    Value newline = interned_string(&thread, L"\n").raw_value();
                     Value result = thread.call_value_positional(
                         writer.raw_value(), &newline, 1);
                     if(!result.is_exception_marker())
@@ -119,7 +120,7 @@ namespace cl
         ThreadState::ActivationScope activation(&thread);
         TValue<Exception> pending = thread.pending_exception_object();
         ClassObject *system_exit = thread.get_machine()->builtin_class_by_name(
-            interned_string(L"SystemExit"));
+            interned_string(&thread, L"SystemExit"));
         if(!is_subclass_of(thread.class_of_value(pending.raw_value()),
                            system_exit))
             return false;
@@ -133,7 +134,7 @@ namespace cl
             std::fflush(stdout);
 
         auto read = resolve_attr_value_read_descriptor(
-            exception.raw_value(), interned_string(L"code"));
+            &thread, exception.raw_value(), interned_string(&thread, L"code"));
         Value code =
             execute_attribute_read(thread, exception.raw_value(), read);
         int status = 1;
@@ -142,8 +143,8 @@ namespace cl
         else if(is_intlike_value(code))
         {
             SmiViewStorage storage;
-            auto integer =
-                bigint_to_int64(intlike_value_bigint_view(code, &storage));
+            auto integer = bigint_to_int64(
+                &thread, intlike_value_bigint_view(code, &storage));
             status = integer.has_exception()
                          ? -1
                          : static_cast<int>(integer.value());

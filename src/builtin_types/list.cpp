@@ -42,7 +42,7 @@ namespace cl
     {
         if(!has_native_layout<List>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"list.__repr__ expects a list receiver");
         }
 
@@ -56,18 +56,18 @@ namespace cl
             {
                 builder.append_c_str(L", ");
             }
-            CL_PROPAGATE_EXCEPTION(
-                builder.append_repr(list.extract()->item_unchecked(idx)));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(
+                thread, list.extract()->item_unchecked(idx)));
         }
         builder.append_char(L']');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_list_len(ThreadState *thread, Value self)
     {
         if(!has_native_layout<List>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"list.__len__ expects a list receiver");
         }
 
@@ -78,18 +78,20 @@ namespace cl
     static Value native_list_iter(ThreadState *thread, Value self)
     {
         TValue<List> list = CL_TRY(TValue<List>::from_value_or_raise(
-            self, L"TypeError", L"list.__iter__ expects a list receiver"));
+            thread, self, L"TypeError",
+            L"list.__iter__ expects a list receiver"));
         return make_object_value<ListIterator>(list).raw_value();
     }
 
-    static Value require_list_receiver(Value self, const wchar_t *method_name)
+    static Value require_list_receiver(ThreadState *thread, Value self,
+                                       const wchar_t *method_name)
     {
         if(!has_native_layout<List>(self))
         {
             std::wstring message = L"list.";
             message += method_name;
             message += L" expects a list receiver";
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", message.c_str());
         }
         return Value::None();
@@ -202,10 +204,11 @@ namespace cl
         }
     };
 
-    static Value require_smi_index(Value value, const wchar_t *message,
-                                   int64_t &out)
+    static Value require_smi_index(ThreadState *thread, Value value,
+                                   const wchar_t *message, int64_t &out)
     {
-        TValue<SMI> index = CL_TRY(try_intlike_value_to_smi(value, message));
+        TValue<SMI> index =
+            CL_TRY(try_intlike_value_to_smi(thread, value, message));
         out = index.extract();
         return Value::None();
     }
@@ -213,7 +216,8 @@ namespace cl
     static Value native_list_getitem(ThreadState *thread, Value self,
                                      Value index_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"__getitem__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_list_receiver(thread, self, L"__getitem__"));
         if(has_native_layout<Slice>(index_value))
         {
             TValue<Slice> slice =
@@ -224,38 +228,45 @@ namespace cl
                     CL_TRY(normalize_nonstrided_slice_for_length(
                         thread, slice,
                         static_cast<int64_t>(self.get_ptr<List>()->size())));
-                return self.get_ptr<List>()->get_slice(normalized).raw_value();
+                return self.get_ptr<List>()
+                    ->get_slice(thread, normalized)
+                    .raw_value();
             }
             NormalizedGeneralSlice normalized =
                 CL_TRY(normalize_general_slice_for_length(
                     thread, slice,
                     static_cast<int64_t>(self.get_ptr<List>()->size())));
-            return self.get_ptr<List>()->get_slice(normalized).raw_value();
+            return self.get_ptr<List>()
+                ->get_slice(thread, normalized)
+                .raw_value();
         }
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"list indices must be integers or slices", py_idx));
-        return self.get_ptr<List>()->get_item(py_idx);
+            thread, index_value, L"list indices must be integers or slices",
+            py_idx));
+        return self.get_ptr<List>()->get_item(thread, py_idx);
     }
 
     static Value native_list_setitem(ThreadState *thread, Value self,
                                      Value index_value, Value value)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"__setitem__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_list_receiver(thread, self, L"__setitem__"));
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"list indices must be integers", py_idx));
-        return self.get_ptr<List>()->set_item(py_idx, value);
+            thread, index_value, L"list indices must be integers", py_idx));
+        return self.get_ptr<List>()->set_item(thread, py_idx, value);
     }
 
     static Value native_list_delitem(ThreadState *thread, Value self,
                                      Value index_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"__delitem__"));
+        CL_PROPAGATE_EXCEPTION(
+            require_list_receiver(thread, self, L"__delitem__"));
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"list indices must be integers", py_idx));
-        CL_PROPAGATE_EXCEPTION(self.get_ptr<List>()->pop_item(py_idx));
+            thread, index_value, L"list indices must be integers", py_idx));
+        CL_PROPAGATE_EXCEPTION(self.get_ptr<List>()->pop_item(thread, py_idx));
         return Value::None();
     }
 
@@ -263,7 +274,7 @@ namespace cl
                                                   Value self, Value index_value)
     {
         (void)thread;
-        return self.get_ptr<List>()->get_item(index_value.get_smi());
+        return self.get_ptr<List>()->get_item(thread, index_value.get_smi());
     }
 
     static Value
@@ -275,7 +286,7 @@ namespace cl
             CL_TRY(normalize_nonstrided_slice_for_length(
                 thread, slice,
                 static_cast<int64_t>(self.get_ptr<List>()->size())));
-        return self.get_ptr<List>()->get_slice(normalized).raw_value();
+        return self.get_ptr<List>()->get_slice(thread, normalized).raw_value();
     }
 
     static Value trusted_list_getitem_general_slice_handler(ThreadState *thread,
@@ -287,7 +298,7 @@ namespace cl
             CL_TRY(normalize_general_slice_for_length(
                 thread, slice,
                 static_cast<int64_t>(self.get_ptr<List>()->size())));
-        return self.get_ptr<List>()->get_slice(normalized).raw_value();
+        return self.get_ptr<List>()->get_slice(thread, normalized).raw_value();
     }
 
     static Value trusted_list_setitem_smi_handler(ThreadState *thread,
@@ -295,7 +306,8 @@ namespace cl
                                                   Value value)
     {
         (void)thread;
-        return self.get_ptr<List>()->set_item(index_value.get_smi(), value);
+        return self.get_ptr<List>()->set_item(thread, index_value.get_smi(),
+                                              value);
     }
 
     static Value trusted_list_delitem_smi_handler(ThreadState *thread,
@@ -303,7 +315,7 @@ namespace cl
     {
         (void)thread;
         CL_PROPAGATE_EXCEPTION(
-            self.get_ptr<List>()->pop_item(index_value.get_smi()));
+            self.get_ptr<List>()->pop_item(thread, index_value.get_smi()));
         return Value::None();
     }
 
@@ -377,75 +389,75 @@ namespace cl
     static Value native_list_append(ThreadState *thread, Value self,
                                     Value value)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"append"));
-        self.get_ptr<List>()->append(value);
+        CL_PROPAGATE_EXCEPTION(require_list_receiver(thread, self, L"append"));
+        self.get_ptr<List>()->append(thread, value);
         return Value::None();
     }
 
     static Value native_list_clear(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"clear"));
+        CL_PROPAGATE_EXCEPTION(require_list_receiver(thread, self, L"clear"));
         self.get_ptr<List>()->clear();
         return Value::None();
     }
 
     static Value native_list_copy(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"copy"));
-        return self.get_ptr<List>()->copy().raw_value();
+        CL_PROPAGATE_EXCEPTION(require_list_receiver(thread, self, L"copy"));
+        return self.get_ptr<List>()->copy(thread).raw_value();
     }
 
     static Value native_list_extend(ThreadState *thread, Value self,
                                     Value other)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"extend"));
+        CL_PROPAGATE_EXCEPTION(require_list_receiver(thread, self, L"extend"));
         List *list = self.get_ptr<List>();
         if(has_native_layout<List>(other))
         {
-            list->extend_from_list(other.get_ptr<List>());
+            list->extend_from_list(thread, other.get_ptr<List>());
             return Value::None();
         }
         if(has_native_layout<Tuple>(other))
         {
-            list->extend_from_tuple(other.get_ptr<Tuple>());
+            list->extend_from_tuple(thread, other.get_ptr<Tuple>());
             return Value::None();
         }
-        return active_thread()->set_pending_builtin_exception_string(
+        return thread->set_pending_builtin_exception_string(
             L"TypeError", L"list.extend expects a list or tuple");
     }
 
     static Value native_list_insert(ThreadState *thread, Value self,
                                     Value index_value, Value value)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"insert"));
+        CL_PROPAGATE_EXCEPTION(require_list_receiver(thread, self, L"insert"));
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"list indices must be integers", py_idx));
-        self.get_ptr<List>()->insert_item(py_idx, value);
+            thread, index_value, L"list indices must be integers", py_idx));
+        self.get_ptr<List>()->insert_item(thread, py_idx, value);
         return Value::None();
     }
 
     static Value native_list_pop(ThreadState *thread, Value self,
                                  Value index_value)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"pop"));
+        CL_PROPAGATE_EXCEPTION(require_list_receiver(thread, self, L"pop"));
         int64_t py_idx = 0;
         CL_PROPAGATE_EXCEPTION(require_smi_index(
-            index_value, L"list indices must be integers", py_idx));
-        return self.get_ptr<List>()->pop_item(py_idx);
+            thread, index_value, L"list indices must be integers", py_idx));
+        return self.get_ptr<List>()->pop_item(thread, py_idx);
     }
 
     static Value native_list_reverse(ThreadState *thread, Value self)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"reverse"));
-        self.get_ptr<List>()->reverse();
+        CL_PROPAGATE_EXCEPTION(require_list_receiver(thread, self, L"reverse"));
+        self.get_ptr<List>()->reverse(thread);
         return Value::None();
     }
 
     static Value native_list_sort(ThreadState *thread, Value self, Value key,
                                   Value sort_items, Value reverse)
     {
-        CL_PROPAGATE_EXCEPTION(require_list_receiver(self, L"sort"));
+        CL_PROPAGATE_EXCEPTION(require_list_receiver(thread, self, L"sort"));
         assert(has_native_layout<Function>(sort_items));
         assert(reverse.is_bool());
         return self.get_ptr<List>()->sort(
@@ -457,23 +469,27 @@ namespace cl
     {
         if(!has_native_layout<List>(left) || !has_native_layout<List>(right))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"can only concatenate list to list");
         }
-        return left.get_ptr<List>()->concat(right.get_ptr<List>()).raw_value();
+        return left.get_ptr<List>()
+            ->concat(thread, right.get_ptr<List>())
+            .raw_value();
     }
 
     static TValue<Tuple> list_default_single(VirtualMachine *vm, Value value)
     {
         TValue<Tuple> defaults =
             vm->get_default_thread()->make_object_value<Tuple>(1);
-        defaults.extract()->initialize_item_unchecked(0, value);
+        defaults.extract()->initialize_item_unchecked(vm->get_default_thread(),
+                                                      0, value);
         return defaults;
     }
 
-    List::List(ClassObject *cls, size_t size) : Object(cls, native_layout)
+    List::List(ClassObject *cls, ThreadState *thread, size_t size)
+        : Object(cls, native_layout)
     {
-        items.resize(this, size, Value::not_present());
+        items.resize(thread, this, size, Value::not_present());
     }
 
     BuiltinClassDefinition make_list_class(VirtualMachine *vm)
@@ -481,7 +497,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::List};
         ClassObject *cls = ClassObject::make_builtin_class<List>(
-            vm->get_or_create_interned_string_value(L"list"), 0, nullptr, 0,
+            vm, vm->get_or_create_interned_string_value(L"list"), 0, nullptr, 0,
             vm->object_class(), SubclassPolicy::Allowed);
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Public);
@@ -579,6 +595,7 @@ namespace cl
         bool installed = unwrap_bootstrap_expected(
             vm,
             implementation_module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_list_sort_impl"),
                 unwrap_bootstrap_expected(
@@ -602,6 +619,7 @@ namespace cl
                       "method");
             }
             bool stored = cls->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(method_names[idx]),
                 function, flags);
             assert(stored);
@@ -609,12 +627,13 @@ namespace cl
         }
     }
 
-    TValue<List> List::copy() const
+    TValue<List> List::copy(ThreadState *thread) const
     {
-        TValue<List> result = make_object_value<List>(size());
+        TValue<List> result = thread->make_object_value<List>(thread, size());
         for(size_t idx = 0; idx < size(); ++idx)
         {
-            result.extract()->set_item_unchecked(idx, item_unchecked(idx));
+            result.extract()->set_item_unchecked(thread, idx,
+                                                 item_unchecked(idx));
         }
         return result;
     }
@@ -624,30 +643,30 @@ namespace cl
         TValue<Tuple> result = thread->make_object_value<Tuple>(size());
         for(size_t idx = 0; idx < size(); ++idx)
         {
-            result.extract()->initialize_item_unchecked(idx,
+            result.extract()->initialize_item_unchecked(thread, idx,
                                                         item_unchecked(idx));
         }
         return result;
     }
 
-    void List::extend_from_list(const List *other)
+    void List::extend_from_list(ThreadState *thread, const List *other)
     {
         size_t original_size = other->size();
         for(size_t idx = 0; idx < original_size; ++idx)
         {
-            append(other->item_unchecked(idx));
+            append(thread, other->item_unchecked(idx));
         }
     }
 
-    void List::extend_from_tuple(const Tuple *other)
+    void List::extend_from_tuple(ThreadState *thread, const Tuple *other)
     {
         for(size_t idx = 0; idx < other->size(); ++idx)
         {
-            append(other->item_unchecked(idx));
+            append(thread, other->item_unchecked(idx));
         }
     }
 
-    void List::reverse()
+    void List::reverse(ThreadState *thread)
     {
         size_t left = 0;
         size_t right = size();
@@ -656,8 +675,8 @@ namespace cl
             --right;
             Value left_value = item_unchecked(left);
             Value right_value = item_unchecked(right);
-            set_item_unchecked(left, right_value);
-            set_item_unchecked(right, left_value);
+            set_item_unchecked(thread, left, right_value);
+            set_item_unchecked(thread, right, left_value);
             ++left;
         }
     }
@@ -670,7 +689,7 @@ namespace cl
         StackRoot<TValue<Function>> sort_items_owner(thread, sort_items);
         StackRoot<TValue<List>> original(thread,
                                          thread->make_object_value<List>());
-        self.extract()->swap_items(original.extract());
+        self.extract()->swap_items(thread, original.extract());
         bool enclosing_mutated = self.extract()->sort_mutated_;
         self.extract()->sort_mutated_ = false;
 
@@ -683,7 +702,7 @@ namespace cl
         bool mutated = self.extract()->sort_mutated_;
         // Callback-created contents are discarded, with their backing left in
         // the temporary list until the next collection.
-        self.extract()->swap_items(original.extract());
+        self.extract()->swap_items(thread, original.extract());
         self.extract()->sort_mutated_ = enclosing_mutated || mutated;
         if(result.is_exception_marker())
             return result;
@@ -693,39 +712,41 @@ namespace cl
         return Value::None();
     }
 
-    TValue<List> List::concat(const List *other) const
+    TValue<List> List::concat(ThreadState *thread, const List *other) const
     {
-        TValue<List> result = make_object_value<List>(size() + other->size());
+        TValue<List> result =
+            thread->make_object_value<List>(thread, size() + other->size());
         size_t write_idx = 0;
         for(size_t idx = 0; idx < size(); ++idx)
         {
-            result.extract()->set_item_unchecked(write_idx++,
+            result.extract()->set_item_unchecked(thread, write_idx++,
                                                  item_unchecked(idx));
         }
         for(size_t idx = 0; idx < other->size(); ++idx)
         {
-            result.extract()->set_item_unchecked(write_idx++,
+            result.extract()->set_item_unchecked(thread, write_idx++,
                                                  other->item_unchecked(idx));
         }
         return result;
     }
 
-    void List::insert_item_unchecked(size_t idx, Value value)
+    void List::insert_item_unchecked(ThreadState *thread, size_t idx,
+                                     Value value)
     {
         assert(idx <= size());
         value.assert_not_vm_sentinel();
         sort_mutated_ = true;
 
         size_t old_size = size();
-        items.resize(this, old_size + 1, Value::None());
+        items.resize(thread, this, old_size + 1, Value::None());
         for(size_t shift_idx = old_size; shift_idx > idx; --shift_idx)
         {
-            items.set(shift_idx, items[shift_idx - 1]);
+            items.set(thread, shift_idx, items[shift_idx - 1]);
         }
-        items.set(idx, value);
+        items.set(thread, idx, value);
     }
 
-    Value List::pop_item_unchecked(size_t idx)
+    Value List::pop_item_unchecked(ThreadState *thread, size_t idx)
     {
         assert(idx < size());
         sort_mutated_ = true;
@@ -734,66 +755,70 @@ namespace cl
         size_t old_size = size();
         for(size_t shift_idx = idx; shift_idx + 1 < old_size; ++shift_idx)
         {
-            items.set(shift_idx, items[shift_idx + 1]);
+            items.set(thread, shift_idx, items[shift_idx + 1]);
         }
-        items.resize(this, old_size - 1);
+        items.resize(thread, this, old_size - 1);
         return removed;
     }
 
-    Value List::get_item(int64_t py_idx) const
+    Value List::get_item(ThreadState *thread, int64_t py_idx) const
     {
         size_t idx = wrap_index(py_idx);
-        CL_PROPAGATE_EXCEPTION(check_index(idx));
+        CL_PROPAGATE_EXCEPTION(check_index(thread, idx));
         return item_unchecked(idx);
     }
 
-    TValue<List> List::get_slice(const NormalizedNonstridedSlice &slice) const
+    TValue<List> List::get_slice(ThreadState *thread,
+                                 const NormalizedNonstridedSlice &slice) const
     {
-        TValue<List> result =
-            make_object_value<List>(slice.selected_sequence_length);
+        TValue<List> result = thread->make_object_value<List>(
+            thread, slice.selected_sequence_length);
         for(size_t write_idx = 0; write_idx < slice.selected_sequence_length;
             ++write_idx)
         {
             result.extract()->set_item_unchecked(
-                write_idx, item_unchecked(static_cast<size_t>(
-                               slice.start + static_cast<int64_t>(write_idx))));
+                thread, write_idx,
+                item_unchecked(static_cast<size_t>(
+                    slice.start + static_cast<int64_t>(write_idx))));
         }
         return result;
     }
 
-    TValue<List> List::get_slice(const NormalizedGeneralSlice &slice) const
+    TValue<List> List::get_slice(ThreadState *thread,
+                                 const NormalizedGeneralSlice &slice) const
     {
-        TValue<List> result =
-            make_object_value<List>(slice.selected_sequence_length);
+        TValue<List> result = thread->make_object_value<List>(
+            thread, slice.selected_sequence_length);
         int64_t read_idx = slice.start;
         for(size_t write_idx = 0; write_idx < slice.selected_sequence_length;
             ++write_idx)
         {
             result.extract()->set_item_unchecked(
-                write_idx, item_unchecked(static_cast<size_t>(read_idx)));
+                thread, write_idx,
+                item_unchecked(static_cast<size_t>(read_idx)));
             read_idx += slice.step;
         }
         return result;
     }
 
-    Value List::set_item(int64_t py_idx, Value value)
+    Value List::set_item(ThreadState *thread, int64_t py_idx, Value value)
     {
         size_t idx = wrap_index(py_idx);
-        CL_PROPAGATE_EXCEPTION(check_index(idx));
-        set_item_unchecked(idx, value);
+        CL_PROPAGATE_EXCEPTION(check_index(thread, idx));
+        set_item_unchecked(thread, idx, value);
         return Value::None();
     }
 
-    void List::insert_item(int64_t py_idx, Value value)
+    void List::insert_item(ThreadState *thread, int64_t py_idx, Value value)
     {
-        insert_item_unchecked(normalize_insertion_index(py_idx), value);
+        insert_item_unchecked(thread, normalize_insertion_index(py_idx), value);
     }
 
-    Value List::pop_item(int64_t py_idx)
+    Value List::pop_item(ThreadState *thread, int64_t py_idx)
     {
         size_t idx = wrap_index(py_idx);
-        CL_PROPAGATE_EXCEPTION(check_index(idx));
-        return pop_item_unchecked(idx);
+        CL_PROPAGATE_EXCEPTION(check_index(thread, idx));
+        return pop_item_unchecked(thread, idx);
     }
 
     size_t List::wrap_index(int64_t py_idx) const
@@ -807,11 +832,11 @@ namespace cl
         return static_cast<size_t>(normalized);
     }
 
-    Value List::check_index(size_t idx) const
+    Value List::check_index(ThreadState *thread, size_t idx) const
     {
         if(idx >= size())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"IndexError", L"list index out of range");
         }
         return Value::None();

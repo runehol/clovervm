@@ -437,7 +437,8 @@ TEST_F(WeakReferenceProcessing,
        ShapeBackLinkIsRepairedOrClearedWithoutOwnership)
 {
     auto name = context.vm().get_or_create_interned_string_value(L"x");
-    Shape *child = old_shape->derive_transition(name, ShapeTransitionVerb::Add);
+    Shape *child =
+        old_shape->derive_transition(thread, name, ShapeTransitionVerb::Add);
     repair_late_units(child,
                       [&](HeapObject *object) { return resolve(object); });
     EXPECT_EQ(new_shape, child->get_previous_shape());
@@ -458,7 +459,7 @@ TEST_F(WeakReferenceProcessing,
     EXPECT_EQ(nullptr,
               child->lookup_transition(name, ShapeTransitionVerb::Delete));
     Shape *fallback =
-        child->derive_transition(name, ShapeTransitionVerb::Delete);
+        child->derive_transition(thread, name, ShapeTransitionVerb::Delete);
     EXPECT_EQ(child, fallback->get_previous_shape());
     EXPECT_FALSE(fallback->resolve_present_property(name).is_found());
     EXPECT_EQ(fallback,
@@ -474,7 +475,8 @@ TEST_F(WeakReferenceProcessing, InlineCachesExposeNoWeakUnits)
 TEST_F(WeakReferenceProcessing, ShapeBacklinkCanBeDeferredWithoutMutation)
 {
     auto name = context.vm().get_or_create_interned_string_value(L"pending");
-    Shape *child = old_shape->derive_transition(name, ShapeTransitionVerb::Add);
+    Shape *child =
+        old_shape->derive_transition(thread, name, ShapeTransitionVerb::Add);
     std::vector<WeakRepairUnit> enumerated;
     visit_weak_reference_units(
         child, [&](WeakRepairUnit unit) { enumerated.push_back(unit); });

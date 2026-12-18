@@ -124,7 +124,8 @@ def fail(source):
     {
         StackRoot<TValue<Tuple>> source(thread,
                                         thread->make_object_value<Tuple>(1));
-        source.extract()->initialize_item_unchecked(0, child.raw_value());
+        source.extract()->initialize_item_unchecked(thread, 0,
+                                                    child.raw_value());
         context.vm().safepoint_requests().request(
             cl::SafepointAction::Collection);
         TValue<Function> build = TValue<Function>::from_value_assumed(
@@ -172,8 +173,10 @@ TEST(Tuple, InitializeItemUncheckedStoresValues)
     String *first = make_string(context, L"first");
     String *second = make_string(context, L"second");
 
-    tuple->initialize_item_unchecked(0, Value::from_oop(first));
-    tuple->initialize_item_unchecked(1, Value::from_oop(second));
+    tuple->initialize_item_unchecked(context.thread(), 0,
+                                     Value::from_oop(first));
+    tuple->initialize_item_unchecked(context.thread(), 1,
+                                     Value::from_oop(second));
 
     EXPECT_EQ(Value::from_oop(first), tuple->item_unchecked(0));
     EXPECT_EQ(Value::from_oop(second), tuple->item_unchecked(1));
@@ -186,12 +189,12 @@ TEST(Tuple, CheckedIndexingSupportsNegativeIndices)
     Tuple *tuple =
         context.thread()->make_internal_raw<Tuple>(BootstrapObjectTag{}, 3);
 
-    tuple->initialize_item_unchecked(0, Value::from_smi(10));
-    tuple->initialize_item_unchecked(1, Value::from_smi(20));
-    tuple->initialize_item_unchecked(2, Value::from_smi(30));
+    tuple->initialize_item_unchecked(context.thread(), 0, Value::from_smi(10));
+    tuple->initialize_item_unchecked(context.thread(), 1, Value::from_smi(20));
+    tuple->initialize_item_unchecked(context.thread(), 2, Value::from_smi(30));
 
-    EXPECT_EQ(Value::from_smi(30), tuple->get_item(-1));
-    EXPECT_EQ(Value::from_smi(20), tuple->get_item(-2));
+    EXPECT_EQ(Value::from_smi(30), tuple->get_item(context.thread(), -1));
+    EXPECT_EQ(Value::from_smi(20), tuple->get_item(context.thread(), -2));
 }
 
 TEST(Tuple, CheckedIndexingRaisesIndexError)
@@ -201,14 +204,14 @@ TEST(Tuple, CheckedIndexingRaisesIndexError)
     ThreadState::ActivationScope activation_scope(thread);
     Tuple *tuple = thread->make_internal_raw<Tuple>(BootstrapObjectTag{}, 1);
 
-    tuple->initialize_item_unchecked(0, Value::from_smi(1));
+    tuple->initialize_item_unchecked(thread, 0, Value::from_smi(1));
 
-    EXPECT_TRUE(tuple->get_item(1).is_exception_marker());
+    EXPECT_TRUE(tuple->get_item(thread, 1).is_exception_marker());
     expect_pending_exception(thread, L"IndexError",
                              L"tuple index out of range");
     thread->clear_pending_exception();
 
-    EXPECT_TRUE(tuple->get_item(-2).is_exception_marker());
+    EXPECT_TRUE(tuple->get_item(thread, -2).is_exception_marker());
     expect_pending_exception(thread, L"IndexError",
                              L"tuple index out of range");
 }

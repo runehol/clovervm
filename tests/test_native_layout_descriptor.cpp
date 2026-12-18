@@ -197,9 +197,9 @@ TEST(NativeLayoutDescriptor, LayoutInfoRawBackingCopiesAllReservedBytes)
     CodeObject *code = context.compile_file(L"pass");
     ASSERT_NE(nullptr, code);
     auto &remap = code->function_keyword_remap;
-    remap.add(code, code->name.value(), 42);
+    remap.add(context.thread(), code, code->name.value(), 42);
     auto &array = remap.keyword_bindable_parameter_indexes;
-    array.reserve(code, 64);
+    array.reserve(context.thread(), code, 64);
     // Follow the owner slot to the real live backing without constructing or
     // reading any of the spare raw elements.
     HeapObject *backing = nullptr;
@@ -538,7 +538,7 @@ TEST(NativeLayoutDescriptor, ShapeInstallationRejectsFixedCapacityOverflow)
     Shape *shape(Shape::make_root_with_descriptors(
         TValue<ClassObject>::from_oop(context.vm().slice_class()), nullptr, 0,
         0, 0, 4, immutable_shape_flags()));
-    EXPECT_DEATH(slice.extract()->set_shape(shape),
+    EXPECT_DEATH(slice.extract()->set_shape(context.thread(), shape),
                  "native_inline_slot_capacity_is_valid");
 }
 
@@ -640,12 +640,14 @@ static TValue<CodeObject> make_one_freevar_code(test::VmTestContext &context)
 {
     auto name =
         context.vm().get_or_create_interned_string_value(L"closure_fixture");
-    Scope *scope(context.thread()->make_internal_raw<Scope>(nullptr));
+    Scope *scope(
+        context.thread()->make_internal_raw<Scope>(context.thread(), nullptr));
     CodeObjectBuilder builder(&context.vm(), nullptr,
                               context.vm().global_builtins_module(), scope,
                               name);
     builder.configure_positional_function(1);
     scope->register_slot_index_for_write(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"captured"));
     builder.set_n_freevars(1);
     builder.emit_lda_none(0).value();
@@ -682,8 +684,9 @@ TEST(NativeLayoutDescriptor, FunctionMetadataSlotsAreWritable)
         rewrite(original.extract(), replacement.extract());
         for(auto field: {L"__name__", L"__qualname__", L"__module__"})
         {
-            EXPECT_EQ(replacement.raw_value(),
-                      fn.extract()->get_own_property(interned_string(field)));
+            EXPECT_EQ(
+                replacement.raw_value(),
+                fn.extract()->get_own_property(interned_string(thread, field)));
         }
         rewrite(replacement.extract(), original.extract());
     }
@@ -705,7 +708,7 @@ TEST(NativeLayoutDescriptor, FunctionsTraceTheirOwnClosureTuples)
     auto make_function = [&](Value contents) {
         TValue<Cell> cell(thread->make_object_value<Cell>(contents));
         TValue<Tuple> tuple(thread->make_object_value<Tuple>(1));
-        tuple.extract()->initialize_item_unchecked(0, cell.raw_value());
+        tuple.extract()->initialize_item_unchecked(thread, 0, cell.raw_value());
         return TValue<Function>(thread->make_object_value<Function>(
             code, Optional<TValue<String>>::none(),
             Optional<TValue<Tuple>>::none(),
@@ -751,7 +754,8 @@ TEST(NativeLayoutDescriptor, FunctionConstructionRejectsInvalidClosures)
 
     TValue<Tuple> empty(thread->make_object_value<Tuple>(0));
     TValue<Tuple> non_cell(thread->make_object_value<Tuple>(1));
-    non_cell.extract()->initialize_item_unchecked(0, Value::from_smi(1));
+    non_cell.extract()->initialize_item_unchecked(thread, 0,
+                                                  Value::from_smi(1));
     auto empty_closure = Optional<TValue<Tuple>>::some(empty);
     auto non_cell_closure = Optional<TValue<Tuple>>::some(non_cell);
 
@@ -1001,7 +1005,8 @@ TEST(NativeLayoutDescriptor, NewObjectSizeReportsCurrentLayoutExtent)
     TValue<String> cls_name(
         context.vm().get_or_create_interned_string_value(L"SizedInstance"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 4, context.vm().object_class(), NativeLayoutId::Instance);
+        context.thread(), cls_name, 4, context.vm().object_class(),
+        NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
     EXPECT_EQ(Instance::allocation_size_for(uint32_t{4}),
               object_size_in_bytes(instance));
@@ -1125,7 +1130,8 @@ TEST(NativeLayoutDescriptor, InstanceInitializedPrefixExceedsUint16)
     ThreadState::ActivationScope activation(thread);
     auto name = context.vm().get_or_create_interned_string_value(L"WideInline");
     auto *cls = thread->make_internal_raw<ClassObject>(
-        name, 65537, context.vm().object_class(), NativeLayoutId::Instance);
+        thread, name, 65537, context.vm().object_class(),
+        NativeLayoutId::Instance);
     auto *instance = thread->make_internal_raw<Instance>(cls);
     instance->write_empty_storage_location(thread, {65535, StorageKind::Inline},
                                            Value::from_smi(42));
@@ -1150,9 +1156,11 @@ TEST(NativeLayoutDescriptor,
     TValue<String> large_name(
         context.vm().get_or_create_interned_string_value(L"Large"));
     ClassObject *small_cls = context.thread()->make_internal_raw<ClassObject>(
-        small_name, 1, context.vm().object_class(), NativeLayoutId::Instance);
+        context.thread(), small_name, 1, context.vm().object_class(),
+        NativeLayoutId::Instance);
     ClassObject *large_cls = context.thread()->make_internal_raw<ClassObject>(
-        large_name, 7, context.vm().object_class(), NativeLayoutId::Instance);
+        context.thread(), large_name, 7, context.vm().object_class(),
+        NativeLayoutId::Instance);
 
     Instance *small = context.thread()->make_internal_raw<Instance>(small_cls);
     Instance *large = context.thread()->make_internal_raw<Instance>(large_cls);
@@ -1186,7 +1194,9 @@ TEST(NativeLayoutDescriptor,
     }
 
     ASSERT_TRUE(
-        large->set_own_property(small_name, Value::from_smi(1)).value());
+        large
+            ->set_own_property(context.thread(), small_name, Value::from_smi(1))
+            .value());
     auto span = resolve_ordinary_reference_span(large, references);
     ASSERT_TRUE(span.has_value());
     // Seven cells are reserved, but only the initialized cell joins the span.
@@ -1213,7 +1223,7 @@ TEST(NativeLayoutDescriptor, InstanceCustomObjectSizeUsesShapeCapacity)
     for(uint32_t capacity: {0u, 1u, 4u})
     {
         ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-            cls_name, capacity, context.vm().object_class(),
+            context.thread(), cls_name, capacity, context.vm().object_class(),
             NativeLayoutId::Instance);
         Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
@@ -1238,17 +1248,24 @@ TEST(NativeLayoutDescriptor, InstanceSizeStaysFixedAsInitializedSlotsChange)
     TValue<String> c_name(
         context.vm().get_or_create_interned_string_value(L"c"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 1, context.vm().object_class(), NativeLayoutId::Instance);
+        context.thread(), cls_name, 1, context.vm().object_class(),
+        NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
     size_t allocated_size = Instance::allocation_size_for(uint32_t{1});
     ASSERT_EQ(0u, instance->property_slot_count());
     EXPECT_EQ(allocated_size, object_size_in_bytes(instance));
-    ASSERT_TRUE(instance->set_own_property(a_name, Value::from_smi(1)).value());
+    ASSERT_TRUE(
+        instance->set_own_property(context.thread(), a_name, Value::from_smi(1))
+            .value());
     EXPECT_EQ(1u, instance->property_slot_count());
     EXPECT_EQ(allocated_size, object_size_in_bytes(instance));
-    ASSERT_TRUE(instance->set_own_property(b_name, Value::from_smi(2)).value());
-    ASSERT_TRUE(instance->set_own_property(c_name, Value::from_smi(3)).value());
+    ASSERT_TRUE(
+        instance->set_own_property(context.thread(), b_name, Value::from_smi(2))
+            .value());
+    ASSERT_TRUE(
+        instance->set_own_property(context.thread(), c_name, Value::from_smi(3))
+            .value());
 
     EXPECT_EQ(Value::from_smi(1), instance->get_own_property(a_name));
     EXPECT_EQ(Value::from_smi(2), instance->get_own_property(b_name));
@@ -1256,8 +1273,8 @@ TEST(NativeLayoutDescriptor, InstanceSizeStaysFixedAsInitializedSlotsChange)
     EXPECT_EQ(1u, instance->property_slot_count());
     EXPECT_EQ(allocated_size, object_size_in_bytes(instance));
 
-    ASSERT_TRUE(instance->delete_own_property(a_name));
-    ASSERT_TRUE(instance->delete_own_property(b_name));
+    ASSERT_TRUE(instance->delete_own_property(context.thread(), a_name));
+    ASSERT_TRUE(instance->delete_own_property(context.thread(), b_name));
     EXPECT_TRUE(instance->inline_slot_base()[0].is_not_present());
     EXPECT_TRUE(instance->get_own_property(a_name).is_not_present());
     EXPECT_TRUE(instance->get_own_property(b_name).is_not_present());
@@ -1283,11 +1300,14 @@ TEST(NativeLayoutDescriptor,
     TValue<String> attr_name(
         context.vm().get_or_create_interned_string_value(L"attr"));
     ClassObject *cls = context.thread()->make_internal_raw<ClassObject>(
-        cls_name, 0, context.vm().object_class(), NativeLayoutId::Instance);
+        context.thread(), cls_name, 0, context.vm().object_class(),
+        NativeLayoutId::Instance);
     Instance *instance = context.thread()->make_internal_raw<Instance>(cls);
 
     ASSERT_TRUE(
-        instance->set_own_property(attr_name, Value::from_smi(1)).value());
+        instance
+            ->set_own_property(context.thread(), attr_name, Value::from_smi(1))
+            .value());
 
     EXPECT_EQ(Value::from_smi(1), instance->get_own_property(attr_name));
     EXPECT_EQ(0u, instance->property_slot_count());
@@ -1488,7 +1508,7 @@ TEST(NativeLayoutDescriptor, ValueArrayRejectsBackingCellCountOutsideSmiRange)
 
     EXPECT_DEATH(
         {
-            owner.array.reserve(&owner,
+            owner.array.reserve(nullptr, &owner,
                                 static_cast<size_t>(value_smi_max) / 2 + 1);
         },
         "VM value array backing cell count exceeds SMI range");
@@ -1572,7 +1592,8 @@ TEST(NativeLayoutDescriptor, HeapPtrArrayRejectsCapacityOutsideSmiRange)
 
     EXPECT_DEATH(
         {
-            owner.array.reserve(&owner, static_cast<size_t>(value_smi_max) + 1);
+            owner.array.reserve(nullptr, &owner,
+                                static_cast<size_t>(value_smi_max) + 1);
         },
         "VM array size exceeds SMI range");
 }

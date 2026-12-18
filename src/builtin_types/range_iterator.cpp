@@ -9,7 +9,7 @@ namespace cl
     static Value native_range_iterator_iter(ThreadState *thread, Value self)
     {
         (void)CL_TRY(TValue<RangeIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"range_iterator.__iter__ expects a range_iterator receiver"));
         return self;
     }
@@ -18,7 +18,7 @@ namespace cl
     {
         TValue<RangeIterator> iterator_value =
             CL_TRY(TValue<RangeIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"range_iterator.__next__ expects a range_iterator receiver"));
 
         RangeIterator *iterator = iterator_value.extract();
@@ -28,7 +28,7 @@ namespace cl
         int64_t step_smi = iterator->step.extract();
         if(step_smi == 0)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"ValueError", L"range() arg 3 must not be zero");
         }
 
@@ -36,7 +36,7 @@ namespace cl
             step_smi > 0 ? current_smi >= stop_smi : current_smi <= stop_smi;
         if(exhausted)
         {
-            return active_thread()->set_pending_stop_iteration_no_value();
+            return thread->set_pending_stop_iteration_no_value();
         }
 
         iterator->current = advance_range_cursor(iterator->current.value(),
@@ -50,7 +50,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::RangeIterator};
         ClassObject *cls = ClassObject::make_builtin_class<RangeIterator>(
-            vm->get_or_create_interned_string_value(L"range_iterator"), 0,
+            vm, vm->get_or_create_interned_string_value(L"range_iterator"), 0,
             nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", native_range_iterator_iter),

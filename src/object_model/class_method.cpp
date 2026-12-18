@@ -29,7 +29,7 @@ namespace cl
                                                 Value obj, Value owner)
     {
         auto method = CL_TRY(TValue<ClassMethod>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"classmethod.__get__ expects a classmethod receiver"));
         if(owner.is_none())
         {
@@ -49,17 +49,17 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::ClassMethod};
         auto *cls = ClassObject::make_builtin_class<ClassMethod>(
-            vm->get_or_create_interned_string_value(L"classmethod"),
+            vm, vm->get_or_create_interned_string_value(L"classmethod"),
             ClassMethod::kInlineSlotCount, nullptr, 0, vm->object_class(),
             SubclassPolicy::Disallowed, immutable_shape_flags());
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
-        BuiltinInstanceShapeBuilder(cls,
+        BuiltinInstanceShapeBuilder(vm, cls,
                                     BuiltinInstanceShapeDefaults::DunderClass,
                                     ClassMethod::kInlineSlotCount)
-            .add_slot(interned_string(L"__func__"), ClassMethod::kWrappedSlot,
-                      flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"__func__"),
+                      ClassMethod::kWrappedSlot, flags)
             .install(immutable_shape_flags());
         return builtin_class_definition(cls, layouts,
                                         BuiltinsVisibility::Public);
@@ -70,7 +70,7 @@ namespace cl
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> defaults(thread,
                                           thread->make_object_value<Tuple>(1));
-        defaults.extract()->initialize_item_unchecked(0, Value::None());
+        defaults.extract()->initialize_item_unchecked(thread, 0, Value::None());
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__new__", class_method_new,
                                      L"Create a class method descriptor."),

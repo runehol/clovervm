@@ -23,9 +23,12 @@ namespace cl
                descriptor_flag(DescriptorFlag::SpecialMutate);
     }
 
-    static void ensure_module_builtins_descriptor_present(ModuleObject *module)
+    static void ensure_module_builtins_descriptor_present(ThreadState *thread,
+                                                          ModuleObject *module)
     {
-        TValue<String> dunder_builtins_name = interned_string(L"__builtins__");
+        TValue<String> dunder_builtins_name =
+            thread->get_machine()->get_or_create_interned_string_value(
+                L"__builtins__");
         if(module->get_shape()
                ->resolve_present_property(dunder_builtins_name)
                .is_found())
@@ -33,14 +36,18 @@ namespace cl
             return;
         }
 
-        module->set_shape(module->get_shape()->derive_transition(
-            dunder_builtins_name, ShapeTransitionVerb::Add,
-            module_builtins_descriptor_flags()));
+        Shape *next_shape = module->get_shape()->derive_transition(
+            thread, dunder_builtins_name, ShapeTransitionVerb::Add,
+            module_builtins_descriptor_flags());
+        module->set_shape(thread, next_shape);
     }
 
-    static void ensure_module_builtins_descriptor_absent(ModuleObject *module)
+    static void ensure_module_builtins_descriptor_absent(ThreadState *thread,
+                                                         ModuleObject *module)
     {
-        TValue<String> dunder_builtins_name = interned_string(L"__builtins__");
+        TValue<String> dunder_builtins_name =
+            thread->get_machine()->get_or_create_interned_string_value(
+                L"__builtins__");
         if(!module->get_shape()
                 ->resolve_present_property(dunder_builtins_name)
                 .is_found())
@@ -48,8 +55,9 @@ namespace cl
             return;
         }
 
-        module->set_shape(module->get_shape()->derive_transition(
-            dunder_builtins_name, ShapeTransitionVerb::Delete));
+        Shape *next_shape = module->get_shape()->derive_transition(
+            thread, dunder_builtins_name, ShapeTransitionVerb::Delete);
+        module->set_shape(thread, next_shape);
     }
 
     ModuleBuiltinsLookup
@@ -68,10 +76,13 @@ namespace cl
         return ModuleBuiltinsLookup{builtins_object, nullptr, nullptr};
     }
 
-    static void set_module_attr(ModuleObject *module, const wchar_t *name,
-                                Value value)
+    static void set_module_attr(ThreadState *thread, ModuleObject *module,
+                                const wchar_t *name, Value value)
     {
-        bool stored = module->add_own_property(interned_string(name), value);
+        bool stored = module->add_own_property(
+            thread,
+            thread->get_machine()->get_or_create_interned_string_value(name),
+            value);
         assert(stored);
         (void)stored;
     }
@@ -80,7 +91,7 @@ namespace cl
     {
         if(!has_native_layout<ModuleObject>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"module.__repr__ expects a module receiver");
         }
 
@@ -98,31 +109,34 @@ namespace cl
         }
         builder.append_char(L'\'');
 
-        Value file = module->get_own_property(interned_string(L"__file__"));
+        Value file =
+            module->get_own_property(interned_string(thread, L"__file__"));
         if(has_native_layout<String>(file))
         {
             builder.append_c_str(L" from '");
             builder.append_string(TValue<String>::from_value_assumed(file));
             builder.append_c_str(L"'>");
-            return builder.finish();
+            return builder.finish(thread);
         }
 
-        Value path = module->get_own_property(interned_string(L"__path__"));
+        Value path =
+            module->get_own_property(interned_string(thread, L"__path__"));
         if(!path.is_not_present())
         {
             builder.append_c_str(L" (namespace) from ");
-            CL_PROPAGATE_EXCEPTION(builder.append_repr(path));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(thread, path));
             builder.append_char(L'>');
-            return builder.finish();
+            return builder.finish(thread);
         }
 
         builder.append_c_str(L" (built-in)>");
-        return builder.finish();
+        return builder.finish(thread);
     }
 
-    ModuleObject::ModuleObject(ClassObject *cls, TValue<String> _name,
-                               Value _builtins, Value doc, Value package,
-                               Value loader, Value spec, Value file)
+    ModuleObject::ModuleObject(ClassObject *cls, ThreadState *thread,
+                               TValue<String> _name, Value _builtins, Value doc,
+                               Value package, Value loader, Value spec,
+                               Value file)
         : InlineSlotObject(cls, native_layout), name_binding(_name.raw_value()),
           builtins_binding(_builtins), module_globals_validity_cell(nullptr),
           module_builtins_validity_cell(nullptr),
@@ -130,7 +144,7 @@ namespace cl
     {
         if(!_builtins.is_not_present())
         {
-            ensure_module_builtins_descriptor_present(this);
+            ensure_module_builtins_descriptor_present(thread, this);
         }
         for(uint32_t slot_idx = 0;
             slot_idx < module_extra_inline_attribute_slot_count; ++slot_idx)
@@ -138,45 +152,47 @@ namespace cl
             module_extra_inline_attribute_slots[slot_idx] =
                 Value::not_present();
         }
-        set_module_attr(this, L"__doc__", doc);
-        set_module_attr(this, L"__package__", package);
-        set_module_attr(this, L"__loader__", loader);
-        set_module_attr(this, L"__spec__", spec);
+        set_module_attr(thread, this, L"__doc__", doc);
+        set_module_attr(thread, this, L"__package__", package);
+        set_module_attr(thread, this, L"__loader__", loader);
+        set_module_attr(thread, this, L"__spec__", spec);
         if(!file.is_not_present())
         {
-            set_module_attr(this, L"__file__", file);
+            set_module_attr(thread, this, L"__file__", file);
         }
     }
 
-    void ModuleObject::set_name_binding(Value value)
+    void ModuleObject::set_name_binding(ThreadState *thread, Value value)
     {
         value.assert_not_vm_sentinel();
         barrier_store<BarrierStrategy::ChildFirst>(
-            active_thread(), this, &ModuleObject::name_binding, value);
+            thread, this, &ModuleObject::name_binding, value);
     }
 
-    void ModuleObject::set_builtins_binding(Value value)
+    void ModuleObject::set_builtins_binding(ThreadState *thread, Value value)
     {
         value.assert_not_vm_sentinel();
-        ensure_module_builtins_descriptor_present(this);
+        ensure_module_builtins_descriptor_present(thread, this);
         barrier_store<BarrierStrategy::ChildFirst>(
-            active_thread(), this, &ModuleObject::builtins_binding, value);
+            thread, this, &ModuleObject::builtins_binding, value);
         invalidate_module_builtins_binding_validity_cell();
     }
 
-    void ModuleObject::delete_builtins_binding()
+    void ModuleObject::delete_builtins_binding(ThreadState *thread)
     {
         builtins_binding = Value::not_present();
-        ensure_module_builtins_descriptor_absent(this);
+        ensure_module_builtins_descriptor_absent(thread, this);
         invalidate_module_builtins_binding_validity_cell();
     }
 
-    ModuleBuiltinsLookup ModuleObject::get_module_builtins_lookup()
+    ModuleBuiltinsLookup
+    ModuleObject::get_module_builtins_lookup(ThreadState *thread)
     {
         Value builtins = get_builtins_binding();
         if(builtins.is_not_present())
         {
-            builtins = active_vm()->global_builtins_module().raw_value();
+            builtins =
+                thread->get_machine()->global_builtins_module().raw_value();
         }
         if(!has_native_layout<ModuleObject>(builtins))
         {
@@ -190,14 +206,14 @@ namespace cl
             return ModuleBuiltinsLookup::module(builtins_module, cell);
         }
 
-        cell = create_module_builtins_validity_cell_slow();
-        builtins_module->attach_dependent_lookup_validity_cell(cell);
+        cell =
+            create_module_builtins_validity_cell_slow(thread, builtins_module);
         return ModuleBuiltinsLookup::module(builtins_module, cell);
     }
 
-    ValidityCell *ModuleObject::create_module_globals_validity_cell_slow()
+    ValidityCell *
+    ModuleObject::create_module_globals_validity_cell_slow(ThreadState *thread)
     {
-        auto *thread = active_thread();
         auto *cell = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
         barrier_store<BarrierStrategy::OwnerOnly>(
@@ -205,17 +221,20 @@ namespace cl
         return cell;
     }
 
-    ValidityCell *ModuleObject::create_module_builtins_validity_cell_slow()
+    ValidityCell *ModuleObject::create_module_builtins_validity_cell_slow(
+        ThreadState *thread, ModuleObject *builtins_module)
     {
-        auto *thread = active_thread();
         auto *cell = thread->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
         barrier_store<BarrierStrategy::OwnerOnly>(
             thread, this, &ModuleObject::module_builtins_validity_cell, cell);
+        builtins_module->attach_dependent_lookup_validity_cell(thread, cell);
         return cell;
     }
 
-    void ModuleObject::attach_dependent_lookup_validity_cell(ValidityCell *cell)
+    void
+    ModuleObject::attach_dependent_lookup_validity_cell(ThreadState *thread,
+                                                        ValidityCell *cell)
     {
         assert(cell != nullptr);
         assert(cell->is_valid());
@@ -229,12 +248,12 @@ namespace cl
                 attached_dependent_lookup_validity_cells[idx];
             if(!attached_cell->is_valid())
             {
-                attached_dependent_lookup_validity_cells.set(idx, cell);
+                attached_dependent_lookup_validity_cells.set(thread, idx, cell);
                 return;
             }
         }
 
-        attached_dependent_lookup_validity_cells.push_back(this, cell);
+        attached_dependent_lookup_validity_cells.push_back(thread, this, cell);
     }
 
     static void invalidate_attached_cells(HeapPtrArray<ValidityCell> &cells)
@@ -266,12 +285,15 @@ namespace cl
         invalidate_module_builtins_binding_validity_cell();
     }
 
-    static void install_module_instance_root_shape(ClassObject *cls)
+    static void install_module_instance_root_shape(VirtualMachine *vm,
+                                                   ClassObject *cls)
     {
-        TValue<String> dunder_name_name = interned_string(L"__name__");
-        TValue<String> dunder_builtins_name = interned_string(L"__builtins__");
+        TValue<String> dunder_name_name =
+            vm->get_or_create_interned_string_value(L"__name__");
+        TValue<String> dunder_builtins_name =
+            vm->get_or_create_interned_string_value(L"__builtins__");
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             ModuleObject::module_predefined_slot_count)
             .add_slot(dunder_name_name,
                       ModuleObject::module_predefined_slot_name)
@@ -292,10 +314,10 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::ModuleObject};
         ClassObject *cls = ClassObject::make_builtin_class<ModuleObject>(
-            vm->get_or_create_interned_string_value(L"module"),
+            vm, vm->get_or_create_interned_string_value(L"module"),
             ModuleObject::module_inline_storage_slot_count, nullptr, 0,
             vm->object_class(), SubclassPolicy::Allowed);
-        install_module_instance_root_shape(cls);
+        install_module_instance_root_shape(vm, cls);
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }

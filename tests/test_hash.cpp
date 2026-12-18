@@ -53,8 +53,9 @@ TEST(Hash, NoneHashResolverGuardsReceiverAndArity)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Value method = load_attr(Value::from_oop(context.vm().none_type_class()),
-                             interned_string(L"__hash__"));
+    Value method = load_attr(context.thread(),
+                             Value::from_oop(context.vm().none_type_class()),
+                             interned_string(context.thread(), L"__hash__"));
     ASSERT_TRUE(has_native_layout<Function>(method));
     CodeObject *code = method.get_ptr<Function>()->code_object.extract();
     ASSERT_NE(nullptr, code->trusted_handler_resolver);
@@ -93,18 +94,28 @@ TEST(Hash, CanonicalizeHashPreservesBoolAndSmiExceptMinusOne)
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
 
-    EXPECT_EQ(0, canonicalize_hash_result(Value::False()).value().extract());
-    EXPECT_EQ(1, canonicalize_hash_result(Value::True()).value().extract());
+    EXPECT_EQ(0, canonicalize_hash_result(context.thread(), Value::False())
+                     .value()
+                     .extract());
+    EXPECT_EQ(1, canonicalize_hash_result(context.thread(), Value::True())
+                     .value()
+                     .extract());
     EXPECT_EQ(42,
-              canonicalize_hash_result(Value::from_smi(42)).value().extract());
+              canonicalize_hash_result(context.thread(), Value::from_smi(42))
+                  .value()
+                  .extract());
     EXPECT_EQ(-2,
-              canonicalize_hash_result(Value::from_smi(-1)).value().extract());
+              canonicalize_hash_result(context.thread(), Value::from_smi(-1))
+                  .value()
+                  .extract());
     EXPECT_EQ(value_smi_min,
-              canonicalize_hash_result(Value::from_smi(value_smi_min))
+              canonicalize_hash_result(context.thread(),
+                                       Value::from_smi(value_smi_min))
                   .value()
                   .extract());
     EXPECT_EQ(value_smi_max,
-              canonicalize_hash_result(Value::from_smi(value_smi_max))
+              canonicalize_hash_result(context.thread(),
+                                       Value::from_smi(value_smi_max))
                   .value()
                   .extract());
 }
@@ -116,7 +127,9 @@ TEST(Hash, CanonicalizeHashPreservesFittingHeapBigInt)
 
     Value bigint = make_heap_bigint(context, 123);
 
-    EXPECT_EQ(123, canonicalize_hash_result(bigint).value().extract());
+    EXPECT_EQ(
+        123,
+        canonicalize_hash_result(context.thread(), bigint).value().extract());
 }
 
 TEST(Hash, CanonicalizeHashReducesOutOfSmiBigInt)
@@ -128,13 +141,17 @@ TEST(Hash, CanonicalizeHashReducesOutOfSmiBigInt)
         int_value_from_int64(context.thread(), value_smi_max + 1);
     ASSERT_TRUE(positive.has_value());
     ASSERT_TRUE(has_native_layout<BigInt>(positive.value()));
-    EXPECT_EQ(1, canonicalize_hash_result(positive.value()).value().extract());
+    EXPECT_EQ(1, canonicalize_hash_result(context.thread(), positive.value())
+                     .value()
+                     .extract());
 
     Expected<Value> negative =
         int_value_from_int64(context.thread(), -(2 * clover_hash_modulus + 1));
     ASSERT_TRUE(negative.has_value());
     ASSERT_TRUE(has_native_layout<BigInt>(negative.value()));
-    EXPECT_EQ(-2, canonicalize_hash_result(negative.value()).value().extract());
+    EXPECT_EQ(-2, canonicalize_hash_result(context.thread(), negative.value())
+                      .value()
+                      .extract());
 }
 
 TEST(Hash, CanonicalizeHashReducesLargeBigIntWithoutOverflowingIntermediate)
@@ -145,12 +162,16 @@ TEST(Hash, CanonicalizeHashReducesLargeBigIntWithoutOverflowingIntermediate)
     Value ten_to_100 = context.run_file(L"10**100\n");
     ASSERT_TRUE(has_native_layout<BigInt>(ten_to_100));
     EXPECT_EQ(69889855055785222,
-              canonicalize_hash_result(ten_to_100).value().extract());
+              canonicalize_hash_result(context.thread(), ten_to_100)
+                  .value()
+                  .extract());
 
     Value ten_to_101 = context.run_file(L"10**101\n");
     ASSERT_TRUE(has_native_layout<BigInt>(ten_to_101));
     EXPECT_EQ(122437798254428734,
-              canonicalize_hash_result(ten_to_101).value().extract());
+              canonicalize_hash_result(context.thread(), ten_to_101)
+                  .value()
+                  .extract());
 }
 
 TEST(Hash, CanonicalizeHashRejectsNonInteger)
@@ -160,7 +181,8 @@ TEST(Hash, CanonicalizeHashRejectsNonInteger)
     Value value =
         context.thread()->make_internal_value<String>(L"not-int").raw_value();
 
-    Expected<TValue<SMI>> result = canonicalize_hash_result(value);
+    Expected<TValue<SMI>> result =
+        canonicalize_hash_result(context.thread(), value);
 
     EXPECT_TRUE(result.has_exception());
     expect_pending_exception(context.thread(), L"TypeError",
@@ -186,8 +208,9 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    Value method = load_attr(Value::from_oop(context.vm().tuple_class()),
-                             interned_string(L"__hash__"));
+    Value method =
+        load_attr(context.thread(), Value::from_oop(context.vm().tuple_class()),
+                  interned_string(context.thread(), L"__hash__"));
     ASSERT_TRUE(has_native_layout<Function>(method));
     CodeObject *code = method.get_ptr<Function>()->code_object.extract();
     ASSERT_NE(nullptr, code->trusted_handler_resolver);
@@ -295,7 +318,8 @@ class Element:
 ((Element(5),), (Element(5),), ([],))
 )PY"));
     ASSERT_TRUE(has_native_layout<Tuple>(keys.value()));
-    StackRoot<TValue<Dict>> dict(thread, thread->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> dict(thread,
+                                 thread->make_object_value<Dict>(thread));
     auto key_at = [&keys](size_t index) {
         return keys.value().get_ptr<Tuple>()->item_unchecked(index);
     };

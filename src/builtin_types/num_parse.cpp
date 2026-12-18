@@ -376,7 +376,7 @@ namespace cl
                 return build_bigint_from_text(thread, normalized_text);
             }
         }
-        return Expected<Value>::raise_exception(L"ValueError",
+        return Expected<Value>::raise_exception(thread, L"ValueError",
                                                 L"invalid literal for int()");
     }
 
@@ -565,7 +565,7 @@ namespace cl
                 return build_bigint_from_text(thread, digits, base);
             }
         }
-        return Expected<Value>::raise_exception(L"ValueError",
+        return Expected<Value>::raise_exception(thread, L"ValueError",
                                                 L"invalid literal for int()");
     }
 

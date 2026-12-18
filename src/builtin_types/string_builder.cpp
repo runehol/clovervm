@@ -28,25 +28,25 @@ namespace cl
         }
     }
 
-    Value StringBuilder::append_repr(Value value)
+    Value StringBuilder::append_repr(ThreadState *thread, Value value)
     {
-        Value str = value_to_repr_string(value);
+        Value str = value_to_repr_string(thread, value);
         CL_PROPAGATE_EXCEPTION(str);
-        append_string(CL_TRY(TValue<String>::from_value_checked(str)));
+        append_string(CL_TRY(TValue<String>::from_value_checked(thread, str)));
         return Value::None();
     }
 
-    Value StringBuilder::append_str(Value value)
+    Value StringBuilder::append_str(ThreadState *thread, Value value)
     {
-        Value str = value_to_str_string(value);
+        Value str = value_to_str_string(thread, value);
         CL_PROPAGATE_EXCEPTION(str);
-        append_string(CL_TRY(TValue<String>::from_value_checked(str)));
+        append_string(CL_TRY(TValue<String>::from_value_checked(thread, str)));
         return Value::None();
     }
 
-    Value StringBuilder::finish()
+    Value StringBuilder::finish(ThreadState *thread)
     {
-        return active_thread()->make_object_value<String>(buffer).raw_value();
+        return thread->make_object_value<String>(buffer).raw_value();
     }
 
 }  // namespace cl

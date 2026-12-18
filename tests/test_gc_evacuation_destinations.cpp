@@ -104,7 +104,8 @@ TEST(GCEvacuationDestinations, CopiesDynamicExtents)
             construct_object<Tuple>(sources, context.vm().tuple_class(), count);
         for(size_t index = 0; index < count; ++index)
         {
-            source->initialize_item_unchecked(index, child.raw_value());
+            source->initialize_item_unchecked(context.thread(), index,
+                                              child.raw_value());
         }
         {
             BumpHeap old(pool, value_collectible_ptr_tag);

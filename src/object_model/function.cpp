@@ -46,25 +46,26 @@ namespace cl
         }
     }
 
-    static void install_function_instance_root_shape(ClassObject *cls)
+    static void install_function_instance_root_shape(VirtualMachine *vm,
+                                                     ClassObject *cls)
     {
         constexpr DescriptorFlags read_only =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
         BuiltinInstanceShapeBuilder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             Function::kInlineSlotCount)
-            .add_slot(interned_string(L"__code__"), Function::kCodeObjectSlot,
-                      read_only)
+            .add_slot(vm->get_or_create_interned_string_value(L"__code__"),
+                      Function::kCodeObjectSlot, read_only)
             .reserve_slot(Function::kDefaultParametersSlot)
             .add_slot(L"__doc__", Function::kDocstringSlot)
             .reserve_slot(Function::kClosureSlot)
-            .add_slot(interned_string(L"__name__"), Function::kNameSlot,
-                      read_only)
-            .add_slot(interned_string(L"__qualname__"), Function::kQualnameSlot,
-                      read_only)
-            .add_slot(interned_string(L"__module__"), Function::kModuleSlot,
-                      read_only)
+            .add_slot(vm->get_or_create_interned_string_value(L"__name__"),
+                      Function::kNameSlot, read_only)
+            .add_slot(vm->get_or_create_interned_string_value(L"__qualname__"),
+                      Function::kQualnameSlot, read_only)
+            .add_slot(vm->get_or_create_interned_string_value(L"__module__"),
+                      Function::kModuleSlot, read_only)
             .install(shape_flag(ShapeFlag::DisallowAttributeAddDelete));
     }
 
@@ -73,10 +74,10 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::Function};
         ClassObject *cls = ClassObject::make_builtin_class<Function>(
-            vm->get_or_create_interned_string_value(L"function"),
+            vm, vm->get_or_create_interned_string_value(L"function"),
             Function::kInlineSlotCount, nullptr, 0, vm->object_class(),
             SubclassPolicy::Disallowed);
-        install_function_instance_root_shape(cls);
+        install_function_instance_root_shape(vm, cls);
         return builtin_class_definition(cls, native_layout_ids,
                                         BuiltinsVisibility::Internal);
     }
@@ -113,13 +114,13 @@ namespace cl
                 ->lexical_qualname.value()
                 .has_value())
         {
-            return interned_string(L"<function object>").raw_value();
+            return interned_string(thread, L"<function object>").raw_value();
         }
         StringBuilder builder;
         builder.append_c_str(L"<function ");
         builder.append_string(function->qualname());
         builder.append_char(L'>');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     void install_function_class_methods(VirtualMachine *vm)
@@ -127,7 +128,7 @@ namespace cl
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> defaults(thread,
                                           thread->make_object_value<Tuple>(1));
-        defaults.extract()->initialize_item_unchecked(0, Value::None());
+        defaults.extract()->initialize_item_unchecked(thread, 0, Value::None());
         const BuiltinIntrinsicMethod methods[] = {
             with_defaults(builtin_intrinsic_method(
                               L"__get__", function_get,

@@ -106,8 +106,8 @@ e = Element()
         Rewrite rewrite{inputs.borrow(), index};
         context.vm().set_allocation_budget_for_testing(DefaultSlabSize);
         context.vm().set_safepoint_callback_for_testing(Rewrite::run, &rewrite);
-        Value result =
-            value_to_repr_string(inputs.extract()->item_unchecked(index));
+        Value result = value_to_repr_string(
+            context.thread(), inputs.extract()->item_unchecked(index));
         context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
         ASSERT_TRUE(rewrite.done);
         ASSERT_TRUE(has_native_layout<String>(result));
@@ -129,19 +129,19 @@ TEST(List, UncheckedOperationsSupportAppendSetInsertAndErase)
     String *second = make_string(context, L"second");
     String *middle = make_string(context, L"middle");
 
-    list->append(Value::from_oop(first));
-    list->append(Value::from_oop(second));
-    list->insert_item_unchecked(1, Value::from_oop(middle));
+    list->append(context.thread(), Value::from_oop(first));
+    list->append(context.thread(), Value::from_oop(second));
+    list->insert_item_unchecked(context.thread(), 1, Value::from_oop(middle));
 
     ASSERT_EQ(3u, list->size());
     EXPECT_EQ(Value::from_oop(first), list->item_unchecked(0));
     EXPECT_EQ(Value::from_oop(middle), list->item_unchecked(1));
     EXPECT_EQ(Value::from_oop(second), list->item_unchecked(2));
 
-    list->set_item_unchecked(2, Value::from_smi(42));
+    list->set_item_unchecked(context.thread(), 2, Value::from_smi(42));
     EXPECT_EQ(Value::from_smi(42), list->item_unchecked(2));
 
-    Value removed = list->pop_item_unchecked(1);
+    Value removed = list->pop_item_unchecked(context.thread(), 1);
     EXPECT_EQ(Value::from_oop(middle), removed);
     ASSERT_EQ(2u, list->size());
     EXPECT_EQ(Value::from_oop(first), list->item_unchecked(0));
@@ -152,7 +152,7 @@ TEST(List, SizedConstructorInitializesEntriesToNotPresent)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    List *list = context.thread()->make_object_raw<List>(3);
+    List *list = context.thread()->make_object_raw<List>(context.thread(), 3);
 
     ASSERT_EQ(3u, list->size());
     EXPECT_TRUE(list->item_unchecked(0).is_not_present());
@@ -167,8 +167,8 @@ TEST(List, ReserveTransfersBackingElementOwnership)
     List *list = context.thread()->make_object_raw<List>();
     String *item = make_string(context, L"kept");
 
-    list->append(Value::from_oop(item));
-    list->reserve(8);
+    list->append(context.thread(), Value::from_oop(item));
+    list->reserve(context.thread(), 8);
 
     EXPECT_EQ(Value::from_oop(item), list->item_unchecked(0));
 }
@@ -179,15 +179,16 @@ TEST(List, CheckedIndexingSupportsNegativeIndices)
     ThreadState::ActivationScope activation_scope(context.thread());
     List *list = context.thread()->make_object_raw<List>();
 
-    list->append(Value::from_smi(10));
-    list->append(Value::from_smi(20));
-    list->append(Value::from_smi(30));
+    list->append(context.thread(), Value::from_smi(10));
+    list->append(context.thread(), Value::from_smi(20));
+    list->append(context.thread(), Value::from_smi(30));
 
-    EXPECT_EQ(Value::from_smi(30), list->get_item(-1));
-    EXPECT_EQ(Value::from_smi(20), list->get_item(-2));
+    EXPECT_EQ(Value::from_smi(30), list->get_item(context.thread(), -1));
+    EXPECT_EQ(Value::from_smi(20), list->get_item(context.thread(), -2));
 
-    EXPECT_EQ(Value::None(), list->set_item(-1, Value::from_smi(99)));
-    EXPECT_EQ(Value::from_smi(99), list->get_item(2));
+    EXPECT_EQ(Value::None(),
+              list->set_item(context.thread(), -1, Value::from_smi(99)));
+    EXPECT_EQ(Value::from_smi(99), list->get_item(context.thread(), 2));
 }
 
 TEST(List, CheckedInsertClampsToPythonListSemantics)
@@ -196,11 +197,11 @@ TEST(List, CheckedInsertClampsToPythonListSemantics)
     ThreadState::ActivationScope activation_scope(context.thread());
     List *list = context.thread()->make_object_raw<List>();
 
-    list->append(Value::from_smi(2));
-    list->append(Value::from_smi(3));
+    list->append(context.thread(), Value::from_smi(2));
+    list->append(context.thread(), Value::from_smi(3));
 
-    list->insert_item(-10, Value::from_smi(1));
-    list->insert_item(100, Value::from_smi(4));
+    list->insert_item(context.thread(), -10, Value::from_smi(1));
+    list->insert_item(context.thread(), 100, Value::from_smi(4));
 
     ASSERT_EQ(4u, list->size());
     EXPECT_EQ(Value::from_smi(1), list->item_unchecked(0));
@@ -218,14 +219,14 @@ TEST(List, PopItemSupportsDefaultAndNegativeIndices)
     String *first = make_string(context, L"first");
     String *second = make_string(context, L"second");
     String *third = make_string(context, L"third");
-    list->append(Value::from_oop(first));
-    list->append(Value::from_oop(second));
-    list->append(Value::from_oop(third));
+    list->append(context.thread(), Value::from_oop(first));
+    list->append(context.thread(), Value::from_oop(second));
+    list->append(context.thread(), Value::from_oop(third));
 
-    Value last = list->pop_item();
+    Value last = list->pop_item(context.thread());
     EXPECT_EQ(Value::from_oop(third), last);
 
-    Value first_removed = list->pop_item(-2);
+    Value first_removed = list->pop_item(context.thread(), -2);
     EXPECT_EQ(Value::from_oop(first), first_removed);
 
     ASSERT_EQ(1u, list->size());
@@ -239,17 +240,18 @@ TEST(List, CheckedIndexingRaisesIndexError)
     ThreadState::ActivationScope activation_scope(thread);
     List *list = thread->make_object_raw<List>();
 
-    list->append(Value::from_smi(1));
+    list->append(thread, Value::from_smi(1));
 
-    EXPECT_TRUE(list->get_item(1).is_exception_marker());
+    EXPECT_TRUE(list->get_item(thread, 1).is_exception_marker());
     expect_pending_exception(thread, L"IndexError", L"list index out of range");
     thread->clear_pending_exception();
 
-    EXPECT_TRUE(list->set_item(-2, Value::from_smi(0)).is_exception_marker());
+    EXPECT_TRUE(
+        list->set_item(thread, -2, Value::from_smi(0)).is_exception_marker());
     expect_pending_exception(thread, L"IndexError", L"list index out of range");
     thread->clear_pending_exception();
 
-    EXPECT_TRUE(list->pop_item(3).is_exception_marker());
+    EXPECT_TRUE(list->pop_item(thread, 3).is_exception_marker());
     expect_pending_exception(thread, L"IndexError", L"list index out of range");
 }
 
@@ -260,8 +262,8 @@ TEST(List, ToTupleRetainsElementsAndPreservesSource)
     ThreadState::ActivationScope activation(thread);
     StackRoot<TValue<List>> source(thread, thread->make_object_value<List>());
     StackRoot<TValue<List>> element(thread, thread->make_object_value<List>());
-    source.extract()->append(element.raw_value());
-    source.extract()->append(Value::from_smi(42));
+    source.extract()->append(thread, element.raw_value());
+    source.extract()->append(thread, Value::from_smi(42));
     StackRoot<TValue<Tuple>> tuple(thread, source.extract()->to_tuple(thread));
     ASSERT_EQ(2u, tuple.extract()->size());
     EXPECT_EQ(element.raw_value(), tuple.extract()->item_unchecked(0));
@@ -406,17 +408,19 @@ class T(tuple):
     };
     StackRoot<TValue<List>> list(thread,
                                  thread->make_internal_value<List>(cls(L"L")));
-    list.extract()->append(Value::from_smi(1));
+    list.extract()->append(thread, Value::from_smi(1));
     StackRoot<TValue<Tuple>> tuple(
         thread, thread->make_internal_value<Tuple>(cls(L"T"), 1));
-    tuple.extract()->initialize_item_unchecked(0, Value::from_smi(2));
+    tuple.extract()->initialize_item_unchecked(thread, 0, Value::from_smi(2));
     ASSERT_TRUE(module.extract()
                     ->set_own_property(
+                        context.thread(),
                         context.vm().get_or_create_interned_string_value(L"xs"),
                         list.raw_value())
                     .value());
     ASSERT_TRUE(module.extract()
                     ->set_own_property(
+                        context.thread(),
                         context.vm().get_or_create_interned_string_value(L"ys"),
                         tuple.raw_value())
                     .value());

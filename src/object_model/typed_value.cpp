@@ -6,23 +6,18 @@
 
 namespace cl
 {
-    Value raise_exception_for_expected(const wchar_t *type_name,
+    Value raise_exception_for_expected(ThreadState *thread,
+                                       const wchar_t *type_name,
                                        const wchar_t *message)
     {
-        ThreadState *thread = active_thread();
         assert(!thread->has_pending_exception());
         return thread->set_pending_builtin_exception_string(type_name, message);
     }
 
-    Value propagate_exception_for_expected()
+    Value propagate_exception_for_expected(ThreadState *thread)
     {
-        assert(active_thread()->has_pending_exception());
+        assert(thread->has_pending_exception());
         return Value::exception_marker();
-    }
-
-    PropagatedException::PropagatedException()
-    {
-        assert(active_thread()->has_pending_exception());
     }
 
     static std::wstring string_to_wstring(TValue<String> string)
@@ -31,17 +26,18 @@ namespace cl
         return std::wstring(str->data, size_t(str->count.extract()));
     }
 
-    Value set_pending_invalid_typed_value_error(const wchar_t *target_type_name)
+    Value set_pending_invalid_typed_value_error(ThreadState *thread,
+                                                const wchar_t *target_type_name)
     {
         std::wstring message = L"invalid typed value construction for ";
         message += target_type_name;
-        return active_thread()->set_pending_builtin_exception_string(
-            L"TypeError", message.c_str());
+        return thread->set_pending_builtin_exception_string(L"TypeError",
+                                                            message.c_str());
     }
 
-    Value set_pending_invalid_typed_value_error(NativeLayoutId native_layout)
+    Value set_pending_invalid_typed_value_error(ThreadState *thread,
+                                                NativeLayoutId native_layout)
     {
-        ThreadState *thread = active_thread();
         std::wstring target_type_name = string_to_wstring(
             thread->class_for_native_layout(native_layout)->get_name());
         std::wstring message = L"invalid typed value construction for ";

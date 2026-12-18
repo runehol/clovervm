@@ -15,6 +15,8 @@
 namespace cl
 {
     class ClassObject;
+    class ThreadState;
+    class VirtualMachine;
     class ModuleObject;
     class String;
     class VirtualMachine;
@@ -46,15 +48,15 @@ namespace cl
             module_predefined_slot_count;
         static constexpr uint32_t module_inline_storage_slot_count = 256;
 
-        ModuleObject(ClassObject *cls, TValue<String> name, Value builtins,
-                     Value doc, Value package, Value loader, Value spec,
-                     Value file);
+        ModuleObject(ClassObject *cls, ThreadState *thread, TValue<String> name,
+                     Value builtins, Value doc, Value package, Value loader,
+                     Value spec, Value file);
 
         Value get_name_binding() const { return name_binding.value(); }
-        void set_name_binding(Value value);
+        void set_name_binding(ThreadState *thread, Value value);
         Value get_builtins_binding() const { return builtins_binding.value(); }
-        void set_builtins_binding(Value value);
-        void delete_builtins_binding();
+        void set_builtins_binding(ThreadState *thread, Value value);
+        void delete_builtins_binding(ThreadState *thread);
         ValidityCell *current_module_globals_validity_cell() const
         {
             return module_globals_validity_cell.extract();
@@ -63,21 +65,23 @@ namespace cl
         {
             return module_builtins_validity_cell.extract();
         }
-        ALWAYSINLINE ValidityCell *get_or_create_module_globals_validity_cell()
+        ALWAYSINLINE ValidityCell *
+        get_or_create_module_globals_validity_cell(ThreadState *thread)
         {
             ValidityCell *cell = module_globals_validity_cell.extract();
             if(likely(cell != nullptr && cell->is_valid()))
             {
                 return cell;
             }
-            return create_module_globals_validity_cell_slow();
+            return create_module_globals_validity_cell_slow(thread);
         }
-        ModuleBuiltinsLookup get_module_builtins_lookup();
+        ModuleBuiltinsLookup get_module_builtins_lookup(ThreadState *thread);
         uint32_t attached_dependent_lookup_validity_cell_count() const
         {
             return attached_dependent_lookup_validity_cells.size();
         }
-        void attach_dependent_lookup_validity_cell(ValidityCell *cell);
+        void attach_dependent_lookup_validity_cell(ThreadState *thread,
+                                                   ValidityCell *cell);
         void invalidate_module_builtins_binding_validity_cell();
         void invalidate_module_lookup_validity_cells();
 
@@ -85,8 +89,10 @@ namespace cl
         static constexpr uint32_t module_extra_inline_attribute_slot_count =
             module_inline_storage_slot_count - module_predefined_slot_count;
 
-        NOINLINE ValidityCell *create_module_globals_validity_cell_slow();
-        NOINLINE ValidityCell *create_module_builtins_validity_cell_slow();
+        NOINLINE ValidityCell *
+        create_module_globals_validity_cell_slow(ThreadState *thread);
+        NOINLINE ValidityCell *create_module_builtins_validity_cell_slow(
+            ThreadState *thread, ModuleObject *builtins_module);
 
         Member<Value> name_binding;
         Member<Value> builtins_binding;

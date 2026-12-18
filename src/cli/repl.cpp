@@ -69,7 +69,7 @@ namespace cl
             return;
         }
 
-        Value repr = value_to_repr_string(value);
+        Value repr = value_to_repr_string(thread, value);
         if(repr.is_exception_marker())
         {
             print_pending_exception_and_clear(thread);
@@ -77,7 +77,7 @@ namespace cl
         }
 
         std::wstring text = cl_string_to_wstring(
-            TValue<String>::from_value_checked(repr).value());
+            TValue<String>::from_value_checked(thread, repr).value());
         flush_python_output(thread);
         std::wcout << text << L"\n" << std::flush;
     }

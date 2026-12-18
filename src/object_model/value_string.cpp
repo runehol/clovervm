@@ -8,12 +8,12 @@
 
 namespace cl
 {
-    static Value value_to_dunder_string(Value value, const wchar_t *name,
+    static Value value_to_dunder_string(ThreadState *thread, Value value,
+                                        const wchar_t *name,
                                         const wchar_t *error_message)
     {
-        ThreadState *thread = active_thread();
         Value result =
-            call_special_method(*thread, value, interned_string(name));
+            call_special_method(*thread, value, interned_string(thread, name));
         CL_PROPAGATE_EXCEPTION(result);
         if(!has_native_layout<String>(result))
         {
@@ -23,15 +23,15 @@ namespace cl
         return result;
     }
 
-    Value value_to_repr_string(Value value)
+    Value value_to_repr_string(ThreadState *thread, Value value)
     {
-        return value_to_dunder_string(value, L"__repr__",
+        return value_to_dunder_string(thread, value, L"__repr__",
                                       L"__repr__ returned non-str");
     }
 
-    Value value_to_str_string(Value value)
+    Value value_to_str_string(ThreadState *thread, Value value)
     {
-        return value_to_dunder_string(value, L"__str__",
+        return value_to_dunder_string(thread, value, L"__str__",
                                       L"__str__ returned non-str");
     }
 

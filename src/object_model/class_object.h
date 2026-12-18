@@ -22,6 +22,7 @@ namespace cl
     class Function;
     class ThreadState;
     class Tuple;
+    class VirtualMachine;
 
     struct BuiltinClassMethod
     {
@@ -39,7 +40,7 @@ namespace cl
     class BuiltinInstanceShapeBuilder
     {
     public:
-        BuiltinInstanceShapeBuilder(ClassObject *cls,
+        BuiltinInstanceShapeBuilder(VirtualMachine *vm, ClassObject *cls,
                                     BuiltinInstanceShapeDefaults defaults,
                                     uint32_t predefined_slot_count);
 
@@ -59,6 +60,7 @@ namespace cl
         void install(ShapeFlags shape_flags, uint32_t latent_count = 0);
 
     private:
+        VirtualMachine *const vm;
         ClassObject *cls;
         uint32_t predefined_slot_count;
         std::vector<ShapeRootDescriptor> descriptors;
@@ -92,7 +94,7 @@ namespace cl
     // mro is the candidate class's completed C3 MRO. Entry zero is the
     // candidate itself, whose instance storage has not yet been selected.
     [[nodiscard]] Expected<InstanceStorageSelection>
-    select_instance_storage(TValue<Tuple> mro,
+    select_instance_storage(ThreadState *thread, TValue<Tuple> mro,
                             uint32_t ordinary_instance_capacity);
 
     class ClassObject : public InlineSlotObject
@@ -115,22 +117,23 @@ namespace cl
         static constexpr uint32_t class_inline_storage_slot_count = 48;
 
         ClassObject(
-            BootstrapObjectTag, TValue<String> name,
+            ThreadState *thread, BootstrapObjectTag, TValue<String> name,
             uint32_t instance_inline_slot_count, ClassObject *single_base,
             NativeLayoutId instance_native_layout_id,
             ShapeFlags class_shape_flags = shape_flag(ShapeFlag::IsClassObject),
             ShapeFlags instance_shape_flags = mutable_attribute_shape_flags());
 
         ClassObject(
-            ClassObject *metaclass, TValue<String> name,
+            ThreadState *thread, ClassObject *metaclass, TValue<String> name,
             uint32_t instance_inline_slot_count, ClassObject *single_base,
             NativeLayoutId instance_native_layout_id,
             ShapeFlags class_shape_flags = shape_flag(ShapeFlag::IsClassObject),
             ShapeFlags instance_shape_flags = mutable_attribute_shape_flags());
 
         ClassObject(
-            TValue<String> name, uint32_t instance_inline_slot_count,
-            ClassObject *single_base, NativeLayoutId instance_native_layout_id,
+            ThreadState *thread, TValue<String> name,
+            uint32_t instance_inline_slot_count, ClassObject *single_base,
+            NativeLayoutId instance_native_layout_id,
             ShapeFlags class_shape_flags = shape_flag(ShapeFlag::IsClassObject),
             ShapeFlags instance_shape_flags = mutable_attribute_shape_flags());
 
@@ -142,33 +145,36 @@ namespace cl
 
         template <typename T>
         static ClassObject *make_bootstrap_builtin_class(
-            TValue<String> name, uint32_t instance_inline_slot_count,
+            VirtualMachine *vm, TValue<String> name,
+            uint32_t instance_inline_slot_count,
             const BuiltinClassMethod *methods, uint32_t method_count,
             SubclassPolicy subclass_policy,
             ShapeFlags instance_shape_flags = fixed_attribute_shape_flags())
         {
             static_assert(HasNativeLayoutId<T>::value);
             return make_bootstrap_builtin_class(
-                name, instance_inline_slot_count, methods, method_count,
+                vm, name, instance_inline_slot_count, methods, method_count,
                 T::native_layout, subclass_policy, instance_shape_flags);
         }
 
         static ClassObject *make_builtin_class(
-            TValue<String> name, uint32_t instance_inline_slot_count,
+            VirtualMachine *vm, TValue<String> name,
+            uint32_t instance_inline_slot_count,
             const BuiltinClassMethod *methods, uint32_t method_count,
             ClassObject *single_base, NativeLayoutId instance_native_layout_id,
             SubclassPolicy subclass_policy,
             ShapeFlags instance_shape_flags = fixed_attribute_shape_flags());
         template <typename T>
         static ClassObject *make_builtin_class(
-            TValue<String> name, uint32_t instance_inline_slot_count,
+            VirtualMachine *vm, TValue<String> name,
+            uint32_t instance_inline_slot_count,
             const BuiltinClassMethod *methods, uint32_t method_count,
             ClassObject *single_base, SubclassPolicy subclass_policy,
             ShapeFlags instance_shape_flags = fixed_attribute_shape_flags())
         {
             static_assert(HasNativeLayoutId<T>::value);
-            return make_builtin_class(name, instance_inline_slot_count, methods,
-                                      method_count, single_base,
+            return make_builtin_class(vm, name, instance_inline_slot_count,
+                                      methods, method_count, single_base,
                                       T::native_layout, subclass_policy,
                                       instance_shape_flags);
         }
@@ -187,9 +193,10 @@ namespace cl
         {
             return subclass_policy_ != SubclassPolicy::Disallowed;
         }
-        void freeze();
+        void freeze(ThreadState *thread);
         static void validate_inline_slot_layout();
-        void install_bootstrap_inheritance(Value bases_tuple, Value mro_tuple);
+        void install_bootstrap_inheritance(ThreadState *thread,
+                                           Value bases_tuple, Value mro_tuple);
         Shape *get_instance_root_shape() const
         {
             return instance_root_shape.extract();
@@ -209,17 +216,18 @@ namespace cl
             return attached_mro_shape_and_contents_validity_cells.size();
         }
         ALWAYSINLINE ValidityCell *
-        get_or_create_mro_shape_and_contents_validity_cell()
+        get_or_create_mro_shape_and_contents_validity_cell(ThreadState *thread)
         {
             ValidityCell *cell = mro_shape_and_contents_validity_cell.extract();
             if(likely(cell != nullptr && cell->is_valid()))
             {
                 return cell;
             }
-            return create_mro_shape_and_contents_validity_cell_slow();
+            return create_mro_shape_and_contents_validity_cell_slow(thread);
         }
         ALWAYSINLINE ValidityCell *
-        get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell()
+        get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell(
+            ThreadState *thread)
         {
             ValidityCell *cell =
                 mro_and_metaclass_mro_shape_and_contents_validity_cell
@@ -228,7 +236,8 @@ namespace cl
             {
                 return cell;
             }
-            return create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow();
+            return create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow(
+                thread);
         }
         void invalidate_lookup_validity_cells();
         void compact_attached_validity_cells();
@@ -237,7 +246,7 @@ namespace cl
             return constructor_thunk.extract();
         }
         ALWAYSINLINE Expected<ConstructorThunkLookup>
-        get_or_create_constructor_thunk()
+        get_or_create_constructor_thunk(ThreadState *thread)
         {
             ValidityCell *cell = mro_shape_and_contents_validity_cell.extract();
             Function *thunk = constructor_thunk.extract();
@@ -246,7 +255,7 @@ namespace cl
                 return Expected<ConstructorThunkLookup>::ok(
                     ConstructorThunkLookup{thunk, cell});
             }
-            return create_constructor_thunk_slow();
+            return create_constructor_thunk_slow(thread);
         }
 
     private:
@@ -258,16 +267,20 @@ namespace cl
             int32_t next_slot_index, uint32_t present_count,
             ShapeFlags shape_flags);
 
-        Value make_bases_tuple(ClassObject *single_base) const;
-        static Expected<void> validate_bases(TValue<Tuple> bases);
+        Value make_bases_tuple(ThreadState *thread,
+                               ClassObject *single_base) const;
+        static Expected<void> validate_bases(ThreadState *thread,
+                                             TValue<Tuple> bases);
         NOINLINE ValidityCell *
-        create_mro_shape_and_contents_validity_cell_slow();
+        create_mro_shape_and_contents_validity_cell_slow(ThreadState *thread);
         NOINLINE ValidityCell *
-        create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow();
+        create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow(
+            ThreadState *thread);
         NOINLINE Expected<ConstructorThunkLookup>
-        create_constructor_thunk_slow();
-        void attach_validity_cell_to_bases(ValidityCell *cell) const;
-        void attach_mro_validity_cell(ValidityCell *cell);
+        create_constructor_thunk_slow(ThreadState *thread);
+        void attach_validity_cell_to_bases(ThreadState *thread,
+                                           ValidityCell *cell) const;
+        void attach_mro_validity_cell(ThreadState *thread, ValidityCell *cell);
 
         Member<TValue<String>> name;
         Member<Value> bases;
@@ -286,7 +299,8 @@ namespace cl
         SubclassPolicy subclass_policy_;
 
         static ClassObject *make_bootstrap_builtin_class(
-            TValue<String> name, uint32_t instance_inline_slot_count,
+            VirtualMachine *vm, TValue<String> name,
+            uint32_t instance_inline_slot_count,
             const BuiltinClassMethod *methods, uint32_t method_count,
             NativeLayoutId instance_native_layout_id,
             SubclassPolicy subclass_policy, ShapeFlags instance_shape_flags);
@@ -299,7 +313,6 @@ namespace cl
         CL_DECLARE_STATIC_OBJECT_SIZE(ClassObject);
     };
 
-    class VirtualMachine;
     ALWAYSINLINE void
     Object::initialize_shape_for_class(ClassObject *class_object,
                                        NativeLayoutId native_layout_id)

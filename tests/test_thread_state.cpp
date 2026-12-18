@@ -148,7 +148,7 @@ namespace cl
                 TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0, 0,
                 0, shape_flag(ShapeFlag::None), 0);
             shape->derive_transition(
-                vm.get_or_create_interned_string_value(L"key"),
+                child, vm.get_or_create_interned_string_value(L"key"),
                 ShapeTransitionVerb::Add);
         }
         vm.pop_thread_for_testing();
@@ -191,19 +191,20 @@ namespace cl
         ThreadState::ActivationScope active_thread(thread);
         auto name = context.vm().get_or_create_interned_string_value(L"attr");
         auto *cls = thread->make_internal_raw<ClassObject>(
-            name, 0, context.vm().list_class(), NativeLayoutId::List);
+            thread, name, 0, context.vm().list_class(), NativeLayoutId::List);
         auto *list = thread->make_internal_raw<List>(cls);
         auto *property = thread->make_object_raw<String>(L"property");
         auto *element = thread->make_object_raw<String>(L"element");
         auto *replacement = thread->make_object_raw<String>(L"replacement");
         Value value = Value::from_oop(replacement);
-        ASSERT_TRUE(
-            list->set_own_property(name, Value::from_oop(property)).value());
+        ASSERT_TRUE(list->set_own_property(context.thread(), name,
+                                           Value::from_oop(property))
+                        .value());
         auto location = list->get_shape()->resolve_present_property(name);
-        list->append(Value::from_oop(element));
+        list->append(thread, Value::from_oop(element));
 
         list->write_storage_location(thread, location, value);
-        list->set_item_unchecked(0, value);
+        list->set_item_unchecked(thread, 0, value);
         EXPECT_EQ(value, list->read_storage_location(location));
         EXPECT_EQ(value, list->item_unchecked(0));
     }
@@ -332,7 +333,7 @@ namespace cl
         ThreadState *thread = context.thread();
         CodeObject *code = make_return_42_test_code(context);
         CodeObject *adapter =
-            context.vm().clover_function_entry_adapter(0).value();
+            context.vm().clover_function_entry_adapter(thread, 0).value();
         TargetSafepointRecorder recorder;
         begin_recording_target_safepoints(context, &recorder, adapter);
 
@@ -547,15 +548,17 @@ namespace cl
         StackRoot<TValue<Tuple>> args(thread,
                                       thread->make_object_value<Tuple>(2));
         args.extract()->initialize_item_unchecked(
-            0, interned_string(L"bad").raw_value());
-        args.extract()->initialize_item_unchecked(1, Value::from_smi(42));
+            thread, 0, interned_string(thread, L"bad").raw_value());
+        args.extract()->initialize_item_unchecked(thread, 1,
+                                                  Value::from_smi(42));
         StackRoot<TValue<Exception>> exception(
             thread, make_exception_object(thread, cls, args.value()));
         EXPECT_EQ(args.value(), exception.extract()->args.value());
         Value text = exception_args_to_string(thread, exception.value());
         ASSERT_FALSE(text.is_exception_marker());
         EXPECT_STREQ(L"('bad', 42)", text.get_ptr<String>()->data);
-        Value representation = value_to_repr_string(exception.raw_value());
+        Value representation =
+            value_to_repr_string(thread, exception.raw_value());
         ASSERT_FALSE(representation.is_exception_marker());
         EXPECT_STREQ(L"ValueError('bad', 42)",
                      representation.get_ptr<String>()->data);
@@ -939,7 +942,9 @@ namespace cl
         for(Value replacement: {Value::None(), Value::from_smi(7),
                                 Value::from_oop(context.vm().int_class())})
         {
-            ASSERT_TRUE(builtins->set_own_property(name, replacement).value());
+            ASSERT_TRUE(
+                builtins->set_own_property(context.thread(), name, replacement)
+                    .value());
             EXPECT_EQ(canonical,
                       context.thread()->class_for_builtin_name(L"TypeError"));
             EXPECT_TRUE(context.thread()
@@ -953,7 +958,7 @@ namespace cl
                                      ->get_class());
             context.thread()->clear_pending_exception();
         }
-        ASSERT_TRUE(delete_module_global(builtins, name));
+        ASSERT_TRUE(delete_module_global(context.thread(), builtins, name));
         EXPECT_EQ(canonical,
                   context.thread()->class_for_builtin_name(L"TypeError"));
         EXPECT_TRUE(context.thread()

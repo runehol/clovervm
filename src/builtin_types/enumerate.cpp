@@ -32,7 +32,7 @@ namespace cl
     {
         (void)thread;
         (void)CL_TRY(TValue<EnumerateIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"enumerate.__iter__ expects an enumerate receiver"));
         return self;
     }
@@ -74,7 +74,7 @@ namespace cl
     {
         (void)thread;
         auto iterator = CL_TRY(TValue<EnumerateIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"enumerate.__next__ expects an enumerate receiver"));
         return iterator.extract()->source.raw_value();
     }
@@ -82,7 +82,7 @@ namespace cl
     [[nodiscard]] static Value take_index(ThreadState *thread, Value self)
     {
         auto iterator = CL_TRY(TValue<EnumerateIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"enumerate.__next__ expects an enumerate receiver"));
         // The source callback has returned. Re-read the shared counter now so
         // a nested next(self) gets the earlier index. Retain the old index
@@ -112,8 +112,8 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::EnumerateIterator};
         ClassObject *cls = ClassObject::make_builtin_class<EnumerateIterator>(
-            vm->get_or_create_interned_string_value(L"enumerate"), 0, nullptr,
-            0, vm->object_class(), SubclassPolicy::Allowed,
+            vm, vm->get_or_create_interned_string_value(L"enumerate"), 0,
+            nullptr, 0, vm->object_class(), SubclassPolicy::Allowed,
             immutable_shape_flags());
         BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", iterator_iter,
@@ -132,6 +132,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_enumerate_validate_class"),
                 unwrap_bootstrap_expected(
@@ -142,6 +143,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_enumerate_normalize_start"),
                 unwrap_bootstrap_expected(
@@ -152,6 +154,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_enumerate_allocate"),
                 unwrap_bootstrap_expected(vm,
@@ -162,6 +165,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_enumerate_source"),
                 unwrap_bootstrap_expected(vm,
@@ -172,6 +176,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_enumerate_take_index"),
                 unwrap_bootstrap_expected(
@@ -196,6 +201,7 @@ namespace cl
             if(!has_native_layout<Function>(function))
                 fatal("trusted builtin source did not define enumerate method");
             bool stored = vm->enumerate_class()->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(methods[idx]), function,
                 flags);
             assert(stored);

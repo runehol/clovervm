@@ -8,7 +8,7 @@
 namespace cl
 {
     struct CompilationUnit;
-    Expected<TokenVector> tokenize(CompilationUnit &cu);
+    Expected<TokenVector> tokenize(ThreadState *thread, CompilationUnit &cu);
 
     std::wstring_view string_for_name_token(const CompilationUnit &cu,
                                             uint32_t offset);

@@ -107,7 +107,7 @@ namespace cl
     // An empty result requests uncached resolution. Only an exception result
     // signals Python failure.
     [[nodiscard]] Expected<std::optional<CallTargetDescriptor>>
-    resolve_call_target(Value callable);
+    resolve_call_target(ThreadState *thread, Value callable);
 
     struct ResolvedCallTarget
     {

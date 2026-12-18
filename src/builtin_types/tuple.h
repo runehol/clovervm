@@ -56,21 +56,25 @@ namespace cl
             assert(idx < size());
             return elements[idx];
         }
-        ALWAYSINLINE void initialize_item_unchecked(size_t idx, Value value)
+        ALWAYSINLINE void initialize_item_unchecked(ThreadState *thread,
+                                                    size_t idx, Value value)
         {
             assert(idx < size());
             assert(elements[idx] == Value::not_present());
             value.assert_not_vm_sentinel();
-            ensure_write_barrier<BarrierStrategy::OwnerFirst>(active_thread(),
-                                                              this, value);
+            ensure_write_barrier<BarrierStrategy::OwnerFirst>(thread, this,
+                                                              value);
             elements[idx] = value;
         }
-        [[nodiscard]] Value get_item(int64_t py_idx) const;
+        [[nodiscard]] Value get_item(ThreadState *thread, int64_t py_idx) const;
         [[nodiscard]] TValue<Tuple>
-        get_slice(const NormalizedNonstridedSlice &slice) const;
+        get_slice(ThreadState *thread,
+                  const NormalizedNonstridedSlice &slice) const;
         [[nodiscard]] TValue<Tuple>
-        get_slice(const NormalizedGeneralSlice &slice) const;
-        [[nodiscard]] TValue<Tuple> concat(const Tuple *other) const;
+        get_slice(ThreadState *thread,
+                  const NormalizedGeneralSlice &slice) const;
+        [[nodiscard]] TValue<Tuple> concat(ThreadState *thread,
+                                           const Tuple *other) const;
 
         static ALWAYSINLINE TValue<Tuple>
         from_frame_arguments(ThreadState *thread, Value *fp,
@@ -119,7 +123,7 @@ namespace cl
         }
 
         size_t wrap_index(int64_t py_idx) const;
-        [[nodiscard]] Value check_index(size_t idx) const;
+        [[nodiscard]] Value check_index(ThreadState *thread, size_t idx) const;
         void initialize_items(size_t size);
 
         Member<TValue<SMI>> size_value;
@@ -140,15 +144,16 @@ namespace cl
     }
 
     template <typename T>
-    Value tuple_from_vector(const std::vector<T *> &values)
+    Value tuple_from_vector(ThreadState *thread, const std::vector<T *> &values)
     {
-        Tuple *tuple =
-            active_vm()->tuple_class() == nullptr
-                ? make_internal_raw<Tuple>(BootstrapObjectTag{}, values.size())
-                : make_object_raw<Tuple>(values.size());
+        Tuple *tuple = thread->get_machine()->tuple_class() == nullptr
+                           ? thread->make_internal_raw<Tuple>(
+                                 BootstrapObjectTag{}, values.size())
+                           : thread->make_object_raw<Tuple>(values.size());
         for(size_t idx = 0; idx < values.size(); ++idx)
         {
-            tuple->initialize_item_unchecked(idx, Value::from_oop(values[idx]));
+            tuple->initialize_item_unchecked(thread, idx,
+                                             Value::from_oop(values[idx]));
         }
         return Value::from_oop(tuple);
     }

@@ -103,7 +103,7 @@ namespace cl
                                               Value operand)
     {
         return class_of_operand(thread, operand)
-            ->get_or_create_mro_shape_and_contents_validity_cell();
+            ->get_or_create_mro_shape_and_contents_validity_cell(thread);
     }
 
     [[noreturn]] static void debug_operator_table_exhausted()
@@ -285,7 +285,7 @@ namespace cl
             case OperatorStepApplicability::Always:
             case OperatorStepApplicability::IfMethodFound:
                 method_descriptor = resolve_special_method_read_descriptor(
-                    receiver, method_name);
+                    thread, receiver, method_name);
                 return method_descriptor.is_found();
 
             case OperatorStepApplicability::
@@ -296,14 +296,14 @@ namespace cl
                     return false;
                 }
                 method_descriptor = resolve_special_method_read_descriptor(
-                    receiver, method_name);
+                    thread, receiver, method_name);
                 return method_descriptor.is_found();
 
             case OperatorStepApplicability::IfArithmeticReflectedPriority:
                 assert(operator_step_is_reflected(step.action));
                 method_descriptor =
                     resolve_reflected_priority_special_method_read_descriptor(
-                        receiver, operand0, method_name);
+                        thread, receiver, operand0, method_name);
                 return method_descriptor.is_found();
 
             case OperatorStepApplicability::IfRichComparisonReflectedPriority:
@@ -318,7 +318,7 @@ namespace cl
                         return false;
                     }
                     method_descriptor = resolve_special_method_read_descriptor(
-                        receiver, method_name);
+                        thread, receiver, method_name);
                     return method_descriptor.is_found();
                 }
         }

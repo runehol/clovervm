@@ -42,7 +42,7 @@ namespace cl
             make_slice_slot_descriptor(vm, L"step", Slice::kStepSlot),
         };
 
-        BuiltinInstanceShapeBuilder(cls, BuiltinInstanceShapeDefaults::None,
+        BuiltinInstanceShapeBuilder(vm, cls, BuiltinInstanceShapeDefaults::None,
                                     Slice::kInlineSlotCount)
             .add_slot(descriptors[0].name, Slice::kStartSlot,
                       slice_slot_flags())
@@ -78,7 +78,8 @@ namespace cl
                 L"TypeError", L"slice.__new__ expects slice as cls");
         }
         TValue<Tuple> args = CL_TRY(TValue<Tuple>::from_value_or_raise(
-            args_value, L"TypeError", L"slice.__new__ expects argument tuple"));
+            thread, args_value, L"TypeError",
+            L"slice.__new__ expects argument tuple"));
         switch(args.extract()->size())
         {
             case 1:
@@ -109,25 +110,30 @@ namespace cl
     {
         StackRoot<TValue<Slice>> slice(
             thread, CL_TRY(TValue<Slice>::from_value_or_raise(
-                        self, L"TypeError",
+                        thread, self, L"TypeError",
                         L"slice.__repr__ expects a slice receiver")));
         StringBuilder builder;
         builder.append_c_str(L"slice(");
-        CL_PROPAGATE_EXCEPTION(builder.append_repr(slice.extract()->start));
+        CL_PROPAGATE_EXCEPTION(
+            builder.append_repr(thread, slice.extract()->start));
         builder.append_c_str(L", ");
-        CL_PROPAGATE_EXCEPTION(builder.append_repr(slice.extract()->stop));
+        CL_PROPAGATE_EXCEPTION(
+            builder.append_repr(thread, slice.extract()->stop));
         builder.append_c_str(L", ");
-        CL_PROPAGATE_EXCEPTION(builder.append_repr(slice.extract()->step));
+        CL_PROPAGATE_EXCEPTION(
+            builder.append_repr(thread, slice.extract()->step));
         builder.append_char(L')');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_slice_indices(ThreadState *thread, Value self,
                                       Value length_value)
     {
         TValue<Slice> slice = CL_TRY(TValue<Slice>::from_value_or_raise(
-            self, L"TypeError", L"slice.indices expects a slice receiver"));
-        int64_t sequence_length = CL_TRY(slice_field_to_smi(length_value));
+            thread, self, L"TypeError",
+            L"slice.indices expects a slice receiver"));
+        int64_t sequence_length =
+            CL_TRY(slice_field_to_smi(thread, length_value));
         if(sequence_length < 0)
         {
             return thread->set_pending_builtin_exception_string(
@@ -138,11 +144,11 @@ namespace cl
 
         TValue<Tuple> result = thread->make_object_value<Tuple>(3);
         result.extract()->initialize_item_unchecked(
-            0, Value::from_smi(normalized.start));
+            thread, 0, Value::from_smi(normalized.start));
         result.extract()->initialize_item_unchecked(
-            1, Value::from_smi(normalized.stop));
+            thread, 1, Value::from_smi(normalized.stop));
         result.extract()->initialize_item_unchecked(
-            2, Value::from_smi(normalized.step));
+            thread, 2, Value::from_smi(normalized.step));
         return result.raw_value();
     }
 
@@ -151,7 +157,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::Slice};
         ClassObject *cls = ClassObject::make_builtin_class<Slice>(
-            vm->get_or_create_interned_string_value(L"slice"),
+            vm, vm->get_or_create_interned_string_value(L"slice"),
             Slice::kInlineSlotCount, nullptr, 0, vm->object_class(),
             SubclassPolicy::Disallowed, immutable_shape_flags());
         install_slice_instance_shapes(vm, cls);
@@ -196,6 +202,7 @@ namespace cl
                       "method");
             }
             bool stored = vm->slice_class()->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(method_names[idx]),
                 function, flags);
             assert(stored);

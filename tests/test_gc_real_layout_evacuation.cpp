@@ -666,7 +666,8 @@ namespace
             other, TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0,
             0, 0, shape_flag(ShapeFlag::None), 0);
         shape->make_non_moving();
-        auto *next = shape->derive_transition(name, ShapeTransitionVerb::Add);
+        auto *next =
+            shape->derive_transition(thread, name, ShapeTransitionVerb::Add);
         ASSERT_EQ(shape, next->get_previous_shape());
 
         // The dead cycle crosses heaps and includes a dedicated mapping.

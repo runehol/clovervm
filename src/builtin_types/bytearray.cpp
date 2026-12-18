@@ -26,7 +26,7 @@
 
 namespace cl
 {
-    static Expected<TValue<ByteArray>> receiver(Value self,
+    static Expected<TValue<ByteArray>> receiver(ThreadState *thread, Value self,
                                                 const wchar_t *method)
     {
         if(!has_native_layout<ByteArray>(self))
@@ -35,7 +35,7 @@ namespace cl
             message += method;
             message += L" expects a bytearray receiver";
             return Expected<TValue<ByteArray>>::raise_exception(
-                L"TypeError", message.c_str());
+                thread, L"TypeError", message.c_str());
         }
         return Expected<TValue<ByteArray>>::ok(
             TValue<ByteArray>::from_value_assumed(self));
@@ -45,10 +45,10 @@ namespace cl
     [[nodiscard]] static Value native_case(ThreadState *thread, Value self)
     {
         StackRoot<TValue<ByteArray>> source(
-            thread, CL_TRY(receiver(self, binary_case_name<Mode>())));
+            thread, CL_TRY(receiver(thread, self, binary_case_name<Mode>())));
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(result.extract(),
+        result.extract()->items.resize(thread, result.extract(),
                                        source.extract()->size());
         // Both allocations are complete before acquiring either payload
         // pointer.
@@ -58,49 +58,52 @@ namespace cl
         return result.raw_value();
     }
 
-    static Expected<size_t> checked_size(size_t count)
+    static Expected<size_t> checked_size(ThreadState *thread, size_t count)
     {
         // RawArray growth doubles capacity up to the SMI limit. uint8_t storage
         // plus header, heap alignment and slab offset fit size_t in that range.
         static_assert(static_cast<uint64_t>(value_smi_max) < SIZE_MAX / 2);
         if(count > static_cast<size_t>(value_smi_max))
             return Expected<size_t>::raise_exception(
-                L"OverflowError", L"bytearray size exceeds storage limit");
+                thread, L"OverflowError",
+                L"bytearray size exceeds storage limit");
         return Expected<size_t>::ok(count);
     }
 
-    static Expected<uint8_t> byte_value(Value item)
+    static Expected<uint8_t> byte_value(ThreadState *thread, Value item)
     {
         if(item.is_smi())
         {
             int64_t byte = item.get_smi();
             if(byte < 0 || byte > 255)
                 return Expected<uint8_t>::raise_exception(
-                    L"ValueError", L"byte must be in range(0, 256)");
+                    thread, L"ValueError", L"byte must be in range(0, 256)");
             return Expected<uint8_t>::ok(static_cast<uint8_t>(byte));
         }
         if(!is_intlike_value(item))
             return Expected<uint8_t>::raise_exception(
-                L"TypeError", L"byte must be an integer");
+                thread, L"TypeError", L"byte must be an integer");
         SmiViewStorage storage, lower_storage, upper_storage;
         auto view = intlike_value_bigint_view(item, &storage);
         if(compare_bigint(view, smi_bigint_view(0, &lower_storage)) < 0 ||
            compare_bigint(view, smi_bigint_view(255, &upper_storage)) > 0)
             return Expected<uint8_t>::raise_exception(
-                L"ValueError", L"byte must be in range(0, 256)");
+                thread, L"ValueError", L"byte must be in range(0, 256)");
         return Expected<uint8_t>::ok(
-            static_cast<uint8_t>(CL_TRY(bigint_to_int64(view))));
+            static_cast<uint8_t>(CL_TRY(bigint_to_int64(thread, view))));
     }
 
     // Saturation preserves slice clipping and distinguishes oversized indexed
     // access from supported positions. No user __index__ calls are made here.
-    static Expected<int64_t> slice_index_clamped(Value value)
+    static Expected<int64_t> slice_index_clamped(ThreadState *thread,
+                                                 Value value)
     {
         if(value.is_smi())
             return Expected<int64_t>::ok(value.get_smi());
         if(!is_intlike_value(value))
             return Expected<int64_t>::raise_exception(
-                L"TypeError", L"bytearray indices must be integers or slices");
+                thread, L"TypeError",
+                L"bytearray indices must be integers or slices");
         SmiViewStorage storage, bound_storage;
         auto view = intlike_value_bigint_view(value, &storage);
         if(compare_bigint(view,
@@ -109,52 +112,56 @@ namespace cl
         if(compare_bigint(view,
                           smi_bigint_view(-value_smi_max, &bound_storage)) < 0)
             return Expected<int64_t>::ok(-value_smi_max - 1);
-        return bigint_to_int64(view);
+        return bigint_to_int64(thread, view);
     }
 
-    static Expected<int64_t> item_index_or_raise(Value index)
+    static Expected<int64_t> item_index_or_raise(ThreadState *thread,
+                                                 Value index)
     {
         if(index.is_smi())
             return Expected<int64_t>::ok(index.get_smi());
         if(!is_intlike_value(index))
             return Expected<int64_t>::raise_exception(
-                L"TypeError", L"bytearray indices must be integers or slices");
+                thread, L"TypeError",
+                L"bytearray indices must be integers or slices");
         SmiViewStorage storage;
         auto converted =
-            bigint_to_int64(intlike_value_bigint_view(index, &storage));
+            bigint_to_int64(thread, intlike_value_bigint_view(index, &storage));
         if(converted.has_exception())
         {
             // Indexing uses IndexError for a value outside Py_ssize_t, before
             // byte conversion for assignment. Handle that conversion locally.
-            active_thread()->clear_pending_exception();
+            thread->clear_pending_exception();
             return Expected<int64_t>::raise_exception(
-                L"IndexError",
+                thread, L"IndexError",
                 L"cannot fit integer into an index-sized integer");
         }
         return converted;
     }
 
-    static Expected<size_t> position(ByteArray *array, int64_t pos)
+    static Expected<size_t> position(ThreadState *thread, ByteArray *array,
+                                     int64_t pos)
     {
         if(pos < 0)
             pos += static_cast<int64_t>(array->size());
         if(pos < 0 || static_cast<uint64_t>(pos) >= array->size())
             return Expected<size_t>::raise_exception(
-                L"IndexError", L"bytearray index out of range");
+                thread, L"IndexError", L"bytearray index out of range");
         return Expected<size_t>::ok(static_cast<size_t>(pos));
     }
 
-    static Expected<NormalizedGeneralSlice> slice_indices(Value index,
-                                                          size_t size)
+    static Expected<NormalizedGeneralSlice>
+    slice_indices(ThreadState *thread, Value index, size_t size)
     {
         auto slice = CL_TRY(TValue<Slice>::from_value_or_raise(
-            index, L"TypeError", L"expected a slice"));
-        int64_t step = slice.extract()->step.raw_value().is_none()
-                           ? 1
-                           : CL_TRY(slice_index_clamped(slice.extract()->step));
+            thread, index, L"TypeError", L"expected a slice"));
+        int64_t step =
+            slice.extract()->step.raw_value().is_none()
+                ? 1
+                : CL_TRY(slice_index_clamped(thread, slice.extract()->step));
         if(step == 0)
             return Expected<NormalizedGeneralSlice>::raise_exception(
-                L"ValueError", L"slice step cannot be zero");
+                thread, L"ValueError", L"slice step cannot be zero");
         int64_t length = static_cast<int64_t>(size);
         int64_t lower = step < 0 ? -1 : 0;
         int64_t upper = step < 0 ? length - 1 : length;
@@ -162,7 +169,7 @@ namespace cl
                          int64_t default_value) -> Expected<int64_t> {
             if(value.is_none())
                 return Expected<int64_t>::ok(default_value);
-            int64_t pos = CL_TRY(slice_index_clamped(value));
+            int64_t pos = CL_TRY(slice_index_clamped(thread, value));
             return Expected<int64_t>::ok(
                 normalize_slice_field(pos, length, lower, upper));
         };
@@ -188,18 +195,18 @@ namespace cl
     static Value initialize_native(ThreadState *thread, Value self,
                                    Value source)
     {
-        auto array = CL_TRY(receiver(self, L"__new__"));
+        auto array = CL_TRY(receiver(thread, self, L"__new__"));
         if(is_intlike_value(source))
         {
             SmiViewStorage storage;
-            int64_t count = CL_TRY(
-                bigint_to_int64(intlike_value_bigint_view(source, &storage)));
+            int64_t count = CL_TRY(bigint_to_int64(
+                thread, intlike_value_bigint_view(source, &storage)));
             if(count < 0)
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"negative count");
             array.extract()->items.resize(
-                array.extract(),
-                CL_TRY(checked_size(static_cast<size_t>(count))));
+                thread, array.extract(),
+                CL_TRY(checked_size(thread, static_cast<size_t>(count))));
             return Value::True();
         }
         std::span<const uint8_t> bytes;
@@ -214,8 +221,9 @@ namespace cl
             return Value::False();
         // Called only with a fresh, private destination, never self-aliasing.
         assert(self != source);
-        array.extract()->items.resize(array.extract(),
-                                      CL_TRY(checked_size(bytes.size())));
+        array.extract()->items.resize(
+            thread, array.extract(),
+            CL_TRY(checked_size(thread, bytes.size())));
         std::copy(bytes.begin(), bytes.end(), array.extract()->items.data());
         return Value::True();
     }
@@ -228,63 +236,64 @@ namespace cl
         return initialize_native(thread, self, source);
     }
 
-    static Value native_len(ThreadState *, Value self)
+    static Value native_len(ThreadState *thread, Value self)
     {
-        return CL_TRY(receiver(self, L"__len__"))
+        return CL_TRY(receiver(thread, self, L"__len__"))
             .extract()
             ->items.len()
             .raw_value();
     }
 
-    static Value native_append(ThreadState *, Value self, Value item)
+    static Value native_append(ThreadState *thread, Value self, Value item)
     {
-        auto array = CL_TRY(receiver(self, L"append"));
-        uint8_t byte = CL_TRY(byte_value(item));
-        (void)CL_TRY(checked_size(array.extract()->size() + 1));
-        array.extract()->items.push_back(array.extract(), byte);
+        auto array = CL_TRY(receiver(thread, self, L"append"));
+        uint8_t byte = CL_TRY(byte_value(thread, item));
+        (void)CL_TRY(checked_size(thread, array.extract()->size() + 1));
+        array.extract()->items.push_back(thread, array.extract(), byte);
         return Value::None();
     }
 
-    static Value native_clear(ThreadState *, Value self)
+    static Value native_clear(ThreadState *thread, Value self)
     {
-        CL_TRY(receiver(self, L"clear")).extract()->items.clear();
+        CL_TRY(receiver(thread, self, L"clear")).extract()->items.clear();
         return Value::None();
     }
 
     // Unlike item access, pop/insert report platform-index overflow as
     // OverflowError. Preserve the stored-integer-only bytearray boundary.
-    static Expected<int64_t> method_index(Value index)
+    static Expected<int64_t> method_index(ThreadState *thread, Value index)
     {
         if(index.is_smi())
             return Expected<int64_t>::ok(index.get_smi());
         if(!is_intlike_value(index))
             return Expected<int64_t>::raise_exception(
-                L"TypeError", L"index must be an integer");
+                thread, L"TypeError", L"index must be an integer");
         SmiViewStorage storage;
-        return bigint_to_int64(intlike_value_bigint_view(index, &storage));
+        return bigint_to_int64(thread,
+                               intlike_value_bigint_view(index, &storage));
     }
 
-    static Value native_insert(ThreadState *, Value self, Value index,
+    static Value native_insert(ThreadState *thread, Value self, Value index,
                                Value item)
     {
-        auto array = CL_TRY(receiver(self, L"insert"));
-        int64_t pos = CL_TRY(method_index(index));
-        uint8_t byte = CL_TRY(byte_value(item));
+        auto array = CL_TRY(receiver(thread, self, L"insert"));
+        int64_t pos = CL_TRY(method_index(thread, index));
+        uint8_t byte = CL_TRY(byte_value(thread, item));
         size_t old_size = array.extract()->size();
         if(pos < 0)
             pos = std::max<int64_t>(0, pos + static_cast<int64_t>(old_size));
         size_t offset = std::min(static_cast<size_t>(pos), old_size);
-        (void)CL_TRY(checked_size(old_size + 1));
-        array.extract()->items.push_back(array.extract(), byte);
+        (void)CL_TRY(checked_size(thread, old_size + 1));
+        array.extract()->items.push_back(thread, array.extract(), byte);
         for(size_t n = old_size; n > offset; --n)
             array.extract()->items[n] = array.extract()->items[n - 1];
         array.extract()->items[offset] = byte;
         return Value::None();
     }
 
-    static Value native_reverse(ThreadState *, Value self)
+    static Value native_reverse(ThreadState *thread, Value self)
     {
-        auto array = CL_TRY(receiver(self, L"reverse"));
+        auto array = CL_TRY(receiver(thread, self, L"reverse"));
         size_t size = array.extract()->size();
         for(size_t n = 0; n < size / 2; ++n)
             std::swap(array.extract()->items[n],
@@ -294,11 +303,11 @@ namespace cl
 
     static Value native_copy(ThreadState *thread, Value self)
     {
-        StackRoot<TValue<ByteArray>> source(thread,
-                                            CL_TRY(receiver(self, L"copy")));
+        StackRoot<TValue<ByteArray>> source(
+            thread, CL_TRY(receiver(thread, self, L"copy")));
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(result.extract(),
+        result.extract()->items.resize(thread, result.extract(),
                                        source.extract()->size());
         // Acquire storage only after allocation; no Python callbacks or
         // safepoints occur during this copy.
@@ -307,18 +316,21 @@ namespace cl
         return result.raw_value();
     }
 
-    static Value get_index(TValue<ByteArray> array, int64_t index)
+    static Value get_index(ThreadState *thread, TValue<ByteArray> array,
+                           int64_t index)
     {
         return Value::from_smi(
-            array.extract()->items[CL_TRY(position(array.extract(), index))]);
+            array.extract()
+                ->items[CL_TRY(position(thread, array.extract(), index))]);
     }
 
     static Value get_slice(ThreadState *thread, TValue<ByteArray> array,
                            Value index)
     {
-        auto slice = CL_TRY(slice_indices(index, array.extract()->size()));
+        auto slice =
+            CL_TRY(slice_indices(thread, index, array.extract()->size()));
         auto result = thread->make_object_value<ByteArray>();
-        result.extract()->items.resize(result.extract(),
+        result.extract()->items.resize(thread, result.extract(),
                                        slice.selected_sequence_length);
         int64_t pos = slice.start;
         for(size_t n = 0; n < slice.selected_sequence_length;
@@ -330,15 +342,16 @@ namespace cl
 
     static Value native_getitem(ThreadState *thread, Value self, Value index)
     {
-        auto array = CL_TRY(receiver(self, L"__getitem__"));
+        auto array = CL_TRY(receiver(thread, self, L"__getitem__"));
         if(has_native_layout<Slice>(index))
             return get_slice(thread, array, index);
-        return get_index(array, CL_TRY(item_index_or_raise(index)));
+        return get_index(thread, array,
+                         CL_TRY(item_index_or_raise(thread, index)));
     }
 
     static Value validate_slice(ThreadState *thread, Value index, Value source)
     {
-        (void)CL_TRY(slice_indices(index, 0));
+        (void)CL_TRY(slice_indices(thread, index, 0));
         // Reject the supported numeric payloads before attempting iteration,
         // including subclasses with __iter__. This policy is specific to slice
         // assignment; constructor/extend still accept such iterables.
@@ -350,20 +363,20 @@ namespace cl
         return Value::None();
     }
 
-    static Value set_index(TValue<ByteArray> array, int64_t raw_index,
-                           Value value)
+    static Value set_index(ThreadState *thread, TValue<ByteArray> array,
+                           int64_t raw_index, Value value)
     {
         // A valid platform-sized index is converted before the byte, but
         // bounds are checked after the byte value, matching CPython.
-        uint8_t byte = CL_TRY(byte_value(value));
-        size_t pos = CL_TRY(position(array.extract(), raw_index));
+        uint8_t byte = CL_TRY(byte_value(thread, value));
+        size_t pos = CL_TRY(position(thread, array.extract(), raw_index));
         array.extract()->items[pos] = byte;
         return Value::None();
     }
 
     // The slice is normalized against this owner's current length. Shrinking
     // raw-byte storage cannot allocate or call Python.
-    static void delete_slice(ByteArray *array,
+    static void delete_slice(ThreadState *thread, ByteArray *array,
                              const NormalizedGeneralSlice &slice)
     {
         size_t old_size = array->size();
@@ -392,7 +405,7 @@ namespace cl
             else
                 array->items[dest++] = array->items[pos];
         }
-        array->items.resize(array, dest);
+        array->items.resize(thread, array, dest);
     }
 
     static Value replace_slice(ThreadState *thread, TValue<ByteArray> array,
@@ -413,12 +426,13 @@ namespace cl
                                     replacement))
                               : replacement.get_ptr<ByteArray>()->view();
         };
-        auto slice = CL_TRY(slice_indices(index, array.extract()->size()));
+        auto slice =
+            CL_TRY(slice_indices(thread, index, array.extract()->size()));
         if(slice.step != 1)
         {
             if(count == 0)
             {
-                delete_slice(array.extract(), slice);
+                delete_slice(thread, array.extract(), slice);
                 return Value::None();
             }
             if(count != slice.selected_sequence_length)
@@ -434,15 +448,16 @@ namespace cl
         size_t start = static_cast<size_t>(slice.start);
         size_t removed = slice.selected_sequence_length;
         size_t old_size = array.extract()->size();
-        size_t new_size = CL_TRY(checked_size(old_size - removed + count));
+        size_t new_size =
+            CL_TRY(checked_size(thread, old_size - removed + count));
         if(new_size > old_size)
         {
             if(new_size > array.extract()->items.capacity())
                 array.extract()->items.reserve(
-                    array.extract(),
+                    thread, array.extract(),
                     detail::grown_capacity(array.extract()->items.capacity(),
                                            new_size));
-            array.extract()->items.resize(array.extract(), new_size);
+            array.extract()->items.resize(thread, array.extract(), new_size);
             for(size_t pos = old_size; pos > start + removed; --pos)
                 array.extract()->items[pos - 1 - removed + count] =
                     array.extract()->items[pos - 1];
@@ -452,7 +467,7 @@ namespace cl
             for(size_t pos = start + removed; pos < old_size; ++pos)
                 array.extract()->items[pos - removed + count] =
                     array.extract()->items[pos];
-            array.extract()->items.resize(array.extract(), new_size);
+            array.extract()->items.resize(thread, array.extract(), new_size);
         }
         for(size_t n = 0; n < count; ++n)
             array.extract()->items[start + n] = source_bytes()[n];
@@ -461,9 +476,9 @@ namespace cl
 
     // True means a stored byte payload was appended; False requests managed
     // iterable conversion. No Python calls occur on the payload path.
-    static Value extend_native(ThreadState *, Value self, Value source)
+    static Value extend_native(ThreadState *thread, Value self, Value source)
     {
-        auto array = CL_TRY(receiver(self, L"extend"));
+        auto array = CL_TRY(receiver(thread, self, L"extend"));
         bool from_bytes = has_native_layout<Bytes>(source);
         if(!from_bytes && !has_native_layout<ByteArray>(source))
             return Value::False();
@@ -475,13 +490,13 @@ namespace cl
                 : source.get_ptr<ByteArray>()->size();
         if(count == 0)
             return Value::True();
-        size_t new_size = CL_TRY(checked_size(old_size + count));
+        size_t new_size = CL_TRY(checked_size(thread, old_size + count));
         if(new_size > array.extract()->items.capacity())
             array.extract()->items.reserve(
-                array.extract(),
+                thread, array.extract(),
                 detail::grown_capacity(array.extract()->items.capacity(),
                                        new_size));
-        array.extract()->items.resize(array.extract(), new_size);
+        array.extract()->items.resize(thread, array.extract(), new_size);
         // Obtain pointers only after growth. Self-extension copies the old
         // prefix to the disjoint new suffix, with no allocation or safepoint
         // between pointer acquisition and the completed copy.
@@ -529,26 +544,28 @@ namespace cl
     static Value native_setitem(ThreadState *thread, Value self, Value index,
                                 Value value)
     {
-        auto array = CL_TRY(receiver(self, L"__setitem__"));
+        auto array = CL_TRY(receiver(thread, self, L"__setitem__"));
         if(has_native_layout<Slice>(index))
             return set_slice(thread, array, index, value);
-        return set_index(array, CL_TRY(item_index_or_raise(index)), value);
+        return set_index(thread, array,
+                         CL_TRY(item_index_or_raise(thread, index)), value);
     }
 
-    static Value del_index(TValue<ByteArray> array, int64_t index)
+    static Value del_index(ThreadState *thread, TValue<ByteArray> array,
+                           int64_t index)
     {
         size_t old_size = array.extract()->size();
-        size_t pos = CL_TRY(position(array.extract(), index));
+        size_t pos = CL_TRY(position(thread, array.extract(), index));
         for(size_t n = pos + 1; n < old_size; ++n)
             array.extract()->items[n - 1] = array.extract()->items[n];
-        array.extract()->items.resize(array.extract(), old_size - 1);
+        array.extract()->items.resize(thread, array.extract(), old_size - 1);
         return Value::None();
     }
 
     static Value native_pop(ThreadState *thread, Value self, Value index)
     {
-        auto array = CL_TRY(receiver(self, L"pop"));
-        int64_t pos = CL_TRY(method_index(index));
+        auto array = CL_TRY(receiver(thread, self, L"pop"));
+        int64_t pos = CL_TRY(method_index(thread, index));
         size_t size = array.extract()->size();
         if(size == 0)
             return thread->set_pending_builtin_exception_string(
@@ -559,36 +576,39 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"IndexError", L"pop index out of range");
         uint8_t byte = array.extract()->items[static_cast<size_t>(pos)];
-        CL_PROPAGATE_EXCEPTION(del_index(array, pos));
+        CL_PROPAGATE_EXCEPTION(del_index(thread, array, pos));
         return Value::from_smi(byte);
     }
 
     static Value native_remove(ThreadState *thread, Value self, Value value)
     {
-        auto array = CL_TRY(receiver(self, L"remove"));
-        uint8_t byte = CL_TRY(byte_value(value));
+        auto array = CL_TRY(receiver(thread, self, L"remove"));
+        uint8_t byte = CL_TRY(byte_value(thread, value));
         for(size_t n = 0; n < array.extract()->size(); ++n)
         {
             if(array.extract()->items[n] == byte)
-                return del_index(array, static_cast<int64_t>(n));
+                return del_index(thread, array, static_cast<int64_t>(n));
         }
         return thread->set_pending_builtin_exception_string(
             L"ValueError", L"value not found in bytearray");
     }
 
-    static Value del_slice(TValue<ByteArray> array, Value index)
+    static Value del_slice(ThreadState *thread, TValue<ByteArray> array,
+                           Value index)
     {
-        auto slice = CL_TRY(slice_indices(index, array.extract()->size()));
-        delete_slice(array.extract(), slice);
+        auto slice =
+            CL_TRY(slice_indices(thread, index, array.extract()->size()));
+        delete_slice(thread, array.extract(), slice);
         return Value::None();
     }
 
-    static Value native_delitem(ThreadState *, Value self, Value index)
+    static Value native_delitem(ThreadState *thread, Value self, Value index)
     {
-        auto array = CL_TRY(receiver(self, L"__delitem__"));
+        auto array = CL_TRY(receiver(thread, self, L"__delitem__"));
         if(has_native_layout<Slice>(index))
-            return del_slice(array, index);
-        return del_index(array, CL_TRY(item_index_or_raise(index)));
+            return del_slice(thread, array, index);
+        return del_index(thread, array,
+                         CL_TRY(item_index_or_raise(thread, index)));
     }
 
     enum class ItemKeyKind
@@ -604,7 +624,7 @@ namespace cl
         if constexpr(KeyKind == ItemKeyKind::Slice)
             return get_slice(thread, array, index);
         else
-            return get_index(array, index.get_smi());
+            return get_index(thread, array, index.get_smi());
     }
 
     template <ItemKeyKind KeyKind>
@@ -615,17 +635,17 @@ namespace cl
         if constexpr(KeyKind == ItemKeyKind::Slice)
             return set_slice(thread, array, index, value);
         else
-            return set_index(array, index.get_smi(), value);
+            return set_index(thread, array, index.get_smi(), value);
     }
 
     template <ItemKeyKind KeyKind>
-    static Value trusted_delitem(ThreadState *, Value self, Value index)
+    static Value trusted_delitem(ThreadState *thread, Value self, Value index)
     {
         auto array = TValue<ByteArray>::from_value_assumed(self);
         if constexpr(KeyKind == ItemKeyKind::Slice)
-            return del_slice(array, index);
+            return del_slice(thread, array, index);
         else
-            return del_index(array, index.get_smi());
+            return del_index(thread, array, index.get_smi());
     }
 
     template <auto SmiHandler, auto SliceHandler, TrustedHandlerArity Arity>
@@ -653,12 +673,13 @@ namespace cl
         return bytes_view(TValue<Bytes>::from_value_assumed(value));
     }
 
-    [[nodiscard]] static Value require_split_separator(Value separator)
+    [[nodiscard]] static Value require_split_separator(ThreadState *thread,
+                                                       Value separator)
     {
         if(has_native_layout<Bytes>(separator) ||
            has_native_layout<ByteArray>(separator))
             return Value::None();
-        return active_thread()->set_pending_builtin_exception_string(
+        return thread->set_pending_builtin_exception_string(
             L"TypeError", L"separator must be bytes or bytearray");
     }
 
@@ -675,7 +696,7 @@ namespace cl
         StackRoot<TValue<ByteArray>> owner(thread, source);
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(result.extract(), piece.size);
+        result.extract()->items.resize(thread, result.extract(), piece.size);
         // Reacquire payloads after allocation; no callbacks, resizing of the
         // source, or safepoints occur while these pointers are in use.
         if(piece.size != 0)
@@ -691,8 +712,8 @@ namespace cl
         constexpr const wchar_t *method = Mode == StripMode::Both   ? L"strip"
                                           : Mode == StripMode::Left ? L"lstrip"
                                                                     : L"rstrip";
-        StackRoot<TValue<ByteArray>> source(thread,
-                                            CL_TRY(receiver(self, method)));
+        StackRoot<TValue<ByteArray>> source(
+            thread, CL_TRY(receiver(thread, self, method)));
         if(!chars.is_none() && !has_native_layout<Bytes>(chars) &&
            !has_native_layout<ByteArray>(chars))
         {
@@ -727,7 +748,7 @@ namespace cl
                 L"OverflowError", L"padded bytearray exceeds storage limit");
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(result.extract(), plan->size);
+        result.extract()->items.resize(thread, result.extract(), plan->size);
         // Allocation is complete. Reacquire payloads before the native
         // fill; no callbacks, mutation or safepoints occur while borrowed.
         write_padding(
@@ -746,8 +767,8 @@ namespace cl
                                           : Kind == PaddingKind::Right
                                               ? L"rjust"
                                               : L"center";
-        CL_TRY(receiver(self, method));
-        int64_t width = CL_TRY(stored_padding_width(width_value));
+        CL_TRY(receiver(thread, self, method));
+        int64_t width = CL_TRY(stored_padding_width(thread, width_value));
         if(!has_native_layout<Bytes>(fill) &&
            !has_native_layout<ByteArray>(fill))
             return thread->set_pending_builtin_exception_string(
@@ -775,8 +796,8 @@ namespace cl
     [[nodiscard]] static Value
     native_bytearray_zfill(ThreadState *thread, Value self, Value width_value)
     {
-        CL_TRY(receiver(self, L"zfill"));
-        int64_t width = CL_TRY(stored_padding_width(width_value));
+        CL_TRY(receiver(thread, self, L"zfill"));
+        int64_t width = CL_TRY(stored_padding_width(thread, width_value));
         return pad_bytearray<PaddingKind::Zero>(
             thread, TValue<ByteArray>::from_value_assumed(self), width,
             uint8_t('0'));
@@ -785,7 +806,7 @@ namespace cl
     [[nodiscard]] static Value
     native_bytearray_splitlines(ThreadState *thread, Value self, Value keepends)
     {
-        CL_TRY(receiver(self, L"splitlines"));
+        CL_TRY(receiver(thread, self, L"splitlines"));
         assert(keepends.is_bool());
         StackRoot<TValue<ByteArray>> source(
             thread, TValue<ByteArray>::from_value_assumed(self));
@@ -800,7 +821,7 @@ namespace cl
             StackRoot<TValue<ByteArray>> part(
                 thread, copy_split_piece(thread, source.value(),
                                          {piece->start, piece->size}));
-            result.extract()->append(part.raw_value());
+            result.extract()->append(thread, part.raw_value());
             start = piece->next;
         }
         return result.raw_value();
@@ -811,7 +832,7 @@ namespace cl
                                                     Value group)
     {
         return format_binary_hex(
-            thread, CL_TRY(receiver(self, L"hex")), sep,
+            thread, CL_TRY(receiver(thread, self, L"hex")), sep,
             static_cast<int32_t>(
                 TValue<SMI>::from_value_assumed(group).extract()),
             [](TValue<ByteArray> source) { return source.extract()->view(); });
@@ -821,8 +842,8 @@ namespace cl
                                                            Value self,
                                                            Value tabsize_value)
     {
-        CL_TRY(receiver(self, L"expandtabs"));
-        int32_t tabsize = CL_TRY(stored_tabsize(tabsize_value));
+        CL_TRY(receiver(thread, self, L"expandtabs"));
+        int32_t tabsize = CL_TRY(stored_tabsize(thread, tabsize_value));
         StackRoot<TValue<ByteArray>> source(
             thread, TValue<ByteArray>::from_value_assumed(self));
         const size_t limit = size_t(value_smi_max);
@@ -834,7 +855,7 @@ namespace cl
 
         StackRoot<TValue<ByteArray>> result(
             thread, thread->make_object_value<ByteArray>());
-        result.extract()->items.resize(result.extract(), plan->size);
+        result.extract()->items.resize(thread, result.extract(), plan->size);
         // Allocation is complete. Reacquire both payloads before the native
         // fill.
         auto written = expand_tabs<TabPass::Write>(
@@ -851,12 +872,12 @@ namespace cl
     {
         constexpr const wchar_t *method =
             Direction == SearchDirection::Forward ? L"split" : L"rsplit";
-        StackRoot<TValue<ByteArray>> source(thread,
-                                            CL_TRY(receiver(self, method)));
-        int64_t maxsplit = CL_TRY(binary_maxsplit(limit));
+        StackRoot<TValue<ByteArray>> source(
+            thread, CL_TRY(receiver(thread, self, method)));
+        int64_t maxsplit = CL_TRY(binary_maxsplit(thread, limit));
         StackRoot<Value> separator_owner(thread, separator);
         if(!separator.is_none())
-            CL_PROPAGATE_EXCEPTION(require_split_separator(separator));
+            CL_PROPAGATE_EXCEPTION(require_split_separator(thread, separator));
         std::vector<BinarySplitPiece> pieces;
         {
             std::optional<std::string_view> sep;
@@ -876,7 +897,7 @@ namespace cl
         {
             StackRoot<TValue<ByteArray>> part(
                 thread, copy_split_piece(thread, source.value(), piece));
-            result.extract()->append(part.raw_value());
+            result.extract()->append(thread, part.raw_value());
         }
         return result.raw_value();
     }
@@ -888,9 +909,9 @@ namespace cl
         constexpr const wchar_t *method = Direction == SearchDirection::Forward
                                               ? L"partition"
                                               : L"rpartition";
-        StackRoot<TValue<ByteArray>> source(thread,
-                                            CL_TRY(receiver(self, method)));
-        CL_PROPAGATE_EXCEPTION(require_split_separator(separator));
+        StackRoot<TValue<ByteArray>> source(
+            thread, CL_TRY(receiver(thread, self, method)));
+        CL_PROPAGATE_EXCEPTION(require_split_separator(thread, separator));
         StackRoot<Value> separator_owner(thread, separator);
         BinarySplitPiece pieces[3]{};
         {
@@ -923,7 +944,7 @@ namespace cl
             StackRoot<TValue<ByteArray>> part(
                 thread,
                 copy_split_piece(thread, source.value(), pieces[index]));
-            result.extract()->initialize_item_unchecked(index,
+            result.extract()->initialize_item_unchecked(thread, index,
                                                         part.raw_value());
         }
         return result.raw_value();
@@ -995,17 +1016,17 @@ namespace cl
             : Operation == ByteArraySearch::Index  ? L"index"
             : Operation == ByteArraySearch::RIndex ? L"rindex"
                                                    : L"count";
-        StackRoot<TValue<ByteArray>> source(thread,
-                                            CL_TRY(receiver(self, method)));
+        StackRoot<TValue<ByteArray>> source(
+            thread, CL_TRY(receiver(thread, self, method)));
         StackRoot<Value> needle_owner(thread, needle);
         size_t start, end;
         CL_PROPAGATE_EXCEPTION(normalize_search_range(
-            static_cast<int64_t>(source.extract()->size()), start_value,
+            thread, static_cast<int64_t>(source.extract()->size()), start_value,
             end_value, start, end));
         int64_t result;
         if(is_intlike_value(needle))
         {
-            uint8_t byte = CL_TRY(byte_value(needle));
+            uint8_t byte = CL_TRY(byte_value(thread, needle));
             result = search_bytes<Operation>(source.extract()->view(),
                                              {&byte, 1}, start, end);
         }
@@ -1057,12 +1078,12 @@ namespace cl
     {
         constexpr const wchar_t *method =
             Tail == ByteArrayTail::Prefix ? L"startswith" : L"endswith";
-        StackRoot<TValue<ByteArray>> source(thread,
-                                            CL_TRY(receiver(self, method)));
+        StackRoot<TValue<ByteArray>> source(
+            thread, CL_TRY(receiver(thread, self, method)));
         StackRoot<Value> candidate_owner(thread, candidate);
         size_t start, end;
         CL_PROPAGATE_EXCEPTION(normalize_search_range(
-            static_cast<int64_t>(source.extract()->size()), start_value,
+            thread, static_cast<int64_t>(source.extract()->size()), start_value,
             end_value, start, end));
         // Read stored tuple elements directly, bypassing subclass hooks.
         // Validate each candidate only when reached, even when the range cannot
@@ -1166,9 +1187,9 @@ namespace cl
     };
 
     template <typename ComparisonOp>
-    static Value native_compare(ThreadState *, Value self, Value other)
+    static Value native_compare(ThreadState *thread, Value self, Value other)
     {
-        auto array = CL_TRY(receiver(self, ComparisonOp::method));
+        auto array = CL_TRY(receiver(thread, self, ComparisonOp::method));
         if(!has_native_layout<ByteArray>(other) &&
            !has_native_layout<Bytes>(other))
             return Value::NotImplemented();
@@ -1210,12 +1231,12 @@ namespace cl
         return TrustedResolution::call_trusted(trusted_compare<NormalOperator>);
     }
 
-    static Value native_repr(ThreadState *, Value self)
+    static Value native_repr(ThreadState *thread, Value self)
     {
-        auto array = CL_TRY(receiver(self, L"__repr__"));
+        auto array = CL_TRY(receiver(thread, self, L"__repr__"));
         auto view = array.extract()->view();
         if(view.size() > (static_cast<size_t>(value_smi_max) - 14) / 4)
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"OverflowError",
                 L"bytearray object is too large to make repr");
         bool single = std::find(view.begin(), view.end(), '\'') != view.end();
@@ -1250,26 +1271,28 @@ namespace cl
         }
         builder.append_char(quote);
         builder.append_char(L')');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_iter(ThreadState *thread, Value self)
     {
         return thread
             ->make_object_value<ByteArrayIterator>(
-                CL_TRY(receiver(self, L"__iter__")))
+                CL_TRY(receiver(thread, self, L"__iter__")))
             .raw_value();
     }
-    static Value iterator_iter(ThreadState *, Value self)
+    static Value iterator_iter(ThreadState *thread, Value self)
     {
         (void)CL_TRY(TValue<ByteArrayIterator>::from_value_or_raise(
-            self, L"TypeError", L"expected bytearray_iterator receiver"));
+            thread, self, L"TypeError",
+            L"expected bytearray_iterator receiver"));
         return self;
     }
     static Value iterator_next(ThreadState *thread, Value self)
     {
         auto iterator = CL_TRY(TValue<ByteArrayIterator>::from_value_or_raise(
-            self, L"TypeError", L"expected bytearray_iterator receiver"));
+            thread, self, L"TypeError",
+            L"expected bytearray_iterator receiver"));
         if(!iterator.extract()->source.value())
             return thread->set_pending_stop_iteration_no_value();
         TValue<ByteArray> source = iterator.extract()->source.value().value();
@@ -1288,8 +1311,8 @@ namespace cl
     {
         static constexpr NativeLayoutId layouts[] = {NativeLayoutId::ByteArray};
         auto cls = ClassObject::make_builtin_class<ByteArray>(
-            vm->get_or_create_interned_string_value(L"bytearray"), 0, nullptr,
-            0, vm->object_class(), SubclassPolicy::Disallowed);
+            vm, vm->get_or_create_interned_string_value(L"bytearray"), 0,
+            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         return builtin_class_definition(cls, layouts,
                                         BuiltinsVisibility::Public);
     }
@@ -1298,8 +1321,8 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::ByteArrayIterator};
         auto cls = ClassObject::make_builtin_class<ByteArrayIterator>(
-            vm->get_or_create_interned_string_value(L"bytearray_iterator"), 0,
-            nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
+            vm, vm->get_or_create_interned_string_value(L"bytearray_iterator"),
+            0, nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", iterator_iter),
             builtin_intrinsic_method(L"__next__", iterator_next),
@@ -1316,17 +1339,20 @@ namespace cl
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> pop_defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(1));
-        pop_defaults.extract()->initialize_item_unchecked(0,
+        pop_defaults.extract()->initialize_item_unchecked(thread, 0,
                                                           Value::from_smi(-1));
         StackRoot<TValue<Tuple>> search_defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(2));
-        search_defaults.extract()->initialize_item_unchecked(0, Value::None());
-        search_defaults.extract()->initialize_item_unchecked(1, Value::None());
+        search_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                             Value::None());
+        search_defaults.extract()->initialize_item_unchecked(thread, 1,
+                                                             Value::None());
         StackRoot<TValue<Tuple>> split_defaults(
             thread, vm->get_default_thread()->make_object_value<Tuple>(2));
-        split_defaults.extract()->initialize_item_unchecked(0, Value::None());
+        split_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                            Value::None());
         split_defaults.extract()->initialize_item_unchecked(
-            1, Value::from_smi(-1));
+            thread, 1, Value::from_smi(-1));
         static constexpr const wchar_t *split_names[] = {L"sep", L"maxsplit"};
         vm->register_trusted_handler(trusted_compare<ByteArrayEqOperator>,
                                      TrustedHandlerEffects::None);
@@ -1359,10 +1385,11 @@ namespace cl
                                      TrustedHandlerEffects::Raise);
         StackRoot<TValue<Tuple>> strip_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        strip_defaults.extract()->initialize_item_unchecked(0, Value::None());
+        strip_defaults.extract()->initialize_item_unchecked(thread, 0,
+                                                            Value::None());
         StackRoot<TValue<Tuple>> tab_defaults(
             thread, thread->make_object_value<Tuple>(1));
-        tab_defaults.extract()->initialize_item_unchecked(0,
+        tab_defaults.extract()->initialize_item_unchecked(thread, 0,
                                                           Value::from_smi(8));
         static constexpr const wchar_t *tab_names[] = {L"tabsize"};
         StackRoot<TValue<Tuple>> padding_defaults(
@@ -1371,7 +1398,7 @@ namespace cl
             thread->make_object_value<Bytes>(TValue<SMI>::from_smi(1));
         space.extract()->data[0] = ' ';
         padding_defaults.extract()->initialize_item_unchecked(
-            0, space.raw_value());
+            thread, 0, space.raw_value());
         BuiltinIntrinsicMethod methods[] = {
             with_defaults(
                 builtin_intrinsic_method(
@@ -1504,6 +1531,7 @@ namespace cl
                                               methods, std::size(methods)),
             "installing bytearray methods");
         bool stored = vm->bytearray_class()->define_own_property(
+            vm->get_default_thread(),
             vm->get_or_create_interned_string_value(L"__hash__"), Value::None(),
             descriptor_flag(DescriptorFlag::ReadOnly) |
                 descriptor_flag(DescriptorFlag::StableSlot));
@@ -1534,6 +1562,7 @@ namespace cl
             unwrap_bootstrap_expected(
                 vm,
                 module->set_own_property(
+                    vm->get_default_thread(),
                     vm->get_or_create_interned_string_value(helper.name),
                     function.raw_value()),
                 "installing bytearray helper");
@@ -1553,6 +1582,7 @@ namespace cl
             if(!has_native_layout<Function>(function))
                 fatal("missing bytearray Python method");
             bool stored = vm->bytearray_class()->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(names[n]), function,
                 descriptor_flag(DescriptorFlag::ReadOnly) |
                     descriptor_flag(DescriptorFlag::StableSlot));

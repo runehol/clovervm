@@ -49,7 +49,7 @@ namespace
         Expected<ExpandedCallBindingPlan> build(uint32_t positional_count)
         {
             return build_expanded_call_binding_plan(
-                function(), positional_count, keywords());
+                context.thread(), function(), positional_count, keywords());
         }
 
         void expect_type_error(const Expected<ExpandedCallBindingPlan> &result,
@@ -109,27 +109,33 @@ def f(a=1, b=2): return a + b
 )");
     auto result = build(0);
     ASSERT_FALSE(result.has_exception());
-    auto cached = make_expanded_call_cache_entry(0, keywords(), result.value());
+    auto cached = make_expanded_call_cache_entry(context.thread(), 0,
+                                                 keywords(), result.value());
     ASSERT_NE(nullptr, cached);
-    EXPECT_TRUE(expanded_call_cached_plan_matches(*cached, 0, keywords()));
-    EXPECT_FALSE(expanded_call_cached_plan_matches(*cached, 1, keywords()));
+    EXPECT_TRUE(expanded_call_cached_plan_matches(context.thread(), *cached, 0,
+                                                  keywords()));
+    EXPECT_FALSE(expanded_call_cached_plan_matches(context.thread(), *cached, 1,
+                                                   keywords()));
     // Releasing the original inputs must not release the cached names.
     load(LR"(
 def f(a=1, b=2): return a + b
 # Slicing produces equal names without relying on interning or key identity.
 (f, {'xa'[1:]: 8, 'xb'[1:]: 9})
 )");
-    EXPECT_TRUE(expanded_call_cached_plan_matches(*cached, 0, keywords()));
+    EXPECT_TRUE(expanded_call_cached_plan_matches(context.thread(), *cached, 0,
+                                                  keywords()));
     load(LR"(
 def f(a=1, b=2): return a + b
 (f, {'b': 4, 'a': 3})
 )");
-    EXPECT_FALSE(expanded_call_cached_plan_matches(*cached, 0, keywords()));
+    EXPECT_FALSE(expanded_call_cached_plan_matches(context.thread(), *cached, 0,
+                                                   keywords()));
     load(LR"(
 def f(a=1, b=2): return a + b
 (f, {'a': 3})
 )");
-    EXPECT_FALSE(expanded_call_cached_plan_matches(*cached, 0, keywords()));
+    EXPECT_FALSE(expanded_call_cached_plan_matches(context.thread(), *cached, 0,
+                                                   keywords()));
 }
 
 TEST_F(ExpandedCallBinding, ReusesTransportWhenNoKeywordsMatch)
@@ -237,7 +243,8 @@ def f(a): pass
 )");
     StackRoot<TValue<String>> key(
         context.thread(), context.thread()->make_object_value<String>(L"a"));
-    keywords().extract()->string_keyed_insert(key.value(), Value::from_smi(5));
+    keywords().extract()->string_keyed_insert(context.thread(), key.value(),
+                                              Value::from_smi(5));
     auto success = build(0);
     ASSERT_FALSE(success.has_exception());
     EXPECT_EQ((std::vector<uint32_t>{0}), success.value().keyword_destinations);
@@ -277,8 +284,8 @@ namespace
         {
             auto name = context.vm().get_or_create_interned_string_value(
                 L"<expanded-test>");
-            Scope *scope =
-                context.vm().make_immortal_internal_raw<Scope>(nullptr);
+            Scope *scope = context.vm().make_immortal_internal_raw<Scope>(
+                context.thread(), nullptr);
             CodeObjectBuilder code(&context.vm(), nullptr,
                                    context.vm().global_builtins_module(), scope,
                                    name);
@@ -335,6 +342,7 @@ namespace
         void install_expanded_binding(TValue<Function> function)
         {
             ASSERT_TRUE(store_module_global(
+                context.thread(),
                 function.extract()
                     ->code_object.extract()
                     ->get_defining_module()
@@ -356,14 +364,16 @@ namespace
         {
             auto name = context.vm().get_or_create_interned_string_value(
                 L"<expanded-method-test>");
-            Scope *scope =
-                context.vm().make_immortal_internal_raw<Scope>(nullptr);
+            Scope *scope = context.vm().make_immortal_internal_raw<Scope>(
+                context.thread(), nullptr);
             CodeObjectBuilder code(&context.vm(), nullptr,
                                    context.vm().global_builtins_module(), scope,
                                    name);
             code.configure_positional_function(3);
             uint8_t method =
-                code.allocate_constant(interned_string(L"method")).value();
+                code.allocate_constant(
+                        interned_string(context.thread(), L"method"))
+                    .value();
             {
                 CodeObjectBuilder::TemporaryReg pair(code, 2);
                 CodeObjectBuilder::TemporaryReg outgoing(
@@ -662,9 +672,11 @@ def verify(value): return value.value == 14
     EXPECT_EQ(Value::None(),
               context.thread()->call_clovervm_function(
                   TValue<Function>::from_value_assumed(input(3))));
-    StackRoot<TValue<Dict>> keys(context.thread(),
-                                 context.thread()->make_object_value<Dict>());
+    StackRoot<TValue<Dict>> keys(
+        context.thread(),
+        context.thread()->make_object_value<Dict>(context.thread()));
     keys.extract()->string_keyed_insert(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"b"),
         Value::from_smi(4));
     StackRoot<Value> second(
@@ -750,13 +762,15 @@ def f(a, b=2): return a + b
     EXPECT_EQ(Value::from_smi(5), call());
     EXPECT_EQ(installed, cache().binding_plan.get());
     input(2).get_ptr<Dict>()->string_keyed_insert(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"a"),
         Value::from_smi(7));
     EXPECT_EQ(Value::from_smi(9), call());
     EXPECT_EQ(installed, cache().binding_plan.get());
     StackRoot<TValue<Tuple>> defaults(
         context.thread(), context.thread()->make_object_value<Tuple>(1));
-    defaults.extract()->initialize_item_unchecked(0, Value::from_smi(10));
+    defaults.extract()->initialize_item_unchecked(context.thread(), 0,
+                                                  Value::from_smi(10));
     input(0).get_ptr<Function>()->default_parameters =
         Optional<TValue<Tuple>>::some(defaults.value());
     EXPECT_EQ(Value::from_smi(17), call());
@@ -787,7 +801,8 @@ def f(a): return a
     code->inline_caches.clear();
     EXPECT_EQ(nullptr, cache().binding_plan);
     EXPECT_TRUE(expanded_call_cached_plan_matches(
-        *clone.binding_plan, 0, TValue<Dict>::from_value_assumed(input(2))));
+        context.thread(), *clone.binding_plan, 0,
+        TValue<Dict>::from_value_assumed(input(2))));
     for(const auto &block: decoder.blocks())
     {
         for(const auto &instruction: block.instructions())
@@ -857,10 +872,13 @@ def f(a=1, b=2): return a + b
     EXPECT_EQ(Value::from_smi(5), call());
     StackRoot<TValue<Tuple>> positional(
         context.thread(), context.thread()->make_object_value<Tuple>(1));
-    positional.extract()->initialize_item_unchecked(0, Value::from_smi(7));
+    positional.extract()->initialize_item_unchecked(context.thread(), 0,
+                                                    Value::from_smi(7));
     StackRoot<TValue<Dict>> keywords(
-        context.thread(), context.thread()->make_object_value<Dict>());
+        context.thread(),
+        context.thread()->make_object_value<Dict>(context.thread()));
     keywords.extract()->string_keyed_insert(
+        context.thread(),
         context.vm().get_or_create_interned_string_value(L"b"),
         Value::from_smi(8));
     EXPECT_EQ(Value::from_smi(15),

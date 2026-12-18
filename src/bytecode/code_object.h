@@ -110,18 +110,21 @@ namespace cl
             return keyword_bindable_parameter_indexes[idx];
         }
 
-        void add(HeapObject *owner, TValue<String> name, uint16_t parameter_idx)
+        void add(ThreadState *thread, HeapObject *owner, TValue<String> name,
+                 uint16_t parameter_idx)
         {
-            keyword_bindable_names.push_back(owner, name.raw_value());
-            keyword_bindable_parameter_indexes.push_back(owner, parameter_idx);
+            keyword_bindable_names.push_back(thread, owner, name.raw_value());
+            keyword_bindable_parameter_indexes.push_back(thread, owner,
+                                                         parameter_idx);
         }
 
-        void copy_from(HeapObject *owner, const FunctionKeywordRemap &other)
+        void copy_from(ThreadState *thread, HeapObject *owner,
+                       const FunctionKeywordRemap &other)
         {
-            keyword_bindable_names.copy_from(owner,
+            keyword_bindable_names.copy_from(thread, owner,
                                              other.keyword_bindable_names);
             keyword_bindable_parameter_indexes.copy_from(
-                owner, other.keyword_bindable_parameter_indexes);
+                thread, owner, other.keyword_bindable_parameter_indexes);
         }
     };
 

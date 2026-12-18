@@ -7,7 +7,8 @@ namespace cl
 {
     class AstVector;
 
-    [[nodiscard]] Expected<void> validate_ast(const AstVector &av);
+    [[nodiscard]] Expected<void> validate_ast(ThreadState *thread,
+                                              const AstVector &av);
 }  // namespace cl
 
 #endif  // CL_AST_VALIDATION_H

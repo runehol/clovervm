@@ -11,9 +11,8 @@ namespace cl
 
     constexpr uint32_t MaxCloverFunctionEntryAdapterArgs = 7;
 
-    Expected<CodeObject *>
-    make_clover_function_entry_adapter_code_object(VirtualMachine *vm,
-                                                   uint32_t n_args);
+    Expected<CodeObject *> make_clover_function_entry_adapter_code_object(
+        ThreadState *thread, VirtualMachine *vm, uint32_t n_args);
 
 }  // namespace cl
 

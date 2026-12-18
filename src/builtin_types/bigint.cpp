@@ -272,7 +272,8 @@ namespace cl
         return Optional<TValue<SMI>>::some(TValue<SMI>::from_smi(result));
     }
 
-    Expected<TValue<SMI>> bigint_to_smi(ConstBigIntView view)
+    Expected<TValue<SMI>> bigint_to_smi(ThreadState *thread,
+                                        ConstBigIntView view)
     {
         assert(is_normalized_bigint_view(view));
         Optional<TValue<SMI>> result =
@@ -281,7 +282,7 @@ namespace cl
         {
             return Expected<TValue<SMI>>::ok(result.value());
         }
-        return Expected<TValue<SMI>>::raise_exception(L"OverflowError",
+        return Expected<TValue<SMI>>::raise_exception(thread, L"OverflowError",
                                                       L"integer overflow");
     }
 
@@ -404,12 +405,13 @@ namespace cl
         if(std::isnan(value))
         {
             return Expected<Value>::raise_exception(
-                L"ValueError", L"cannot convert float NaN to integer");
+                thread, L"ValueError", L"cannot convert float NaN to integer");
         }
         if(std::isinf(value))
         {
             return Expected<Value>::raise_exception(
-                L"OverflowError", L"cannot convert float infinity to integer");
+                thread, L"OverflowError",
+                L"cannot convert float infinity to integer");
         }
 
         static_assert(DBL_MANT_DIG == 53);
@@ -439,7 +441,7 @@ namespace cl
         return int_value_from_double_slow(thread, value);
     }
 
-    Expected<int64_t> bigint_to_int64(ConstBigIntView view)
+    Expected<int64_t> bigint_to_int64(ThreadState *thread, ConstBigIntView view)
     {
         assert(is_normalized_bigint_view(view));
         if(view.signum == 0)
@@ -448,7 +450,7 @@ namespace cl
         }
         if(view.n_digits > 2)
         {
-            return Expected<int64_t>::raise_exception(L"OverflowError",
+            return Expected<int64_t>::raise_exception(thread, L"OverflowError",
                                                       L"integer overflow");
         }
 
@@ -457,8 +459,8 @@ namespace cl
         {
             if(magnitude > double_digit_t(std::numeric_limits<int64_t>::max()))
             {
-                return Expected<int64_t>::raise_exception(L"OverflowError",
-                                                          L"integer overflow");
+                return Expected<int64_t>::raise_exception(
+                    thread, L"OverflowError", L"integer overflow");
             }
             return Expected<int64_t>::ok(static_cast<int64_t>(magnitude));
         }
@@ -467,7 +469,7 @@ namespace cl
             double_digit_t(std::numeric_limits<int64_t>::max()) + 1;
         if(magnitude > min_magnitude)
         {
-            return Expected<int64_t>::raise_exception(L"OverflowError",
+            return Expected<int64_t>::raise_exception(thread, L"OverflowError",
                                                       L"integer overflow");
         }
         if(magnitude == min_magnitude)
@@ -477,12 +479,13 @@ namespace cl
         return Expected<int64_t>::ok(-static_cast<int64_t>(magnitude));
     }
 
-    Expected<uint64_t> bigint_to_uint64(ConstBigIntView view)
+    Expected<uint64_t> bigint_to_uint64(ThreadState *thread,
+                                        ConstBigIntView view)
     {
         assert(is_normalized_bigint_view(view));
         if(view.signum < 0 || view.n_digits > 2)
         {
-            return Expected<uint64_t>::raise_exception(L"OverflowError",
+            return Expected<uint64_t>::raise_exception(thread, L"OverflowError",
                                                        L"integer overflow");
         }
         if(view.signum == 0)
@@ -567,7 +570,7 @@ namespace cl
         return result;
     }
 
-    Expected<double> bigint_to_double(ConstBigIntView view)
+    Expected<double> bigint_to_double(ThreadState *thread, ConstBigIntView view)
     {
         assert(is_normalized_bigint_view(view));
         if(view.signum == 0)
@@ -614,7 +617,7 @@ namespace cl
         if(bit_length > DBL_MAX_EXP)
         {
             return Expected<double>::raise_exception(
-                L"OverflowError", L"int too large to convert to float");
+                thread, L"OverflowError", L"int too large to convert to float");
         }
 
         double result =
@@ -1339,7 +1342,8 @@ namespace cl
                                     normalization_shift);
     }
 
-    Expected<double> bigint_true_divide(ConstBigIntView numerator,
+    Expected<double> bigint_true_divide(ThreadState *thread,
+                                        ConstBigIntView numerator,
                                         ConstBigIntView denominator)
     {
         assert(is_normalized_bigint_view(numerator));
@@ -1348,8 +1352,8 @@ namespace cl
                       DBL_MIN_EXP == -1021);
         if(denominator.signum == 0)
         {
-            return Expected<double>::raise_exception(L"ZeroDivisionError",
-                                                     L"division by zero");
+            return Expected<double>::raise_exception(
+                thread, L"ZeroDivisionError", L"division by zero");
         }
         bool negative = (numerator.signum < 0) != (denominator.signum < 0);
         double sign = negative ? -1.0 : 1.0;
@@ -1368,7 +1372,7 @@ namespace cl
             if(difference_bits > DBL_MAX_EXP)
             {
                 return Expected<double>::raise_exception(
-                    L"OverflowError",
+                    thread, L"OverflowError",
                     L"integer division result too large for a float");
             }
             difference = static_cast<int>(difference_bits);
@@ -1396,7 +1400,8 @@ namespace cl
            std::numeric_limits<size_t>::max() - numerator.n_digits)
         {
             return Expected<double>::raise_exception(
-                L"OverflowError", L"intermediate overflow during division");
+                thread, L"OverflowError",
+                L"intermediate overflow during division");
         }
         BigIntScratch scaled_scratch(numerator.n_digits + extra_digits);
         MutableBigIntView scaled = scaled_scratch.mutable_view();
@@ -1434,7 +1439,7 @@ namespace cl
         if(int(std::bit_width(significand)) + exponent > DBL_MAX_EXP)
         {
             return Expected<double>::raise_exception(
-                L"OverflowError",
+                thread, L"OverflowError",
                 L"integer division result too large for a float");
         }
         double result = std::ldexp(double(significand), exponent);
@@ -1650,7 +1655,7 @@ namespace cl
         if(modulo.signum == 0)
         {
             return Expected<Value>::raise_exception(
-                L"ValueError", L"pow() 3rd argument cannot be 0");
+                thread, L"ValueError", L"pow() 3rd argument cannot be 0");
         }
 
         ConstBigIntView abs_modulo = abs_bigint_view(modulo);
@@ -1662,7 +1667,7 @@ namespace cl
         size_t residue_capacity = std::max<size_t>(abs_modulo.n_digits, 1);
         if(residue_capacity > (std::numeric_limits<size_t>::max() - 2) / 2)
         {
-            return Expected<Value>::raise_exception(L"OverflowError",
+            return Expected<Value>::raise_exception(thread, L"OverflowError",
                                                     L"integer overflow");
         }
         size_t product_capacity = residue_capacity * 2;
@@ -1671,7 +1676,7 @@ namespace cl
             {base.n_digits, product_capacity, diff_capacity, size_t{1}});
         if(reduction_capacity == std::numeric_limits<size_t>::max())
         {
-            return Expected<Value>::raise_exception(L"OverflowError",
+            return Expected<Value>::raise_exception(thread, L"OverflowError",
                                                     L"integer overflow");
         }
 
@@ -1729,7 +1734,7 @@ namespace cl
             if(power.signum == 0)
             {
                 return Expected<Value>::raise_exception(
-                    L"ValueError",
+                    thread, L"ValueError",
                     L"base is not invertible for the given modulus");
             }
         }
@@ -1767,8 +1772,8 @@ namespace cl
     {
         if(right.signum == 0)
         {
-            return Expected<Value>::raise_exception(L"ZeroDivisionError",
-                                                    L"division by zero");
+            return Expected<Value>::raise_exception(
+                thread, L"ZeroDivisionError", L"division by zero");
         }
 
         BigIntScratch quotient_scratch(left.n_digits);
@@ -1792,8 +1797,8 @@ namespace cl
     {
         if(right.signum == 0)
         {
-            return Expected<Value>::raise_exception(L"ZeroDivisionError",
-                                                    L"division by zero");
+            return Expected<Value>::raise_exception(
+                thread, L"ZeroDivisionError", L"division by zero");
         }
 
         BigIntScratch quotient_scratch(left.n_digits);
@@ -1825,7 +1830,7 @@ namespace cl
         if(whole_digits64 >
            std::numeric_limits<size_t>::max() - left.n_digits - 1)
         {
-            return Expected<Value>::raise_exception(L"OverflowError",
+            return Expected<Value>::raise_exception(thread, L"OverflowError",
                                                     L"integer overflow");
         }
         size_t capacity =

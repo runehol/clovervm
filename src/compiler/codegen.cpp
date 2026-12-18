@@ -132,30 +132,21 @@ namespace cl
         return t;
     }
 
-    Expected<CodeObject *>
-    codegen_function(const AstVector &av,
-                     const CompilationScopeAnalysis &scopes,
-                     ModuleObject *module, CodeObjectBuilder *parent_code_obj,
-                     int32_t node_idx, LanguageMode language_mode);
-    Expected<CodeObject *>
-    codegen_class(const AstVector &av, const CompilationScopeAnalysis &scopes,
-                  ModuleObject *module, CodeObjectBuilder *parent_code_obj,
-                  int32_t node_idx, LanguageMode language_mode);
-
-    static void install_scope_layout(Scope &scope,
+    static void install_scope_layout(ThreadState *thread, Scope &scope,
                                      const ScopeAnalysis &analysis)
     {
         for(uint32_t index: analysis.named_bindings_in_slot_order)
         {
             const BindingInfo &binding = analysis.bindings[index];
             assert(scope.size() <= binding.local_slot_idx);
-            scope.reserve_empty_slots(binding.local_slot_idx - scope.size());
+            scope.reserve_empty_slots(thread,
+                                      binding.local_slot_idx - scope.size());
             [[maybe_unused]] int32_t slot = scope.register_slot_index_for_write(
-                TValue<String>::from_value_assumed(binding.name));
+                thread, TValue<String>::from_value_assumed(binding.name));
             assert(uint32_t(slot) == binding.local_slot_idx);
         }
         assert(scope.size() <= analysis.n_slots);
-        scope.reserve_empty_slots(analysis.n_slots - scope.size());
+        scope.reserve_empty_slots(thread, analysis.n_slots - scope.size());
     }
 
     AstChildren parameter_signature_group(const AstVector &av,
@@ -208,12 +199,14 @@ namespace cl
     public:
         using RegisterIndex = int32_t;
 
-        AstCodegen(const AstVector &_av, CodeObjectBuilder *_code_obj,
+        AstCodegen(ThreadState *_thread, const AstVector &_av,
+                   CodeObjectBuilder *_code_obj,
                    const CompilationScopeAnalysis &_scopes, int32_t _body_idx,
                    LanguageMode _language_mode,
                    ModuleResultMode _result_mode = ModuleResultMode::File)
-            : av(_av), code_obj(_code_obj), body_idx(_body_idx),
-              scopes(_scopes), analysis(scopes.scopes_by_body.at(body_idx)),
+            : thread(_thread), av(_av), code_obj(_code_obj),
+              body_idx(_body_idx), scopes(_scopes),
+              analysis(scopes.scopes_by_body.at(body_idx)),
               language_mode(_language_mode), result_mode(_result_mode)
         {
         }
@@ -224,6 +217,9 @@ namespace cl
                                               int32_t body_idx);
 
     private:
+        Expected<CodeObject *> codegen_function(int32_t node_idx);
+        Expected<CodeObject *> codegen_class(int32_t node_idx);
+
         struct LoopTargetSet
         {
             LoopTargetSet(JumpTarget *_break_target,
@@ -360,6 +356,7 @@ namespace cl
             return immediate;
         }
 
+        ThreadState *const thread;
         const AstVector &av;
         CodegenMode mode() const { return analysis.mode; }
 
@@ -726,7 +723,7 @@ namespace cl
             if(free_bindings.size() > UINT8_MAX)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError", L"too many free variables");
+                    thread, L"SyntaxError", L"too many free variables");
             }
             TemporaryReg cells(*code_obj, free_bindings.size());
             for(size_t index = 0; index < free_bindings.size(); ++index)
@@ -794,9 +791,7 @@ namespace cl
             uint32_t source_offset = av.source_offsets[node_idx];
             AstChildren param_children =
                 CL_TRY(supported_runtime_parameter_order(av, children[0]));
-            CodeObject *fun_obj = CL_TRY(codegen_function(
-                av, scopes, code_obj->defining_module().extract(), code_obj,
-                node_idx, language_mode));
+            CodeObject *fun_obj = CL_TRY(codegen_function(node_idx));
 
             const ScopeAnalysis &child = scopes.scopes_by_body.at(children[1]);
             uint8_t constant_idx =
@@ -833,7 +828,7 @@ namespace cl
                 if(default_span_size > 64)
                 {
                     return Expected<void>::raise_exception(
-                        L"SyntaxError",
+                        thread, L"SyntaxError",
                         L"default parameter span exceeds mask capacity");
                 }
                 TemporaryReg default_values(*code_obj, default_span_size);
@@ -909,9 +904,7 @@ namespace cl
             AstChildren children = av.children[node_idx];
             uint32_t source_offset = av.source_offsets[node_idx];
             int32_t bases_idx = children[0];
-            CodeObject *class_obj = CL_TRY(
-                codegen_class(av, scopes, code_obj->defining_module().extract(),
-                              code_obj, node_idx, language_mode));
+            CodeObject *class_obj = CL_TRY(codegen_class(node_idx));
 
             uint32_t body_constant_idx =
                 CL_TRY(code_obj->allocate_constant(Value::from_oop(class_obj)));
@@ -924,8 +917,8 @@ namespace cl
             if(bases.empty())
             {
                 uint32_t object_constant_idx =
-                    CL_TRY(code_obj->allocate_constant(
-                        Value::from_oop(active_vm()->object_class())));
+                    CL_TRY(code_obj->allocate_constant(Value::from_oop(
+                        thread->get_machine()->object_class())));
                 CL_TRY(code_obj->emit_lda_constant(source_offset,
                                                    object_constant_idx));
                 CL_TRY(code_obj->emit_star(source_offset, base_regs));
@@ -938,7 +931,7 @@ namespace cl
                        AstNodeKind::CALL_ARGUMENT_POSITIONAL)
                     {
                         return Expected<void>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"class keyword arguments are not implemented "
                             L"yet");
                     }
@@ -981,7 +974,7 @@ namespace cl
                 return false;
             }
             return av.constants[node_idx].value() ==
-                   interned_string(name).raw_value();
+                   interned_string(thread, name).raw_value();
         }
 
         bool string_starts_with(TValue<String> str, const wchar_t *prefix) const
@@ -1035,87 +1028,95 @@ namespace cl
 
             Value name_value = name.raw_value();
             if(name_value ==
-               interned_string(L"__clover_call_special__").raw_value())
+               interned_string(thread, L"__clover_call_special__").raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::CallSpecial);
             }
-            if(name_value == interned_string(L"__clover_globals__").raw_value())
+            if(name_value ==
+               interned_string(thread, L"__clover_globals__").raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::Globals);
             }
-            if(name_value == interned_string(L"__clover_locals__").raw_value())
+            if(name_value ==
+               interned_string(thread, L"__clover_locals__").raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::Locals);
             }
-            if(name_value == interned_string(L"__clover_sqrt__").raw_value())
+            if(name_value ==
+               interned_string(thread, L"__clover_sqrt__").raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(TrustedCloverCall::Sqrt);
             }
             if(name_value ==
-               interned_string(L"__clover_ternary_pow__").raw_value())
+               interned_string(thread, L"__clover_ternary_pow__").raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::TernaryPow);
             }
             if(name_value ==
-               interned_string(L"__clover_canonicalize_hash__").raw_value())
+               interned_string(thread, L"__clover_canonicalize_hash__")
+                   .raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::CanonicalizeHash);
             }
             if(name_value ==
-               interned_string(L"__clover_list_append__").raw_value())
+               interned_string(thread, L"__clover_list_append__").raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::ListAppend);
             }
             if(name_value ==
-               interned_string(L"__clover_list_to_tuple__").raw_value())
+               interned_string(thread, L"__clover_list_to_tuple__").raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::ListToTuple);
             }
             if(name_value ==
-               interned_string(L"__clover_to_exact_tuple__").raw_value())
+               interned_string(thread, L"__clover_to_exact_tuple__")
+                   .raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::ToExactTuple);
             }
             if(name_value ==
-               interned_string(L"__clover_to_exact_list__").raw_value())
+               interned_string(thread, L"__clover_to_exact_list__").raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::ToExactList);
             }
             if(name_value ==
-               interned_string(L"__clover_list_extend__").raw_value())
+               interned_string(thread, L"__clover_list_extend__").raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::ListExtend);
             }
             if(name_value ==
-               interned_string(L"__clover_build_call_keywords__").raw_value())
+               interned_string(thread, L"__clover_build_call_keywords__")
+                   .raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::BuildCallKeywords);
             }
             if(name_value ==
-               interned_string(L"__clover_merge_call_keywords__").raw_value())
+               interned_string(thread, L"__clover_merge_call_keywords__")
+                   .raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::MergeCallKeywords);
             }
             if(name_value ==
-               interned_string(L"__clover_add_call_keyword__").raw_value())
+               interned_string(thread, L"__clover_add_call_keyword__")
+                   .raw_value())
             {
                 return Expected<TrustedCloverCall>::ok(
                     TrustedCloverCall::AddCallKeyword);
             }
             return Expected<TrustedCloverCall>::raise_exception(
-                L"SyntaxError", L"unknown trusted __clover_* helper");
+                thread, L"SyntaxError", L"unknown trusted __clover_* helper");
         }
 
         Expected<Value>
@@ -1126,7 +1127,7 @@ namespace cl
             if(kind.node_kind != AstNodeKind::EXPRESSION_LITERAL ||
                kind.operator_kind != AstOperatorKind::STRING)
             {
-                return Expected<Value>::raise_exception(L"SyntaxError",
+                return Expected<Value>::raise_exception(thread, L"SyntaxError",
                                                         error_message);
             }
             return Expected<Value>::ok(av.constants[node_idx]);
@@ -1138,19 +1139,19 @@ namespace cl
             if(av.kinds[node_idx].node_kind !=
                AstNodeKind::EXPRESSION_VARIABLE_REFERENCE)
             {
-                return Expected<Value>::raise_exception(L"SyntaxError",
+                return Expected<Value>::raise_exception(thread, L"SyntaxError",
                                                         error_message);
             }
 
             TValue<String> name = ast_string_constant(av, node_idx);
-            Value value = active_vm()
+            Value value = thread->get_machine()
                               ->global_builtins_module()
                               .extract()
                               ->get_own_property(name);
             if(!value.is_ptr() || value.get_ptr<Object>()->native_layout_id() !=
                                       NativeLayoutId::ClassObject)
             {
-                return Expected<Value>::raise_exception(L"SyntaxError",
+                return Expected<Value>::raise_exception(thread, L"SyntaxError",
                                                         error_message);
             }
             return Expected<Value>::ok(value);
@@ -1203,8 +1204,8 @@ namespace cl
                 {
                     std::wstring message = helper_name;
                     message += L" does not accept keyword arguments";
-                    return Expected<void>::raise_exception(L"SyntaxError",
-                                                           message.c_str());
+                    return Expected<void>::raise_exception(
+                        thread, L"SyntaxError", message.c_str());
                 }
             }
             return Expected<void>::ok();
@@ -1219,7 +1220,7 @@ namespace cl
             if(args.size() < 4)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_call_special__ expects at least 4 arguments");
             }
 
@@ -1269,7 +1270,7 @@ namespace cl
             {
                 std::wstring message = helper_name;
                 message += L" expects exactly 0 arguments";
-                return Expected<void>::raise_exception(L"SyntaxError",
+                return Expected<void>::raise_exception(thread, L"SyntaxError",
                                                        message.c_str());
             }
 
@@ -1285,7 +1286,7 @@ namespace cl
             if(args.size() != 1)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_sqrt__ expects exactly 1 argument");
             }
 
@@ -1304,7 +1305,7 @@ namespace cl
             if(args.size() != 3)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_ternary_pow__ expects exactly 3 arguments");
             }
 
@@ -1328,7 +1329,7 @@ namespace cl
             if(args.size() != 1)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_canonicalize_hash__ expects exactly 1 "
                     L"argument");
             }
@@ -1349,7 +1350,7 @@ namespace cl
             if(args.size() != 2)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_list_append__ expects exactly 2 arguments");
             }
             TemporaryReg builder(*code_obj);
@@ -1370,8 +1371,9 @@ namespace cl
             if(args.size() != 2)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError", L"__clover_build_call_keywords__ expects "
-                                    L"exactly 2 arguments");
+                    thread, L"SyntaxError",
+                    L"__clover_build_call_keywords__ expects "
+                    L"exactly 2 arguments");
             }
             TemporaryReg regs(*code_obj, 2);
             uint32_t callable = regs, destination = regs + 1;
@@ -1393,8 +1395,9 @@ namespace cl
             if(args.size() != 3)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError", L"__clover_merge_call_keywords__ expects "
-                                    L"exactly 3 arguments");
+                    thread, L"SyntaxError",
+                    L"__clover_merge_call_keywords__ expects "
+                    L"exactly 3 arguments");
             }
             TemporaryReg regs(*code_obj, 2);
             uint32_t callable = regs, destination = regs + 1;
@@ -1416,7 +1419,7 @@ namespace cl
             if(args.size() != 4)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_add_call_keyword__ expects exactly 4 arguments");
             }
             Value name = CL_TRY(literal_string_constant(
@@ -1445,7 +1448,7 @@ namespace cl
             if(args.size() != 2)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_list_extend__ expects exactly 2 arguments");
             }
             TemporaryReg builder(*code_obj);
@@ -1465,7 +1468,7 @@ namespace cl
             if(args.size() != 1)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_list_to_tuple__ expects exactly 1 argument");
             }
             // The opcode overwrites its register, not the Python source local.
@@ -1486,7 +1489,7 @@ namespace cl
             if(args.size() != 1)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_to_exact_tuple__ expects exactly 1 argument");
             }
             TemporaryReg source(*code_obj);
@@ -1505,7 +1508,7 @@ namespace cl
             if(args.size() != 1)
             {
                 return Expected<void>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"__clover_to_exact_list__ expects exactly 1 argument");
             }
             TemporaryReg source(*code_obj);
@@ -1825,14 +1828,15 @@ namespace cl
                     assert(kw_arg_idx == n_kw_args);
 
                     TValue<Tuple> keyword_names =
-                        active_thread()->make_object_value<Tuple>(n_kw_args);
+                        thread->make_object_value<Tuple>(n_kw_args);
                     kw_arg_idx = 0;
                     for(int32_t arg: args)
                     {
                         if(is_keyword_call_argument(arg))
                         {
                             keyword_names.extract()->initialize_item_unchecked(
-                                kw_arg_idx++, av.constants[arg].value());
+                                thread, kw_arg_idx++,
+                                av.constants[arg].value());
                         }
                     }
                     assert(kw_arg_idx == n_kw_args);
@@ -1895,14 +1899,14 @@ namespace cl
                 assert(kw_arg_idx == n_kw_args);
 
                 TValue<Tuple> keyword_names =
-                    active_thread()->make_object_value<Tuple>(n_kw_args);
+                    thread->make_object_value<Tuple>(n_kw_args);
                 kw_arg_idx = 0;
                 for(int32_t arg: args)
                 {
                     if(is_keyword_call_argument(arg))
                     {
                         keyword_names.extract()->initialize_item_unchecked(
-                            kw_arg_idx++, av.constants[arg].value());
+                            thread, kw_arg_idx++, av.constants[arg].value());
                     }
                 }
                 assert(kw_arg_idx == n_kw_args);
@@ -2182,7 +2186,7 @@ namespace cl
                 return std::nullopt;
             }
 
-            TValue<String> range_name = interned_string(L"range");
+            TValue<String> range_name = interned_string(thread, L"range");
             if(av.constants[callable_idx].value() != range_name.raw_value())
             {
                 return std::nullopt;
@@ -2328,25 +2332,27 @@ namespace cl
 
         Expected<uint8_t> context_manager_protocol_type_error_idx()
         {
-            return code_obj->allocate_constant(Value::from_oop(
-                active_thread()->class_for_builtin_name(L"TypeError")));
+            return code_obj->allocate_constant(
+                Value::from_oop(thread->class_for_builtin_name(L"TypeError")));
         }
 
         Expected<uint8_t> context_manager_protocol_message_idx()
         {
             return code_obj->allocate_constant(
-                interned_string(L"object does not support the context "
-                                L"manager protocol"));
+                interned_string(thread, L"object does not support the context "
+                                        L"manager protocol"));
         }
 
         Expected<uint8_t> enter_method_name_idx()
         {
-            return code_obj->allocate_constant(interned_string(L"__enter__"));
+            return code_obj->allocate_constant(
+                interned_string(thread, L"__enter__"));
         }
 
         Expected<uint8_t> exit_method_name_idx()
         {
-            return code_obj->allocate_constant(interned_string(L"__exit__"));
+            return code_obj->allocate_constant(
+                interned_string(thread, L"__exit__"));
         }
 
         Expected<void> emit_context_exit_call(uint32_t source_offset,
@@ -2554,7 +2560,7 @@ namespace cl
             }
 
             return Expected<void>::raise_exception(
-                L"SyntaxError",
+                thread, L"SyntaxError",
                 L"We don't support assignment to anything but simple "
                 L"variables, attributes, and subscripts yet");
         }
@@ -2562,21 +2568,20 @@ namespace cl
         Expected<uint8_t> allocate_import_fromlist_constant(AstChildren aliases)
         {
             TValue<Tuple> fromlist =
-                active_thread()->make_object_value<Tuple>(aliases.size());
+                thread->make_object_value<Tuple>(aliases.size());
             for(size_t idx = 0; idx < aliases.size(); ++idx)
             {
                 fromlist.extract()->initialize_item_unchecked(
-                    idx, av.constants[aliases[idx]]);
+                    thread, idx, av.constants[aliases[idx]]);
             }
             return code_obj->allocate_constant(fromlist.raw_value());
         }
 
         Expected<uint8_t> allocate_star_import_fromlist_constant()
         {
-            TValue<Tuple> fromlist =
-                active_thread()->make_object_value<Tuple>(1);
+            TValue<Tuple> fromlist = thread->make_object_value<Tuple>(1);
             fromlist.extract()->initialize_item_unchecked(
-                0, interned_string(L"*").raw_value());
+                thread, 0, interned_string(thread, L"*").raw_value());
             return code_obj->allocate_constant(fromlist.raw_value());
         }
 
@@ -2671,8 +2676,8 @@ namespace cl
                 TemporaryReg saved_exception(*code_obj);
                 TemporaryReg call_args(*code_obj, 4,
                                        RegisterAlignment::CallFrame);
-                uint8_t class_name_idx = CL_TRY(
-                    code_obj->allocate_constant(interned_string(L"__class__")));
+                uint8_t class_name_idx = CL_TRY(code_obj->allocate_constant(
+                    interned_string(thread, L"__class__")));
 
                 CL_TRY(code_obj->emit_drain_active_exception_into(
                     source_offset, saved_exception));
@@ -2969,18 +2974,17 @@ namespace cl
             JumpTarget continue_target(code_obj);
             JumpTarget stop_iteration_handler_target(code_obj);
             JumpTarget propagate_exception_target(code_obj);
-            uint8_t next_constant_idx = CL_TRY(
-                code_obj->allocate_constant(interned_string(L"__next__")));
+            uint8_t next_constant_idx = CL_TRY(code_obj->allocate_constant(
+                interned_string(thread, L"__next__")));
             uint8_t not_iterator_type_constant_idx =
                 CL_TRY(code_obj->allocate_constant(Value::from_oop(
-                    active_thread()->class_for_builtin_name(L"TypeError"))));
+                    thread->class_for_builtin_name(L"TypeError"))));
             uint8_t not_iterator_message_constant_idx =
                 CL_TRY(code_obj->allocate_constant(
-                    interned_string(L"object is not an iterator")));
+                    interned_string(thread, L"object is not an iterator")));
             uint8_t stop_iteration_constant_idx =
-                CL_TRY(code_obj->allocate_constant(
-                    Value::from_oop(active_thread()->class_for_builtin_name(
-                        L"StopIteration"))));
+                CL_TRY(code_obj->allocate_constant(Value::from_oop(
+                    thread->class_for_builtin_name(L"StopIteration"))));
 
             CL_TRY(loop_start_target.resolve());
             {
@@ -3090,14 +3094,14 @@ namespace cl
                 CL_TRY(code_obj->emit_call_positional(source_offset, range_regs,
                                                       call_args, n_args));
             }
-            uint8_t iter_constant_idx = CL_TRY(
-                code_obj->allocate_constant(interned_string(L"__iter__")));
+            uint8_t iter_constant_idx = CL_TRY(code_obj->allocate_constant(
+                interned_string(thread, L"__iter__")));
             uint8_t not_iterable_type_constant_idx =
                 CL_TRY(code_obj->allocate_constant(Value::from_oop(
-                    active_thread()->class_for_builtin_name(L"TypeError"))));
+                    thread->class_for_builtin_name(L"TypeError"))));
             uint8_t not_iterable_message_constant_idx =
                 CL_TRY(code_obj->allocate_constant(
-                    interned_string(L"object is not iterable")));
+                    interned_string(thread, L"object is not iterable")));
             {
                 TemporaryReg call_args(*code_obj, 1,
                                        RegisterAlignment::CallFrame);
@@ -3137,7 +3141,7 @@ namespace cl
                 case AstNodeKind::CALL_ARGUMENT_STARRED:
                 case AstNodeKind::CALL_ARGUMENT_KEYWORD:
                     return Expected<void>::raise_exception(
-                        L"SystemError",
+                        thread, L"SystemError",
                         L"call argument nodes must be lowered by call codegen");
 
                 case AstNodeKind::STATEMENT_ASSIGN:
@@ -3154,7 +3158,7 @@ namespace cl
                                  AstOperatorKind::SUBSCRIPT))
                         {
                             return Expected<void>::raise_exception(
-                                L"SyntaxError",
+                                thread, L"SyntaxError",
                                 L"We don't support assignment to anything but "
                                 L"simple variables, attributes, and "
                                 L"subscripts yet");
@@ -3216,7 +3220,7 @@ namespace cl
                             {
                                 uint8_t component_name_idx = CL_TRY(
                                     code_obj->allocate_constant(interned_string(
-                                        components[component_idx])));
+                                        thread, components[component_idx])));
                                 CL_TRY(code_obj->emit_import_from(
                                     source_offset, component_name_idx));
                             }
@@ -3254,7 +3258,7 @@ namespace cl
                         if(level < 0 || level > 255)
                         {
                             return Expected<void>::raise_exception(
-                                L"SyntaxError",
+                                thread, L"SyntaxError",
                                 L"relative import level out of range");
                         }
                         CL_TRY(code_obj->emit_lda_constant(source_offset,
@@ -3371,7 +3375,7 @@ namespace cl
                             continue;
                         }
                         return Expected<void>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"We don't support del targets except variables "
                             L"and attributes and subscripts yet");
                     }
@@ -3569,9 +3573,8 @@ namespace cl
                     {
                         AstChildren parameters = CL_TRY(
                             supported_runtime_parameter_order(av, children[0]));
-                        CodeObject *function_code = CL_TRY(codegen_function(
-                            av, scopes, code_obj->defining_module().extract(),
-                            code_obj, node_idx, language_mode));
+                        CodeObject *function_code =
+                            CL_TRY(codegen_function(node_idx));
                         uint8_t constant_idx =
                             CL_TRY(code_obj->allocate_constant(
                                 Value::from_oop(function_code)));
@@ -3720,14 +3723,13 @@ namespace cl
 
                         uint8_t iter_constant_idx =
                             CL_TRY(code_obj->allocate_constant(
-                                interned_string(L"__iter__")));
+                                interned_string(thread, L"__iter__")));
                         uint8_t not_iterable_type_constant_idx =
                             CL_TRY(code_obj->allocate_constant(Value::from_oop(
-                                active_thread()->class_for_builtin_name(
-                                    L"TypeError"))));
+                                thread->class_for_builtin_name(L"TypeError"))));
                         uint8_t not_iterable_message_constant_idx =
-                            CL_TRY(code_obj->allocate_constant(
-                                interned_string(L"object is not iterable")));
+                            CL_TRY(code_obj->allocate_constant(interned_string(
+                                thread, L"object is not iterable")));
                         {
                             TemporaryReg call_args(
                                 *code_obj, 1, RegisterAlignment::CallFrame);
@@ -3845,7 +3847,7 @@ namespace cl
 
                 case AstNodeKind::EXPRESSION_COMPARISON_FRAGMENT:
                     return Expected<void>::raise_exception(
-                        L"SystemError",
+                        thread, L"SystemError",
                         L"should not end here - this is handled by "
                         L"EXPRESSION_COMPARISON");
 
@@ -3853,7 +3855,7 @@ namespace cl
                 case AstNodeKind::STATEMENT_ELSE_HANDLER:
                 case AstNodeKind::STATEMENT_FINALLY_HANDLER:
                     return Expected<void>::raise_exception(
-                        L"SystemError",
+                        thread, L"SystemError",
                         L"should not end here - this is handled by "
                         L"STATEMENT_TRY");
 
@@ -3861,7 +3863,7 @@ namespace cl
                 case AstNodeKind::IMPORT_ALIAS:
                 case AstNodeKind::IMPORT_STAR:
                     return Expected<void>::raise_exception(
-                        L"SystemError",
+                        thread, L"SystemError",
                         L"should not end here - this is handled by the owning "
                         L"statement");
 
@@ -3872,7 +3874,7 @@ namespace cl
                 case AstNodeKind::PARAMETER_SIGNATURE:
                 case AstNodeKind::DECORATOR_SEQUENCE:
                     return Expected<void>::raise_exception(
-                        L"SystemError",
+                        thread, L"SystemError",
                         L"should not end here - this is handled by function "
                         L"definitions");
             }
@@ -4011,11 +4013,7 @@ namespace cl
         return make_object_value<String>(qualname);
     }
 
-    Expected<CodeObject *>
-    codegen_function(const AstVector &av,
-                     const CompilationScopeAnalysis &scopes,
-                     ModuleObject *module, CodeObjectBuilder *parent_code_obj,
-                     int32_t node_idx, LanguageMode language_mode)
+    Expected<CodeObject *> AstCodegen::codegen_function(int32_t node_idx)
     {
         AstChildren children = av.children[node_idx];
         bool is_lambda =
@@ -4023,16 +4021,16 @@ namespace cl
         AstChildren param_children =
             CL_TRY(supported_runtime_parameter_order(av, children[0]));
         Scope *local_scope =
-            make_internal_raw<Scope>(parent_code_obj->local_scope());
+            make_internal_raw<Scope>(thread, code_obj->local_scope());
         const ScopeAnalysis &scope = scopes.scopes_by_body.at(children[1]);
-        install_scope_layout(*local_scope, scope);
+        install_scope_layout(thread, *local_scope, scope);
         TValue<String> function_name =
             is_lambda
-                ? interned_string(L"<lambda>")
+                ? interned_string(thread, L"<lambda>")
                 : TValue<String>::from_value_assumed(av.constants[node_idx]);
-        CodeObjectBuilder fun_obj(av.compilation_unit,
-                                  TValue<ModuleObject>::from_oop(module),
-                                  local_scope, function_name,
+        CodeObjectBuilder fun_obj(thread, av.compilation_unit,
+                                  code_obj->defining_module(), local_scope,
+                                  function_name,
                                   is_lambda ? av.source_offsets[node_idx] : 0);
         fun_obj.set_lexical_qualname(
             materialize_qualname(scope, function_name));
@@ -4079,31 +4077,28 @@ namespace cl
         {
             fun_obj.parameter_flags() |= FunctionParameterFlags::HasKwArgs;
         }
-        AstCodegen fun_builder(av, &fun_obj, scopes, children[1],
+        AstCodegen fun_builder(thread, av, &fun_obj, scopes, children[1],
                                language_mode);
         return fun_builder.run_function_body(node_idx);
     }
 
-    Expected<CodeObject *>
-    codegen_class(const AstVector &av, const CompilationScopeAnalysis &scopes,
-                  ModuleObject *module, CodeObjectBuilder *parent_code_obj,
-                  int32_t node_idx, LanguageMode language_mode)
+    Expected<CodeObject *> AstCodegen::codegen_class(int32_t node_idx)
     {
         AstChildren children = av.children[node_idx];
         uint32_t source_offset = av.source_offsets[node_idx];
         int32_t body_idx = children[1];
         Scope *local_scope =
-            make_internal_raw<Scope>(parent_code_obj->local_scope());
+            make_internal_raw<Scope>(thread, code_obj->local_scope());
         const ScopeAnalysis &scope = scopes.scopes_by_body.at(body_idx);
-        install_scope_layout(*local_scope, scope);
-        CodeObjectBuilder class_obj(av.compilation_unit,
-                                    TValue<ModuleObject>::from_oop(module),
-                                    local_scope, parent_code_obj->name());
+        install_scope_layout(thread, *local_scope, scope);
+        CodeObjectBuilder class_obj(thread, av.compilation_unit,
+                                    code_obj->defining_module(), local_scope,
+                                    code_obj->name());
         class_obj.set_lexical_qualname(
             materialize_qualname(scope, ast_string_constant(av, node_idx)));
 
         class_obj.n_parameters() = ClassBodyParameterCount;
-        AstCodegen class_builder(av, &class_obj, scopes, body_idx,
+        AstCodegen class_builder(thread, av, &class_obj, scopes, body_idx,
                                  language_mode);
         return class_builder.run_class_body(source_offset, body_idx);
     }
@@ -4144,7 +4139,7 @@ namespace cl
                              uint32_t(-INT8_MIN)))
         {
             return Expected<CodeObject *>::raise_exception(
-                L"SyntaxError",
+                thread, L"SyntaxError",
                 L"closure frame exceeds bytecode register range");
         }
         return Expected<CodeObject *>::ok(code);
@@ -4159,32 +4154,34 @@ namespace cl
     }
 
     Expected<CodeObject *>
-    codegen_module_in_module(const AstVector &av, ModuleObject *module,
-                             LanguageMode language_mode,
+    codegen_module_in_module(ThreadState *thread, const AstVector &av,
+                             ModuleObject *module, LanguageMode language_mode,
                              ModuleResultMode result_mode)
     {
-        CL_TRY(validate_ast(av));
+        CL_TRY(validate_ast(thread, av));
         CompilationScopeAnalysis scopes =
-            CL_TRY(analyze_compilation_scopes(av));
+            CL_TRY(analyze_compilation_scopes(thread, av));
         TValue<ModuleObject> defining_module =
             TValue<ModuleObject>::from_oop(module);
         CodeObjectBuilder module_obj(
-            av.compilation_unit, defining_module, nullptr,
+            thread, av.compilation_unit, defining_module, nullptr,
             TValue<String>::from_value_assumed(module->get_name_binding()));
-        AstCodegen builder(av, &module_obj, scopes, av.root_node, language_mode,
-                           result_mode);
+        AstCodegen builder(thread, av, &module_obj, scopes, av.root_node,
+                           language_mode, result_mode);
         return builder.run_module();
     }
 
-    Expected<CodeObject *> codegen_module(const AstVector &av,
+    Expected<CodeObject *> codegen_module(ThreadState *thread,
+                                          const AstVector &av,
                                           TValue<String> module_name,
                                           LanguageMode language_mode)
     {
-        ModuleObject *module = active_thread()->make_module_object(
-            module_name, active_vm()->global_builtins_module().raw_value(),
+        ModuleObject *module = thread->make_module_object(
+            module_name,
+            thread->get_machine()->global_builtins_module().raw_value(),
             Value::None(), Value::None(), Value::None(), Value::None(),
             Value::not_present());
-        return codegen_module_in_module(av, module, language_mode,
+        return codegen_module_in_module(thread, av, module, language_mode,
                                         ModuleResultMode::File);
     }
 

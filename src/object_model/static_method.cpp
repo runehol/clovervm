@@ -30,7 +30,7 @@ namespace cl
     static_method_get(ThreadState *thread, Value self, Value obj, Value owner)
     {
         auto method = CL_TRY(TValue<StaticMethod>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"staticmethod.__get__ expects a staticmethod receiver"));
         if(obj.is_none() && owner.is_none())
         {
@@ -45,17 +45,17 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::StaticMethod};
         auto *cls = ClassObject::make_builtin_class<StaticMethod>(
-            vm->get_or_create_interned_string_value(L"staticmethod"),
+            vm, vm->get_or_create_interned_string_value(L"staticmethod"),
             StaticMethod::kInlineSlotCount, nullptr, 0, vm->object_class(),
             SubclassPolicy::Disallowed, immutable_shape_flags());
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
-        BuiltinInstanceShapeBuilder(cls,
+        BuiltinInstanceShapeBuilder(vm, cls,
                                     BuiltinInstanceShapeDefaults::DunderClass,
                                     StaticMethod::kInlineSlotCount)
-            .add_slot(interned_string(L"__func__"), StaticMethod::kWrappedSlot,
-                      flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"__func__"),
+                      StaticMethod::kWrappedSlot, flags)
             .install(immutable_shape_flags());
         return builtin_class_definition(cls, layouts,
                                         BuiltinsVisibility::Public);
@@ -66,7 +66,7 @@ namespace cl
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> defaults(thread,
                                           thread->make_object_value<Tuple>(1));
-        defaults.extract()->initialize_item_unchecked(0, Value::None());
+        defaults.extract()->initialize_item_unchecked(thread, 0, Value::None());
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__new__", static_method_new,
                                      L"Create a static method descriptor."),
@@ -88,13 +88,17 @@ namespace cl
     {
         ClassObject *cls =
             vm->class_for_native_layout(NativeLayoutId::StaticMethod);
-        Value call = module->get_own_property(
-            interned_string(L"_clover_staticmethod_call"));
+        Value call =
+            module->get_own_property(vm->get_or_create_interned_string_value(
+                L"_clover_staticmethod_call"));
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
         if(!has_native_layout<Function>(call) ||
-           !cls->define_own_property(interned_string(L"__call__"), call, flags))
+           !cls->define_own_property(
+               vm->get_default_thread(),
+               vm->get_or_create_interned_string_value(L"__call__"), call,
+               flags))
         {
             fatal("failed to install staticmethod.__call__");
         }

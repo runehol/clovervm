@@ -133,9 +133,9 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
         // Give a one-item source a dedicated large backing so its release can
         // be observed independently of unrelated objects in ordinary allocation
         // slabs.
-        source.extract()->items.resize(source.extract(),
+        source.extract()->items.resize(thread, source.extract(),
                                        2 * LargeAllocationSize);
-        source.extract()->items.resize(source.extract(), 1);
+        source.extract()->items.resize(thread, source.extract(), 1);
         source.extract()->items[0] = 7;
         backing_address = source.extract()->view().data();
         iterator = thread->make_object_value<ByteArrayIterator>(source.value())
@@ -155,7 +155,7 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
             thread->class_of_value(
                 thread->pending_exception_object().raw_value()));
         thread->clear_pending_exception();
-        source.extract()->items.push_back(source.extract(), 9);
+        source.extract()->items.push_back(thread, source.extract(), 9);
         ASSERT_TRUE(
             thread->call_clovervm_method(iterator.raw_value(), next_name)
                 .is_exception_marker());
@@ -182,8 +182,8 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         ThreadState::ActivationScope activation(thread);
         StackRoot<TValue<ByteArray>> target(
             thread, thread->make_object_value<ByteArray>());
-        target.extract()->items.reserve(target.extract(), 64);
-        target.extract()->items.resize(target.extract(), 2);
+        target.extract()->items.reserve(thread, target.extract(), 64);
+        target.extract()->items.resize(thread, target.extract(), 2);
         target.extract()->items[0] = 'A';
         target.extract()->items[1] = 'B';
         StackRoot<Value> source(thread, target.raw_value());
@@ -200,7 +200,7 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
             source = other.raw_value();
             if(kind == 1)
             {
-                other.extract()->items.resize(other.extract(), 2);
+                other.extract()->items.resize(thread, other.extract(), 2);
                 other.extract()->items[0] = 'C';
                 other.extract()->items[1] = 'D';
             }
@@ -211,7 +211,7 @@ TEST(ByteArray, StoredPayloadExtensionReusesCapacityWithoutHeapAllocation)
         ASSERT_EQ(Value::None(),
                   thread->call_clovervm_method(target.raw_value(), extend_name,
                                                source.value()));
-        target.extract()->items.resize(target.extract(), 2);
+        target.extract()->items.resize(thread, target.extract(), 2);
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->view().data();
         auto &heap = context.vm().get_slab_pool();
@@ -298,8 +298,8 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
         ASSERT_FALSE(key.value().is_exception_marker());
         StackRoot<TValue<ByteArray>> target(
             thread, thread->make_object_value<ByteArray>());
-        target.extract()->items.reserve(target.extract(), 64);
-        target.extract()->items.resize(target.extract(), 2);
+        target.extract()->items.reserve(thread, target.extract(), 64);
+        target.extract()->items.resize(thread, target.extract(), 2);
         target.extract()->items[0] = 'A';
         target.extract()->items[1] = 'B';
         StackRoot<Value> source(
@@ -321,7 +321,7 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
                       TrustedHandlerEffects::Safepoint |
                       TrustedHandlerEffects::CallPython,
                   metadata->effects);
-        target.extract()->items.resize(target.extract(), 2);
+        target.extract()->items.resize(thread, target.extract(), 2);
         target.extract()->items[1] = 'B';
         context.vm().clear_safepoint_request();
         const void *backing = target.extract()->items.data();
@@ -513,14 +513,14 @@ TEST(ByteArray, ConvenienceMutationsReuseBackingWithoutHeapAllocation)
         ThreadState::ActivationScope activation(thread);
         StackRoot<TValue<ByteArray>> target(
             thread, thread->make_object_value<ByteArray>());
-        target.extract()->items.reserve(target.extract(), 64);
+        target.extract()->items.reserve(thread, target.extract(), 64);
         auto name = context.vm().get_or_create_interned_string_value(
             operation == 0   ? L"pop"
             : operation == 1 ? L"insert"
             : operation == 2 ? L"remove"
                              : L"reverse");
         auto reset = [&]() {
-            target.extract()->items.resize(target.extract(), 3);
+            target.extract()->items.resize(thread, target.extract(), 3);
             target.extract()->items[0] = 'A';
             target.extract()->items[1] = 'B';
             target.extract()->items[2] = 'C';

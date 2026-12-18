@@ -26,14 +26,16 @@ namespace cl
             Decode
         };
 
-        [[nodiscard]] Expected<int64_t> position(Value value)
+        [[nodiscard]] Expected<int64_t> position(ThreadState *thread,
+                                                 Value value)
         {
             if(!is_intlike_value(value))
                 return Expected<int64_t>::raise_exception(
-                    L"TypeError", L"UnicodeError position must be an integer");
+                    thread, L"TypeError",
+                    L"UnicodeError position must be an integer");
             SmiViewStorage storage;
-            int64_t result = CL_TRY(
-                bigint_to_int64(intlike_value_bigint_view(value, &storage)));
+            int64_t result = CL_TRY(bigint_to_int64(
+                thread, intlike_value_bigint_view(value, &storage)));
             static_assert(sizeof(ptrdiff_t) == sizeof(int64_t));
             return Expected<int64_t>::ok(result);
         }
@@ -46,8 +48,8 @@ namespace cl
             StackRoot<Value> encoding_owner(thread, encoding);
             StackRoot<Value> object_owner(thread, object);
             StackRoot<Value> reason_owner(thread, reason);
-            int64_t start = CL_TRY(position(start_value));
-            int64_t end = CL_TRY(position(end_value));
+            int64_t start = CL_TRY(position(thread, start_value));
+            int64_t end = CL_TRY(position(thread, end_value));
             // Construction stores arbitrary objects unchanged. Check the
             // payload before reading character or byte storage.
             if constexpr(Kind == UnicodeErrorKind::Encode)
@@ -78,7 +80,8 @@ namespace cl
             }
             StringBuilder builder;
             builder.append_char(L'\'');
-            CL_PROPAGATE_EXCEPTION(builder.append_str(encoding_owner.value()));
+            CL_PROPAGATE_EXCEPTION(
+                builder.append_str(thread, encoding_owner.value()));
             builder.append_c_str(Kind == UnicodeErrorKind::Encode
                                      ? L"' codec can't encode character"
                                      : L"' codec can't decode byte");
@@ -117,8 +120,9 @@ namespace cl
                 builder.append_c_str(inclusive_end.c_str());
             }
             builder.append_c_str(L": ");
-            CL_PROPAGATE_EXCEPTION(builder.append_str(reason_owner.value()));
-            return builder.finish();
+            CL_PROPAGATE_EXCEPTION(
+                builder.append_str(thread, reason_owner.value()));
+            return builder.finish(thread);
         }
     }  // namespace
 
@@ -137,8 +141,10 @@ namespace cl
                 "creating UnicodeError helper");
             unwrap_bootstrap_expected(
                 vm,
-                module->set_own_property(interned_string(helper.name),
-                                         function.raw_value()),
+                module->set_own_property(
+                    vm->get_default_thread(),
+                    vm->get_or_create_interned_string_value(helper.name),
+                    function.raw_value()),
                 "installing UnicodeError helper");
         }
     }
@@ -161,16 +167,19 @@ namespace cl
         };
         for(const auto &binding: bindings)
         {
-            Value function =
-                module->get_own_property(interned_string(binding.helper));
+            Value function = module->get_own_property(
+                vm->get_or_create_interned_string_value(binding.helper));
             if(!has_native_layout<Function>(function))
                 fatal("missing managed UnicodeError method");
+            ClassObject *cls = vm->builtin_class_by_name(
+                vm->get_or_create_interned_string_value(
+                    std::wstring(binding.cls)));
             unwrap_bootstrap_expected(
                 vm,
-                active_thread()
-                    ->class_for_builtin_name(binding.cls)
-                    ->set_own_property(interned_string(binding.method),
-                                       function),
+                cls->set_own_property(
+                    vm->get_default_thread(),
+                    vm->get_or_create_interned_string_value(binding.method),
+                    function),
                 "installing UnicodeError method");
         }
     }

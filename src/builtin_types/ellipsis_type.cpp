@@ -22,8 +22,8 @@ namespace cl
     BuiltinClassDefinition make_ellipsis_type_class(VirtualMachine *vm)
     {
         ClassObject *cls = ClassObject::make_builtin_class(
-            vm->get_or_create_interned_string_value(L"ellipsis"), 0, nullptr, 0,
-            vm->object_class(), NativeLayoutId::Invalid,
+            vm, vm->get_or_create_interned_string_value(L"ellipsis"), 0,
+            nullptr, 0, vm->object_class(), NativeLayoutId::Invalid,
             SubclassPolicy::Disallowed, immutable_shape_flags());
         return builtin_class_definition(cls, BuiltinsVisibility::Internal);
     }

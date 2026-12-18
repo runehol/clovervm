@@ -17,18 +17,25 @@ namespace cl
         template <typename Slot> class UnregisteredBorrowedStorage;
     }
 
+    class ThreadState;
+
     struct SMI;
     struct CLInt;
     struct None;
     struct Bool;
 
     [[nodiscard]] Value
-    set_pending_invalid_typed_value_error(NativeLayoutId native_layout);
+    set_pending_invalid_typed_value_error(ThreadState *thread,
+                                          NativeLayoutId native_layout);
     [[nodiscard]] Value
-    set_pending_invalid_typed_value_error(const wchar_t *target_type_name);
-    [[nodiscard]] Value raise_exception_for_expected(const wchar_t *type_name,
+    set_pending_invalid_typed_value_error(ThreadState *thread,
+                                          const wchar_t *target_type_name);
+    [[nodiscard]] Value raise_exception_for_expected(ThreadState *thread,
+                                                     const wchar_t *type_name,
                                                      const wchar_t *message);
-    [[nodiscard]] Value propagate_exception_for_expected();
+    [[nodiscard]] Value propagate_exception_for_expected(ThreadState *thread);
+
+    class PropagatedException;
 
     template <typename T>
     concept HasRawValueConcept =
@@ -166,10 +173,11 @@ namespace cl
     public:
         using semantic_type = T;
 
-        static Expected<TValue<T>, true> from_value_checked(Value value);
+        static Expected<TValue<T>, true> from_value_checked(ThreadState *thread,
+                                                            Value value);
         static Expected<TValue<T>, true>
-        from_value_or_raise(Value value, const wchar_t *type_name,
-                            const wchar_t *message);
+        from_value_or_raise(ThreadState *thread, Value value,
+                            const wchar_t *type_name, const wchar_t *message);
         static TValue from_value_assumed(Value value)
         {
             assert(TValueTraits<T>::is_instance(value));
@@ -300,16 +308,18 @@ namespace cl
 
         [[nodiscard]] static Expected ok(T value) { return Expected(value); }
 
-        [[nodiscard]] static Expected raise_exception(const wchar_t *type_name,
+        [[nodiscard]] static Expected raise_exception(ThreadState *thread,
+                                                      const wchar_t *type_name,
                                                       const wchar_t *message)
         {
-            return Expected(RawValueTag{},
-                            raise_exception_for_expected(type_name, message));
+            return Expected(RawValueTag{}, raise_exception_for_expected(
+                                               thread, type_name, message));
         }
 
-        [[nodiscard]] static Expected propagate_exception()
+        [[nodiscard]] static Expected propagate_exception(ThreadState *thread)
         {
-            return Expected(RawValueTag{}, propagate_exception_for_expected());
+            return Expected(RawValueTag{},
+                            propagate_exception_for_expected(thread));
         }
 
         [[nodiscard]] static Expected from_value_unchecked(Value value)
@@ -331,9 +341,16 @@ namespace cl
         Value raw_value() const { return value_; }
 
     private:
+        friend class PropagatedException;
+
         struct RawValueTag
         {
         };
+
+        static Expected from_exception_marker()
+        {
+            return Expected(RawValueTag{}, Value::exception_marker());
+        }
 
         Expected(RawValueTag, Value value) : value_(value) {}
 
@@ -434,16 +451,18 @@ namespace cl
             return Expected(std::move(value));
         }
 
-        [[nodiscard]] static Expected raise_exception(const wchar_t *type_name,
+        [[nodiscard]] static Expected raise_exception(ThreadState *thread,
+                                                      const wchar_t *type_name,
                                                       const wchar_t *message)
         {
-            return Expected(ErrorTag{},
-                            raise_exception_for_expected(type_name, message));
+            return Expected(ErrorTag{}, raise_exception_for_expected(
+                                            thread, type_name, message));
         }
 
-        [[nodiscard]] static Expected propagate_exception()
+        [[nodiscard]] static Expected propagate_exception(ThreadState *thread)
         {
-            return Expected(ErrorTag{}, propagate_exception_for_expected());
+            return Expected(ErrorTag{},
+                            propagate_exception_for_expected(thread));
         }
 
         bool has_value() const { return has_value_; }
@@ -465,9 +484,16 @@ namespace cl
         T operator*() const { return value(); }
 
     private:
+        friend class PropagatedException;
+
         struct ErrorTag
         {
         };
+
+        static Expected from_exception_marker()
+        {
+            return Expected(ErrorTag{}, Value::exception_marker());
+        }
 
         Expected(ErrorTag, Value value) : has_value_(false)
         {
@@ -502,16 +528,18 @@ namespace cl
 
         [[nodiscard]] static Expected ok() { return Expected(true); }
 
-        [[nodiscard]] static Expected raise_exception(const wchar_t *type_name,
+        [[nodiscard]] static Expected raise_exception(ThreadState *thread,
+                                                      const wchar_t *type_name,
                                                       const wchar_t *message)
         {
-            return Expected(ErrorTag{},
-                            raise_exception_for_expected(type_name, message));
+            return Expected(ErrorTag{}, raise_exception_for_expected(
+                                            thread, type_name, message));
         }
 
-        [[nodiscard]] static Expected propagate_exception()
+        [[nodiscard]] static Expected propagate_exception(ThreadState *thread)
         {
-            return Expected(ErrorTag{}, propagate_exception_for_expected());
+            return Expected(ErrorTag{},
+                            propagate_exception_for_expected(thread));
         }
 
         bool has_value() const { return has_value_; }
@@ -521,9 +549,16 @@ namespace cl
         void value() const { assert(has_value()); }
 
     private:
+        friend class PropagatedException;
+
         struct ErrorTag
         {
         };
+
+        static Expected from_exception_marker()
+        {
+            return Expected(ErrorTag{}, Value::exception_marker());
+        }
 
         explicit Expected(bool has_value) : has_value_(has_value) {}
 
@@ -540,14 +575,20 @@ namespace cl
     public:
         // Propagates an already-pending exception through APIs that return
         // either a raw Value exception marker or an Expected<T> error state.
-        PropagatedException();
-
         operator Value() const { return Value::exception_marker(); }
 
-        template <typename T> operator Expected<T>() const
+        template <typename T, bool IsValueLikePayload>
+        operator Expected<T, IsValueLikePayload>() const
         {
-            return Expected<T>::propagate_exception();
+            return Expected<T, IsValueLikePayload>::from_exception_marker();
         }
+
+    private:
+        PropagatedException() = default;
+
+        template <typename T, bool IsValueLikePayload>
+        friend PropagatedException
+        propagate_failure(Expected<T, IsValueLikePayload> &&expected);
     };
 
     template <typename T, bool IsValueLikePayload>
@@ -562,32 +603,36 @@ namespace cl
     static_assert(sizeof(Expected<Value>) == sizeof(Value));
 
     template <typename T>
-    Expected<TValue<T>, true> TValue<T>::from_value_checked(Value value)
+    Expected<TValue<T>, true> TValue<T>::from_value_checked(ThreadState *thread,
+                                                            Value value)
     {
         if(!TValueTraits<T>::is_instance(value))
         {
             if constexpr(HasNativeLayoutId<T>::value)
             {
-                (void)set_pending_invalid_typed_value_error(T::native_layout);
+                (void)set_pending_invalid_typed_value_error(thread,
+                                                            T::native_layout);
             }
             else
             {
                 (void)set_pending_invalid_typed_value_error(
-                    TValueTraits<T>::target_type_name());
+                    thread, TValueTraits<T>::target_type_name());
             }
-            return Expected<TValue<T>>::propagate_exception();
+            return Expected<TValue<T>>::propagate_exception(thread);
         }
         return Expected<TValue<T>>::ok(from_value_unchecked(value));
     }
 
     template <typename T>
     Expected<TValue<T>, true>
-    TValue<T>::from_value_or_raise(Value value, const wchar_t *type_name,
+    TValue<T>::from_value_or_raise(ThreadState *thread, Value value,
+                                   const wchar_t *type_name,
                                    const wchar_t *message)
     {
         if(!TValueTraits<T>::is_instance(value))
         {
-            return Expected<TValue<T>>::raise_exception(type_name, message);
+            return Expected<TValue<T>>::raise_exception(thread, type_name,
+                                                        message);
         }
         return Expected<TValue<T>>::ok(from_value_unchecked(value));
     }

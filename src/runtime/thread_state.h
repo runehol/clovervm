@@ -573,18 +573,6 @@ namespace cl
     }
 
     template <typename T, typename... Args>
-    TValue<T> make_internal_value(Args &&...args)
-    {
-        return active_thread()->make_internal_value<T>(
-            std::forward<Args>(args)...);
-    }
-
-    template <typename T, typename... Args> T *make_object_raw(Args &&...args)
-    {
-        return active_thread()->make_object_raw<T>(std::forward<Args>(args)...);
-    }
-
-    template <typename T, typename... Args>
     TValue<T> make_object_value(Args &&...args)
     {
         return active_thread()->make_object_value<T>(

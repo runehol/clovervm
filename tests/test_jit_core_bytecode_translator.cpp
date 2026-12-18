@@ -508,7 +508,8 @@ namespace cl::jit
         ValidityCell *immutable_validity =
             fixture.context.vm()
                 .float_class()
-                ->get_or_create_mro_shape_and_contents_validity_cell();
+                ->get_or_create_mro_shape_and_contents_validity_cell(
+                    fixture.context.thread());
         ASSERT_EQ(ValidityCellDependencyMutability::Immutable,
                   immutable_validity->dependency_mutability());
         code_object->inline_caches.operator_caches[0] =
@@ -767,7 +768,8 @@ namespace cl::jit
                     ShapeKey right = reflected ? float_key : integer_key;
                     Value method =
                         fixture.context.vm().float_class()->get_own_property(
-                            interned_string(not_equal ? L"__ne__" : L"__eq__"));
+                            interned_string(fixture.context.thread(),
+                                            not_equal ? L"__ne__" : L"__eq__"));
                     auto resolver = method.get_ptr<Function>()
                                         ->code_object.extract()
                                         ->trusted_handler_resolver;
@@ -853,7 +855,8 @@ namespace cl::jit
                     ShapeKey right = reflected ? float_key : integer_key;
                     Value method_value =
                         fixture.context.vm().float_class()->get_own_property(
-                            interned_string(reflected ? method.reflected_name
+                            interned_string(fixture.context.thread(),
+                                            reflected ? method.reflected_name
                                                       : method.name));
                     auto resolver = method_value.get_ptr<Function>()
                                         ->code_object.extract()
@@ -1673,8 +1676,8 @@ namespace cl::jit
         {
             test::VmTestContext context;
             ThreadState::ActivationScope activation(context.thread());
-            Scope *scope =
-                context.vm().make_immortal_internal_raw<Scope>(nullptr);
+            Scope *scope = context.vm().make_immortal_internal_raw<Scope>(
+                context.thread(), nullptr);
             auto name = context.vm().get_or_create_interned_string_value(
                 L"<expanded-fallback>");
             CodeObjectBuilder code(&context.vm(), nullptr,

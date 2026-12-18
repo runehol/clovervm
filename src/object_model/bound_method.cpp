@@ -29,7 +29,7 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"method.__new__ expects method as cls");
         }
-        if(!is_callable(callable))
+        if(!is_callable(thread, callable))
         {
             return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"first argument must be callable");
@@ -42,10 +42,12 @@ namespace cl
         return make_bound_method(thread, callable, receiver).raw_value();
     }
 
-    [[nodiscard]] static Value native_method_repr(ThreadState *, Value self)
+    [[nodiscard]] static Value native_method_repr(ThreadState *thread,
+                                                  Value self)
     {
         auto method = CL_TRY(TValue<BoundMethod>::from_value_or_raise(
-            self, L"TypeError", L"method.__repr__ expects a method receiver"));
+            thread, self, L"TypeError",
+            L"method.__repr__ expects a method receiver"));
         StringBuilder builder;
         builder.append_c_str(L"<bound method ");
         if(auto *function =
@@ -59,9 +61,9 @@ namespace cl
         }
         builder.append_c_str(L" of ");
         CL_PROPAGATE_EXCEPTION(
-            builder.append_repr(method.extract()->receiver()));
+            builder.append_repr(thread, method.extract()->receiver()));
         builder.append_char(L'>');
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     BuiltinClassDefinition make_bound_method_class(VirtualMachine *vm)
@@ -69,19 +71,19 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::BoundMethod};
         auto *cls = ClassObject::make_builtin_class<BoundMethod>(
-            vm->get_or_create_interned_string_value(L"method"),
+            vm, vm->get_or_create_interned_string_value(L"method"),
             BoundMethod::kInlineSlotCount, nullptr, 0, vm->object_class(),
             SubclassPolicy::Disallowed, immutable_shape_flags());
         constexpr DescriptorFlags flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
-        BuiltinInstanceShapeBuilder(cls,
+        BuiltinInstanceShapeBuilder(vm, cls,
                                     BuiltinInstanceShapeDefaults::DunderClass,
                                     BoundMethod::kInlineSlotCount)
-            .add_slot(interned_string(L"__func__"), BoundMethod::kCallableSlot,
-                      flags)
-            .add_slot(interned_string(L"__self__"), BoundMethod::kReceiverSlot,
-                      flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"__func__"),
+                      BoundMethod::kCallableSlot, flags)
+            .add_slot(vm->get_or_create_interned_string_value(L"__self__"),
+                      BoundMethod::kReceiverSlot, flags)
             .install(immutable_shape_flags());
         return builtin_class_definition(cls, layouts,
                                         BuiltinsVisibility::Internal);
@@ -112,10 +114,12 @@ namespace cl
         for(const auto &[name, helper]: python_methods)
         {
             Value function = implementation_module->get_own_property(
-                interned_string(helper));
+                vm->get_or_create_interned_string_value(helper));
             if(!has_native_layout<Function>(function) ||
-               !cls->define_own_property(interned_string(name), function,
-                                         flags))
+               !cls->define_own_property(
+                   vm->get_default_thread(),
+                   vm->get_or_create_interned_string_value(name), function,
+                   flags))
             {
                 fatal("failed to install a method type hook");
             }

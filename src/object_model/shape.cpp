@@ -227,7 +227,7 @@ namespace cl
         return nullptr;
     }
 
-    Shape *Shape::derive_transition(TValue<String> name,
+    Shape *Shape::derive_transition(ThreadState *thread, TValue<String> name,
                                     ShapeTransitionVerb verb,
                                     DescriptorFlags descriptor_flags)
     {
@@ -248,8 +248,7 @@ namespace cl
         }
 
         // GC-invariant: The target shape is always old. The name can be young.
-        ensure_write_barrier<BarrierStrategy::ChildFirst>(active_thread(), this,
-                                                          name);
+        ensure_write_barrier<BarrierStrategy::ChildFirst>(thread, this, name);
         transitions.emplace_back(name, verb, descriptor_flags, next_shape);
         return next_shape;
     }

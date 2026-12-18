@@ -103,18 +103,20 @@ namespace cl
 
     namespace
     {
-        [[nodiscard]] Expected<TValue<RandomEngine>> get_engine(Value engine)
+        [[nodiscard]] Expected<TValue<RandomEngine>>
+        get_engine(ThreadState *thread, Value engine)
         {
             return TValue<RandomEngine>::from_value_or_raise(
-                engine, L"TypeError", L"expected a native random engine");
+                thread, engine, L"TypeError",
+                L"expected a native random engine");
         }
 
         [[nodiscard]] Expected<ConstBigIntView>
-        integer_view(Value value, SmiViewStorage *scratch)
+        integer_view(ThreadState *thread, Value value, SmiViewStorage *scratch)
         {
             if(!is_intlike_value(value))
                 return Expected<ConstBigIntView>::raise_exception(
-                    L"TypeError", L"expected an integer");
+                    thread, L"TypeError", L"expected an integer");
             return Expected<ConstBigIntView>::ok(
                 intlike_value_bigint_view(value, scratch));
         }
@@ -122,7 +124,7 @@ namespace cl
         [[nodiscard]] Value seed_from_int(ThreadState *thread, Value seed)
         {
             SmiViewStorage scratch;
-            auto magnitude = CL_TRY(integer_view(seed, &scratch));
+            auto magnitude = CL_TRY(integer_view(thread, seed, &scratch));
             constexpr uint32_t zero = 0;
             MT19937 state;
             state.seed(magnitude.n_digits == 0
@@ -136,7 +138,7 @@ namespace cl
                                               Value entropy)
         {
             auto bytes = CL_TRY(TValue<Bytes>::from_value_or_raise(
-                entropy, L"TypeError", L"expected entropy bytes"));
+                thread, entropy, L"TypeError", L"expected entropy bytes"));
             std::array<uint32_t, MT19937::word_count> key;
             {
                 auto data = bytes_view(bytes);
@@ -158,7 +160,7 @@ namespace cl
 
         [[nodiscard]] Value random_float(ThreadState *thread, Value engine)
         {
-            auto &state = CL_TRY(get_engine(engine)).extract()->state;
+            auto &state = CL_TRY(get_engine(thread, engine)).extract()->state;
             uint64_t a = state.next_bits(27);
             uint64_t b = state.next_bits(26);
             return box_float(thread,
@@ -168,13 +170,13 @@ namespace cl
         [[nodiscard]] Value getrandbits(ThreadState *thread, Value engine,
                                         Value width)
         {
-            auto state = CL_TRY(get_engine(engine));
+            auto state = CL_TRY(get_engine(thread, engine));
             SmiViewStorage width_storage;
-            auto view = CL_TRY(integer_view(width, &width_storage));
+            auto view = CL_TRY(integer_view(thread, width, &width_storage));
             if(view.signum < 0)
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"number of bits must be non-negative");
-            uint64_t bits = CL_TRY(bigint_to_uint64(view));
+            uint64_t bits = CL_TRY(bigint_to_uint64(thread, view));
             if(bits == 0)
                 return Value::from_smi(0);
             if(bits <= 64)
@@ -214,16 +216,16 @@ namespace cl
 
         [[nodiscard]] Value getstate(ThreadState *thread, Value engine)
         {
-            StackRoot<TValue<RandomEngine>> owner(thread,
-                                                  CL_TRY(get_engine(engine)));
+            StackRoot<TValue<RandomEngine>> owner(
+                thread, CL_TRY(get_engine(thread, engine)));
             auto result =
                 thread->make_object_value<Tuple>(MT19937::word_count + 1);
             const auto &state = owner.extract()->state;
             for(size_t i = 0; i < MT19937::word_count; ++i)
                 result.extract()->initialize_item_unchecked(
-                    i, Value::from_smi(state.words[i]));
+                    thread, i, Value::from_smi(state.words[i]));
             result.extract()->initialize_item_unchecked(
-                MT19937::word_count, Value::from_smi(state.index));
+                thread, MT19937::word_count, Value::from_smi(state.index));
             return result.raw_value();
         }
 
@@ -231,7 +233,7 @@ namespace cl
                                           Value legacy)
         {
             auto tuple = CL_TRY(TValue<Tuple>::from_value_or_raise(
-                snapshot, L"TypeError",
+                thread, snapshot, L"TypeError",
                 L"random state vector must be a tuple"));
             constexpr size_t count = MT19937::word_count;
             if(tuple.extract()->size() != count + 1)
@@ -245,8 +247,8 @@ namespace cl
             SmiViewStorage scratch;
             for(size_t i = 0; i < count; ++i)
             {
-                auto view = CL_TRY(
-                    integer_view(tuple.extract()->item_unchecked(i), &scratch));
+                auto view = CL_TRY(integer_view(
+                    thread, tuple.extract()->item_unchecked(i), &scratch));
                 if(legacy == Value::False() &&
                    (view.signum < 0 || view.n_digits > 1))
                     return thread->set_pending_builtin_exception_string(
@@ -255,8 +257,8 @@ namespace cl
                 uint32_t low = view.n_digits == 0 ? 0 : view.digits[0];
                 state.words[i] = view.signum < 0 ? 0U - low : low;
             }
-            auto index = CL_TRY(
-                integer_view(tuple.extract()->item_unchecked(count), &scratch));
+            auto index = CL_TRY(integer_view(
+                thread, tuple.extract()->item_unchecked(count), &scratch));
             if(index.signum < 0 || index.n_digits > 1 ||
                (index.n_digits == 1 && index.digits[0] > count))
                 return thread->set_pending_builtin_exception_string(
@@ -269,7 +271,7 @@ namespace cl
     BuiltinClassDefinition make_random_engine_class(VirtualMachine *vm)
     {
         ClassObject *cls = ClassObject::make_builtin_class<RandomEngine>(
-            vm->get_or_create_interned_string_value(L"_RandomEngine"), 0,
+            vm, vm->get_or_create_interned_string_value(L"_RandomEngine"), 0,
             nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed,
             immutable_shape_flags());
         static constexpr NativeLayoutId layouts[] = {
@@ -298,7 +300,7 @@ namespace cl
                 thread,
                 CL_TRY(make_intrinsic_function(vm, function, metadata)));
             CL_TRY(module->set_own_property(
-                vm->get_or_create_interned_string_value(function.name),
+                thread, vm->get_or_create_interned_string_value(function.name),
                 native.raw_value()));
         }
         return Value::None();

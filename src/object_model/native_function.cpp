@@ -485,8 +485,9 @@ namespace cl
             TValue<Function> function = CL_TRY(make_intrinsic_function(
                 vm, method,
                 NativeFunctionMetadata::for_builtin_method(vm, *cls, name)));
-            bool stored = cls->define_own_property(name, function.raw_value(),
-                                                   method_flags);
+            bool stored =
+                cls->define_own_property(vm->get_default_thread(), name,
+                                         function.raw_value(), method_flags);
             assert(stored);
             (void)stored;
         }

@@ -85,9 +85,9 @@ namespace cl
             bool was_present;
         };
 
-        explicit Dict(ClassObject *cls);
+        explicit Dict(ClassObject *cls, ThreadState *thread);
 
-        Dict(ClassObject *cls, const Dict &other);
+        Dict(ClassObject *cls, ThreadState *thread, const Dict &other);
 
         [[nodiscard]] Expected<Value> get_item(ThreadState *thread, Value key);
         [[nodiscard]] Expected<ItemResult>
@@ -165,7 +165,7 @@ namespace cl
         bool entry_at(size_t idx, EntryView &out) const;
 
         void clear();
-        [[nodiscard]] TValue<Dict> copy() const;
+        [[nodiscard]] TValue<Dict> copy(ThreadState *thread) const;
         [[nodiscard]] Value keys();
         [[nodiscard]] Value values();
         [[nodiscard]] Value items();
@@ -190,16 +190,21 @@ namespace cl
         // dictionaries whose shape and contents are known string-keyed, or for
         // trusted handlers after exact receiver/key guards. Python-visible dict
         // operations must use the semantic APIs above.
-        [[nodiscard]] Value string_keyed_lookup(TValue<String> key) const;
-        void string_keyed_insert(TValue<String> key, Value value);
+        [[nodiscard]] Value string_keyed_lookup(ThreadState *thread,
+                                                TValue<String> key) const;
+        void string_keyed_insert(ThreadState *thread, TValue<String> key,
+                                 Value value);
         // Report duplicates without replacing their key or value. Merge keeps
         // the inserted prefix and returns the conflicting source key.
-        [[nodiscard]] bool string_keyed_insert_if_absent(TValue<String> key,
+        [[nodiscard]] bool string_keyed_insert_if_absent(ThreadState *thread,
+                                                         TValue<String> key,
                                                          Value value);
         [[nodiscard]] Optional<TValue<String>>
-        merge_string_keyed_unique(const Dict *source);
-        [[nodiscard]] Value string_keyed_delete(TValue<String> key);
-        bool string_keyed_contains(TValue<String> key) const;
+        merge_string_keyed_unique(ThreadState *thread, const Dict *source);
+        [[nodiscard]] Value string_keyed_delete(ThreadState *thread,
+                                                TValue<String> key);
+        bool string_keyed_contains(ThreadState *thread,
+                                   TValue<String> key) const;
 
     private:
         constexpr static uint32_t max_load_nom = 3;
@@ -208,12 +213,14 @@ namespace cl
         constexpr static int32_t not_present = -1;
         constexpr static size_t min_table_size = 16;
 
-        const int32_t *find_entry(TValue<String> key) const;
+        const int32_t *find_entry(ThreadState *thread,
+                                  TValue<String> key) const;
         const int32_t *
-        find_entry_with_provided_hash(TValue<String> key,
+        find_entry_with_provided_hash(ThreadState *thread, TValue<String> key,
                                       TValue<SMI> hash_smi) const;
-        int32_t *find_entry(TValue<String> key);
-        int32_t *find_entry_with_provided_hash(TValue<String> key,
+        int32_t *find_entry(ThreadState *thread, TValue<String> key);
+        int32_t *find_entry_with_provided_hash(ThreadState *thread,
+                                               TValue<String> key,
                                                TValue<SMI> hash_smi);
 
         struct Probe
@@ -262,44 +269,46 @@ namespace cl
             }
             return probe.hash_idx;
         }
-        void write_new_at_slot(size_t hash_idx, TValue<SMI> hash, Value key,
-                               Value value)
+        void write_new_at_slot(ThreadState *thread, size_t hash_idx,
+                               TValue<SMI> hash, Value key, Value value)
         {
             int32_t idx = static_cast<int32_t>(entries.size());
             hash_table[hash_idx] = idx;
-            entries.emplace_back(this, key, value, hash);
+            entries.emplace_back(thread, this, key, value, hash);
             ++n_valid_entries;
         }
-        void write_existing(int32_t entry_idx, Value value)
+        void write_existing(ThreadState *thread, int32_t entry_idx, Value value)
         {
-            entries.write_value_member(static_cast<size_t>(entry_idx),
+            entries.write_value_member(thread, static_cast<size_t>(entry_idx),
                                        &Entry::value, value);
         }
-        void copy_stored_entry(Value key, Value value, TValue<SMI> hash)
+        void copy_stored_entry(ThreadState *thread, Value key, Value value,
+                               TValue<SMI> hash)
         {
-            resize_general_if_needed();
+            resize_general_if_needed(thread);
             uint64_t raw_hash = hash.extract();
             size_t hash_idx = raw_hash & (hash_table.size() - 1);
             while(hash_table[hash_idx] != not_present)
             {
                 hash_idx = (hash_idx + 1) & (hash_table.size() - 1);
             }
-            write_new_at_slot(hash_idx, hash, key, value);
+            write_new_at_slot(thread, hash_idx, hash, key, value);
         }
-        void delete_entry_at_slot(size_t hash_idx)
+        void delete_entry_at_slot(ThreadState *thread, size_t hash_idx)
         {
             int32_t entry_idx = hash_table[hash_idx];
             assert(entry_idx >= 0);
-            entries.set(entry_idx, Entry(Value::not_present(), Value::None(),
-                                         TValue<SMI>::from_smi(0)));
+            entries.set(thread, entry_idx,
+                        Entry(Value::not_present(), Value::None(),
+                              TValue<SMI>::from_smi(0)));
             hash_table[hash_idx] = tombstone;
             --n_valid_entries;
         }
-        void resize_general_if_needed()
+        void resize_general_if_needed(ThreadState *thread)
         {
             if(needs_resize_for_insert())
             {
-                grow();
+                grow(thread);
             }
         }
         bool needs_resize_for_insert() const
@@ -348,14 +357,16 @@ namespace cl
         insert_with_known_hash(ThreadState *thread, Borrowed<TValue<Dict>> self,
                                Borrowed<> key, Borrowed<> value,
                                TValue<SMI> hash);
-        ItemResult string_keyed_get_if_present(TValue<String> key) const;
+        ItemResult string_keyed_get_if_present(ThreadState *thread,
+                                               TValue<String> key) const;
         ItemResult string_keyed_pop_if_present(ThreadState *thread,
                                                TValue<String> key);
-        SetDefaultResult string_keyed_setdefault(TValue<String> key,
+        SetDefaultResult string_keyed_setdefault(ThreadState *thread,
+                                                 TValue<String> key,
                                                  Value default_value);
         void promote_to_general_shape(ThreadState *thread);
         void maybe_promote_to_general_shape(ThreadState *thread);
-        void grow();
+        void grow(ThreadState *thread);
         void increment_table_generation()
         {
             int64_t generation = table_generation_.extract();
@@ -498,11 +509,11 @@ namespace cl
         {
             return dict->needs_resize_for_insert();
         }
-        static void resize_for_insert(Dict *dict)
+        static void resize_for_insert(ThreadState *thread, Dict *dict)
         {
-            dict->resize_general_if_needed();
+            dict->resize_general_if_needed(thread);
         }
-        static void insert_new(Dict *dict, size_t hash_idx,
+        static void insert_new(ThreadState *thread, Dict *dict, size_t hash_idx,
                                int64_t first_tombstone_idx, TValue<SMI> hash,
                                Value key, Value value)
         {
@@ -518,20 +529,22 @@ namespace cl
                     write_idx = tombstone_idx;
                 }
             }
-            dict->write_new_at_slot(write_idx, hash, key, value);
+            dict->write_new_at_slot(thread, write_idx, hash, key, value);
         }
-        static void overwrite_entry(Dict *dict, int32_t entry_idx, Value value)
+        static void overwrite_entry(ThreadState *thread, Dict *dict,
+                                    int32_t entry_idx, Value value)
         {
             assert(entry_idx >= 0 &&
                    static_cast<size_t>(entry_idx) < dict->entries.size());
             assert(dict->entries[entry_idx].valid());
-            dict->write_existing(entry_idx, value);
+            dict->write_existing(thread, entry_idx, value);
         }
-        static void delete_entry(Dict *dict, size_t hash_idx)
+        static void delete_entry(ThreadState *thread, Dict *dict,
+                                 size_t hash_idx)
         {
             assert(hash_idx < dict->hash_table.size());
             assert(dict->hash_table[hash_idx] >= 0);
-            dict->delete_entry_at_slot(hash_idx);
+            dict->delete_entry_at_slot(thread, hash_idx);
         }
     };
 

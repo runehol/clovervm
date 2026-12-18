@@ -26,7 +26,7 @@ namespace cl
     [[nodiscard]] static Value builtin_validate_length(ThreadState *thread,
                                                        Value result)
     {
-        int64_t length = CL_TRY(validate_length_result(result));
+        int64_t length = CL_TRY(validate_length_result(thread, result));
         return CL_TRY(int_value_from_int64(thread, length));
     }
 
@@ -90,11 +90,11 @@ namespace cl
             L"issubclass() arg 2 must be a type or tuple of types");
     }
 
-    static Value require_attribute_name(Value name)
+    static Value require_attribute_name(ThreadState *thread, Value name)
     {
         if(!has_native_layout<String>(name))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"attribute name must be str");
         }
         return Value::None();
@@ -102,11 +102,12 @@ namespace cl
 
     static Value builtin_getattr(ThreadState *thread, Value obj, Value name)
     {
-        CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
-        Value result = load_attr(obj, TValue<String>::from_value_assumed(name));
+        CL_PROPAGATE_EXCEPTION(require_attribute_name(thread, name));
+        Value result =
+            load_attr(thread, obj, TValue<String>::from_value_assumed(name));
         if(result.is_not_present())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"AttributeError", L"object has no such attribute");
         }
         return result;
@@ -115,9 +116,9 @@ namespace cl
     [[nodiscard]] static Value builtin_read_attr(ThreadState *thread, Value obj,
                                                  Value name)
     {
-        CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
+        CL_PROPAGATE_EXCEPTION(require_attribute_name(thread, name));
         AttributeReadDescriptor read = resolve_attr_value_read_descriptor(
-            obj, TValue<String>::from_value_assumed(name));
+            thread, obj, TValue<String>::from_value_assumed(name));
         Value result = execute_attribute_read(*thread, obj, read);
         if(!result.is_not_present())
         {
@@ -130,9 +131,9 @@ namespace cl
     [[nodiscard]] static Value builtin_setattr(ThreadState *thread, Value obj,
                                                Value name, Value value)
     {
-        CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
-        if(CL_TRY(store_attr(obj, TValue<String>::from_value_assumed(name),
-                             value)))
+        CL_PROPAGATE_EXCEPTION(require_attribute_name(thread, name));
+        if(CL_TRY(store_attr(thread, obj,
+                             TValue<String>::from_value_assumed(name), value)))
         {
             return Value::None();
         }
@@ -143,8 +144,9 @@ namespace cl
     [[nodiscard]] static Value builtin_delattr(ThreadState *thread, Value obj,
                                                Value name)
     {
-        CL_PROPAGATE_EXCEPTION(require_attribute_name(name));
-        if(CL_TRY(delete_attr(obj, TValue<String>::from_value_assumed(name))))
+        CL_PROPAGATE_EXCEPTION(require_attribute_name(thread, name));
+        if(CL_TRY(delete_attr(thread, obj,
+                              TValue<String>::from_value_assumed(name))))
         {
             return Value::None();
         }
@@ -152,9 +154,9 @@ namespace cl
             L"AttributeError", L"object has no such attribute");
     }
 
-    static Value builtin_callable(ThreadState *, Value obj)
+    static Value builtin_callable(ThreadState *thread, Value obj)
     {
-        return is_callable(obj) ? Value::True() : Value::False();
+        return is_callable(thread, obj) ? Value::True() : Value::False();
     }
 
     template <unsigned DigitBits>
@@ -217,7 +219,8 @@ namespace cl
                 return thread->set_pending_builtin_exception_string(
                     L"ValueError", L"chr() arg not in range(0x110000)");
             }
-            TValue<SMI> smi = CL_TRY(try_intlike_value_to_smi(code_value));
+            TValue<SMI> smi =
+                CL_TRY(try_intlike_value_to_smi(thread, code_value));
             code = smi.extract();
         }
         if(code < 0 || code > 0x10ffff)
@@ -292,16 +295,16 @@ namespace cl
         }
         else
         {
-            collect_mro_dir_names(names, active_thread()->class_of_value(obj));
+            collect_mro_dir_names(names, thread->class_of_value(obj));
         }
 
         std::sort(names.begin(), names.end());
-        List *list = make_object_raw<List>();
+        List *list = thread->make_object_raw<List>();
         for(const std::wstring &name: names)
         {
-            list->append(active_vm()
-                             ->get_or_create_interned_string_value(name)
-                             .raw_value());
+            list->append(thread, thread->get_machine()
+                                     ->get_or_create_interned_string_value(name)
+                                     .raw_value());
         }
         return Value::from_oop(list);
     }
@@ -312,8 +315,9 @@ namespace cl
                                                  Value value)
     {
         bool installed = unwrap_bootstrap_expected(
-            active_vm(),
+            vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(name), value),
             "installing module binding");
         assert(installed);

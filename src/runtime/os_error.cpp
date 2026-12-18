@@ -25,14 +25,15 @@ namespace cl
                                                bool register_layout)
     {
         ClassObject *cls = ClassObject::make_builtin_class<OSErrorObject>(
-            vm->get_or_create_interned_string_value(name),
+            vm, vm->get_or_create_interned_string_value(name),
             OSErrorObject::kInlineSlotCount, nullptr, 0, base,
             SubclassPolicy::Allowed);
         BuiltinInstanceShapeBuilder builder(
-            cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
+            vm, cls, BuiltinInstanceShapeDefaults::DunderClassAndDict,
             OSErrorObject::kInlineSlotCount);
         builder
-            .add_slot(interned_string(L"args"), ExceptionObject::kArgsSlot,
+            .add_slot(vm->get_or_create_interned_string_value(L"args"),
+                      ExceptionObject::kArgsSlot,
                       descriptor_flag(DescriptorFlag::ReadOnly) |
                           descriptor_flag(DescriptorFlag::StableSlot))
             .add_slot(L"errno", OSErrorObject::kErrnoSlot)
@@ -66,9 +67,10 @@ namespace cl
     // Inspect class namespaces only: this is constructor planning, not Python
     // attribute execution. The constructor thunk's MRO validity cell guards the
     // resolved methods; direct __new__/__init__ calls inspect the current MRO.
-    static Value mro_method(ClassObject *cls, const wchar_t *name)
+    static Value mro_method(ThreadState *thread, ClassObject *cls,
+                            const wchar_t *name)
     {
-        TValue<String> key = interned_string(name);
+        TValue<String> key = interned_string(thread, name);
         Tuple *mro = native_cast<Tuple>(cls->get_mro_value());
         for(size_t i = 0; i < mro->size(); ++i)
         {
@@ -84,10 +86,11 @@ namespace cl
     {
         ClassObject *base =
             thread->class_for_native_layout(NativeLayoutId::OSError);
-        return mro_method(cls, L"__new__") ==
-                   base->get_own_property(interned_string(L"__new__")) &&
-               mro_method(cls, L"__init__") !=
-                   base->get_own_property(interned_string(L"__init__"));
+        return mro_method(thread, cls, L"__new__") ==
+                   base->get_own_property(
+                       interned_string(thread, L"__new__")) &&
+               mro_method(thread, cls, L"__init__") !=
+                   base->get_own_property(interned_string(thread, L"__init__"));
     }
 
     Expected<TValue<Dict>> make_os_error_errno_map(ThreadState *thread)
@@ -120,11 +123,10 @@ namespace cl
             {ESRCH, L"ProcessLookupError"},
             {ETIMEDOUT, L"TimeoutError"},
         };
-        StackRoot<TValue<Dict>> mapping(thread,
-                                        thread->make_object_value<Dict>());
-        // Lazy construction runs after the ordinary hash/equality helpers are
-        // bootstrapped. Only frozen builtin integers are inserted, so this
-        // cannot invoke the caller's errno-subclass hooks before publication.
+        StackRoot<TValue<Dict>> mapping(
+            thread, thread->make_object_value<Dict>(thread));
+        // Bootstrap builds the map after installing the hash/equality helpers.
+        // The keys are exact builtin integers.
         for(const Entry &entry: entries)
         {
             CL_TRY(mapping.extract()->set_item(
@@ -139,7 +141,8 @@ namespace cl
     {
         TValue<ClassObject> cls =
             CL_TRY(TValue<ClassObject>::from_value_or_raise(
-                cls_value, L"TypeError", L"OSError.__new__ expects a class"));
+                thread, cls_value, L"TypeError",
+                L"OSError.__new__ expects a class"));
         if(cls.extract()->instance_native_layout_id() !=
            NativeLayoutId::OSError)
             return thread->set_pending_builtin_exception_string(
@@ -159,7 +162,7 @@ namespace cl
             {
                 StackRoot<> retained_number(thread, number);
                 Borrowed<TValue<Dict>> mapping =
-                    CL_TRY(thread->get_machine()->os_error_errno_map());
+                    thread->get_machine()->os_error_errno_map();
                 // Use the same semantic lookup as Python dictionaries. In
                 // particular, even an unknown or huge int-subclass errno must
                 // run __hash__, and matching keys may run __eq__ and __bool__.
@@ -194,8 +197,8 @@ namespace cl
                     return thread->set_pending_builtin_exception_string(
                         L"TypeError", L"an integer is required");
                 SmiViewStorage storage;
-                Expected<int64_t> converted =
-                    bigint_to_int64(intlike_value_bigint_view(path, &storage));
+                Expected<int64_t> converted = bigint_to_int64(
+                    thread, intlike_value_bigint_view(path, &storage));
                 if(converted.has_exception())
                 {
                     // bigint_to_int64 can fail only with OverflowError. This
@@ -213,27 +216,29 @@ namespace cl
                     Value normalized =
                         CL_TRY(int_value_from_int64(thread, count));
                     CL_TRY(self.extract()->set_own_property(
-                        interned_string(L"characters_written"), normalized));
+                        thread, interned_string(thread, L"characters_written"),
+                        normalized));
                 }
             }
             else if(!path.is_none())
             {
                 CL_TRY(self.extract()->set_own_property(
-                    interned_string(L"filename"), path));
+                    thread, interned_string(thread, L"filename"), path));
                 if(n == 5 && !args.extract()->item_unchecked(4).is_none())
                     CL_TRY(self.extract()->set_own_property(
-                        interned_string(L"filename2"),
+                        thread, interned_string(thread, L"filename2"),
                         args.extract()->item_unchecked(4)));
                 retained_args = thread->make_object_value<Tuple>(2);
                 retained_args.extract()->initialize_item_unchecked(
-                    0, args.extract()->item_unchecked(0));
+                    thread, 0, args.extract()->item_unchecked(0));
                 retained_args.extract()->initialize_item_unchecked(
-                    1, args.extract()->item_unchecked(1));
+                    thread, 1, args.extract()->item_unchecked(1));
             }
             CL_TRY(self.extract()->set_own_property(
-                interned_string(L"errno"), args.extract()->item_unchecked(0)));
+                thread, interned_string(thread, L"errno"),
+                args.extract()->item_unchecked(0)));
             CL_TRY(self.extract()->set_own_property(
-                interned_string(L"strerror"),
+                thread, interned_string(thread, L"strerror"),
                 args.extract()->item_unchecked(1)));
         }
         else
@@ -241,9 +246,9 @@ namespace cl
             // Reinitialization clears errno/message but retains filenames,
             // following the native OSError initializer's separate field rules.
             (void)self.extract()->delete_own_property(
-                interned_string(L"errno"));
+                thread, interned_string(thread, L"errno"));
             (void)self.extract()->delete_own_property(
-                interned_string(L"strerror"));
+                thread, interned_string(thread, L"strerror"));
         }
         barrier_store<BarrierStrategy::OwnerFirst>(thread, self.extract(),
                                                    &ExceptionObject::args,
@@ -262,7 +267,7 @@ namespace cl
         StackRoot<Value> number(
             thread, CL_TRY(int_value_from_int64(thread, error_number)));
         Borrowed<TValue<Dict>> mapping =
-            CL_TRY(thread->get_machine()->os_error_errno_map());
+            thread->get_machine()->os_error_errno_map();
         Dict::ItemResult selected =
             CL_TRY(Dict::get_item_if_present(thread, mapping, number.borrow()));
         TValue<ClassObject> cls =
@@ -272,17 +277,17 @@ namespace cl
                       thread->class_for_native_layout(NativeLayoutId::OSError));
         StackRoot<TValue<Tuple>> args(thread,
                                       thread->make_object_value<Tuple>(count));
-        args.extract()->initialize_item_unchecked(0, number.value());
-        args.extract()->initialize_item_unchecked(1,
+        args.extract()->initialize_item_unchecked(thread, 0, number.value());
+        args.extract()->initialize_item_unchecked(thread, 1,
                                                   retained_message.raw_value());
         if(count >= 3)
             args.extract()->initialize_item_unchecked(
-                2, retained_filename.value());
+                thread, 2, retained_filename.value());
         if(count == 5)
         {
-            args.extract()->initialize_item_unchecked(3, Value::None());
+            args.extract()->initialize_item_unchecked(thread, 3, Value::None());
             args.extract()->initialize_item_unchecked(
-                4, retained_filename2.value());
+                thread, 4, retained_filename2.value());
         }
         StackRoot<TValue<OSErrorObject>> object(
             thread, allocate_default_os_error(thread, cls));
@@ -324,7 +329,7 @@ namespace cl
     {
         TValue<OSErrorObject> object =
             CL_TRY(TValue<OSErrorObject>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"OSError.__init__ expects an OSError receiver"));
         if(!defer_os_error_init(thread,
                                 object.extract()->get_shape()->get_class()))
@@ -364,27 +369,28 @@ namespace cl
                 TValue<Exception>::from_value_assumed(self.raw_value()));
         StringBuilder builder;
         builder.append_c_str(L"[Errno ");
-        CL_PROPAGATE_EXCEPTION(builder.append_str(number.value()));
+        CL_PROPAGATE_EXCEPTION(builder.append_str(thread, number.value()));
         builder.append_c_str(L"] ");
-        CL_PROPAGATE_EXCEPTION(builder.append_str(message.value()));
+        CL_PROPAGATE_EXCEPTION(builder.append_str(thread, message.value()));
         if(has_path)
         {
             builder.append_c_str(L": ");
-            CL_PROPAGATE_EXCEPTION(builder.append_repr(path.value()));
+            CL_PROPAGATE_EXCEPTION(builder.append_repr(thread, path.value()));
             if(has_path2)
             {
                 builder.append_c_str(L" -> ");
-                CL_PROPAGATE_EXCEPTION(builder.append_repr(path2.value()));
+                CL_PROPAGATE_EXCEPTION(
+                    builder.append_repr(thread, path2.value()));
             }
         }
-        return builder.finish();
+        return builder.finish(thread);
     }
 
     static Value native_os_error_str(ThreadState *thread, Value self)
     {
         return os_error_args_to_string(
             thread, CL_TRY(TValue<OSErrorObject>::from_value_or_raise(
-                        self, L"TypeError",
+                        thread, self, L"TypeError",
                         L"OSError.__str__ expects an OSError receiver")));
     }
 
@@ -426,15 +432,15 @@ namespace cl
 
     void install_os_error_methods(VirtualMachine *vm)
     {
-        ClassObject *cls =
-            active_thread()->class_for_native_layout(NativeLayoutId::OSError);
+        ClassObject *cls = vm->class_for_native_layout(NativeLayoutId::OSError);
         auto install = [&](const wchar_t *name_text,
                            IntrinsicFunction3 target) {
-            TValue<String> name = interned_string(name_text);
+            TValue<String> name =
+                vm->get_or_create_interned_string_value(name_text);
             unwrap_bootstrap_expected(
                 vm,
                 cls->set_own_property(
-                    name,
+                    vm->get_default_thread(), name,
                     make_os_error_method(vm, *cls, name, target).raw_value()),
                 "installing OSError method");
         };
@@ -444,7 +450,11 @@ namespace cl
             {L"errno", L"strerror", L"filename", L"filename2"})
         {
             unwrap_bootstrap_expected(
-                vm, cls->set_own_property(interned_string(name), Value::None()),
+                vm,
+                cls->set_own_property(
+                    vm->get_default_thread(),
+                    vm->get_or_create_interned_string_value(name),
+                    Value::None()),
                 "installing OSError field default");
         }
         BuiltinIntrinsicMethod methods[] = {

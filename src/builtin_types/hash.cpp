@@ -9,7 +9,8 @@ namespace cl
         return TValue<SMI>::from_smi(hash == -1 ? -2 : hash);
     }
 
-    Expected<TValue<SMI>> canonicalize_hash_result(Value value)
+    Expected<TValue<SMI>> canonicalize_hash_result(ThreadState *thread,
+                                                   Value value)
     {
         if(value.is_bool())
         {
@@ -32,7 +33,7 @@ namespace cl
         }
 
         return Expected<TValue<SMI>>::raise_exception(
-            L"TypeError", L"__hash__ method should return an integer");
+            thread, L"TypeError", L"__hash__ method should return an integer");
     }
 
     TValue<SMI> canonicalize_nonnegative_raw_hash(uint64_t hash)

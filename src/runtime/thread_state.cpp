@@ -255,7 +255,7 @@ namespace cl
     {
         ActivationScope activation_scope(this);
         CodeObject *adapter =
-            CL_TRY(machine->clover_function_entry_adapter(n_args));
+            CL_TRY(machine->clover_function_entry_adapter(this, n_args));
         Value *caller_low = clover_frame_frontier();
         Value *adapter_fp = adapter->interpreter_frame_pointer(caller_low);
         link_native_entry_frame(adapter_fp);
@@ -340,7 +340,7 @@ namespace cl
             machine->hash_value_helper_function(), value);
         if(result.is_exception_marker())
         {
-            return Expected<TValue<SMI>>::propagate_exception();
+            return Expected<TValue<SMI>>::propagate_exception(this);
         }
         assert(result.is_smi());
         return Expected<TValue<SMI>>::ok(
@@ -353,7 +353,7 @@ namespace cl
             machine->test_equal_helper_function(), left, right);
         if(result.is_exception_marker())
         {
-            return Expected<bool>::propagate_exception();
+            return Expected<bool>::propagate_exception(this);
         }
         assert(result.is_bool());
         return Expected<bool>::ok(result == Value::True());
@@ -366,7 +366,7 @@ namespace cl
     {
         Value callable;
         Value self;
-        if(!load_method(receiver, name, callable, self))
+        if(!load_method(this, receiver, name, callable, self))
         {
             return set_pending_builtin_exception_none(L"AttributeError");
         }
@@ -496,7 +496,7 @@ namespace cl
                                                   Value package, Value loader,
                                                   Value spec, Value file)
     {
-        return make_object_raw<ModuleObject>(name, builtins, doc, package,
+        return make_object_raw<ModuleObject>(this, name, builtins, doc, package,
                                              loader, spec, file);
     }
 
@@ -554,13 +554,14 @@ namespace cl
             *compile_continuation_info = CompileContinuationInfo{};
         }
         CompilationUnit input(str);
-        TokenVector tv = CL_TRY(tokenize(input));
+        TokenVector tv = CL_TRY(tokenize(this, input));
         AstVector av =
-            CL_TRY(parse(*machine, tv, start_rule, compile_continuation_info));
+            CL_TRY(parse(this, tv, start_rule, compile_continuation_info));
         ModuleResultMode result_mode = start_rule == StartRule::Interactive
                                            ? ModuleResultMode::Interactive
                                            : ModuleResultMode::File;
-        return codegen_module_in_module(av, module, language_mode, result_mode);
+        return codegen_module_in_module(this, av, module, language_mode,
+                                        result_mode);
     }
 
 }  // namespace cl

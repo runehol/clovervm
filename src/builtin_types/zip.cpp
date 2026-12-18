@@ -26,7 +26,8 @@ namespace cl
     {
         (void)thread;
         (void)CL_TRY(TValue<ZipIterator>::from_value_or_raise(
-            self, L"TypeError", L"zip.__iter__ expects a zip receiver"));
+            thread, self, L"TypeError",
+            L"zip.__iter__ expects a zip receiver"));
         return self;
     }
 
@@ -46,7 +47,8 @@ namespace cl
     {
         (void)thread;
         auto iterator = CL_TRY(TValue<ZipIterator>::from_value_or_raise(
-            self, L"TypeError", L"zip.__next__ expects a zip receiver"));
+            thread, self, L"TypeError",
+            L"zip.__next__ expects a zip receiver"));
         return iterator.extract()->sources.raw_value();
     }
 
@@ -54,7 +56,8 @@ namespace cl
     {
         (void)thread;
         auto iterator = CL_TRY(TValue<ZipIterator>::from_value_or_raise(
-            self, L"TypeError", L"zip.__next__ expects a zip receiver"));
+            thread, self, L"TypeError",
+            L"zip.__next__ expects a zip receiver"));
         return iterator.extract()->strict.raw_value();
     }
 
@@ -63,7 +66,7 @@ namespace cl
         static constexpr NativeLayoutId layouts[] = {
             NativeLayoutId::ZipIterator};
         ClassObject *cls = ClassObject::make_builtin_class<ZipIterator>(
-            vm->get_or_create_interned_string_value(L"zip"), 0, nullptr, 0,
+            vm, vm->get_or_create_interned_string_value(L"zip"), 0, nullptr, 0,
             vm->object_class(), SubclassPolicy::Allowed,
             immutable_shape_flags());
         BuiltinIntrinsicMethod methods[] = {
@@ -83,6 +86,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_zip_validate_class"),
                 unwrap_bootstrap_expected(
@@ -93,6 +97,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(
                     L"_clover_zip_allocate"),
                 unwrap_bootstrap_expected(vm,
@@ -103,6 +108,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(L"_clover_zip_sources"),
                 unwrap_bootstrap_expected(vm,
                                           make_intrinsic_function(vm, sources),
@@ -112,6 +118,7 @@ namespace cl
         unwrap_bootstrap_expected(
             vm,
             module->set_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(L"_clover_zip_strict"),
                 unwrap_bootstrap_expected(vm,
                                           make_intrinsic_function(vm, strict),
@@ -133,6 +140,7 @@ namespace cl
             if(!has_native_layout<Function>(function))
                 fatal("trusted builtin source did not define zip method");
             bool stored = vm->zip_class()->define_own_property(
+                vm->get_default_thread(),
                 vm->get_or_create_interned_string_value(methods[idx]), function,
                 flags);
             assert(stored);

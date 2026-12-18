@@ -23,10 +23,11 @@
 namespace cl
 {
     template <typename T>
-    static Expected<T> raise_parse_exception(const wchar_t *type_name,
+    static Expected<T> raise_parse_exception(ThreadState *thread,
+                                             const wchar_t *type_name,
                                              std::wstring message)
     {
-        return Expected<T>::raise_exception(type_name, message.c_str());
+        return Expected<T>::raise_exception(thread, type_name, message.c_str());
     }
 
     static double parse_float_literal(std::wstring_view token)
@@ -93,19 +94,20 @@ namespace cl
     }
 
     static Expected<std::wstring_view>
-    string_literal_body(std::wstring_view token, size_t prefix_len)
+    string_literal_body(ThreadState *thread, std::wstring_view token,
+                        size_t prefix_len)
     {
         if(prefix_len >= token.size())
         {
             return Expected<std::wstring_view>::raise_exception(
-                L"SyntaxError", L"Invalid string literal");
+                thread, L"SyntaxError", L"Invalid string literal");
         }
 
         wchar_t quote = token[prefix_len];
         if(quote != L'\'' && quote != L'"')
         {
             return Expected<std::wstring_view>::raise_exception(
-                L"SyntaxError", L"Invalid string literal");
+                thread, L"SyntaxError", L"Invalid string literal");
         }
         size_t quote_len = 1;
         if(prefix_len + 2 < token.size() && token[prefix_len + 1] == quote &&
@@ -116,14 +118,14 @@ namespace cl
         if(token.size() < prefix_len + quote_len * 2)
         {
             return Expected<std::wstring_view>::raise_exception(
-                L"SyntaxError", L"Invalid string literal");
+                thread, L"SyntaxError", L"Invalid string literal");
         }
         for(size_t i = 0; i < quote_len; ++i)
         {
             if(token[token.size() - quote_len + i] != quote)
             {
                 return Expected<std::wstring_view>::raise_exception(
-                    L"SyntaxError", L"Invalid string literal");
+                    thread, L"SyntaxError", L"Invalid string literal");
             }
         }
         return Expected<std::wstring_view>::ok(token.substr(
@@ -131,11 +133,11 @@ namespace cl
     }
 
     static Expected<std::wstring>
-    decode_python_string_literal(std::wstring_view token)
+    decode_python_string_literal(ThreadState *thread, std::wstring_view token)
     {
         LiteralPrefix prefix = parse_literal_prefix(token);
         std::wstring_view body_view =
-            CL_TRY(string_literal_body(token, prefix.length));
+            CL_TRY(string_literal_body(thread, token, prefix.length));
         std::wstring body = std::wstring(body_view);
         if(prefix.is_raw)
         {
@@ -156,7 +158,8 @@ namespace cl
             if(i + 1 >= body.size())
             {
                 return Expected<std::wstring>::raise_exception(
-                    L"SyntaxError", L"Invalid escape in string literal");
+                    thread, L"SyntaxError",
+                    L"Invalid escape in string literal");
             }
 
             wchar_t esc = body[++i];
@@ -200,7 +203,7 @@ namespace cl
                            !is_hex_digit(body[i + 2]))
                         {
                             return Expected<std::wstring>::raise_exception(
-                                L"SyntaxError",
+                                thread, L"SyntaxError",
                                 L"Invalid \\x escape in string literal");
                         }
                         int value = (hex_value(body[i + 1]) << 4) +
@@ -216,7 +219,7 @@ namespace cl
                         if(i + digits >= body.size())
                         {
                             return Expected<std::wstring>::raise_exception(
-                                L"SyntaxError",
+                                thread, L"SyntaxError",
                                 L"Invalid unicode escape in string literal");
                         }
                         uint32_t value = 0;
@@ -226,8 +229,9 @@ namespace cl
                             if(!is_hex_digit(h))
                             {
                                 return Expected<std::wstring>::raise_exception(
-                                    L"SyntaxError", L"Invalid unicode escape "
-                                                    L"in string literal");
+                                    thread, L"SyntaxError",
+                                    L"Invalid unicode escape "
+                                    L"in string literal");
                             }
                             value = (value << 4) + hex_value(h);
                         }
@@ -261,11 +265,11 @@ namespace cl
     }
 
     static Expected<std::vector<uint8_t>>
-    decode_python_bytes_literal(std::wstring_view token)
+    decode_python_bytes_literal(ThreadState *thread, std::wstring_view token)
     {
         LiteralPrefix prefix = parse_literal_prefix(token);
         std::wstring_view body =
-            CL_TRY(string_literal_body(token, prefix.length));
+            CL_TRY(string_literal_body(thread, token, prefix.length));
         std::vector<uint8_t> out;
         out.reserve(body.size());
         for(size_t i = 0; i < body.size(); ++i)
@@ -276,7 +280,7 @@ namespace cl
                 if(c > 0x7f)
                 {
                     return Expected<std::vector<uint8_t>>::raise_exception(
-                        L"SyntaxError",
+                        thread, L"SyntaxError",
                         L"bytes can only contain ASCII literal characters");
                 }
                 out.push_back(static_cast<uint8_t>(c));
@@ -286,7 +290,7 @@ namespace cl
             if(i + 1 >= body.size())
             {
                 return Expected<std::vector<uint8_t>>::raise_exception(
-                    L"SyntaxError", L"Invalid escape in bytes literal");
+                    thread, L"SyntaxError", L"Invalid escape in bytes literal");
             }
 
             wchar_t esc = body[++i];
@@ -331,7 +335,7 @@ namespace cl
                         {
                             return Expected<std::vector<uint8_t>>::
                                 raise_exception(
-                                    L"SyntaxError",
+                                    thread, L"SyntaxError",
                                     L"Invalid \\x escape in bytes literal");
                         }
                         int value = (hex_value(body[i + 1]) << 4) +
@@ -360,7 +364,7 @@ namespace cl
                         {
                             return Expected<std::vector<uint8_t>>::
                                 raise_exception(
-                                    L"SyntaxError",
+                                    thread, L"SyntaxError",
                                     L"bytes can only contain ASCII literal "
                                     L"characters");
                         }
@@ -398,10 +402,11 @@ namespace cl
     class Parser
     {
     public:
-        Parser(VirtualMachine &_vm, const TokenVector &_token_vec,
+        Parser(ThreadState *thread, const TokenVector &_token_vec,
                StartRule _start_rule,
                CompileContinuationInfo *_compile_continuation_info)
-            : vm(_vm), token_vec(_token_vec), ast(token_vec.compilation_unit),
+            : thread(thread), vm(*thread->get_machine()), token_vec(_token_vec),
+              ast(token_vec.compilation_unit),
               compile_continuation_info(_compile_continuation_info),
               start_rule(_start_rule)
         {
@@ -434,6 +439,7 @@ namespace cl
         }
 
     private:
+        ThreadState *const thread;
         VirtualMachine &vm;
         const TokenVector &token_vec;
         AstVector ast;
@@ -568,7 +574,7 @@ namespace cl
                 compile_continuation_info->next_indentation_level =
                     details.next_indentation_level;
             }
-            return raise_parse_exception<T>(L"SyntaxError",
+            return raise_parse_exception<T>(thread, L"SyntaxError",
                                             std::move(details.message));
         }
 
@@ -680,7 +686,7 @@ namespace cl
             message += to_wstring(peek());
             message += L")";
             message += format_error_context(source_pos_for_token());
-            return Expected<int32_t>::raise_exception(L"SyntaxError",
+            return Expected<int32_t>::raise_exception(thread, L"SyntaxError",
                                                       message.c_str());
         }
 
@@ -786,14 +792,14 @@ namespace cl
                 uint32_t source_pos = source_pos_for_token();
                 std::wstring message =
                     expected_token_message(Token::NAME, peek(), source_pos);
-                return Expected<int32_t>::raise_exception(L"SyntaxError",
-                                                          message.c_str());
+                return Expected<int32_t>::raise_exception(
+                    thread, L"SyntaxError", message.c_str());
             }
             if(string_for_name_token(*ast.compilation_unit,
                                      source_pos_for_token()) == L"__debug__")
             {
                 return Expected<int32_t>::raise_exception(
-                    L"SyntaxError", L"cannot assign to __debug__");
+                    thread, L"SyntaxError", L"cannot assign to __debug__");
             }
             int32_t lhs = CL_TRY(atom());  // smallest rule that just consumes a
                                            // name and makes a nice node for us
@@ -1201,15 +1207,16 @@ namespace cl
                 if(bare_assignment && peek() == Token::COLON)
                 {
                     return Expected<int32_t>::raise_exception(
-                        L"SyntaxError", L"assignment expression in slice must "
-                                        L"be parenthesized");
+                        thread, L"SyntaxError",
+                        L"assignment expression in slice must "
+                        L"be parenthesized");
                 }
                 if(peek() != Token::COLON)
                 {
                     if(peek() == Token::COMMA)
                     {
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"multidimensional subscripts are not "
                             L"implemented yet");
                     }
@@ -1233,7 +1240,7 @@ namespace cl
             if(peek() == Token::COMMA)
             {
                 return Expected<int32_t>::raise_exception(
-                    L"SyntaxError",
+                    thread, L"SyntaxError",
                     L"multidimensional subscripts are not implemented yet");
             }
 
@@ -1258,7 +1265,7 @@ namespace cl
                     if(seen_mapping_unpack)
                     {
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"iterable argument unpacking follows keyword "
                             L"argument unpacking");
                     }
@@ -1286,7 +1293,8 @@ namespace cl
                     if(!keyword_names.insert(name).second)
                     {
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError", L"keyword argument repeated");
+                            thread, L"SyntaxError",
+                            L"keyword argument repeated");
                     }
                     TValue<String> name_value =
                         vm.get_or_create_interned_string_value(name);
@@ -1307,7 +1315,7 @@ namespace cl
                         }
                         CL_TRY(propagate_tokenizer_error());
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"positional argument follows keyword argument");
                     }
                     int32_t value = CL_TRY(named_expression());
@@ -1369,8 +1377,8 @@ namespace cl
                             *ast.compilation_unit, source_pos_for_token());
                         if(is_bytes_literal(token))
                         {
-                            std::vector<uint8_t> value =
-                                CL_TRY(decode_python_bytes_literal(token));
+                            std::vector<uint8_t> value = CL_TRY(
+                                decode_python_bytes_literal(thread, token));
                             TValue<Bytes> v = make_object_value<Bytes>(
                                 std::span<const uint8_t>(value));
                             return Expected<int32_t>::ok(ast.emplace_back(
@@ -1379,7 +1387,7 @@ namespace cl
                                 source_pos_and_advance(), v));
                         }
                         std::wstring value =
-                            CL_TRY(decode_python_string_literal(token));
+                            CL_TRY(decode_python_string_literal(thread, token));
                         TValue<String> v =
                             vm.get_or_create_interned_string_value(value);
                         return Expected<int32_t>::ok(ast.emplace_back(
@@ -1529,7 +1537,7 @@ namespace cl
                 L"assignment target must be a simple variable, attribute, or "
                 L"subscript";
             message += format_error_context(assignment_target_source_pos(lhs));
-            return Expected<void>::raise_exception(L"SyntaxError",
+            return Expected<void>::raise_exception(thread, L"SyntaxError",
                                                    message.c_str());
         }
 
@@ -1553,7 +1561,7 @@ namespace cl
             std::wstring message =
                 L"del target must be a variable, attribute, or subscript";
             message += format_error_context(del_target_source_pos(target));
-            return Expected<void>::raise_exception(L"SyntaxError",
+            return Expected<void>::raise_exception(thread, L"SyntaxError",
                                                    message.c_str());
         }
 
@@ -2128,11 +2136,11 @@ namespace cl
                     if(kind == AstNodeKind::PARAMETER_VARARGS)
                     {
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"varargs parameter cannot have a default");
                     }
                     return Expected<int32_t>::raise_exception(
-                        L"SyntaxError",
+                        thread, L"SyntaxError",
                         L"kwargs parameter cannot have a default");
                 }
                 parameter_children.push_back(CL_TRY(expression()));
@@ -2163,7 +2171,7 @@ namespace cl
                     if(seen_slash || parsing_kwonly || pos_or_kw.empty())
                     {
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"invalid positional-only parameter separator");
                     }
                     seen_slash = true;
@@ -2175,7 +2183,7 @@ namespace cl
                         {
                             CL_TRY(propagate_tokenizer_error());
                             return Expected<int32_t>::raise_exception(
-                                L"SyntaxError",
+                                thread, L"SyntaxError",
                                 syntax == ParameterSyntax::Def
                                     ? L"positional-only separator must be "
                                       L"followed by ',' or ')'"
@@ -2195,7 +2203,8 @@ namespace cl
                     if(seen_star)
                     {
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError", L"* argument may appear only once");
+                            thread, L"SyntaxError",
+                            L"* argument may appear only once");
                     }
                     seen_star = true;
                     parsing_kwonly = true;
@@ -2207,7 +2216,7 @@ namespace cl
                     else if(peek() == terminator)
                     {
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"named arguments must follow bare *");
                     }
                     else
@@ -2223,7 +2232,7 @@ namespace cl
                         if(vararg.empty())
                         {
                             return Expected<int32_t>::raise_exception(
-                                L"SyntaxError",
+                                thread, L"SyntaxError",
                                 L"named arguments must follow bare *");
                         }
                         break;
@@ -2236,7 +2245,7 @@ namespace cl
                     if(bare_star_needs_kwonly)
                     {
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"named arguments must follow bare *");
                     }
                     kwarg.push_back(CL_TRY(parse_named_parameter(
@@ -2245,7 +2254,7 @@ namespace cl
                     {
                         CL_TRY(propagate_tokenizer_error());
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"arguments cannot follow **kwargs");
                     }
                     break;
@@ -2268,7 +2277,7 @@ namespace cl
                     {
                         CL_TRY(propagate_tokenizer_error());
                         return Expected<int32_t>::raise_exception(
-                            L"SyntaxError",
+                            thread, L"SyntaxError",
                             L"non-default argument follows default argument");
                     }
                     pos_or_kw.push_back(parameter);
@@ -2659,10 +2668,10 @@ namespace cl
     };
 
     Expected<AstVector>
-    parse(VirtualMachine &vm, const TokenVector &tv, StartRule start_rule,
+    parse(ThreadState *thread, const TokenVector &tv, StartRule start_rule,
           CompileContinuationInfo *compile_continuation_info)
     {
-        Parser parser(vm, tv, start_rule, compile_continuation_info);
+        Parser parser(thread, tv, start_rule, compile_continuation_info);
         return parser.parse();
     }
 

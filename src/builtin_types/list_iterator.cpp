@@ -9,7 +9,7 @@ namespace cl
     static Value native_list_iterator_iter(ThreadState *thread, Value self)
     {
         (void)CL_TRY(TValue<ListIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"list_iterator.__iter__ expects a list_iterator receiver"));
         return self;
     }
@@ -18,7 +18,7 @@ namespace cl
     {
         TValue<ListIterator> iterator_value =
             CL_TRY(TValue<ListIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"list_iterator.__next__ expects a list_iterator receiver"));
         ListIterator *iterator = iterator_value.extract();
         int64_t index_smi = iterator->index.extract();
@@ -30,7 +30,7 @@ namespace cl
             // VM array sizes cannot exceed value_smi_max, so this index
             // remains out of bounds even if the list grows after exhaustion.
             iterator->index = TValue<SMI>::from_smi(value_smi_max);
-            return active_thread()->set_pending_stop_iteration_no_value();
+            return thread->set_pending_stop_iteration_no_value();
         }
 
         iterator->index =
@@ -43,7 +43,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::ListIterator};
         ClassObject *cls = ClassObject::make_builtin_class<ListIterator>(
-            vm->get_or_create_interned_string_value(L"list_iterator"), 0,
+            vm, vm->get_or_create_interned_string_value(L"list_iterator"), 0,
             nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", native_list_iterator_iter),

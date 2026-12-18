@@ -11,7 +11,7 @@ namespace cl
                                                            Value self)
     {
         (void)CL_TRY(TValue<StringIterator>::from_value_or_raise(
-            self, L"TypeError",
+            thread, self, L"TypeError",
             L"str_iterator.__iter__ expects a str_iterator receiver"));
         return self;
     }
@@ -21,7 +21,7 @@ namespace cl
     {
         TValue<StringIterator> iterator_value =
             CL_TRY(TValue<StringIterator>::from_value_or_raise(
-                self, L"TypeError",
+                thread, self, L"TypeError",
                 L"str_iterator.__next__ expects a str_iterator receiver"));
         StringIterator *iterator = iterator_value.extract();
         int64_t index_smi = iterator->index.extract();
@@ -31,7 +31,7 @@ namespace cl
         size_t index = static_cast<size_t>(index_smi);
         if(index >= static_cast<size_t>(length_smi))
         {
-            return active_thread()->set_pending_stop_iteration_no_value();
+            return thread->set_pending_stop_iteration_no_value();
         }
 
         Value character = iterator->string.extract()->char_at(
@@ -47,7 +47,7 @@ namespace cl
         static constexpr NativeLayoutId native_layout_ids[] = {
             NativeLayoutId::StringIterator};
         ClassObject *cls = ClassObject::make_builtin_class<StringIterator>(
-            vm->get_or_create_interned_string_value(L"str_iterator"), 0,
+            vm, vm->get_or_create_interned_string_value(L"str_iterator"), 0,
             nullptr, 0, vm->object_class(), SubclassPolicy::Disallowed);
         const BuiltinIntrinsicMethod methods[] = {
             builtin_intrinsic_method(L"__iter__", native_string_iterator_iter),

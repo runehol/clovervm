@@ -28,7 +28,8 @@ namespace cl
 
         // Invoke the selected raw hook. The descriptor is an explicit argument
         // even when the getter itself resolves through __call__.
-        DescriptorGetCall call = prepare_descriptor_get_call(receiver, read);
+        DescriptorGetCall call =
+            prepare_descriptor_get_call(&thread, receiver, read);
         const Value args[] = {call.descriptor, call.object, call.owner};
         return thread.call_value_positional(call.getter, args, 3);
     }
@@ -37,7 +38,7 @@ namespace cl
                               TValue<String> name)
     {
         const auto read =
-            resolve_special_method_read_descriptor(receiver, name);
+            resolve_special_method_read_descriptor(&thread, receiver, name);
         Value callable;
         Value self;
         const auto target = prepare_method_call_target_from_descriptor(
@@ -82,15 +83,16 @@ namespace cl
             StackRoot<> descriptor(&thread, plan.descriptor);
             StackRoot<> receiver_root(&thread, receiver);
             StackRoot<> rhs_root(&thread, rhs);
-            auto name = interned_string(is_set ? L"__set__" : L"__delete__");
+            auto name =
+                interned_string(&thread, is_set ? L"__set__" : L"__delete__");
             auto read = resolve_special_method_read_descriptor(
-                descriptor.value(), name);
+                &thread, descriptor.value(), name);
             assert(read.is_found());
             Value hook =
                 execute_attribute_read(thread, descriptor.value(), read);
             if(hook.is_exception_marker())
             {
-                return Expected<void>::propagate_exception();
+                return Expected<void>::propagate_exception(&thread);
             }
             StackRoot<> hook_root(&thread, hook);
             const Value args[] = {receiver_root.value(), rhs_root.value()};
@@ -99,7 +101,7 @@ namespace cl
         }
         if(result.is_exception_marker())
         {
-            return Expected<void>::propagate_exception();
+            return Expected<void>::propagate_exception(&thread);
         }
         return Expected<void>::ok();
     }
@@ -107,7 +109,8 @@ namespace cl
     Expected<TValue<Function>>
     make_hash_value_helper_function(VirtualMachine *vm)
     {
-        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         TValue<String> name =
             vm->get_or_create_interned_string_value(L"<hash_value_helper>");
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
@@ -140,7 +143,8 @@ namespace cl
     Expected<TValue<Function>>
     make_test_equal_helper_function(VirtualMachine *vm)
     {
-        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         TValue<String> name =
             vm->get_or_create_interned_string_value(L"<test_equal_helper>");
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
@@ -178,7 +182,8 @@ namespace cl
             default:
                 fatal("invalid ordering helper operation");
         }
-        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(nullptr);
+        Scope *local_scope = vm->make_immortal_internal_raw<Scope>(
+            vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(
             vm, nullptr, vm->global_builtins_module(), local_scope,
             vm->get_or_create_interned_string_value(L"<ordering_helper>"));
