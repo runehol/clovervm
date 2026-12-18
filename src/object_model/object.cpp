@@ -156,12 +156,11 @@ namespace cl
     {
         if(self.is_vm_sentinel())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"object.__repr__ expects an object receiver");
         }
 
-        TValue<String> class_name =
-            active_thread()->class_of_value(self)->get_name();
+        TValue<String> class_name = thread->class_of_value(self)->get_name();
         StringBuilder builder;
         builder.append_char(L'<');
         builder.append_string(class_name);
@@ -173,7 +172,7 @@ namespace cl
     {
         if(self.is_vm_sentinel())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"object.__str__ expects an object receiver");
         }
         return value_to_repr_string(thread, self);

@@ -96,7 +96,7 @@ namespace cl
     {
         if(!has_native_layout<Tuple>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"tuple.__repr__ expects a tuple receiver");
         }
 
@@ -133,7 +133,7 @@ namespace cl
     {
         if(!has_native_layout<Tuple>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"tuple.__len__ expects a tuple receiver");
         }
 
@@ -145,7 +145,7 @@ namespace cl
     {
         if(!has_native_layout<Tuple>(left) || !has_native_layout<Tuple>(right))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"can only concatenate tuple to tuple");
         }
 
@@ -275,7 +275,7 @@ namespace cl
     {
         if(!has_native_layout<Tuple>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"tuple.__getitem__ expects a tuple receiver");
         }
 

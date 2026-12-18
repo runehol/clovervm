@@ -28,7 +28,7 @@ namespace cl
         size_t index = static_cast<size_t>(index_smi);
         if(index >= static_cast<size_t>(length_smi))
         {
-            return active_thread()->set_pending_stop_iteration_no_value();
+            return thread->set_pending_stop_iteration_no_value();
         }
 
         iterator->index =

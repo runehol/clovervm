@@ -298,7 +298,7 @@ namespace cl
         TValue<SMI> step_smi = CL_TRY(require_range_integer_arg(step));
         if(step_smi.extract() == 0)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"ValueError", L"range() arg 3 must not be zero");
         }
 

@@ -60,10 +60,10 @@ namespace cl
     {
         if(!self.is_none())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"NoneType.__str__ expects a NoneType receiver");
         }
-        return active_thread()->make_object_value<String>(L"None").raw_value();
+        return thread->make_object_value<String>(L"None").raw_value();
     }
 
     BuiltinClassDefinition make_none_type_class(VirtualMachine *vm)

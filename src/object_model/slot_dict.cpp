@@ -37,7 +37,7 @@ namespace cl
     {
         if(!has_native_layout<SlotDict>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"slotdict.__repr__ expects a slotdict receiver");
         }
 
@@ -80,7 +80,7 @@ namespace cl
     {
         if(!has_native_layout<SlotDict>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"slotdict.__len__ expects a slotdict receiver");
         }
 
@@ -110,7 +110,7 @@ namespace cl
     {
         if(!has_native_layout<SlotDict>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError",
                 L"slotdict.__getitem__ expects a slotdict receiver");
         }
@@ -123,7 +123,7 @@ namespace cl
     {
         if(!has_native_layout<SlotDict>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError",
                 L"slotdict.__setitem__ expects a slotdict receiver");
         }
@@ -136,7 +136,7 @@ namespace cl
     {
         if(!has_native_layout<SlotDict>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError",
                 L"slotdict.__delitem__ expects a slotdict receiver");
         }

@@ -1215,7 +1215,7 @@ namespace cl
         auto array = CL_TRY(receiver(self, L"__repr__"));
         auto view = array.extract()->view();
         if(view.size() > (static_cast<size_t>(value_smi_max) - 14) / 4)
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"OverflowError",
                 L"bytearray object is too large to make repr");
         bool single = std::find(view.begin(), view.end(), '\'') != view.end();

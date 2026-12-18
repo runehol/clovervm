@@ -107,7 +107,7 @@ namespace cl
             load_attr(thread, obj, TValue<String>::from_value_assumed(name));
         if(result.is_not_present())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"AttributeError", L"object has no such attribute");
         }
         return result;
@@ -293,14 +293,14 @@ namespace cl
         }
         else
         {
-            collect_mro_dir_names(names, active_thread()->class_of_value(obj));
+            collect_mro_dir_names(names, thread->class_of_value(obj));
         }
 
         std::sort(names.begin(), names.end());
         List *list = make_object_raw<List>();
         for(const std::wstring &name: names)
         {
-            list->append(active_vm()
+            list->append(thread->get_machine()
                              ->get_or_create_interned_string_value(name)
                              .raw_value());
         }

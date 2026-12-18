@@ -190,7 +190,7 @@ namespace cl
     {
         if(!has_native_layout<String>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"str.__str__ expects a str receiver");
         }
         return exact_string_from_contents(
@@ -202,7 +202,7 @@ namespace cl
     {
         if(!has_native_layout<String>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"str.__repr__ expects a str receiver");
         }
 
@@ -242,7 +242,7 @@ namespace cl
     {
         if(!has_native_layout<String>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"str.__len__ expects a str receiver");
         }
         return self.get_ptr<String>()->count.raw_value();

@@ -76,10 +76,10 @@ namespace cl
     {
         if(!self.is_bool())
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"bool.__str__ expects a bool receiver");
         }
-        return active_thread()
+        return thread
             ->make_object_value<String>(self == Value::True() ? L"True"
                                                               : L"False")
             .raw_value();

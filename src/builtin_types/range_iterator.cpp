@@ -28,7 +28,7 @@ namespace cl
         int64_t step_smi = iterator->step.extract();
         if(step_smi == 0)
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"ValueError", L"range() arg 3 must not be zero");
         }
 
@@ -36,7 +36,7 @@ namespace cl
             step_smi > 0 ? current_smi >= stop_smi : current_smi <= stop_smi;
         if(exhausted)
         {
-            return active_thread()->set_pending_stop_iteration_no_value();
+            return thread->set_pending_stop_iteration_no_value();
         }
 
         iterator->current = advance_range_cursor(iterator->current.value(),

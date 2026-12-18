@@ -42,7 +42,7 @@ namespace cl
     {
         if(!has_native_layout<List>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"list.__repr__ expects a list receiver");
         }
 
@@ -67,7 +67,7 @@ namespace cl
     {
         if(!has_native_layout<List>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"list.__len__ expects a list receiver");
         }
 
@@ -410,7 +410,7 @@ namespace cl
             list->extend_from_tuple(other.get_ptr<Tuple>());
             return Value::None();
         }
-        return active_thread()->set_pending_builtin_exception_string(
+        return thread->set_pending_builtin_exception_string(
             L"TypeError", L"list.extend expects a list or tuple");
     }
 
@@ -457,7 +457,7 @@ namespace cl
     {
         if(!has_native_layout<List>(left) || !has_native_layout<List>(right))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"can only concatenate list to list");
         }
         return left.get_ptr<List>()->concat(right.get_ptr<List>()).raw_value();

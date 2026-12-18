@@ -170,7 +170,7 @@ namespace cl
     {
         if(!has_native_layout<Dict>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"dict.__repr__ expects a dict receiver");
         }
 
@@ -205,7 +205,7 @@ namespace cl
     {
         if(!has_native_layout<Dict>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"dict.__len__ expects a dict receiver");
         }
 
@@ -390,7 +390,7 @@ namespace cl
         }
         if(!has_native_layout<Dict>(other))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"dict.update expects a dict argument");
         }
 
@@ -413,7 +413,7 @@ namespace cl
             return Dict::from_list_keys(thread, list, value);
         }
 
-        return active_thread()->set_pending_builtin_exception_string(
+        return thread->set_pending_builtin_exception_string(
             L"TypeError", L"dict.fromkeys expects a tuple or list");
     }
 

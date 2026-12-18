@@ -62,10 +62,10 @@ namespace cl
     {
         if(!has_native_layout<Float>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"float.__str__ expects a float receiver");
         }
-        return active_thread()
+        return thread
             ->make_object_value<String>(
                 format_float_value(self.get_ptr<Float>()->value()))
             .raw_value();
@@ -75,10 +75,10 @@ namespace cl
     {
         if(!has_native_layout<Float>(self))
         {
-            return active_thread()->set_pending_builtin_exception_string(
+            return thread->set_pending_builtin_exception_string(
                 L"TypeError", L"float.__repr__ expects a float receiver");
         }
-        return active_thread()
+        return thread
             ->make_object_value<String>(
                 format_float_value(self.get_ptr<Float>()->value()))
             .raw_value();
