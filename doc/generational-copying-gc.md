@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Full stop-the-world copying collection is the VM default. Minor collections are pending. |
+| Implementation | Partial |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Production movement at `79debe96` (2026-12-14) |
+| Validated against | Collection routing and placement at `db1210a2` (2026-12-19) |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
 CloverVM introduces movement before generations. The
@@ -30,17 +30,18 @@ destruction. `HandleChunk` stays stable because native handles point into its
 slots. Immortal allocation is separate.
 
 Young and old currently describe allocation and survivor placement. Every VM
-collection traverses the full reachable graph. Minor collections and runtime
-remembered-owner barriers are stage 10 work.
+collection traverses the full reachable graph. The optional generational
+build records remembered owners and retires their records on full collection.
+Runtime minors depend on [verified coverage](generational-copying-gc-implementation-plan.md#remembered-coverage-prerequisite).
 
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
 
 This design supersedes the earlier non-moving generational mark-sweep direction.
 The VM uses writable roots, layout-based slot enumeration, byte copying, and
-strong and weak reference repair. The remembered-owner set and young-only
-collection are exercised in isolation. See the implementation plan for the
-remaining runtime integration work.
+strong and weak reference repair. Callback-free [Python weak references](../src/builtin_types/weak_reference.h)
+exercise weak repair in production. Young-only collection currently runs in
+[isolated fixtures](../tests/test_gc_real_layout_evacuation.cpp).
 
 The target design allows ordinary VM objects to move, so it is incompatible with a collector
 strategy that preserves raw addresses for all managed objects. Raw-address
@@ -194,7 +195,7 @@ protocol. The first tracing build uses this sweep without copying.
 
 ### Allocation pressure
 
-Each VM shares one [4 MiB budget](../src/memory/allocation_pressure.h)
+Today each VM shares one [4 MiB budget](../src/memory/allocation_pressure.h)
 across its young and stable heaps. Charge the capacity of each slab acquired
 from the pool, including cached slabs and dedicated mappings. Allocations
 within a slab and acquisitions by the old and immortal heaps cost no budget.
@@ -204,6 +205,12 @@ Only the charge that crosses the budget requests `Collection` at the next
 committed safepoint. Safepoint requests handle publication separately.
 Reset the count after sweep and change the budget only while all mutators
 are quiescent. A zero budget disables pressure requests.
+
+The [Stage 10 scheduling plan](generational-copying-gc-implementation-plan.md#10a-centralize-collection-requests)
+keeps slab charging in the allocators and moves the decision to a VM-owned
+policy at the committed safepoint. Once automatic scheduling is enabled,
+nursery pressure can select a full collection. An explicit minor alone
+always selects a minor. Stable charges accumulate until a full sweep.
 
 For later tuning, Kirisame, Shenoy and Panchekha propose a square-root rule
 in [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455)
