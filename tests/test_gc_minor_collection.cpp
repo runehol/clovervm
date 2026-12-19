@@ -1,12 +1,20 @@
+#include "builtin_types/dict.h"
 #include "builtin_types/float.h"
 #include "builtin_types/list.h"
+#include "builtin_types/str.h"
 #include "builtin_types/weak_reference.h"
+#include "bytecode/code_object.h"
 #include "gc/remembered_set.h"
+#include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
 #include "native_handle_test_helpers.h"
+#include "object_model/attr.h"
+#include "object_model/overflow_slots.h"
+#include "object_model/vm_array_backing.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
+#include <string>
 
 namespace
 {
@@ -66,6 +74,220 @@ namespace
             EXPECT_EQ(Value::from_oop(old.get()), copy->item_unchecked(1));
             EXPECT_EQ(Value::from_smi(round), copy->item_unchecked(2));
         }
+    }
+
+    // Lists and dictionaries each expose one traced value backing. A
+    // dictionary's separate hash table contains only raw indices.
+    HeapObject *value_backing(HeapObject *owner)
+    {
+        HeapObject *result = nullptr;
+        visit_strong_reference_slots(owner, [&](HeapReferenceSlot slot) {
+            auto *target = slot.load_pointer();
+            if(target &&
+               target->native_layout_id() == ValueArrayBacking::native_layout)
+            {
+                EXPECT_EQ(nullptr, result);
+                result = target;
+            }
+        });
+        return result;
+    }
+
+    void expect_remembered(ThreadState *thread, HeapObject *owner)
+    {
+        EXPECT_EQ(HeapGenerationState::OldRemembered,
+                  owner->generation_state());
+        int count = 0;
+        thread->remembered_set().for_each_owner(
+            [&](HeapObject *entry) { count += entry == owner; });
+        EXPECT_EQ(1, count);
+    }
+
+    TEST_F(VMMinorCollection, ListExtensionAndGrowthRememberDifferentOwners)
+    {
+        old->reserve(thread, 3);
+        old->append(thread, Value::from_smi(7));
+        ASSERT_TRUE(collect_minor());
+        auto *storage = value_backing(old.get());
+        ASSERT_NE(nullptr, storage);
+        ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
+
+        auto *source = thread->make_object_raw<List>();
+        auto child = thread->make_object_value<Float>(1.5);
+        source->append(thread, child.raw_value());
+        source->append(thread, child.raw_value());
+        old->extend_from_list(thread, source);
+        ASSERT_EQ(storage, value_backing(old.get()));
+        expect_remembered(thread, storage);
+        ASSERT_TRUE(collect_minor());
+        Value promoted = old->item_unchecked(1);
+        EXPECT_NE(child.raw_value(), promoted);
+        EXPECT_EQ(promoted, old->item_unchecked(2));
+        EXPECT_EQ(1.5, promoted.get_ptr<Float>()->value());
+
+        // The next append replaces the full backing. Only the list owns
+        // the edge to the new storage.
+        ASSERT_EQ(HeapGenerationState::Old, old->generation_state());
+        old->append(thread, thread->make_object_value<Float>(2.5).raw_value());
+        auto *replacement = value_backing(old.get());
+        ASSERT_NE(storage, replacement);
+        expect_remembered(thread, old.get());
+        ASSERT_TRUE(collect_minor());
+        EXPECT_NE(replacement, value_backing(old.get()));
+        EXPECT_EQ(Value::from_smi(7), old->item_unchecked(0));
+        EXPECT_EQ(promoted, old->item_unchecked(1));
+        EXPECT_EQ(promoted, old->item_unchecked(2));
+        EXPECT_EQ(2.5, old->item_unchecked(3).get_ptr<Float>()->value());
+    }
+
+    TEST_F(VMMinorCollection, DictInsertionRepairsKeysAndValuesAcrossGrowth)
+    {
+        StackHeapRoot<Dict> dict(thread, thread->make_object_raw<Dict>(thread));
+        auto insert = [&](int i) {
+            auto key =
+                thread->make_object_value<String>(L"key" + std::to_wstring(i));
+            dict->string_keyed_insert(
+                thread, key,
+                thread->make_object_value<Float>(i + 0.5).raw_value());
+        };
+        // Three entries leave a spare slot in the four-entry backing.
+        for(int i = 0; i < 3; ++i)
+            insert(i);
+        ASSERT_TRUE(collect_minor());
+        auto *storage = value_backing(dict.get());
+        ASSERT_NE(nullptr, storage);
+        ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
+        insert(3);
+        ASSERT_EQ(storage, value_backing(dict.get()));
+        expect_remembered(thread, storage);
+        ASSERT_TRUE(collect_minor());
+
+        ASSERT_EQ(HeapGenerationState::Old, dict->generation_state());
+        insert(4);
+        ASSERT_NE(storage, value_backing(dict.get()));
+        expect_remembered(thread, dict.get());
+        ASSERT_TRUE(collect_minor());
+        // Reset the record from entry growth before the raw probe table
+        // grows. The next insert must remember both distinct owners.
+        for(int i = 5; i < 13; ++i)
+            insert(i);
+        ASSERT_TRUE(collect_minor());
+        storage = value_backing(dict.get());
+        ASSERT_NE(nullptr, storage);
+        ASSERT_EQ(HeapGenerationState::Old, dict->generation_state());
+        ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
+        auto generation = dict->table_generation();
+        insert(13);
+        ASSERT_NE(generation, dict->table_generation());
+        ASSERT_EQ(storage, value_backing(dict.get()));
+        expect_remembered(thread, dict.get());
+        expect_remembered(thread, storage);
+        ASSERT_TRUE(collect_minor());
+
+        int i = 0;
+        for(auto entry: *dict.get())
+        {
+            auto key =
+                thread->make_object_value<String>(L"key" + std::to_wstring(i));
+            ASSERT_EQ(HeapGenerationState::Old,
+                      entry.key.as.ptr->generation_state());
+            ASSERT_EQ(HeapGenerationState::Old,
+                      entry.value.as.ptr->generation_state());
+            EXPECT_EQ(entry.value, dict->string_keyed_lookup(thread, key));
+            EXPECT_EQ(i + 0.5, entry.value.get_ptr<Float>()->value());
+            ++i;
+        }
+        EXPECT_EQ(14, i);
+    }
+
+    TEST_F(VMMinorCollection, BulkFillAndSwapRememberTheReceivingStorage)
+    {
+        // Use the exposed ValueArrays on stable code objects to exercise
+        // both sides of the same swap primitive used by list.sort.
+        StackHeapRoot<CodeObject> a(thread, context.compile_file(L"pass"));
+        StackHeapRoot<CodeObject> b(thread, context.compile_file(L"pass"));
+        auto &left = a->function_keyword_remap.keyword_bindable_names;
+        auto &right = b->function_keyword_remap.keyword_bindable_names;
+        left.reserve(thread, a.get(), 3);
+        ASSERT_TRUE(collect_minor());
+        auto *storage = value_backing(a.get());
+        ASSERT_NE(nullptr, storage);
+        ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
+        auto name = thread->make_object_value<String>(L"filled");
+        left.resize(thread, a.get(), 3, name.raw_value());
+        expect_remembered(thread, storage);
+        ASSERT_TRUE(collect_minor());
+        EXPECT_NE(name.raw_value(), left[0]);
+        EXPECT_EQ(left[0], left[1]);
+        EXPECT_EQ(left[0], left[2]);
+
+        // Grow one side at a time so the receiving owner has no record
+        // from allocation or reserve that could mask a missing barrier.
+        left.reserve(thread, a.get(), 4);
+        ASSERT_EQ(HeapGenerationState::Old, b->generation_state());
+        left.swap(thread, a.get(), right, b.get());
+        expect_remembered(thread, b.get());
+        ASSERT_TRUE(collect_minor());
+        ASSERT_EQ(3u, right.size());
+        EXPECT_EQ(HeapGenerationState::Old,
+                  value_backing(b.get())->generation_state());
+
+        right.reserve(thread, b.get(), 5);
+        ASSERT_EQ(HeapGenerationState::Old, a->generation_state());
+        left.swap(thread, a.get(), right, b.get());
+        expect_remembered(thread, a.get());
+        ASSERT_TRUE(collect_minor());
+        ASSERT_EQ(3u, left.size());
+        EXPECT_EQ(HeapGenerationState::Old,
+                  value_backing(a.get())->generation_state());
+        EXPECT_TRUE(string_eq(TValue<String>::from_value_assumed(left[2]),
+                              thread->make_object_value<String>(L"filled")));
+    }
+
+    TEST_F(VMMinorCollection, OverflowOverwriteAndGrowthRememberDifferentOwners)
+    {
+        auto *cls = thread->make_internal_raw<ClassObject>(
+            thread, vm.get_or_create_interned_string_value(L"NativeList"), 0,
+            vm.list_class(), NativeLayoutId::List);
+        StackHeapRoot<List> list(thread, thread->make_internal_raw<List>(cls));
+        auto name = vm.get_or_create_interned_string_value(L"first");
+        ASSERT_TRUE(
+            list->set_own_property(thread, name, Value::None()).value());
+        ASSERT_TRUE(collect_minor());
+        auto *storage = list->overflow_storage.get();
+        ASSERT_NE(nullptr, storage);
+        ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
+        auto write = resolve_attr_write_descriptor(
+            thread, Value::from_oop(list.get()), name);
+        ASSERT_TRUE(write.is_found());
+        ASSERT_TRUE(store_attr_from_plan(
+                        thread, Value::from_oop(list.get()), write.plan,
+                        thread->make_object_value<Float>(3.5).raw_value())
+                        .value());
+        expect_remembered(thread, storage);
+        ASSERT_TRUE(collect_minor());
+        EXPECT_EQ(3.5, list->get_own_property(name).get_ptr<Float>()->value());
+
+        ASSERT_EQ(HeapGenerationState::Old, list->generation_state());
+        auto capacity = storage->get_capacity();
+        for(uint32_t i = 1; i < capacity; ++i)
+        {
+            auto key = vm.get_or_create_interned_string_value(
+                L"slot" + std::to_wstring(i));
+            ASSERT_TRUE(
+                list->set_own_property(thread, key, Value::None()).value());
+        }
+        ASSERT_EQ(storage, list->overflow_storage.get());
+        auto last = vm.get_or_create_interned_string_value(L"last");
+        ASSERT_TRUE(list->set_own_property(
+                            thread, last,
+                            thread->make_object_value<Float>(4.5).raw_value())
+                        .value());
+        ASSERT_NE(storage, list->overflow_storage.get());
+        expect_remembered(thread, list.get());
+        ASSERT_TRUE(collect_minor());
+        EXPECT_EQ(3.5, list->get_own_property(name).get_ptr<Float>()->value());
+        EXPECT_EQ(4.5, list->get_own_property(last).get_ptr<Float>()->value());
     }
 
     TEST_F(VMMinorCollection, ScansRetiredThreadRecordsAndNursery)
