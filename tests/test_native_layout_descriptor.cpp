@@ -27,6 +27,7 @@
 #include "object_model/validity_cell.h"
 #include "object_model/vm_array.h"
 #include "object_model/vm_array_backing.h"
+#include "object_model/weak_validity_cell_array.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -296,7 +297,7 @@ TEST(NativeLayoutDescriptor, LayoutInfoReferenceBackingsPreserveWideCounts)
         // Querying a layout reads count/header fields only. Large-count cases
         // do not allocate or inspect the claimed payload, as in span tests.
         ValueArrayBacking values(count);
-        HeapPtrArrayBacking pointers(count);
+        WeakValidityCellArrayBacking pointers(count);
         for(HeapObject *backing: {static_cast<HeapObject *>(&values),
                                   static_cast<HeapObject *>(&pointers)})
         {
@@ -305,7 +306,8 @@ TEST(NativeLayoutDescriptor, LayoutInfoReferenceBackingsPreserveWideCounts)
             EXPECT_EQ(info.allocated_size - (count == 0 ? sizeof(Value) : 0),
                       info.copy_size);
             ASSERT_TRUE(info.strong_span.has_value());
-            EXPECT_EQ(count, info.strong_span->value_count);
+            EXPECT_EQ(backing == &values ? count : 0u,
+                      info.strong_span->value_count);
         }
     }
 }
@@ -553,7 +555,7 @@ TEST(NativeLayoutDescriptor, ModuleObjectReferenceCountCoversManagedFields)
 {
     EXPECT_EQ(InlineSlotObject::native_static_reference_count() +
                   ModuleObject::module_inline_storage_slot_count + 2 +
-                  HeapPtrArray<ValidityCell>::embedded_value_count,
+                  WeakValidityCellArray::embedded_value_count,
               ModuleObject::native_static_reference_count());
     expect_static_native_layout_descriptor<ModuleObject>();
 }
@@ -1554,85 +1556,39 @@ TEST(NativeLayoutDescriptor, ValueArrayBackingRejectsCellCountOutsideSmiRange)
         "VM array backing count exceeds SMI range");
 }
 
-TEST(NativeLayoutDescriptor,
-     HeapPtrArrayBackingUsesDynamicSmiReferenceDescriptor)
+TEST(NativeLayoutDescriptor, WeakValidityCellArrayHasOnlyWeakElements)
 {
-    const ReferenceDescriptor &references =
-        native_layout_descriptor_for(HeapPtrArrayBacking::native_layout)
-            .references;
-
-    EXPECT_EQ(ReferenceKind::DynamicSmiSpan, references.kind);
-    EXPECT_EQ(HeapPtrArrayBacking::native_value_count_offset_in_words(),
-              references.count_offset_words);
-    EXPECT_EQ(HeapPtrArrayBacking::native_value_offset_in_words(),
-              references.value_offset_words);
-    EXPECT_EQ(0u, references.additional_reference_count);
-
-    const ObjectSizeDescriptor &object_size =
-        native_layout_descriptor_for(HeapPtrArrayBacking::native_layout)
-            .object_size;
-
-    EXPECT_EQ(ObjectSizeKind::Custom, object_size.kind);
-    ASSERT_NE(nullptr, object_size.custom_size_in_bytes);
+    const auto &references = native_layout_descriptor_for(
+                                 WeakValidityCellArrayBacking::native_layout)
+                                 .references;
+    EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
+    EXPECT_EQ(0u, references.static_reference_count);
+    EXPECT_NE(nullptr, references.visit_weak_units);
 }
 
-TEST(NativeLayoutDescriptor,
-     HeapPtrArrayBackingNativeReferenceSpanUsesCellCount)
-{
-    test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    HeapPtrArrayBacking *backing =
-        context.thread()->make_internal_raw<HeapPtrArrayBacking>(3);
-    const ReferenceDescriptor &references =
-        native_layout_descriptor_for(HeapPtrArrayBacking::native_layout)
-            .references;
-
-    EXPECT_EQ(3u, backing->value_cell_count());
-    EXPECT_EQ(HeapPtrArrayBacking::native_value_offset_in_words(),
-              references.value_offset_words);
-    EXPECT_EQ(reinterpret_cast<Value *>(backing) +
-                  references.value_offset_words,
-              reinterpret_cast<Value *>(backing->elements));
-    EXPECT_EQ(HeapPtrArrayBacking::allocation_size_for(3),
-              object_size_in_bytes(backing));
-}
-
-TEST(NativeLayoutDescriptor, HeapPtrArrayBackingStoresLargeCellCount)
+TEST(NativeLayoutDescriptor, WeakValidityCellArrayBackingStoresLargeCellCount)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
     size_t cell_count =
         static_cast<size_t>(std::numeric_limits<uint16_t>::max()) + 1;
-    HeapPtrArrayBacking *backing =
-        context.thread()->make_internal_raw<HeapPtrArrayBacking>(cell_count);
+    WeakValidityCellArrayBacking *backing =
+        context.thread()->make_internal_raw<WeakValidityCellArrayBacking>(
+            cell_count);
 
-    EXPECT_EQ(cell_count, backing->value_cell_count());
-    EXPECT_EQ(0u, backing->property_slot_count());
-    EXPECT_EQ(HeapPtrArrayBacking::allocation_size_for(cell_count),
+    EXPECT_EQ(cell_count, backing->capacity());
+    EXPECT_EQ(0u, backing->size());
+    EXPECT_EQ(WeakValidityCellArrayBacking::allocation_size_for(cell_count),
               object_size_in_bytes(backing));
 }
 
-TEST(NativeLayoutDescriptor, HeapPtrArrayRejectsCapacityOutsideSmiRange)
-{
-    struct Owner : HeapObject
-    {
-        Owner() : HeapObject(NativeLayoutId::TestOnly) {}
-        HeapPtrArray<ValidityCell> array;
-    } owner;
-
-    EXPECT_DEATH(
-        {
-            owner.array.reserve(nullptr, &owner,
-                                static_cast<size_t>(value_smi_max) + 1);
-        },
-        "VM array size exceeds SMI range");
-}
-
-TEST(NativeLayoutDescriptor, HeapPtrArrayBackingRejectsCellCountOutsideSmiRange)
+TEST(NativeLayoutDescriptor,
+     WeakValidityCellArrayBackingRejectsCellCountOutsideSmiRange)
 {
     EXPECT_DEATH(
         {
-            HeapPtrArrayBacking backing(static_cast<size_t>(value_smi_max) + 1);
+            WeakValidityCellArrayBacking backing(
+                static_cast<size_t>(value_smi_max) + 1);
             (void)backing;
         },
         "VM array backing count exceeds SMI range");

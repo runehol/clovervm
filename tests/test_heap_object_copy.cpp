@@ -300,35 +300,6 @@ TEST(HeapObjectCopy, CopiesLiveValueArrayBackings)
     }
 }
 
-TEST(HeapObjectCopy, CopiesLiveHeapPointerArrayBackings)
-{
-    test::VmTestContext context;
-    ThreadState::ActivationScope activation_scope(context.thread());
-    TValue<Float> child(context.thread()->make_object_value<Float>(2.5));
-    for(size_t count: {size_t{0}, size_t{1}, size_t{5}})
-    {
-        SCOPED_TRACE(count);
-        HeapPtrArrayBacking *source(
-            context.thread()->make_internal_raw<HeapPtrArrayBacking>(count));
-        for(size_t idx = 0; idx < count; ++idx)
-        {
-            source->elements[idx] = child.extract();
-        }
-        SlabPool pool;
-        BumpHeap destination(pool, value_collectible_ptr_tag);
-        size_t allocated = HeapPtrArrayBacking::allocation_size_for(count);
-        HeapPtrArrayBacking *copy =
-            static_cast<HeapPtrArrayBacking *>(expect_dynamic_copy(
-                &destination, source, allocated,
-                allocated - (count == 0 ? sizeof(HeapObject *) : 0)));
-        EXPECT_EQ(count, copy->value_cell_count());
-        for(size_t idx = 0; idx < count; ++idx)
-        {
-            EXPECT_EQ(child.extract(), copy->elements[idx]);
-        }
-    }
-}
-
 TEST(HeapObjectCopy, CopiesCompleteRawBackingExtent)
 {
     test::VmTestContext context;
@@ -355,7 +326,7 @@ TEST(HeapObjectCopy, CopiesCompleteRawBackingExtent)
     }
 }
 
-TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
+TEST(HeapObjectCopy, RepairsAliasesAcrossTupleAndValueArrayCopies)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -371,11 +342,11 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
     {
         tuple.extract()->initialize_item_unchecked(thread, idx, values[idx]);
     }
-    HeapPtrArrayBacking *pointers(
-        thread->make_internal_raw<HeapPtrArrayBacking>(3u));
-    pointers->elements[0] = child.extract();
-    pointers->elements[1] = child.extract();
-    pointers->elements[2] = nullptr;
+    ValueArrayBacking *backing(
+        thread->make_internal_raw<ValueArrayBacking>(3u));
+    backing->elements[0] = child.raw_value();
+    backing->elements[1] = child.raw_value();
+    backing->elements[2] = Value::None();
 
     SlabPool pool;
     BumpHeap destination(pool, value_collectible_ptr_tag);
@@ -383,11 +354,11 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
         static_cast<Float *>(copy_object_bytes(&destination, child.extract()));
     Tuple *new_tuple =
         static_cast<Tuple *>(copy_object_bytes(&destination, tuple.extract()));
-    HeapPtrArrayBacking *new_pointers = static_cast<HeapPtrArrayBacking *>(
-        copy_object_bytes(&destination, pointers));
+    ValueArrayBacking *new_backing = static_cast<ValueArrayBacking *>(
+        copy_object_bytes(&destination, backing));
     repair_copies(thread, {{child.extract(), new_child},
                            {tuple.extract(), new_tuple},
-                           {pointers, new_pointers}});
+                           {backing, new_backing}});
 
     EXPECT_EQ(Value::from_oop(new_child), new_tuple->item_unchecked(0));
     EXPECT_EQ(Value::from_oop(new_child), new_tuple->item_unchecked(1));
@@ -395,9 +366,9 @@ TEST(HeapObjectCopy, RepairsSharedTaggedAndRawReferencesInCopies)
     {
         EXPECT_EQ(values[idx], new_tuple->item_unchecked(idx));
     }
-    EXPECT_EQ(new_child, new_pointers->elements[0]);
-    EXPECT_EQ(new_child, new_pointers->elements[1]);
-    EXPECT_EQ(nullptr, new_pointers->elements[2]);
+    EXPECT_EQ(Value::from_oop(new_child), new_backing->elements[0]);
+    EXPECT_EQ(Value::from_oop(new_child), new_backing->elements[1]);
+    EXPECT_EQ(Value::None(), new_backing->elements[2]);
     EXPECT_EQ(tuple.extract()->get_shape(), new_tuple->get_shape());
     EXPECT_EQ(child.extract()->get_shape(), new_child->get_shape());
     EXPECT_EQ(4.5, new_child->value());

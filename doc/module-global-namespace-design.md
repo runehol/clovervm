@@ -180,7 +180,9 @@ Validity comes from the lookup result:
 
 - module globals validity protects module hit assumptions
 - module builtins validity protects resolved-builtins assumptions
-- modules used as builtins keep attached validity cells from consumers
+- modules used as builtins hold consumer cells weakly through a
+  [compacting array](gc-weak-repair-units.md). Consumers and caches retain
+  their own guards
 - module shape changes and builtins-binding changes invalidate the relevant
   cells
 

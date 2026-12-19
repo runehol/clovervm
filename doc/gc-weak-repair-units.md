@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Minor and full collections repair `WeakReference` targets. Shape transitions and inline caches use strong slots. |
+| Implementation | Minor and full collections repair `WeakReference` targets and weak validity-cell arrays. Shape transitions and inline caches use strong slots. |
 | Scope | Enumerated weak repair units, early resolution, exact-unit deferral, and coordinated payload invalidation |
 | Owning layers | Layout/cache code enumerates units and owns reset semantics; the generic collector owns resolution phase and deferred scheduling |
 | Validated against | VM weak repair at `b47c67f1` |
@@ -22,6 +22,13 @@ supersedes weak repair for inline caches in both the VM and the isolated
 collector. Cache examples below illustrate the former protocol. Keep the
 generic resolver, exact-unit deferral and coordinated reset semantics.
 Shape transitions also use strong slots, including inverse deletes.
+
+Each nonempty `WeakValidityCellArrayBacking` binds one unit to the destination or
+remembered backing. The active prefix shares one length and compacts together.
+Resolve every entry before writing so an always-pending verifier sees every
+edge without mutation. If any target is pending, defer the whole prefix.
+Otherwise keep only resolved, valid cells in order and clear the vacated tail.
+A minor can scan the backing independently of its class or module.
 
 The separate [Lean weak-unit model](../proofs/gc/weak-repair.md) proves the
 full-selection resolver/scheduling protocol and a representative multi-field

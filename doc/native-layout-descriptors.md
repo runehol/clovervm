@@ -234,7 +234,7 @@ below remain a later representation change.
 The current descriptors establish the expected distribution:
 
 - most layouts have a static object size and static strong span;
-- `Tuple`, `ValueArrayBacking`, and `HeapPtrArrayBacking` read a dynamic count
+- `Tuple`, `ValueArrayBacking`, and `WeakValidityCellArrayBacking` read a dynamic count
   from an SMI field;
 - `Instance` uses its shape for allocated capacity and
   `property_slot_count` for its initialized inline prefix and reference count;
@@ -450,6 +450,8 @@ if(layout.strong_span)
 Weak references are not part of this span. A weak-reference object still has
 the ordinary strong `shape` slot, so its `strong_value_count` is one, while its
 target is exposed only through the separate weak operation described below.
+A validity-cell backing has zero strong slots. Capacity determines the byte
+extent, while size bounds the [weak repair unit](gc-weak-repair-units.md).
 
 ### Custom Layout Policy
 
@@ -580,7 +582,7 @@ CL_DECLARE_CUSTOM_COPY_SIZE(type, function)
 
 Without a custom copy-size declaration, the query returns the full object size
 as its copy size. `Instance`, Tuple, OverflowSlots, ValueArrayBacking, and
-HeapPtrArrayBacking override this to omit lazy slots or unused placeholders.
+WeakValidityCellArrayBacking override this to omit lazy slots or unused placeholders.
 RawArrayBacking deliberately retains full-extent byte copying and an empty
 ordinary strong span.
 
@@ -620,7 +622,7 @@ The registered native layouts currently include:
   `TupleIterator`, `ListIterator`, `ExceptionObject`, `StopIterationObject`,
   `Function`, `Dict`, `String`, `Instance`, `CodeObject`, `ClassObject`
 - internal heap records: `ValidityCell`, `Scope`, `Shape`, `OverflowSlots`,
-  `RawArrayBacking`, `ValueArrayBacking`, `HeapPtrArrayBacking`, `HandleChunk`
+  `RawArrayBacking`, `ValueArrayBacking`, `WeakValidityCellArrayBacking`, `HandleChunk`
 
 `NativeLayoutId::TestOnly` is intentionally allowed to remain invalid while the
 remaining test-only uses are parked.
@@ -652,7 +654,7 @@ mechanics; the registry remains the exhaustive source of registered IDs.
 | `OverflowSlots` | `DynamicPropertyCountSpan` | custom from capacity |
 | `RawArrayBacking` | empty `StaticSpan` | custom from storage bytes |
 | `ValueArrayBacking` | `DynamicSmiSpan` | custom from value-cell count |
-| `HeapPtrArrayBacking` | `DynamicSmiSpan` using pointer-compatible cells | custom from cell count |
+| `WeakValidityCellArrayBacking` | Empty strong span, one coordinated weak unit | custom from capacity |
 | `HandleChunk` | `StaticSpan` | static |
 
 ## Teardown Rules

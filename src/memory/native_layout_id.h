@@ -54,7 +54,7 @@ namespace cl
         OverflowSlots,
         RawArrayBacking,
         ValueArrayBacking,
-        HeapPtrArrayBacking,
+        WeakValidityCellArrayBacking,
         HandleChunk,
         Cell,
         TestOnly,

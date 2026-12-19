@@ -10,6 +10,7 @@
 #include "object_model/vm_array_backing.h"
 #include "test_helpers.h"
 
+#include <bit>
 #include <gtest/gtest.h>
 
 namespace
@@ -22,9 +23,9 @@ namespace
         test::VmTestContext context;
         auto *thread = context.thread();
         ThreadState::ActivationScope active(thread);
-        StackHeapRoot<HeapPtrArrayBacking> root(
-            thread, thread->make_internal_raw<HeapPtrArrayBacking>(1u));
-        root.get()->elements[0] = nullptr;
+        StackHeapRoot<ValueArrayBacking> root(
+            thread, thread->make_internal_raw<ValueArrayBacking>(1u));
+        root.get()->elements[0] = Value::None();
         ASSERT_TRUE(context.collect_at_safepoint());
         ASSERT_EQ(root.get()->generation_state(), HeapGenerationState::Old);
 
@@ -34,15 +35,15 @@ namespace
                     HeapGenerationState::OldRemembered);
                 context.collect_at_safepoint();
             },
-            "missing remembered entry for HeapPtrArrayBacking .*OldRemembered");
+            "missing remembered entry for ValueArrayBacking .*OldRemembered");
 
         EXPECT_DEATH(
             {
-                root.get()->elements[0] =
-                    thread->make_internal_raw<RawArrayBacking>(1u);
+                root.get()->elements[0] = std::bit_cast<Value>(
+                    thread->make_internal_raw<RawArrayBacking>(1u));
                 context.collect_at_safepoint();
             },
-            "unremembered strong edge from HeapPtrArrayBacking "
+            "unremembered strong edge from ValueArrayBacking "
             ".*Old.*RawArrayBacking .*Young");
     }
 
@@ -128,10 +129,10 @@ namespace
     {
         SlabPool pool;
         BumpHeap heap(pool, value_collectible_ptr_tag);
-        auto *first = construct_object<HeapPtrArrayBacking>(heap, 2u);
-        auto *second = construct_object<HeapPtrArrayBacking>(heap, 1u);
-        auto *young = construct_object<HeapPtrArrayBacking>(heap, 1u);
-        auto *unused = construct_object<HeapPtrArrayBacking>(heap, 1u);
+        auto *first = construct_object<ValueArrayBacking>(heap, 2u);
+        auto *second = construct_object<ValueArrayBacking>(heap, 1u);
+        auto *young = construct_object<ValueArrayBacking>(heap, 1u);
+        auto *unused = construct_object<ValueArrayBacking>(heap, 1u);
         first->set_generation_state(HeapGenerationState::Old);
         second->set_generation_state(HeapGenerationState::Old);
         unused->set_generation_state(HeapGenerationState::Old);
@@ -140,12 +141,12 @@ namespace
         RememberedSet a;
         RememberedSet b;
         a.record_store(first, young);
-        first->elements[0] = first->elements[1] = young;
-        young->elements[0] = second;
+        first->elements[0] = first->elements[1] = std::bit_cast<Value>(young);
+        young->elements[0] = std::bit_cast<Value>(second);
         b.record_store(second, young);
-        second->elements[0] = young;
-        second->elements[0] = first;
-        unused->elements[0] = nullptr;
+        second->elements[0] = std::bit_cast<Value>(young);
+        second->elements[0] = std::bit_cast<Value>(first);
+        unused->elements[0] = Value::None();
         b.record_unremembered_owner(unused);
 
         RememberedSetVerifier verifier;
@@ -156,10 +157,12 @@ namespace
         marker.drain();
         EXPECT_FALSE(verifier.try_mark(second));
         EXPECT_TRUE(verifier.try_mark(unused));
-        EXPECT_EQ(first->elements[0], young);
-        EXPECT_EQ(first->elements[1], young);
-        EXPECT_EQ(young->elements[0], second);
-        EXPECT_EQ(second->elements[0], first);
+        EXPECT_EQ(HeapReferenceSlot(&first->elements[0]).load_pointer(), young);
+        EXPECT_EQ(HeapReferenceSlot(&first->elements[1]).load_pointer(), young);
+        EXPECT_EQ(HeapReferenceSlot(&young->elements[0]).load_pointer(),
+                  second);
+        EXPECT_EQ(HeapReferenceSlot(&second->elements[0]).load_pointer(),
+                  first);
         EXPECT_EQ(first->generation_state(),
                   HeapGenerationState::OldRemembered);
         EXPECT_EQ(second->generation_state(),

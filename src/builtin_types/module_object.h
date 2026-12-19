@@ -8,7 +8,7 @@
 #include "object_model/typed_value.h"
 #include "object_model/validity_cell.h"
 #include "object_model/value.h"
-#include "object_model/vm_array.h"
+#include "object_model/weak_validity_cell_array.h"
 #include <cstdint>
 #include <type_traits>
 
@@ -100,13 +100,13 @@ namespace cl
             [module_extra_inline_attribute_slot_count];
         MemberHeapPtr<ValidityCell> module_globals_validity_cell;
         MemberHeapPtr<ValidityCell> module_builtins_validity_cell;
-        HeapPtrArray<ValidityCell> attached_dependent_lookup_validity_cells;
+        WeakValidityCellArray attached_dependent_lookup_validity_cells;
 
     public:
         CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(
             ModuleObject, InlineSlotObject,
             module_inline_storage_slot_count + 2 +
-                HeapPtrArray<ValidityCell>::embedded_value_count);
+                WeakValidityCellArray::embedded_value_count);
         CL_DECLARE_STATIC_OBJECT_SIZE(ModuleObject);
     };
 

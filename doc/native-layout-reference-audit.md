@@ -45,7 +45,7 @@ owner scanner must not recursively enumerate them.
 | `DictKeyIterator` | Optional dict | Index, expected size and remaining count are SMI |
 | `DictValueIterator` | Optional dict | As above |
 | `DictItemIterator` | Optional dict | As above |
-| `ModuleObject` | All inline attribute cells, current globals/builtins validity cells, dependent-cell array backing | Attached validity-cell elements are owned strongly, not weak; transient `ModuleBuiltinsLookup` is not a heap field |
+| `ModuleObject` | All inline attribute cells, current globals/builtins validity cells, dependent-cell array backing | The backing holds consumer cells weakly. Transient `ModuleBuiltinsLookup` is not a heap field |
 | `ModuleLoaderObject` | Kind, name, path | None |
 | `ModuleSpecObject` | Name, loader, origin, search locations, has-location, parent | Inline values remain in the span |
 | `ExceptionObject` | Args tuple | No Python finalizer is introduced by this audit |
@@ -75,11 +75,11 @@ owner scanner must not recursively enumerate them.
 | `OverflowSlots` | Property-counted full capacity of initialized cells | Logical size is not the scan bound; unused capacity is initialized to `not_present` |
 | `RawArrayBacking` | No references | Opaque byte payload; `storage_bytes` records its storage extent |
 | `ValueArrayBacking` | Recorded Value-cell extent | Cells include compound entry records |
-| `HeapPtrArrayBacking` | Recorded raw-pointer cell extent | Null cells are valid |
+| `WeakValidityCellArrayBacking` | No strong elements | One weak unit for the active prefix |
 | `HandleChunk` | All initialized handle cells | Native extension context/frontier pointers are roots/borrow state outside the chunk, not chunk fields |
 | `WeakReference` | No additional strong edges | `target_` is one nullable weak unit. The cached hash and presence flag are scalar. |
 | `RandomEngine` | No additional edges | MT19937 state words and index are native data |
-| `ClassObject` | Name, bases, MRO, inline attrs, two current validity cells, attached-cell array backing, instance root shape and constructor thunk | The attached-cell backing owns its validity cells. The class owns the cached constructor thunk. |
+| `ClassObject` | Name, bases, MRO, inline attrs, two current validity cells, attached-cell array backing, instance root shape and constructor thunk | The backing holds its validity cells weakly. The class owns the cached constructor thunk. |
 
 `Invalid` and `TestOnly` IDs are deliberately not production registry entries.
 
@@ -117,7 +117,9 @@ marked stationary targets resolve immediately. An unresolved target remains
 unchanged, and the driver queues its exact repair unit for a late pass. After
 strong closure, the late pass reports unresolved selected targets as dead.
 `WeakReference` clears its target when the resolver reports it dead.
-The owner must stay valid through repair. Active managed cache fields
+A [validity-cell backing](../src/object_model/weak_validity_cell_array.cpp)
+compacts resolved valid guards into its active prefix. The owner must stay
+valid through repair. Active managed cache fields
 participate in strong closure and never enter this weak repair queue.
 See the [descriptor contract](native-layout-descriptors.md).
 
@@ -157,9 +159,10 @@ following cases.
   families sole ownership of a distinct guard cell. Invalidation preserves
   reachability. Clearing permits reuse. The pressure test also marks a
   function reachable only through a cache guard.
-- Descriptor tests distinguish allocated and copied extents for all five
-  dynamic spans (`Tuple`, `Instance`, `OverflowSlots`, `ValueArrayBacking`
-  and `HeapPtrArrayBacking`). Live tests check initialized instance slots,
+- Descriptor tests distinguish allocated and copied extents for four dynamic
+  strong spans and one weak array
+  (`Tuple`, `Instance`, `OverflowSlots`, `ValueArrayBacking`
+  and `WeakValidityCellArrayBacking`). Live tests check initialized instance slots,
   overflow growth, list backing replacement and strong shape
   transitions. Separate object-size checks cover `BigInt`, `String`,
   `Shape` and `RawArrayBacking`.
@@ -179,7 +182,8 @@ extent and source liveness.
   state have separate root contracts. Transient lookup results, views, and
   native borrows must follow the lifetime and safepoint rules in the
   [rooting policy](native-rooting-policies.md).
-- `ValueArray` and `HeapPtrArray` each own their backing exclusively. Growth
+- `ValueArray` and `WeakValidityCellArray` exclusively own positive-capacity
+  backings. The VM shares one immutable, zero-capacity validity backing. Growth
   replaces the edge. The old backing keeps its original extent until reclamation.
 - `Instance` shape-derived sizing and lazy initialization remain unchanged.
   Future capacity shrinking is collector policy, not permission to scan or copy

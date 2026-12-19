@@ -40,6 +40,7 @@
 #include "object_model/static_method.h"
 #include "object_model/validity_cell.h"
 #include "object_model/vm_array_backing.h"
+#include "object_model/weak_validity_cell_array.h"
 #include "runtime/exception_object.h"
 
 #endif  // CL_NATIVE_LAYOUT_TYPES_H

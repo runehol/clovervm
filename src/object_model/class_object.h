@@ -12,7 +12,7 @@
 #include "object_model/typed_value.h"
 #include "object_model/validity_cell.h"
 #include "object_model/value.h"
-#include "object_model/vm_array.h"
+#include "object_model/weak_validity_cell_array.h"
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -261,7 +261,6 @@ namespace cl
                 thread);
         }
         void invalidate_lookup_validity_cells();
-        void compact_attached_validity_cells();
         ALWAYSINLINE DescriptorProtocol
         get_or_create_descriptor_protocol(ThreadState *thread)
         {
@@ -324,8 +323,7 @@ namespace cl
         MemberHeapPtr<ValidityCell> mro_shape_and_contents_validity_cell;
         MemberHeapPtr<ValidityCell>
             mro_and_metaclass_mro_shape_and_contents_validity_cell;
-        HeapPtrArray<ValidityCell>
-            attached_mro_shape_and_contents_validity_cells;
+        WeakValidityCellArray attached_mro_shape_and_contents_validity_cells;
         MemberHeapPtr<Shape> instance_root_shape;
         MemberHeapPtr<Function> constructor_thunk;
         uint32_t instance_inline_slot_count;
@@ -344,7 +342,7 @@ namespace cl
         CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(
             ClassObject, InlineSlotObject,
             3 + class_extra_inline_attribute_slot_count + 2 +
-                HeapPtrArray<ValidityCell>::embedded_value_count + 2);
+                WeakValidityCellArray::embedded_value_count + 2);
         CL_DECLARE_STATIC_OBJECT_SIZE(ClassObject);
     };
 

@@ -790,7 +790,8 @@ implemented checks and their assumptions.
 - [x] 5d.1. Recognize embedded `barrier_store` overloads. Verify both slot
       types, nested structures, argument positions and lookalike helpers.
 - [x] 5d.2–5d.4. Pass the containing owner through backing replacement in
-      [ValueArray, RawArray and HeapPtrArray](../../src/object_model/vm_array.h).
+      [ValueArray and RawArray](../../src/object_model/vm_array.h) and
+      [WeakValidityCellArray](../../src/object_model/weak_validity_cell_array.h).
       Protect both destinations of a backing swap.
 - [x] 5d.5. Check embedded backing assignments and writes through traced
       element pointers. Test the [two growth destinations](../../doc/generational-write-barriers.md#backing-storage-and-bulk-stores)

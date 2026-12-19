@@ -170,6 +170,11 @@ namespace cl
                 visit(*set);
             }
         }
+        WeakValidityCellArrayBacking *empty_validity_cell_array_backing() const
+        {
+            return empty_validity_cell_array_backing_;
+        }
+
         size_t immortal_bytes_reserved_for_testing();
 
         template <typename Source>
@@ -581,6 +586,9 @@ namespace cl
             make_remembered_set();
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;
+        // The only interned validity array is the immutable zero-capacity one.
+        WeakValidityCellArrayBacking *const empty_validity_cell_array_backing_ =
+            make_immortal_internal_raw<WeakValidityCellArrayBacking>(0u);
         // Populated only during builtin registration; immutable afterward.
         // Interned names and builtin classes have VM lifetime.
         absl::flat_hash_map<String *, ClassObject *> builtin_classes_by_name_;
