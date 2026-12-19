@@ -793,10 +793,14 @@ namespace cl
         assert(cell->is_valid());
 
         auto &attached_cells = attached_mro_shape_and_contents_validity_cells;
-        size_t reuse_scan_count =
-            std::min(attached_cells.size(), kMaxAttachedValidityCellReuseScan);
-        for(size_t idx = 0; idx < reuse_scan_count; ++idx)
+        // Repeated class mutations tend to invalidate a recent attachment.
+        // Long-lived dependencies can fill the front of a shared base's array.
+        const size_t count = attached_cells.size();
+        const size_t reuse_scan_count =
+            std::min(count, kMaxAttachedValidityCellReuseScan);
+        for(size_t offset = 0; offset < reuse_scan_count; ++offset)
         {
+            const size_t idx = count - 1 - offset;
             ValidityCell *attached_cell = attached_cells[idx];
             if(!attached_cell->is_valid())
             {

@@ -2213,8 +2213,7 @@ TEST(ClassObject,
     EXPECT_EQ(nullptr, cls->current_mro_shape_and_contents_validity_cell());
 }
 
-TEST(ClassObject,
-     NewMroShapeAndContentsValidityCellReusesNearFrontBaseContentsAttachment)
+TEST(ClassObject, ReusesRecentMroValidityCellBehindLongLivedAttachments)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
@@ -2228,21 +2227,28 @@ TEST(ClassObject,
     ClassObject *base = context.thread()->make_internal_raw<ClassObject>(
         context.thread(), base_name, 2, context.vm().object_class(),
         NativeLayoutId::Instance);
-    ClassObject *child = context.thread()->make_internal_raw<ClassObject>(
-        context.thread(), child_name, 2, base, NativeLayoutId::Instance);
+    auto make_child = [&] {
+        return context.thread()->make_internal_raw<ClassObject>(
+            context.thread(), child_name, 2, base, NativeLayoutId::Instance);
+    };
+    // Leave eight long-lived dependencies ahead of the changing one.
+    for(int i = 0; i < 8; ++i)
+        make_child()->get_or_create_mro_shape_and_contents_validity_cell(
+            context.thread());
+    ClassObject *child = make_child();
 
     ValidityCell *first_cell =
         child->get_or_create_mro_shape_and_contents_validity_cell(
             context.thread());
     ASSERT_NE(nullptr, first_cell);
     ASSERT_TRUE(first_cell->is_valid());
-    EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
+    EXPECT_EQ(9u, base->attached_mro_shape_and_contents_validity_cell_count());
 
     EXPECT_TRUE(
         child->set_own_property(context.thread(), attr_name, Value::from_smi(1))
             .value());
     EXPECT_FALSE(first_cell->is_valid());
-    EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
+    EXPECT_EQ(9u, base->attached_mro_shape_and_contents_validity_cell_count());
 
     ValidityCell *second_cell =
         child->get_or_create_mro_shape_and_contents_validity_cell(
@@ -2250,7 +2256,7 @@ TEST(ClassObject,
     ASSERT_NE(nullptr, second_cell);
     EXPECT_NE(first_cell, second_cell);
     EXPECT_TRUE(second_cell->is_valid());
-    EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
+    EXPECT_EQ(9u, base->attached_mro_shape_and_contents_validity_cell_count());
 
     EXPECT_TRUE(
         base->set_own_property(context.thread(), attr_name, Value::from_smi(2))
