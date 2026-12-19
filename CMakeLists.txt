@@ -52,7 +52,7 @@ option(CLOVERVM_BUILD_BENCHMARK
 option(CLOVERVM_ENABLE_JIT
        "Enable JIT compilation during ordinary program execution" OFF)
 option(CLOVERVM_ENABLE_GENERATIONAL_GC
-       "Enable generational GC infrastructure" OFF)
+       "Enable nursery collections and generational write barriers" ON)
 
 option(CLOVERVM_VERIFY_REMEMBERED_SETS
        "Verify reachable generational edges before collection" OFF)
