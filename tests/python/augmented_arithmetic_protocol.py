@@ -13,96 +13,24 @@ def do_sub(a, b):
     a -= b
     return a
 
-def immediate_sub(a):
-    a -= 3
-    return a
-
 def do_mul(a, b):
     a *= b
-    return a
-
-def immediate_mul(a):
-    a *= 3
-    return a
-
-def do_matmul(a, b):
-    a @= b
-    return a
-
-def immediate_matmul(a):
-    a @= 3
     return a
 
 def do_truediv(a, b):
     a /= b
     return a
 
-def immediate_truediv(a):
-    a /= 3
-    return a
-
 def do_floordiv(a, b):
     a //= b
-    return a
-
-def immediate_floordiv(a):
-    a //= 3
-    return a
-
-def do_pow(a, b):
-    a **= b
-    return a
-
-def immediate_pow(a):
-    a **= 3
     return a
 
 def do_lshift(a, b):
     a <<= b
     return a
 
-def immediate_lshift(a):
-    a <<= 3
-    return a
-
-def do_rshift(a, b):
-    a >>= b
-    return a
-
-def immediate_rshift(a):
-    a >>= 3
-    return a
-
 def do_mod(a, b):
     a %= b
-    return a
-
-def immediate_mod(a):
-    a %= 3
-    return a
-
-def do_or(a, b):
-    a |= b
-    return a
-
-def immediate_or(a):
-    a |= 3
-    return a
-
-def do_and(a, b):
-    a &= b
-    return a
-
-def immediate_and(a):
-    a &= 3
-    return a
-
-def do_xor(a, b):
-    a ^= b
-    return a
-
-def immediate_xor(a):
-    a ^= 3
     return a
 
 class Replacement:
