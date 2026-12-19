@@ -2826,8 +2826,7 @@ namespace cl
         }
         else
         {
-            Entry existing = entries[idx];
-            entries.set(thread, idx, Entry(existing.key, value, existing.hash));
+            write_existing(thread, idx, value);
         }
     }
 
