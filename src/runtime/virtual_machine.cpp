@@ -652,15 +652,16 @@ namespace cl
     {
         return young_heaps
             .emplace_back(std::make_unique<BumpHeap>(
-                slab_pool, value_collectible_ptr_tag, &allocation_pressure_))
+                slab_pool, value_collectible_ptr_tag,
+                &collection_policy_.nursery_pressure()))
             .get();
     }
 
     StableHeap *VirtualMachine::make_stable_heap()
     {
         return stable_heaps
-            .emplace_back(
-                std::make_unique<StableHeap>(slab_pool, &allocation_pressure_))
+            .emplace_back(std::make_unique<StableHeap>(
+                slab_pool, &collection_policy_.stable_pressure()))
             .get();
     }
 
@@ -757,8 +758,9 @@ namespace cl
             young->release_slabs();
         // Only live threads need a fresh cursor. Keep their heap addresses.
         for(const auto &thread: threads)
-            *thread->young_heap_ = BumpHeap(
-                slab_pool, value_collectible_ptr_tag, &allocation_pressure_);
+            *thread->young_heap_ =
+                BumpHeap(slab_pool, value_collectible_ptr_tag,
+                         &collection_policy_.nursery_pressure());
     }
 
     void VirtualMachine::run_full_collection()
@@ -801,7 +803,7 @@ namespace cl
         // The index and all borrows of the source mappings are gone.
         old_heap = std::move(next_old);
         reset_young_heaps();
-        allocation_pressure_.reset();
+        collection_policy_.completed_full();
     }
 
     void VirtualMachine::request_collection(CollectionKind kind)

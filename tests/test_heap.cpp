@@ -92,7 +92,8 @@ namespace
 
         SlabPool pool;
         SafepointRequests requests;
-        AllocationPressure pressure{requests};
+        AllocationPressure pressure{requests,
+                                    SafepointAction::AllocationPressure};
         StableHeap heap{pool, &pressure};
     };
 
@@ -372,7 +373,8 @@ TEST(StableSizeClass, SweepReusesOlderSlabAndReturnsEmptySlabs)
 TEST(AllocationPressure, RequestsOncePerBudgetCrossing)
 {
     SafepointRequests requests;
-    AllocationPressure pressure(requests, 100);
+    AllocationPressure pressure(requests, SafepointAction::AllocationPressure,
+                                100);
     pressure.account(99);
     EXPECT_FALSE(requests.pending());
     pressure.account(1);
@@ -396,7 +398,7 @@ TEST(AllocationPressure, ConcurrentChargesShareOneBudget)
     constexpr size_t workers = 4;
     constexpr size_t charges = 4096;
     SafepointRequests requests;
-    AllocationPressure pressure(requests,
+    AllocationPressure pressure(requests, SafepointAction::AllocationPressure,
                                 workers * charges * DefaultSlabSize + 1);
     std::array<std::thread, workers> threads;
     for(auto &thread: threads)
@@ -874,7 +876,8 @@ TEST(BumpHeap, ChargesOnlyAcquiredSlabCapacity)
 {
     SlabPool pool;
     SafepointRequests requests;
-    AllocationPressure pressure(requests, 2 * DefaultSlabSize);
+    AllocationPressure pressure(requests, SafepointAction::AllocationPressure,
+                                2 * DefaultSlabSize);
     BumpHeap heap(pool, value_collectible_ptr_tag, &pressure);
     heap.allocate(LargeAllocationSize - 1);
     EXPECT_FALSE(requests.pending());
@@ -891,7 +894,8 @@ TEST(BumpHeap, MovesTransferThePressureAccount)
 {
     SlabPool pool;
     SafepointRequests requests;
-    AllocationPressure pressure(requests, 1);
+    AllocationPressure pressure(requests, SafepointAction::AllocationPressure,
+                                1);
     BumpHeap young(pool, value_collectible_ptr_tag, &pressure);
     EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 

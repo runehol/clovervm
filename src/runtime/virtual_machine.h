@@ -20,7 +20,7 @@
 #include "builtin_types/intern_store.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
-#include "memory/allocation_pressure.h"
+#include "gc/collection_policy.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
@@ -124,7 +124,7 @@ namespace cl
 
         void set_allocation_budget_for_testing(size_t bytes)
         {
-            allocation_pressure_.set_budget(bytes);
+            collection_policy_.set_allocation_budget_for_testing(bytes);
         }
 
         // The observer borrows the marks until it returns. It must not mutate
@@ -542,7 +542,7 @@ namespace cl
         SafepointRequests safepoint_requests_;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
-        AllocationPressure allocation_pressure_{safepoint_requests_};
+        gc::CollectionPolicy collection_policy_{safepoint_requests_};
         BumpHeap old_heap{slab_pool, value_collectible_ptr_tag};
         // Thread exit leaves its allocations available to future collections.
         std::vector<std::unique_ptr<BumpHeap>> young_heaps;

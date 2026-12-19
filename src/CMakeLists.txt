@@ -39,6 +39,8 @@ add_library(libclovervm_objects OBJECT
     gc/write_barrier.cpp
     gc/write_barrier.h
     gc/collection_observer.h
+    gc/collection_policy.cpp
+    gc/collection_policy.h
     gc/tracing_collector.h
     gc/weak_repair.h
     gc/clover_heap_adapter.h
