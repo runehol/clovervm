@@ -489,6 +489,11 @@ namespace cl
 #endif
         std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();
+        template <typename Visitor>
+        void visit_collection_roots(Visitor &&add_root);
+#if CLOVERVM_VERIFY_REMEMBERED_SETS
+        void verify_remembered_sets();
+#endif
         void trace_roots(gc::CloverHeapAdapter &adapter);
         void run_tracing_collection();
 

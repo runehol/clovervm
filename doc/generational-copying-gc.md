@@ -536,8 +536,8 @@ Tests preserve entry-cell addresses through handoff and verify spare-chain excha
 append after a partial splice, reset/refill/resealing, and collection after source
 destruction.
 
-A full collection resets every set before discovering the first root, which
-can immediately forward an owner. The full trace derives liveness from roots
+A full collection resets every set before the first root of the moving trace,
+which can immediately forward an owner. The full trace derives liveness from roots
 and promotes all nursery survivors. Shutdown and bootstrap cleanup reset the
 sets before stable sweep. In all three paths every recorded header is still
 valid and unforwarded at reset. A minor collection must wait until strong
@@ -547,6 +547,23 @@ The [VM retirement fixture](../tests/test_thread_state.cpp) uses allocation
 records for stable owners and seeds a promoted owner's record directly.
 With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, existing pre-store helpers
 record owners in the mutating thread's set. Minor collection is pending.
+
+With generational tracking enabled, configure
+`-DCLOVERVM_VERIFY_REMEMBERED_SETS=ON` to run a read-only pass before
+each collection, before reset or forwarding. This option defaults to off
+and works in both Debug and Release. The [verifier](../src/gc/remembered_set_verifier.cpp)
+indexes the VM's remembered sets in a temporary hash set. A separate
+visited set lets [StrongMarker](../src/gc/strong_marker.h) traverse the
+ordinary collection roots and their strong closure exactly once per object.
+Remembered entries never seed traversal. Conservative and unreachable
+entries are allowed.
+
+Every reachable `OldRemembered` owner must appear in the index. An edge
+from a reachable `Old` owner to a `Young` target is fatal, including weak
+edges. Weak repair callbacks must expose every target without mutating the
+unit when the resolver always returns `Pending`. Weak targets are checked
+without marking them. Coverage depends on the root and layout scanners
+and excludes objects outside the strong closure.
 
 This object-level remembered policy is intentionally coarse. Large backing
 stores, module globals, or other high-churn structures can later receive more

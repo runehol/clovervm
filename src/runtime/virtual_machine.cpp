@@ -9,6 +9,10 @@
 #if CLOVERVM_ENABLE_GENERATIONAL_GC
 #include "gc/remembered_set.h"
 #endif
+#if CLOVERVM_VERIFY_REMEMBERED_SETS
+#include "gc/remembered_set_verifier.h"
+#include "gc/strong_marker.h"
+#endif
 #include "builtin_types/bool.h"
 #include "builtin_types/bytearray.h"
 #include "builtin_types/bytes.h"
@@ -716,16 +720,9 @@ namespace cl
         threads.pop_back();
     }
 
-    void VirtualMachine::trace_roots(gc::CloverHeapAdapter &adapter)
+    template <typename Visitor>
+    void VirtualMachine::visit_collection_roots(Visitor &&add_root)
     {
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
-        // Full tracing needs only roots. The first root can forward an owner.
-        reset_remembered_sets();
-#endif
-        gc::TracingCollector collector(adapter);
-        auto add_root = [&collector](HeapReferenceSlot slot) {
-            collector.add_root(slot);
-        };
         for(const auto &thread: threads)
         {
             thread->visit_published_root_slots(add_root);
@@ -738,6 +735,31 @@ namespace cl
         // Canonical classes are immortal, so a temporary root cell suffices.
         for_each_builtin_class(
             [&](ClassObject *cls) { add_root(HeapReferenceSlot(&cls)); });
+    }
+
+#if CLOVERVM_VERIFY_REMEMBERED_SETS
+    void VirtualMachine::verify_remembered_sets()
+    {
+        gc::RememberedSetVerifier verifier;
+        visit_remembered_sets([&](const gc::RememberedSet &set) {
+            verifier.add_remembered_set(set);
+        });
+        gc::StrongMarker marker(verifier);
+        visit_collection_roots(
+            [&](HeapReferenceSlot slot) { marker.add_root(slot); });
+        marker.drain();
+    }
+#endif
+
+    void VirtualMachine::trace_roots(gc::CloverHeapAdapter &adapter)
+    {
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        // Full tracing needs only roots. The first root can forward an owner.
+        reset_remembered_sets();
+#endif
+        gc::TracingCollector collector(adapter);
+        visit_collection_roots(
+            [&](HeapReferenceSlot slot) { collector.add_root(slot); });
         collector.finish();
         if(safepoint_trace_observer_for_testing_ != nullptr)
             safepoint_trace_observer_for_testing_(
@@ -746,6 +768,10 @@ namespace cl
 
     void VirtualMachine::run_tracing_collection()
     {
+#if CLOVERVM_VERIFY_REMEMBERED_SETS
+        // Inspect the original graph before resetting membership or forwarding.
+        verify_remembered_sets();
+#endif
         gc::StableSpaces selected(stable_heap_inventory());
         BumpHeap next_old(slab_pool, value_collectible_ptr_tag);
         {
