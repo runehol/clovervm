@@ -400,6 +400,17 @@ if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
     target_sources(libclovervm_objects PRIVATE
         jit/map_jit_code_memory.cpp
         jit/map_jit_code_memory.h)
+
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+        # Keep hot element stores and slice copies inline. The machine
+        # outliner can turn a few instructions into calls on every iteration.
+        set_property(SOURCE
+            builtin_types/bytes.cpp
+            builtin_types/dict.cpp
+            builtin_types/list.cpp
+            builtin_types/str.cpp
+            APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-mno-outline>")
+    endif()
 endif()
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
