@@ -90,7 +90,7 @@ namespace cloverlint
 
     // Trust the result only. Argument evaluation and the call itself can
     // still invalidate other snapshots.
-    bool has_stable_result(const clang::CallExpr *call)
+    bool has_stable_factory_result(const clang::CallExpr *call)
     {
         auto *fn = call->getDirectCallee();
         if(!fn || !fn->getIdentifier())
@@ -106,8 +106,7 @@ namespace cloverlint
                    name == "make_immortal_internal_raw" ||
                    name == "make_immortal_internal_value" ||
                    name == "make_immortal_object_raw" ||
-                   name == "make_immortal_object_value" ||
-                   name == "sys_module" || name == "imported_modules";
+                   name == "make_immortal_object_value";
         if(!method->isStatic() ||
            (owner != "cl::Value" && owner != "cl::TValue"))
             return false;
@@ -115,6 +114,20 @@ namespace cloverlint
                name == "None" || name == "NotImplemented" ||
                name == "Ellipsis" || name == "not_present" ||
                name == "exception_marker";
+    }
+
+    bool has_stable_result(const clang::CallExpr *call)
+    {
+        if(has_stable_factory_result(call))
+            return true;
+        // Only the stale-value check relies on today's bootstrap placement.
+        auto *method = llvm::dyn_cast_or_null<clang::CXXMethodDecl>(
+            call->getDirectCallee());
+        return method && method->getIdentifier() &&
+               (method->getName() == "sys_module" ||
+                method->getName() == "imported_modules") &&
+               method->getParent()->getQualifiedNameAsString() ==
+                   "cl::VirtualMachine";
     }
 
     const clang::Expr *identity_source(const clang::CallExpr *call)

@@ -126,7 +126,9 @@ namespace cloverlint
             if(auto *method = llvm::dyn_cast<CXXMethodDecl>(fn))
                 return method->getParent()->getQualifiedNameAsString() ==
                        "cl::ThreadState";
-            return fn->getQualifiedNameAsString() == "cl::" + name.str();
+            return (name == "make_internal_raw" ||
+                    name == "make_object_value") &&
+                   fn->getQualifiedNameAsString() == "cl::" + name.str();
         }
 
         enum class BarrierEffect
@@ -436,7 +438,7 @@ namespace cloverlint
                     return {immediate};
                 if(allocation(fn))
                     return {fresh(payload(type))};
-                if(has_stable_result(call))
+                if(has_stable_factory_result(call))
                 {
                     auto *method = llvm::dyn_cast<CXXMethodDecl>(fn);
                     if(method && method->isStatic() &&
@@ -554,23 +556,6 @@ namespace cloverlint
             return std::nullopt;
         }
 
-        // These cursors start in frame roots but can later point into a
-        // HandleChunk. A bare pointer does not establish a particular owner.
-        bool handle_cursor(const MemberExpr *member)
-        {
-            auto *field = llvm::dyn_cast<FieldDecl>(member->getMemberDecl());
-            if(!field ||
-               (field->getName() != "handle_chunk_next" &&
-                field->getName() != "handle_chunk_end") ||
-               !field->getType()->isPointerType())
-                return false;
-            auto *element = payload(field->getType());
-            return field->getParent()->getQualifiedNameAsString() ==
-                       "clover_context" &&
-                   element &&
-                   element->getQualifiedNameAsString() == "cl::Value";
-        }
-
         class StoreCheck
         {
             const FunctionDecl &fn;
@@ -610,9 +595,6 @@ namespace cloverlint
                                 if(auto it = state.spans.find(var);
                                    it != state.spans.end())
                                     return it->second;
-                        if(auto *member = llvm::dyn_cast<MemberExpr>(expr);
-                           member && handle_cursor(member))
-                            return StorageOrigin{};
                         if(auto *op = llvm::dyn_cast<UnaryOperator>(expr);
                            op && op->isIncrementDecrementOp() &&
                            op->getType()->isPointerType())
@@ -653,8 +635,6 @@ namespace cloverlint
                 }
             }
 
-            // The static overload takes the backing explicitly. Instance
-            // accessors load a backing field, not the array's containing owner.
             std::optional<StorageOrigin> accessor_origin(const CallExpr *call)
             {
                 auto *method = llvm::dyn_cast_or_null<CXXMethodDecl>(
@@ -679,22 +659,14 @@ namespace cloverlint
                         return StorageOrigin{
                             binding(member->getImplicitObjectArgument())};
                 }
-                if(type != "cl::ValueArray" && type != "cl::HeapPtrArray")
-                    return std::nullopt;
-                if(method->isStatic() && name == "storage_data" &&
-                   call->getNumArgs() == 1)
+                if(type == "cl::ValueArray" && method->isStatic() &&
+                   name == "storage_data" && call->getNumArgs() == 1)
                 {
                     auto *record = payload(method->getParamDecl(0)->getType());
                     if(record && record->getQualifiedNameAsString() ==
                                      "cl::ValueArrayBacking")
                         return StorageOrigin{binding(call->getArg(0))};
                 }
-                if(!method->isStatic() && call->getNumArgs() == 0 &&
-                   (name == "storage_data" ||
-                    name == "mutable_non_empty_data" ||
-                    name == "mutable_data" || name == "data" ||
-                    name == "non_empty_data"))
-                    return StorageOrigin{};
                 return std::nullopt;
             }
 

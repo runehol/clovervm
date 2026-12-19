@@ -102,11 +102,6 @@ namespace cl
             std::construct_at(data, value);  // warn
             backing = b;                     // warn
         }
-        T *storage_data();
-        void set(T value)
-        {
-            std::construct_at(storage_data() + 1, value);  // warn
-        }
     };
     template struct ValueArray<Value>;
 
@@ -122,6 +117,18 @@ namespace cl
         ValueArray<Value> local;
         local.backing = child;
     }
+    void payload_assignment(ThreadState *thread, ValueArrayBacking *owner,
+                            HeapObject *unknown)
+    {
+        Value child = Value::None();
+        child.as.ptr = unknown;
+        owner->elements[0] = child;  // warn
+        child.as.ptr = thread->make_internal_raw<ValueArrayBacking>();
+        owner->elements[0] = child;  // warn
+        child.as.ptr = nullptr;
+        owner->elements[0] = child;
+    }
+
     void pointers(ThreadState *thread, ValueArrayBacking *a,
                   ValueArrayBacking *b, Value child, bool choose)
     {
@@ -345,47 +352,5 @@ namespace cl
         owner->inline_slot_base()[0] = child;
         native->inline_slot_base()[0] = child;
         native->slot_value_base()[0] = child;
-    }
-}  // namespace cl
-
-struct clover_context
-{
-    cl::Value *handle_chunk_next;
-    cl::Value *handle_chunk_end;
-    cl::Value *frame;
-};
-
-namespace cl
-{
-    struct HandleChunk : HeapObject
-    {
-        static constexpr auto mobility = Mobility::Stable;
-    };
-    void allocate(clover_context *ctx, Value value)
-    {
-        Value *slot = ctx->handle_chunk_next++;
-        *slot = value;  // warn
-        *ctx->handle_chunk_next = Value::None();
-        *ctx->frame = value;
-    }
-    void link(ThreadState *thread, clover_context *ctx, HeapObject *unknown)
-    {
-        auto *chunk = thread->make_internal_raw<HandleChunk>();
-        Value link;
-        link.as.ptr = chunk;
-        *ctx->handle_chunk_end = link;
-        link.as.ptr = thread->make_internal_raw<ValueArrayBacking>();
-        *ctx->handle_chunk_end = link;  // warn
-        link.as.ptr = chunk;
-        link.as.ptr = unknown;
-        *ctx->handle_chunk_end = link;  // warn
-    }
-    struct OtherContext
-    {
-        Value *handle_chunk_next;
-    };
-    void unrelated_cursor(OtherContext *other, Value value)
-    {
-        *other->handle_chunk_next++ = value;
     }
 }  // namespace cl
