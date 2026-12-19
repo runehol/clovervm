@@ -1,3 +1,4 @@
+import gc
 import weakref
 from weakref import ReferenceType, ref
 
@@ -15,12 +16,15 @@ class Target:
         self.hash_calls = 0
 
     def __eq__(self, other):
+        gc.collect()
+        assert self.hash_calls == other.hash_calls
         return 17
 
     def __ne__(self, other):
         return 23
 
     def __hash__(self):
+        gc.collect()
         self.hash_calls += 1
         if self.hash_calls == 1:
             raise ValueError
@@ -42,10 +46,6 @@ assert (r == t) == 17
 assert (r != s) == 23
 assert r.__eq__(a) is NotImplemented
 assert r.__ne__(a) is NotImplemented
-raises(ValueError, lambda: hash(r))
-assert hash(r) == 42
-assert hash(r) == 42
-assert a.hash_calls == 2
 raises(TypeError, lambda: ref())
 raises(TypeError, lambda: ref(a, None, None))
 raises(TypeError, lambda: ref(a, callback=None))
@@ -64,3 +64,50 @@ def change_callback():
 
 
 raises(AttributeError, change_callback)
+
+
+def make_refs():
+    target = Target()
+    alias = target
+    cached = ref(target)
+    uncached = ref(target)
+    target = None
+    for _ in range(2):
+        gc.collect()
+        assert cached() is alias
+        assert uncached() is alias
+    raises(ValueError, lambda: hash(cached))
+    assert hash(cached) == 42
+    assert hash(cached) == 42
+    assert alias.hash_calls == 2
+    # Returning drops the last strong alias and any frame temporaries.
+    return (cached, uncached)
+
+
+refs = make_refs()
+cached = refs[0]
+uncached = refs[1]
+for _ in range(2):
+    gc.collect()
+    assert cached() is None and uncached() is None
+    assert cached == cached and not (cached != cached)
+    assert cached != uncached and not (cached == uncached)
+    assert cached != r and not (r == cached)
+    assert hash(cached) == 42
+    raises(TypeError, lambda: hash(uncached))
+
+
+def make_cycles():
+    single = Target()
+    single.next = single
+    left = Target()
+    right = Target()
+    left.next = right
+    right.next = left
+    return (ref(single), ref(left), ref(right))
+
+
+cycles = make_cycles()
+gc.collect()
+for cycle_ref in cycles:
+    assert cycle_ref() is None

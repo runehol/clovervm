@@ -121,6 +121,8 @@ add_library(libclovervm_objects OBJECT
     runtime/call_target.h
     runtime/expanded_call.cpp
     runtime/expanded_call.h
+    runtime/gc_module.cpp
+    runtime/gc_module.h
     runtime/fatal.cpp
     runtime/fatal.h
     util/compiler.h

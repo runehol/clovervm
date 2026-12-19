@@ -244,9 +244,10 @@ namespace cl
                              make_string_list(vm, {L""}));
         install_module_value(vm, sys_module, L"warnoptions",
                              make_string_list(vm, {}));
-        install_module_value(vm, sys_module, L"builtin_module_names",
-                             make_string_tuple(vm, {L"builtins", L"sys", L"_io",
-                                                    L"_random", L"_weakref"}));
+        install_module_value(
+            vm, sys_module, L"builtin_module_names",
+            make_string_tuple(vm, {L"builtins", L"sys", L"_io", L"_random",
+                                   L"_weakref", L"gc"}));
         install_module_value(vm, sys_module, L"byteorder",
                              make_string_value(vm, sys_byteorder_name()));
         install_module_value(vm, sys_module, L"copyright",
