@@ -215,14 +215,138 @@ cursors can cross the threshold during collection and lose the new request
 when actions are cleared. [Stage 10b.1](generational-copying-gc-implementation-plan.md#10b1-pressure-accounting-and-collection-statistics)
 addresses this before automatic scheduling.
 
+### Stage 10b.1 accounting contract
+
+**Collect statistics on every collection in every build.** This is the agreed
+design for 10b.1. It requires no build flag, runtime switch or verifier.
+Disabling pressure with a zero budget still leaves measurements active.
+Keep slab acquisitions as the scheduling signal. Measure the space that
+objects occupy independently so that reuse and fragmentation are visible.
+
+| Event | Pressure charge | Mutator allocation | Collector work |
+|---|---|---|---|
+| Create a thread's first nursery | Initial slab capacity | Zero until used | None |
+| Allocate in a nursery | Capacity of any newly acquired slab | Aligned object extent | None |
+| Allocate in stable space | Capacity of any newly acquired slab | Slot stride, including reused holes | None |
+| Rebuild an empty nursery after GC | Zero | Zero | Cursor setup |
+| Promote a young survivor | Zero | Zero | Promoted bytes |
+| Evacuate an old survivor during full GC | Zero | Zero | Old copied bytes |
+
+Charge cached and oversized slabs at their acquired capacity. Exclude
+immortal storage from the collectible heap figures. Count object headers
+and allocation padding in occupied bytes. Exclude unused slab tails, slab
+metadata and free slots. These figures measure managed storage, not RSS.
+
+#### Pressure and request lifetime
+
+At a committed safepoint, select work from the pending actions and consume
+those actions while requesters are quiescent. Clear them before collection
+begins. A request posted during collection stays pending for the next poll.
+Rearm forced collection after servicing the poll. A bare poll produces no
+sample and leaves the measurement interval open.
+
+After all source borrows expire, release slabs from every nursery, including
+retired threads' heaps. Call `BumpHeap::reset_after_collection()` only for
+live threads. Preserve the heap address, pool, allocation offset and pressure
+binding. Acquire the empty replacement slab without charging it. Charge
+later expansion normally. This avoids manufacturing pressure proportional
+to the number of live threads every time GC runs.
+
+| Budget | After minor | After full |
+|---|---|---|
+| Shared in 10b.1 and full-only builds | Preserve all charges | Reset |
+| Nursery with automatic scheduling in 10c | Reset | Reset |
+| Stable with automatic scheduling in 10c | Preserve all charges | Reset |
+
+#### Measuring occupied space
+
+Expose the existing [bump heap calculation](../src/memory/bump_heap.h)
+as `bytes_used()`. It combines the current cursor with earlier slabs and
+dedicated allocations. Sum all young heaps before retirement. Each collection
+empties the nursery, so this sum gives the interval's young allocation volume
+without another instruction on the allocation fast path.
+
+Each [stable heap](../src/memory/stable_heap.h) maintains cumulative
+allocated and retired bytes. Add the slot stride once per successful
+allocation, including oversized slots. Add retired strides during sweep
+before releasing empty slabs. Use heap-local counters under the existing
+allocator serialization. Expose `allocated_bytes()` and derive
+`bytes_used()` as allocated minus retired. The VM sums allocated bytes across
+all heaps, including those retained after thread exit, and subtracts the
+previously recorded allocation total (initially zero). This counts reuse even
+when occupancy returns to its previous value.
+Neither counter resets at collection.
+
+#### Collection samples
+
+The VM measures each completed collection. The policy receives a value
+with no borrowed heap pointers.
+
+```cpp
+struct CollectionSample
+{
+    CollectionKind kind;
+    uint64_t young_allocated_bytes;
+    uint64_t stable_allocated_bytes;
+    uint64_t promoted_bytes;
+    uint64_t old_copied_bytes;
+    uint64_t old_bytes_after;
+    uint64_t stable_bytes_after;
+    std::chrono::nanoseconds mutator_duration;
+    std::chrono::nanoseconds collection_duration;
+};
+```
+
+Use a monotonic clock. Measure mutator elapsed time from the previous
+resumption to collection entry, starting the first interval with VM allocation
+accounting. Capture allocation totals before tracing. Time collection from
+the start of collector work through weak repair, any stable sweep, source
+retirement and cursor rebuild. Exclude verifier and test observer time from
+both durations. Keep clock reads at collection boundaries and around any
+active test observer.
+
+For a minor, old heap growth equals promotion volume and old copied bytes
+are zero. For a full collection, classify each first copy by its source
+generation before forwarding at the [evacuation boundary](../src/gc/evacuation_destinations.cpp).
+Count aligned destination allocation extents for young sources. Use the
+[allocation size](../src/memory/heap_object_copy.cpp) rather than the
+possibly smaller byte range copied by `memcpy`. Subtract promotions from
+the fresh old heap's occupancy to obtain old copied bytes. Aliases count once.
+
+Read old and stable occupancy after collection. Only a full collection
+establishes the live footprint. A minor leaves unswept old and stable
+objects in place, including some garbage.
+
+`CollectionPolicy::completed(const CollectionSample &)` updates pressure
+and records the sample in VM-owned `CollectionStatistics`. Keep the latest
+sample, counts and cumulative byte and duration totals overall and by kind.
+Occupancy is a snapshot. Never sum successive snapshots as allocation volume.
+Keep storage bounded with no dynamic allocation or sample history.
+
+#### Using the measurements
+
 For later tuning, Kirisame, Shenoy and Panchekha propose a square-root rule
 in [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455)
 (2022, sections 4–5). Their model gives extra allocation headroom above
 live memory of `sqrt(L * g / (c * s))`, where `L` is live bytes, `g` is
 allocation throughput, `s` is collection throughput and `c` controls the
 memory versus CPU tradeoff. The model estimates collection time as `L / s`.
-We could measure that duration directly. Estimating `g` needs separate
-attention because allocations into existing holes consume no new capacity.
+[Figure 4](https://arxiv.org/pdf/2204.10455#page=11) separates live memory,
+allocation bytes and elapsed time, and collection bytes and duration.
+Keep the raw measurements so later estimates can smooth bytes and durations
+separately. For CloverVM, substituting measured full collection time for
+`L / s` gives candidate headroom `sqrt(g * full_duration / c)`.
+
+| Derived measurement | Calculation |
+|---|---|
+| Full live footprint | Old plus stable occupancy after full collection |
+| Allocation throughput | Young plus stable allocation divided by mutator duration |
+| Nursery survival fraction | Promoted bytes divided by young allocation |
+| Minor evacuation throughput | Minor promoted bytes divided by minor duration |
+| GC time fraction | Collection time divided by combined mutator and collection time |
+
+Use matching intervals and leave ratios undefined when the denominator
+is zero. Adaptive limits, smoothing and background sampling are future work.
 
 ## Object and Storage Categories
 

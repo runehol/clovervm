@@ -16,7 +16,7 @@
 `vm.request_collection(CollectionKind::Minor)` to request one at the next
 committed safepoint. Pressure and explicit full requests take precedence.
 Ordinary builds, Python `gc.collect()` and forced reclamation still use full
-collections. The next step is to settle
+collections. The next step is to implement
 [pressure accounting and collection statistics](#10b1-pressure-accounting-and-collection-statistics)
 before automatic scheduling.
 
@@ -85,16 +85,17 @@ void account(uint64_t bytes)
 }
 ```
 
-Charge acquired slab capacity once, including cached and oversized mappings.
-Keep the existing calls in [BumpHeap](../src/memory/bump_heap.cpp),
+Charge mutator slab acquisitions once, including cached and oversized mappings.
+Keep expansion charges in [BumpHeap](../src/memory/bump_heap.cpp),
 [StableSizeClass](../src/memory/stable_size_class.cpp) and
 [StableHeap](../src/memory/stable_heap.cpp). An allocation within an existing
-slab does no accounting. Old and immortal heaps have no counter. A zero
+slab adds no pressure. Old and immortal heaps have no pressure counter. A zero
 budget disables requests. Only the crossing charge posts an action.
 
 The VM constructs `SafepointRequests` before `gc::CollectionPolicy` and
 the policy before the heaps that borrow its counters. The [policy](../src/gc/collection_policy.h)
-gains a second counter and minor accounting as scheduling is enabled.
+records statistics in 10b.1 and gains a second pressure counter in 10c.
+The target interface for generational scheduling is shown below.
 
 ```cpp
 class CollectionPolicy
@@ -105,12 +106,13 @@ public:
     AllocationPressure &nursery_pressure();
     AllocationPressure &stable_pressure();
     std::optional<CollectionKind> select(const SafepointRequests &requests) const;
-    void completed_minor();
-    void completed_full();
+    void completed(const CollectionSample &sample);
+    const CollectionStatistics &statistics() const;
 
 private:
     AllocationPressure nursery_;
     AllocationPressure stable_;
+    CollectionStatistics statistics_;
     size_t minors_since_full_ = 0;
 };
 ```
@@ -119,8 +121,8 @@ Until automatic scheduling is enabled, both accessors return the same
 counter and crossing it requires a full collection. Reset that shared
 counter only on full collection, including during explicit minor tests.
 Keep that binding in full-only builds. With automatic scheduling, bind young
-heaps to `nursery_` and stable heaps to `stable_` across all threads. Bind replacement
-young heaps through the same accessor. Configure budgets and reset counters
+heaps to `nursery_` and stable heaps to `stable_` across all threads. Preserve
+bindings when rebuilding cursors. Configure budgets and reset counters
 only while mutators are quiescent.
 
 #### Explicit requests and safepoints
@@ -143,8 +145,8 @@ the frame before entering `complete_safepoint()` under `NoActiveThreadScope`.
 The VM runs at most one collection. In
 [`complete_safepoint()`](../src/runtime/virtual_machine.cpp) the policy
 selects work first. If enabled, the verifier checks the original graph before
-either collector runs. Only the full path calls `completed_full()` to reset
-the shared budget. Minor completion accounting is deferred to 10b.1.
+either collector runs. Stage 10b calls `completed_full()` only on the full
+path. Stage 10b.1 replaces it with one `completed(sample)` call per collection.
 
 Keep minor dispatch out of full-only builds. A bare poll returns
 `std::nullopt` from selection and leaves budgets and heaps intact. Clear
@@ -171,9 +173,8 @@ Apply the following rules in order once automatic scheduling is enabled.
 Count completed collections, never request postings. A minor resets nursery
 pressure and increments the count. Preserve all stable charges across minors
 so nursery activity cannot starve stable sweep. A full resets both counters
-and the count. Reset after rebuilding live nursery cursors. Each
-[BumpHeap constructor](../src/memory/bump_heap.cpp) acquires an initial slab,
-and today's reset excludes those initial slabs from the next budget.
+and the count. Reset after rebuilding live nursery cursors. Stage 10b.1
+excludes replacement slabs from pressure at acquisition.
 
 Test threshold crossing, concurrent charges, disabled budgets, request
 coalescing in both orders, explicit minor at the limit, coincident pressure,
@@ -270,15 +271,55 @@ threshold during a minor, clearing the serviced safepoint actions can lose
 the new request. The counter then stays above the threshold and subsequent
 charges cannot trigger another crossing.
 
-- [ ] Define what each counter measures and when it resets. Distinguish
-  mutator allocation, slab capacity, replacement cursors and promoted bytes.
-  Decide how to account for collector work before changing the charging rules.
-- [ ] Preserve outstanding pressure across collection boundaries. Test a
-  minor just below the threshold with one and multiple live threads. Verify
-  that pressure is serviced or can trigger again, and that stable charges
-  survive successive minors until a full sweep.
-- [ ] Check statistics against known allocation and promotion volumes across
-  interleaved minor and full collections before using them to tune policy.
+Follow the [accounting contract](generational-copying-gc.md#stage-10b1-accounting-contract)
+in three commits. Keep the shared 4 MiB slab budget and existing collection
+selection. Statistics are always on in both builds. Leave automatic scheduling,
+adaptive limits and Python-visible statistics outside this stage.
+
+#### 10b.1a. Correct pressure accounting
+
+- [ ] In [VM safepoint completion](../src/runtime/virtual_machine.cpp),
+  select work and clear the serviced actions before collector work while
+  requesters are quiescent. Preserve later requests and forced rearming.
+- [ ] Release all young slabs, then call `BumpHeap::reset_after_collection()`
+  on live heaps. Skip only the replacement slab charge. Preserve the shared
+  counter through minors and reset on full completion.
+- [ ] In [VM minor tests](../tests/test_gc_minor_collection.cpp), start one
+  slab below the threshold with one and multiple live threads. Repeated
+  empty minors must leave stable charges intact and post no pressure.
+  The next real expansion must trigger a full collection. Verify a new
+  request posted during collection survives until the next poll. Cover
+  new-thread charges, disabled budgets and rearming in
+  [request tests](../tests/test_thread_state.cpp).
+
+#### 10b.1b. Measure heap occupancy
+
+- [ ] Promote `BumpHeap::bytes_reserved_for_testing()` to `bytes_used()`
+  and migrate callers. Keep the bump allocation fast path unchanged.
+- [ ] Add cumulative allocated and retired stride bytes to each stable heap.
+  Derive occupancy by subtraction. Account for dead slots during sweep
+  before returning empty slabs. Keep one local increment per allocation.
+- [ ] Extend [heap tests](../tests/test_heap.cpp) with alignment, slab
+  rollover, oversized allocations, stable size classes, partial and empty
+  sweeps and hole reuse. Cross-check occupancy against the stable bitmaps.
+
+#### 10b.1c. Record collection samples
+
+- [ ] Define [CollectionSample and CollectionStatistics](generational-copying-gc.md#collection-samples)
+  in `src/gc/collection_statistics.h`. Give the policy bounded totals overall
+  and by kind, plus the latest sample. Route both paths through
+  `completed(sample)`. Keep the pressure rules from 10b.1a.
+- [ ] At VM collection entry, snapshot allocation across live and retired
+  heaps. Measure mutator and collector intervals separately. Exclude
+  verification and test observers. Record promotions from old heap growth
+  on minors and young-source copies on full collections. Sample occupancy
+  after retirement and sweep.
+- [ ] Check exact byte totals across minors interleaved with full collections.
+  Include shared survivors, dead young objects, old survivors copied again,
+  retired threads, stable reuse and empty collections. Verify bare polls
+  produce no samples and coalesced requests produce one. Check duration
+  aggregation with deterministic samples, independent of machine speed.
+  Verify full-only builds and zero budgets still record every collection.
 
 ### 10c. Enable generational scheduling
 
