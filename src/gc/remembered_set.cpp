@@ -33,19 +33,21 @@ namespace cl::gc
     {
         if(current_ == nullptr)
         {
-            assert(!blocks_ && used_ == 0);
+            assert(!blocks_ && next_ == nullptr);
             blocks_ = allocate_block();
             current_ = blocks_.get();
-            return;
         }
-        assert(used_ == entries_per_block);
-        if(!current_->next)
+        else
         {
-            current_->next = allocate_block();
+            assert(current_count() == entries_per_block);
+            if(!current_->next)
+            {
+                current_->next = allocate_block();
+            }
+            current_->sealed_count = entries_per_block;
+            current_ = current_->next.get();
         }
-        current_->sealed_count = used_;
-        current_ = current_->next.get();
-        used_ = 0;
+        next_ = current_->entries.data();
     }
 
     void RememberedSet::adopt_from(RememberedSet &&source) noexcept
@@ -64,19 +66,20 @@ namespace cl::gc
         }
         else
         {
-            current_->sealed_count = used_;
+            current_->sealed_count = current_count();
             destination_spares = std::move(current_->next);
             current_->next = std::move(source.blocks_);
         }
         current_ = source.current_;
-        used_ = source.used_;
+        next_ = source.next_;
 
         // Keep the incoming spare chain attached. Return our displaced cache
         // to the empty source, rather than accumulating both caches here.
         // No active receiver block or owner header is discarded/changed.
         source.blocks_ = std::move(destination_spares);
         source.current_ = source.blocks_.get();
-        source.used_ = 0;
+        source.next_ =
+            source.current_ ? source.current_->entries.data() : nullptr;
     }
 
     void RememberedSet::reset() noexcept
@@ -88,6 +91,6 @@ namespace cl::gc
             owner->set_generation_state(HeapGenerationState::Old);
         });
         current_ = blocks_.get();
-        used_ = 0;
+        next_ = current_ ? current_->entries.data() : nullptr;
     }
 }  // namespace cl::gc
