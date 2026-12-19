@@ -301,8 +301,6 @@ namespace cl
             return code_obj->size();
         }
 
-        Expected<uint32_t> emit_clear_local(uint32_t source_offset,
-                                            uint32_t reg);
         Expected<uint32_t> emit_ldar(uint32_t source_offset, uint32_t reg);
         Expected<uint32_t> emit_load_local_checked(uint32_t source_offset,
                                                    uint32_t reg);
@@ -625,10 +623,6 @@ namespace cl
         Expected<uint32_t> emit_opcode_reg_range(uint32_t source_offset,
                                                  Bytecode c, uint32_t reg,
                                                  uint8_t n_regs);
-        Expected<uint32_t> emit_opcode_reg_constant_idx(uint32_t source_offset,
-                                                        Bytecode c,
-                                                        uint32_t reg,
-                                                        uint8_t constant_idx);
         Expected<uint32_t> emit_opcode_native_target_idx(uint32_t source_offset,
                                                          Bytecode c,
                                                          uint8_t target_idx);
@@ -654,7 +648,6 @@ namespace cl
         void set_exception_table_start_pc(uint32_t entry_idx, uint32_t pc);
         void set_exception_table_end_pc(uint32_t entry_idx, uint32_t pc);
         void set_exception_table_handler_pc(uint32_t entry_idx, uint32_t pc);
-        void set_encoded_reg(uint32_t pos, uint32_t reg);
         void assert_not_finalized() const;
         uint32_t first_temporary_reg() const;
         void sync_temporary_reg_base();

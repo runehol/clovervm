@@ -12,7 +12,6 @@ op_call_special_method1
 op_call_special_method2
 op_call_special_method3
 op_check_init_returned_none
-op_clear_local
 op_del_local
 op_dict_entry_key
 op_dict_entry_still_matches

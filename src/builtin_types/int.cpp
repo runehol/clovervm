@@ -1795,19 +1795,6 @@ namespace cl
         }
     };
 
-    template <typename Operator>
-    static Value native_int_unary_operator(ThreadState *thread, Value self)
-    {
-        int64_t value;
-        if(!try_get_smi_or_bool(self, &value))
-        {
-            return thread->set_pending_builtin_exception_string(
-                L"TypeError", Operator::receiver_error);
-        }
-
-        return Operator{}(thread, value);
-    }
-
     static Value native_int_neg(ThreadState *thread, Value self)
     {
         int64_t value;

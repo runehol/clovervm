@@ -7,7 +7,7 @@ CL_BYTECODE(LdaNone, NoOperands, Sequential, None)
 
 CL_BYTECODE(Ldar, Register, Sequential, None)
 CL_BYTECODE(LoadLocalChecked, Register, Sequential, None)
-CL_BYTECODE(ClearLocal, Register, Sequential, None)
+CL_BYTECODE(Enter, SlotCountU16, Sequential, None)
 CL_BYTECODE(Star, Register, Sequential, None)
 CL_BYTECODE(Mov, RegisterRegister, Sequential, None)
 CL_BYTECODE(Ldar0, NoOperands, Sequential, None)
@@ -299,7 +299,6 @@ CL_BYTECODE(FinishJumpIfFalse, RelativeJump, ConditionalJump,
             ConditionalTruthinessContinuation)
 CL_BYTECODE(JumpIfEqualSmi, Smi8RelativeJump, ConditionalJump, None)
 
-CL_BYTECODE(Enter, SlotCountU16, Sequential, None)
 CL_BYTECODE(MakeCell, Register, Sequential, None)
 CL_BYTECODE(LoadCellChecked, Register, Sequential, None)
 CL_BYTECODE(StoreCell, Register, Sequential, None)
