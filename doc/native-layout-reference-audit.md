@@ -86,8 +86,9 @@ owner scanner must not recursively enumerate them.
 [WeakReference](../src/builtin_types/weak_reference.cpp) is movable. The
 destination object publishes its own target field for repair. Construction
 sets it once, and only the collector can subsequently forward or clear it.
-The referent has no reverse link. [Full VM tests](../tests/test_weakref.cpp)
-cover movement, last-root removal, cycles and repeated collections.
+The referent has no reverse link. A [full VM test](../tests/test_weakref.cpp)
+checks forwarding and liveness of both objects. [Python lifetime tests](../tests/python/test_weakref.py)
+exercise last-root removal, cycles, re-entry and repeated collections.
 
 ## CodeObject Cache Fields
 
