@@ -1,6 +1,8 @@
 #ifndef CL_GC_EVACUATION_DESTINATIONS_H
 #define CL_GC_EVACUATION_DESTINATIONS_H
 
+#include <cstdint>
+
 namespace cl
 {
     class HeapObject;
@@ -20,8 +22,11 @@ namespace cl::gc
     class EvacuationDestinations
     {
     public:
-        EvacuationDestinations(BumpHeap &old, StableHeap &stable) noexcept
-            : old_(old), stable_(stable)
+        // Mixed sources need per-copy attribution. For young-only sources
+        // the VM can measure the entire old heap delta once instead.
+        EvacuationDestinations(BumpHeap &old, StableHeap &stable,
+                               uint64_t *promoted_bytes = nullptr) noexcept
+            : old_(old), stable_(stable), promoted_bytes_(promoted_bytes)
         {
         }
 
@@ -33,6 +38,7 @@ namespace cl::gc
     private:
         BumpHeap &old_;
         StableHeap &stable_;
+        uint64_t *promoted_bytes_;
     };
 }  // namespace cl::gc
 

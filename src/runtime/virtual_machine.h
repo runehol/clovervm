@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -120,6 +121,11 @@ namespace cl
         {
             safepoint_callback_for_testing_ = callback;
             safepoint_callback_context_for_testing_ = context;
+        }
+
+        const gc::CollectionStatistics &collection_statistics() const
+        {
+            return collection_policy_.statistics();
         }
 
         void set_allocation_budget_for_testing(size_t bytes)
@@ -495,11 +501,16 @@ namespace cl
 #if CLOVERVM_VERIFY_REMEMBERED_SETS
         void verify_remembered_sets();
 #endif
+        using CollectionClock = std::chrono::steady_clock;
+        void observe_collection(const gc::CloverHeapAdapter &adapter,
+                                CollectionClock::time_point &start);
+        void collect(CollectionKind kind);
         void reset_young_heaps();
 #if CLOVERVM_ENABLE_GENERATIONAL_GC
-        void run_minor_collection();
+        void run_minor_collection(CollectionClock::time_point &start);
 #endif
-        void run_full_collection();
+        void run_full_collection(gc::CollectionSample &sample,
+                                 CollectionClock::time_point &start);
 
         void register_trusted_handler_metadata(TrustedHandlerTarget target,
                                                TrustedHandlerMetadata metadata);
@@ -546,6 +557,7 @@ namespace cl
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
         gc::CollectionPolicy collection_policy_{safepoint_requests_};
+        CollectionClock::time_point mutator_start_ = CollectionClock::now();
         BumpHeap old_heap{slab_pool, value_collectible_ptr_tag};
         // Thread exit leaves its allocations available to future collections.
         std::vector<std::unique_ptr<BumpHeap>> young_heaps;

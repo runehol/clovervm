@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Stage 10b routing at `07e8b9e8` (2026-12-19) |
+| Validated against | Stage 10b.1 accounting based on `14ad7d8a` (2026-12-19) |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
 CloverVM introduces movement before generations. The
@@ -198,7 +198,7 @@ protocol. The first tracing build uses this sweep without copying.
 
 Today each VM shares one [4 MiB budget](../src/memory/allocation_pressure.h)
 across its young and stable heaps. Charge the capacity of each slab acquired
-from the pool, including cached slabs and dedicated mappings. Allocations
+for mutator use, including cached slabs and dedicated mappings. Allocations
 within a slab and acquisitions by the old and immortal heaps cost no budget.
 
 Each charge uses a relaxed atomic add on the VM's 64-bit byte count.
@@ -210,15 +210,15 @@ are quiescent. A zero budget disables pressure requests.
 The [Stage 10 scheduling plan](generational-copying-gc-implementation-plan.md#10a-centralize-collection-requests)
 keeps slab charging in the allocators. The VM-owned [policy](../src/gc/collection_policy.cpp)
 selects full collection for shared pressure or any explicit full request.
-An explicit minor leaves the shared counter intact. Rebuilding nursery
-cursors can cross the threshold during collection and lose the new request
-when actions are cleared. [Stage 10b.1](generational-copying-gc-implementation-plan.md#10b1-pressure-accounting-and-collection-statistics)
-addresses this before automatic scheduling.
+An explicit minor leaves the shared counter intact. The
+[VM](../src/runtime/virtual_machine.cpp) consumes the pending actions before
+collection and rebuilds empty nursery cursors without charging the budget.
 
 ### Stage 10b.1 accounting contract
 
-**Collect statistics on every collection in every build.** This is the agreed
-design for 10b.1. It requires no build flag, runtime switch or verifier.
+**Collect statistics on every collection in every build.** The
+[statistics](../src/gc/collection_statistics.h) require no build flag,
+runtime switch or verifier.
 Disabling pressure with a zero budget still leaves measurements active.
 Keep slab acquisitions as the scheduling signal. Measure the space that
 objects occupy independently so that reuse and fragmentation are visible.
@@ -249,8 +249,10 @@ After all source borrows expire, release slabs from every nursery, including
 retired threads' heaps. Call `BumpHeap::reset_after_collection()` only for
 live threads. Preserve the heap address, pool, allocation offset and pressure
 binding. Acquire the empty replacement slab without charging it. Charge
-later expansion normally. This avoids manufacturing pressure proportional
-to the number of live threads every time GC runs.
+later expansion normally. A new thread adds capacity that the VM retains
+until collection even if the thread exits immediately. Charging its first
+slab prevents a succession of short-lived threads from bypassing pressure.
+Rebuilding a live thread's cursor replaces capacity just released.
 
 | Budget | After minor | After full |
 |---|---|---|

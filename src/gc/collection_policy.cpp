@@ -27,4 +27,12 @@ namespace cl::gc
         }
         return std::nullopt;
     }
+
+    void CollectionPolicy::completed(const CollectionSample &sample)
+    {
+        statistics_.record(sample);
+        // Only a full sweep restores the shared allocation budget.
+        if(sample.kind == CollectionKind::Full)
+            pressure_.reset();
+    }
 }  // namespace cl::gc

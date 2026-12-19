@@ -751,6 +751,18 @@ namespace cl
     }
 #endif
 
+    void
+    VirtualMachine::observe_collection(const gc::CloverHeapAdapter &adapter,
+                                       CollectionClock::time_point &start)
+    {
+        if(!safepoint_trace_observer_for_testing_)
+            return;
+        auto before = CollectionClock::now();
+        safepoint_trace_observer_for_testing_(
+            safepoint_trace_context_for_testing_, adapter);
+        start += CollectionClock::now() - before;
+    }
+
     void VirtualMachine::reset_young_heaps()
     {
         for(auto &young: young_heaps)
@@ -761,7 +773,8 @@ namespace cl
     }
 
 #if CLOVERVM_ENABLE_GENERATIONAL_GC
-    void VirtualMachine::run_minor_collection()
+    void
+    VirtualMachine::run_minor_collection(CollectionClock::time_point &start)
     {
         {
             std::vector<gc::EvacuationSource> spaces;
@@ -790,15 +803,14 @@ namespace cl
             collector.finish();
             // Strong closure and weak repair have consumed every young edge.
             reset_remembered_sets();
-            if(safepoint_trace_observer_for_testing_ != nullptr)
-                safepoint_trace_observer_for_testing_(
-                    safepoint_trace_context_for_testing_, adapter);
+            observe_collection(adapter, start);
         }
         reset_young_heaps();
     }
 #endif
 
-    void VirtualMachine::run_full_collection()
+    void VirtualMachine::run_full_collection(gc::CollectionSample &sample,
+                                             CollectionClock::time_point &start)
     {
         gc::StableSpaces selected(stable_heap_inventory());
         BumpHeap next_old(slab_pool, value_collectible_ptr_tag);
@@ -809,8 +821,8 @@ namespace cl
                 spaces.push_back({young.get(), HeapGenerationState::Young});
             spaces.push_back({&old_heap, HeapGenerationState::Old});
             gc::EvacuationSources sources(spaces);
-            gc::EvacuationDestinations destinations(next_old,
-                                                    *stable_heaps.front());
+            gc::EvacuationDestinations destinations(
+                next_old, *stable_heaps.front(), &sample.promoted_bytes);
             auto placement = [](HeapObject *) {
                 return gc::CopyDestination::Old;
             };
@@ -825,9 +837,7 @@ namespace cl
             visit_collection_roots(
                 [&](HeapReferenceSlot slot) { collector.add_root(slot); });
             collector.finish();
-            if(safepoint_trace_observer_for_testing_ != nullptr)
-                safepoint_trace_observer_for_testing_(
-                    safepoint_trace_context_for_testing_, adapter);
+            observe_collection(adapter, start);
             selected.sweep(gc::destroy_stable_object);
         }
 
@@ -851,30 +861,56 @@ namespace cl
         }
     }
 
+    void VirtualMachine::collect(CollectionKind kind)
+    {
+        using std::chrono::duration_cast;
+        using std::chrono::nanoseconds;
+        gc::CollectionSample sample{kind};
+        sample.mutator_duration =
+            duration_cast<nanoseconds>(CollectionClock::now() - mutator_start_);
+        for(const auto &heap: young_heaps)
+            sample.young_allocated_bytes += heap->bytes_used();
+        for(const auto &heap: stable_heaps)
+            sample.stable_allocated_bytes += heap->allocated_bytes();
+        sample.stable_allocated_bytes -=
+            collection_statistics().total.stable_allocated_bytes;
+
+#if CLOVERVM_VERIFY_REMEMBERED_SETS
+        // Inspect the original graph outside the measured collector interval.
+        verify_remembered_sets();
+#endif
+        auto start = CollectionClock::now();
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        if(kind == CollectionKind::Minor)
+        {
+            auto before = old_heap.bytes_used();
+            run_minor_collection(start);
+            sample.promoted_bytes = old_heap.bytes_used() - before;
+        }
+        else
+#endif
+        {
+            assert(kind == CollectionKind::Full);
+            run_full_collection(sample, start);
+            sample.old_copied_bytes =
+                old_heap.bytes_used() - sample.promoted_bytes;
+        }
+        sample.collection_duration =
+            duration_cast<nanoseconds>(CollectionClock::now() - start);
+        sample.old_bytes_after = old_heap.bytes_used();
+        for(const auto &heap: stable_heaps)
+            sample.stable_bytes_after += heap->bytes_used();
+        collection_policy_.completed(sample);
+        mutator_start_ = CollectionClock::now();
+    }
+
     void VirtualMachine::complete_safepoint()
     {
         auto kind = collection_policy_.select(safepoint_requests_);
         // Consume this poll's reasons before any new requests can be posted.
         clear_safepoint_request();
         if(kind)
-        {
-#if CLOVERVM_VERIFY_REMEMBERED_SETS
-            // Inspect the original graph before resetting membership or
-            // forwarding.
-            verify_remembered_sets();
-#endif
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
-            if(*kind == CollectionKind::Minor)
-                run_minor_collection();
-            else
-#endif
-            {
-                assert(*kind == CollectionKind::Full);
-                run_full_collection();
-                // Only a full sweep restores the shared allocation budget.
-                collection_policy_.completed_full();
-            }
-        }
+            collect(*kind);
         if(fire_every_safepoint_for_testing())
         {
             request_collection(CollectionKind::Full);

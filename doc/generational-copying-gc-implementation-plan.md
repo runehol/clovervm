@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | Collection scheduling, remembered coverage and the transition from full moving GC to generational GC |
 | Owning layers | Allocators report pressure, the GC policy selects work, the VM manages spaces and the collector repairs references |
-| Validated against | Stage 10b runtime at `07e8b9e8` (2026-12-19) |
+| Validated against | Stage 10b.1 accounting based on `14ad7d8a` (2026-12-19) |
 | Supersedes | N/A |
 
 ## Current Stopping Point and Forward Route
@@ -16,9 +16,8 @@
 `vm.request_collection(CollectionKind::Minor)` to request one at the next
 committed safepoint. Pressure and explicit full requests take precedence.
 Ordinary builds, Python `gc.collect()` and forced reclamation still use full
-collections. The next step is to implement
-[pressure accounting and collection statistics](#10b1-pressure-accounting-and-collection-statistics)
-before automatic scheduling.
+collections. Both builds record [collection statistics](#10b1-pressure-accounting-and-collection-statistics).
+The next step is [automatic generational scheduling](#10c-enable-generational-scheduling).
 
 | Already in the VM | Evidence |
 |---|---|
@@ -145,8 +144,8 @@ the frame before entering `complete_safepoint()` under `NoActiveThreadScope`.
 The VM runs at most one collection. In
 [`complete_safepoint()`](../src/runtime/virtual_machine.cpp) the policy
 selects work first. If enabled, the verifier checks the original graph before
-either collector runs. Stage 10b calls `completed_full()` only on the full
-path. Stage 10b.1 replaces it with one `completed(sample)` call per collection.
+either collector runs. The VM consumes served actions before tracing and
+calls `completed(sample)` once per collection.
 
 Keep minor dispatch out of full-only builds. A bare poll returns
 `std::nullopt` from selection and leaves budgets and heaps intact. Clear
@@ -264,29 +263,22 @@ subsequent full collection to distinguish conservative retention from a leak.
 
 ### 10b.1. Pressure accounting and collection statistics
 
-Known limitation of explicit VM minors until this slice lands. The
-[bump heap constructor](../src/memory/bump_heap.cpp) charges the first
-slab for each rebuilt nursery cursor. If that charge crosses the shared
-threshold during a minor, clearing the serviced safepoint actions can lose
-the new request. The counter then stays above the threshold and subsequent
-charges cannot trigger another crossing.
-
-Follow the [accounting contract](generational-copying-gc.md#stage-10b1-accounting-contract)
-in three commits. Keep the shared 4 MiB slab budget and existing collection
-selection. Statistics are always on in both builds. Leave automatic scheduling,
-adaptive limits and Python-visible statistics outside this stage.
+The [accounting contract](generational-copying-gc.md#stage-10b1-accounting-contract)
+keeps the shared 4 MiB slab budget and existing collection selection.
+Statistics are always on in both builds. Automatic scheduling, adaptive
+limits and Python-visible statistics remain outside this stage.
 
 #### 10b.1a. Correct pressure accounting
 
-- [ ] In [VM safepoint completion](../src/runtime/virtual_machine.cpp),
+- [x] In [VM safepoint completion](../src/runtime/virtual_machine.cpp),
   select work and clear the serviced actions before collector work while
   requesters are quiescent. Preserve later requests and forced rearming.
-- [ ] Release all young slabs, then call `BumpHeap::reset_after_collection()`
+- [x] Release all young slabs, then call `BumpHeap::reset_after_collection()`
   on live heaps. Skip only the replacement slab charge. Preserve the shared
   counter through minors and reset on full completion.
-- [ ] In [VM minor tests](../tests/test_gc_minor_collection.cpp), start one
+- [x] In [VM minor tests](../tests/test_gc_minor_collection.cpp), start one
   slab below the threshold with one and multiple live threads. Repeated
-  empty minors must leave stable charges intact and post no pressure.
+  minors must leave stable charges intact and post no pressure.
   The next real expansion must trigger a full collection. Verify a new
   request posted during collection survives until the next poll. Cover
   new-thread charges, disabled budgets and rearming in
@@ -294,27 +286,27 @@ adaptive limits and Python-visible statistics outside this stage.
 
 #### 10b.1b. Measure heap occupancy
 
-- [ ] Promote `BumpHeap::bytes_reserved_for_testing()` to `bytes_used()`
+- [x] Promote `BumpHeap::bytes_reserved_for_testing()` to `bytes_used()`
   and migrate callers. Keep the bump allocation fast path unchanged.
-- [ ] Add cumulative allocated and retired stride bytes to each stable heap.
+- [x] Add cumulative allocated and retired stride bytes to each stable heap.
   Derive occupancy by subtraction. Account for dead slots during sweep
   before returning empty slabs. Keep one local increment per allocation.
-- [ ] Extend [heap tests](../tests/test_heap.cpp) with alignment, slab
+- [x] Extend [heap tests](../tests/test_heap.cpp) with alignment, slab
   rollover, oversized allocations, stable size classes, partial and empty
   sweeps and hole reuse. Cross-check occupancy against the stable bitmaps.
 
 #### 10b.1c. Record collection samples
 
-- [ ] Define [CollectionSample and CollectionStatistics](generational-copying-gc.md#collection-samples)
-  in `src/gc/collection_statistics.h`. Give the policy bounded totals overall
+- [x] Define [CollectionSample and CollectionStatistics](generational-copying-gc.md#collection-samples)
+  in [collection_statistics.h](../src/gc/collection_statistics.h). Give the policy bounded totals overall
   and by kind, plus the latest sample. Route both paths through
   `completed(sample)`. Keep the pressure rules from 10b.1a.
-- [ ] At VM collection entry, snapshot allocation across live and retired
+- [x] At VM collection entry, snapshot allocation across live and retired
   heaps. Measure mutator and collector intervals separately. Exclude
   verification and test observers. Record promotions from old heap growth
   on minors and young-source copies on full collections. Sample occupancy
   after retirement and sweep.
-- [ ] Check exact byte totals across minors interleaved with full collections.
+- [x] Check exact byte totals across minors interleaved with full collections.
   Include shared survivors, dead young objects, old survivors copied again,
   retired threads, stable reuse and empty collections. Verify bare polls
   produce no samples and coalesced requests produce one. Check duration
