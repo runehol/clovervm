@@ -35,6 +35,7 @@
 #include "builtin_types/tuple.h"
 #include "builtin_types/tuple_iterator.h"
 #include "builtin_types/unicode.h"
+#include "builtin_types/weak_reference.h"
 #include "builtin_types/zip.h"
 #include "bytecode/code_object.h"
 #include "bytecode/code_object_builder.h"
@@ -243,9 +244,9 @@ namespace cl
                              make_string_list(vm, {L""}));
         install_module_value(vm, sys_module, L"warnoptions",
                              make_string_list(vm, {}));
-        install_module_value(
-            vm, sys_module, L"builtin_module_names",
-            make_string_tuple(vm, {L"builtins", L"sys", L"_io", L"_random"}));
+        install_module_value(vm, sys_module, L"builtin_module_names",
+                             make_string_tuple(vm, {L"builtins", L"sys", L"_io",
+                                                    L"_random", L"_weakref"}));
         install_module_value(vm, sys_module, L"byteorder",
                              make_string_value(vm, sys_byteorder_name()));
         install_module_value(vm, sys_module, L"copyright",
@@ -1531,6 +1532,7 @@ namespace cl
         register_builtin_class(make_buffered_io_base_class(this));
         register_builtin_class(make_file_io_class(this));
         register_builtin_class(make_random_engine_class(this));
+        register_builtin_class(make_weak_reference_class(this));
         register_builtin_class(make_unsupported_operation_class(this));
 
         install_object_class_methods(this);
@@ -1859,6 +1861,10 @@ namespace cl
             install_implementation_binding(
                 get_or_create_interned_string_value(entry.first),
                 Value::from_oop(thread->class_for_native_layout(entry.second)));
+        install_implementation_binding(
+            get_or_create_interned_string_value(L"_clover_weakref_type"),
+            Value::from_oop(thread->class_for_native_layout(
+                NativeLayoutId::WeakReference)));
         install_io_base_helpers(this, implementation_module);
         install_unicode_error_helpers(this, implementation_module);
         install_bytearray_helpers(this, implementation_module);
@@ -2016,6 +2022,7 @@ namespace cl
         install_tuple_python_methods(this, implementation_module);
         install_enumerate_python_methods(this, implementation_module);
         install_bound_method_class_methods(this, implementation_module);
+        install_weak_reference_methods(this, implementation_module);
         install_static_method_python_methods(this, implementation_module);
         install_property_python_methods(this, implementation_module);
         install_zip_python_methods(this, implementation_module);

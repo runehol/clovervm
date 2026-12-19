@@ -682,14 +682,14 @@ descriptors for non-fixed names as long as observable lookup and
 
 When a fresh, unflagged attribute is added to an ordinary instance or
 module, its new Shape records the inverse delete transition in its
-transition table. That entry uses the weak predecessor link as its target.
+transition table. That entry holds a strong reference to the source Shape.
 
 ### Deletion
 
 When deleting a present attribute:
 
 1. Search the transition table for this attribute's delete transition.
-   Use its target Shape if it is still live. If this reverses an add,
+   If found, use its target Shape. If this reverses an add,
    the next add can reuse the original forward transition and slot.
 2. Otherwise, build a new Shape and copy the remaining present
    descriptors in order. A stable-slot descriptor moves to the latent

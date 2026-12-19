@@ -64,6 +64,7 @@ namespace cl
         ClassMethod,
 
         RandomEngine,
+        WeakReference,
 
         Count,
     };

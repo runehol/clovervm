@@ -53,6 +53,7 @@ target_sources(test_clovervm PRIVATE
 	test_builtin_class_roots.cpp
 	test_strong_reference_slots.cpp
 	test_weak_reference_processing.cpp
+	test_weakref.cpp
 	test_import_system.cpp
 	test_aarch64_assembler.cpp
 	test_aarch64_allocation_constraints.cpp

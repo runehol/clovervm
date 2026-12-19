@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Shape transitions and inline caches use strong slots. Isolated fixtures exercise weak repair. |
+| Implementation | Full collections repair `WeakReference` targets. Shape transitions and inline caches use strong slots. |
 | Scope | Enumerated weak repair units, early resolution, exact-unit deferral, and coordinated payload invalidation |
 | Owning layers | Layout/cache code enumerates units and owns reset semantics; the generic collector owns resolution phase and deferred scheduling |
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
@@ -161,6 +161,11 @@ populated code objects expose no weak units.
 The [strong slot visitor](../src/bytecode/code_object_strong_slots.h) scans
 active managed fields in all eight cache families. Cache invalidation,
 replacement and clearing still control the lifetime of native payloads.
+
+[WeakReference](../src/builtin_types/weak_reference.cpp) binds one unit to
+the destination object's `target_` field. A null field is already complete.
+The resolver forwards a live target or clears a dead one without calling
+Python. Only a successful user hash is cached, independently of repair.
 
 ### Historical verification before the tracing cutover
 

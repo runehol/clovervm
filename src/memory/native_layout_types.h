@@ -23,6 +23,7 @@
 #include "builtin_types/string_iterator.h"
 #include "builtin_types/tuple.h"
 #include "builtin_types/tuple_iterator.h"
+#include "builtin_types/weak_reference.h"
 #include "builtin_types/zip.h"
 #include "bytecode/code_object.h"
 #include "compiler/scope.h"

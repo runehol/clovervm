@@ -369,6 +369,24 @@ namespace cl
                 CL_TRY(publish_module(thread, name, module));
                 return module.raw_value();
             }
+            else if(spec.name == L"_weakref")
+            {
+                StackRoot<TValue<ModuleObject>> module(
+                    thread,
+                    create_module_from_spec(thread, spec, name.value()));
+                (void)module.extract()->delete_own_property(
+                    thread, interned_string(thread, L"__file__"));
+                for(const wchar_t *alias: {L"ref", L"ReferenceType"})
+                {
+                    CL_TRY(module.extract()->set_own_property(
+                        thread,
+                        machine->get_or_create_interned_string_value(alias),
+                        Value::from_oop(thread->class_for_native_layout(
+                            NativeLayoutId::WeakReference))));
+                }
+                CL_TRY(publish_module(thread, name, module.borrow()));
+                return module.raw_value();
+            }
             else if(spec.name == L"_random")
             {
                 StackRoot<TValue<ModuleObject>> random(

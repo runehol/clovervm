@@ -2054,3 +2054,27 @@ def _clover_float_fromhex(cls, string, /):
     if cls is float:
         return value
     return cls(value)
+
+
+def _clover_weakref_eq(self, other, /):
+    if not isinstance(self, _clover_weakref_type):
+        raise TypeError("weakref.__eq__ expects a weak reference receiver")
+    if not isinstance(other, _clover_weakref_type):
+        return NotImplemented
+    left = self()
+    right = other()
+    if left is None or right is None:
+        return self is other
+    return left == right
+
+
+def _clover_weakref_ne(self, other, /):
+    if not isinstance(self, _clover_weakref_type):
+        raise TypeError("weakref.__ne__ expects a weak reference receiver")
+    if not isinstance(other, _clover_weakref_type):
+        return NotImplemented
+    left = self()
+    right = other()
+    if left is None or right is None:
+        return self is not other
+    return left != right
