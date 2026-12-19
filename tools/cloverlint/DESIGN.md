@@ -396,11 +396,12 @@ requires a store to a traced slot.
 Stage 5a checks direct assignments to `Member` and `MemberHeapPtr` fields,
 including wrapper copies. The constructor's own initialization is private.
 Stores through another receiver during construction still need proof.
-The analysis models the proposed allocator guarantee even while the runtime
-checks are empty. It uses today's nursery route for movable types and both
-placements when routing is unknown. If that route changes, update this
-classification with the allocator. A missing trait on a known heap class
-uses the proposed default. Unknown concrete types get no such guarantee.
+The check recognizes the six ordinary allocation factories on
+[`ThreadState`](../../src/runtime/thread_state.h) and the namespace wrappers
+`cl::make_internal_raw` and `cl::make_object_value`. Movable types use the
+nursery. Unknown placement allows both routes. A missing trait on a known
+heap class uses the allocator default. Unknown concrete types get no such
+guarantee.
 
 Stage 5b.1 recognizes the two-argument `cl::ensure_write_barrier` on
 `this` and tracked local pointers, including parameters. The guarantee
@@ -441,10 +442,9 @@ alone supplies no owner proof. Use the embedded helper contract above.
 
 For elements, recognize managed array fields in heap types declaring
 dynamic SMI or property-count spans. The static `ValueArray::storage_data`
-overload takes the backing as its argument. Instance storage accessors
-in `ValueArray` and `HeapPtrArray` return traced storage with an unknown
-backing identity. A bare `Value *` and raw byte storage supply no such
-evidence.
+overload supplies the backing explicitly. The check does not infer traced
+storage from instance array accessors, bare `Value *` pointers or raw byte
+storage.
 
 Follow pointer copies, casts between pointers, address arithmetic,
 indexing and pointer-to-member expressions (`.*` and `->*`). For a
@@ -468,15 +468,9 @@ the overflow object owns the slots. When the two paths join, the pointer
 still reaches traced storage but loses its owner identity. Branch-local
 barriers can therefore be insufficient to prove a shared store safe.
 
-The [extension handle cursors](../../src/api/extension_handle.h)
-`clover_context::handle_chunk_next` and `handle_chunk_end` start in frame
-roots and can advance into heap chunks. Treat both as potentially traced,
-including a slot selected with post-increment. This can warn on a store
-that happens to target a frame. For a local `Value`, assigning `as.ptr`
-replaces its generation facts with those of the assigned pointer.
-[Linking a chunk](../../src/api/extension_handle.cpp) is safe because a
-stable `HandleChunk` cannot be young. Storing an arbitrary handle value
-has no such guarantee.
+[Extension handle cursors](../../src/api/extension_handle.h) can point
+into frame roots or heap chunks. Stores through these cursors are outside
+the check's coverage.
 
 ### Generation and identity tracking
 
@@ -517,6 +511,13 @@ independently. If nursery placement is possible, the child may be young.
 A conditional barrier for that child proves only the pair safe unless a
 separate fact establishes `Young`.
 
+Assigning `as.ptr` on a local `Value` replaces its generation facts with
+those of the assigned pointer. The barrier check recognizes immediate
+factories, immortal allocation and interning. It makes no generation
+assumption about `sys_module()` or `imported_modules()`. The
+[reference validity check](#non-moving-results) tracks their stability
+separately.
+
 An immortal object can own a young edge. Its address stability says
 nothing about its fields. Copies can carry generation facts, but a
 subsequent barrier only proves safety for the checked bindings.
@@ -542,10 +543,11 @@ to the following effects.
   store against the same owner and converted child. Recognize explicit
   helper contracts. Do not infer effects from arbitrary function names.
 
-When a check may record an owner, conservatively treat every other
-tracked identity that may be `Old` as a possible alias. Add
-`OldRemembered` to its possibilities and retain `Old`. A possible alias
-inherits neither an owner-wide guarantee nor a safe pair.
+Update only the checked binding. Another binding may alias the same
+object, but its existing `Old` possibility already requires a barrier.
+Adding `OldRemembered` alongside `Old` would leave that obligation
+unchanged. A possible alias inherits neither an owner-wide guarantee
+nor a safe pair.
 
 At joins, union possible states and intersect guaranteed pairs after
 matching identities on incoming edges. Iterate loop backedges to a fixed
@@ -790,15 +792,13 @@ implemented checks and their assumptions.
 - [x] 5d.6. Check member pointers, aggregate construction, `memcpy` and
       `memmove`. Exclude raw byte destinations and proven empty copies.
 - [x] 5d.7. Model inline and overflow properties with conservative joins.
-- [x] 5d.8. Recognize extension handle cursors and test stable links
-      against movable and unknown children.
 - [x] Compare the barrier-only VM scan with the previous 41 store sites.
 
 At `fbc01112`, the write-barrier check reported 656 warnings at 44 distinct
 source locations across 155 VM C++ translation units. All previous
 locations remained. The three additions were handle allocation, inline
 property initialization and the joined inline/overflow property store.
-Each location still needs individual triage.
+That historical scan included the since-retired handle cursor rule.
 
 The scan excluded assembly inputs. For Clang 23 template deduction,
 the compilation commands for `aarch64_assembler.cpp` and

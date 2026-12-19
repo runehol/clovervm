@@ -70,10 +70,15 @@ namespace cl
     struct ThreadState
     {
         template <class T> T *make_internal_raw();
+        template <class T> T *make_object_raw();
     };
+    template <class T> T *make_internal_raw();
+    template <class T> T *make_object_raw();
     struct VirtualMachine
     {
         String *get_or_create_interned_string_raw();
+        Node *sys_module();
+        Node *imported_modules();
     };
 
     void leaf(Node *owner, Node *child, Value v)
@@ -99,6 +104,16 @@ namespace cl
         Plain stack{v};
         stack.value = v;
         (void) noexcept(owner->value = v);
+    }
+
+    void allocation_contracts(ThreadState *thread, VirtualMachine *vm,
+                              Node *owner, Node *child)
+    {
+        thread->make_object_raw<Nursery>()->next = child;
+        make_internal_raw<Nursery>()->next = child;
+        make_object_raw<Nursery>()->next = child;  // warn
+        owner->next = vm->sys_module();            // warn
+        owner->next = vm->imported_modules();      // warn
     }
 
     void placement(ThreadState *thread, VirtualMachine *vm, Node *owner,

@@ -24,6 +24,7 @@ namespace cloverlint
     ReferenceKind classify(clang::QualType type);
     bool is_heap_object(const clang::CXXRecordDecl *record);
     bool returns_array_storage(const clang::CallExpr *call);
+    bool has_stable_factory_result(const clang::CallExpr *call);
     bool has_stable_result(const clang::CallExpr *call);
     const clang::Expr *identity_source(const clang::CallExpr *call);
     bool is_snapshot_expression(const clang::Expr *expr);
