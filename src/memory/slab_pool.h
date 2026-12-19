@@ -38,7 +38,7 @@ namespace cl
     private:
         static_assert(DefaultAllocationBudget % DefaultSlabSize == 0);
         static constexpr size_t EmptySlabCacheCapacity =
-            DefaultAllocationBudget / DefaultSlabSize;
+            4 * DefaultAllocationBudget / DefaultSlabSize;
 
         void erase_slab_locked(SlabAllocator *slab);
         void cache_empty_slab_locked(SlabAllocator *slab);

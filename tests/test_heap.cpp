@@ -848,9 +848,9 @@ TEST(SlabPool, ImmortalConstructionCanAllocateAnImmortalObject)
     EXPECT_TRUE(object->nested->is_non_moving());
 }
 
-TEST(SlabPool, CachesOneAllocationBudgetAndEvictsOldestSlab)
+TEST(SlabPool, CachesFourAllocationBudgetsAndEvictsOldestSlab)
 {
-    constexpr size_t capacity = DefaultAllocationBudget / DefaultSlabSize;
+    constexpr size_t capacity = 4 * DefaultAllocationBudget / DefaultSlabSize;
     SlabPool pool;
     std::array<SlabAllocator *, capacity + 1> slabs;
     for(auto &slab: slabs)
