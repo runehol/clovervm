@@ -134,15 +134,14 @@ clears the weak alias, retires all five remaining objects and empties the heap.
 
 The [accepted young protocol](../proofs/gc/young-weak.md) records an old
 owner on either a strong or weak store to a young target. A weak-only store
-must trigger inspection without keeping the target alive. The runtime store
-paths are still unwired.
+must trigger inspection without keeping the target alive.
 
-**Decision.** Keep one remembered-owner set. Record stores to
-`Shape::previous_shape` as weak edges. Under tracing, cache population and
+**Decision.** Keep one remembered-owner set. Shape transitions are
+strong. Under tracing, cache population and
 replacement are strong stores by the owning `CodeObject`.
 
 **Close when** remembered coverage agrees with an exhaustive scan. Across
-successive minors, clear a weak-only predecessor, repair one kept alive by
+successive minors, clear a weak-only target, repair one kept alive by
 another root and preserve a young target reachable only through a live cache.
 
 ## 6. Retire remembered owners during full collection
@@ -160,8 +159,7 @@ that repeated young stores to the reused slot yield one record.
 
 A populated cache keeps its guard live. Code objects no longer publish weak cache units.
 Plan cleanup remains part of replacement, clearing and owner teardown.
-Retain the generic [weak repair protocol](gc-weak-repair-units.md) for shape
-predecessors and future weak layouts.
+Retain the generic [weak repair protocol](gc-weak-repair-units.md) for future weak layouts.
 
 ## 8. Finish native teardown before slot reuse
 

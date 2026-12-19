@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Full moving collections repair shape predecessors. Inline caches use strong slots. Runtime weak remembered sets are pending. |
+| Implementation | Shape transitions and inline caches use strong slots. Isolated fixtures exercise weak repair. |
 | Scope | Enumerated weak repair units, early resolution, exact-unit deferral, and coordinated payload invalidation |
 | Owning layers | Layout/cache code enumerates units and owns reset semantics; the generic collector owns resolution phase and deferred scheduling |
 | Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
@@ -19,7 +19,7 @@ The [tracing cache decision](generational-copying-gc.md#inline-cache-references)
 supersedes weak repair for inline caches in both the VM and the isolated
 collector. Cache examples below illustrate the former protocol. Keep the
 generic resolver, exact-unit deferral and coordinated reset semantics.
-`Shape::previous_shape` remains a concrete weak unit in the tracing build.
+Shape transitions also use strong slots, including inverse deletes.
 
 The separate [Lean weak-unit model](../proofs/gc/weak-repair.md) proves the
 full-selection resolver/scheduling protocol and a representative multi-field
@@ -156,9 +156,8 @@ owner-wide repair hook without growing the descriptor. Layouts without weak
 units do not invoke the visitor. `CloverHeapAdapter::visit_weak_units()` delegates
 to this common entry point during full collections.
 
-`Shape` enumerates one unit for its `previous_shape` field. The
-[layout tests](../tests/test_weak_reference_processing.cpp) verify deferral
-without mutation and check that populated code objects expose no weak units.
+The [layout tests](../tests/test_weak_reference_processing.cpp) check that
+populated code objects expose no weak units.
 The [strong slot visitor](../src/bytecode/code_object_strong_slots.h) scans
 active managed fields in all eight cache families. Cache invalidation,
 replacement and clearing still control the lifetime of native payloads.

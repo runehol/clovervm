@@ -863,11 +863,6 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     cl::ThreadState &thread = *context.thread();
     cl::ThreadState::ActivationScope activation(&thread);
 
-    cl::StackHeapRoot<cl::CodeObject> program(&thread,
-                                              context.compile_file(L"42\n"));
-    ASSERT_NE(nullptr, program.get());
-    ASSERT_FALSE(vm.clover_function_entry_adapter(&thread, 0).has_exception());
-
     cl::TValue<cl::String> class_name =
         vm.get_or_create_interned_string_value(L"ShapeTrace");
     cl::ClassObject *cls = thread.make_internal_raw<cl::ClassObject>(
@@ -878,7 +873,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     cl::TValue<cl::String> added_name =
         thread.make_object_value<cl::String>(L"trace-added");
     cl::Shape *ancestor = thread.make_internal_raw<cl::Shape>(
-        cl::TValue<cl::ClassObject>::from_oop(cls), nullptr, 0, 0, 2,
+        cl::TValue<cl::ClassObject>::from_oop(cls), 0, 0, 2,
         cl::shape_flag(cl::ShapeFlag::None), 0);
     cl::Shape *predecessor = ancestor->derive_transition(
         &thread, latent_name, cl::ShapeTransitionVerb::Add,
@@ -887,7 +882,6 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
         &thread, latent_name, cl::ShapeTransitionVerb::Delete);
     cl::Shape *successor = middle->derive_transition(
         &thread, added_name, cl::ShapeTransitionVerb::Add);
-    ASSERT_EQ(predecessor, middle->get_previous_shape());
     ASSERT_TRUE(
         middle->lookup_descriptor_including_latent(latent_name).is_latent());
     ASSERT_TRUE(
@@ -895,71 +889,32 @@ TEST(GCCloverHeapAdapter, SafepointTracesShapeTransitions)
     ASSERT_EQ(successor, middle->lookup_transition(
                              added_name, cl::ShapeTransitionVerb::Add));
 
-    // Stack roots are visited newest first. The FIFO scan encounters
-    // middle's weak backlink before the ancestor's strong transition.
-    cl::StackHeapRoot<cl::Shape> ancestor_root(&thread, ancestor);
-    cl::StackHeapRoot<cl::Shape> cell(&thread, middle);
-    struct Observation
-    {
-        cl::Shape *middle;
-        cl::ClassObject *cls;
-        cl::TValue<cl::String> latent_name;
-        cl::TValue<cl::String> added_name;
-        cl::Shape *successor;
-        cl::Shape *predecessor;
-        bool retained = true;
-        unsigned polls = 0;
-    } observation{middle, cls, latent_name, added_name, successor, predecessor};
-    vm.set_safepoint_trace_observer_for_testing(
-        [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
-            auto &state = *static_cast<Observation *>(opaque);
-            ++state.polls;
-            EXPECT_TRUE(marks.is_marked(state.middle));
-            state.cls = static_cast<cl::ClassObject *>(
-                cl::test::trace_survivor(marks, state.cls));
-            ASSERT_NE(nullptr, state.cls);
-            EXPECT_EQ(state.cls, state.middle->get_class());
-            EXPECT_TRUE(marks.is_marked(state.successor));
-            // Follow both names before the source heap is retired. Only the
-            // shape graph should keep these non-interned strings alive.
-            cl::HeapObject *latent =
-                cl::test::trace_survivor(marks, state.latent_name.extract());
-            cl::HeapObject *added =
-                cl::test::trace_survivor(marks, state.added_name.extract());
-            state.latent_name = state.middle->get_property_name(0);
-            state.added_name = state.successor->get_property_name(0);
-            ASSERT_NE(nullptr, latent);
-            ASSERT_NE(nullptr, added);
-            ASSERT_EQ(latent, state.latent_name.extract());
-            ASSERT_EQ(added, state.added_name.extract());
-            EXPECT_EQ(state.retained, marks.is_marked(state.predecessor));
-            EXPECT_EQ(state.retained ? state.predecessor : nullptr,
-                      state.middle->get_previous_shape());
-            EXPECT_EQ(state.middle, state.successor->get_previous_shape());
-            EXPECT_TRUE(
-                state.middle
-                    ->lookup_descriptor_including_latent(state.latent_name)
-                    .is_latent());
-            EXPECT_EQ(state.successor,
-                      state.middle->lookup_transition(
-                          state.added_name, cl::ShapeTransitionVerb::Add));
-        },
-        &observation);
-    auto check_at_poll = [&] {
-        observation.polls = 0;
-        vm.safepoint_requests().request(cl::SafepointAction::Collection);
-        EXPECT_EQ(cl::Value::from_smi(42),
-                  thread.run_clovervm_code_object(program.get()));
-        EXPECT_GT(observation.polls, 0u);
-        EXPECT_EQ(middle, cell.get());
-    };
-    check_at_poll();
-    ancestor_root = nullptr;
-    observation.retained = false;
-    // Observe the cleared backlink while the dead predecessor still exists.
-    check_at_poll();
-    vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
-    EXPECT_EQ(nullptr, middle->get_previous_shape());
+    // Only the inverse delete transition keeps middle reachable.
+    cl::StackHeapRoot<cl::Shape> cell(&thread, successor);
+    ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+        EXPECT_FALSE(marks.is_marked(predecessor));
+        ASSERT_TRUE(marks.is_marked(middle));
+        ASSERT_TRUE(marks.is_marked(successor));
+        EXPECT_EQ(cl::test::trace_survivor(marks, cls), middle->get_class());
+        // Only the shape graph keeps these non-interned strings alive.
+        auto latent = middle->get_property_name(0);
+        auto added = successor->get_property_name(0);
+        EXPECT_EQ(cl::test::trace_survivor(marks, latent_name.extract()),
+                  latent.extract());
+        EXPECT_EQ(cl::test::trace_survivor(marks, added_name.extract()),
+                  added.extract());
+        EXPECT_TRUE(
+            middle->lookup_descriptor_including_latent(latent).is_latent());
+        EXPECT_EQ(middle, successor->lookup_transition(
+                              added, cl::ShapeTransitionVerb::Delete));
+        EXPECT_EQ(successor, middle->lookup_transition(
+                                 added, cl::ShapeTransitionVerb::Add));
+    }));
+    cell = nullptr;
+    ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+        EXPECT_FALSE(marks.is_marked(middle));
+        EXPECT_FALSE(marks.is_marked(successor));
+    }));
 }
 
 TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
@@ -1177,7 +1132,7 @@ TEST(GCCloverHeapAdapter, OverflowGrowthTracesLastSlotBeyondUint16)
     // chain.
     auto grow = [&](int32_t frontier) {
         auto *shape = thread->make_internal_raw<Shape>(
-            TValue<ClassObject>::from_oop(cls), nullptr, frontier, 0, 0,
+            TValue<ClassObject>::from_oop(cls), frontier, 0, 0,
             shape_flag(ShapeFlag::None), 0);
         instance.extract()->set_shape(thread, shape);
         return instance.extract()->overflow_storage.get();

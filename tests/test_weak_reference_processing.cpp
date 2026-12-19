@@ -64,8 +64,8 @@ namespace
             context.vm().get_or_create_interned_string_value(L"new"),
             Value::None())};
         Shape *old_shape{thread->make_internal_raw<Shape>(
-            TValue<ClassObject>::from_oop(context.vm().object_class()), nullptr,
-            0, 0, 0, mutable_attribute_shape_flags(), 0)};
+            TValue<ClassObject>::from_oop(context.vm().object_class()), 0, 0, 0,
+            mutable_attribute_shape_flags(), 0)};
         Shape *new_shape{old_shape->clone_with_flags(old_shape->flags())};
         Shape *old_next{old_shape->clone_with_flags(old_shape->flags())};
         Shape *new_next{old_shape->clone_with_flags(old_shape->flags())};
@@ -431,69 +431,6 @@ TEST_F(WeakReferenceProcessing,
         ADD_FAILURE() << "layout with no weak callback reached resolver";
         return nullptr;
     });
-}
-
-TEST_F(WeakReferenceProcessing,
-       ShapeBackLinkIsRepairedOrClearedWithoutOwnership)
-{
-    auto name = context.vm().get_or_create_interned_string_value(L"x");
-    Shape *child =
-        old_shape->derive_transition(thread, name, ShapeTransitionVerb::Add);
-    repair_late_units(child,
-                      [&](HeapObject *object) { return resolve(object); });
-    EXPECT_EQ(new_shape, child->get_previous_shape());
-    EXPECT_EQ(new_shape,
-              child->lookup_transition(name, ShapeTransitionVerb::Delete));
-    repair_late_units(
-        child, [&](HeapObject *object) { return resolve(object, true); });
-    EXPECT_EQ(old_shape, child->get_previous_shape());
-    repair_late_units(child, [&](HeapObject *object) -> HeapObject * {
-        EXPECT_EQ(old_shape, object);
-        return nullptr;
-    });
-    EXPECT_EQ(nullptr, child->get_previous_shape());
-    repair_late_units(child, [&](HeapObject *) -> HeapObject * {
-        ADD_FAILURE() << "cleared back-link reached resolver";
-        return nullptr;
-    });
-    EXPECT_EQ(nullptr,
-              child->lookup_transition(name, ShapeTransitionVerb::Delete));
-    Shape *fallback =
-        child->derive_transition(thread, name, ShapeTransitionVerb::Delete);
-    EXPECT_EQ(child, fallback->get_previous_shape());
-    EXPECT_FALSE(fallback->resolve_present_property(name).is_found());
-    EXPECT_EQ(fallback,
-              child->lookup_transition(name, ShapeTransitionVerb::Delete));
-}
-
-TEST_F(WeakReferenceProcessing, InlineCachesExposeNoWeakUnits)
-{
-    populate();
-    EXPECT_TRUE(units().empty());
-}
-
-TEST_F(WeakReferenceProcessing, ShapeBacklinkCanBeDeferredWithoutMutation)
-{
-    auto name = context.vm().get_or_create_interned_string_value(L"pending");
-    Shape *child =
-        old_shape->derive_transition(thread, name, ShapeTransitionVerb::Add);
-    std::vector<WeakRepairUnit> enumerated;
-    visit_weak_reference_units(
-        child, [&](WeakRepairUnit unit) { enumerated.push_back(unit); });
-    ASSERT_EQ(1u, enumerated.size());
-    size_t calls = 0;
-    EXPECT_EQ(gc::WeakRepairResult::Pending,
-              enumerated[0].try_repair([&](HeapObject *object) {
-                  ++calls;
-                  EXPECT_EQ(old_shape, object);
-                  return WeakResolution::pending();
-              }));
-    EXPECT_EQ(1u, calls);
-    EXPECT_EQ(old_shape, child->get_previous_shape());
-    EXPECT_EQ(gc::WeakRepairResult::Complete,
-              enumerated[0].try_repair(
-                  [](HeapObject *) { return WeakResolution::dead(); }));
-    EXPECT_EQ(nullptr, child->get_previous_shape());
 }
 
 TEST_F(WeakReferenceProcessing, LayoutWithoutWeakUnitsDoesNotInvokeVisitor)

@@ -71,7 +71,7 @@ owner scanner must not recursively enumerate them.
 | `jit::JitCodeObject` | Tagged constant-pool prefix, even though externally stored | Untagged pool suffix, code slice, executable addresses and frame metadata are not managed edges |
 | `ValidityCell` | No references | Valid bit and dependency-mutability enum only. A populated cache retains its cell even after invalidation. |
 | `Scope` | Parent scope, raw name-table/index backing handles, value-array name backing handle | Raw index-table elements are not references |
-| `Shape` | Class, all descriptor names including latent ones, transition names and explicitly stored successor shapes in native vector storage | `previous_shape` is weak, including when a transition uses it as a fallback. Descriptor location and flag records are scalar. |
+| `Shape` | Class, all descriptor names including latent ones, transition names and all targets including inverse deletes in native vector storage | Descriptor location and flag records are scalar. |
 | `OverflowSlots` | Property-counted full capacity of initialized cells | Logical size is not the scan bound; unused capacity is initialized to `not_present` |
 | `RawArrayBacking` | No references | Opaque byte payload; `storage_bytes` records its storage extent |
 | `ValueArrayBacking` | Recorded Value-cell extent | Cells include compound entry records |
@@ -91,9 +91,6 @@ the active managed fields for tracing. The
 writable slots on each reachable code object. Code objects emit no weak
 cache units. Expanded-call keyword names are scanned once as owned fields.
 
-[`Shape::visit_weak_reference_units`](../src/object_model/shape.cpp) exposes its
-`previous_shape` back-link as a separate unit.
-
 | Cache family | Managed components scanned strongly under tracing |
 |---|---|
 | Attribute read | Receiver shape and lookup validity cell. `ConstantValue` adds the cached value, and `ReceiverSlot` adds the storage owner. `BindFunctionReceiver` and the descriptor reads (`DataDescriptorGet`, `NonDataDescriptorGet`, `StaticMethodGet`, `ExactPropertyGet`) add both the storage owner and the cached value or getter in `constant_or_getter`. |
@@ -111,7 +108,7 @@ The [tracing collector](../src/gc/tracing_collector.h) attempts repair while dra
 strong work. Targets outside the collection, forwarded movable targets and
 marked stationary targets resolve immediately. An unresolved target remains
 unchanged, and the driver queues its exact repair unit for a late pass. After
-strong closure, the late pass clears a still-unresolved shape predecessor.
+strong closure, the late pass reports unresolved selected targets as dead.
 The owner must stay valid through repair. Active managed cache fields
 participate in strong closure and never enter this weak repair queue.
 See the [descriptor contract](native-layout-descriptors.md).
@@ -155,7 +152,7 @@ following cases.
 - Descriptor tests distinguish allocated and copied extents for all five
   dynamic spans (`Tuple`, `Instance`, `OverflowSlots`, `ValueArrayBacking`
   and `HeapPtrArrayBacking`). Live tests check initialized instance slots,
-  overflow growth, list backing replacement and strong versus weak shape
+  overflow growth, list backing replacement and strong shape
   transitions. Separate object-size checks cover `BigInt`, `String`,
   `Shape` and `RawArrayBacking`.
 

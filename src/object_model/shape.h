@@ -94,24 +94,13 @@ namespace cl
             Transition(TValue<String> name, ShapeTransitionVerb verb,
                        DescriptorFlags descriptor_flags, Shape *next_shape);
 
-            static Transition delete_to_predecessor(TValue<String> name)
-            {
-                return Transition(name, ShapeTransitionVerb::Delete,
-                                  descriptor_flag(DescriptorFlag::None),
-                                  nullptr);
-            }
-
             TValue<String> get_name() const { return name.value(); }
             ShapeTransitionVerb get_verb() const { return verb; }
             DescriptorFlags get_descriptor_flags() const
             {
                 return descriptor_flags;
             }
-            Shape *resolve_target(Shape *previous_shape) const
-            {
-                Shape *target = next_shape.extract();
-                return target != nullptr ? target : previous_shape;
-            }
+            Shape *get_next_shape() const { return next_shape.extract(); }
 
             template <typename Visitor>
             void visit_strong_reference_slots(Visitor &&visitor)
@@ -124,14 +113,12 @@ namespace cl
             Member<TValue<String>> name;
             ShapeTransitionVerb verb;
             DescriptorFlags descriptor_flags;
-            // A null target denotes an inverse delete using the weak backlink.
             MemberHeapPtr<Shape> next_shape;
         };
 
-        Shape(TValue<ClassObject> class_value, Shape *previous_shape,
-              int32_t next_slot_index, uint32_t property_count,
-              uint32_t inline_slot_capacity, ShapeFlags shape_flags,
-              uint32_t present_count);
+        Shape(TValue<ClassObject> class_value, int32_t next_slot_index,
+              uint32_t property_count, uint32_t inline_slot_capacity,
+              ShapeFlags shape_flags, uint32_t present_count);
 
         static Shape *make_root_with_single_descriptor(
             TValue<ClassObject> class_value, TValue<String> name,
@@ -158,7 +145,6 @@ namespace cl
                    sizeof(Value) + sizeof(DescriptorInfo) * property_count;
         }
         static size_t allocation_size_for(TValue<ClassObject> class_value,
-                                          Shape *previous_shape,
                                           int32_t next_slot_index,
                                           uint32_t property_count,
                                           uint32_t inline_slot_capacity,
@@ -166,7 +152,6 @@ namespace cl
                                           uint32_t present_count)
         {
             (void)class_value;
-            (void)previous_shape;
             (void)next_slot_index;
             (void)inline_slot_capacity;
             (void)shape_flags;
@@ -185,7 +170,6 @@ namespace cl
             return reinterpret_cast<ClassObject *>(
                 class_value.raw_value().as.ptr);
         }
-        Shape *get_previous_shape() const;
         int32_t get_next_slot_index() const { return next_slot_index; }
         uint32_t get_inline_slot_capacity() const
         {
@@ -266,7 +250,6 @@ namespace cl
                 &descriptor_names[property_count_]);
         }
 
-        Shape *previous_shape;
         int32_t next_slot_index;
         uint32_t property_count_;
         uint32_t present_count_;
@@ -292,15 +275,10 @@ namespace cl
             {
                 transition.visit_strong_reference_slots(visitor);
             }
-            // previous_shape is non-owning; repair/clearing belongs to weak
-            // work.
         }
-        static void visit_weak_reference_units(HeapObject *obj,
-                                               WeakUnitVisitor visitor);
 
         CL_DECLARE_CUSTOM_STRONG_SLOTS(Shape);
         CL_DECLARE_NATIVE_DESTROY(Shape, destroy);
-        CL_DECLARE_VISIT_WEAK_UNITS(Shape, visit_weak_reference_units);
         CL_DECLARE_CUSTOM_OBJECT_SIZE(Shape, Shape::object_size_in_bytes);
     };
 

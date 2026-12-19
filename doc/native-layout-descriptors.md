@@ -127,7 +127,7 @@ Enumeration is not recursive. Distinct cells containing the same pointer are
 visited separately. The [strong scanner](../src/bytecode/code_object_strong_slots.h)
 visits active managed inline cache fields as required by the
 [tracing cache contract](generational-copying-gc.md#inline-cache-references).
-The shape predecessor remains weak. Native pointers such as
+Shape transition targets are strong. Native pointers such as
 CodeObject's `compilation_unit` are not heap-reference cells; roots owned by native runtime
 structures require a separate audit. Scanning alone does not imply relocation safety. The per-layout field inventory and
 remaining movement prerequisites are recorded in the
@@ -137,8 +137,8 @@ During enumeration, the visitor must keep slot storage valid and avoid
 managed allocation, safepoints, Python execution and container mutation.
 
 `visit_weak_reference_units(object, visitor)` invokes the optional descriptor
-hook. Shape exposes its weak predecessor. CodeObject caches use strong
-scanning. The isolated cache repair tests exercise weak units separately.
+hook. Shape transitions and CodeObject caches use strong scanning.
+The isolated cache repair tests exercise weak units separately.
 A borrowed `WeakResolver` reports Resolved, Pending, or Dead. Early
 repair leaves unresolved fields unchanged and defers only their exact unit;
 after strong closure, late resolution reports unforwarded source targets dead.
