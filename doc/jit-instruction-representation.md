@@ -468,7 +468,7 @@ assign a pool index or otherwise model that eventual pool.
 `GraphBuilder` and `RewriteContext` expose `retain_and_pin_value()` to
 record existing and newly created pointer constants in a session vector of
 `Value`. Duplicates are allowed. The vector does not root or pin its entries.
-Before admitting compiler safepoints, [audit compiler roots](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection),
+Before admitting compiler safepoints, [audit compiler roots](generational-copying-gc-implementation.md#full-moving-collection),
 including aliases in instruction storage.
 
 Backend or Machine-IR lowering classifies each surviving `Const`. It may encode

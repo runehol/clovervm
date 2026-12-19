@@ -11,7 +11,7 @@
 | Supersedes | N/A; proposals below require their own implementation reviews |
 
 The [main GC design](generational-copying-gc.md),
-[implementation plan](generational-copying-gc-implementation-plan.md), and
+[implementation notes](generational-copying-gc-implementation.md), and
 [layout contract](native-layout-descriptors.md) remain authoritative. This
 investigation does not change generation policy, lazy initialization, stable
 placement, tracing lifetime authority, or the managed frame contract.
@@ -23,10 +23,8 @@ to evacuate all young and old sources into a fresh old heap, repair strong and
 weak references, and sweep stable heaps. [PR #273](https://github.com/runehol/clovervm/pull/273)
 made young allocation the default for 49 of 53 registered layouts.
 
-The standalone remembered set and young-only evacuation have test coverage.
-Runtime generational barriers and minor collections are still pending. The
-[implementation plan](generational-copying-gc-implementation-plan.md#current-stopping-point-and-forward-route)
-tracks the remaining work. The preparatory checkpoints and their test results
+Generational builds now use [write barriers and nursery collections](generational-copying-gc-implementation.md#collection-modes).
+The preparatory checkpoints and their test results
 below describe the state at the time of the investigation.
 
 ## What Exists, and What It Does Not Establish
@@ -371,7 +369,7 @@ discovery or admission of oversized objects.
 
 ## Runtime Lifetime and Root Contracts
 
-The [production collector](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
+The [production collector](generational-copying-gc-implementation.md#full-moving-collection)
 runs full non-generational collections with evacuation and stable sweep. It
 completes weak repair and stable native teardown before reuse. Movable layouts
 permit byte copying and have no native destruction hook. Stage 10 will add

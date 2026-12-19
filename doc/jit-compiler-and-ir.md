@@ -1059,9 +1059,9 @@ machine-code constant pool. Graph construction and rewriting call
 The session records each `Value` until teardown. These copies provide neither
 rooting nor pinning. Core never needs machine-code pool indices.
 
-Compiler allocation may request a future safepoint. Keep compilation free of
-safepoints through publication until the [compiler root audit](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
-covers every live reference. After publication the collector visits the
+Compiler allocation may request a future safepoint. The
+[compiler root contract](generational-copying-gc-implementation.md#full-moving-collection)
+excludes safepoints through publication. After publication the collector visits the
 tagged pool prefix through the heap `JitCodeObject`. Failed compilation
 discards the temporary session and emitter storage.
 

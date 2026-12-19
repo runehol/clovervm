@@ -21,10 +21,9 @@ owners and repair surviving references before releasing moving source slabs.
 [Items 3 and 4](#3-distinguish-stable-immortal-and-moving-storage) cover
 placement and stable destinations during evacuation.
 
-**Generational rollout (stage 10).** Full collection retires remembered
-records before root discovery when `CLOVERVM_ENABLE_GENERATIONAL_GC` is enabled.
-Weak store coverage remains a prerequisite for minor collection.
-See the [implementation plan](generational-copying-gc-implementation-plan.md#10-introduce-generational-collection).
+**Generational builds.** Full collection retires remembered records before
+root discovery. Minor collection retains records through weak repair.
+See [remembered-set verification](generational-copying-gc-implementation.md#remembered-set-verification).
 Checked items below record isolated coverage.
 
 - [x] [1. Deferred RC validity-cell defect](#1-deferred-rc-validity-cell-defect)
@@ -104,7 +103,7 @@ The [CloverVM adapter](../src/gc/clover_heap_adapter.h#L166)
 checks slab participation for stable objects. [Immortal construction](../src/runtime/virtual_machine.h#L409)
 also sets NonMoving. Mobility alone cannot select a sweep bitmap.
 
-**Decision.** Follow the [stage 7 alignment and backpointer plan](generational-copying-gc-implementation-plan.md#7-implement-evacuation-against-a-test-heap).
+**Decision.** Follow the [slab alignment and backpointer contract](generational-copying-gc-implementation.md#evacuation).
 Each selected stable slab sets its participation flag and initializes its
 inline scratch bitmap. End participation before pool return. Keep
 [EvacuationSources](../src/gc/evacuation_sources.h) responsible for selected

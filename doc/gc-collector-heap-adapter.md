@@ -11,7 +11,7 @@
 | Supersedes | N/A |
 
 This expands the collector boundary in the
-[GC implementation plan](generational-copying-gc-implementation-plan.md).
+[GC implementation notes](generational-copying-gc-implementation.md).
 The [main GC design](generational-copying-gc.md) still owns generation, movement,
 pinning, and lifetime policy. This document does not change those decisions.
 
@@ -466,8 +466,8 @@ Generational collection uses one remembered-owner set for both edge kinds.
 ## Evacuation Implementation Stages
 
 These record the preparatory sequence that led to the production full collector.
-The [implementation plan](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
-records the runtime cutover and remaining work.
+The [implementation notes](generational-copying-gc-implementation.md#full-moving-collection)
+describe the production collector.
 
 1. **Single-object copying and forwarding in the test heap.** Extend
    `tests/gc_test_heap.h` with explicit normal/forwarded source state, a

@@ -10,17 +10,8 @@
 | Validated against | Stage 10c at `5099d095` (2026-12-19) |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
-CloverVM introduces movement before generations. The
-[implementation plan](generational-copying-gc-implementation-plan.md)
-separates the two changes so full traversal can verify relocation before
-minor collections start relying on store barriers.
-
-| Stage | Collection scope | How incoming references are found |
-|---|---|---|
-| 8. Stable tracing | Mark and sweep all collectible stable heaps | Trace the entire reachable graph from roots |
-| 9. Full movement | Evacuate every moving heap and sweep all collectible stable heaps | Trace the same graph and rewrite every surviving reference to a moved object |
-| 10. Generations | Add nursery-only collections with immediate promotion | Scan roots and remembered owners on minors, retain full traversal for full collections |
-| 11. Expansion | Admit more layouts and execution paths | Verify each new source of references and remove transitional machinery |
+The [implementation notes](generational-copying-gc-implementation.md)
+describe scheduling, root scanning and collection measurements.
 
 Tracing governs object lifetime in every build. Full VM collections evacuate
 all young heaps and the current old heap into a fresh old heap and sweep stable
@@ -36,7 +27,7 @@ The [Python intrinsic](../src/runtime/gc_module.cpp) requests a minor for
 `gc.collect(0)` and a full collection for positive generations, including
 the default. Negative generations post no request. The intrinsic polls before
 returning zero to Python. Ordinary builds run only full collections. See the
-[scheduling plan](generational-copying-gc-implementation-plan.md#selection-and-completion).
+[scheduling policy](generational-copying-gc-implementation.md#selection-and-completion).
 
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
@@ -127,7 +118,7 @@ The current one is a frozen source while the collector fills its replacement.
 
 ### Full movement before generations
 
-[Stage 9](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
+[Stage 9](generational-copying-gc-implementation.md#full-moving-collection)
 introduced young and old allocation roles with full collections only.
 
 1. At the committed safepoint, freeze every young heap and the current old
@@ -213,13 +204,13 @@ committed safepoint. Safepoint requests handle publication separately.
 Reset serviced counters and change budgets only while mutators are quiescent.
 A zero budget disables pressure requests.
 
-The [Stage 10 scheduling plan](generational-copying-gc-implementation-plan.md#10a-centralize-collection-requests)
+The [scheduling policy](generational-copying-gc-implementation.md#collection-scheduling)
 keeps slab charging in the allocators. The VM-owned [policy](../src/gc/collection_policy.cpp)
 selects a full collection for shared or stable pressure and explicit full
 requests. Nursery pressure normally selects a minor. Only pressure can
 trigger escalation at the minor limit. An explicit minor alone stays minor. The
 [VM](../src/runtime/virtual_machine.cpp) consumes the pending actions before
-collection and rebuilds empty nursery cursors without charging the budget.
+collection and resets live nursery cursors in place without charging the budget.
 
 ### Stage 10b.1 accounting contract
 
@@ -252,14 +243,12 @@ begins. A request posted during collection stays pending for the next poll.
 Rearm forced collection after servicing the poll. A bare poll produces no
 sample and leaves the measurement interval open.
 
-After all source borrows expire, release slabs from every nursery, including
-retired threads' heaps. Call `BumpHeap::reset_after_collection()` only for
-live threads. Preserve the heap address, pool, allocation offset and pressure
-binding. Acquire the empty replacement slab without charging it. Charge
-later expansion normally. A new thread adds capacity that the VM retains
-until collection even if the thread exits immediately. Charging its first
-slab prevents a succession of short-lived threads from bypassing pressure.
-Rebuilding a live thread's cursor replaces capacity just released.
+After all source borrows expire, release every slab from retired nurseries.
+For live threads, [reset the nursery](../src/memory/bump_heap.cpp) in place.
+Keep the ordinary cursor slab and return the other slabs to the pool.
+Reinitializing the retained slab adds no pressure. Charge subsequent expansion
+and each new thread's first slab. This prevents short-lived threads from
+bypassing pressure even if they exit before collection.
 
 | Budget | After minor | After full |
 |---|---|---|
@@ -310,7 +299,7 @@ Use a monotonic clock. Measure mutator elapsed time from the previous
 resumption to collection entry, starting the first interval with VM allocation
 accounting. Capture allocation totals before tracing. Time collection from
 the start of collector work through weak repair, any stable sweep, source
-retirement and cursor rebuild. Exclude verifier and test observer time from
+retirement and cursor reset. Exclude verifier and test observer time from
 both durations. Keep clock reads at collection boundaries and around any
 active test observer.
 
@@ -579,8 +568,8 @@ and full tracing collects unreachable cycles.
 
 ## Generational Barriers and Minor Collection
 
-These requirements start with the [stage 10 generational rollout](generational-copying-gc-implementation-plan.md#10-introduce-generational-collection).
-They also govern full collections once the runtime holds remembered records.
+The [remembered-set verifier](generational-copying-gc-implementation.md#remembered-set-verification)
+checks the following requirements on reachable owners before collection.
 
 Young collections evacuate live young objects and update references from roots
 and remembered old objects. They must not scan the entire old generation.

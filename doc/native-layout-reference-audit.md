@@ -13,8 +13,8 @@
 This inventory follows `CL_NATIVE_LAYOUT_REGISTRY` in
 [`native_layout_registry.h`](../src/memory/native_layout_registry.h). It is a
 field and ownership audit. The layout registry records production mobility.
-The [implementation plan](generational-copying-gc-implementation-plan.md) tracks
-rooting, execution-path admission, and generational barriers.
+The [implementation notes](generational-copying-gc-implementation.md) describe
+rooting, collection and generational barriers.
 
 Every `Object`/`InlineSlotObject` subtype inherits strong shape and overflow
 storage cells. The table lists its additional cells. Typed SMI/bool count cells

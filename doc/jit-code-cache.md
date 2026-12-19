@@ -425,9 +425,8 @@ currently non-atomic; generated code is not replaced or retired during
 bring-up.
 
 The compilation session and emitter hold plain copies of managed values.
-Keep compilation free of safepoints through publication until the
-[compiler root audit](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
-is complete. The session must outlive creation of the heap `JitCodeObject`,
+The [compiler root contract](generational-copying-gc-implementation.md#full-moving-collection)
+excludes safepoints through publication. The session must outlive creation of the heap `JitCodeObject`,
 whose tagged pool prefix is traced. Abandoning compilation discards the
 temporary storage without installing anything.
 
