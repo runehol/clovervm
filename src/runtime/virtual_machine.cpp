@@ -763,12 +763,46 @@ namespace cl
                          &collection_policy_.nursery_pressure());
     }
 
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+    void VirtualMachine::run_minor_collection()
+    {
+        {
+            std::vector<gc::EvacuationSource> spaces;
+            spaces.reserve(young_heaps.size());
+            for(const auto &young: young_heaps)
+                spaces.push_back({young.get(), HeapGenerationState::Young});
+
+            // The current old heap receives survivors and is never a source.
+            gc::EvacuationSources sources(spaces);
+            gc::EvacuationDestinations destinations(old_heap,
+                                                    *stable_heaps.front());
+            auto placement = [](HeapObject *) {
+                return gc::CopyDestination::Old;
+            };
+            gc::CloverHeapAdapter adapter(
+                nullptr, gc::CloverHeapAdapter::Evacuation{
+                             sources, destinations, placement});
+            gc::TracingCollector collector(adapter);
+            visit_collection_roots(
+                [&](HeapReferenceSlot slot) { collector.add_root(slot); });
+            visit_remembered_sets([&](const gc::RememberedSet &set) {
+                set.for_each_owner([&](HeapObject *owner) {
+                    collector.add_remembered_owner(owner);
+                });
+            });
+            collector.finish();
+            // Strong closure and weak repair have consumed every young edge.
+            reset_remembered_sets();
+            if(safepoint_trace_observer_for_testing_ != nullptr)
+                safepoint_trace_observer_for_testing_(
+                    safepoint_trace_context_for_testing_, adapter);
+        }
+        reset_young_heaps();
+    }
+#endif
+
     void VirtualMachine::run_full_collection()
     {
-#if CLOVERVM_VERIFY_REMEMBERED_SETS
-        // Inspect the original graph before resetting membership or forwarding.
-        verify_remembered_sets();
-#endif
         gc::StableSpaces selected(stable_heap_inventory());
         BumpHeap next_old(slab_pool, value_collectible_ptr_tag);
         {
@@ -824,10 +858,22 @@ namespace cl
     {
         if(auto kind = collection_policy_.select(safepoint_requests_))
         {
-            assert(*kind == CollectionKind::Full);
-            run_full_collection();
-            // Exclude the initial slabs acquired when rebuilding young heaps.
-            collection_policy_.completed_full();
+#if CLOVERVM_VERIFY_REMEMBERED_SETS
+            // Inspect the original graph before resetting membership or
+            // forwarding.
+            verify_remembered_sets();
+#endif
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+            if(*kind == CollectionKind::Minor)
+                run_minor_collection();
+            else
+#endif
+            {
+                assert(*kind == CollectionKind::Full);
+                run_full_collection();
+                // Only a full sweep restores the shared allocation budget.
+                collection_policy_.completed_full();
+            }
         }
         clear_safepoint_request();
         if(fire_every_safepoint_for_testing())

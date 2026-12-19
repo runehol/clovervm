@@ -299,7 +299,7 @@ namespace cl
         EXPECT_EQ(CollectionKind::Full, policy.select(requests));
     }
 
-    TEST(CollectionPolicy, FullOnlyRoutingPreservesRequestReasons)
+    TEST(CollectionPolicy, FullAndPressureTakePrecedenceInEitherOrder)
     {
         SafepointRequests requests;
         gc::CollectionPolicy policy(requests);
@@ -307,14 +307,22 @@ namespace cl
             SafepointAction::ExplicitMinorCollection,
             SafepointAction::ExplicitFullCollection,
             SafepointAction::AllocationPressure};
+        constexpr auto minor = SafepointAction::ExplicitMinorCollection;
+        constexpr auto minor_result = CLOVERVM_ENABLE_GENERATIONAL_GC
+                                          ? CollectionKind::Minor
+                                          : CollectionKind::Full;
         for(auto first: reasons)
         {
             for(auto second: reasons)
             {
                 requests.request(first);
-                EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+                EXPECT_EQ(first == minor ? minor_result : CollectionKind::Full,
+                          policy.select(requests));
                 requests.request(second);
-                EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+                EXPECT_EQ(first == minor && second == minor
+                              ? minor_result
+                              : CollectionKind::Full,
+                          policy.select(requests));
                 EXPECT_TRUE(requests.requested(first));
                 EXPECT_TRUE(requests.requested(second));
                 requests.clear();
@@ -323,7 +331,7 @@ namespace cl
         }
     }
 
-    TEST(ThreadState, ExplicitMinorRequestStillRunsFullCollection)
+    TEST(ThreadState, ExplicitMinorSelectsNurseryOnlyInGenerationalBuilds)
     {
         test::VmTestContext context;
         auto &vm = context.vm();
@@ -335,6 +343,8 @@ namespace cl
         auto *old = survivor.get();
         ASSERT_EQ(HeapGenerationState::Old, old->generation_state());
 
+        StackHeapRoot<List> young(thread, thread->make_object_raw<List>());
+        auto *before = young.get();
         vm.request_collection(CollectionKind::Minor);
         EXPECT_TRUE(vm.safepoint_requests().requested(
             SafepointAction::ExplicitMinorCollection));
@@ -342,8 +352,19 @@ namespace cl
             SafepointAction::ExplicitFullCollection));
         EXPECT_EQ(old, survivor.get());
         ASSERT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
+        EXPECT_NE(before, young.get());
+        EXPECT_EQ(HeapGenerationState::Old, young->generation_state());
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        EXPECT_EQ(old, survivor.get());
+#else
         EXPECT_NE(old, survivor.get());
+#endif
         EXPECT_FALSE(vm.safepoint_requests().pending());
+
+        auto *promoted = young.get();
+        vm.request_collection(CollectionKind::Minor);
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_NE(promoted, young.get());
     }
 
     TEST(ThreadState, ExplicitCollectionRunsOnIntrinsicReturn)

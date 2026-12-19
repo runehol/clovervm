@@ -496,6 +496,9 @@ namespace cl
         void verify_remembered_sets();
 #endif
         void reset_young_heaps();
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        void run_minor_collection();
+#endif
         void run_full_collection();
 
         void register_trusted_handler_metadata(TrustedHandlerTarget target,

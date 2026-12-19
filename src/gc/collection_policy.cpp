@@ -1,5 +1,7 @@
 #include "gc/collection_policy.h"
 
+#include "build_config.h"
+
 namespace cl::gc
 {
     CollectionPolicy::CollectionPolicy(SafepointRequests &requests)
@@ -10,11 +12,19 @@ namespace cl::gc
     std::optional<CollectionKind>
     CollectionPolicy::select(const SafepointRequests &requests) const
     {
-        // Both builds still traverse the full graph, even for a minor request.
+        // The shared budget includes stable allocations, so pressure
+        // always requires a sweep, even alongside an explicit minor.
         if(requests.requested(SafepointAction::ExplicitFullCollection) ||
-           requests.requested(SafepointAction::AllocationPressure) ||
-           requests.requested(SafepointAction::ExplicitMinorCollection))
+           requests.requested(SafepointAction::AllocationPressure))
             return CollectionKind::Full;
+        if(requests.requested(SafepointAction::ExplicitMinorCollection))
+        {
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+            return CollectionKind::Minor;
+#else
+            return CollectionKind::Full;
+#endif
+        }
         return std::nullopt;
     }
 }  // namespace cl::gc
