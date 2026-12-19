@@ -10,13 +10,14 @@
 | Validated against | `ae8aaa74` (2026-12-15) |
 | Supersedes | N/A |
 
-The [remembered set](../src/gc/remembered_set.h) already supports recording
-and clearing owners. The [pre-store helpers](../src/gc/write_barrier.h)
-currently skip generation checks and recording. Both direct and embedded
-`barrier_store` overloads perform the requested store. Debug builds check
-containment for embedded fields. Minor collections require
-the barrier effects described below. The construction protocol and
-bootstrap policy remain proposed. [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers)
+With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, the
+[pre-store helpers](../src/gc/write_barrier.h) record qualifying owners
+in the mutating thread's [remembered set](../src/gc/remembered_set.h).
+The flag also enables the construction protocol. With the flag off, the
+helpers skip generation checks and recording. Both configurations perform
+the store and check embedded field containment in Debug builds.
+Minor collection and the bootstrap policy remain proposed.
+[CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers)
 describes how to check this contract statically.
 
 ## Store invariant
@@ -51,17 +52,19 @@ remembered-set bookkeeping before mutators resume.
 
 ## Ordinary allocation contract
 
-The proposed [`HeapHeader`](../src/object_model/heap_header.h) starts
+[`HeapHeader`](../src/object_model/heap_header.h) starts
 `Young` during C++ construction. The allocator must keep the object private
 and prevent collection until it finalizes placement. The constructor can
 initialize the object's own slots without barriers. Writes to other,
 published objects still follow the ordinary store rules.
 
 After successful construction, [`ThreadState`](../src/runtime/thread_state.h)
-leaves nursery objects `Young`. For stable storage it sets the non-moving
-bit and transitions the owner to `Old` before deciding whether to record
-it. Recording appends the owner to the remembered set and changes its
-state to `OldRemembered`. Never register a partially constructed object.
+leaves nursery objects `Young`. Stable and immortal allocations set the
+non-moving bit. With the flag off, both publish as `Old`. With the flag on,
+`record_new_owner()` appends owners that may initialize young references
+and transitions them directly from `Young` to `OldRemembered`. Exempt
+allocations transition directly to `Old`.
+Never register a partially constructed object.
 
 The allocator and CloverLint share a compile-time property of the concrete
 type, `may_initialize_young_references`. It defaults to `true`. A type can
@@ -70,14 +73,16 @@ member initialization, leaves no traced edge to a young object at return.
 Include indirect allocations such as a container's backing storage.
 A `Shape *` alone cannot create a young edge because shapes are always old.
 
-| Ordinary placement | Trait true (default) | Trait false |
+| Placement with generational GC enabled | Trait true (default) | Trait false |
 |---|---|---|
 | Nursery | `Young` | `Young` |
-| Stable | `OldRemembered` | `Old` |
+| Stable or immortal | `OldRemembered` | `Old` |
 
-For example, [`String`](../src/builtin_types/str.h) can declare
+[`Float`](../src/builtin_types/float.h), [`BigInt`](../src/builtin_types/bigint.h)
+and [`String`](../src/builtin_types/str.h) declare
 `static constexpr bool may_initialize_young_references = false;`.
-Its C++ constructors install an old or null shape, null overflow storage,
+The numeric layouts add only scalar data to the base object.
+The string constructors install an old or null shape, null overflow storage,
 an immediate length and inline characters. A stable string therefore
 skips the remembered set at allocation. A Python string subclass may
 later acquire overflow storage in `__init__`. Installing that pointer is
@@ -110,7 +115,12 @@ and empty remembered sets. Reload movable references from their roots.
 
 ## Immortal allocation
 
-Reserve immortal storage for canonical objects allocated by an intern
+The VM creates a dedicated immortal remembered set alongside its per-thread
+sets. After construction, the VM reacquires the immortal allocator mutex
+to record non-exempt owners. This keeps recursive construction outside the
+lock. Recording requires no active thread. Interned strings skip recording.
+
+The proposed policy reserves immortal storage for canonical objects allocated by an intern
 store. Keep the allocation primitive private to the interning path and
 remove the [generic VM factories](../src/runtime/virtual_machine.h) from
 the public interface. The rule applies during bootstrap and afterwards,

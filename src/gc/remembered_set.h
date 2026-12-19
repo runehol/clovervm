@@ -14,7 +14,7 @@ namespace cl::gc
 {
     // Single-writer, borrowed old owners. Header generation state deduplicates
     // records across all sets participating in the same collection. Owners
-    // must remain alive and non-forwarded through clear_after_collection().
+    // must remain alive and non-forwarded through reset().
     // Recording an owner does not root it or trigger a safepoint.
     class RememberedSet
     {
@@ -32,13 +32,13 @@ namespace cl::gc
         void record_store(HeapObject *owner, HeapObject *child) noexcept
         {
             assert(owner != nullptr && !owner->is_forwarded());
-            if(owner->generation_state() != HeapGenerationState::Old ||
+            if(owner->normal_generation_state() != HeapGenerationState::Old ||
                child == nullptr)
             {
                 return;
             }
             assert(!child->is_forwarded());
-            if(child->generation_state() != HeapGenerationState::Young)
+            if(child->normal_generation_state() != HeapGenerationState::Young)
             {
                 return;
             }
@@ -51,9 +51,20 @@ namespace cl::gc
         void record_unremembered_owner(HeapObject *owner) noexcept
         {
             assert(owner != nullptr && !owner->is_forwarded());
-            assert(owner->generation_state() == HeapGenerationState::Old);
-            append(owner);
-            owner->set_generation_state(HeapGenerationState::OldRemembered);
+            assert(owner->normal_generation_state() ==
+                   HeapGenerationState::Old);
+            remember(owner);
+        }
+
+        // Publish a fully constructed stable or immortal owner directly from
+        // its provisional generation, before it becomes visible to a collector.
+        void record_new_owner(HeapObject *owner) noexcept
+        {
+            assert(owner != nullptr && !owner->is_forwarded());
+            assert(owner->is_non_moving());
+            assert(owner->normal_generation_state() ==
+                   HeapGenerationState::Young);
+            remember(owner);
         }
 
         bool empty() const noexcept { return used_ == 0; }
@@ -77,10 +88,10 @@ namespace cl::gc
             }
         }
 
-        // Only after minor strong closure and weak repair, with all recorded
-        // owners still valid. Retains blocks, ignores stale inactive cells.
-        // Full moving/sweeping collections need a separate retirement protocol.
-        void clear_after_collection() noexcept;
+        // Requires valid, unforwarded owners. Reset before full root discovery
+        // or teardown, or after minor strong closure and weak repair.
+        // Retain blocks for reuse and ignore inactive cells.
+        void reset() noexcept;
 
         // Serialized handoff between distinct sets in the same collection.
         // Splice active source blocks without changing owner flags or entry
@@ -108,13 +119,14 @@ namespace cl::gc
         static std::unique_ptr<Block> allocate_block() noexcept;
         void advance_block_slow() noexcept;
 
-        void append(HeapObject *owner) noexcept
+        void remember(HeapObject *owner) noexcept
         {
             if(unlikely(current_ == nullptr || used_ == entries_per_block))
             {
                 advance_block_slow();
             }
             current_->entries[used_++] = owner;
+            owner->set_generation_state(HeapGenerationState::OldRemembered);
         }
 
         // Blocks preceding current_ are sealed (possibly partial). Blocks

@@ -1,6 +1,8 @@
+#include "builtin_types/float.h"
 #include "gc/write_barrier.h"
 #include "object_model/bound_method.h"
 #include "object_model/object.h"
+#include "test_helpers.h"
 
 #include <gtest/gtest.h>
 
@@ -70,40 +72,86 @@ namespace
         EXPECT_TRUE(owner.number.value().is_none());
     }
 
+    void expect_record(ThreadState *thread, HeapObject *owner)
+    {
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        EXPECT_EQ(owner->generation_state(),
+                  HeapGenerationState::OldRemembered);
+        int count = 0;
+        thread->remembered_set().for_each_owner(
+            [&](HeapObject *entry) { count += entry == owner; });
+        EXPECT_EQ(count, 1);
+#else
+        EXPECT_EQ(owner->generation_state(), HeapGenerationState::Old);
+#endif
+    }
+
     template <BarrierStrategy strategy> void check_stores()
     {
-        Node owner;
+        // The VM retires its borrowed records before the stack owners die.
+        Node owner, raw_owner;
         Derived child;
+        test::VmTestContext context;
+        auto *thread = context.thread();
+        auto value = Value::from_oop(thread->make_object_raw<Float>(1.5));
+        ensure_write_barrier<strategy>(thread, &owner, value);
+        EXPECT_EQ(owner.generation_state(), HeapGenerationState::Young);
         owner.set_generation_state(HeapGenerationState::Old);
-        child.set_generation_state(HeapGenerationState::Young);
-        Value value = Value::from_oop(&child);
-        ensure_write_barrier(nullptr, &owner);
-        ensure_write_barrier<strategy>(nullptr, &owner, value);
-        ensure_write_barrier<strategy>(nullptr, &owner, &child);
-        EXPECT_TRUE(owner.payload.raw_value().is_none());
-        EXPECT_EQ(owner.next.get(), nullptr);
-
+        raw_owner.set_generation_state(HeapGenerationState::Old);
+        if constexpr(strategy != BarrierStrategy::OwnerOnly)
+        {
+            ensure_write_barrier<strategy>(thread, &owner, Value::None());
+            ensure_write_barrier<strategy>(
+                thread, &owner,
+                Value::from_oop(
+                    context.vm().make_immortal_object_raw<Float>(2.5)));
+            ensure_write_barrier<strategy>(thread, &owner, &raw_owner);
+            ensure_write_barrier<strategy>(thread, &owner, nullptr);
+            EXPECT_EQ(owner.generation_state(), HeapGenerationState::Old);
+        }
         int evaluations = 0;
         auto make_value = [&] {
             ++evaluations;
             return value;
         };
-        barrier_store<strategy>(nullptr, &owner, &Node::payload, make_value());
+        barrier_store<strategy>(thread, &owner, &Node::payload, make_value());
         EXPECT_EQ(evaluations, 1);
         EXPECT_EQ(owner.payload.raw_value(), value);
-        barrier_store<strategy>(nullptr, &owner, &Node::next, &child);
-        EXPECT_EQ(owner.next.get(), &child);
-        barrier_store<strategy>(nullptr, &owner, &Node::next, nullptr);
-        EXPECT_EQ(owner.next.get(), nullptr);
-        EXPECT_EQ(owner.generation_state(), HeapGenerationState::Old);
+        ensure_write_barrier<strategy>(thread, &owner, value);
+        expect_record(thread, &owner);
+        barrier_store<strategy>(thread, &raw_owner, &Node::next, &child);
+        EXPECT_EQ(raw_owner.next.get(), &child);
+        barrier_store<strategy>(thread, &raw_owner, &Node::next, nullptr);
+        EXPECT_EQ(raw_owner.next.get(), nullptr);
+        expect_record(thread, &raw_owner);
         EXPECT_EQ(child.generation_state(), HeapGenerationState::Young);
     }
 
-    TEST(WriteBarrier, StrategiesOnlyPerformTheStore)
+    TEST(WriteBarrier, StrategiesRecordOnceAndStoreOnce)
     {
         check_stores<BarrierStrategy::OwnerFirst>();
         check_stores<BarrierStrategy::ChildFirst>();
         check_stores<BarrierStrategy::OwnerOnly>();
+    }
+
+    TEST(WriteBarrier, ConservativeChecksDeduplicateAcrossThreads)
+    {
+        Node owner, other;
+        test::VmTestContext context;
+        auto *thread = context.thread();
+        auto *second = context.vm().make_new_thread();
+        owner.set_generation_state(HeapGenerationState::Old);
+        other.set_generation_state(HeapGenerationState::Old);
+        ensure_write_barrier(thread, &owner);
+        ensure_write_barrier(second, &owner);
+        EXPECT_TRUE(owner.payload.raw_value().is_none());
+        expect_record(thread, &owner);
+        barrier_store<BarrierStrategy::OwnerOnly>(
+            thread, &other, &Node::payload, Value::True());
+        expect_record(thread, &other);
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        EXPECT_TRUE(second->remembered_set().empty());
+#endif
     }
 
     struct Embedded
@@ -115,11 +163,12 @@ namespace
         }
 
         template <BarrierStrategy strategy>
-        void set(HeapObject *owner, Value value, Node *child)
+        void set(ThreadState *thread, HeapObject *owner, Value value,
+                 Node *child)
         {
-            barrier_store<strategy>(nullptr, owner, this, &Embedded::value_,
+            barrier_store<strategy>(thread, owner, this, &Embedded::value_,
                                     value);
-            barrier_store<strategy>(nullptr, owner, this, &Embedded::next,
+            barrier_store<strategy>(thread, owner, this, &Embedded::next,
                                     child);
         }
         Value value() const { return value_.value(); }
@@ -153,11 +202,15 @@ namespace
         Node child;
         auto &fields = owner.nested.fields;
         EXPECT_EQ(fields.value(), Value::True());
-        auto value = Value::from_oop(&child);
-        fields.set<strategy>(&owner, value, &child);
+        test::VmTestContext context;
+        auto *thread = context.thread();
+        auto value = Value::from_oop(thread->make_object_raw<Float>(1.5));
+        owner.set_generation_state(HeapGenerationState::Old);
+        fields.set<strategy>(thread, &owner, value, &child);
+        expect_record(thread, &owner);
         EXPECT_EQ(fields.value(), value);
         EXPECT_EQ(fields.next.get(), &child);
-        barrier_store<strategy>(nullptr, &owner, &fields, &Embedded::next,
+        barrier_store<strategy>(thread, &owner, &fields, &Embedded::next,
                                 nullptr);
         EXPECT_EQ(fields.next.get(), nullptr);
     }

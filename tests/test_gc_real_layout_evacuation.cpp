@@ -219,7 +219,7 @@ namespace
                 collection.add_remembered_owner(owner);
             });
             collection.finish();
-            remembered.clear_after_collection();
+            remembered.reset();
             ASSERT_EQ(2u, record.copies().size());
             record.expect_canonical_copies(adapter, sources);
             EXPECT_EQ(1u, record.scan_count(old_owner));
@@ -338,7 +338,7 @@ namespace
                     collection.add_remembered_owner(object);
                 });
                 collection.finish();
-                remembered.clear_after_collection();
+                remembered.reset();
                 EXPECT_EQ(1u, record.copies().size());
                 record.expect_canonical_copies(adapter, sources);
                 EXPECT_FALSE(dead->is_forwarded());

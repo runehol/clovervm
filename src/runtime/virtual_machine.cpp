@@ -6,6 +6,9 @@
 #include "api/extension_handle.h"
 #include "bootstrap/builtins.h"
 #include "build_config.h"
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+#include "gc/remembered_set.h"
+#endif
 #include "builtin_types/bool.h"
 #include "builtin_types/bytearray.h"
 #include "builtin_types/bytes.h"
@@ -655,6 +658,28 @@ namespace cl
             .get();
     }
 
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+    gc::RememberedSet *VirtualMachine::make_remembered_set()
+    {
+        return remembered_sets_
+            .emplace_back(std::make_unique<gc::RememberedSet>())
+            .get();
+    }
+
+    void VirtualMachine::record_new_immortal_owner(HeapObject *owner)
+    {
+        // Constructors can allocate recursively. Reacquire only for
+        // publication.
+        const std::lock_guard<std::mutex> lock(immortal_allocator_mutex);
+        immortal_remembered_set_->record_new_owner(owner);
+    }
+
+    void VirtualMachine::reset_remembered_sets()
+    {
+        visit_remembered_sets([](gc::RememberedSet &set) { set.reset(); });
+    }
+#endif
+
     std::vector<StableHeap *> VirtualMachine::stable_heap_inventory() const
     {
         std::vector<StableHeap *> heaps;
@@ -666,6 +691,9 @@ namespace cl
 
     void VirtualMachine::retire_stable_objects()
     {
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        reset_remembered_sets();
+#endif
         // No survivors at shutdown. Only invoke native destruction.
         gc::StableSpaces spaces(stable_heap_inventory());
         spaces.sweep(gc::destroy_stable_object);
@@ -688,6 +716,10 @@ namespace cl
 
     void VirtualMachine::trace_roots(gc::CloverHeapAdapter &adapter)
     {
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        // Full tracing needs only roots. The first root can forward an owner.
+        reset_remembered_sets();
+#endif
         gc::TracingCollector collector(adapter);
         auto add_root = [&collector](HeapReferenceSlot slot) {
             collector.add_root(slot);

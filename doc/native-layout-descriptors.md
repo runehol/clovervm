@@ -14,7 +14,8 @@
 
 Every VM heap record derives from `HeapObject`. Its eight-byte
 [header](gc-object-header.md) holds the GC state, an eight-bit native layout
-ID, two reserved bytes and a 32-bit property slot count. The layout ID
+ID, a generation byte, a reserved byte and a 32-bit
+property slot count. The layout ID
 selects the reference scanner, size queries and optional native destructor.
 Allocation remains concrete-type driven.
 

@@ -4,45 +4,18 @@
 |---|---|
 | Document type | Architecture contract |
 | Status | Accepted |
-| Implementation | Eight-byte header with a 32-bit property slot count. Production forwarding and wider native layout IDs remain pending. |
+| Implementation | Eight-byte header with a dedicated generation byte and destructive forwarding. |
 | Scope | Eight-byte transitional and final headers, byte-sized GC state, and destructive forwarding |
 | Owning layers | Object model owns header access; memory owns construction/placement; GC owns forwarding publication |
-| Validated against | Stage 8j.6c header, descriptor and overflow tests (2026-12-13) |
+| Validated against | Header, evacuation and remembered-set tests |
 | Supersedes | Earlier sixteen-byte transition, unmodified-pointer forwarding, and explicit bit-2 forwarding discriminator |
 
-## Final Eight-Byte Layout
+## Eight-Byte Layout
 
-The [current header](#current-eight-byte-layout) already uses a 32-bit
-property slot count. The following target layout widens the native layout ID
-in a separate future change.
-
-| Offset | Bytes | Field |
-|---:|---:|---|
-| 0 | 1 | `uint8_t gc_state` |
-| 1 | 1 | Reserved; potentially future locking state |
-| 2 | 2 | 16-bit native-layout ID |
-| 4 | 4 | 32-bit property slot count |
-
-The header word is eight-byte aligned. The intended normal representation is:
-
-```cpp
-// Design sketch, not current HeapObject fields.
-struct alignas(uintptr_t) NormalGcHeader
-{
-    uint8_t gc_state;
-    uint8_t reserved;
-    uint16_t native_layout;
-    uint32_t property_slot_count;
-};
-```
-
-`gc_state` is an actual byte field, not a C++ bitfield or an accessor that must
-load a 64-bit word and extract generation bits. Frequent normal-state generation
-checks use a byte load and low-two-bit mask, in both header forms. Only the native layout ID still needs widening.
-
-The reserved byte initially has no locking semantics and is initialized to zero.
-No spare bits are reclaimed from the native-layout or property count fields to encode GC
-state. GC state is explicit metadata, not inferred generation from addresses.
+The [current layout](#current-eight-byte-layout) keeps generation in its own
+byte so mutators can load, compare and store it directly. The native layout ID
+remains at byte 1. A wider ID requires a separate layout decision because
+byte 2 now holds generation.
 
 ## Byte Encoding And Forwarding
 
@@ -53,7 +26,7 @@ representation requires 64-bit pointers and valid VM object-pointer encodings:
 the low three address bits are clear. These requirements must be
 checked explicitly when implemented; this is not an endian-neutral wire format.
 
-Normal state initially uses these byte values:
+Byte 2 of a normal header holds the typed generation:
 
 ```cpp
 enum class HeapGenerationState : uint8_t
@@ -67,7 +40,7 @@ enum class HeapGenerationState : uint8_t
 The state byte uses the following normal representation:
 
 ```text
-bits 0--1: generation (Young = 1, Old = 2, OldRemembered = 3)
+bits 0--1: zero in normal headers, source generation in forwarded words
 bit 2:     NonMoving (0 = movable, 1 = permanently non-moving)
 bits 3--4: zero in normal headers; pointer-tag discriminator in forwarded words
 bits 5--7: spare, initially zero
@@ -78,7 +51,8 @@ Forwarding is recognized independently of generation:
 ```cpp
 bool forwarded = (state_byte & value_ptr_mask) != 0; // value_ptr_mask = 0x18
 bool non_moving = (state_byte & 0x04) != 0;
-auto generation = state_byte & 0x03;
+auto generation = forwarded ? static_cast<HeapGenerationState>(state_byte & 0x03)
+                            : generation_;
 ```
 
 All bit numbers here are zero-based. The pointer-tag bits are bits four and
@@ -94,7 +68,7 @@ preserves only source generation, discarding spare bits.
 
 ```cpp
 uintptr_t encoded = reinterpret_cast<uintptr_t>(target)
-                  | static_cast<uintptr_t>(generation());
+                  | static_cast<uintptr_t>(normal_generation());
 std::memcpy(this, &encoded, sizeof(encoded));
 ```
 
@@ -135,7 +109,7 @@ index is selected by this change.
 ## Destructive Forwarding Contract
 
 Forwarding replaces the complete normal header. The source's native-layout ID,
-property slot count and reserved bytes are no longer available there.
+property slot count and reserved byte are no longer available there.
 The source generation remains readable and is not changed to the destination's
 generation. No setter mutates a forwarded source header.
 
@@ -165,9 +139,12 @@ destination still reports Young. No source-space lookup is needed merely to
 recover erased generation. This does not replace collection selection or space
 membership where those are independently required.
 
-Header access remains named: generation and the old allocation's NonMoving state
-are readable in both forms; all other normal metadata accessors and setters
-assert that the header is not forwarded.
+Use `normal_generation_state()` on unforwarded objects, including mutator
+barrier checks. It reads byte 2 directly and asserts the precondition in Debug.
+Use `generation_state()` for source selection and other callers that can
+encounter either form. It recovers the source generation from bits 0–1 of
+the forwarding word when the pointer tag is present. Generation updates write
+only byte 2 and require a normal header.
 Forwarding-target access asserts that the header is forwarded. A separate
 nullable target coexisting with normal metadata is not the representation.
 Returning to normal requires initializing a normal header.
@@ -192,9 +169,10 @@ derived payload bytes untouched.
 
 | Offset | Bytes | Current field |
 |---:|---:|---|
-| 0 | 1 | GC state with generation, NonMoving and spare bits |
+| 0 | 1 | NonMoving, forwarding discriminator and spare bits |
 | 1 | 1 | 8-bit native-layout ID |
-| 2 | 2 | Reserved, initialized to zero |
+| 2 | 1 | `HeapGenerationState`, initially `Young` |
+| 3 | 1 | Reserved, initialized to zero |
 | 4 | 4 | Unsigned 32-bit property slot count |
 
 `Instance` counts the initialized inline prefix. `OverflowSlots` initializes
@@ -202,7 +180,7 @@ every cell and uses this count as its sole capacity. Its logical size remains
 separate. Other production layouts leave the field zero.
 
 The header is eight-byte aligned. Constructors initialize the generation to
-Old and clear the remaining state bits. Generation updates preserve NonMoving
+Young and clear the remaining state bits. Generation updates preserve NonMoving
 and the spare bits. The VM identifies immortal storage by its pointer tag.
 Forwarding overwrites all eight bytes.
 
@@ -244,6 +222,8 @@ stop-the-world collection contract.
    Reserve bits 5–7 and the high four bytes without changing object offsets.
 4. **Property storage (8j.6c).** Reserve bytes 2–3 and use bytes 4–7 for
    `property_slot_count_`. Moving admission remains a separate stage.
+5. **Dedicated generation byte.** Move normal generation to byte 2 and
+   keep the low two bits of byte 0 clear until forwarding.
 
 ## Implementation Checks
 
@@ -255,7 +235,7 @@ stop-the-world collection contract.
   Bare aligned stack addresses are not necessarily valid VM target encodings.
   Verify exact pointer recovery after masking only bits 0--1 and preservation of
   source generation regardless of source spare bits.
-- Verify constructors produce Old, and generation zero is rejected.
+- Verify the initial generation in each build and rejection of generation zero.
 - Verify a Young source forwarding to an Old destination still reports Young.
 - Verify movable-to-NonMoving destination forwarding: source remains movable,
   destination reports NonMoving, and the target pointer is recovered exactly.

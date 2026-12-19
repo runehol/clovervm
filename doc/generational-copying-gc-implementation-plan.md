@@ -713,10 +713,11 @@ explicit publication and standalone entry.
 
 ### 5. Header and Remembered-Set Groundwork
 
-The eight-byte header holds a state byte, 8-bit native ID, two reserved bytes
-and a 32-bit property slot count. Bits 0–1 encode generation, bit 2 NonMoving and
-bits 3–4 distinguish forwarding pointers. Bits 5–7 are spare in normal
-headers. Forwarding preserves the source generation. Widening the native ID remains a separate layout change in the
+The eight-byte header holds a state byte, an 8-bit native ID, a generation
+byte, a reserved byte and a 32-bit property slot count. In the state byte,
+bits 0–1 stay clear until forwarding, bit 2 holds NonMoving and bits 3–4
+distinguish forwarding pointers. Forwarding preserves the source generation
+in bits 0–1. Widening the native ID remains a separate layout change in the
 [GC Object Header](gc-object-header.md) design.
 
 The representation is implemented with standalone `HeapHeader` storage contained

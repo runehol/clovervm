@@ -21,6 +21,8 @@ namespace cl
     {
     public:
         static constexpr Mobility mobility = Mobility::Movable;
+        // Includes edges installed by base and member constructors.
+        static constexpr bool may_initialize_young_references = true;
 
         HeapObject() : header_(NativeLayoutId::Invalid) {}
 
@@ -44,6 +46,11 @@ namespace cl
         void set_property_slot_count(uint32_t count)
         {
             header_.set_property_slot_count(count);
+        }
+
+        HeapGenerationState normal_generation_state() const
+        {
+            return header_.normal_generation();
         }
 
         HeapGenerationState generation_state() const

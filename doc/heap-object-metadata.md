@@ -21,13 +21,14 @@ named methods. The transitional layout in address order is as follows.
 
 | Bytes | Normal header |
 |---|---|
-| 0 | Generation, NonMoving, reserved forwarding tags, spare bits |
+| 0 | NonMoving, reserved forwarding tags, spare bits |
 | 1 | Native layout ID used for descriptor dispatch |
-| 2–3 | Reserved, initialized to zero |
+| 2 | Generation, initially `Young` |
+| 3 | Reserved, initialized to zero |
 | 4–7 | Unsigned property slot count |
 
 The [header contract](gc-object-header.md) specifies the destructive forwarding
-encoding used in isolated copying and the proposed wider layout fields.
+encoding and the source generation preserved in a forwarding word.
 
 The property slot count describes the initialized inline prefix for
 `Instance` and the full capacity for `OverflowSlots`. Property presence

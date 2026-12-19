@@ -41,10 +41,10 @@ using namespace cl;
 
 namespace
 {
-    class UnregisteredFloat : public Float
+    class UnregisteredList : public List
     {
     };
-    static_assert(!IsRegisteredNativeLayout<UnregisteredFloat>::value);
+    static_assert(!IsRegisteredNativeLayout<UnregisteredList>::value);
     static_assert(Float::mobility == Mobility::Movable);
     static_assert(CodeObject::mobility == Mobility::Stable);
     static_assert(jit::JitCodeObject::mobility == Mobility::Stable);
@@ -894,6 +894,38 @@ TEST(NativeHandle, HandlesUseFrameCellsThenOverflowStorage)
     EXPECT_EQ(Value::from_oop(frame_float), resolve_handle(first));
     EXPECT_EQ(Value::from_oop(overflow_float), resolve_handle(overflow_handle));
 }
+
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+TEST(NativeHandle, ExistingOverflowChunkIsRememberedOnceAfterCollection)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope active(thread);
+    test::NativeHandleRootRegion region(thread);
+    auto handles = region.make_context();
+    for(size_t i = 0; i < native_handle_detail::frame_handle_cell_count - 1;
+        ++i)
+        (void)allocate_handle(&handles, Value::None());
+    auto *chunk = handles.current_chunk;
+    ASSERT_NE(chunk, nullptr);
+    ASSERT_EQ(chunk->generation_state(), HeapGenerationState::OldRemembered);
+    ASSERT_TRUE(context.collect_at_safepoint());
+    ASSERT_EQ(chunk->generation_state(), HeapGenerationState::Old);
+    auto first = allocate_handle(
+        &handles, Value::from_oop(thread->make_object_raw<Float>(1.5)));
+    auto second = allocate_handle(
+        &handles, Value::from_oop(thread->make_object_raw<Float>(2.5)));
+    EXPECT_EQ(chunk->generation_state(), HeapGenerationState::OldRemembered);
+    int count = 0;
+    thread->remembered_set().for_each_owner(
+        [&](HeapObject *owner) { count += owner == chunk; });
+    EXPECT_EQ(count, 1);
+    ASSERT_TRUE(context.collect_at_safepoint());
+    EXPECT_EQ(chunk->generation_state(), HeapGenerationState::Old);
+    EXPECT_EQ(resolve_handle(first).get_ptr<Float>()->value(), 1.5);
+    EXPECT_EQ(resolve_handle(second).get_ptr<Float>()->value(), 2.5);
+}
+#endif
 
 TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
 {

@@ -21,10 +21,10 @@ owners and repair surviving references before releasing moving source slabs.
 [Items 3 and 4](#3-distinguish-stable-immortal-and-moving-storage) cover
 placement and stable destinations during evacuation.
 
-**Generational rollout (stage 10).** [Items 5 and 6](#5-cover-weak-stores-during-minor-collection)
-are deferred until the runtime introduces minor collections. Only then can a
-collection skip old owners, and only then do full collections need to retire
-remembered records. See the [implementation plan](generational-copying-gc-implementation-plan.md#10-introduce-generational-collection).
+**Generational rollout (stage 10).** Full collection retires remembered
+records before root discovery when `CLOVERVM_ENABLE_GENERATIONAL_GC` is enabled.
+Weak store coverage remains a prerequisite for minor collection.
+See the [implementation plan](generational-copying-gc-implementation-plan.md#10-introduce-generational-collection).
 Checked items below record isolated coverage.
 
 - [x] [1. Deferred RC validity-cell defect](#1-deferred-rc-validity-cell-defect)
@@ -32,7 +32,7 @@ Checked items below record isolated coverage.
 - [x] [3. Distinguish stable, immortal and moving storage](#3-distinguish-stable-immortal-and-moving-storage)
 - [x] [4. Handle stable slabs acquired during evacuation](#4-handle-stable-slabs-acquired-during-evacuation)
 - [ ] [5. Cover weak stores during minor collection](#5-cover-weak-stores-during-minor-collection)
-- [ ] [6. Retire remembered owners during full collection](#6-retire-remembered-owners-during-full-collection)
+- [x] [6. Retire remembered owners during full collection](#6-retire-remembered-owners-during-full-collection)
 - [7. Superseded weak cache reset](#7-superseded-weak-cache-reset)
 - [x] [8. Finish native teardown before slot reuse](#8-finish-native-teardown-before-slot-reuse)
 
@@ -147,17 +147,14 @@ another root and preserve a young target reachable only through a live cache.
 
 ## 6. Retire remembered owners during full collection
 
-[clear_after_collection()](../src/gc/remembered_set.cpp#L82) writes each
-owner's header. Its minor-collection contract requires valid, unforwarded
-owners. Full collection may destroy a stable owner or forward a moving one.
+[`RememberedSet::reset()`](../src/gc/remembered_set.cpp) writes each owner's
+header. The [VM](../src/runtime/virtual_machine.cpp) resets all sets, including
+those of retired threads, before the first full root can forward an owner.
+The same reset precedes stable sweep at shutdown and during bootstrap cleanup.
 
-**Decision.** Define when full collection can discard old records and reset
-surviving membership flags. Preserve any information needed for tracing before
-dropping records. Never follow an old record into reused storage.
-
-**Close when** a full collection handles a dead stable owner, a surviving
-stable owner and a forwarded owner together. Reuse the dead slot and verify
-that subsequent young stores are recorded exactly once.
+The [VM fixture](../tests/test_thread_state.cpp) seeds records directly for
+a dead stable owner, a surviving stable owner and a forwarded owner. It checks
+that repeated young stores to the reused slot yield one record.
 
 ## 7. Superseded weak cache reset
 

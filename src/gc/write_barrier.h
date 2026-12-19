@@ -1,6 +1,7 @@
 #ifndef CL_WRITE_BARRIER_H
 #define CL_WRITE_BARRIER_H
 
+#include "build_config.h"
 #include "object_model/heap_object.h"
 #include "object_model/member.h"
 
@@ -20,18 +21,64 @@ namespace cl
         OwnerOnly
     };
 
-    // Until minor collections are enabled, checks are intentionally empty.
-    // Keep the checked child and the stored value identical.
-    inline void ensure_write_barrier(ThreadState *, HeapObject *) {}
+    namespace barrier_detail
+    {
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        void remember(ThreadState *thread, HeapObject *owner) noexcept;
+
+        inline bool is_young_child(HeapObject *child)
+        {
+            return child && is_young(child->normal_generation_state());
+        }
+
+        template <IsValueLikeConcept T> inline bool is_young_child(T child)
+        {
+            Value value = child.raw_value();
+            return value.is_collectible_ptr() && is_young_child(value.as.ptr);
+        }
+#endif
+
+        template <BarrierStrategy strategy, class Child>
+        inline void check_store(ThreadState *thread, HeapObject *owner,
+                                Child child)
+        {
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+            if constexpr(strategy == BarrierStrategy::ChildFirst)
+            {
+                if(!is_young_child(child))
+                    return;
+            }
+            if(!is_unremembered_old(owner->normal_generation_state()))
+                return;
+            if constexpr(strategy == BarrierStrategy::OwnerFirst)
+            {
+                if(!is_young_child(child))
+                    return;
+            }
+            remember(thread, owner);
+#endif
+        }
+    }  // namespace barrier_detail
+
+    // No safepoint or re-entry between this check and the protected store.
+    inline void ensure_write_barrier(ThreadState *thread, HeapObject *owner)
+    {
+        barrier_detail::check_store<BarrierStrategy::OwnerOnly>(thread, owner,
+                                                                nullptr);
+    }
 
     template <BarrierStrategy strategy, IsValueLikeConcept T>
-    inline void ensure_write_barrier(ThreadState *, HeapObject *, T)
+    inline void ensure_write_barrier(ThreadState *thread, HeapObject *owner,
+                                     T child)
     {
+        barrier_detail::check_store<strategy>(thread, owner, child);
     }
 
     template <BarrierStrategy strategy>
-    inline void ensure_write_barrier(ThreadState *, HeapObject *, HeapObject *)
+    inline void ensure_write_barrier(ThreadState *thread, HeapObject *owner,
+                                     HeapObject *child)
     {
+        barrier_detail::check_store<strategy>(thread, owner, child);
     }
 
     template <BarrierStrategy strategy, std::derived_from<HeapObject> Owner,

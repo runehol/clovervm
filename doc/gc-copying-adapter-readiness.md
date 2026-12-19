@@ -51,13 +51,14 @@ tag when copied to stable storage. Generation and mobility live in the header.
 ## Implemented Transitional Header
 
 The [eight-byte header](gc-object-header.md) holds a byte of GC state, one
-byte of native layout ID, two reserved bytes and a 32-bit property slot count.
+byte of native layout ID, a generation byte, a reserved byte and a 32-bit
+property slot count.
 
 A forwarding store replaces the header with the encoded target address plus
 the source generation, with no explicit forwarded flag. A valid tagged target
 has low bits 0--2 clear and exactly one pointer tag in `0x18`. Reading the target
-masks only bits 0--1; generation remains a byte
-load and low-two-bit mask in both forms. The source may be Young while its
+masks only bits 0--1. These bits hold the source generation after
+forwarding. Normal headers store generation at byte 2. The source may be Young while its
 destination is Old; callers must not substitute the destination generation.
 
 Read layout and property slot count before forwarding. For `OverflowSlots`,

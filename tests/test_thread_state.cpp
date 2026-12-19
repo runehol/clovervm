@@ -3,10 +3,16 @@
 #include "memory/root.h"
 #include "test_helpers.h"
 
+#include "builtin_types/bigint.h"
+#include "builtin_types/float.h"
 #include "builtin_types/list.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+#include "api/extension_handle.h"
+#include "gc/remembered_set.h"
+#endif
 #include "import_system/module_global.h"
 #include "memory/safepoint_requests.h"
 #include "object_model/class_object.h"
@@ -110,6 +116,155 @@ namespace cl
         EXPECT_NE(slot, parent.allocate(1));
     }
 
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+    TEST(ThreadState, RememberedSetsOutliveTheirThreads)
+    {
+        VirtualMachine vm;
+        const auto *parent = &vm.get_default_thread()->remembered_set();
+        const auto *child = &vm.make_new_thread()->remembered_set();
+        EXPECT_NE(parent, child);
+        vm.pop_thread_for_testing();
+
+        std::vector<const gc::RememberedSet *> sets;
+        vm.visit_remembered_sets(
+            [&](const gc::RememberedSet &set) { sets.push_back(&set); });
+        ASSERT_EQ(sets.size(), 3u);
+        EXPECT_NE(sets[0], parent);
+        EXPECT_NE(sets[0], child);
+        EXPECT_EQ(sets[1], parent);
+        EXPECT_EQ(sets[2], child);
+        EXPECT_TRUE(sets[2]->empty());
+    }
+
+    TEST(ThreadState,
+         PublicationRecordsOnlyNonMovingOwnersThatMayHaveYoungEdges)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        auto &records = thread->remembered_set();
+        const gc::RememberedSet *immortals = nullptr;
+        vm.visit_remembered_sets([&](const gc::RememberedSet &set) {
+            if(&set != &records)
+                immortals = &set;
+        });
+        ASSERT_NE(immortals, nullptr);
+        ASSERT_FALSE(immortals->empty());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        ASSERT_TRUE(immortals->empty());
+        ASSERT_TRUE(records.empty());
+
+        auto *list = thread->make_object_raw<List>(thread, 3);
+        EXPECT_EQ(list->size(), 3u);
+        EXPECT_EQ(list->generation_state(), HeapGenerationState::Young);
+        EXPECT_TRUE(records.empty());
+        {
+            ThreadState::NoActiveThreadScope no_thread;
+            auto *string =
+                vm.get_or_create_interned_string_raw(L"publication-test");
+            EXPECT_TRUE(string->is_non_moving());
+            EXPECT_EQ(string->generation_state(), HeapGenerationState::Old);
+            auto *number = vm.make_immortal_object_raw<Float>(1.25);
+            auto *integer = vm.make_immortal_object_raw<BigInt>(
+                UninitializedBigIntDigitsTag{}, size_t{0}, signum_t{0});
+            EXPECT_EQ(number->generation_state(), HeapGenerationState::Old);
+            EXPECT_EQ(integer->generation_state(), HeapGenerationState::Old);
+            EXPECT_TRUE(immortals->empty());
+
+            auto *chunk = vm.make_immortal_internal_raw<HandleChunk>();
+            EXPECT_EQ(chunk->generation_state(),
+                      HeapGenerationState::OldRemembered);
+            size_t count = 0;
+            immortals->for_each_owner([&](HeapObject *owner) {
+                EXPECT_EQ(owner, chunk);
+                ++count;
+            });
+            EXPECT_EQ(count, 1u);
+        }
+
+        StackHeapRoot<List> immortal(
+            thread, vm.make_immortal_object_raw<List>(thread, 3));
+        EXPECT_TRUE(immortal.get()->is_non_moving());
+        EXPECT_EQ(immortal.get()->generation_state(),
+                  HeapGenerationState::OldRemembered);
+        EXPECT_TRUE(records.empty());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_TRUE(immortals->empty());
+        EXPECT_EQ(immortal.get()->generation_state(), HeapGenerationState::Old);
+        EXPECT_TRUE(immortal.get()->item_unchecked(0).is_not_present());
+    }
+
+    TEST(ThreadState, FullCollectionRetiresRememberedOwnersBeforeForwarding)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        StackHeapRoot<List> moving(thread, thread->make_object_raw<List>());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        List *source = moving.get();
+        ASSERT_EQ(source->generation_state(), HeapGenerationState::Old);
+
+        // Isolate the two chunks in one size class with a single reusable hole.
+        ThreadState *allocator = vm.make_new_thread();
+        StackHeapRoot<HandleChunk> live(
+            thread, allocator->make_internal_raw<HandleChunk>());
+        HandleChunk *dead = allocator->make_internal_raw<HandleChunk>();
+        auto &records = allocator->remembered_set();
+        EXPECT_EQ(dead->generation_state(), HeapGenerationState::OldRemembered);
+        EXPECT_EQ(live.get()->generation_state(),
+                  HeapGenerationState::OldRemembered);
+        ThreadState *retiring = vm.make_new_thread();
+        retiring->remembered_set().record_unremembered_owner(source);
+        vm.pop_thread_for_testing();
+
+        ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+            EXPECT_TRUE(source->is_forwarded());
+            EXPECT_EQ(source->generation_state(), HeapGenerationState::Old);
+            EXPECT_EQ(source->forwarding_target(), moving.get());
+            EXPECT_TRUE(marks.is_marked(live.get()));
+            EXPECT_FALSE(marks.is_marked(dead));
+            EXPECT_EQ(dead->generation_state(), HeapGenerationState::Old);
+            vm.visit_remembered_sets(
+                [](const gc::RememberedSet &set) { EXPECT_TRUE(set.empty()); });
+        }));
+        EXPECT_EQ(moving.get()->generation_state(), HeapGenerationState::Old);
+        EXPECT_EQ(live.get()->generation_state(), HeapGenerationState::Old);
+
+        HandleChunk *replacement = allocator->make_internal_raw<HandleChunk>();
+        ASSERT_EQ(replacement, dead);
+        List *young = thread->make_object_raw<List>();
+        for(size_t i = 0; i < 2; ++i)
+        {
+            replacement->slots[i] = Value::from_oop(young);
+            records.record_store(replacement, young);
+        }
+        size_t count = 0;
+        records.for_each_owner([&](HeapObject *owner) {
+            EXPECT_EQ(owner, replacement);
+            ++count;
+        });
+        EXPECT_EQ(count, 1u);
+        EXPECT_EQ(replacement->generation_state(),
+                  HeapGenerationState::OldRemembered);
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_TRUE(records.empty());
+    }
+
+    TEST(ThreadState, ShutdownRetiresOutstandingRememberedOwners)
+    {
+        VirtualMachine vm;
+        ThreadState *thread = vm.make_new_thread();
+        auto *chunk = thread->make_internal_raw<HandleChunk>();
+        EXPECT_EQ(chunk->generation_state(),
+                  HeapGenerationState::OldRemembered);
+        EXPECT_FALSE(thread->remembered_set().empty());
+        vm.pop_thread_for_testing();
+        // RememberedSet destruction asserts that shutdown emptied every set.
+    }
+#endif
+
     TEST(ThreadState, OnlyMutatorHeapsChargeTheCollectionBudget)
     {
         VirtualMachine vm;
@@ -181,7 +336,10 @@ namespace cl
         CodeObject *code = test::make_stable_test_code(*thread).extract();
         EXPECT_FALSE(code->is_forwarded());
         EXPECT_TRUE(code->is_non_moving());
-        EXPECT_EQ(HeapGenerationState::Old, code->generation_state());
+        constexpr auto expected = CLOVERVM_ENABLE_GENERATIONAL_GC
+                                      ? HeapGenerationState::OldRemembered
+                                      : HeapGenerationState::Old;
+        EXPECT_EQ(expected, code->generation_state());
     }
 
     TEST(ThreadState, ReplacingPropertyAndArraySlotsStoresNewValue)

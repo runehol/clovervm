@@ -22,19 +22,39 @@ namespace cl
         OldRemembered = 0x03,
     };
 
+    // For valid states, only Old has bit 0 clear and only Young has bit 1
+    // clear.
+    constexpr bool is_unremembered_old(HeapGenerationState state)
+    {
+        return (static_cast<uint8_t>(state) & 1) == 0;
+    }
+
+    constexpr bool is_young(HeapGenerationState state)
+    {
+        return (static_cast<uint8_t>(state) & 2) == 0;
+    }
+
+    static_assert(!is_unremembered_old(HeapGenerationState::Young));
+    static_assert(is_unremembered_old(HeapGenerationState::Old));
+    static_assert(!is_unremembered_old(HeapGenerationState::OldRemembered));
+    static_assert(is_young(HeapGenerationState::Young));
+    static_assert(!is_young(HeapGenerationState::Old));
+    static_assert(!is_young(HeapGenerationState::OldRemembered));
+
     // Normal metadata and a generation-preserving forwarding word share
     // storage.
     struct alignas(uintptr_t) HeapHeader
     {
         explicit HeapHeader(NativeLayoutId layout,
                             uint32_t property_slot_count = 0)
-            : state_(static_cast<uint8_t>(HeapGenerationState::Old)),
-              layout_(layout), reserved_(0),
+            : state_(0), layout_(layout),
+              generation_(HeapGenerationState::Young), reserved_(0),
               property_slot_count_(property_slot_count)
         {
             static_assert(offsetof(HeapHeader, state_) == 0);
             static_assert(offsetof(HeapHeader, layout_) == 1);
-            static_assert(offsetof(HeapHeader, reserved_) == 2);
+            static_assert(offsetof(HeapHeader, generation_) == 2);
+            static_assert(offsetof(HeapHeader, reserved_) == 3);
             static_assert(offsetof(HeapHeader, property_slot_count_) == 4);
         }
 
@@ -50,23 +70,30 @@ namespace cl
             state_ |= non_moving_bit;
         }
 
+        HeapGenerationState normal_generation() const
+        {
+            assert(!is_forwarded());
+            assert(valid_generation(generation_));
+            return generation_;
+        }
+
+        // Forwarding overwrites generation_ with address bits. Only the low
+        // two bits of the forwarding word retain the source generation.
         HeapGenerationState generation() const
         {
-            uint8_t bits = state_ & generation_mask;
-            assert(bits >= static_cast<uint8_t>(HeapGenerationState::Young) &&
-                   bits <= static_cast<uint8_t>(
-                               HeapGenerationState::OldRemembered));
-            return static_cast<HeapGenerationState>(bits);
+            if(!is_forwarded())
+                return normal_generation();
+            auto source = static_cast<HeapGenerationState>(
+                state_ & forwarded_generation_mask);
+            assert(valid_generation(source));
+            return source;
         }
 
         void set_generation(HeapGenerationState state)
         {
             assert(!is_forwarded());
-            uint8_t bits = static_cast<uint8_t>(state);
-            assert(bits >= static_cast<uint8_t>(HeapGenerationState::Young) &&
-                   bits <= static_cast<uint8_t>(
-                               HeapGenerationState::OldRemembered));
-            state_ = (state_ & ~generation_mask) | bits;
+            assert(valid_generation(state));
+            generation_ = state;
         }
 
         NativeLayoutId native_layout() const
@@ -92,7 +119,7 @@ namespace cl
             assert(is_forwarded());
             uintptr_t encoded;
             std::memcpy(&encoded, this, sizeof(encoded));
-            uintptr_t address = encoded & ~uintptr_t{generation_mask};
+            uintptr_t address = encoded & ~uintptr_t{forwarded_generation_mask};
             [[maybe_unused]] uintptr_t tag = address & value_tag_mask;
             assert(tag == value_collectible_ptr_tag ||
                    tag == value_immortal_ptr_tag);
@@ -112,16 +139,24 @@ namespace cl
             [[maybe_unused]] uintptr_t tag = address & value_tag_mask;
             assert(tag == value_collectible_ptr_tag ||
                    tag == value_immortal_ptr_tag);
-            uintptr_t encoded = address | static_cast<uintptr_t>(generation());
+            uintptr_t encoded =
+                address | static_cast<uintptr_t>(normal_generation());
             std::memcpy(this, &encoded, sizeof(encoded));
         }
 
     private:
-        static constexpr uint8_t generation_mask = 0x03;
+        static constexpr bool valid_generation(HeapGenerationState state)
+        {
+            return state >= HeapGenerationState::Young &&
+                   state <= HeapGenerationState::OldRemembered;
+        }
+
+        static constexpr uint8_t forwarded_generation_mask = 0x03;
         static constexpr uint8_t non_moving_bit = 0x04;
         uint8_t state_;
         NativeLayoutId layout_;
-        [[maybe_unused]] uint16_t reserved_;
+        HeapGenerationState generation_;
+        [[maybe_unused]] uint8_t reserved_;
         uint32_t property_slot_count_;
     };
 
