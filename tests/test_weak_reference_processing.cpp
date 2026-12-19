@@ -1,6 +1,7 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object.h"
 #include "gc/clover_heap_adapter.h"
+#include "gc/write_barrier.h"
 #include "gc_test_helpers.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
@@ -263,6 +264,7 @@ TEST(CallTargetGuard, InvalidGuardMissesUntilReplaced)
 
     Function *new_function = make_function();
     ValidityCell *new_cell = make_cell();
+    ensure_write_barrier(thread, owner.get());
     guard = CallTargetGuard::exact(new_function, new_cell);
     ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
         EXPECT_EQ(nullptr, test::trace_survivor(marks, old_cell));

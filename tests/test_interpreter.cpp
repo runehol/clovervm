@@ -18,6 +18,7 @@
 #include "compiler/scope.h"
 #include "compiler/token_print.h"
 #include "compiler/tokenizer.h"
+#include "gc/write_barrier.h"
 #include "gc_test_helpers.h"
 #include "import_system/module_global.h"
 #include "memory/heap_constants.h"
@@ -6818,6 +6819,8 @@ def keyword(f):
                                   ValidityCellDependencyMutability::Mutable)};
         StackHeapRoot<Shape> shape(context.thread(),
                                    target.extract()->get_shape());
+        ensure_write_barrier(context.thread(),
+                             invoke.value().extract()->code_object.extract());
         cache.guard = CallTargetGuard::receiver_shape(shape.get(), cell.get());
         ASSERT_EQ(Value::from_smi(5), call());
         EXPECT_EQ(shape.get(), cache.guard.identity);
@@ -11675,7 +11678,11 @@ def other_boolean(self): raise AssertionError
     const TruthResultKind expected[] = {
         TruthResultKind::Length, TruthResultKind::Bool, TruthResultKind::Bool,
         TruthResultKind::Length, TruthResultKind::Bool};
-    cache = walk_truthiness_for_test(context, receiver.value()).cache_entry;
+    auto install = [&](const OperatorInlineCache &entry) {
+        ensure_write_barrier(context.thread(), code.get());
+        cache = entry;
+    };
+    install(walk_truthiness_for_test(context, receiver.value()).cache_entry);
     ASSERT_FALSE(cache.trusted_handler.is_null());
     context.vm().set_fire_every_safepoint_for_testing(true);
     for(size_t idx = 0; idx < std::size(mutations); ++idx)
@@ -11695,7 +11702,7 @@ def other_boolean(self): raise AssertionError
         EXPECT_EQ(idx == 4 ? OperatorWalkStatus::CallTrustedHandler
                            : OperatorWalkStatus::CallUntrustedFunction,
                   selected.status);
-        cache = selected.cache_entry;
+        install(selected.cache_entry);
         EXPECT_TRUE(cache.matches_unary(receiver.value()));
     }
 }
