@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Investigation |
 | Status | Proposed |
-| Implementation | Full evacuation is active in production. This investigation records the preparatory work. |
+| Implementation | Minor and full evacuation are active in production. This investigation records the preparatory work. |
 | Scope | Historical adapter prerequisites and preparatory slices, with current runtime status |
 | Owning layers | Memory owns header and allocation; layouts own extents and copy admission; runtime owns roots and lifetime; `src/gc/` owns traversal |
 | Validated against | Storage and lifetime at `2453651c` (2026-12-13) |
@@ -18,7 +18,7 @@ placement, tracing lifetime authority, or the managed frame contract.
 
 ## Bottom Line
 
-The production VM now uses [CloverHeapAdapter](../src/gc/clover_heap_adapter.h)
+A full collection uses [CloverHeapAdapter](../src/gc/clover_heap_adapter.h)
 to evacuate all young and old sources into a fresh old heap, repair strong and
 weak references, and sweep stable heaps. [PR #273](https://github.com/runehol/clovervm/pull/273)
 made young allocation the default for 49 of 53 registered layouts.
@@ -243,7 +243,7 @@ their resources to the copy. Skip native destruction on forwarded sources.
 For a full moving collection, retain the frozen inputs and fresh old heap
 concurrently through strong and weak repair. The fresh heap replaces the
 VM's current old heap at retirement. The [same ownership rules](generational-copying-gc.md#heap-ownership-and-allocation)
-apply before and after minor collections are enabled.
+apply across both kinds of collection.
 
 The collection-scoped `EvacuationSources` index borrows frozen input mappings.
 Stop using it before those mappings are retired. Neither destination may be an

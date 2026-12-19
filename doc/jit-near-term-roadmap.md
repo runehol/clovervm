@@ -4,9 +4,12 @@
 |---|---|
 | Document type | Implementation roadmap |
 | Status | Active |
+| Implementation | Interpreter loop polls and published constant repair are in place. Compiled polls remain open. |
+| Owning layers | JIT lowering and recovery, interpreter reentry and runtime collection policy |
+| Supersedes | N/A |
 | Scope | Prioritized work that turns the current executable AArch64 JIT slice into a broader and runtime-complete compiler |
 | Design authority | [JIT Compiler and IR](jit-compiler-and-ir.md), [JIT Register Allocation](jit-register-allocation.md), [JIT Side-Exit Lowering](jit-side-exit-lowering.md), and [JIT Transition Programs](jit-transition-program.md) |
-| Validated against | `f2fe20d8` (2026-08-07) |
+| Validated against | Original compiler sequence at `f2fe20d8`, GC boundaries at `b47c67f1` |
 
 This roadmap records implementation order rather than adding architecture. The
 owning design documents remain authoritative for IR, allocation, recovery,
@@ -31,16 +34,20 @@ Near-term work follows four rules:
 
 ### 1. Poll Safepoints on Loop Backedges
 
-Add a cheap safepoint poll to compiled loop backedges. The unrequested path
-must stay in generated code without publishing frame state or calling a helper.
-When a poll is requested, take an ordinary side exit at the committed state for
-the target bytecode block and let interpreter reentry perform safepoint handling
-before dispatch.
+The [interpreter](generational-copying-gc-implementation.md#interpreter-loop-safepoints)
+polls at `LoopJump`, `LoopJumpIfTrue` and `LoopJumpIfFalse` before testing
+the condition. The [translator](../src/jit/core_bytecode_translator.cpp)
+currently handles these as branches. A long compiled loop can delay service.
 
-Cover a loop with live loop-carried values and request a safepoint while it is
-executing compiled code. The test must prove both that roots are published and
-that execution resumes at the backedge target without replaying loop-body
-effects.
+Poll at those explicit bytecode sites. Keep the clear path in generated code.
+On a pending request, reconstruct the committed state before the loop jump
+and let the interpreter service the poll. Preserve the accumulator and
+evaluate the condition exactly once, including on a fall-through iteration.
+Leave minor versus full selection to the VM.
+
+Exercise a loop with live references and a pending request. Force relocation
+and check both outcomes of a conditional jump, repaired aliases, and absence
+of repeated loop-body effects. Also check that a bare poll resumes correctly.
 
 ### 2. Complete the Direct Operator Slice
 
@@ -70,6 +77,11 @@ the established runtime exit path.
 Guard commoning and motion may begin here, once repeated shape checks exist in
 real generated programs. Keep shape and validity checks independently
 optimizable as required by their separate Core instructions.
+
+Before adding stores, preserve [remembered coverage](generational-write-barriers.md#store-invariant)
+for each affected owner. A guard can exit before a store. After the store,
+the continuation must reflect the completed mutation. Test an old receiver
+with a young child across a minor, then repeat after remembered-set reset.
 
 ### 4. Broaden Compiled Calls
 
@@ -101,6 +113,11 @@ record compact per-compilation statistics for:
 - moves introduced by guards, block edges, splits, and spills;
 - allocator evictions, splits, spills, and compilation failures;
 - compilation time by major phase.
+
+Use N-body and Mandelbrot for floating-point work. Compare JIT-on and
+interpreter results on the same revision, check actual compiled coverage
+and record collection counts. A loop that defers pending GC until return
+can change both timing and peak occupancy.
 
 Use iterative Fibonacci as the narrow loop-code baseline. It currently checks
 the combined quality of loop-carried allocation, guard elimination, fused

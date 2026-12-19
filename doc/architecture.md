@@ -7,7 +7,7 @@
 | Implementation | Partial; this map distinguishes implemented runtime and JIT infrastructure from remaining work |
 | Scope | Repository-wide runtime, interpreter, object-model, memory, and JIT architecture |
 | Owning layers | All runtime and compiler layers; focused documents own their detailed contracts |
-| Validated against | `57c093f2` (2026-08-07); call adaptation checked against `fc13f0ee` (2026-10-24), tracing at `2453651c` |
+| Validated against | `57c093f2` (2026-08-07); call adaptation checked against `fc13f0ee` (2026-10-24), generational collection at `b47c67f1` |
 | Supersedes | N/A |
 
 This document is the introductory map for clovervm's architecture. It explains
@@ -16,7 +16,7 @@ exist. It is intentionally not an implementation plan; detailed staging notes
 belong in the focused documents linked from each section.
 
 clovervm is a Python VM experiment with a register/accumulator bytecode
-interpreter, tagged values, shape-based objects, inline caches, full tracing
+interpreter, tagged values, shape-based objects, inline caches, generational copying
 collection, and an opt-in AArch64 baseline JIT.
 
 ## Design Goals
@@ -151,24 +151,35 @@ Detailed docs:
 
 ## Tracing And Safepoints
 
-The VM runs full, non-moving collections. Each thread allocates collectible
-objects in a VM-owned `StableHeap`. Those heaps remain in the collection
-inventory after thread exit. Immortal objects use a `BumpHeap` and can
-hold strong references to collectible objects.
+Each thread allocates movable objects in a nursery. The VM shares an old
+heap for survivors. Code objects, JIT code objects, shapes and handle chunks
+use stable storage. Immortal objects can also hold collectible references.
 
-Allocation pressure requests a collection on slab acquisition. At a committed
-safepoint, [the VM](../src/runtime/virtual_machine.cpp) selects all stable
-heaps and seeds the collector from published thread state, managed frames,
-native roots, persistent slots and canonical builtin classes. A native local
-that must survive a call into managed code needs an explicit root unless
-another reachable owner keeps it alive. The VM does not scan arbitrary C++
-stack memory.
+Slab acquisitions charge separate nursery and stable budgets. At a committed
+safepoint the [collection policy](../src/gc/collection_policy.cpp) combines
+pressure and explicit requests. Stable pressure or a full request selects a
+full collection. Nursery pressure normally selects a minor, then a full
+collection after eight minors. An explicit minor alone always selects a minor.
 
-[TracingCollector](../src/gc/tracing_collector.h) follows strong edges,
-including active inline-cache fields, and resolves pending weak references
-after strong closure. Only then can sweep run native destruction for dead
-objects and publish reusable slots. VM shutdown selects all stable heaps
-with no survivors and runs native destruction for every remaining allocation.
+The [VM](../src/runtime/virtual_machine.cpp) publishes writable roots in
+managed frames, thread state, native handles and persistent cells. Reload
+movable references through a [root](native-rooting-policies.md) after a
+safepoint. A live owner keeps its children alive but cannot repair a raw
+pointer copied onto the native stack.
+
+- A minor scans roots and remembered owners, including records retained
+  after thread exit. It promotes surviving young objects into the existing
+  old heap. [Write barriers](generational-write-barriers.md) record owners
+  before stores so the collector can find young references without tracing
+  the entire old graph.
+- A full collection traces from roots, copies young and old survivors into
+  a fresh old heap and sweeps stable storage. It can reclaim old cycles
+  that a minor leaves in place.
+
+Both paths repair weak references after strong tracing and before source
+storage is reused. Inline-cache entries and shape transitions are strong.
+See the [implementation notes](generational-copying-gc-implementation.md)
+and [minor collection tests](../tests/test_gc_minor_collection.cpp).
 
 Detailed docs:
 
@@ -256,14 +267,14 @@ Detailed docs:
   the correct strength.
 - The Clover stack contains only VM-managed frame/register state; native C++
   frames live on the native stack.
-- At every safepoint, all live roots must be discoverable.
+- At every safepoint, live roots must be discoverable and rewritable.
 - Bytecode and frame metadata must remain sufficient for exceptions, debugging,
   and future deoptimization.
 
 ## Open Design Questions
 
 - Long-term adaptive and asynchronous JIT tiering strategy.
-- Final cycle-collection and reclamation story.
+- Root publication and resumption across safepoints in generated code.
 - Python C API compatibility scope.
 - Descriptor, metaclass, and import/module completeness.
 - Concurrency and no-GIL direction.

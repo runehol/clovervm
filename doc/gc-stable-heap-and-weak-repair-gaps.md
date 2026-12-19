@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Investigation |
 | Status | Proposed |
-| Implementation | Full stop-the-world copying collection is the VM default. Minor collections are pending. |
+| Implementation | Minor and full collections repair weak references. Only full collections sweep stable storage. |
 | Scope | Weak target lifetime, stable allocation during tracing, and safe storage reuse |
 | Owning layers | The collector decides liveness and ordering. Layouts own invalidation and teardown. The allocator owns slot geometry and reuse. |
-| Validated against | Stable heap and real-layout collector tests (2026-12-12) |
+| Validated against | Stable heap and real-layout tests (2026-12-12), VM minors at `b47c67f1` |
 | Supersedes | N/A |
 
 **First production collector (stage 8).** Full, non-generational tracing
@@ -16,7 +16,7 @@ and slot reuse (item 8). Item 1 records the former RC defect. The
 [tracing cache contract](generational-copying-gc.md#inline-cache-references)
 closes it and supersedes item 7.
 
-**Current production collector (stage 9).** Scan weak units on all reachable
+**Full evacuation (stage 9).** Scan weak units on all reachable
 owners and repair surviving references before releasing moving source slabs.
 [Items 3 and 4](#3-distinguish-stable-immortal-and-moving-storage) cover
 placement and stable destinations during evacuation.
@@ -114,8 +114,8 @@ their storage survives.
 reaches a cycle of immortal owners from a strong root. Each owner is scanned
 once, the outgoing edge is repaired and the weak alias survives. A weak-only
 stable target dies. The [minor fixture](../tests/test_gc_real_layout_evacuation.cpp#L169)
-preserves a weak-only uncollected stable target. Production root coverage
-remains open.
+preserves a weak-only uncollected stable target. The [VM fixtures](../tests/test_gc_minor_collection.cpp) also cover
+stable overflow slots, immortal owners and retired thread records.
 
 ## 4. Handle stable slabs acquired during evacuation
 
@@ -144,10 +144,13 @@ successive minors, clear a weak-only target, repair one kept alive by
 another root and preserve a young target reachable only through a live cache.
 
 The callback-free `WeakReference` initializes its weak target before
-publication and has no mutator setter. The [isolated remembered-owner
-test](../tests/test_gc_real_layout_evacuation.cpp) supplies owners directly
-and checks forwarding and clearing. It does not verify discovery of owners
-by a production minor collection.
+publication and has no mutator setter. [VM minor tests](../tests/test_gc_minor_collection.cpp)
+exercise weak-only death on a remembered immortal owner, forwarding of a
+rooted target, an old owner reachable through a weak reference and call
+targets held only by a cache. The [verifier](../tests/test_gc_remembered_set_verifier.cpp)
+checks remembered membership through weak edges without changing liveness.
+Its walk starts at roots. It cannot establish exhaustive coverage of
+disconnected owners.
 
 ## 6. Retire remembered owners during full collection
 
@@ -181,10 +184,10 @@ slab and a dedicated oversized mapping. Both remain active through the last
 retirement. The surviving `CodeObject` keeps its resources while its dead
 neighbor's slot becomes reusable after publication.
 
-At a committed safepoint, a requested collection uses the same sweep after
+At a committed safepoint, a full collection uses the same sweep after
 weak repair. The [VM tests](../tests/test_gc_mark_phase.cpp) check that a
 rooted cycle spanning two heaps survives and that dropping its root makes
-both slots reusable on the next collection. Bare polls never sweep.
+both slots reusable on the next full collection. Bare polls never sweep.
 
 Python-visible weakref callbacks, finalizers and resurrection require separate
 semantics. The internal cache and shape protocol does not settle them.

@@ -1036,9 +1036,16 @@ the collector found.
 
 CloverVM accepts any stored integer, including booleans and integer
 subclasses. It does not invoke custom `__index__` methods. A negative
-generation requests no collection. Every nonnegative generation requests
-a full collection, which finishes before the caller resumes. A negative
-argument does not suppress automatic collection.
+generation posts no request and does not suppress automatic collection.
+Zero requests a minor collection. Positive generations, including the
+default of 2, request a full collection. The VM services requests before
+the caller resumes. A pending full request or pressure requiring a full
+collection takes precedence.
+
+A minor promotes surviving young objects and leaves old objects in place.
+An unreachable cycle that has already survived a minor can therefore keep
+a weak reference live until a full collection. See the
+[request and lifetime tests](../tests/test_thread_state.cpp).
 
 Successful calls always return integer zero. The moving collector reclaims
 source heaps in bulk without counting dead objects. To check whether a

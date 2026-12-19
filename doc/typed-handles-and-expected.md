@@ -291,6 +291,10 @@ Member<Optional<TValue<String>>>
 A member stores a `T` directly. The object's slot visitor must expose
 the field to the collector. Native containers of members also need explicit
 visitation, as in the [code object constant table](../src/bytecode/code_object_strong_slots.h).
+Before storing a young reference into an old owner, apply the
+[write barrier](generational-write-barriers.md#store-invariant) to the object
+whose scanner visits the slot. For an out-of-line array this can be the
+backing object. A minor finds those slots through remembered owners.
 
 Use [`StackRoot<T>`](../src/memory/root.h) for a tagged value and
 `StackHeapRoot<T>` for a nullable heap pointer that must survive a safepoint.

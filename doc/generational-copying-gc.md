@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Document type | Design |
-| Status | Proposed |
-| Implementation | Partial |
+| Status | Accepted for generational collection. Native export and identity alternatives remain proposals. |
+| Implementation | Minor and full copying collections are implemented. Identity and native export proposals remain open. |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Stage 10c at `5099d095` (2026-12-19) |
+| Validated against | Collector and JIT pool at `b47c67f1` |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
 The [implementation notes](generational-copying-gc-implementation.md)
@@ -39,21 +39,18 @@ exercise weak repair in production. Young-only collection is exercised in
 [isolated fixtures](../tests/test_gc_real_layout_evacuation.cpp) and
 [VM tests](../tests/test_gc_minor_collection.cpp).
 
-The target design allows ordinary VM objects to move, so it is incompatible with a collector
-strategy that preserves raw addresses for all managed objects. Raw-address
-exposure beyond a relocation-exclusion scope instead requires permanent
-placement in the non-moving heap.
-
-The target collector uses stop-the-world generational copying.
+The VM uses stop-the-world generational copying. A raw address into a
+movable object is valid only while relocation is excluded.
 
 - Mutators allocate movable objects in per-thread young heaps.
 - The collector copies movable survivors into one VM-wide old heap.
 - Full collections evacuate the old heap along with every young heap.
-- A separate permanently non-moving heap holds extension-owned objects and
-  objects or backing storage whose raw addresses must be exposed.
+- Stable heaps hold objects that require fixed addresses. Native extension
+  and buffer export policies are discussed separately below.
 - Roots and heap references are updated after object movement.
 
-Native API support follows from that collector choice:
+The native API design builds on those constraints. Extension APIs below
+are proposals.
 
 - VM-internal intrinsic functions may use raw `Value` directly, but cannot let
   unrooted values survive safepoints;
@@ -112,9 +109,8 @@ The current one is a frozen source while the collector fills its replacement.
 
 | Collection | Frozen moving sources | Destination for movable survivors | Stable heaps |
 |---|---|---|---|
-| Stage 9 full | All young heaps and the current old heap | Fresh old heap | Mark and sweep |
-| Stage 10 minor | All young heaps | Append to the current old heap | Skip sweep |
-| Stage 10 full | All young heaps and the current old heap | Fresh old heap | Mark and sweep |
+| Minor | All young heaps | Append to the current old heap | Skip sweep |
+| Full | All young heaps and the current old heap | Fresh old heap | Mark and sweep |
 
 ### Full movement before generations
 
@@ -140,8 +136,8 @@ or remembered records.
 
 ### Generational policy
 
-Stage 10 adds minor collections to the same heap arrangement. The young
-heaps together form the nursery. A minor collection traces from roots and
+The young heaps together form the nursery. A minor collection traces
+from roots and
 [remembered owners](#generational-barriers-and-minor-collection),
 promotes survivors immediately and resets the young heaps. The old heap
 keeps its existing slabs and receives the new copies. Full collections
@@ -612,29 +608,29 @@ minor collection. After the remembered object has been scanned and repaired, the
 collector clears its remembered state back to `Old`; future old-to-young stores
 rebuild remembered-set entries through the write barrier.
 
-The standalone `gc::RememberedSet` component uses a singly linked owning
-chain of fixed 4 KiB blocks, each containing one owning link, a sealed count,
-and 510 owner pointers. A borrowed current-block cursor and its hot used count
-delimit the active prefix. Blocks before the cursor use their sealed counts and
-may be partial; blocks after it are spare capacity. The current block always
-uses the container's count, not its own possibly stale/uninitialized count.
+The [remembered set](../src/gc/remembered_set.h) links 4 KiB blocks
+aligned on 4 KiB boundaries. Each holds an owning link, a sealed count
+and 510 owner pointers. The current block uses a bump pointer to the next
+free entry. Earlier blocks use their sealed counts and may be partial.
+Later blocks are spare capacity.
 Append reuses the next block or allocates one without relocating prior entries.
 Pointer cells are initialized only when appended and are never globally cleared.
 Iteration stops at the active cursor, ignoring stale cells in cached blocks.
 
-Appending into the current block is inline. An `unlikely` empty/full-block check
-calls `advance_block_slow()` only for initial allocation or rollover, including
-rollover into a cached spare block. The generic post-store `record_store()` helper
-delegates to `record_unremembered_owner()`: that primitive requires a valid,
-non-forwarded owner in exactly Old state, appends it, and sets OldRemembered.
-It does not check tags or child generation and permits conservative recording.
-Store callers can hoist known facts and choose their rejection order before
-calling the primitive; no combinatorial mode-template API is introduced.
-Rollover seals the old current block with its used count before advancing. No
-sealed-count access is added to ordinary append.
+The inline append checks the low 12 bits of the bump pointer. Only a null
+pointer or the end of a block has all those bits clear. In either case
+`advance_block_slow()` selects a spare block or allocates one. Rollover
+seals the previous block. Ordinary appends store the owner and advance
+the pointer without updating a count.
+
+The [pre-store helpers](../src/gc/write_barrier.h) choose the order of
+owner and child checks. `record_unremembered_owner()` requires an
+unforwarded `Old` owner, appends it and sets `OldRemembered`. Conservative
+recording is legal. Construction uses `record_new_owner()` to publish
+a stable or immortal owner from its provisional generation.
 
 `RememberedSet::reset()` changes recorded owners from `OldRemembered` to
-`Old`, then resets the cursor and count while
+`Old`, then rewinds the bump pointer while
 retaining the block chain for reuse. Destruction requires no outstanding records
 and frees blocks iteratively without touching inactive owner pointers. Peak block
 capacity is retained by reset; handoff may relinquish spare capacity as described
@@ -646,12 +642,12 @@ sets must be consumed under one collection/reset protocol.
 distinct sets. It detaches the receiver's spare chain (its entire cached chain
 when empty). A nonempty receiver seals its current block and links in the
 source's entire chain, including source spares; an empty receiver installs that
-chain as its head. It adopts the source cursor/count. The source receives the
+chain as its head. It adopts the source block and bump pointer. The source receives the
 receiver's displaced spare chain with an empty cursor. Existing receiver active
 entries remain in place. An empty source is a no-op. General move
 construction/assignment remain deleted.
 
-Handoff performs constant pointer/count work without allocation, deallocation,
+Handoff performs constant work without allocation, deallocation,
 entry copying, owner traversal, or header access. Partially sealed blocks in the
 middle of the chain make this possible. Entry addresses and OldRemembered flags
 remain unchanged. The source may be reused or destroyed; destruction can free
@@ -808,27 +804,19 @@ depending on non-moving ordinary old storage, but is not yet a selected scheme.
 
 ## Stable JIT Metadata and Compiled Constants
 
-Shapes and validity cells are compiler-facing identity metadata and are
-allocated from dedicated non-moving stable pools. Generated machine code may
-embed their addresses directly. Every compiled code object also records those
-addresses in a stable-metadata array; the collector treats that array as the
-authoritative lifetime and tracing boundary for metadata referenced by code.
-Pool entries may be reclaimed and their addresses reused only after no runtime
-object, IC, compilation session, or executable compiled code references them.
+A stable code address does not imply stable object addresses. A `Shape`
+has stable placement, while a [validity cell can move](../tests/test_gc_minor_collection.cpp).
+The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp) loads both kinds
+of guard operand through the [tagged constant pool](../src/jit/machine_code_emitter.h).
+The collector can repair those slots without decoding machine instructions.
 
-Managed Python constants remain movable. Each compiled code object owns a
-separate constant array whose slots have stable addresses but whose `Value`
-contents are traced and rewritten by the collector. Machine code reaches these
-slots through PC-relative loads and must not embed the current managed-object
-pointer as an immediate. Collection therefore updates constant slots without
-decoding, rewriting, or making instruction pages writable.
-
-The JIT backend records both kinds of reference during emission, and compiled
-code verification checks that every embedded stable-metadata pointer is listed
-and every managed constant use names a traced slot. Compiled code and both
-arrays remain alive as one lifecycle unit. Stable-pool entries that themselves
-own managed references participate in ordinary precise tracing even though the
-entries are not relocated.
+The [JIT code object](../src/jit/jit_code_object.h) exposes the tagged
+prefix of its pool. Raw data after that prefix is opaque. A newly
+published stable code object with young constants needs remembered
+coverage. The [publication test](../tests/test_jit_code_object.cpp) checks
+that a minor updates the slot in the published pool. A live pointer
+already loaded into a machine register would still need publication and
+repair if execution stopped there.
 
 ## Native API Layers
 

@@ -229,8 +229,7 @@ or substitute ordinary ownership assignments for that operation.
 
 At a committed safepoint, the [policy](../src/gc/collection_policy.cpp)
 selects a full collection for stable pressure or an explicit full request.
-Nursery pressure selects a minor until
-the minor limit is reached. An explicit minor alone stays minor. A bare poll
+Nursery pressure selects a minor until eight minors have completed. An explicit minor alone stays minor. A bare poll
 skips collection. For a full collection the [VM](../src/runtime/virtual_machine.cpp)
 selects every stable heap it owns, including heaps retained after thread exit.
 It traces linked managed frames, published cells, native and persistent roots
@@ -583,7 +582,10 @@ The [immortal owner test](../tests/test_gc_real_layout_evacuation.cpp#L549)
 follows a cycle through two immortal owners and checks repair of the outgoing
 edge. A [weak-only immortal](../tests/test_gc_real_layout_evacuation.cpp#L942)
 survives without being marked or scanned. The [minor test](../tests/test_gc_real_layout_evacuation.cpp#L909)
-requires an explicit remembered owner. The VM still needs complete root coverage and tracing authority.
+supplies an explicit remembered owner. In the VM, the collector receives
+[published roots and remembered owners](generational-copying-gc-implementation.md#minor-and-full-collections)
+from live and retired thread storage. [VM tests](../tests/test_gc_minor_collection.cpp)
+exercise discovery through the actual barriers.
 
 Owner/backing graphs use ordinary strong cells. Selection and forwarding apply
 independently to each object, regardless of root order or preferred destination.

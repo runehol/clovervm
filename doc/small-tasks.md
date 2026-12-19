@@ -8,6 +8,27 @@ the implementation follows existing repository patterns, and the work can
 reasonably land as one focused change. Remove tasks when they are completed or
 when they grow into design work; this is a work queue, not a feature history.
 
+See [development priorities](development-priorities.md) for work that spans
+the compiler and runtime.
+
+## Focused follow-ups
+
+- **Guard operands after relocation.** Extend [JIT publication coverage](../tests/test_jit_code_object.cpp)
+  beyond a tagged string constant. Exercise an emitted guard with a movable
+  validity cell, collect between publication and execution, then invalidate
+  the repaired cell and verify that the guard exits. This can run at an
+  existing interpreter safepoint before entering compiled code.
+- **Collectible writes.** Measure `BM_InstanceAttributeCollectibleWrite`
+  and `BM_GlobalCollectibleWrite` alongside the matching immediate stores.
+  Check how often the owner needs recording and verify that a second
+  minor collection finds new stores after remembered-set reset.
+- **Recursive container formatting.** Reproduce
+  [#180](https://github.com/runehol/clovervm/issues/180) with direct cycles,
+  indirect tuple cycles and shared acyclic children. Check the active path
+  across a Python callback that collects, including cleanup on exception.
+  A saved raw address can go stale during that callback. Settle the guard
+  representation before implementing it.
+
 ## Bounded, But Larger
 
 ### Follow-ups from native constructor work

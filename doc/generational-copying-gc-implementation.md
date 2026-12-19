@@ -2,14 +2,17 @@
 
 ## Collection modes
 
-The VM schedules nursery collections automatically.
-Stable pressure and explicit full requests take precedence. Nursery pressure
-selects a full collection after eight completed minors. An explicit minor
-alone always selects a minor.
-Python `gc.collect(0)` requests a minor. The default and positive generations
-request a full collection. The VM records [collection statistics](#pressure-accounting-and-collection-statistics).
+Nursery pressure triggers a minor collection until eight minors have
+completed since the last full collection. The next nursery crossing
+triggers a full collection. Stable pressure and explicit full requests
+always take precedence.
 
-| Already in the VM | Evidence |
+Python `gc.collect(0)` requests a minor. An explicit minor alone always runs
+a minor. Both `gc.collect()` and positive generations request a full
+collection. The VM records [statistics](#pressure-accounting-and-collection-statistics)
+for each collection.
+
+| Runtime behavior | Evidence |
 |---|---|
 | Full moving GC evacuates all young heaps and replaces the old heap. It sweeps stable storage. | [VM orchestration](../src/runtime/virtual_machine.cpp), [full collection tests](../tests/test_gc_mark_phase.cpp) |
 | 50 of 54 layouts start movable. `CodeObject`, `JitCodeObject`, `Shape` and `HandleChunk` stay stable. Immortal allocation is separate. | [Layout registry](../src/memory/native_layout_registry.h), [placement contract](generational-copying-gc.md#heap-spaces-and-movement-policy) |
@@ -118,7 +121,11 @@ record for the same owner. A bare poll does not run the verifier.
 |---|---|
 | Recording and reset | [Set tests](../tests/test_gc_remembered_set.cpp) and [barrier tests](../tests/test_gc_write_barrier.cpp) cover filtering, deduplication across threads, repeated stores, embedded owners, block reuse and handoff. [Verifier tests](../tests/test_gc_remembered_set_verifier.cpp) include an overwritten edge and conservative records. |
 | Publication and retirement | [Thread tests](../tests/test_thread_state.cpp) cover constructor recording, immortal exemptions, dead and forwarded owners, stable slot reuse and teardown. The forwarding fixture explicitly seeds the promoted owner's record. [VM minors](../tests/test_gc_minor_collection.cpp) exercise a real departing thread's store and nursery, and distinguish minor retention from full sweep. |
-| Backings and reset | [VM minors](../tests/test_gc_minor_collection.cpp) exercise old list backing writes, aliases, cycles, promotion and recording again after reset. [Dictionary overwrites](../tests/test_dict.cpp) exercise both dictionary representations over two generation-zero requests. |
+| Recording after collection | [VM minors](../tests/test_gc_minor_collection.cpp) exercise aliases, cycles, promotion and recording again after reset. [Dictionary overwrites](../tests/test_dict.cpp) exercise both dictionary representations over two generation-zero requests. |
+| Storage growth | [VM minors](../tests/test_gc_minor_collection.cpp) distinguish list, dictionary and overflow backing growth from overwrites and check bulk fill and swap. |
+| Classes and modules | [VM minors](../tests/test_gc_minor_collection.cpp) follow transition names on stable shapes and repair dependency cells across slot reuse and array growth. |
+| Field stores and cached targets | [VM minors](../tests/test_gc_minor_collection.cpp) replay cache-only call targets and check cached attribute and global writes, closure cells and exception payloads. |
+| Published constants | [Bytecode](../tests/test_gc_minor_collection.cpp) and [JIT](../tests/test_jit_code_object.cpp) tests keep stable owners and check repaired young constants after a minor. |
 | Handles and weak edges | [Overflow handle tests](../tests/test_native_layout_descriptor.cpp) check deduplication. [VM minors](../tests/test_gc_minor_collection.cpp) repair an existing stable chunk, immortal owners, weak-only and strongly aliased targets and a young child behind a weakly reachable old instance. [Isolated tests](../tests/test_gc_real_layout_evacuation.cpp) also exercise remembered weak slots. |
 | Strong caches | [Cache fills](../tests/test_gc_write_barrier.cpp) check caller membership separately for attribute, global, call and operator sites. [Expanded calls](../tests/test_expanded_call.cpp) cover plan replacement. [SafepointAfterLargeAllocation](../tests/test_gc_mark_phase.cpp) checks a cache-only target under nursery pressure with a manually supplied barrier. |
 

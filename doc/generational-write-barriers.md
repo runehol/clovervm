@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Document type | Architecture contract |
-| Status | Proposed |
-| Implementation | Partial |
+| Status | Accepted for mutator stores. Bootstrap changes remain proposed. |
+| Implementation | Construction and pre-store barriers feed VM minor collections. Bootstrap restrictions below remain proposed. |
 | Scope | Mutator stores, construction and publication of traced heap edges |
 | Owning layers | Allocators finalize placement, mutators protect stores, and the collector scans and retires remembered records |
-| Validated against | `ae8aaa74` (2026-12-15) |
+| Validated against | Runtime barriers and collection at `b47c67f1` |
 | Supersedes | N/A |
 
 The [pre-store helpers](../src/gc/write_barrier.h) record qualifying owners
