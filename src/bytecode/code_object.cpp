@@ -1,4 +1,5 @@
 #include "bytecode/code_object.h"
+#include "gc/write_barrier.h"
 #include "jit/jit_code_object.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
@@ -11,6 +12,77 @@
 
 namespace cl
 {
+    void AttributeReadInlineCache::populate(
+        ThreadState *thread, CodeObject *owner, Value receiver,
+        const AttributeReadDescriptor &descriptor)
+    {
+        assert(receiver.is_ptr());
+        assert(descriptor.is_cacheable());
+        ensure_write_barrier(thread, owner);
+        receiver_shape = receiver.get_ptr<Object>()->get_shape();
+        lookup_validity_cell = descriptor.lookup_validity_cell;
+        plan = descriptor.plan;
+    }
+
+    void AttributeMutationInlineCache::populate(
+        ThreadState *thread, CodeObject *owner, Value receiver,
+        const AttributeWriteDescriptor &descriptor)
+    {
+        assert(receiver.is_ptr());
+        assert(descriptor.is_cacheable());
+        ensure_write_barrier(thread, owner);
+        receiver_shape = receiver.get_ptr<Object>()->get_shape();
+        lookup_validity_cell = descriptor.lookup_validity_cell;
+        plan = descriptor.plan;
+    }
+
+    void AttributeMutationInlineCache::populate(
+        ThreadState *thread, CodeObject *owner, Value receiver,
+        const AttributeDeleteDescriptor &descriptor)
+    {
+        assert(receiver.is_ptr());
+        assert(descriptor.is_cacheable());
+        ensure_write_barrier(thread, owner);
+        receiver_shape = receiver.get_ptr<Object>()->get_shape();
+        lookup_validity_cell = descriptor.lookup_validity_cell;
+        plan = descriptor.plan;
+    }
+
+    void AttributeMutationInlineCache::populate(
+        ThreadState *thread, CodeObject *owner, Value receiver,
+        AttributeMutationPlan mutation_plan, ValidityCell *validity_cell)
+    {
+        assert(receiver.is_ptr());
+        assert(validity_cell != nullptr);
+        ensure_write_barrier(thread, owner);
+        receiver_shape = receiver.get_ptr<Object>()->get_shape();
+        lookup_validity_cell = validity_cell;
+        plan = mutation_plan;
+    }
+
+    void ModuleGlobalReadInlineCache::populate(
+        ThreadState *thread, CodeObject *owner,
+        const ModuleGlobalReadDescriptor &descriptor)
+    {
+        assert(descriptor.is_cacheable());
+        assert(descriptor.plan.kind == ModuleGlobalReadPlanKind::Slot);
+        ensure_write_barrier(thread, owner);
+        lookup_validity_cell = descriptor.lookup_validity_cell;
+        slot = descriptor.plan.slot_plan;
+    }
+
+    void ModuleGlobalMutationInlineCache::populate(
+        ThreadState *thread, CodeObject *owner,
+        const ModuleGlobalWriteDescriptor &descriptor)
+    {
+        assert(descriptor.is_cacheable());
+        assert(descriptor.plan.kind ==
+               ModuleGlobalMutationPlanKind::StoreExisting);
+        ensure_write_barrier(thread, owner);
+        lookup_validity_cell = descriptor.lookup_validity_cell;
+        store_existing = descriptor.plan.store_existing_plan;
+    }
+
     ExpandedCallInlineCache::ExpandedCallInlineCache() = default;
     ExpandedCallInlineCache::~ExpandedCallInlineCache() = default;
     ExpandedCallInlineCache::ExpandedCallInlineCache(

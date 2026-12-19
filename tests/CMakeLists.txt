@@ -12,6 +12,10 @@ set_target_properties(test_clovervm PROPERTIES
 
 enable_sanitizers(test_clovervm)
 
+if(CLOVERVM_VERIFY_REMEMBERED_SETS)
+    target_sources(test_clovervm PRIVATE test_gc_remembered_set_verifier.cpp)
+endif()
+
 target_sources(test_clovervm PRIVATE
 	test_helpers.cpp
 	gc_test_heap.h

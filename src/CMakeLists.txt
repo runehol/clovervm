@@ -400,6 +400,12 @@ add_library(libclovervm_objects OBJECT
     object_model/vm_array.h
 )
 
+if(CLOVERVM_VERIFY_REMEMBERED_SETS)
+    target_sources(libclovervm_objects PRIVATE
+        gc/remembered_set_verifier.cpp
+        gc/remembered_set_verifier.h)
+endif()
+
 if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
     target_sources(libclovervm_objects PRIVATE
         jit/map_jit_code_memory.cpp

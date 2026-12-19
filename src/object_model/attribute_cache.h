@@ -6,10 +6,12 @@
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
 #include "object_model/value.h"
-#include <cassert>
 
 namespace cl
 {
+    class ThreadState;
+    class CodeObject;
+
     class AttributeReadInlineCache
     {
     public:
@@ -25,14 +27,8 @@ namespace cl
                    lookup_validity_cell->is_valid();
         }
 
-        void populate(Value receiver, const AttributeReadDescriptor &descriptor)
-        {
-            assert(receiver.is_ptr());
-            assert(descriptor.is_cacheable());
-            receiver_shape = receiver.get_ptr<Object>()->get_shape();
-            lookup_validity_cell = descriptor.lookup_validity_cell;
-            plan = descriptor.plan;
-        }
+        void populate(ThreadState *thread, CodeObject *owner, Value receiver,
+                      const AttributeReadDescriptor &descriptor);
 
         void clear()
         {
@@ -60,35 +56,15 @@ namespace cl
                    lookup_validity_cell->is_valid();
         }
 
-        void populate(Value receiver,
-                      const AttributeWriteDescriptor &descriptor)
-        {
-            assert(receiver.is_ptr());
-            assert(descriptor.is_cacheable());
-            receiver_shape = receiver.get_ptr<Object>()->get_shape();
-            lookup_validity_cell = descriptor.lookup_validity_cell;
-            plan = descriptor.plan;
-        }
+        void populate(ThreadState *thread, CodeObject *owner, Value receiver,
+                      const AttributeWriteDescriptor &descriptor);
 
-        void populate(Value receiver,
-                      const AttributeDeleteDescriptor &descriptor)
-        {
-            assert(receiver.is_ptr());
-            assert(descriptor.is_cacheable());
-            receiver_shape = receiver.get_ptr<Object>()->get_shape();
-            lookup_validity_cell = descriptor.lookup_validity_cell;
-            plan = descriptor.plan;
-        }
+        void populate(ThreadState *thread, CodeObject *owner, Value receiver,
+                      const AttributeDeleteDescriptor &descriptor);
 
-        void populate(Value receiver, AttributeMutationPlan mutation_plan,
-                      ValidityCell *validity_cell)
-        {
-            assert(receiver.is_ptr());
-            assert(validity_cell != nullptr);
-            receiver_shape = receiver.get_ptr<Object>()->get_shape();
-            lookup_validity_cell = validity_cell;
-            plan = mutation_plan;
-        }
+        void populate(ThreadState *thread, CodeObject *owner, Value receiver,
+                      AttributeMutationPlan mutation_plan,
+                      ValidityCell *validity_cell);
 
         void clear()
         {

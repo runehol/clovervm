@@ -3,10 +3,12 @@
 
 #include "import_system/module_global_descriptor.h"
 #include "object_model/validity_cell.h"
-#include <cassert>
 
 namespace cl
 {
+    class ThreadState;
+    class CodeObject;
+
     class ModuleGlobalReadInlineCache
     {
     public:
@@ -19,13 +21,8 @@ namespace cl
                    lookup_validity_cell->is_valid();
         }
 
-        void populate(const ModuleGlobalReadDescriptor &descriptor)
-        {
-            assert(descriptor.is_cacheable());
-            assert(descriptor.plan.kind == ModuleGlobalReadPlanKind::Slot);
-            lookup_validity_cell = descriptor.lookup_validity_cell;
-            slot = descriptor.plan.slot_plan;
-        }
+        void populate(ThreadState *thread, CodeObject *owner,
+                      const ModuleGlobalReadDescriptor &descriptor);
 
         void clear()
         {
@@ -47,14 +44,8 @@ namespace cl
                    lookup_validity_cell->is_valid();
         }
 
-        void populate(const ModuleGlobalWriteDescriptor &descriptor)
-        {
-            assert(descriptor.is_cacheable());
-            assert(descriptor.plan.kind ==
-                   ModuleGlobalMutationPlanKind::StoreExisting);
-            lookup_validity_cell = descriptor.lookup_validity_cell;
-            store_existing = descriptor.plan.store_existing_plan;
-        }
+        void populate(ThreadState *thread, CodeObject *owner,
+                      const ModuleGlobalWriteDescriptor &descriptor);
 
         void clear()
         {

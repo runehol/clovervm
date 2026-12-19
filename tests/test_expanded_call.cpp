@@ -750,6 +750,33 @@ TEST_F(ExpandedCallExecution, BytecodeMetadataDescribesAdjacentInputsAndCache)
     EXPECT_NE(std::string::npos, fmt::format("{}", *code).find("CallExpanded"));
 }
 
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+TEST_F(ExpandedCallExecution, RemembersCallerOnTargetAndPlanInstallationOnly)
+{
+    load(LR"(
+def f(a=1, b=2): return a
+(f, (), {'a': 3}, {'b': 4})
+)");
+    auto generation = [&] {
+        return caller().extract()->code_object.extract()->generation_state();
+    };
+    ASSERT_TRUE(context.collect_at_safepoint());
+    ASSERT_EQ(HeapGenerationState::Old, generation());
+    ASSERT_EQ(Value::from_smi(3), call());
+    EXPECT_EQ(HeapGenerationState::OldRemembered, generation());
+
+    ASSERT_TRUE(context.collect_at_safepoint());
+    ASSERT_NE(nullptr, cache().binding_plan);
+    ASSERT_EQ(Value::from_smi(3), call());
+    EXPECT_EQ(HeapGenerationState::Old, generation());
+
+    // Same target, different keyword names. Only the plan is replaced.
+    ASSERT_EQ(Value::from_smi(1), context.thread()->call_clovervm_function(
+                                      caller(), input(0), input(1), input(3)));
+    EXPECT_EQ(HeapGenerationState::OldRemembered, generation());
+}
+#endif
+
 TEST_F(ExpandedCallExecution, PlanHitsReuseStorageAndReadCurrentDefaults)
 {
     load(LR"(

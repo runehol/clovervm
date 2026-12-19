@@ -14,6 +14,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object.h"
 #include "bytecode/code_object_print.h"
+#include "gc/write_barrier.h"
 #include "import_system/import_system.h"
 #include "import_system/module_global.h"
 #include "jit/aarch64_jit_entry.h"
@@ -1274,10 +1275,13 @@ namespace cl
     }
 
     static ALWAYSINLINE void
-    populate_function_call_cache(FunctionCallInlineCache &cache,
+    populate_function_call_cache(ThreadState *thread, CodeObject *owner,
+                                 FunctionCallInlineCache &cache,
                                  const CallTargetDescriptor &target,
                                  uint32_t n_args, uint32_t n_bound_args)
     {
+        if(owner != nullptr)
+            ensure_write_barrier(thread, owner);
         cache.guard = target.guard;
         cache.function = target.function.extract();
         cache.code_object = cache.function->code_object.extract();
@@ -1289,6 +1293,7 @@ namespace cl
 
     [[nodiscard]] static Expected<void>
     build_and_populate_positional_call_cache(ThreadState *thread,
+                                             CodeObject *owner,
                                              FunctionCallInlineCache &cache,
                                              const CallTargetDescriptor &target,
                                              uint32_t n_args)
@@ -1301,7 +1306,8 @@ namespace cl
             return Expected<void>::raise_exception(
                 thread, L"TypeError", L"wrong number of arguments");
         }
-        populate_function_call_cache(cache, target, n_args, n_bound_args);
+        populate_function_call_cache(thread, owner, cache, target, n_args,
+                                     n_bound_args);
         return Expected<void>::ok();
     }
 
@@ -1353,7 +1359,7 @@ namespace cl
     }
 
     static Expected<void> build_and_populate_keyword_call_cache(
-        ThreadState *thread, KeywordCallInlineCache &cache,
+        ThreadState *thread, CodeObject *owner, KeywordCallInlineCache &cache,
         const CallTargetDescriptor &target, Value keyword_names_value,
         uint32_t n_pos_args, uint32_t n_kw_args)
     {
@@ -1463,6 +1469,8 @@ namespace cl
         populate_keyword_call_cache(candidate, target, n_pos_args, n_kw_args,
                                     default_fill_start_slot,
                                     std::move(keyword_dest_regs));
+        if(owner != nullptr)
+            ensure_write_barrier(thread, owner);
         cache = std::move(candidate);
         return Expected<void>::ok();
     }
@@ -1742,7 +1750,7 @@ namespace cl
     {
         FunctionCallInlineCache local_cache;
         CL_TRY(build_and_populate_positional_call_cache(
-            thread, local_cache, CallTargetDescriptor{function, {}},
+            thread, nullptr, local_cache, CallTargetDescriptor{function, {}},
             args.size()));
         return Expected<DispatchTableEntry>::ok(
             enter_positional_call_from_cache(accumulator, thread, fp, pc,
@@ -1825,11 +1833,15 @@ namespace cl
                                          new_fp, instr_len);
     }
 
-    static void populate_expanded_call_cache(ExpandedCallInlineCache &cache,
+    static void populate_expanded_call_cache(ThreadState *thread,
+                                             CodeObject *owner,
+                                             ExpandedCallInlineCache &cache,
                                              const CallTargetDescriptor &target)
     {
         const FunctionSignature signature =
             target.function.extract()->call_signature.function;
+        if(owner != nullptr)
+            ensure_write_barrier(thread, owner);
         cache.guard = target.guard;
         cache.function = target.function.extract();
         cache.receiver_binding = target.receiver_binding;
@@ -1839,6 +1851,14 @@ namespace cl
                              signature.n_kwonly_parameters == 0
                          ? ExpandedCallMode::PureCollector
                          : ExpandedCallMode::General;
+    }
+
+    static void install_expanded_call_binding_plan(
+        ThreadState *thread, CodeObject *owner, ExpandedCallInlineCache &cache,
+        std::unique_ptr<ExpandedCallCachedPlan> plan)
+    {
+        ensure_write_barrier(thread, owner);
+        cache.binding_plan = std::move(plan);
     }
 
     enum class ExpandedCallCacheUse
@@ -1895,9 +1915,11 @@ namespace cl
             if constexpr(CacheUse == ExpandedCallCacheUse::CallSite)
             {
                 assert(cache.guard.kind != CallTargetGuardKind::Empty);
-                cache.binding_plan = make_expanded_call_cache_entry(
-                    thread, uint32_t(positional.size()), keywords,
-                    std::move(plan));
+                install_expanded_call_binding_plan(
+                    thread, code_object, cache,
+                    make_expanded_call_cache_entry(thread,
+                                                   uint32_t(positional.size()),
+                                                   keywords, std::move(plan)));
                 binding_plan = &cache.binding_plan->plan;
             }
             apply_expanded_call_binding_plan(thread, function.value(),
@@ -2123,13 +2145,24 @@ namespace cl
                                     : dispatch_entry_for_pc(dispatch, pc);
     }
 
+    static ALWAYSINLINE void
+    install_operator_cache(ThreadState *thread, CodeObject *owner,
+                           OperatorInlineCache &cache,
+                           const OperatorInlineCache &entry)
+    {
+        ensure_write_barrier(thread, owner);
+        cache = entry;
+    }
+
     static ALWAYSINLINE void install_operator_cache_if_cacheable(
-        OperatorInlineCache *cache, const OperatorWalkDescriptor &descriptor)
+        ThreadState *thread, CodeObject *owner, OperatorInlineCache *cache,
+        const OperatorWalkDescriptor &descriptor)
     {
         if(cache != nullptr &&
            descriptor.cache_entry.operand_lookup_validity_cells[0] != nullptr)
         {
-            *cache = descriptor.cache_entry;
+            install_operator_cache(thread, owner, *cache,
+                                   descriptor.cache_entry);
         }
     }
 
@@ -2142,12 +2175,12 @@ namespace cl
         entry.reflected_untrusted_call = false;
     }
 
-    static ALWAYSINLINE void
-    install_membership_cache_if_cacheable(OperatorInlineCache *cache,
-                                          OperatorWalkDescriptor &descriptor)
+    static ALWAYSINLINE void install_membership_cache_if_cacheable(
+        ThreadState *thread, CodeObject *owner, OperatorInlineCache *cache,
+        OperatorWalkDescriptor &descriptor)
     {
         normalize_membership_cache_entry(descriptor.cache_entry);
-        install_operator_cache_if_cacheable(cache, descriptor);
+        install_operator_cache_if_cacheable(thread, owner, cache, descriptor);
     }
 
     static ALWAYSINLINE DispatchTableEntry dispatch_binary_operator_walk_result(
@@ -2160,14 +2193,16 @@ namespace cl
         switch(descriptor.status)
         {
             case OperatorWalkStatus::CallUntrustedFunction:
-                install_operator_cache_if_cacheable(cache, descriptor);
+                install_operator_cache_if_cacheable(thread, code_object, cache,
+                                                    descriptor);
                 return enter_binary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
                     descriptor, operand0, operand1, continuation_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
-                    install_operator_cache_if_cacheable(cache, descriptor);
+                    install_operator_cache_if_cacheable(thread, code_object,
+                                                        cache, descriptor);
                     publish_native_frame(thread, fp, code_object);
                     accumulator = descriptor.cache_entry.trusted_handler.binary(
                         thread, operand0, operand1);
@@ -2207,14 +2242,16 @@ namespace cl
         switch(descriptor.status)
         {
             case OperatorWalkStatus::CallUntrustedFunction:
-                install_operator_cache_if_cacheable(cache, descriptor);
+                install_operator_cache_if_cacheable(thread, code_object, cache,
+                                                    descriptor);
                 return enter_ternary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
                     descriptor, operand0, operand1, operand2, continuation_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
-                    install_operator_cache_if_cacheable(cache, descriptor);
+                    install_operator_cache_if_cacheable(thread, code_object,
+                                                        cache, descriptor);
                     publish_native_frame(thread, fp, code_object);
                     accumulator =
                         descriptor.cache_entry.trusted_handler.ternary(
@@ -2307,14 +2344,16 @@ namespace cl
         switch(descriptor.status)
         {
             case OperatorWalkStatus::CallUntrustedFunction:
-                install_operator_cache_if_cacheable(cache, descriptor);
+                install_operator_cache_if_cacheable(thread, code_object, cache,
+                                                    descriptor);
                 return enter_unary_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
                     descriptor, operand0, next_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
-                    install_operator_cache_if_cacheable(cache, descriptor);
+                    install_operator_cache_if_cacheable(thread, code_object,
+                                                        cache, descriptor);
                     accumulator = descriptor.cache_entry.trusted_handler.unary(
                         thread, operand0);
                     if(unlikely(accumulator.is_exception_marker()))
@@ -2350,14 +2389,16 @@ namespace cl
         switch(descriptor.status)
         {
             case OperatorWalkStatus::CallUntrustedFunction:
-                install_membership_cache_if_cacheable(cache, descriptor);
+                install_membership_cache_if_cacheable(thread, code_object,
+                                                      cache, descriptor);
                 return enter_membership_operator_untrusted_function(
                     accumulator, thread, fp, pc, dispatch, code_object,
                     descriptor.cache_entry, container, needle, next_pc);
 
             case OperatorWalkStatus::CallTrustedHandler:
                 {
-                    install_membership_cache_if_cacheable(cache, descriptor);
+                    install_membership_cache_if_cacheable(thread, code_object,
+                                                          cache, descriptor);
                     accumulator = descriptor.cache_entry.trusted_handler.binary(
                         thread, container, needle);
                     if(unlikely(accumulator.is_exception_marker()))
@@ -3049,7 +3090,7 @@ namespace cl
             {
                 if(descriptor.is_cacheable())
                 {
-                    cache.populate(receiver, descriptor);
+                    cache.populate(thread, code_object, receiver, descriptor);
                 }
                 write_split_method_pair(fp, pc, receiver, descriptor.plan,
                                         descriptor.lookup_value);
@@ -3079,7 +3120,7 @@ namespace cl
                 }
                 descriptor.plan.adaptation =
                     function_call_adaptation_for_positional_call(function, 3);
-                cache.populate(receiver, descriptor);
+                cache.populate(thread, code_object, receiver, descriptor);
                 MUSTTAIL return op_load_attr_descriptor_hit(ARGS);
             }
 
@@ -3134,7 +3175,7 @@ namespace cl
         }
         if(descriptor.is_cacheable())
         {
-            cache.populate(receiver, descriptor);
+            cache.populate(thread, code_object, receiver, descriptor);
         }
         COMPLETE();
     }
@@ -3194,7 +3235,7 @@ namespace cl
                     {
                         MUSTTAIL return wrong_arity_error(ARGS);
                     }
-                    cache.populate(receiver, descriptor);
+                    cache.populate(thread, code_object, receiver, descriptor);
                     MUSTTAIL return op_store_attr_cached_slow(ARGS);
                 }
                 INTERP_TRY(invoke_descriptor_mutation(
@@ -3204,7 +3245,7 @@ namespace cl
             }
             if(descriptor.is_cacheable())
             {
-                cache.populate(receiver, descriptor);
+                cache.populate(thread, code_object, receiver, descriptor);
             }
             bool stored = false;
             bool has_exception;
@@ -3253,7 +3294,8 @@ namespace cl
                             ->get_class()
                             ->get_or_create_mro_shape_and_contents_validity_cell(
                                 thread);
-                    cache.populate(receiver, plan, lookup_validity_cell);
+                    cache.populate(thread, code_object, receiver, plan,
+                                   lookup_validity_cell);
                     store_attr_add_own_property_inline_fast(
                         thread, receiver, cache.plan, accumulator);
                     COMPLETE();
@@ -3285,7 +3327,7 @@ namespace cl
         {
             if(descriptor.is_cacheable())
             {
-                cache.populate(receiver, descriptor);
+                cache.populate(thread, code_object, receiver, descriptor);
             }
             if(descriptor.plan.is_descriptor_delete())
             {
@@ -3525,7 +3567,7 @@ namespace cl
             resolve_module_global_read_descriptor(thread, module, name);
         if(descriptor.is_cacheable())
         {
-            cache.populate(descriptor);
+            cache.populate(thread, code_object, descriptor);
         }
         accumulator = load_module_global_from_plan(descriptor.plan);
         if(unlikely(accumulator.is_not_present()))
@@ -3567,7 +3609,7 @@ namespace cl
         }
         if(descriptor.is_cacheable())
         {
-            cache.populate(descriptor);
+            cache.populate(thread, code_object, descriptor);
         }
         bool stored = store_module_global_from_plan(
             thread, module, descriptor.plan, accumulator);
@@ -4970,7 +5012,8 @@ namespace cl
             assert(selected.status == OperatorWalkStatus::CallTrustedHandler ||
                    selected.status ==
                        OperatorWalkStatus::CallUntrustedFunction);
-            install_operator_cache_if_cacheable(&cache, selected);
+            install_operator_cache_if_cacheable(thread, code_object, &cache,
+                                                selected);
             entry = selected.cache_entry;
         }
         if(!entry.trusted_handler.is_null())
@@ -5793,14 +5836,14 @@ namespace cl
         {
             uint8_t keyword_names_idx = pc[method ? 5 : 6];
             CL_TRY(build_and_populate_keyword_call_cache(
-                thread, named, binding,
+                thread, nullptr, named, binding,
                 code_object->constant_table[keyword_names_idx].value(),
                 n_args + has_receiver, pc[method ? 4 : 5]));
         }
         else
         {
             CL_TRY(build_and_populate_positional_call_cache(
-                thread, positional, binding, n_args + has_receiver));
+                thread, nullptr, positional, binding, n_args + has_receiver));
         }
 
         PositionalCallArguments args{fp + first_arg_reg - (method ? 1 : 0),
@@ -5872,8 +5915,8 @@ namespace cl
         {
             MUSTTAIL return op_call_generic<Bytecode::CallPositional>(ARGS);
         }
-        INTERP_TRY(build_and_populate_positional_call_cache(thread, cache,
-                                                            *target, n_args));
+        INTERP_TRY(build_and_populate_positional_call_cache(
+            thread, code_object, cache, *target, n_args));
         MUSTTAIL return op_call_positional_cached(ARGS);
     }
 
@@ -5979,7 +6022,8 @@ namespace cl
             thread, fp, pc, code_object, accumulator, callable));
         ExpandedCallInlineCache uncached;
         populate_expanded_call_cache(
-            uncached, CallTargetDescriptor{resolved.function, {}});
+            thread, nullptr, uncached,
+            CallTargetDescriptor{resolved.function, {}});
         return enter_resolved_expanded_call<ExpandedCallCacheUse::Temporary>(
             accumulator, thread, fp, pc, dispatch, code_object, uncached,
             resolved.receiver);
@@ -6007,7 +6051,7 @@ namespace cl
                                                     dispatch, code_object,
                                                     callable);
             }
-            populate_expanded_call_cache(cache, *target);
+            populate_expanded_call_cache(thread, code_object, cache, *target);
         }
 
         receiver = call_receiver(callable, cache.receiver_binding, receiver);
@@ -6070,7 +6114,8 @@ namespace cl
             MUSTTAIL return op_call_generic<Bytecode::CallKeyword>(ARGS);
         }
         INTERP_TRY(build_and_populate_keyword_call_cache(
-            thread, cache, *target, keyword_names, n_pos_args, n_kw_args));
+            thread, code_object, cache, *target, keyword_names, n_pos_args,
+            n_kw_args));
         MUSTTAIL return op_call_keyword_cached(ARGS);
     }
 
@@ -6146,7 +6191,7 @@ namespace cl
                     MUSTTAIL return op_call_generic<Op>(ARGS);
                 }
                 INTERP_TRY(build_and_populate_positional_call_cache(
-                    thread, cache, *target, n_args));
+                    thread, code_object, cache, *target, n_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
             jit_entry = enter_positional_call_from_cache(
@@ -6174,7 +6219,8 @@ namespace cl
                     MUSTTAIL return op_call_generic<Op>(ARGS);
                 }
                 INTERP_TRY(build_and_populate_keyword_call_cache(
-                    thread, cache, *target, keyword_names, n_args, n_kw_args));
+                    thread, code_object, cache, *target, keyword_names, n_args,
+                    n_kw_args));
             }
             self = call_receiver(callable, cache.receiver_binding, self);
             jit_entry = enter_function_frame_from_keyword_args(
@@ -6438,7 +6484,7 @@ namespace cl
                         nullptr);
                 if(descriptor.is_cacheable())
                 {
-                    cache = entry;
+                    install_operator_cache(thread, code_object, cache, entry);
                 }
                 publish_native_frame(thread, fp, code_object);
                 accumulator = invoke_special_method_trusted_handler<NUserArgs>(
@@ -6469,7 +6515,7 @@ namespace cl
                 descriptor.lookup_validity_cell, nullptr);
         if(descriptor.is_cacheable())
         {
-            cache = entry;
+            install_operator_cache(thread, code_object, cache, entry);
         }
         DispatchTableEntry jit_entry =
             enter_function_frame_from_positional_args(

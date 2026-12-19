@@ -1,6 +1,8 @@
 #include "builtin_types/float.h"
 #include "gc/write_barrier.h"
+#include "memory/root.h"
 #include "object_model/bound_method.h"
+#include "object_model/function.h"
 #include "object_model/object.h"
 #include "test_helpers.h"
 
@@ -84,6 +86,51 @@ namespace
 #else
         EXPECT_EQ(owner->generation_state(), HeapGenerationState::Old);
 #endif
+    }
+
+    TEST(WriteBarrier, InlineCacheFillsRememberTheCaller)
+    {
+        test::VmTestContext context;
+        auto *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        // Give each cache its own caller so another fill cannot mask a miss.
+        StackRoot<Value> cases(thread, context.run_file(LR"(
+class Box:
+    def __init__(self): self.value = 1
+box = Box()
+value = 1
+def read_attr(obj): return obj.value
+def write_attr(obj): obj.value = 2
+def read_global(arg): return value
+def write_global(arg):
+    global value
+    value = arg
+def target(x): return x
+def positional(f): return f(1)
+def keyword(f): return f(x=1)
+def negate(x): return -x
+((read_attr, box), (write_attr, box), (read_global, None), (write_global, 2),
+ (positional, target), (keyword, target), (negate, 1.5))
+)"));
+        ASSERT_TRUE(has_native_layout<Tuple>(cases.value()));
+        ASSERT_TRUE(context.collect_at_safepoint());
+        for(size_t i = 0; i < cases.value().get_ptr<Tuple>()->size(); ++i)
+        {
+            SCOPED_TRACE(i);
+            auto *pair = cases.value()
+                             .get_ptr<Tuple>()
+                             ->item_unchecked(i)
+                             .get_ptr<Tuple>();
+            auto caller =
+                TValue<Function>::from_value_assumed(pair->item_unchecked(0));
+            StackHeapRoot<CodeObject> code(
+                thread, caller.extract()->code_object.extract());
+            ASSERT_EQ(code->generation_state(), HeapGenerationState::Old);
+            ASSERT_FALSE(
+                thread->call_clovervm_function(caller, pair->item_unchecked(1))
+                    .is_exception_marker());
+            expect_record(thread, code.get());
+        }
     }
 
     template <BarrierStrategy strategy> void check_stores()
