@@ -2880,7 +2880,7 @@ namespace cl
             CL_TRY(codegen_loop_body(body_idx, break_target, continue_target));
 
             CL_TRY(continue_target.resolve());
-            CL_TRY(code_obj->emit_jump(source_offset, loop_start_target));
+            CL_TRY(code_obj->emit_loop_jump(source_offset, loop_start_target));
 
             CL_TRY(stop_iteration_handler_target.resolve());
             CL_TRY(code_obj->emit_lda_constant(source_offset,
@@ -2955,7 +2955,8 @@ namespace cl
             CL_TRY(codegen_loop_body(body_idx, break_target,
                                      fast_continue_target));
             CL_TRY(fast_continue_target.resolve());
-            CL_TRY(code_obj->emit_jump(source_offset, fast_loop_start_target));
+            CL_TRY(code_obj->emit_loop_jump(source_offset,
+                                            fast_loop_start_target));
 
             CL_TRY(generic_fallback_target.resolve());
             {
@@ -3564,8 +3565,8 @@ namespace cl
                         CL_TRY(continue_target.resolve());
                         CL_TRY(codegen_node(
                             children[0]));  // condition, non-initial check
-                        CL_TRY(code_obj->emit_jump_if_true(source_offset,
-                                                           loop_start_target));
+                        CL_TRY(code_obj->emit_loop_jump_if_true(
+                            source_offset, loop_start_target));
                         CL_TRY(else_target.resolve());
                         if(children.size() == 3)
                         {

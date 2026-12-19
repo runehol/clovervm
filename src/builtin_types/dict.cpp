@@ -636,13 +636,15 @@ namespace cl
             CL_TRY(code.emit_star(0, equal));
             CL_TRY(code.emit_dict_entry_still_matches(
                 0, 1, generation, hash_idx, probe_result, candidate_key));
-            CL_TRY(code.emit_jump_if_false(0, restart));
+            CL_TRY(code.emit_loop_jump_if_false(0, restart));
             CL_TRY(code.emit_ldar(0, equal));
             CL_TRY(code.emit_jump_if_true(0, hit));
             CL_TRY(advance.resolve());
             CL_TRY(code.emit_ldar(0, hash_idx));
             CL_TRY(code.emit_dict_probe_advance(0, 1));
             CL_TRY(code.emit_star(0, hash_idx));
+            // Bounded probe steps use ordinary jumps. Poll on mutation
+            // restarts and when advancing to the next dictionary entry.
             CL_TRY(code.emit_jump(0, probe));
             CL_TRY(hit.resolve());
             CL_TRY(code.emit_ldar(0, probe_result));
@@ -650,14 +652,14 @@ namespace cl
             CL_TRY(code.emit_star(0, right_value));
             CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, value,
                                           OperatorBytecodeFormat::Plain));
-            CL_TRY(code.emit_jump_if_true(0, loop));
+            CL_TRY(code.emit_loop_jump_if_true(0, loop));
             CL_TRY(code.emit_ldar(0, right_value));
             CL_TRY(code.emit_operator_reg(
                 0, Bytecode::TestEqual, value,
                 OperatorBytecodeFormat::WithCacheAndNotImplementedCheck));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_jump_if_false(0, false_result));
-            CL_TRY(code.emit_jump(0, loop));
+            CL_TRY(code.emit_loop_jump(0, loop));
             CL_TRY(true_result.resolve());
             CL_TRY(code.emit_lda_true(0));
             CL_TRY(code.emit_return(0));
@@ -847,7 +849,7 @@ namespace cl
             CL_TRY(code.emit_dict_entry_still_matches(
                 0, 0, generation_reg, hash_idx_reg, probe_result_reg,
                 candidate_key_reg));
-            CL_TRY(code.emit_jump_if_false(0, restart_probe));
+            CL_TRY(code.emit_loop_jump_if_false(0, restart_probe));
             CL_TRY(code.emit_ldar(0, equality_reg));
             CL_TRY(code.emit_jump_if_true(0, general_hit));
 
@@ -950,7 +952,7 @@ namespace cl
         CL_TRY(code.emit_dict_entry_still_matches(
             0, receiver_reg, generation_reg, hash_idx_reg, probe_result_reg,
             candidate_key_reg));
-        CL_TRY(code.emit_jump_if_false(0, restart_probe));
+        CL_TRY(code.emit_loop_jump_if_false(0, restart_probe));
         CL_TRY(code.emit_ldar(0, equality_reg));
         CL_TRY(code.emit_jump_if_true(0, hit));
         CL_TRY(code.emit_jump(0, advance_probe));
@@ -1264,7 +1266,7 @@ namespace cl
             CL_TRY(code.emit_dict_entry_still_matches(
                 0, 0, generation_reg, hash_idx_reg, probe_result_reg,
                 candidate_key_reg));
-            CL_TRY(code.emit_jump_if_false(0, restart_probe));
+            CL_TRY(code.emit_loop_jump_if_false(0, restart_probe));
             CL_TRY(code.emit_ldar(0, equality_reg));
             CL_TRY(code.emit_jump_if_true(0, hit));
 
@@ -1583,7 +1585,7 @@ namespace cl
             CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, initial_size,
                                           OperatorBytecodeFormat::Plain));
             CL_TRY(code.emit_jump_if_false(0, mutated));
-            CL_TRY(code.emit_jump(0, loop));
+            CL_TRY(code.emit_loop_jump(0, loop));
             CL_TRY(duplicate.resolve());
             {
                 CodeObjectBuilder::TemporaryReg args(
