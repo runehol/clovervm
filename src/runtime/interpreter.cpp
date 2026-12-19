@@ -652,7 +652,7 @@ namespace cl
     static Expected<void> reject_set_name_notifications_until_supported(
         ThreadState *thread, Value *fp, CodeObject *body_code)
     {
-        TValue<String> set_name_name(interned_string(thread, L"__set_name__"));
+        TValue<String> set_name_name(thread->dunder_name(DunderName::SetName));
 
         Scope *local_scope = body_code->get_local_scope_ptr();
         for(uint32_t slot_idx = 0; slot_idx < local_scope->size(); ++slot_idx)
@@ -710,7 +710,7 @@ namespace cl
                 continue;
             }
             TValue<String> name = local_scope->get_name_by_slot_index(slot_idx);
-            if(string_eq(name, thread->get_machine()->dunder_class_name()))
+            if(string_eq(name, thread->dunder_name(DunderName::Class)))
             {
                 return Expected<Value>::raise_exception(
                     thread, L"TypeError",
@@ -951,10 +951,7 @@ namespace cl
                           Value context)
     {
         [[maybe_unused]] bool ok = CL_TRY(raised.extract()->set_own_property(
-            thread,
-            thread->get_machine()->get_or_create_interned_string_value(
-                L"__context__"),
-            context));
+            thread, thread->dunder_name(DunderName::Context), context));
         assert(ok);
         return Expected<void>::ok();
     }

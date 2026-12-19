@@ -647,7 +647,7 @@ namespace cl
             return Value::False();
         bool has_hook =
             resolve_special_method_read_descriptor(
-                thread, source, interned_string(thread, L"__bytes__"))
+                thread, source, thread->dunder_name(DunderName::Bytes))
                 .is_found();
         return has_hook ? Value::True() : Value::False();
     }

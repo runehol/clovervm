@@ -4,6 +4,7 @@
 #include <absl/container/flat_hash_map.h>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -30,6 +31,7 @@ namespace cl
         class CodeCache;
     }
 
+    enum class DunderName : uint8_t;
     enum class StartRule;
     enum class LanguageMode;
     struct CompileContinuationInfo;
@@ -458,6 +460,7 @@ namespace cl
         BumpHeap &young_heap_for_testing() { return *young_heap_; }
         gc::RememberedSet &remembered_set() { return *remembered_set_; }
         VirtualMachine *get_machine() const { return machine; }
+        inline TValue<String> dunder_name(DunderName name) const;
         jit::CodeCache &code_cache() const
         {
             assert(code_cache_ != nullptr);

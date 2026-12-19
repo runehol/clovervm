@@ -1396,7 +1396,8 @@ run()
         EXPECT_EQ(context.vm().ellipsis_type_class(),
                   thread->shape_of_value(Value::Ellipsis())->get_class());
 
-        TValue<String> dunder_class_name = context.vm().dunder_class_name();
+        TValue<String> dunder_class_name =
+            thread->dunder_name(DunderName::Class);
         Shape *inline_shapes[] = {
             context.vm().smi_shape(), context.vm().bool_shape(),
             context.vm().none_shape(), context.vm().not_implemented_shape(),

@@ -280,8 +280,7 @@ namespace cl
             vm, this, BuiltinInstanceShapeDefaults::DunderClassAndDict, 0)
             .install(instance_shape_flags);
 
-        TValue<String> dunder_class_name =
-            vm->get_or_create_interned_string_value(L"__class__");
+        TValue<String> dunder_class_name = vm->dunder_name(DunderName::Class);
         TValue<String> dunder_dict_name =
             vm->get_or_create_interned_string_value(L"__dict__");
         TValue<String> dunder_name_name =
@@ -290,10 +289,8 @@ namespace cl
             vm->get_or_create_interned_string_value(L"__bases__");
         TValue<String> dunder_mro_name =
             vm->get_or_create_interned_string_value(L"__mro__");
-        TValue<String> dunder_new_name =
-            vm->get_or_create_interned_string_value(L"__new__");
-        TValue<String> dunder_init_name =
-            vm->get_or_create_interned_string_value(L"__init__");
+        TValue<String> dunder_new_name = vm->dunder_name(DunderName::New);
+        TValue<String> dunder_init_name = vm->dunder_name(DunderName::Init);
         DescriptorFlags class_metadata_flags =
             descriptor_flag(DescriptorFlag::ReadOnly) |
             descriptor_flag(DescriptorFlag::StableSlot);
@@ -622,7 +619,7 @@ namespace cl
             case BuiltinInstanceShapeDefaults::DunderClass:
             case BuiltinInstanceShapeDefaults::DunderClassAndDict:
                 add_descriptor(
-                    vm->get_or_create_interned_string_value(L"__class__"),
+                    vm->dunder_name(DunderName::Class),
                     DescriptorInfo::make(StorageLocation::not_found(),
                                          dunder_class_descriptor_flags(),
                                          DescriptorSpecialKind::ShapeClass));
@@ -865,13 +862,11 @@ namespace cl
                 ConstructorThunkLookup{thunk.extract(), lookup_cell});
         };
 
-        TValue<String> new_name(
-            vm->get_or_create_interned_string_value(L"__new__"));
+        TValue<String> new_name(vm->dunder_name(DunderName::New));
         AttributeReadDescriptor new_descriptor = resolve_attr_read_descriptor(
             thread, Value::from_oop(this), new_name);
 
-        TValue<String> init_name(
-            vm->get_or_create_interned_string_value(L"__init__"));
+        TValue<String> init_name(vm->dunder_name(DunderName::Init));
         AttributeReadDescriptor init_descriptor = resolve_attr_read_descriptor(
             thread, Value::from_oop(this), init_name);
         if(!new_descriptor.is_found() && !init_descriptor.is_found())

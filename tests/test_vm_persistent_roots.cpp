@@ -66,6 +66,35 @@ namespace
     }
 }  // namespace
 
+TEST(VMPersistentRoots, DunderNamesAreCanonicalAndRooted)
+{
+    test::VmTestContext context;
+    VirtualMachine &vm = context.vm();
+    constexpr std::pair<DunderName, const wchar_t *> names[] = {
+        {DunderName::Get, L"__get__"},
+        {DunderName::Set, L"__set__"},
+        {DunderName::Delete, L"__delete__"},
+        {DunderName::SetName, L"__set_name__"},
+        {DunderName::New, L"__new__"},
+        {DunderName::Init, L"__init__"},
+        {DunderName::Call, L"__call__"},
+        {DunderName::Str, L"__str__"},
+        {DunderName::Repr, L"__repr__"},
+        {DunderName::Bytes, L"__bytes__"},
+        {DunderName::Iter, L"__iter__"},
+        {DunderName::Next, L"__next__"},
+        {DunderName::Class, L"__class__"},
+        {DunderName::Context, L"__context__"},
+    };
+    static_assert(std::size(names) == static_cast<size_t>(DunderName::Count));
+    for(auto [id, spelling]: names)
+    {
+        auto name = vm.dunder_name(id);
+        EXPECT_EQ(name, vm.get_or_create_interned_string_value(spelling));
+        EXPECT_TRUE(vm_has_root(vm, name.extract()));
+    }
+}
+
 TEST(VMPersistentRoots, PopulatedCachesAreRootedAndReused)
 {
     test::VmTestContext context;

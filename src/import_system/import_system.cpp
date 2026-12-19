@@ -872,7 +872,7 @@ namespace cl
         {
             StackRoot<Value> iterator(
                 thread, thread->call_clovervm_method(
-                            all, interned_string(thread, L"__iter__")));
+                            all, thread->dunder_name(DunderName::Iter)));
             if(iterator.value().is_exception_marker())
             {
                 return iterator.value();
@@ -885,7 +885,7 @@ namespace cl
                 StackRoot<Value> item(
                     thread, thread->call_clovervm_method(
                                 iterator.value(),
-                                interned_string(thread, L"__next__")));
+                                thread->dunder_name(DunderName::Next)));
                 if(item.value().is_exception_marker())
                 {
                     if(pending_exception_is_stop_iteration(thread))

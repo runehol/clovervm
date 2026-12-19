@@ -37,6 +37,7 @@
 #include "object_model/value_tags.h"
 #include "runtime/operator_dispatch.h"
 #include "runtime/ordering_op.h"
+#include "runtime/thread_state.h"
 #include "runtime/trusted_handler.h"
 
 namespace cl
@@ -51,7 +52,6 @@ namespace cl
         class RememberedSet;
     }  // namespace gc
 
-    class ThreadState;
     class CodeObject;
     class Dict;
     class Function;
@@ -65,6 +65,25 @@ namespace cl
                  const PublishedFrameState &scan_record);
     using SafepointTraceObserverForTesting =
         void (*)(void *context, const gc::CloverHeapAdapter &marks);
+
+    enum class DunderName : uint8_t
+    {
+        Get,
+        Set,
+        Delete,
+        SetName,
+        New,
+        Init,
+        Call,
+        Str,
+        Repr,
+        Bytes,
+        Iter,
+        Next,
+        Class,
+        Context,
+        Count
+    };
 
     class VirtualMachine
     {
@@ -394,10 +413,12 @@ namespace cl
                     __builtin_unreachable();
             }
         }
-        TValue<String> dunder_class_name() const
+        TValue<String> dunder_name(DunderName name) const
         {
-            assert(dunder_class_name_ != nullptr);
-            return TValue<String>::from_oop(dunder_class_name_);
+            assert(name < DunderName::Count);
+            String *value = dunder_names_[static_cast<size_t>(name)];
+            assert(value != nullptr);
+            return TValue<String>::from_oop(value);
         }
         const OperatorDispatchTable &
         operator_dispatch_table(OperatorDispatchTableId table_id) const
@@ -570,7 +591,8 @@ namespace cl
         ClassObject *none_type_class_ = nullptr;
         ClassObject *not_implemented_type_class_ = nullptr;
         ClassObject *ellipsis_type_class_ = nullptr;
-        String *dunder_class_name_ = nullptr;
+        std::array<String *, static_cast<size_t>(DunderName::Count)>
+            dunder_names_ = {};
         std::array<std::array<OperatorStep, 7>,
                    static_cast<size_t>(OperatorDispatchTableId::Count)>
             operator_dispatch_steps_ = {};
@@ -629,6 +651,11 @@ namespace cl
         void *safepoint_trace_context_for_testing_ = nullptr;
     };
 
+    inline TValue<String> ThreadState::dunder_name(DunderName name) const
+    {
+        return machine->dunder_name(name);
+    }
+
     template <typename Visitor>
     void VirtualMachine::visit_persistent_root_slots(Visitor &&visitor)
     {
@@ -639,7 +666,10 @@ namespace cl
         visitor(HeapReferenceSlot(&none_type_class_));
         visitor(HeapReferenceSlot(&not_implemented_type_class_));
         visitor(HeapReferenceSlot(&ellipsis_type_class_));
-        visitor(HeapReferenceSlot(&dunder_class_name_));
+        for(String *&name: dunder_names_)
+        {
+            visitor(HeapReferenceSlot(&name));
+        }
         for(auto &steps: operator_dispatch_steps_)
         {
             for(OperatorStep &step: steps)

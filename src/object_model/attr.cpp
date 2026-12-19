@@ -426,9 +426,9 @@ namespace cl
     static DescriptorProtocol lookup_descriptor_protocol(ThreadState *thread,
                                                          ClassObject *type)
     {
-        TValue<String> get_name(interned_string(thread, L"__get__"));
-        TValue<String> set_name(interned_string(thread, L"__set__"));
-        TValue<String> delete_name(interned_string(thread, L"__delete__"));
+        TValue<String> get_name(thread->dunder_name(DunderName::Get));
+        TValue<String> set_name(thread->dunder_name(DunderName::Set));
+        TValue<String> delete_name(thread->dunder_name(DunderName::Delete));
 
         return DescriptorProtocol{
             lookup_class_attribute_read_descriptor(thread, type, get_name)
@@ -692,7 +692,7 @@ namespace cl
                 thread->class_for_native_layout(NativeLayoutId::Function);
             descriptor.plan.constant_or_getter =
                 function_class->get_own_property(
-                    interned_string(thread, L"__get__"));
+                    thread->dunder_name(DunderName::Get));
             assert(has_native_layout<Function>(
                 descriptor.plan.constant_or_getter));
         }
@@ -730,7 +730,7 @@ namespace cl
             return true;
         }
         return resolve_special_method_read_descriptor(
-                   thread, obj, interned_string(thread, L"__call__"))
+                   thread, obj, thread->dunder_name(DunderName::Call))
             .is_found();
     }
 
@@ -923,7 +923,7 @@ namespace cl
         own_descriptor.cache_blockers |= cache_blockers;
         if(!own_descriptor.is_found())
         {
-            if(string_eq(name, thread->get_machine()->dunder_class_name()))
+            if(string_eq(name, thread->dunder_name(DunderName::Class)))
             {
                 return AttributeWriteDescriptor::found(
                     AttributeMutationPlan::change_class());

@@ -1072,7 +1072,7 @@ namespace cl
         String *dunder_pos = get_or_create_interned_string_raw(L"__pos__");
         String *dunder_invert =
             get_or_create_interned_string_raw(L"__invert__");
-        String *dunder_iter = get_or_create_interned_string_raw(L"__iter__");
+        String *dunder_iter = dunder_name(DunderName::Iter).extract();
         String *dunder_getitem =
             get_or_create_interned_string_raw(L"__getitem__");
         String *dunder_setitem =
@@ -1380,7 +1380,21 @@ namespace cl
             builtin_classes.push_back(definition);
         };
 
-        dunder_class_name_ = get_or_create_interned_string_raw(L"__class__");
+        // __class__ is needed while building type.
+        // install_bootstrap_string_class attaches str to all early interned
+        // strings once it exists.
+        constexpr std::array spellings{
+            L"__get__",   L"__set__",    L"__delete__", L"__set_name__",
+            L"__new__",   L"__init__",   L"__call__",   L"__str__",
+            L"__repr__",  L"__bytes__",  L"__iter__",   L"__next__",
+            L"__class__", L"__context__"};
+        static_assert(spellings.size() ==
+                      static_cast<size_t>(DunderName::Count));
+        for(size_t i = 0; i < spellings.size(); ++i)
+        {
+            dunder_names_[i] = get_or_create_interned_string_raw(spellings[i]);
+        }
+
         BuiltinClassDefinition type_definition = make_type_class(this);
         type_class_ = type_definition.cls;
         register_builtin_class(type_definition);
@@ -1425,7 +1439,7 @@ namespace cl
             descriptor_flag(DescriptorFlag::SpecialMutate);
         smi_shape_ = Shape::make_immortal_root_with_single_descriptor(
             this, TValue<ClassObject>::from_oop(int_class_),
-            dunder_class_name(),
+            dunder_name(DunderName::Class),
             DescriptorInfo::make(StorageLocation::not_found(),
                                  inline_class_flags,
                                  DescriptorSpecialKind::ShapeClass),
@@ -1436,7 +1450,7 @@ namespace cl
         register_builtin_class(bool_definition);
         bool_shape_ = Shape::make_immortal_root_with_single_descriptor(
             this, TValue<ClassObject>::from_oop(bool_class_),
-            dunder_class_name(),
+            dunder_name(DunderName::Class),
             DescriptorInfo::make(StorageLocation::not_found(),
                                  inline_class_flags,
                                  DescriptorSpecialKind::ShapeClass),
@@ -1447,7 +1461,7 @@ namespace cl
         register_builtin_class(none_type_definition);
         none_shape_ = Shape::make_immortal_root_with_single_descriptor(
             this, TValue<ClassObject>::from_oop(none_type_class_),
-            dunder_class_name(),
+            dunder_name(DunderName::Class),
             DescriptorInfo::make(StorageLocation::not_found(),
                                  inline_class_flags,
                                  DescriptorSpecialKind::ShapeClass),
@@ -1460,7 +1474,7 @@ namespace cl
             Shape::make_immortal_root_with_single_descriptor(
                 this,
                 TValue<ClassObject>::from_oop(not_implemented_type_class_),
-                dunder_class_name(),
+                dunder_name(DunderName::Class),
                 DescriptorInfo::make(StorageLocation::not_found(),
                                      inline_class_flags,
                                      DescriptorSpecialKind::ShapeClass),
@@ -1471,7 +1485,7 @@ namespace cl
         register_builtin_class(ellipsis_type_definition);
         ellipsis_shape_ = Shape::make_immortal_root_with_single_descriptor(
             this, TValue<ClassObject>::from_oop(ellipsis_type_class_),
-            dunder_class_name(),
+            dunder_name(DunderName::Class),
             DescriptorInfo::make(StorageLocation::not_found(),
                                  inline_class_flags,
                                  DescriptorSpecialKind::ShapeClass),
@@ -1961,8 +1975,7 @@ namespace cl
         // installing Python dict methods later replaces the __new__ slot.
         install_implementation_binding(
             get_or_create_interned_string_value(L"_clover_dict_allocate"),
-            dict_class()->get_own_property(
-                get_or_create_interned_string_value(L"__new__")));
+            dict_class()->get_own_property(dunder_name(DunderName::New)));
 
         install_implementation_binding(
             get_or_create_interned_string_value(
