@@ -265,6 +265,47 @@ namespace cl
     }
 #endif
 
+    TEST(ThreadState, ExplicitCollectionRunsOnIntrinsicReturn)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        vm.set_allocation_budget_for_testing(SIZE_MAX);
+        vm.clear_safepoint_request();
+        struct Observations
+        {
+            ThreadState *thread;
+            unsigned count = 0;
+        } observations{context.thread()};
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &state = *static_cast<Observations *>(opaque);
+                ++state.count;
+                // A delayed poll on the enclosing function's return would
+                // see 99.
+                EXPECT_EQ(
+                    Value::from_smi(0),
+                    state.thread->published_frame().accumulator_or_not_present);
+            },
+            &observations);
+        EXPECT_EQ(Value::from_smi(99), context.run_file(LR"(
+import gc
+gc.collect(-1)
+gc.collect(generation=-(1 << 120))
+99
+)"));
+        EXPECT_EQ(0u, observations.count);
+        EXPECT_EQ(Value::from_smi(99), context.run_file(LR"(
+import gc
+gc.collect()
+gc.collect(0)
+gc.collect(generation=1 << 120)
+99
+)"));
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(3u, observations.count);
+        EXPECT_FALSE(vm.safepoint_requests().pending());
+    }
+
     TEST(ThreadState, OnlyMutatorHeapsChargeTheCollectionBudget)
     {
         VirtualMachine vm;

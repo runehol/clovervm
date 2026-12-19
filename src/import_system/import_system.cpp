@@ -23,6 +23,7 @@
 #include "object_model/slot_dict.h"
 #include "runtime/exception_object.h"
 #include "runtime/exception_propagation.h"
+#include "runtime/gc_module.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -367,6 +368,18 @@ namespace cl
                     spec.name == L"sys" ? machine->sys_module()
                                         : machine->global_builtins_module();
                 CL_TRY(publish_module(thread, name, module));
+                return module.raw_value();
+            }
+            else if(spec.name == L"gc")
+            {
+                StackRoot<TValue<ModuleObject>> module(
+                    thread,
+                    create_module_from_spec(thread, spec, name.value()));
+                (void)module.extract()->delete_own_property(
+                    thread, interned_string(thread, L"__file__"));
+                CL_PROPAGATE_EXCEPTION(
+                    install_gc_functions(thread, module.extract()));
+                CL_TRY(publish_module(thread, name, module.borrow()));
                 return module.raw_value();
             }
             else if(spec.name == L"_weakref")

@@ -154,7 +154,7 @@ namespace cl
         {
             if(full_name == L"sys" || full_name == L"builtins" ||
                full_name == L"_io" || full_name == L"_random" ||
-               full_name == L"_weakref")
+               full_name == L"_weakref" || full_name == L"gc")
             {
                 return ModuleSpec{
                     ModuleSpecKind::Builtin,

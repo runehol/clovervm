@@ -1027,3 +1027,19 @@ also run with every-safepoint reclamation. Run
 CPython 3.14.10 signatures, shared assertions and deterministic differential
 coverage against the real VM package. Managed argument-binding/type-error wording
 may differ from CPython.
+
+## Explicit garbage collection
+
+[CPython's `gc.collect(generation=2)`](https://docs.python.org/3.15/library/gc.html#gc.collect)
+accepts generations 0 through 2 and reports how many unreachable objects
+the collector found.
+
+CloverVM accepts any stored integer, including booleans and integer
+subclasses. It does not invoke custom `__index__` methods. A negative
+generation requests no collection. Every nonnegative generation requests
+a full collection, which finishes before the caller resumes. A negative
+argument does not suppress automatic collection.
+
+Successful calls always return integer zero. The moving collector reclaims
+source heaps in bulk without counting dead objects. To check whether a
+target survived, inspect a weak reference after collection.
