@@ -7,6 +7,8 @@
 | Implementation | Not started |
 | Scope | Virtual program values, representation selection, materialization identity, cross-block representation flow, and lowering from the optimizing Semantic IR tier into Core IR |
 | Owning layers | Semantic IR owns logical values and representation planning; Core IR owns concrete represented values, executable conversions, Snapshots, and recovery computations |
+| Validated against | N/A |
+| Supersedes | N/A |
 | Related design | [Semantic IR and Specialization](jit-semantic-ir-and-specialization.md) |
 
 ## Decision
@@ -67,9 +69,9 @@ Growing one cross-edge rewrite for every object kind would make Core
 optimization responsible for reconstructing high-level intent after lowering
 has already committed to concrete allocations and representations.
 
-Semantic IR has that intent before lowering. It is therefore the appropriate
-place to start with the lightest valid representation and materialize only when
-a use requires a real Python object.
+Semantic IR has that intent before lowering. It can specialize selected paths
+away from the tagged default and keep values virtual until a use requires a
+real Python object.
 
 ## Logical Values and Concrete Forms
 
@@ -176,6 +178,36 @@ Semantic plan must retain or materialize that shared object rather than treating
 each use as an independent numeric recipe. Numeric equality alone is never
 enough to choose the identity policy.
 
+### Sharing across block boundaries
+
+Assignment copies a reference to a logical value. If two locals name one
+virtual object, a successor must preserve that sharing even when the locals
+occupy different interpreter slots. For a mutable virtual object, both names
+refer to the same field state. A write through either name must be visible
+through the other before any materialization occurs.
+
+Consider two live locals at a join, assuming exact builtin floats.
+
+```python
+a = x * x
+if share:
+    b = a
+else:
+    b = x * x
+```
+
+| Incoming state | Specialized entry | Recovery of both locals |
+|---|---|---|
+| One virtual identity | Bind both names to one F64 parameter | Box once and fill both slots with that object |
+| Two virtual identities | Keep separate identities even if the F64 payload is commoned | Box each identity separately |
+| Two existing boxes, sharing unknown | Pass both tagged references | Restore the references directly |
+
+The last case needs no runtime identity test to select a version. The
+references themselves preserve any sharing. For virtual values, derive the
+sharing pattern from the incoming logical identities before creating successor
+parameters. Include aliases in recoverable frame state, even when normal
+execution no longer reads those slots.
+
 ## Demand-Driven Materialization
 
 A representation is selected from its uses. Uses fall into three broad groups.
@@ -227,42 +259,91 @@ responsible for discovering the entire virtual representation plan.
 
 ## Blocks, Edges, and Loops
 
-Semantic block parameters join logical Python values and remain
-representation-free. Representation planning considers all incoming values and
-all uses of the joined value before Core parameters are chosen.
+Semantic block parameters join logical Python values. The optimizing tier
+uses bounded basic block versioning to preserve useful representations across
+joins. Planning covers the whole function. All selected versions lower into
+one Core graph so later passes and register allocation can see the entire
+control flow.
 
-For a loop-carried float:
+### Version selection and fallback
 
-```text
-entry:    initial float value --------+
-                                      +--> loop(%value)
-backedge: multiplied float value -----+
+The default for every block is the all-`Value` version. Every live Python
+input arrives as an ordinary tagged `Value`. Unboxed payloads and virtual
+fields require an explicit specialization decision. This default is a
+planning rule. Lowering only emits the generic version if an edge needs it.
+Each version has a fixed Core parameter list.
+
+For each incoming edge, identify the destination by the Semantic block,
+the representations of its live inputs, and the sharing pattern required to
+interpret their virtual identities. For example, two virtual inputs can have
+the pattern `(0, 0)` or `(0, 1)`. Number identities by first occurrence in
+input order. These numbers describe sharing within the entry state. They
+do not identify producing instructions or particular loop iterations.
+
+1. Reuse a matching version if one exists.
+2. If specialization is worthwhile and fits the growth budget, record the
+   new version and its parameters **before** visiting its successors. A
+   backedge can then target a version already under construction.
+3. Otherwise route the edge to the generic version. Reuse existing boxes
+   and materialize each required virtual identity once on that edge. Pass
+   the same reference for every alias, including any still-live aliases
+   needed for recovery.
+
+The generic fallback must remain available after the specialization budget
+is exhausted. Consider combinations reached by incoming edges and avoid
+enumerating a product of independent input alternatives. Representation
+analysis must converge within a bounded number of steps or fall back
+conservatively. Lowering builds a fresh graph and can insert conversions on
+individual edges without extending the Core block-parameter rewriter.
+
+### A loop that can preserve its input
+
+```python
+def power(x, n):
+    while n > 0:
+        if n % 2 == 0:
+            x = x * x
+        n -= 1
+    return x
 ```
 
-the optimizing tier can choose an F64 loop parameter. The entry path unboxes or
-produces its F64 source once, the loop body produces the next F64 value, and the
-backedge carries that value directly. A logical local in recovery state refers
-to a materialization recipe for the current iteration's F64 value.
+Assume an exact builtin float, an integer counter, and a tagged return.
+With zero iterations or just the odd pass-through iteration, the caller
+must receive the original box. Peeling one iteration would still leave a
+backedge carrying that box. A single F64 parameter loses this distinction.
 
-The loop therefore does not allocate merely to satisfy a tagged block parameter
-and then depend on later Core rewrites to move that allocation out again.
+With enough budget, the plan below keeps a boxed version (`B`) and a virtual
+version (`V`). The sketch shows edge arguments explicitly and omits guards
+and counter specialization.
 
-Mixed incoming forms require an explicit lowering decision:
+```text
+entry(x, n) -> header.B(x, n)
 
-- choose a common light representation and convert available incoming values;
-- choose a tagged representation and materialize incoming virtual values;
-- split or specialize control flow when correlated type partitions justify it;
-- decline the optimization and lower conservatively.
+header.B(x, n) -> body.B(x, n) if n > 0 else exit.B(x)
+body.B(x, n)   -> square.B(x, n) if even(n) else latch.B(x, n)
+square.B(x, n) -> a = UnboxF64(x)
+                  y = MulF64(a, a)
+                  jump latch.V(y, n)
+latch.B(x, n)  -> header.B(x, n - 1)
+exit.B(x)      -> return x
 
-Semantic-to-Core lowering builds a fresh graph, so it may create predecessor or
-edge conversions as part of construction. It is not constrained by the Core
-graph rewriter's intentionally narrower rule that an atomic block-parameter
-rewrite cannot insert arbitrary source-block instructions.
+header.V(v, n) -> body.V(v, n) if n > 0 else exit.V(v)
+body.V(v, n)   -> square.V(v, n) if even(n) else latch.V(v, n)
+square.V(v, n) -> y = MulF64(v, v)
+                  jump latch.V(y, n)
+latch.V(v, n)  -> header.V(v, n - 1)
+exit.V(v)      -> return BoxF64(v)
+```
 
-Representation analysis must reach a bounded fixed point across loops. It must
-not oscillate between tagged and unboxed choices. The initial policy should use
-monotone demand propagation and explicit widening or a conservative tagged
-fallback rather than an unbounded profitability search.
+Both squares feed the same virtual latch. The first successful square
+replaces the original identity. Each later square creates a fresh dynamic
+identity while reusing the same version. An odd iteration preserves the
+current identity. On normal completion the virtual loop boxes only at return.
+
+A side exit retrying the first multiplication restores the original box.
+An exit after that multiplication but before the decrement reconstructs
+the new result and the still-unchanged counter. If another live local
+retains the original box, recovery must also have that reference available.
 
 ## Interaction With Type Inference and Inlining
 
@@ -383,6 +464,8 @@ The optimizing tier must verify at least:
 - every logical frame state is exactly reconstructible;
 - every Core block-parameter edge supplies the parameter's concrete
   representation;
+- incoming aliases agree with each version’s entry sharing pattern and
+  fallback edges preserve them after materialization;
 - representation planning has converged within its fixed budget or fallen back
   conservatively;
 - sinking is restricted to transition-capable, effect-safe computations and
@@ -395,10 +478,15 @@ The first Semantic virtual-representation slice should be deliberately narrow:
 1. support exact builtin floats only;
 2. represent existing boxed floats separately from newly computed virtual
    floats;
-3. select F64 through straight-line code and loop parameters;
+3. select F64 through straight-line code and loop parameters using bounded
+   versioning with tagged fallback;
 4. materialize for tagged normal uses;
 5. emit snapshot-only `BoxF64` recipes for existing transition sinking;
 6. lower into ordinary valid Core IR and use the existing backend unchanged.
+
+Check the loop above with zero iterations, a pass-only path, and repeated
+squares. Force fallback at the join in the sharing example and verify both
+identity outcomes on normal execution and recovery.
 
 This slice should prove that Semantic IR can generate the desired Mandelbrot
 loop directly. It should not begin with generalized escape analysis, arbitrary
@@ -414,6 +502,7 @@ field ownership, mutation, and escape rules and therefore come later.
 - the concrete representation-plan and materialization-identity data types;
 - whether representation planning is a separate frozen analysis or part of
   Semantic-to-Core lowering;
+- how to prioritize splits and bound version count and total code growth;
 - profitability rules for retaining multiple forms simultaneously;
 - where normal-path materializations should be placed when several branches
   demand them;
