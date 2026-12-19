@@ -1558,6 +1558,10 @@ class Operand:
         return other + 100
     def __add__(self, other):
         raise AssertionError("ordinary addition after augmented JIT exit")
+    def __ixor__(self, other):
+        return other + 200
+    def __xor__(self, other):
+        raise AssertionError("ordinary xor after augmented JIT exit")
 def make_operand():
     return Operand()
 def augmented(a, b):
@@ -1566,17 +1570,31 @@ def augmented(a, b):
 def augmented_immediate(a):
     a += 3
     return a
+def augmented_xor(a, b):
+    a ^= b
+    return a
+def augmented_xor_immediate(a):
+    a ^= 3
+    return a
 )");
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
-        ASSERT_TRUE(fixture.jit_compile(L"augmented"));
-        ASSERT_TRUE(fixture.jit_compile(L"augmented_immediate"));
-        ASSERT_TRUE(fixture.is_jit_compiled(L"augmented"));
-        ASSERT_TRUE(fixture.is_jit_compiled(L"augmented_immediate"));
+        for(const wchar_t *name: {L"augmented", L"augmented_immediate",
+                                  L"augmented_xor", L"augmented_xor_immediate"})
+        {
+            SCOPED_TRACE(name);
+            ASSERT_TRUE(fixture.jit_compile(name));
+            ASSERT_TRUE(fixture.is_jit_compiled(name));
+        }
         EXPECT_EQ(Value::from_smi(22),
                   fixture.call(L"augmented", Value::from_smi(19),
                                Value::from_smi(3)));
         EXPECT_EQ(Value::from_smi(22),
                   fixture.call(L"augmented_immediate", Value::from_smi(19)));
+        EXPECT_EQ(Value::from_smi(16),
+                  fixture.call(L"augmented_xor", Value::from_smi(19),
+                               Value::from_smi(3)));
+        EXPECT_EQ(Value::from_smi(16), fixture.call(L"augmented_xor_immediate",
+                                                    Value::from_smi(19)));
         StackRoot<Value> operand(fixture.thread(),
                                  fixture.call(L"make_operand"));
         ASSERT_FALSE(operand.value().is_exception_marker());
@@ -1587,6 +1605,11 @@ def augmented_immediate(a):
             fixture.call(L"augmented", operand.value(), Value::from_smi(3)));
         EXPECT_EQ(Value::from_smi(103),
                   fixture.call(L"augmented_immediate", operand.value()));
+        EXPECT_EQ(Value::from_smi(205),
+                  fixture.call(L"augmented_xor", operand.value(),
+                               Value::from_smi(5)));
+        EXPECT_EQ(Value::from_smi(203),
+                  fixture.call(L"augmented_xor_immediate", operand.value()));
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 

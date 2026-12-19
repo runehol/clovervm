@@ -196,6 +196,61 @@ try:
 except ValueError:
     pass
 
+# An immediate zero divisor is an error only after checking the receiver.
+def floor_by_zero(x):
+    x //= 0
+    return x
+
+def mod_by_zero(x):
+    x %= 0
+    return x
+
+class CustomDivision:
+    def __ifloordiv__(self, other):
+        return ("floor", other)
+    def __imod__(self, other):
+        return ("mod", other)
+
+for operation in (floor_by_zero, mod_by_zero):
+    try:
+        operation(1)
+        assert False
+    except ZeroDivisionError:
+        pass
+assert floor_by_zero(CustomDivision()) == ("floor", 0)
+assert mod_by_zero(CustomDivision()) == ("mod", 0)
+
+# At 64, left shift uses a register and right shift still uses an immediate.
+def left_by_64(x):
+    x <<= 64
+    return x
+
+def right_by_64(x):
+    x >>= 64
+    return x
+
+def right_by_negative(x):
+    x >>= -1
+    return x
+
+class CustomShift:
+    def __ilshift__(self, other):
+        return ("left", other)
+    def __irshift__(self, other):
+        return ("right", other)
+
+assert left_by_64(1) == 18446744073709551616
+assert right_by_64(5) == 0
+assert right_by_64(-5) == -1
+try:
+    right_by_negative(1)
+    assert False
+except ValueError:
+    pass
+assert left_by_64(CustomShift()) == ("left", 64)
+assert right_by_64(CustomShift()) == ("right", 64)
+assert right_by_negative(CustomShift()) == ("right", -1)
+
 # Recompute fallback lookup after a Python in-place candidate mutates its class.
 class ChangesFallback:
     def __iadd__(self, other):
