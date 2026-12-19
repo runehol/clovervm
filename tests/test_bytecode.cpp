@@ -494,13 +494,53 @@ TEST(BytecodeDecoder, block_iteration_yields_compound_operator_once)
     EXPECT_EQ(1, operator_count);
 }
 
+TEST(BytecodeDecoder, typed_accessors_select_the_cache_operand)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"obj.value = f(1)\n"
+                                            L"result = obj.method(scale=2)\n"
+                                            L"g(*args)\n"
+                                            L"result + 1\n");
+    BytecodeDecoder decoder(*code);
+    auto find = [&](Bytecode opcode) -> BytecodeInstruction {
+        for(const auto &block: decoder.blocks())
+        {
+            for(const auto &instruction: block.instructions())
+            {
+                if(instruction.encoded_opcode() == opcode)
+                    return instruction;
+            }
+        }
+        ADD_FAILURE() << "instruction not found: " << bytecode_name(opcode);
+        return {};
+    };
+
+    EXPECT_NE(nullptr, find(Bytecode::LdaGlobal).module_global_read_cache());
+    EXPECT_NE(nullptr,
+              find(Bytecode::StaGlobal).module_global_mutation_cache());
+    EXPECT_NE(nullptr, find(Bytecode::StoreAttr).attribute_mutation_cache());
+    EXPECT_NE(nullptr, find(Bytecode::CallPositional).function_call_cache());
+    EXPECT_NE(nullptr, find(Bytecode::CallExpanded).expanded_call_cache());
+    EXPECT_NE(nullptr, find(Bytecode::AddSmi).operator_cache());
+    EXPECT_EQ(nullptr, find(Bytecode::Return).operator_cache());
+
+    // LoadMethod's cache precedes the continuation register. The call has
+    // its own cache, even when both tables use the same numeric index.
+    const auto load = find(Bytecode::LoadMethod);
+    const auto call = find(Bytecode::CallMethodKeyword);
+    EXPECT_NE(nullptr, load.attribute_read_cache());
+    EXPECT_EQ(nullptr, load.keyword_call_cache());
+    EXPECT_NE(nullptr, call.keyword_call_cache());
+    EXPECT_EQ(nullptr, call.attribute_read_cache());
+}
+
 TEST(BytecodeDecoder, block_instructions_use_stable_cache_snapshots)
 {
     test::VmTestContext context;
-    CodeObject *code_object = context.compile_file(L"f(1)\n");
-    ASSERT_EQ(1, code_object->inline_caches.function_call_caches.size());
+    CodeObject *code_object = context.compile_file(L"f(1)\ng(2)\n");
+    ASSERT_EQ(2, code_object->inline_caches.function_call_caches.size());
     FunctionCallInlineCache &live_cache =
-        code_object->inline_caches.function_call_caches[0];
+        code_object->inline_caches.function_call_caches[1];
     live_cache.n_args = 12;
 
     BytecodeInstruction standalone =
@@ -515,7 +555,8 @@ TEST(BytecodeDecoder, block_instructions_use_stable_cache_snapshots)
     {
         for(BytecodeInstruction instruction: block.instructions())
         {
-            if(instruction.encoded_opcode() == Bytecode::CallPositional)
+            if(instruction.encoded_opcode() == Bytecode::CallPositional &&
+               instruction.operands().back().value == 1)
             {
                 snapshot = instruction.function_call_cache();
             }

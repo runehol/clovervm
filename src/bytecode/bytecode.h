@@ -41,6 +41,24 @@ namespace cl
         RuntimeIntrinsic,
     };
 
+    constexpr bool is_cache_operand(BytecodeOperandKind kind)
+    {
+        switch(kind)
+        {
+            case BytecodeOperandKind::AttributeReadCache:
+            case BytecodeOperandKind::AttributeMutationCache:
+            case BytecodeOperandKind::ModuleGlobalReadCache:
+            case BytecodeOperandKind::ModuleGlobalMutationCache:
+            case BytecodeOperandKind::FunctionCallCache:
+            case BytecodeOperandKind::KeywordCallCache:
+            case BytecodeOperandKind::ExpandedCallCache:
+            case BytecodeOperandKind::OperatorCache:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     enum class BytecodeFormat : uint8_t
     {
         NoOperands,
@@ -152,6 +170,16 @@ namespace cl
         }
 
         constexpr uint8_t length() const { return byte_length; }
+
+        constexpr int8_t cache_operand_index() const
+        {
+            for(size_t idx = 0; idx < operand_count; ++idx)
+            {
+                if(is_cache_operand(operands[idx]))
+                    return int8_t(idx);
+            }
+            return -1;
+        }
 
         constexpr int8_t relative_jump_operand_index() const
         {
@@ -366,6 +394,9 @@ namespace cl
         BytecodeFormat format;
         BytecodeControlFlow control_flow;
         BytecodeCompoundRole compound_role;
+        // Position in the decoded operand list, independent of operand widths.
+        int8_t cache_operand_index =
+            bytecode_format_info(format).cache_operand_index();
 
         constexpr BytecodeFormatInfo format_info() const
         {
@@ -388,6 +419,22 @@ namespace cl
 #include "bytecode/bytecode.def"
 #undef CL_BYTECODE
         }};
+
+    static_assert(
+        [] {
+            for(const BytecodeInfo &info: BytecodeInfoTable)
+            {
+                const auto format = info.format_info();
+                for(size_t idx = 0; idx < format.operand_count; ++idx)
+                {
+                    if(is_cache_operand(format.operands[idx]) &&
+                       info.cache_operand_index != int8_t(idx))
+                        return false;
+                }
+            }
+            return true;
+        }(),
+        "An instruction can have at most one inline-cache operand");
 
     constexpr const BytecodeInfo &bytecode_info(Bytecode bytecode)
     {
