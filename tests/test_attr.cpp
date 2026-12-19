@@ -39,6 +39,64 @@ TEST(Attr, LoadAttrReturnsInstanceOwnPropertyBeforeClassMember)
         load_attr(context.thread(), Value::from_oop(instance), attr_name));
 }
 
+TEST(Attr, DescriptorProtocolExpiresWhenInheritedCellIsReplaced)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    auto *base = thread->make_internal_raw<ClassObject>(
+        thread,
+        TValue<String>(
+            context.vm().get_or_create_interned_string_value(L"Base")),
+        2, context.vm().object_class(), NativeLayoutId::Instance);
+    auto *derived = thread->make_internal_raw<ClassObject>(
+        thread,
+        TValue<String>(
+            context.vm().get_or_create_interned_string_value(L"Derived")),
+        2, base, NativeLayoutId::Instance);
+    ASSERT_TRUE(base->set_own_property(thread,
+                                       thread->dunder_name(DunderName::Get),
+                                       Value::from_smi(1))
+                    .value());
+    auto protocol = derived->get_or_create_descriptor_protocol(thread);
+    ASSERT_TRUE(protocol.is_non_data_descriptor());
+    ValidityCell *cell =
+        derived->current_mro_shape_and_contents_validity_cell();
+    ASSERT_NE(nullptr, cell);
+
+    ASSERT_TRUE(base->set_own_property(thread,
+                                       thread->dunder_name(DunderName::Set),
+                                       Value::from_smi(2))
+                    .value());
+    EXPECT_EQ(cell, derived->current_mro_shape_and_contents_validity_cell());
+    ASSERT_FALSE(cell->is_valid());
+
+    // An unrelated lookup replaces the cell before descriptor classification.
+    ValidityCell *replacement =
+        derived->get_or_create_mro_shape_and_contents_validity_cell(thread);
+    ASSERT_TRUE(replacement->is_valid());
+    protocol = derived->get_or_create_descriptor_protocol(thread);
+    EXPECT_TRUE(protocol.is_data_descriptor());
+    EXPECT_TRUE(protocol.has_get());
+    EXPECT_EQ(replacement,
+              derived->current_mro_shape_and_contents_validity_cell());
+}
+
+TEST(Attr, BuiltinDescriptorProtocolReusesMroCellForNegativeResult)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    auto *type = context.vm().int_class();
+    EXPECT_FALSE(
+        type->get_or_create_descriptor_protocol(thread).is_descriptor());
+    ValidityCell *cell = type->current_mro_shape_and_contents_validity_cell();
+    ASSERT_NE(nullptr, cell);
+    EXPECT_FALSE(
+        type->get_or_create_descriptor_protocol(thread).is_descriptor());
+    EXPECT_EQ(cell, type->current_mro_shape_and_contents_validity_cell());
+}
+
 TEST(Attr, DataDescriptorReadDescriptorTakesPrecedenceOverInstanceOwnProperty)
 {
     test::VmTestContext context;

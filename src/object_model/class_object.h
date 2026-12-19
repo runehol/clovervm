@@ -14,6 +14,7 @@
 #include "object_model/value.h"
 #include "object_model/vm_array.h"
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace cl
@@ -67,6 +68,26 @@ namespace cl
         std::vector<bool> declared_slots;
         uint32_t declared_slot_count;
         uint64_t declared_slot_index_sum;
+    };
+
+    class DescriptorProtocol
+    {
+    public:
+        static DescriptorProtocol classify(ThreadState *thread,
+                                           ClassObject *type);
+
+        bool is_descriptor() const { return flags_ != 0; }
+        bool is_data_descriptor() const { return flags_ & HasSetOrDelete; }
+        bool is_non_data_descriptor() const { return flags_ == HasGet; }
+        bool has_get() const { return flags_ & HasGet; }
+
+    private:
+        static constexpr uint8_t HasGet = 1 << 0;
+        static constexpr uint8_t HasSetOrDelete = 1 << 1;
+
+        explicit DescriptorProtocol(uint8_t flags) : flags_(flags) {}
+
+        uint8_t flags_;
     };
 
     struct ConstructorThunkLookup
@@ -241,6 +262,17 @@ namespace cl
         }
         void invalidate_lookup_validity_cells();
         void compact_attached_validity_cells();
+        ALWAYSINLINE DescriptorProtocol
+        get_or_create_descriptor_protocol(ThreadState *thread)
+        {
+            ValidityCell *cell = current_mro_shape_and_contents_validity_cell();
+            if(likely(descriptor_protocol_.has_value() && cell != nullptr &&
+                      cell->is_valid()))
+            {
+                return *descriptor_protocol_;
+            }
+            return create_descriptor_protocol_slow(thread);
+        }
         Function *current_constructor_thunk() const
         {
             return constructor_thunk.extract();
@@ -276,6 +308,8 @@ namespace cl
         NOINLINE ValidityCell *
         create_mro_and_metaclass_mro_shape_and_contents_validity_cell_slow(
             ThreadState *thread);
+        NOINLINE DescriptorProtocol
+        create_descriptor_protocol_slow(ThreadState *thread);
         NOINLINE Expected<ConstructorThunkLookup>
         create_constructor_thunk_slow(ThreadState *thread);
         void attach_validity_cell_to_bases(ThreadState *thread,
@@ -297,6 +331,7 @@ namespace cl
         uint32_t instance_inline_slot_count;
         NativeLayoutId instance_native_layout_id_;
         SubclassPolicy subclass_policy_;
+        std::optional<DescriptorProtocol> descriptor_protocol_;
 
         static ClassObject *make_bootstrap_builtin_class(
             VirtualMachine *vm, TValue<String> name,
