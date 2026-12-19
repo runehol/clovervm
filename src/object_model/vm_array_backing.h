@@ -130,61 +130,6 @@ namespace cl
                                     ValueArrayBacking::copy_size_in_bytes);
     };
 
-    class HeapPtrArrayBacking : public HeapObject
-    {
-    public:
-        static constexpr NativeLayoutId native_layout =
-            NativeLayoutId::HeapPtrArrayBacking;
-
-        explicit HeapPtrArrayBacking(size_t value_cell_count)
-            : HeapObject(native_layout),
-              value_cell_count_value(TValue<SMI>::from_smi(static_cast<int64_t>(
-                  detail::checked_vm_array_backing_count(value_cell_count))))
-        {
-        }
-
-        size_t value_cell_count() const
-        {
-            return static_cast<size_t>(value_cell_count_value.extract());
-        }
-
-        static size_t allocation_size_for(size_t value_cell_count)
-        {
-            value_cell_count =
-                detail::checked_vm_array_backing_count(value_cell_count);
-            return detail::checked_vm_array_backing_add(
-                CL_OFFSETOF(HeapPtrArrayBacking, elements),
-                detail::checked_vm_array_backing_mul(
-                    sizeof(HeapObject *),
-                    std::max<size_t>(value_cell_count, 1)));
-        }
-
-        static size_t object_size_in_bytes(const HeapPtrArrayBacking *backing)
-        {
-            return allocation_size_for(backing->value_cell_count());
-        }
-        static size_t copy_size_in_bytes(const HeapPtrArrayBacking *backing)
-        {
-            return detail::checked_vm_array_backing_add(
-                CL_OFFSETOF(HeapPtrArrayBacking, elements),
-                detail::checked_vm_array_backing_mul(
-                    sizeof(HeapObject *), backing->value_cell_count()));
-        }
-
-        Member<TValue<SMI>> value_cell_count_value;
-        HeapObject *elements[1];
-
-        static_assert(sizeof(HeapObject *) == sizeof(Value));
-        static_assert(alignof(HeapObject *) == alignof(Value));
-
-        CL_DECLARE_DYNAMIC_SMI_VALUE_SPAN(HeapPtrArrayBacking,
-                                          value_cell_count_value, elements, 0);
-        CL_DECLARE_CUSTOM_OBJECT_SIZE(
-            HeapPtrArrayBacking, HeapPtrArrayBacking::object_size_in_bytes);
-        CL_DECLARE_CUSTOM_COPY_SIZE(HeapPtrArrayBacking,
-                                    HeapPtrArrayBacking::copy_size_in_bytes);
-    };
-
 }  // namespace cl
 
 #endif  // CL_VM_ARRAY_BACKING_H

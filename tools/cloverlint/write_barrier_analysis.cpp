@@ -307,7 +307,8 @@ namespace cloverlint
         bool vm_array(const CXXRecordDecl *record)
         {
             auto name = record->getQualifiedNameAsString();
-            return name == "cl::ValueArray" || name == "cl::HeapPtrArray" ||
+            return name == "cl::ValueArray" ||
+                   name == "cl::WeakValidityCellArray" ||
                    name == "cl::RawArray";
         }
 

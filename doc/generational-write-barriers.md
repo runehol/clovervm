@@ -124,6 +124,14 @@ remove the [generic VM factories](../src/runtime/virtual_machine.h) from
 the public interface. The rule applies during bootstrap and afterwards,
 including native module registration.
 
+The VM interns the [empty validity-cell backing](../src/object_model/weak_validity_cell_array.h)
+in one slot keyed by zero capacity. It has no outgoing references and
+requires no remembered record at construction. A class or module starts
+with this immutable backing. First attachment allocates a private young
+backing and publishes it with the enclosing owner's barrier. Reuse and
+append check the backing's barrier even though the elements are weak.
+Clearing keeps private storage for reuse.
+
 Strings are the first such objects. Within a VM, every immortal string
 with the same contents must have the same address. After a pointer mismatch,
 [`string_eq`](../src/builtin_types/str.h) can therefore return false when
@@ -237,7 +245,9 @@ owner. It cannot establish that the scanner visits the field.
   This avoids forming an overflowing end address.
 - Keep descriptor access in an out-of-line debug helper. Put the whole
   check inside `assert` so release builds need no layout lookup. No owner
-  pointer is stored in the array, and its size and capacity remain inline.
+  pointer is stored in the array. ValueArray and RawArray keep their size and
+  capacity inline. WeakValidityCellArray keeps both on the backing so weak
+  repair can update the length independently of the enclosing owner.
 
 Pass the owner through operations that can replace a backing pointer,
 including append and resize paths that can call `reserve`. For example,

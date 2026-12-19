@@ -956,6 +956,10 @@ The combined cell also attaches to the metaclass and its bases. Shared
 ancestors are registered once. When `type.__class__ is type`, the owner's
 MRO already covers the metaclass dependency.
 
+The attachment list holds weak references. Current cells and inline cache
+guards stay strong. [Weak repair](gc-weak-repair-units.md) removes dead and
+invalid attachments.
+
 A class shape or MRO change and a class-member contents write use the
 same invalidation path. It invalidates and clears both owned cells and
 the attached dependents, and clears the cached constructor thunk.

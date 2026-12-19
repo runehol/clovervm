@@ -18,8 +18,6 @@
 
 namespace cl
 {
-    static constexpr size_t kMaxAttachedValidityCellReuseScan = 8;
-
     static ValidityCellDependencyMutability
     mro_dependency_mutability(const ClassObject *cls)
     {
@@ -269,7 +267,7 @@ namespace cl
           bases(Value::not_present()), mro(Value::not_present()),
           mro_shape_and_contents_validity_cell(nullptr),
           mro_and_metaclass_mro_shape_and_contents_validity_cell(nullptr),
-          attached_mro_shape_and_contents_validity_cells(),
+          attached_mro_shape_and_contents_validity_cells(thread),
           instance_root_shape(nullptr), constructor_thunk(nullptr),
           instance_inline_slot_count(_instance_inline_slot_count),
           instance_native_layout_id_(_instance_native_layout_id),
@@ -551,13 +549,12 @@ namespace cl
         static_assert(CL_OFFSETOF(ClassObject, instance_root_shape) ==
                       CL_OFFSETOF(ClassObject, name) +
                           (class_inline_storage_slot_count + 2 +
-                           HeapPtrArray<ValidityCell>::embedded_value_count) *
+                           WeakValidityCellArray::embedded_value_count) *
                               sizeof(Value));
         static_assert(CL_OFFSETOF(ClassObject, constructor_thunk) ==
                       CL_OFFSETOF(ClassObject, name) +
                           (class_inline_storage_slot_count + 2 +
-                           HeapPtrArray<ValidityCell>::embedded_value_count +
-                           1) *
+                           WeakValidityCellArray::embedded_value_count + 1) *
                               sizeof(Value));
     }
 
@@ -789,44 +786,15 @@ namespace cl
     void ClassObject::attach_mro_validity_cell(ThreadState *thread,
                                                ValidityCell *cell)
     {
-        assert(cell != nullptr);
-        assert(cell->is_valid());
-
-        auto &attached_cells = attached_mro_shape_and_contents_validity_cells;
-        // Repeated class mutations tend to invalidate a recent attachment.
-        // Long-lived dependencies can fill the front of a shared base's array.
-        const size_t count = attached_cells.size();
-        const size_t reuse_scan_count =
-            std::min(count, kMaxAttachedValidityCellReuseScan);
-        for(size_t offset = 0; offset < reuse_scan_count; ++offset)
-        {
-            const size_t idx = count - 1 - offset;
-            ValidityCell *attached_cell = attached_cells[idx];
-            if(!attached_cell->is_valid())
-            {
-                attached_cells.set(thread, idx, cell);
-                return;
-            }
-        }
-
-        attached_cells.push_back(thread, this, cell);
-    }
-
-    void ClassObject::compact_attached_validity_cells()
-    {
-        attached_mro_shape_and_contents_validity_cells.compact_for_gc(
-            [](ValidityCell *cell) { return !cell->is_valid(); });
+        attached_mro_shape_and_contents_validity_cells.attach(thread, this,
+                                                              cell);
     }
 
     void ClassObject::invalidate_lookup_validity_cells()
     {
         constructor_thunk = nullptr;
         descriptor_protocol_.reset();
-        for(ValidityCell *cell: attached_mro_shape_and_contents_validity_cells)
-        {
-            cell->invalidate();
-        }
-        attached_mro_shape_and_contents_validity_cells.clear();
+        attached_mro_shape_and_contents_validity_cells.invalidate_all();
         if(mro_shape_and_contents_validity_cell != nullptr)
         {
             mro_shape_and_contents_validity_cell->invalidate();

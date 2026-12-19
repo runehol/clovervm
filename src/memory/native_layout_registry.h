@@ -53,7 +53,7 @@
     V(OverflowSlots);                                                          \
     V(RawArrayBacking);                                                        \
     V(ValueArrayBacking);                                                      \
-    V(HeapPtrArrayBacking);                                                    \
+    V(WeakValidityCellArrayBacking);                                           \
     V(HandleChunk);                                                            \
     V(WeakReference);                                                          \
     V(RandomEngine);                                                           \

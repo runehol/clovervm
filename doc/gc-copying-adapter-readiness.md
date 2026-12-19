@@ -95,12 +95,11 @@ The live-data cases are:
 
 1. **Lazy Instance slots.** Keep shape capacity as allocated extent and property slot
    count as the initialized prefix. Do not eagerly clear all reserved slots.
-2. **Live reference backings.** ValueArray and HeapPtrArray exclusively own
-   their backings. A live backing's count describes its allocated cell capacity,
-   and growth initializes that capacity. In the tracing model, replacing the
-   backing reference leaves the old backing unreachable: do not query, copy,
-   normalize, or preserve its old cells. There is no retired-backing shrink
-   policy to prove and no new immutable-capacity field required for that purpose.
+2. **Live reference backings.** ValueArray and WeakValidityCellArray own
+   positive-capacity backings exclusively. Only the immutable empty validity
+   backing is shared. Growth initializes the entire capacity. A replaced old
+   backing can still be remembered until minor repair finishes. Keep its
+   extent intact.
 3. **Raw backing spare capacity.** `RawArrayBacking::storage_bytes` records
    its complete extent. Copy the backing's full extent opaquely, including spare
    capacity. It has no ordinary strong cells: copying raw bytes does not
@@ -321,7 +320,7 @@ with "movable". Unapproved layouts stay in stable storage.
 | Exact builtin Tuple | Dynamic ordinary values; query excludes unused zero-length placeholder; needs relocation contract; subclasses need separate admission |
 | OverflowSlots | Header property slot count supplies capacity; needs ordinary strong-edge coverage and exact zero-capacity extent |
 | Instance | Shape-derived capacity plus lazy prefix; defer until extent and forwarding-safe metadata tests exist |
-| ValueArrayBacking / HeapPtrArrayBacking | Query live capacity/initialized cells from existing counts; no retired-backing work; copying still needs layout admission |
+| ValueArrayBacking / WeakValidityCellArrayBacking | Query live capacity/initialized cells from existing counts; no retired-backing work; copying still needs layout admission |
 | RawArrayBacking | Query copies its full byte extent with no ordinary pointers; still needs relocation admission |
 | CodeObject, Shape, JitCodeObject | Custom destruction: stable allocation, never ordinary source copying |
 | Remaining layouts, resource owners, exports, large objects | No implicit admission; retain their reviewed stable/bypass policy |

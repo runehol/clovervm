@@ -18,6 +18,7 @@
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
 #include "object_model/vm_array_backing.h"
+#include "object_model/weak_validity_cell_array.h"
 #include "runtime/exception_object.h"
 #include "test_helpers.h"
 
@@ -338,6 +339,49 @@ namespace
                   next->lookup_transition(probe, ShapeTransitionVerb::Delete));
     }
 
+    TEST_F(VMMinorCollection, EveryDiamondDependencyInvalidatesMovedGuards)
+    {
+        Value result = context.run_file(LR"(
+class Top: pass
+class Left(Top): pass
+class Right(Top): pass
+class Bottom(Left, Right): pass
+Bottom
+)");
+        ASSERT_TRUE(has_native_layout<ClassObject>(result));
+        StackHeapRoot<ClassObject> bottom(thread,
+                                          native_cast<ClassObject>(result));
+        // Mutate each branch, the shared ancestor, then the owner itself.
+        for(size_t index: {1u, 2u, 3u, 0u})
+        {
+            StackHeapRoot<ValidityCell> single(
+                thread,
+                bottom->get_or_create_mro_shape_and_contents_validity_cell(
+                    thread));
+            StackHeapRoot<ValidityCell> combined(
+                thread,
+                bottom
+                    ->get_or_create_mro_and_metaclass_mro_shape_and_contents_validity_cell(
+                        thread));
+            ASSERT_TRUE(collect_minor());
+            ASSERT_TRUE(context.collect_at_safepoint());
+            ASSERT_TRUE(single->is_valid());
+            ASSERT_TRUE(combined->is_valid());
+            auto *mro = native_cast<Tuple>(bottom->get_mro_value());
+            auto *dependency =
+                native_cast<ClassObject>(mro->item_unchecked(index));
+            ASSERT_TRUE(
+                dependency
+                    ->set_own_property(
+                        thread,
+                        vm.get_or_create_interned_string_value(L"changed"),
+                        Value::True())
+                    .value());
+            EXPECT_FALSE(single->is_valid());
+            EXPECT_FALSE(combined->is_valid());
+        }
+    }
+
     TEST_F(VMMinorCollection, RepairsClassDependenciesOnReuseAndGrowth)
     {
         auto make_class = [&](const wchar_t *name, ClassObject *parent) {
@@ -353,9 +397,9 @@ namespace
                                           make_class(L"Second", base.get()));
         first->get_or_create_mro_shape_and_contents_validity_cell(thread);
         ASSERT_TRUE(collect_minor());
-        auto *storage = array_backing<HeapPtrArrayBacking>(base.get());
+        auto *storage = array_backing<WeakValidityCellArrayBacking>(base.get());
         ASSERT_NE(nullptr, storage);
-        ASSERT_EQ(1u, storage->value_cell_count());
+        ASSERT_EQ(1u, storage->capacity());
         ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
         ASSERT_EQ(HeapGenerationState::Old, first->generation_state());
 
@@ -365,14 +409,15 @@ namespace
             first->get_or_create_mro_shape_and_contents_validity_cell(thread);
         ASSERT_EQ(1u,
                   base->attached_mro_shape_and_contents_validity_cell_count());
-        ASSERT_EQ(storage, array_backing<HeapPtrArrayBacking>(base.get()));
+        ASSERT_EQ(storage,
+                  array_backing<WeakValidityCellArrayBacking>(base.get()));
         expect_remembered(thread, first.get());
         expect_remembered(thread, storage);
         ASSERT_TRUE(collect_minor());
         auto *cell = first->current_mro_shape_and_contents_validity_cell();
         ASSERT_NE(nullptr, cell);
         ASSERT_NE(replacement, cell);
-        ASSERT_EQ(cell, storage->elements[0]);
+        ASSERT_EQ(cell, storage->at(0));
         ASSERT_TRUE(cell->is_valid());
 
         ASSERT_EQ(HeapGenerationState::Old, base->generation_state());
@@ -380,17 +425,18 @@ namespace
         second->get_or_create_mro_shape_and_contents_validity_cell(thread);
         expect_remembered(thread, second.get());
         expect_remembered(thread, base.get());
-        ASSERT_NE(storage, array_backing<HeapPtrArrayBacking>(base.get()));
+        ASSERT_NE(storage,
+                  array_backing<WeakValidityCellArrayBacking>(base.get()));
         ASSERT_TRUE(collect_minor());
-        auto *grown = array_backing<HeapPtrArrayBacking>(base.get());
+        auto *grown = array_backing<WeakValidityCellArrayBacking>(base.get());
         ASSERT_NE(nullptr, grown);
         ASSERT_EQ(HeapGenerationState::Old, grown->generation_state());
         ASSERT_EQ(2u,
                   base->attached_mro_shape_and_contents_validity_cell_count());
         auto *other = second->current_mro_shape_and_contents_validity_cell();
         ASSERT_NE(nullptr, other);
-        ASSERT_EQ(cell, grown->elements[0]);
-        ASSERT_EQ(other, grown->elements[1]);
+        ASSERT_EQ(cell, grown->at(0));
+        ASSERT_EQ(other, grown->at(1));
         ASSERT_TRUE(other->is_valid());
 
         ASSERT_TRUE(base->set_own_property(
@@ -400,6 +446,77 @@ namespace
                         .value());
         EXPECT_FALSE(cell->is_valid());
         EXPECT_FALSE(other->is_valid());
+    }
+
+    TEST_F(VMMinorCollection, SharedEmptyBackingAndRepeatedWeakCompaction)
+    {
+        auto *empty = vm.empty_validity_cell_array_backing();
+        ASSERT_TRUE(heap_ptr_is_immortal(empty));
+        ASSERT_EQ(0u, empty->capacity());
+        StackHeapRoot<ClassObject> base(
+            thread, thread->make_internal_raw<ClassObject>(
+                        thread, vm.get_or_create_interned_string_value(L"Base"),
+                        1, vm.object_class(), NativeLayoutId::Instance));
+        StackHeapRoot<ModuleObject> provider(
+            thread, context.make_test_module_object(
+                        vm.get_or_create_interned_string_value(L"provider"),
+                        vm.global_builtins_module().raw_value()));
+        EXPECT_EQ(empty,
+                  array_backing<WeakValidityCellArrayBacking>(base.get()));
+        EXPECT_EQ(empty,
+                  array_backing<WeakValidityCellArrayBacking>(provider.get()));
+        base->invalidate_lookup_validity_cells();
+        provider->invalidate_module_lookup_validity_cells();
+        ASSERT_TRUE(context.collect_at_safepoint());
+
+        auto make_consumer = [&]() {
+            return context.make_test_module_object(
+                vm.get_or_create_interned_string_value(L"consumer"),
+                Value::from_oop(provider.get()));
+        };
+        StackHeapRoot<ModuleObject> survivor(thread, make_consumer());
+        for(int round = 0; round < 3; ++round)
+        {
+            ASSERT_TRUE(make_consumer()
+                            ->get_module_builtins_lookup(thread)
+                            .is_module());
+            ASSERT_TRUE(
+                survivor->get_module_builtins_lookup(thread).is_module());
+            auto *storage =
+                array_backing<WeakValidityCellArrayBacking>(provider.get());
+            ASSERT_NE(empty, storage);
+            ASSERT_EQ(2u, storage->size());
+            size_t visits = 0;
+            visit_weak_reference_units(storage, [&](WeakRepairUnit unit) {
+                EXPECT_EQ(gc::WeakRepairResult::Pending,
+                          unit.try_repair([&](HeapObject *target) {
+                              EXPECT_EQ(storage->at(visits++), target);
+                              return WeakResolution::pending();
+                          }));
+            });
+            EXPECT_EQ(2u, visits);
+            ASSERT_EQ(2u, storage->size());
+            if(round)
+                expect_remembered(thread, storage);
+            ASSERT_TRUE(collect_minor());
+            ASSERT_EQ(
+                1u, provider->attached_dependent_lookup_validity_cell_count());
+            ASSERT_TRUE(context.collect_at_safepoint());
+            storage =
+                array_backing<WeakValidityCellArrayBacking>(provider.get());
+            ASSERT_EQ(1u, storage->size());
+            auto *cell = survivor->current_module_builtins_validity_cell();
+            ASSERT_EQ(cell, storage->at(0));
+            ASSERT_TRUE(cell->is_valid());
+            provider->invalidate_module_lookup_validity_cells();
+            EXPECT_FALSE(cell->is_valid());
+            EXPECT_EQ(0u, storage->size());
+            EXPECT_EQ(storage, array_backing<WeakValidityCellArrayBacking>(
+                                   provider.get()));
+            EXPECT_EQ(empty,
+                      array_backing<WeakValidityCellArrayBacking>(base.get()));
+            EXPECT_EQ(0u, empty->size());
+        }
     }
 
     TEST_F(VMMinorCollection, RepairsModuleDependenciesOnReuseAndGrowth)
@@ -417,9 +534,10 @@ namespace
         StackHeapRoot<ModuleObject> second(thread, make_module(L"second"));
         ASSERT_TRUE(first->get_module_builtins_lookup(thread).is_module());
         ASSERT_TRUE(collect_minor());
-        auto *storage = array_backing<HeapPtrArrayBacking>(provider.get());
+        auto *storage =
+            array_backing<WeakValidityCellArrayBacking>(provider.get());
         ASSERT_NE(nullptr, storage);
-        ASSERT_EQ(1u, storage->value_cell_count());
+        ASSERT_EQ(1u, storage->capacity());
         ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
         ASSERT_EQ(HeapGenerationState::Old, first->generation_state());
 
@@ -428,14 +546,15 @@ namespace
             first->get_module_builtins_lookup(thread).lookup_validity_cell;
         ASSERT_EQ(1u,
                   provider->attached_dependent_lookup_validity_cell_count());
-        ASSERT_EQ(storage, array_backing<HeapPtrArrayBacking>(provider.get()));
+        ASSERT_EQ(storage,
+                  array_backing<WeakValidityCellArrayBacking>(provider.get()));
         expect_remembered(thread, first.get());
         expect_remembered(thread, storage);
         ASSERT_TRUE(collect_minor());
         auto *cell = first->current_module_builtins_validity_cell();
         ASSERT_NE(nullptr, cell);
         ASSERT_NE(replacement, cell);
-        ASSERT_EQ(cell, storage->elements[0]);
+        ASSERT_EQ(cell, storage->at(0));
         ASSERT_TRUE(cell->is_valid());
 
         ASSERT_EQ(HeapGenerationState::Old, provider->generation_state());
@@ -443,17 +562,19 @@ namespace
         ASSERT_TRUE(second->get_module_builtins_lookup(thread).is_module());
         expect_remembered(thread, second.get());
         expect_remembered(thread, provider.get());
-        ASSERT_NE(storage, array_backing<HeapPtrArrayBacking>(provider.get()));
+        ASSERT_NE(storage,
+                  array_backing<WeakValidityCellArrayBacking>(provider.get()));
         ASSERT_TRUE(collect_minor());
-        auto *grown = array_backing<HeapPtrArrayBacking>(provider.get());
+        auto *grown =
+            array_backing<WeakValidityCellArrayBacking>(provider.get());
         ASSERT_NE(nullptr, grown);
         ASSERT_EQ(HeapGenerationState::Old, grown->generation_state());
         ASSERT_EQ(2u,
                   provider->attached_dependent_lookup_validity_cell_count());
         auto *other = second->current_module_builtins_validity_cell();
         ASSERT_NE(nullptr, other);
-        ASSERT_EQ(cell, grown->elements[0]);
-        ASSERT_EQ(other, grown->elements[1]);
+        ASSERT_EQ(cell, grown->at(0));
+        ASSERT_EQ(other, grown->at(1));
         ASSERT_TRUE(other->is_valid());
 
         // Isolate this store from provider recording during backing growth.

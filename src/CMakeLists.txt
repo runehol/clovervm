@@ -401,6 +401,8 @@ add_library(libclovervm_objects OBJECT
     builtin_types/string_builder.h
     object_model/vm_array_backing.h
     object_model/vm_array.h
+    object_model/weak_validity_cell_array.cpp
+    object_model/weak_validity_cell_array.h
 )
 
 if(CLOVERVM_VERIFY_REMEMBERED_SETS)

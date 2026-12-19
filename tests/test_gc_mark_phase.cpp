@@ -606,7 +606,7 @@ TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
     }
 }
 
-TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
+TEST(GCCloverHeapAdapter, CollectionDropsDeadAndInvalidClassDependencies)
 {
     cl::test::VmTestContext context;
     auto &vm = context.vm();
@@ -633,6 +633,8 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
     }
     ASSERT_EQ(cells.size(),
               base->attached_mro_shape_and_contents_validity_cell_count());
+    // Only this valid guard and the invalid cache guard have strong owners.
+    cl::StackHeapRoot<cl::ValidityCell> live(thread, cells[10]);
     cells[1]->invalidate();
     cells[9]->invalidate();
     cells[11]->invalidate();
@@ -646,7 +648,7 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
         cl::ValidityCell *cached;
         cl::ValidityCell *attached;
         bool observed = false;
-    } observation{cells[11], cells[9], cells[10]};
+    } observation{cells[0], cells[9], cells[10]};
     vm.set_safepoint_trace_observer_for_testing(
         [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
             auto &state = *static_cast<Observation *>(opaque);
@@ -665,9 +667,9 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
     ASSERT_EQ(cl::Value::from_smi(42), result);
     ASSERT_TRUE(observation.observed);
-    EXPECT_EQ(9u, base->attached_mro_shape_and_contents_validity_cell_count());
+    EXPECT_EQ(1u, base->attached_mro_shape_and_contents_validity_cell_count());
     ASSERT_NE(nullptr, observation.cached);
-    ASSERT_NE(nullptr, observation.attached);
+    ASSERT_EQ(live.get(), observation.attached);
     ASSERT_EQ(observation.cached, cache.lookup_validity_cell);
     EXPECT_FALSE(cache.lookup_validity_cell->is_valid());
     EXPECT_TRUE(observation.attached->is_valid());

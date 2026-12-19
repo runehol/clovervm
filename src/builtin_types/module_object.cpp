@@ -10,13 +10,10 @@
 #include "runtime/runtime_helpers.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
-#include <algorithm>
 #include <iterator>
 
 namespace cl
 {
-    static constexpr size_t kMaxAttachedValidityCellReuseScan = 8;
-
     static DescriptorFlags module_builtins_descriptor_flags()
     {
         return descriptor_flag(DescriptorFlag::StableSlot) |
@@ -140,7 +137,7 @@ namespace cl
         : InlineSlotObject(cls, native_layout), name_binding(_name.raw_value()),
           builtins_binding(_builtins), module_globals_validity_cell(nullptr),
           module_builtins_validity_cell(nullptr),
-          attached_dependent_lookup_validity_cells()
+          attached_dependent_lookup_validity_cells(thread)
     {
         if(!_builtins.is_not_present())
         {
@@ -236,33 +233,7 @@ namespace cl
     ModuleObject::attach_dependent_lookup_validity_cell(ThreadState *thread,
                                                         ValidityCell *cell)
     {
-        assert(cell != nullptr);
-        assert(cell->is_valid());
-
-        size_t reuse_scan_count =
-            std::min(attached_dependent_lookup_validity_cells.size(),
-                     kMaxAttachedValidityCellReuseScan);
-        for(size_t idx = 0; idx < reuse_scan_count; ++idx)
-        {
-            ValidityCell *attached_cell =
-                attached_dependent_lookup_validity_cells[idx];
-            if(!attached_cell->is_valid())
-            {
-                attached_dependent_lookup_validity_cells.set(thread, idx, cell);
-                return;
-            }
-        }
-
-        attached_dependent_lookup_validity_cells.push_back(thread, this, cell);
-    }
-
-    static void invalidate_attached_cells(HeapPtrArray<ValidityCell> &cells)
-    {
-        for(ValidityCell *cell: cells)
-        {
-            cell->invalidate();
-        }
-        cells.clear();
+        attached_dependent_lookup_validity_cells.attach(thread, this, cell);
     }
 
     void ModuleObject::invalidate_module_builtins_binding_validity_cell()
@@ -276,7 +247,7 @@ namespace cl
 
     void ModuleObject::invalidate_module_lookup_validity_cells()
     {
-        invalidate_attached_cells(attached_dependent_lookup_validity_cells);
+        attached_dependent_lookup_validity_cells.invalidate_all();
         if(module_globals_validity_cell != nullptr)
         {
             module_globals_validity_cell->invalidate();
