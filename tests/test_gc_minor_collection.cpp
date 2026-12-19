@@ -1,6 +1,7 @@
 #include "builtin_types/dict.h"
 #include "builtin_types/float.h"
 #include "builtin_types/list.h"
+#include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/weak_reference.h"
 #include "bytecode/code_object.h"
@@ -10,6 +11,8 @@
 #include "native_handle_test_helpers.h"
 #include "object_model/attr.h"
 #include "object_model/overflow_slots.h"
+#include "object_model/shape.h"
+#include "object_model/validity_cell.h"
 #include "object_model/vm_array_backing.h"
 #include "test_helpers.h"
 
@@ -76,18 +79,16 @@ namespace
         }
     }
 
-    // Lists and dictionaries each expose one traced value backing. A
-    // dictionary's separate hash table contains only raw indices.
-    HeapObject *value_backing(HeapObject *owner)
+    // Each fixture has a single backing of the requested layout.
+    template <typename Backing> Backing *array_backing(HeapObject *owner)
     {
-        HeapObject *result = nullptr;
+        Backing *result = nullptr;
         visit_strong_reference_slots(owner, [&](HeapReferenceSlot slot) {
             auto *target = slot.load_pointer();
-            if(target &&
-               target->native_layout_id() == ValueArrayBacking::native_layout)
+            if(target && target->native_layout_id() == Backing::native_layout)
             {
                 EXPECT_EQ(nullptr, result);
-                result = target;
+                result = static_cast<Backing *>(target);
             }
         });
         return result;
@@ -108,7 +109,7 @@ namespace
         old->reserve(thread, 3);
         old->append(thread, Value::from_smi(7));
         ASSERT_TRUE(collect_minor());
-        auto *storage = value_backing(old.get());
+        auto *storage = array_backing<ValueArrayBacking>(old.get());
         ASSERT_NE(nullptr, storage);
         ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
 
@@ -117,7 +118,7 @@ namespace
         source->append(thread, child.raw_value());
         source->append(thread, child.raw_value());
         old->extend_from_list(thread, source);
-        ASSERT_EQ(storage, value_backing(old.get()));
+        ASSERT_EQ(storage, array_backing<ValueArrayBacking>(old.get()));
         expect_remembered(thread, storage);
         ASSERT_TRUE(collect_minor());
         Value promoted = old->item_unchecked(1);
@@ -129,11 +130,11 @@ namespace
         // the edge to the new storage.
         ASSERT_EQ(HeapGenerationState::Old, old->generation_state());
         old->append(thread, thread->make_object_value<Float>(2.5).raw_value());
-        auto *replacement = value_backing(old.get());
+        auto *replacement = array_backing<ValueArrayBacking>(old.get());
         ASSERT_NE(storage, replacement);
         expect_remembered(thread, old.get());
         ASSERT_TRUE(collect_minor());
-        EXPECT_NE(replacement, value_backing(old.get()));
+        EXPECT_NE(replacement, array_backing<ValueArrayBacking>(old.get()));
         EXPECT_EQ(Value::from_smi(7), old->item_unchecked(0));
         EXPECT_EQ(promoted, old->item_unchecked(1));
         EXPECT_EQ(promoted, old->item_unchecked(2));
@@ -154,17 +155,17 @@ namespace
         for(int i = 0; i < 3; ++i)
             insert(i);
         ASSERT_TRUE(collect_minor());
-        auto *storage = value_backing(dict.get());
+        auto *storage = array_backing<ValueArrayBacking>(dict.get());
         ASSERT_NE(nullptr, storage);
         ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
         insert(3);
-        ASSERT_EQ(storage, value_backing(dict.get()));
+        ASSERT_EQ(storage, array_backing<ValueArrayBacking>(dict.get()));
         expect_remembered(thread, storage);
         ASSERT_TRUE(collect_minor());
 
         ASSERT_EQ(HeapGenerationState::Old, dict->generation_state());
         insert(4);
-        ASSERT_NE(storage, value_backing(dict.get()));
+        ASSERT_NE(storage, array_backing<ValueArrayBacking>(dict.get()));
         expect_remembered(thread, dict.get());
         ASSERT_TRUE(collect_minor());
         // Reset the record from entry growth before the raw probe table
@@ -172,14 +173,14 @@ namespace
         for(int i = 5; i < 13; ++i)
             insert(i);
         ASSERT_TRUE(collect_minor());
-        storage = value_backing(dict.get());
+        storage = array_backing<ValueArrayBacking>(dict.get());
         ASSERT_NE(nullptr, storage);
         ASSERT_EQ(HeapGenerationState::Old, dict->generation_state());
         ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
         auto generation = dict->table_generation();
         insert(13);
         ASSERT_NE(generation, dict->table_generation());
-        ASSERT_EQ(storage, value_backing(dict.get()));
+        ASSERT_EQ(storage, array_backing<ValueArrayBacking>(dict.get()));
         expect_remembered(thread, dict.get());
         expect_remembered(thread, storage);
         ASSERT_TRUE(collect_minor());
@@ -210,7 +211,7 @@ namespace
         auto &right = b->function_keyword_remap.keyword_bindable_names;
         left.reserve(thread, a.get(), 3);
         ASSERT_TRUE(collect_minor());
-        auto *storage = value_backing(a.get());
+        auto *storage = array_backing<ValueArrayBacking>(a.get());
         ASSERT_NE(nullptr, storage);
         ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
         auto name = thread->make_object_value<String>(L"filled");
@@ -229,8 +230,9 @@ namespace
         expect_remembered(thread, b.get());
         ASSERT_TRUE(collect_minor());
         ASSERT_EQ(3u, right.size());
-        EXPECT_EQ(HeapGenerationState::Old,
-                  value_backing(b.get())->generation_state());
+        EXPECT_EQ(
+            HeapGenerationState::Old,
+            array_backing<ValueArrayBacking>(b.get())->generation_state());
 
         right.reserve(thread, b.get(), 5);
         ASSERT_EQ(HeapGenerationState::Old, a->generation_state());
@@ -238,8 +240,9 @@ namespace
         expect_remembered(thread, a.get());
         ASSERT_TRUE(collect_minor());
         ASSERT_EQ(3u, left.size());
-        EXPECT_EQ(HeapGenerationState::Old,
-                  value_backing(a.get())->generation_state());
+        EXPECT_EQ(
+            HeapGenerationState::Old,
+            array_backing<ValueArrayBacking>(a.get())->generation_state());
         EXPECT_TRUE(string_eq(TValue<String>::from_value_assumed(left[2]),
                               thread->make_object_value<String>(L"filled")));
     }
@@ -288,6 +291,180 @@ namespace
         ASSERT_TRUE(collect_minor());
         EXPECT_EQ(3.5, list->get_own_property(name).get_ptr<Float>()->value());
         EXPECT_EQ(4.5, list->get_own_property(last).get_ptr<Float>()->value());
+    }
+
+    TEST_F(VMMinorCollection, RepairsTransitionNameOnBothStableShapes)
+    {
+        auto *cls = thread->make_internal_raw<ClassObject>(
+            thread, vm.get_or_create_interned_string_value(L"Owner"), 1,
+            vm.object_class(), NativeLayoutId::Instance);
+        StackHeapRoot<Shape> root(thread, cls->get_instance_root_shape());
+        ASSERT_TRUE(collect_minor());
+        ASSERT_EQ(HeapGenerationState::Old, root->generation_state());
+
+        auto name = thread->make_object_value<String>(L"dynamic");
+        ASSERT_EQ(HeapGenerationState::Young,
+                  name.extract()->generation_state());
+        auto *next =
+            root->derive_transition(thread, name, ShapeTransitionVerb::Add);
+        expect_remembered(thread, root.get());
+        expect_remembered(thread, next);
+        ASSERT_TRUE(collect_minor());
+
+        auto repaired = next->get_property_name(root->present_count());
+        ASSERT_NE(name.raw_value(), repaired.raw_value());
+        EXPECT_EQ(HeapGenerationState::Old,
+                  repaired.extract()->generation_state());
+        // Lookup accepts equal strings. Check pointer identity too, including
+        // the inverse transition that shares the new descriptor's name.
+        auto references = [&](Shape *shape) {
+            int count = 0;
+            visit_strong_reference_slots(shape, [&](HeapReferenceSlot slot) {
+                count += slot.load_pointer() == repaired.extract();
+            });
+            return count;
+        };
+        EXPECT_EQ(1, references(root.get()));
+        EXPECT_EQ(2, references(next));
+        auto probe = thread->make_object_value<String>(L"dynamic");
+        EXPECT_EQ(next,
+                  root->lookup_transition(probe, ShapeTransitionVerb::Add));
+        EXPECT_EQ(root.get(),
+                  next->lookup_transition(probe, ShapeTransitionVerb::Delete));
+    }
+
+    TEST_F(VMMinorCollection, RepairsClassDependenciesOnReuseAndGrowth)
+    {
+        auto make_class = [&](const wchar_t *name, ClassObject *parent) {
+            return thread->make_internal_raw<ClassObject>(
+                thread, vm.get_or_create_interned_string_value(name), 1, parent,
+                NativeLayoutId::Instance);
+        };
+        StackHeapRoot<ClassObject> base(thread,
+                                        make_class(L"Base", vm.object_class()));
+        StackHeapRoot<ClassObject> first(thread,
+                                         make_class(L"First", base.get()));
+        StackHeapRoot<ClassObject> second(thread,
+                                          make_class(L"Second", base.get()));
+        first->get_or_create_mro_shape_and_contents_validity_cell(thread);
+        ASSERT_TRUE(collect_minor());
+        auto *storage = array_backing<HeapPtrArrayBacking>(base.get());
+        ASSERT_NE(nullptr, storage);
+        ASSERT_EQ(1u, storage->value_cell_count());
+        ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
+        ASSERT_EQ(HeapGenerationState::Old, first->generation_state());
+
+        // Replace before a collection can compact away the invalid slot.
+        first->invalidate_lookup_validity_cells();
+        auto *replacement =
+            first->get_or_create_mro_shape_and_contents_validity_cell(thread);
+        ASSERT_EQ(1u,
+                  base->attached_mro_shape_and_contents_validity_cell_count());
+        ASSERT_EQ(storage, array_backing<HeapPtrArrayBacking>(base.get()));
+        expect_remembered(thread, first.get());
+        expect_remembered(thread, storage);
+        ASSERT_TRUE(collect_minor());
+        auto *cell = first->current_mro_shape_and_contents_validity_cell();
+        ASSERT_NE(nullptr, cell);
+        ASSERT_NE(replacement, cell);
+        ASSERT_EQ(cell, storage->elements[0]);
+        ASSERT_TRUE(cell->is_valid());
+
+        ASSERT_EQ(HeapGenerationState::Old, base->generation_state());
+        ASSERT_EQ(HeapGenerationState::Old, second->generation_state());
+        second->get_or_create_mro_shape_and_contents_validity_cell(thread);
+        expect_remembered(thread, second.get());
+        expect_remembered(thread, base.get());
+        ASSERT_NE(storage, array_backing<HeapPtrArrayBacking>(base.get()));
+        ASSERT_TRUE(collect_minor());
+        auto *grown = array_backing<HeapPtrArrayBacking>(base.get());
+        ASSERT_NE(nullptr, grown);
+        ASSERT_EQ(HeapGenerationState::Old, grown->generation_state());
+        ASSERT_EQ(2u,
+                  base->attached_mro_shape_and_contents_validity_cell_count());
+        auto *other = second->current_mro_shape_and_contents_validity_cell();
+        ASSERT_NE(nullptr, other);
+        ASSERT_EQ(cell, grown->elements[0]);
+        ASSERT_EQ(other, grown->elements[1]);
+        ASSERT_TRUE(other->is_valid());
+
+        ASSERT_TRUE(base->set_own_property(
+                            thread,
+                            vm.get_or_create_interned_string_value(L"changed"),
+                            Value::True())
+                        .value());
+        EXPECT_FALSE(cell->is_valid());
+        EXPECT_FALSE(other->is_valid());
+    }
+
+    TEST_F(VMMinorCollection, RepairsModuleDependenciesOnReuseAndGrowth)
+    {
+        StackHeapRoot<ModuleObject> provider(
+            thread, context.make_test_module_object(
+                        vm.get_or_create_interned_string_value(L"provider"),
+                        vm.global_builtins_module().raw_value()));
+        auto make_module = [&](const wchar_t *name) {
+            return context.make_test_module_object(
+                vm.get_or_create_interned_string_value(name),
+                Value::from_oop(provider.get()));
+        };
+        StackHeapRoot<ModuleObject> first(thread, make_module(L"first"));
+        StackHeapRoot<ModuleObject> second(thread, make_module(L"second"));
+        ASSERT_TRUE(first->get_module_builtins_lookup(thread).is_module());
+        ASSERT_TRUE(collect_minor());
+        auto *storage = array_backing<HeapPtrArrayBacking>(provider.get());
+        ASSERT_NE(nullptr, storage);
+        ASSERT_EQ(1u, storage->value_cell_count());
+        ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
+        ASSERT_EQ(HeapGenerationState::Old, first->generation_state());
+
+        first->invalidate_module_builtins_binding_validity_cell();
+        auto *replacement =
+            first->get_module_builtins_lookup(thread).lookup_validity_cell;
+        ASSERT_EQ(1u,
+                  provider->attached_dependent_lookup_validity_cell_count());
+        ASSERT_EQ(storage, array_backing<HeapPtrArrayBacking>(provider.get()));
+        expect_remembered(thread, first.get());
+        expect_remembered(thread, storage);
+        ASSERT_TRUE(collect_minor());
+        auto *cell = first->current_module_builtins_validity_cell();
+        ASSERT_NE(nullptr, cell);
+        ASSERT_NE(replacement, cell);
+        ASSERT_EQ(cell, storage->elements[0]);
+        ASSERT_TRUE(cell->is_valid());
+
+        ASSERT_EQ(HeapGenerationState::Old, provider->generation_state());
+        ASSERT_EQ(HeapGenerationState::Old, second->generation_state());
+        ASSERT_TRUE(second->get_module_builtins_lookup(thread).is_module());
+        expect_remembered(thread, second.get());
+        expect_remembered(thread, provider.get());
+        ASSERT_NE(storage, array_backing<HeapPtrArrayBacking>(provider.get()));
+        ASSERT_TRUE(collect_minor());
+        auto *grown = array_backing<HeapPtrArrayBacking>(provider.get());
+        ASSERT_NE(nullptr, grown);
+        ASSERT_EQ(HeapGenerationState::Old, grown->generation_state());
+        ASSERT_EQ(2u,
+                  provider->attached_dependent_lookup_validity_cell_count());
+        auto *other = second->current_module_builtins_validity_cell();
+        ASSERT_NE(nullptr, other);
+        ASSERT_EQ(cell, grown->elements[0]);
+        ASSERT_EQ(other, grown->elements[1]);
+        ASSERT_TRUE(other->is_valid());
+
+        // Isolate this store from provider recording during backing growth.
+        ASSERT_EQ(HeapGenerationState::Old, provider->generation_state());
+        auto *globals =
+            provider->get_or_create_module_globals_validity_cell(thread);
+        expect_remembered(thread, provider.get());
+        ASSERT_TRUE(collect_minor());
+        auto *repaired = provider->current_module_globals_validity_cell();
+        ASSERT_NE(nullptr, repaired);
+        ASSERT_NE(globals, repaired);
+        ASSERT_TRUE(repaired->is_valid());
+        provider->invalidate_module_lookup_validity_cells();
+        EXPECT_FALSE(repaired->is_valid());
+        EXPECT_FALSE(cell->is_valid());
+        EXPECT_FALSE(other->is_valid());
     }
 
     TEST_F(VMMinorCollection, ScansRetiredThreadRecordsAndNursery)
