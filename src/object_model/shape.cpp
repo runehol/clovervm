@@ -165,11 +165,6 @@ namespace cl
         return get_descriptor_info(descriptor_idx).storage_location();
     }
 
-    StorageLocation Shape::resolve_own_property(TValue<String> name) const
-    {
-        return resolve_present_property(name);
-    }
-
     Shape *Shape::lookup_transition(TValue<String> name,
                                     ShapeTransitionVerb verb,
                                     DescriptorFlags descriptor_flags) const

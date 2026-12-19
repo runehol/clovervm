@@ -221,7 +221,7 @@ namespace cl
         DescriptorLookup
         lookup_descriptor_including_latent(TValue<String> name) const;
         StorageLocation resolve_present_property(TValue<String> name) const;
-        StorageLocation resolve_own_property(TValue<String> name) const;
+
         Shape *
         lookup_transition(TValue<String> name, ShapeTransitionVerb verb,
                           DescriptorFlags descriptor_flags =
