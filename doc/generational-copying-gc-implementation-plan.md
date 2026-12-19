@@ -16,7 +16,8 @@
 Stable pressure and explicit full requests take precedence. Nursery pressure
 selects a full collection after eight completed minors. An explicit minor
 alone always selects a minor. Full-only builds still share one pressure budget.
-Both builds record [collection statistics](#10b1-pressure-accounting-and-collection-statistics).
+Python `gc.collect(0)` requests a minor. The default and positive generations
+request a full collection. Both builds record [collection statistics](#10b1-pressure-accounting-and-collection-statistics).
 
 | Already in the VM | Evidence |
 |---|---|

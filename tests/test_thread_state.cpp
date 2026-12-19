@@ -495,6 +495,50 @@ gc.collect(generation=1 << 120)
         EXPECT_FALSE(vm.safepoint_requests().pending());
     }
 
+    TEST(ThreadState, PythonZeroCollectsOnlyYoungCyclesInGenerationalBuilds)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        vm.set_allocation_budget_for_testing(0);
+        const auto &stats = vm.collection_statistics();
+        auto initial = stats.total.count;
+        auto result = context.run_file(LR"(
+import gc
+import weakref
+
+class Node:
+    pass
+
+# Drop the temporary strong result of ref() when this frame returns.
+def is_alive(ref):
+    return ref() is not None
+
+def promoted_cycle():
+    node = Node()
+    node.next = node
+    ref = weakref.ref(node)
+    gc.collect()
+    assert ref() is node
+    return ref
+
+ref = promoted_cycle()
+gc.collect(generation=0)
+retained = is_alive(ref)
+gc.collect(1)
+assert ref() is None
+1 if retained else 0
+)");
+        ASSERT_EQ(initial + 3, stats.total.count);
+        EXPECT_EQ(CollectionKind::Full, stats.latest->kind);
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        EXPECT_EQ(1u, stats.minor.count);
+        EXPECT_EQ(Value::from_smi(1), result);
+#else
+        EXPECT_EQ(0u, stats.minor.count);
+        EXPECT_EQ(Value::from_smi(0), result);
+#endif
+    }
+
     TEST(ThreadState, RequestDuringCollectionSurvivesToNextPoll)
     {
         test::VmTestContext context;

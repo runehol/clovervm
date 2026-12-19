@@ -32,7 +32,10 @@ slots. Immortal allocation is separate.
 With `CLOVERVM_ENABLE_GENERATIONAL_GC`, nursery pressure and explicit
 minor requests can evacuate just the nursery at a committed safepoint.
 Stable pressure and explicit full requests require a full collection.
-Ordinary builds run only full collections. See the
+The [Python intrinsic](../src/runtime/gc_module.cpp) requests a minor for
+`gc.collect(0)` and a full collection for positive generations, including
+the default. Negative generations post no request. The intrinsic polls before
+returning zero to Python. Ordinary builds run only full collections. See the
 [scheduling plan](generational-copying-gc-implementation-plan.md#selection-and-completion).
 
 The concrete template/heap-adapter design is kept separately in

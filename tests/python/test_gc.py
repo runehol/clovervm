@@ -41,6 +41,10 @@ class Generation(int):
 
 
 assert collect(Generation(2)) == 0
+dead = make_cycle()
+assert collect(Generation(0)) == 0
+assert dead() is None
+assert alias() is live
 
 
 def rejects(operation):

@@ -21,13 +21,12 @@ namespace cl
                 L"TypeError", L"generation must be an integer");
         }
 
-        // Every nonnegative bound includes the only collection we run.
         // The intrinsic's ReturnOrRaiseException polls before resuming Python.
         SmiViewStorage storage;
-        if(intlike_value_bigint_view(generation, &storage).signum >= 0)
-        {
-            thread->get_machine()->request_collection(CollectionKind::Full);
-        }
+        auto sign = intlike_value_bigint_view(generation, &storage).signum;
+        if(sign >= 0)
+            thread->get_machine()->request_collection(
+                sign == 0 ? CollectionKind::Minor : CollectionKind::Full);
         // Evacuation retires whole source heaps without counting dead objects.
         return Value::from_smi(0);
     }
@@ -41,11 +40,13 @@ namespace cl
                                                       Value::from_smi(2));
         static constexpr const wchar_t *names[] = {L"generation"};
         const auto collect = with_keyword_parameter_names(
-            with_defaults(builtin_intrinsic_method(
-                              L"collect", gc_collect,
-                              L"Run a full collection for nonnegative "
-                              L"generations. Always return zero."),
-                          defaults.value()),
+            with_defaults(
+                builtin_intrinsic_method(
+                    L"collect", gc_collect,
+                    L"Collect the nursery for generation zero when "
+                    L"generational GC is enabled. Otherwise collect "
+                    L"fully for nonnegative generations. Return zero."),
+                defaults.value()),
             names, 1, 0);
         StackRoot<TValue<Function>> function(
             thread, CL_TRY(make_intrinsic_function(
