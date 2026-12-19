@@ -15,9 +15,9 @@ namespace cl
     class AllocationPressure
     {
     public:
-        AllocationPressure(SafepointRequests &requests, SafepointAction action,
-                           uint64_t budget = DefaultAllocationBudget)
-            : requests(requests), action(action), budget(budget)
+        explicit AllocationPressure(SafepointRequests &requests,
+                                    uint64_t budget = DefaultAllocationBudget)
+            : requests(requests), budget(budget)
         {
         }
 
@@ -26,7 +26,13 @@ namespace cl
             uint64_t before =
                 allocated.fetch_add(bytes, std::memory_order_relaxed);
             if(before < budget && bytes >= budget - before)
-                requests.request(action);
+                requests.request(SafepointAction::AllocationPressure);
+        }
+
+        bool over_budget() const
+        {
+            return budget != 0 &&
+                   allocated.load(std::memory_order_relaxed) >= budget;
         }
 
         // Reset and change the budget only while all mutators are quiescent.
@@ -40,7 +46,6 @@ namespace cl
 
     private:
         SafepointRequests &requests;
-        const SafepointAction action;
         uint64_t budget;
         std::atomic<uint64_t> allocated{0};
     };

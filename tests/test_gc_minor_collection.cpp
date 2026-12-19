@@ -196,8 +196,10 @@ namespace
                 ASSERT_FALSE(vm.safepoint_requests().pending());
             }
 
-            // A dedicated mapping crosses only if the stable charge survived.
-            thread->young_heap_for_testing().allocate(DefaultSlabSize);
+            // A second stable slab crosses only if the first charge survived.
+            auto *fresh = vm.make_new_thread();
+            ASSERT_FALSE(vm.safepoint_requests().pending());
+            (void)fresh->make_internal_raw<HandleChunk>();
             ASSERT_TRUE(vm.safepoint_requests().requested(
                 SafepointAction::AllocationPressure));
             ASSERT_EQ(Value::from_smi(42),
@@ -207,11 +209,35 @@ namespace
         }
     }
 
-    TEST_F(VMMinorCollection, SharedPressureOverridesExplicitMinor)
+    TEST_F(VMMinorCollection, NurseryPressureEscalatesThenRestarts)
+    {
+        StackHeapRoot<CodeObject> code(thread, context.compile_file(L"42\n"));
+        ASSERT_TRUE(context.collect_at_safepoint());
+        vm.set_allocation_budget_for_testing(DefaultSlabSize);
+        const auto &stats = vm.collection_statistics();
+        auto initial = stats.total.count;
+        for(unsigned i = 0; i < 10; ++i)
+        {
+            auto *before = old.get();
+            thread->young_heap_for_testing().allocate(DefaultSlabSize);
+            ASSERT_TRUE(vm.safepoint_requests().pending());
+            ASSERT_EQ(Value::from_smi(42),
+                      thread->run_clovervm_code_object(code.get()));
+            ASSERT_EQ(initial + i + 1, stats.total.count);
+            EXPECT_EQ(i == 8 ? CollectionKind::Full : CollectionKind::Minor,
+                      stats.latest->kind);
+            EXPECT_EQ(i == 8, before != old.get());
+            EXPECT_FALSE(vm.safepoint_requests().pending());
+        }
+    }
+
+    TEST_F(VMMinorCollection, StablePressureOverridesExplicitMinor)
     {
         auto *before = old.get();
         vm.request_collection(CollectionKind::Minor);
-        vm.safepoint_requests().request(SafepointAction::AllocationPressure);
+        auto *other = vm.make_new_thread();
+        vm.set_allocation_budget_for_testing(DefaultSlabSize);
+        (void)other->make_internal_raw<HandleChunk>();
         ASSERT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
         EXPECT_NE(before, old.get());
         EXPECT_FALSE(vm.safepoint_requests().pending());

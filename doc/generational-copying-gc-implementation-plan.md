@@ -12,12 +12,11 @@
 
 ## Current Stopping Point and Forward Route
 
-**Generational builds can run explicit VM minors.** Use
-`vm.request_collection(CollectionKind::Minor)` to request one at the next
-committed safepoint. Pressure and explicit full requests take precedence.
-Ordinary builds, Python `gc.collect()` and forced reclamation still use full
-collections. Both builds record [collection statistics](#10b1-pressure-accounting-and-collection-statistics).
-The next step is [automatic generational scheduling](#10c-enable-generational-scheduling).
+**Generational builds now schedule nursery collections automatically.**
+Stable pressure and explicit full requests take precedence. Nursery pressure
+selects a full collection after eight completed minors. An explicit minor
+alone always selects a minor. Full-only builds still share one pressure budget.
+Both builds record [collection statistics](#10b1-pressure-accounting-and-collection-statistics).
 
 | Already in the VM | Evidence |
 |---|---|
@@ -25,7 +24,7 @@ The next step is [automatic generational scheduling](#10c-enable-generational-sc
 | 50 of 54 layouts start movable. `CodeObject`, `JitCodeObject`, `Shape` and `HandleChunk` stay stable. Immortal allocation is separate. | [Layout registry](../src/memory/native_layout_registry.h), [placement contract](generational-copying-gc.md#heap-spaces-and-movement-policy) |
 | With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, construction and pre-store barriers record owners. VM-owned sets survive thread exit. Full collection and teardown retire records before invalidating headers. The flag defaults to off. | [PR #287](https://github.com/runehol/clovervm/pull/287), [barriers](../src/gc/write_barrier.h), [VM lifetime tests](../tests/test_thread_state.cpp) |
 | Inverse shape transitions are strong. Callback-free Python weak references use weak repair. | [Shape ownership](generational-copying-gc.md#shape-transition-ownership), [WeakReference](../src/builtin_types/weak_reference.h), [Python lifetime tests](../tests/python/test_weakref.py) |
-| Young and stable heaps share a 4 MiB budget. Budget crossings post `AllocationPressure`. Nonnegative `gc.collect` calls and forced reclamation post `ExplicitFullCollection`. | [Allocation pressure](../src/memory/allocation_pressure.h), [gc module](../src/runtime/gc_module.cpp), [request tests](../tests/test_thread_state.cpp) |
+| Young and stable heaps have separate 4 MiB budgets in generational builds. Both post `AllocationPressure`. Forced reclamation posts `ExplicitFullCollection`. | [Allocation pressure](../src/memory/allocation_pressure.h), [gc module](../src/runtime/gc_module.cpp), [request tests](../tests/test_thread_state.cpp) |
 
 [Isolated minors](../tests/test_gc_real_layout_evacuation.cpp) already exercise
 young-only selection, promotion, remembered owners and repeated collection.
@@ -49,40 +48,13 @@ acquired. Only the policy decides whether a pressure event warrants a full
 collection. Use the existing [safepoint action flags](../src/memory/safepoint_requests.h)
 for reasons and a separate enum for the selected operation.
 
-Stage 10a introduced a single `AllocationPressure` action for the shared counter.
-The VM records explicit minor and full requests separately. Stage 10b
-selects a minor only for an explicit minor alone in generational builds.
-A bare poll selects no collection in either build. The following
-target interface splits the pressure action in 10c.
-
-```cpp
-enum class SafepointAction : uint8_t
-{
-    NurseryPressure,
-    StablePressure,
-    ExplicitMinorCollection,
-    ExplicitFullCollection,
-    Count
-};
-
-enum class CollectionKind : uint8_t
-{
-    Minor,
-    Full
-};
-```
-
-Give `AllocationPressure` a fixed action alongside its existing request
-reference and budget. Keep the threshold check inline in the header.
-
-```cpp
-void account(uint64_t bytes)
-{
-    uint64_t before = allocated_.fetch_add(bytes, std::memory_order_relaxed);
-    if(unlikely(before < budget_ && bytes >= budget_ - before))
-        requests_.request(action_);
-}
-```
+Keep a single `AllocationPressure` action alongside the two explicit
+requests. The inline threshold check in [AllocationPressure](../src/memory/allocation_pressure.h)
+posts that action once per crossing. The hot poll needs no heap information.
+At the committed safepoint, `CollectionPolicy::select_for_pressure()` reads
+`stable_.over_budget()` with a relaxed load. Stable pressure always requires
+a full collection, including simultaneous crossings. Otherwise the pressure
+is from the nursery. A disabled budget never reports over budget.
 
 Charge mutator slab acquisitions once, including cached and oversized mappings.
 Keep expansion charges in [BumpHeap](../src/memory/bump_heap.cpp),
@@ -109,6 +81,7 @@ public:
     const CollectionStatistics &statistics() const;
 
 private:
+    CollectionKind select_for_pressure() const;
     AllocationPressure nursery_;
     AllocationPressure stable_;
     CollectionStatistics statistics_;
@@ -116,10 +89,8 @@ private:
 };
 ```
 
-Until automatic scheduling is enabled, both accessors return the same
-counter and crossing it requires a full collection. Reset that shared
-counter only on full collection, including during explicit minor tests.
-Keep that binding in full-only builds. With automatic scheduling, bind young
+Full-only builds bind both accessors to the same counter and collect fully
+on every crossing. With automatic scheduling, bind young
 heaps to `nursery_` and stable heaps to `stable_` across all threads. Preserve
 bindings when rebuilding cursors. Configure budgets and reset counters
 only while mutators are quiescent.
@@ -160,7 +131,10 @@ Check the limit only when nursery pressure is pending. A separate full
 request or pressure that requires a full collection at the same poll
 subsumes the minor request.
 
-Apply the following rules in order once automatic scheduling is enabled.
+Apply these rules in order in generational builds. Start with a 4 MiB
+budget per space and eight completed minors before the next nursery
+crossing selects a full collection. Count explicit minors too. Saturate
+the count at the limit until a full collection resets it.
 
 | Pending work | Selected operation |
 |---|---|

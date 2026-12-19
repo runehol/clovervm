@@ -30,7 +30,7 @@ Neither adapter may hide graph traversal in a `trace_object()` or
 No virtual heap hierarchy, policy matrix, configurable collector strategies, or
 elaborate concept machinery is needed. Both instantiations run the same
 template body. The VM uses it to evacuate all young and old heaps, repair
-references, and prepare stable marks for sweep. Explicit minors select
+references, and prepare stable marks for sweep. Minors select
 only young heaps, scan remembered owners and append to the old heap.
 The sketches below record the design and its implementation stages.
 
@@ -228,8 +228,9 @@ preserves pointer storage class. The template must not reinterpret tagged bits
 or substitute ordinary ownership assignments for that operation.
 
 At a committed safepoint, the [policy](../src/gc/collection_policy.cpp)
-selects a full collection for shared pressure or an explicit full request.
-An explicit minor alone selects a minor in generational builds. A bare poll
+selects a full collection for shared pressure, stable pressure or an explicit
+full request. In generational builds nursery pressure selects a minor until
+the minor limit is reached. An explicit minor alone stays minor. A bare poll
 skips collection. For a full collection the [VM](../src/runtime/virtual_machine.cpp)
 selects every stable heap it owns, including heaps retained after thread exit.
 It traces linked managed frames, published cells, native and persistent roots

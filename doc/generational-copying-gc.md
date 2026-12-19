@@ -29,10 +29,11 @@ young heap. `CodeObject`, `jit::JitCodeObject`, and `Shape` stay stable for nati
 destruction. `HandleChunk` stays stable because native handles point into its
 slots. Immortal allocation is separate.
 
-With `CLOVERVM_ENABLE_GENERATIONAL_GC`, an explicit C++ minor request
-can evacuate just the nursery at a committed safepoint. Pressure and
-explicit full requests still select full collection. Ordinary builds run
-only full collections. See the [scheduling plan](generational-copying-gc-implementation-plan.md#10b-execute-an-explicit-vm-minor).
+With `CLOVERVM_ENABLE_GENERATIONAL_GC`, nursery pressure and explicit
+minor requests can evacuate just the nursery at a committed safepoint.
+Stable pressure and explicit full requests require a full collection.
+Ordinary builds run only full collections. See the
+[scheduling plan](generational-copying-gc-implementation-plan.md#selection-and-completion).
 
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
@@ -196,21 +197,24 @@ protocol. The first tracing build uses this sweep without copying.
 
 ### Allocation pressure
 
-Today each VM shares one [4 MiB budget](../src/memory/allocation_pressure.h)
-across its young and stable heaps. Charge the capacity of each slab acquired
+Full-only builds share one [4 MiB budget](../src/memory/allocation_pressure.h)
+across young and stable heaps. In generational builds, Stage 10c assigns
+each space its own VM-wide budget with the same pressure action.
+Charge the capacity of each slab acquired
 for mutator use, including cached slabs and dedicated mappings. Allocations
 within a slab and acquisitions by the old and immortal heaps cost no budget.
 
 Each charge uses a relaxed atomic add on the VM's 64-bit byte count.
 Only the charge that crosses the budget posts `AllocationPressure` for the next
 committed safepoint. Safepoint requests handle publication separately.
-Reset the count after sweep and change the budget only while all mutators
-are quiescent. A zero budget disables pressure requests.
+Reset serviced counters and change budgets only while mutators are quiescent.
+A zero budget disables pressure requests.
 
 The [Stage 10 scheduling plan](generational-copying-gc-implementation-plan.md#10a-centralize-collection-requests)
 keeps slab charging in the allocators. The VM-owned [policy](../src/gc/collection_policy.cpp)
-selects full collection for shared pressure or any explicit full request.
-An explicit minor leaves the shared counter intact. The
+selects a full collection for shared or stable pressure and explicit full
+requests. Nursery pressure normally selects a minor. Only pressure can
+trigger escalation at the minor limit. An explicit minor alone stays minor. The
 [VM](../src/runtime/virtual_machine.cpp) consumes the pending actions before
 collection and rebuilds empty nursery cursors without charging the budget.
 

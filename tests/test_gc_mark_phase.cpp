@@ -6,6 +6,7 @@
 #include "builtin_types/str.h"
 #include "gc/clover_heap_adapter.h"
 #include "gc/evacuation_sources.h"
+#include "gc/write_barrier.h"
 #include "gc_test_helpers.h"
 #include "memory/heap_constants.h"
 #include "memory/heap_construction.h"
@@ -329,6 +330,7 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
         thread.make_object_value<cl::Function>(
             code, cl::Optional<cl::TValue<cl::String>>::none()));
     auto &cache = program->inline_caches.function_call_caches.emplace_back();
+    cl::ensure_write_barrier(&thread, program);
     cache.guard = cl::CallTargetGuard::exact(cache_target.extract());
 
     ASSERT_FALSE(vm.fire_every_safepoint_for_testing());
@@ -353,8 +355,11 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
         [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
             auto &state = *static_cast<Observation *>(opaque);
             ++state.polls;
-            EXPECT_TRUE(marks.is_marked(state.program));
-            EXPECT_TRUE(marks.is_marked(state.constant.as.ptr));
+            // Only the full collector marks stable objects for sweep.
+            EXPECT_EQ(!CLOVERVM_ENABLE_GENERATIONAL_GC,
+                      marks.is_marked(state.program));
+            EXPECT_EQ(!CLOVERVM_ENABLE_GENERATIONAL_GC,
+                      marks.is_marked(state.constant.as.ptr));
             cl::HeapObject *target =
                 cl::test::trace_survivor(marks, state.cache_target);
             ASSERT_NE(nullptr, target);
@@ -439,7 +444,7 @@ TEST(GCCloverHeapAdapter, AllocationPressureCollectsAtNextCommittedPoll)
 
     for(int round = 0; round < 2; ++round)
     {
-        // Both explicit and pressure-triggered sweeps restore the budget.
+        // Both full and nursery collections restore the nursery budget.
         auto *a = allocate(thread);
         ASSERT_FALSE(thread.safepoint_requested());
         vm.safepoint_requests().request_poll_for_testing();

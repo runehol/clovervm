@@ -278,6 +278,57 @@ namespace cl
     }
 #endif
 
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+    TEST(CollectionPolicy, StableChargesSurviveMinorsAndTakePrecedence)
+    {
+        SafepointRequests requests;
+        gc::CollectionPolicy policy(requests);
+        policy.set_allocation_budget_for_testing(100);
+        for(int round = 0; round < 2; ++round)
+        {
+            policy.stable_pressure().account(99);
+            policy.nursery_pressure().account(99);
+            EXPECT_FALSE(requests.pending());
+            policy.nursery_pressure().account(1);
+            EXPECT_EQ(CollectionKind::Minor, policy.select(requests));
+            requests.clear();
+            policy.completed({CollectionKind::Minor});
+            policy.nursery_pressure().account(99);
+            EXPECT_FALSE(requests.pending());
+            if(round == 0)
+                policy.nursery_pressure().account(1);
+            policy.stable_pressure().account(1);
+            EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+            if(round == 1)
+                policy.nursery_pressure().account(1);
+            EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+            requests.clear();
+            policy.completed({CollectionKind::Full});
+        }
+    }
+
+    TEST(CollectionPolicy, OnlyPressureEscalatesAtMinorLimit)
+    {
+        SafepointRequests requests;
+        gc::CollectionPolicy policy(requests);
+        policy.set_allocation_budget_for_testing(1);
+        for(unsigned i = 0; i < 8; ++i)
+        {
+            policy.nursery_pressure().account(1);
+            EXPECT_EQ(CollectionKind::Minor, policy.select(requests));
+            requests.clear();
+            policy.completed({CollectionKind::Minor});
+        }
+        requests.request(SafepointAction::ExplicitMinorCollection);
+        EXPECT_EQ(CollectionKind::Minor, policy.select(requests));
+        policy.nursery_pressure().account(1);
+        EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+        requests.clear();
+        policy.completed({CollectionKind::Full});
+        policy.nursery_pressure().account(1);
+        EXPECT_EQ(CollectionKind::Minor, policy.select(requests));
+    }
+#else
     TEST(CollectionPolicy, SharedBudgetResetsOnlyAfterCollection)
     {
         SafepointRequests requests;
@@ -300,6 +351,8 @@ namespace cl
         policy.nursery_pressure().account(1);
         EXPECT_EQ(CollectionKind::Full, policy.select(requests));
     }
+
+#endif
 
     TEST(CollectionPolicy, AccumulatesIntervalsByCompletedKind)
     {
@@ -333,7 +386,7 @@ namespace cl
         EXPECT_EQ(CollectionKind::Full, stats.latest->kind);
     }
 
-    TEST(CollectionPolicy, FullAndPressureTakePrecedenceInEitherOrder)
+    TEST(CollectionPolicy, FullOverridesNurseryPressureAndMinorInEitherOrder)
     {
         SafepointRequests requests;
         gc::CollectionPolicy policy(requests);
@@ -341,7 +394,7 @@ namespace cl
             SafepointAction::ExplicitMinorCollection,
             SafepointAction::ExplicitFullCollection,
             SafepointAction::AllocationPressure};
-        constexpr auto minor = SafepointAction::ExplicitMinorCollection;
+        constexpr auto full = SafepointAction::ExplicitFullCollection;
         constexpr auto minor_result = CLOVERVM_ENABLE_GENERATIONAL_GC
                                           ? CollectionKind::Minor
                                           : CollectionKind::Full;
@@ -350,10 +403,10 @@ namespace cl
             for(auto second: reasons)
             {
                 requests.request(first);
-                EXPECT_EQ(first == minor ? minor_result : CollectionKind::Full,
+                EXPECT_EQ(first == full ? CollectionKind::Full : minor_result,
                           policy.select(requests));
                 requests.request(second);
-                EXPECT_EQ(first == minor && second == minor
+                EXPECT_EQ(first != full && second != full
                               ? minor_result
                               : CollectionKind::Full,
                           policy.select(requests));
