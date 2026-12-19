@@ -5245,6 +5245,64 @@ assert obj.x == 20
     EXPECT_FALSE(run.return_value.is_exception_marker());
 }
 
+TEST(Interpreter,
+     descriptor_precedence_tracks_direct_and_inherited_hook_changes)
+{
+    test::FileRunner run(LR"(
+class Base:
+    pass
+
+class Derived(Base):
+    pass
+
+descriptor = Derived()
+class Owner:
+    x = descriptor
+
+obj = Owner()
+obj.x = 10
+assert obj.x == 10
+
+def get(self, obj, owner):
+    return 20
+
+def put(self, obj, value):
+    obj.saved = value
+
+def remove(self, obj):
+    del obj.saved
+
+Base.__get__ = get
+assert obj.x == 10
+assert Owner().x == 20
+Base.__set__ = put
+assert obj.x == 20
+obj.x = 30
+assert obj.saved == 30
+
+def replacement(self, obj, owner):
+    return 40
+
+Base.__get__ = replacement
+assert obj.x == 40
+del Base.__get__
+assert obj.x == 10
+assert Owner().x is descriptor
+obj.x = 50
+assert obj.saved == 50
+
+Derived.__delete__ = remove
+del Base.__set__
+del obj.x
+assert not hasattr(obj, "saved")
+assert obj.x == 10
+del Derived.__delete__
+obj.x = 60
+assert obj.x == 60
+)");
+    EXPECT_FALSE(run.return_value.is_exception_marker());
+}
+
 TEST(Interpreter, del_attr_does_not_cache_mutable_descriptor_type)
 {
     test::FileRunner run(LR"(

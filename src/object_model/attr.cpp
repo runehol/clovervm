@@ -15,20 +15,6 @@
 
 namespace cl
 {
-    class DescriptorProtocol
-    {
-    public:
-        Value get;
-        Value set;
-        Value delete_;
-
-        bool has_get() const { return !get.is_not_present(); }
-        bool has_set_or_delete() const
-        {
-            return !set.is_not_present() || !delete_.is_not_present();
-        }
-    };
-
     static void invalidate_lookup_cells_for_class_target(Object *object)
     {
         Shape *shape = object->get_shape();
@@ -423,20 +409,31 @@ namespace cl
                                     metaclass});
     }
 
-    static DescriptorProtocol lookup_descriptor_protocol(ThreadState *thread,
-                                                         ClassObject *type)
+    static Value lookup_descriptor_hook(ThreadState *thread, ClassObject *type,
+                                        DunderName name)
     {
-        TValue<String> get_name(thread->dunder_name(DunderName::Get));
-        TValue<String> set_name(thread->dunder_name(DunderName::Set));
-        TValue<String> delete_name(thread->dunder_name(DunderName::Delete));
+        return lookup_class_attribute_read_descriptor(thread, type,
+                                                      thread->dunder_name(name))
+            .lookup_value;
+    }
 
-        return DescriptorProtocol{
-            lookup_class_attribute_read_descriptor(thread, type, get_name)
-                .lookup_value,
-            lookup_class_attribute_read_descriptor(thread, type, set_name)
-                .lookup_value,
-            lookup_class_attribute_read_descriptor(thread, type, delete_name)
-                .lookup_value};
+    DescriptorProtocol DescriptorProtocol::classify(ThreadState *thread,
+                                                    ClassObject *type)
+    {
+        uint8_t flags = 0;
+        if(!lookup_descriptor_hook(thread, type, DunderName::Get)
+                .is_not_present())
+        {
+            flags |= HasGet;
+        }
+        if(!lookup_descriptor_hook(thread, type, DunderName::Set)
+                .is_not_present() ||
+           !lookup_descriptor_hook(thread, type, DunderName::Delete)
+                .is_not_present())
+        {
+            flags |= HasSetOrDelete;
+        }
+        return DescriptorProtocol(flags);
     }
 
     enum class DescriptorReadClassification : uint8_t
@@ -466,14 +463,15 @@ namespace cl
         DescriptorReadClassification classification)
     {
         ClassObject *type = thread->class_of_value(descriptor.lookup_value);
-        DescriptorProtocol protocol = lookup_descriptor_protocol(thread, type);
+        DescriptorProtocol protocol =
+            type->get_or_create_descriptor_protocol(thread);
         if(!protocol.has_get())
         {
             return descriptor;
         }
 
         AttributeReadPlanKind kind =
-            protocol.has_set_or_delete()
+            protocol.is_data_descriptor()
                 ? AttributeReadPlanKind::DataDescriptorGet
                 : AttributeReadPlanKind::NonDataDescriptorGet;
         if(classification == DescriptorReadClassification::InstanceAttribute &&
@@ -489,13 +487,14 @@ namespace cl
         }
         descriptor = with_plan_kind(
             descriptor, kind, AttributeCacheBlocker::UnsupportedDescriptorKind);
-        if(has_native_layout<Function>(protocol.get))
+        Value getter = lookup_descriptor_hook(thread, type, DunderName::Get);
+        if(has_native_layout<Function>(getter))
         {
-            descriptor.plan.constant_or_getter = protocol.get;
+            descriptor.plan.constant_or_getter = getter;
         }
         else
         {
-            descriptor.generic_getter = protocol.get;
+            descriptor.generic_getter = getter;
         }
         return descriptor;
     }
@@ -885,10 +884,12 @@ namespace cl
             Value value = class_descriptor.lookup_value;
             ClassObject *type = thread->class_of_value(value);
             DescriptorProtocol protocol =
-                lookup_descriptor_protocol(thread, type);
-            if(protocol.has_set_or_delete())
+                type->get_or_create_descriptor_protocol(thread);
+            if(protocol.is_data_descriptor())
             {
-                if(protocol.set.is_not_present())
+                Value set_hook =
+                    lookup_descriptor_hook(thread, type, DunderName::Set);
+                if(set_hook.is_not_present())
                 {
                     return AttributeWriteDescriptor::disallowed();
                 }
@@ -896,9 +897,9 @@ namespace cl
                     AttributeWriteDescriptor::found(
                         AttributeMutationPlan::descriptor_mutation(
                             AttributeMutationPlanKind::DescriptorSet, value,
-                            protocol.set));
+                            set_hook));
                 if(object->get_shape()->has_flag(ShapeFlag::IsClassObject) ||
-                   !has_native_layout<Function>(protocol.set))
+                   !has_native_layout<Function>(set_hook))
                 {
                     return setter;
                 }
@@ -954,10 +955,12 @@ namespace cl
             Value value = class_descriptor.lookup_value;
             ClassObject *type = thread->class_of_value(value);
             DescriptorProtocol protocol =
-                lookup_descriptor_protocol(thread, type);
-            if(protocol.has_set_or_delete())
+                type->get_or_create_descriptor_protocol(thread);
+            if(protocol.is_data_descriptor())
             {
-                if(protocol.delete_.is_not_present())
+                Value delete_hook =
+                    lookup_descriptor_hook(thread, type, DunderName::Delete);
+                if(delete_hook.is_not_present())
                 {
                     return AttributeDeleteDescriptor::disallowed();
                 }
@@ -965,9 +968,9 @@ namespace cl
                     AttributeDeleteDescriptor::found(
                         AttributeMutationPlan::descriptor_mutation(
                             AttributeMutationPlanKind::DescriptorDelete, value,
-                            protocol.delete_));
+                            delete_hook));
                 if(object->get_shape()->has_flag(ShapeFlag::IsClassObject) ||
-                   !has_native_layout<Function>(protocol.delete_))
+                   !has_native_layout<Function>(delete_hook))
                 {
                     return deleter;
                 }

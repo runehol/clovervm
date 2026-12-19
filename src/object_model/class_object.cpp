@@ -719,7 +719,10 @@ namespace cl
     ValidityCell *ClassObject::create_mro_shape_and_contents_validity_cell_slow(
         ThreadState *thread)
     {
+        // A base may have invalidated our cell without running our invalidator.
+        // Drop both cached results before publishing a fresh cell.
         constructor_thunk = nullptr;
+        descriptor_protocol_.reset();
         auto *cell = thread->make_internal_raw<ValidityCell>(
             mro_dependency_mutability(this));
         barrier_store<BarrierStrategy::OwnerOnly>(
@@ -818,6 +821,7 @@ namespace cl
     void ClassObject::invalidate_lookup_validity_cells()
     {
         constructor_thunk = nullptr;
+        descriptor_protocol_.reset();
         for(ValidityCell *cell: attached_mro_shape_and_contents_validity_cells)
         {
             cell->invalidate();
@@ -834,6 +838,14 @@ namespace cl
                 ->invalidate();
             mro_and_metaclass_mro_shape_and_contents_validity_cell = nullptr;
         }
+    }
+
+    DescriptorProtocol
+    ClassObject::create_descriptor_protocol_slow(ThreadState *thread)
+    {
+        get_or_create_mro_shape_and_contents_validity_cell(thread);
+        descriptor_protocol_ = DescriptorProtocol::classify(thread, this);
+        return *descriptor_protocol_;
     }
 
     Expected<ConstructorThunkLookup>
