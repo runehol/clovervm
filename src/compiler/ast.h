@@ -356,6 +356,22 @@ namespace cl
 
     using AstChildren = absl::InlinedVector<int32_t, 4>;
 
+    struct AstTryStatement
+    {
+        // Borrows the except handler indices from the try node's children.
+        std::span<const int32_t> handlers;
+        int32_t body;
+        int32_t else_body = -1;
+        int32_t finally_body = -1;
+    };
+
+    struct AstExceptHandler
+    {
+        int32_t type = -1;
+        int32_t name = -1;
+        int32_t body;
+    };
+
     class AstVector
     {
     public:
@@ -372,6 +388,45 @@ namespace cl
         std::vector<Member<Value>> constants;
 
         int32_t root_node = -1;
+
+        AstTryStatement try_statement(int32_t node_idx) const
+        {
+            assert(kinds[node_idx].node_kind == AstNodeKind::STATEMENT_TRY);
+            std::span<const int32_t> nodes = children[node_idx];
+            assert(nodes.size() >= 2);
+            AstTryStatement result{nodes.subspan(1), nodes.front()};
+
+            auto take_trailing_body = [&](AstNodeKind kind) -> int32_t {
+                if(result.handlers.empty() ||
+                   kinds[result.handlers.back()].node_kind != kind)
+                    return -1;
+
+                const auto &wrapper = children[result.handlers.back()];
+                assert(wrapper.size() == 1);
+                result.handlers =
+                    result.handlers.first(result.handlers.size() - 1);
+                return wrapper.front();
+            };
+
+            result.finally_body =
+                take_trailing_body(AstNodeKind::STATEMENT_FINALLY_HANDLER);
+            result.else_body =
+                take_trailing_body(AstNodeKind::STATEMENT_ELSE_HANDLER);
+            assert(!result.handlers.empty() ||
+                   (result.finally_body >= 0 && result.else_body < 0));
+            return result;
+        }
+
+        AstExceptHandler except_handler(int32_t node_idx) const
+        {
+            assert(kinds[node_idx].node_kind ==
+                   AstNodeKind::STATEMENT_EXCEPT_HANDLER);
+            const auto &nodes = children[node_idx];
+            assert(nodes.size() >= 1 && nodes.size() <= 3);
+            return {.type = nodes.size() >= 2 ? nodes[0] : -1,
+                    .name = nodes.size() == 3 ? nodes[1] : -1,
+                    .body = nodes.back()};
+        }
 
         std::span<const int32_t> definition_decorators(int32_t node_idx) const
         {

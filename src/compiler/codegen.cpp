@@ -370,33 +370,6 @@ namespace cl
         std::optional<RegisterIndex> caught_exception_reg;
         std::vector<CleanupContext> active_cleanups;
 
-        static bool handler_has_type(const AstChildren &handler_children)
-        {
-            return handler_children.size() >= 2;
-        }
-
-        static bool handler_has_name(const AstChildren &handler_children)
-        {
-            return handler_children.size() == 3;
-        }
-
-        static int32_t handler_type_idx(const AstChildren &handler_children)
-        {
-            assert(handler_has_type(handler_children));
-            return handler_children[0];
-        }
-
-        static int32_t handler_name_idx(const AstChildren &handler_children)
-        {
-            assert(handler_has_name(handler_children));
-            return handler_children[1];
-        }
-
-        static int32_t handler_body_idx(const AstChildren &handler_children)
-        {
-            return handler_children.back();
-        }
-
         const NameAccessAnalysis &load_access(int32_t node_idx) const
         {
             assert(scopes.loads[node_idx].has_value());
@@ -2221,7 +2194,7 @@ namespace cl
 
         bool node_has_raise_in_current_exception_context(int32_t node_idx) const
         {
-            // Omitted slice components are represented by absent AST children.
+            // Optional AST components use negative indices for absence.
             if(node_idx < 0)
                 return false;
             AstKind kind = av.kinds[node_idx];
@@ -2240,42 +2213,24 @@ namespace cl
                     return false;
 
                 case AstNodeKind::STATEMENT_TRY:
-                    if(node_has_raise_in_current_exception_context(children[0]))
                     {
-                        return true;
-                    }
-                    for(size_t i = 1; i < children.size(); ++i)
-                    {
-                        int32_t handler_idx = children[i];
-                        if(av.kinds[handler_idx].node_kind ==
-                           AstNodeKind::STATEMENT_FINALLY_HANDLER)
-                        {
-                            if(node_has_raise_in_current_exception_context(
-                                   av.children[handler_idx][0]))
-                            {
-                                return true;
-                            }
-                            continue;
-                        }
-                        if(av.kinds[handler_idx].node_kind ==
-                           AstNodeKind::STATEMENT_ELSE_HANDLER)
-                        {
-                            if(node_has_raise_in_current_exception_context(
-                                   av.children[handler_idx][0]))
-                            {
-                                return true;
-                            }
-                            continue;
-                        }
-                        AstChildren handler_children = av.children[handler_idx];
-                        if(handler_has_type(handler_children) &&
-                           node_has_raise_in_current_exception_context(
-                               handler_type_idx(handler_children)))
-                        {
+                        const auto statement = av.try_statement(node_idx);
+                        if(node_has_raise_in_current_exception_context(
+                               statement.body))
                             return true;
+                        // Handler bodies run with their own caught exception.
+                        for(int32_t handler_idx: statement.handlers)
+                        {
+                            const auto handler = av.except_handler(handler_idx);
+                            if(node_has_raise_in_current_exception_context(
+                                   handler.type))
+                                return true;
                         }
+                        return node_has_raise_in_current_exception_context(
+                                   statement.else_body) ||
+                               node_has_raise_in_current_exception_context(
+                                   statement.finally_body);
                     }
-                    return false;
 
                 default:
                     for(int32_t child_idx: children)
@@ -2288,46 +2243,6 @@ namespace cl
                     }
                     return false;
             }
-        }
-
-        bool handler_needs_caught_exception(int32_t handler_idx) const
-        {
-            AstChildren children = av.children[handler_idx];
-            return node_has_raise_in_current_exception_context(
-                handler_body_idx(children));
-        }
-
-        bool try_has_finally(AstChildren try_children) const
-        {
-            return try_children.size() >= 2 &&
-                   av.kinds[try_children.back()].node_kind ==
-                       AstNodeKind::STATEMENT_FINALLY_HANDLER;
-        }
-
-        int32_t try_finally_body_idx(AstChildren try_children) const
-        {
-            assert(try_has_finally(try_children));
-            AstChildren finally_children = av.children[try_children.back()];
-            assert(finally_children.size() == 1);
-            return finally_children[0];
-        }
-
-        bool try_has_else(AstChildren try_children,
-                          size_t end_child_offset) const
-        {
-            return end_child_offset >= 2 &&
-                   av.kinds[try_children[end_child_offset - 1]].node_kind ==
-                       AstNodeKind::STATEMENT_ELSE_HANDLER;
-        }
-
-        int32_t try_else_body_idx(AstChildren try_children,
-                                  size_t end_child_offset) const
-        {
-            assert(try_has_else(try_children, end_child_offset));
-            AstChildren else_children =
-                av.children[try_children[end_child_offset - 1]];
-            assert(else_children.size() == 1);
-            return else_children[0];
         }
 
         Expected<uint8_t> context_manager_protocol_type_error_idx()
@@ -2707,26 +2622,15 @@ namespace cl
             return Expected<void>::ok();
         }
 
-        Expected<void> codegen_try_finally_statement(int32_t node_idx)
+        Expected<void>
+        codegen_try_finally_statement(uint32_t source_offset,
+                                      const AstTryStatement &statement)
         {
-            const AstChildren &children = av.children[node_idx];
-            assert(children.size() >= 2);
-            assert(try_has_finally(children));
-            uint32_t source_offset = av.source_offsets[node_idx];
-            int32_t body_idx = children[0];
-            int32_t finally_body_idx = try_finally_body_idx(children);
-
+            assert(statement.finally_body >= 0);
             auto codegen_protected_body = [&]() -> Expected<void> {
-                if(children.size() == 2)
-                {
-                    CL_TRY(codegen_node(body_idx));
-                }
-                else
-                {
-                    CL_TRY(codegen_try_except_statement(source_offset, children,
-                                                        children.size() - 1));
-                }
-                return Expected<void>::ok();
+                if(statement.handlers.empty())
+                    return codegen_node(statement.body);
+                return codegen_try_except_statement(source_offset, statement);
             };
 
             JumpTarget exceptional_target(code_obj);
@@ -2734,14 +2638,14 @@ namespace cl
             {
                 ExceptionTableRangeBuilder range(code_obj, exceptional_target);
                 active_cleanups.push_back(CleanupContext::finally_body(
-                    finally_body_idx, loop_targets.size(), caught_exception_reg,
-                    &range));
+                    statement.finally_body, loop_targets.size(),
+                    caught_exception_reg, &range));
                 CL_TRY(codegen_protected_body());
                 active_cleanups.pop_back();
                 range.close();
             }
 
-            CL_TRY(codegen_node(finally_body_idx));
+            CL_TRY(codegen_node(statement.finally_body));
             CL_TRY(code_obj->emit_jump(source_offset, done_target));
 
             CL_TRY(exceptional_target.resolve());
@@ -2751,7 +2655,7 @@ namespace cl
                     source_offset, saved_exception));
                 CL_TRY(with_caught_exception_reg(
                     RegisterIndex(saved_exception),
-                    [&] { return codegen_node(finally_body_idx); }));
+                    [&] { return codegen_node(statement.finally_body); }));
                 CL_TRY(code_obj->emit_ldar(source_offset, saved_exception));
                 CL_TRY(code_obj->emit_raise_unwind(source_offset));
             }
@@ -2795,67 +2699,48 @@ namespace cl
             return Expected<void>::ok();
         }
 
-        Expected<void> codegen_try_except_statement(uint32_t source_offset,
-                                                    AstChildren children,
-                                                    size_t end_child_offset)
+        Expected<void>
+        codegen_try_except_statement(uint32_t source_offset,
+                                     const AstTryStatement &statement)
         {
-            assert(end_child_offset >= 2);
-            assert(end_child_offset <= children.size());
-            int32_t body_idx = children[0];
-            int32_t else_body_idx = -1;
-            size_t handler_end_child_offset = end_child_offset;
-            if(try_has_else(children, end_child_offset))
-            {
-                else_body_idx = try_else_body_idx(children, end_child_offset);
-                --handler_end_child_offset;
-            }
-            assert(handler_end_child_offset >= 2);
+            assert(!statement.handlers.empty());
 
             JumpTarget handler_target(code_obj);
             JumpTarget done_target(code_obj);
             {
                 ExceptionTableRangeBuilder range(code_obj, handler_target);
                 active_cleanups.push_back(CleanupContext::except_range(&range));
-                CL_TRY(codegen_node(body_idx));
+                CL_TRY(codegen_node(statement.body));
                 active_cleanups.pop_back();
                 range.close();
             }
-            if(else_body_idx >= 0)
+            if(statement.else_body >= 0)
             {
-                CL_TRY(codegen_node(else_body_idx));
+                CL_TRY(codegen_node(statement.else_body));
             }
             CL_TRY(code_obj->emit_jump(source_offset, done_target));
 
             CL_TRY(handler_target.resolve());
             bool has_bare_handler = false;
-            for(size_t child_offset = 1;
-                child_offset < handler_end_child_offset; ++child_offset)
+            for(int32_t handler_idx: statement.handlers)
             {
-                int32_t handler_idx = children[child_offset];
-                AstChildren handler_children = av.children[handler_idx];
-                assert(av.kinds[handler_idx].node_kind ==
-                       AstNodeKind::STATEMENT_EXCEPT_HANDLER);
-                assert(handler_children.size() >= 1 &&
-                       handler_children.size() <= 3);
-
-                int32_t body_idx = handler_body_idx(handler_children);
+                const auto handler = av.except_handler(handler_idx);
                 uint32_t handler_source_offset = av.source_offsets[handler_idx];
                 bool needs_original_exception =
-                    handler_needs_caught_exception(handler_idx);
-                bool binds_exception_name = handler_has_name(handler_children);
+                    node_has_raise_in_current_exception_context(handler.body);
+                bool binds_exception_name = handler.name >= 0;
                 auto codegen_handler_body = [&]() -> Expected<void> {
                     if(binds_exception_name)
                     {
                         return codegen_bound_exception_handler_body(
-                            handler_source_offset,
-                            handler_name_idx(handler_children), body_idx);
+                            handler_source_offset, handler.name, handler.body);
                     }
-                    return codegen_node(body_idx);
+                    return codegen_node(handler.body);
                 };
-                if(handler_has_type(handler_children))
+                if(handler.type >= 0)
                 {
                     JumpTarget no_match_target(code_obj);
-                    CL_TRY(codegen_node(handler_type_idx(handler_children)));
+                    CL_TRY(codegen_node(handler.type));
                     CL_TRY(code_obj->emit_active_exception_is_instance(
                         handler_source_offset));
                     CL_TRY(code_obj->emit_jump_if_false(handler_source_offset,
@@ -2869,9 +2754,8 @@ namespace cl
                         {
                             CL_TRY(code_obj->emit_ldar(handler_source_offset,
                                                        saved_exception));
-                            CL_TRY(emit_variable_store(
-                                handler_source_offset,
-                                handler_name_idx(handler_children)));
+                            CL_TRY(emit_variable_store(handler_source_offset,
+                                                       handler.name));
                         }
                         CL_TRY(with_caught_exception_reg(
                             RegisterIndex(saved_exception),
@@ -2882,8 +2766,7 @@ namespace cl
                     else if(binds_exception_name)
                     {
                         CL_TRY(emit_drain_active_exception_to_binding(
-                            handler_source_offset,
-                            handler_name_idx(handler_children)));
+                            handler_source_offset, handler.name));
                         CL_TRY(codegen_handler_body());
                         CL_TRY(code_obj->emit_jump(handler_source_offset,
                                                    done_target));
@@ -2901,7 +2784,7 @@ namespace cl
                     continue;
                 }
 
-                assert(child_offset == handler_end_child_offset - 1);
+                assert(handler_idx == statement.handlers.back());
                 has_bare_handler = true;
                 if(needs_original_exception)
                 {
@@ -2912,9 +2795,8 @@ namespace cl
                     {
                         CL_TRY(code_obj->emit_ldar(handler_source_offset,
                                                    saved_exception));
-                        CL_TRY(emit_variable_store(
-                            handler_source_offset,
-                            handler_name_idx(handler_children)));
+                        CL_TRY(emit_variable_store(handler_source_offset,
+                                                   handler.name));
                     }
                     CL_TRY(with_caught_exception_reg(
                         RegisterIndex(saved_exception), codegen_handler_body));
@@ -2924,8 +2806,7 @@ namespace cl
                 else if(binds_exception_name)
                 {
                     CL_TRY(emit_drain_active_exception_to_binding(
-                        handler_source_offset,
-                        handler_name_idx(handler_children)));
+                        handler_source_offset, handler.name));
                     CL_TRY(codegen_handler_body());
                     CL_TRY(code_obj->emit_jump(handler_source_offset,
                                                done_target));
@@ -2952,17 +2833,11 @@ namespace cl
 
         Expected<void> codegen_try_statement(int32_t node_idx)
         {
-            AstChildren children = av.children[node_idx];
-            assert(children.size() >= 2);
-            if(try_has_finally(children))
-            {
-                CL_TRY(codegen_try_finally_statement(node_idx));
-                return Expected<void>::ok();
-            }
-
-            CL_TRY(codegen_try_except_statement(av.source_offsets[node_idx],
-                                                children, children.size()));
-            return Expected<void>::ok();
+            const auto statement = av.try_statement(node_idx);
+            uint32_t source_offset = av.source_offsets[node_idx];
+            if(statement.finally_body >= 0)
+                return codegen_try_finally_statement(source_offset, statement);
+            return codegen_try_except_statement(source_offset, statement);
         }
 
         Expected<void> codegen_iterator_driven_for_loop(

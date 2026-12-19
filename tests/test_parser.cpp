@@ -554,6 +554,60 @@ TEST(Parser, try_multiple_except_stmt)
     EXPECT_EQ(expected, actual);
 }
 
+TEST(Parser, try_statement_separates_handlers_and_unwraps_trailing_blocks)
+{
+    test::ParsedFile parsed(LR"(try:
+    risky()
+except ValueError as error:
+    report(error)
+except TypeError:
+    retry()
+except:
+    raise
+else:
+    success()
+finally:
+    cleanup()
+)");
+    const auto &ast = parsed.ast;
+    int32_t idx = ast.children[ast.root_node].front();
+    const auto &nodes = ast.children[idx];
+    ASSERT_EQ(6u, nodes.size());
+    const auto statement = ast.try_statement(idx);
+    EXPECT_EQ(nodes[0], statement.body);
+    ASSERT_EQ(3u, statement.handlers.size());
+    EXPECT_EQ(nodes.data() + 1, statement.handlers.data());
+    EXPECT_EQ(ast.children[nodes[4]].front(), statement.else_body);
+    EXPECT_EQ(ast.children[nodes[5]].front(), statement.finally_body);
+
+    const auto named = ast.except_handler(statement.handlers[0]);
+    EXPECT_EQ(ast.children[nodes[1]][0], named.type);
+    EXPECT_EQ(ast.children[nodes[1]][1], named.name);
+    EXPECT_EQ(ast.children[nodes[1]][2], named.body);
+
+    const auto typed = ast.except_handler(statement.handlers[1]);
+    EXPECT_EQ(ast.children[nodes[2]][0], typed.type);
+    EXPECT_EQ(-1, typed.name);
+    EXPECT_EQ(ast.children[nodes[2]][1], typed.body);
+
+    const auto bare = ast.except_handler(statement.handlers[2]);
+    EXPECT_EQ(-1, bare.type);
+    EXPECT_EQ(-1, bare.name);
+    EXPECT_EQ(ast.children[nodes[3]][0], bare.body);
+}
+
+TEST(Parser, try_finally_has_no_handlers_or_else)
+{
+    test::ParsedFile parsed(L"try:\n    risky()\nfinally:\n    cleanup()\n");
+    const auto &ast = parsed.ast;
+    int32_t idx = ast.children[ast.root_node].front();
+    const auto statement = ast.try_statement(idx);
+    EXPECT_TRUE(statement.handlers.empty());
+    EXPECT_EQ(-1, statement.else_body);
+    EXPECT_EQ(ast.children[ast.children[idx].back()].front(),
+              statement.finally_body);
+}
+
 TEST(Parser, try_finally_stmt)
 {
     std::string expected = ("try:\n"
