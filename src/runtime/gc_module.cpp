@@ -26,8 +26,7 @@ namespace cl
         SmiViewStorage storage;
         if(intlike_value_bigint_view(generation, &storage).signum >= 0)
         {
-            thread->get_machine()->safepoint_requests().request(
-                SafepointAction::Collection);
+            thread->get_machine()->request_collection(CollectionKind::Full);
         }
         // Evacuation retires whole source heaps without counting dead objects.
         return Value::from_smi(0);

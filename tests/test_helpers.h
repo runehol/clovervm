@@ -65,10 +65,10 @@ namespace cl::test
 
         bool collect_at_safepoint()
         {
-            vm_.safepoint_requests().request(SafepointAction::Collection);
+            vm_.request_collection(CollectionKind::Full);
             return !run_file(L"pass\n").is_exception_marker() &&
                    !vm_.safepoint_requests().requested(
-                       SafepointAction::Collection);
+                       SafepointAction::ExplicitFullCollection);
         }
 
         // Source addresses are valid only through the first pre-sweep

@@ -2750,8 +2750,8 @@ def replace_equal():
             fixture.call(L"negate", operand.value().raw_value()));
         ASSERT_TRUE(has_native_layout<Float>(negated.raw_value()));
         EXPECT_DOUBLE_EQ(-2.5, negated.raw_value().get_ptr<Float>()->value());
-        fixture.thread()->get_machine()->safepoint_requests().request(
-            SafepointAction::Collection);
+        fixture.thread()->get_machine()->request_collection(
+            CollectionKind::Full);
         Value positive = fixture.call(L"positive", operand.raw_value());
         EXPECT_EQ(operand.raw_value(), positive);
     }

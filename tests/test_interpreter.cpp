@@ -554,8 +554,7 @@ TEST(Interpreter, truthiness_conversion_handles_float_truthiness)
     StackRoot<TValue<Float>> one(
         test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.0));
-    test_context.vm().safepoint_requests().request(
-        cl::SafepointAction::Collection);
+    test_context.vm().request_collection(cl::CollectionKind::Full);
 
     EXPECT_EQ(Value::False(),
               run_truthiness_conversion(test_context, Bytecode::ToBool,
@@ -6237,8 +6236,7 @@ TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
         test_context.thread(),
         test_context.thread()->make_internal_raw<Instance>(leaf.get())};
 
-    test_context.vm().safepoint_requests().request(
-        cl::SafepointAction::Collection);
+    test_context.vm().request_collection(cl::CollectionKind::Full);
 
     StackRoot<> base_method_1(test_context.thread(),
                               make_test_function(test_context, L"base_method_1",
@@ -7083,7 +7081,7 @@ invoke(Target(), Mapping())
            uint32_t, const PublishedFrameState &) {
             auto &state = *static_cast<Observation *>(opaque);
             if(!thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             ++state.collections;
             bool saw_entry = false;
@@ -8252,7 +8250,7 @@ raise TypeError(Argument())
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
            uint32_t, const PublishedFrameState &) {
             if(!thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             auto &state = *static_cast<Observation *>(opaque);
             state.collected = true;

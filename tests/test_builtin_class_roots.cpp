@@ -122,7 +122,7 @@ TEST(BuiltinClassRoots, SafepointTraceFollowsCanonicalClassAfterBindingDeletion)
             EXPECT_FALSE(marks.is_marked(state.unrelated));
         },
         &observed);
-    vm.safepoint_requests().request(cl::SafepointAction::Collection);
+    vm.request_collection(cl::CollectionKind::Full);
     Value result = thread.run_clovervm_code_object(program.extract());
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 

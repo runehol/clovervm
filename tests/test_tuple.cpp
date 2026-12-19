@@ -126,8 +126,7 @@ def fail(source):
                                         thread->make_object_value<Tuple>(1));
         source.extract()->initialize_item_unchecked(thread, 0,
                                                     child.raw_value());
-        context.vm().safepoint_requests().request(
-            cl::SafepointAction::Collection);
+        context.vm().request_collection(cl::CollectionKind::Full);
         TValue<Function> build = TValue<Function>::from_value_assumed(
             native_cast<Tuple>(functions.value())->item_unchecked(0));
         result = thread->call_clovervm_function(build, source.raw_value());

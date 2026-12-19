@@ -804,14 +804,33 @@ namespace cl
         allocation_pressure_.reset();
     }
 
+    void VirtualMachine::request_collection(CollectionKind kind)
+    {
+        switch(kind)
+        {
+            case CollectionKind::Minor:
+                safepoint_requests_.request(
+                    SafepointAction::ExplicitMinorCollection);
+                break;
+            case CollectionKind::Full:
+                safepoint_requests_.request(
+                    SafepointAction::ExplicitFullCollection);
+                break;
+        }
+    }
+
     void VirtualMachine::complete_safepoint()
     {
-        if(safepoint_requests_.requested(SafepointAction::Collection))
+        if(safepoint_requests_.requested(SafepointAction::AllocationPressure) ||
+           safepoint_requests_.requested(
+               SafepointAction::ExplicitMinorCollection) ||
+           safepoint_requests_.requested(
+               SafepointAction::ExplicitFullCollection))
             run_full_collection();
         clear_safepoint_request();
         if(fire_every_safepoint_for_testing())
         {
-            safepoint_requests_.request(SafepointAction::Collection);
+            request_collection(CollectionKind::Full);
         }
     }
 

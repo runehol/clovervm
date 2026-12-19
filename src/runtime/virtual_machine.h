@@ -102,12 +102,13 @@ namespace cl
         trusted_handler_metadata(TrustedHandlerTarget target) const;
 
         SafepointRequests &safepoint_requests() { return safepoint_requests_; }
+        void request_collection(CollectionKind kind);
         void clear_safepoint_request() { safepoint_requests_.clear(); }
         void set_fire_every_safepoint_for_testing(bool enabled)
         {
             fire_every_safepoint_for_testing_ = enabled;
             if(enabled)
-                safepoint_requests_.request(SafepointAction::Collection);
+                request_collection(CollectionKind::Full);
         }
         bool fire_every_safepoint_for_testing() const
         {

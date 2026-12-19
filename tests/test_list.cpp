@@ -88,7 +88,7 @@ e = Element()
             auto &state = *static_cast<Rewrite *>(opaque);
             if(state.done ||
                !thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             Tuple *cells = state.inputs.extract();
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
@@ -681,7 +681,7 @@ assert source == [3, 1, 2]
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
            uint32_t, const PublishedFrameState &) {
             if(!thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 HeapObject *object = slot.load_pointer();

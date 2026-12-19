@@ -226,7 +226,7 @@ TEST(Dict, SemanticApiPopItemIfPresentDistinguishesNoneFromMissing)
     ThreadState::ActivationScope activation_scope(thread);
     StackRoot<TValue<Dict>> dict(thread,
                                  thread->make_object_value<Dict>(thread));
-    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
+    context.vm().request_collection(cl::CollectionKind::Full);
 
     ASSERT_FALSE(dict.extract()
                      ->set_item(thread, Value::from_smi(1), Value::None())
@@ -251,7 +251,7 @@ TEST(Dict, SemanticApiSetdefaultWithPresenceReportsInsertionAndHit)
     ThreadState::ActivationScope activation_scope(thread);
     StackRoot<TValue<Dict>> dict(thread,
                                  thread->make_object_value<Dict>(thread));
-    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
+    context.vm().request_collection(cl::CollectionKind::Full);
 
     Dict::SetDefaultResult inserted =
         dict.extract()
@@ -278,7 +278,7 @@ TEST(Dict, SemanticApiGetItemIfPresentPropagatesHashFailure)
     ThreadState::ActivationScope activation_scope(thread);
     StackRoot<TValue<Dict>> dict(thread,
                                  thread->make_object_value<Dict>(thread));
-    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
+    context.vm().request_collection(cl::CollectionKind::Full);
     Value bad_hash_key = context.run_file(L"class BadHash:\n"
                                           L"    def __hash__(self):\n"
                                           L"        return 'bad'\n"
@@ -1026,7 +1026,7 @@ namespace
                             CodeObject *, uint32_t, const PublishedFrameState &)
         {
             if(!thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             auto &state = *static_cast<InsertionRootObservation *>(opaque);
             // The original addresses are valid only before the first
@@ -1140,7 +1140,7 @@ d = {key: original}
             auto &state = *static_cast<Rewrite *>(opaque);
             if(state.done ||
                !thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             Tuple *cells = state.inputs.extract();
             if(!cells->item_unchecked(0).get_ptr<Dict>()->empty())
@@ -1283,7 +1283,7 @@ first = First()
             auto &state = *static_cast<Rewrite *>(opaque);
             if(state.done ||
                !thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             state.receiver = state.inputs.extract()->item_unchecked(1);
             state.key = state.inputs.extract()->item_unchecked(2);
@@ -2216,7 +2216,7 @@ namespace
             auto &state = *static_cast<BulkOperands *>(opaque);
             if(state.rewritten ||
                !thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             state.first = state.inputs.extract()->item_unchecked(2);
             state.second = state.inputs.extract()->item_unchecked(3);

@@ -292,7 +292,7 @@ TEST(VMPersistentRoots, SafepointTraceFollowsVMBuiltinModule)
                 EXPECT_EQ(state.installed, marks.is_marked(state.child));
             },
             &expected);
-        vm.safepoint_requests().request(cl::SafepointAction::Collection);
+        vm.request_collection(cl::CollectionKind::Full);
         Value result = thread.run_clovervm_code_object(program.extract());
         EXPECT_EQ(Value::from_smi(42), result);
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);

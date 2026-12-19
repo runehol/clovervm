@@ -376,14 +376,14 @@ TEST(AllocationPressure, RequestsOncePerBudgetCrossing)
     pressure.account(99);
     EXPECT_FALSE(requests.pending());
     pressure.account(1);
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 
     requests.clear();
     pressure.account(100);
     EXPECT_FALSE(requests.pending());
     pressure.reset();
     pressure.account(101);
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 
     requests.clear();
     pressure.set_budget(0);
@@ -411,7 +411,7 @@ TEST(AllocationPressure, ConcurrentChargesShareOneBudget)
 
     EXPECT_FALSE(requests.pending());
     pressure.account(1);
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 }
 
 TEST_F(StableHeapTest, ChargesAcquiredSlabsButNotReusedSlots)
@@ -431,7 +431,7 @@ TEST_F(StableHeapTest, ChargesAcquiredSlabsButNotReusedSlots)
     heap.allocate(64);
     EXPECT_FALSE(requests.pending());
     heap.allocate(128);
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 }
 
 TEST_F(StableHeapTest, ChargesCachedSlabsAndRoundedOversizedMappings)
@@ -448,7 +448,7 @@ TEST_F(StableHeapTest, ChargesCachedSlabsAndRoundedOversizedMappings)
     EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
     EXPECT_FALSE(requests.pending());
     heap.allocate(DefaultSlabSize);
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 }
 
 TEST_F(StableHeapTest, SingleOversizedMappingCanExceedBudget)
@@ -456,7 +456,7 @@ TEST_F(StableHeapTest, SingleOversizedMappingCanExceedBudget)
     pressure.set_budget(DefaultSlabSize);
     heap.allocate(2 * DefaultSlabSize);
     EXPECT_TRUE(requests.pending());
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 }
 
 TEST_F(StableHeapTest, SelectsSmallestFittingRegularSizeClass)
@@ -879,12 +879,12 @@ TEST(BumpHeap, ChargesOnlyAcquiredSlabCapacity)
     heap.allocate(LargeAllocationSize - 1);
     EXPECT_FALSE(requests.pending());
     heap.allocate(LargeAllocationSize - 1);
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 
     requests.clear();
     pressure.set_budget(DefaultSlabSize + value_collectible_ptr_tag);
     heap.allocate(DefaultSlabSize - 1);
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 }
 
 TEST(BumpHeap, MovesTransferThePressureAccount)
@@ -893,13 +893,13 @@ TEST(BumpHeap, MovesTransferThePressureAccount)
     SafepointRequests requests;
     AllocationPressure pressure(requests, 1);
     BumpHeap young(pool, value_collectible_ptr_tag, &pressure);
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 
     requests.clear();
     pressure.reset();
     BumpHeap moved(std::move(young));
     moved.allocate(LargeAllocationSize);
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 
     requests.clear();
     pressure.reset();
@@ -907,7 +907,7 @@ TEST(BumpHeap, MovesTransferThePressureAccount)
     destination = std::move(moved);
     EXPECT_FALSE(requests.pending());
     destination.allocate(LargeAllocationSize);
-    EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 
     requests.clear();
     pressure.reset();

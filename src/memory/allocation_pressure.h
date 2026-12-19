@@ -26,7 +26,7 @@ namespace cl
             uint64_t before =
                 allocated.fetch_add(bytes, std::memory_order_relaxed);
             if(before < budget && bytes >= budget - before)
-                requests.request(SafepointAction::Collection);
+                requests.request(SafepointAction::AllocationPressure);
         }
 
         // Reset and change the budget only while all mutators are quiescent.

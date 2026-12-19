@@ -101,8 +101,8 @@ namespace cl
         vm.clear_safepoint_request();
         vm.set_allocation_budget_for_testing(DefaultSlabSize);
         auto &child = vm.make_new_thread()->young_heap_for_testing();
-        EXPECT_TRUE(
-            vm.safepoint_requests().requested(SafepointAction::Collection));
+        EXPECT_TRUE(vm.safepoint_requests().requested(
+            SafepointAction::AllocationPressure));
         EXPECT_NE(&parent, &child);
         EXPECT_NE(&parent, &vm.old_heap_for_testing());
         EXPECT_NE(&child, &vm.old_heap_for_testing());
@@ -328,8 +328,8 @@ gc.collect(generation=1 << 120)
         EXPECT_FALSE(vm.safepoint_requests().pending());
         vm.get_default_thread()->young_heap_for_testing().allocate(
             DefaultSlabSize);
-        EXPECT_TRUE(
-            vm.safepoint_requests().requested(SafepointAction::Collection));
+        EXPECT_TRUE(vm.safepoint_requests().requested(
+            SafepointAction::AllocationPressure));
     }
 
     TEST(ThreadState, AllocationsOutliveTheirThread)
@@ -442,21 +442,25 @@ gc.collect(generation=1 << 120)
     {
         SafepointRequests requests;
         EXPECT_FALSE(requests.pending());
-        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+        EXPECT_FALSE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
 
         requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
-        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+        EXPECT_FALSE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
 
-        requests.request(SafepointAction::Collection);
-        requests.request(SafepointAction::Collection);
+        requests.request(SafepointAction::ExplicitFullCollection);
+        requests.request(SafepointAction::ExplicitFullCollection);
         requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
-        EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+        EXPECT_TRUE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
 
         requests.clear();
         EXPECT_FALSE(requests.pending());
-        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+        EXPECT_FALSE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
     }
 
     TEST(SafepointRequests, InspectAfterRequestersHaveJoined)
@@ -464,16 +468,18 @@ gc.collect(generation=1 << 120)
         SafepointRequests requests;
         std::thread poll([&] { requests.request_poll_for_testing(); });
         std::thread collect(
-            [&] { requests.request(SafepointAction::Collection); });
+            [&] { requests.request(SafepointAction::ExplicitFullCollection); });
         poll.join();
         collect.join();
 
         EXPECT_TRUE(requests.pending());
-        EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+        EXPECT_TRUE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
         requests.clear();
         requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
-        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+        EXPECT_FALSE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
     }
 
     TEST(ThreadState, SafepointRequestReadsVmFlag)
@@ -493,10 +499,11 @@ gc.collect(generation=1 << 120)
         EXPECT_FALSE(thread->safepoint_requested());
 
         auto &requests = context.vm().safepoint_requests();
-        requests.request(SafepointAction::Collection);
+        requests.request(SafepointAction::ExplicitFullCollection);
         EXPECT_TRUE(thread->safepoint_requested());
         context.vm().clear_safepoint_request();
-        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+        EXPECT_FALSE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
     }
 
     static CodeObject *make_return_42_test_code(test::VmTestContext &context)
