@@ -398,66 +398,6 @@ namespace cl
                 }
             }
 
-            static bool handler_has_type(AstChildren handler_children)
-            {
-                return handler_children.size() >= 2;
-            }
-
-            static bool handler_has_name(AstChildren handler_children)
-            {
-                return handler_children.size() == 3;
-            }
-
-            static int32_t handler_type_idx(AstChildren handler_children)
-            {
-                assert(handler_has_type(handler_children));
-                return handler_children[0];
-            }
-
-            static int32_t handler_name_idx(AstChildren handler_children)
-            {
-                assert(handler_has_name(handler_children));
-                return handler_children[1];
-            }
-
-            static int32_t handler_body_idx(AstChildren handler_children)
-            {
-                return handler_children.back();
-            }
-
-            bool try_has_finally(AstChildren try_children) const
-            {
-                return try_children.size() >= 2 &&
-                       av.kinds[try_children.back()].node_kind ==
-                           AstNodeKind::STATEMENT_FINALLY_HANDLER;
-            }
-
-            int32_t try_finally_body_idx(AstChildren try_children) const
-            {
-                assert(try_has_finally(try_children));
-                AstChildren finally_children = av.children[try_children.back()];
-                assert(finally_children.size() == 1);
-                return finally_children[0];
-            }
-
-            bool try_has_else(AstChildren try_children,
-                              size_t end_child_offset) const
-            {
-                return end_child_offset >= 2 &&
-                       av.kinds[try_children[end_child_offset - 1]].node_kind ==
-                           AstNodeKind::STATEMENT_ELSE_HANDLER;
-            }
-
-            int32_t try_else_body_idx(AstChildren try_children,
-                                      size_t end_child_offset) const
-            {
-                assert(try_has_else(try_children, end_child_offset));
-                AstChildren else_children =
-                    av.children[try_children[end_child_offset - 1]];
-                assert(else_children.size() == 1);
-                return else_children[0];
-            }
-
             static Presence merge_presence(Presence left, Presence right)
             {
                 if(left == right)
@@ -999,18 +939,21 @@ namespace cl
                         return Expected<void>::ok();
 
                     case AstNodeKind::STATEMENT_EXCEPT_HANDLER:
-                        if(handler_has_type(children))
                         {
-                            CL_TRY(validate_declaration_expression(
-                                state, handler_type_idx(children)));
+                            const auto handler = av.except_handler(node_idx);
+                            if(handler.type >= 0)
+                            {
+                                CL_TRY(validate_declaration_expression(
+                                    state, handler.type));
+                            }
+                            if(handler.name >= 0)
+                            {
+                                CL_TRY(validate_declaration_assignment_target(
+                                    state, handler.name));
+                            }
+                            return validate_declarations_in_node(state,
+                                                                 handler.body);
                         }
-                        if(handler_has_name(children))
-                        {
-                            CL_TRY(validate_declaration_assignment_target(
-                                state, handler_name_idx(children)));
-                        }
-                        return validate_declarations_in_node(
-                            state, handler_body_idx(children));
 
                     case AstNodeKind::STATEMENT_SEQUENCE:
                         for(int32_t child_idx: children)
@@ -1061,7 +1004,7 @@ namespace cl
                                               int32_t node_idx)
             {
                 AstKind kind = av.kinds[node_idx];
-                AstChildren children = av.children[node_idx];
+                const AstChildren &children = av.children[node_idx];
 
                 switch(kind.node_kind)
                 {
@@ -1222,19 +1165,22 @@ namespace cl
                         break;
 
                     case AstNodeKind::STATEMENT_EXCEPT_HANDLER:
-                        if(handler_has_name(children))
                         {
-                            int32_t name_idx = handler_name_idx(children);
-                            ensure_binding(analysis, av.constants[name_idx]);
+                            const auto handler = av.except_handler(node_idx);
+                            if(handler.name >= 0)
+                            {
+                                ensure_binding(analysis,
+                                               av.constants[handler.name]);
+                            }
+                            if(handler.type >= 0)
+                            {
+                                collect_code_object_bindings(analysis,
+                                                             handler.type);
+                            }
+                            collect_code_object_bindings(analysis,
+                                                         handler.body);
+                            return;
                         }
-                        if(handler_has_type(children))
-                        {
-                            collect_code_object_bindings(
-                                analysis, handler_type_idx(children));
-                        }
-                        collect_code_object_bindings(
-                            analysis, handler_body_idx(children));
-                        return;
 
                     default:
                         break;
@@ -1308,7 +1254,7 @@ namespace cl
                                             LocalTouches &touches) const
             {
                 AstKind kind = av.kinds[node_idx];
-                AstChildren children = av.children[node_idx];
+                const AstChildren &children = av.children[node_idx];
 
                 switch(kind.node_kind)
                 {
@@ -1445,13 +1391,15 @@ namespace cl
                         break;
 
                     case AstNodeKind::STATEMENT_EXCEPT_HANDLER:
-                        if(handler_has_name(children))
                         {
-                            mark_touch_assigned(
-                                analysis, touches,
-                                av.constants[handler_name_idx(children)]);
+                            const auto handler = av.except_handler(node_idx);
+                            if(handler.name >= 0)
+                            {
+                                mark_touch_assigned(analysis, touches,
+                                                    av.constants[handler.name]);
+                            }
+                            break;
                         }
-                        break;
 
                     case AstNodeKind::STATEMENT_BREAK:
                     case AstNodeKind::STATEMENT_CONTINUE:
@@ -1947,37 +1895,29 @@ namespace cl
                 return result;
             }
 
-            FlowSummary analyze_try_except_statement(AnalysisState &analysis,
-                                                     AstChildren children,
-                                                     size_t end_child_offset,
-                                                     FlowState state)
+            FlowSummary
+            analyze_try_except_statement(AnalysisState &analysis,
+                                         const AstTryStatement &statement,
+                                         FlowState state)
             {
-                int32_t body_idx = children[0];
-                int32_t else_body_idx = -1;
-                size_t handler_end_child_offset = end_child_offset;
-                if(try_has_else(children, end_child_offset))
-                {
-                    else_body_idx =
-                        try_else_body_idx(children, end_child_offset);
-                    --handler_end_child_offset;
-                }
+                assert(!statement.handlers.empty());
 
                 LocalTouches all_touches = empty_local_touches(analysis);
                 LocalTouches protected_touches =
-                    collect_local_touches(analysis, body_idx);
+                    collect_local_touches(analysis, statement.body);
                 merge_local_touches(all_touches, protected_touches);
 
                 FlowSummary result =
-                    analyze_flow_node(analysis, body_idx, state);
-                if(else_body_idx >= 0)
+                    analyze_flow_node(analysis, statement.body, state);
+                if(statement.else_body >= 0)
                 {
                     LocalTouches else_touches =
-                        collect_local_touches(analysis, else_body_idx);
+                        collect_local_touches(analysis, statement.else_body);
                     merge_local_touches(all_touches, else_touches);
                     if(result.fallthrough.has_value())
                     {
                         FlowSummary else_summary = analyze_flow_node(
-                            analysis, else_body_idx, *result.fallthrough);
+                            analysis, statement.else_body, *result.fallthrough);
                         result.fallthrough = else_summary.fallthrough;
                         append_abrupt_exits(result, else_summary);
                     }
@@ -1985,43 +1925,38 @@ namespace cl
                     {
                         FlowState unreachable =
                             conservative_flow_state(analysis);
-                        (void)analyze_flow_node(analysis, else_body_idx,
+                        (void)analyze_flow_node(analysis, statement.else_body,
                                                 unreachable);
                     }
                 }
 
                 FlowState handler_entry = state;
                 degrade_touched_to_maybe(handler_entry, protected_touches);
-                for(size_t child_offset = 1;
-                    child_offset < handler_end_child_offset; ++child_offset)
+                for(int32_t handler_idx: statement.handlers)
                 {
-                    int32_t handler_idx = children[child_offset];
-                    AstChildren handler_children = av.children[handler_idx];
+                    const auto handler = av.except_handler(handler_idx);
                     LocalTouches handler_touches =
                         collect_local_touches(analysis, handler_idx);
                     merge_local_touches(all_touches, handler_touches);
 
                     FlowState handler_state = handler_entry;
-                    if(handler_has_type(handler_children))
+                    if(handler.type >= 0)
                     {
-                        analyze_child_as_expression(
-                            analysis, handler_type_idx(handler_children),
-                            handler_state);
+                        analyze_child_as_expression(analysis, handler.type,
+                                                    handler_state);
                     }
-                    if(handler_has_name(handler_children))
+                    if(handler.name >= 0)
                     {
-                        annotate_for_target_store(
-                            analysis, handler_name_idx(handler_children),
-                            handler_state);
+                        annotate_for_target_store(analysis, handler.name,
+                                                  handler_state);
                     }
-                    FlowSummary handler = analyze_flow_node(
-                        analysis, handler_body_idx(handler_children),
-                        handler_state);
-                    append_abrupt_exits(result, handler);
-                    if(handler.fallthrough.has_value())
+                    FlowSummary handler_summary = analyze_flow_node(
+                        analysis, handler.body, handler_state);
+                    append_abrupt_exits(result, handler_summary);
+                    if(handler_summary.fallthrough.has_value())
                     {
                         merge_fallthrough(result.fallthrough,
-                                          *handler.fallthrough);
+                                          *handler_summary.fallthrough);
                     }
                 }
 
@@ -2030,47 +1965,44 @@ namespace cl
             }
 
             FlowSummary analyze_try_statement(AnalysisState &analysis,
-                                              AstChildren children,
+                                              const AstTryStatement &statement,
                                               FlowState state)
             {
-                if(!try_has_finally(children))
-                {
-                    return analyze_try_except_statement(analysis, children,
-                                                        children.size(), state);
-                }
+                if(statement.finally_body < 0)
+                    return analyze_try_except_statement(analysis, statement,
+                                                        state);
 
-                int32_t finally_body_idx = try_finally_body_idx(children);
                 LocalTouches all_touches = empty_local_touches(analysis);
-                LocalTouches protected_touches = empty_local_touches(analysis);
-                for(size_t child_offset = 0; child_offset + 1 < children.size();
-                    ++child_offset)
-                {
-                    merge_local_touches(protected_touches,
-                                        collect_local_touches(
-                                            analysis, children[child_offset]));
-                }
+                LocalTouches protected_touches =
+                    collect_local_touches(analysis, statement.body);
+                for(int32_t handler_idx: statement.handlers)
+                    collect_local_touches_into(analysis, handler_idx,
+                                               protected_touches);
+                if(statement.else_body >= 0)
+                    collect_local_touches_into(analysis, statement.else_body,
+                                               protected_touches);
                 merge_local_touches(all_touches, protected_touches);
 
                 FlowSummary protected_summary;
-                if(children.size() == 2)
+                if(statement.handlers.empty())
                 {
                     protected_summary =
-                        analyze_flow_node(analysis, children[0], state);
+                        analyze_flow_node(analysis, statement.body, state);
                 }
                 else
                 {
                     protected_summary = analyze_try_except_statement(
-                        analysis, children, children.size() - 1, state);
+                        analysis, statement, state);
                 }
 
                 LocalTouches finally_touches =
-                    collect_local_touches(analysis, finally_body_idx);
+                    collect_local_touches(analysis, statement.finally_body);
                 merge_local_touches(all_touches, finally_touches);
 
                 FlowState finally_entry = state;
                 degrade_touched_to_maybe(finally_entry, protected_touches);
                 FlowSummary finally_summary = analyze_flow_node(
-                    analysis, finally_body_idx, finally_entry);
+                    analysis, statement.finally_body, finally_entry);
 
                 FlowSummary result;
                 if(finally_summary.fallthrough.has_value())
@@ -2111,7 +2043,7 @@ namespace cl
                                           int32_t node_idx, FlowState state)
             {
                 AstKind kind = av.kinds[node_idx];
-                AstChildren children = av.children[node_idx];
+                const AstChildren &children = av.children[node_idx];
 
                 auto annotate_read = [&](int32_t read_idx) {
                     compilation.loads[read_idx] = make_access(
@@ -2327,7 +2259,8 @@ namespace cl
                         return fallthrough_summary(state);
 
                     case AstNodeKind::STATEMENT_TRY:
-                        return analyze_try_statement(analysis, children, state);
+                        return analyze_try_statement(
+                            analysis, av.try_statement(node_idx), state);
 
                     case AstNodeKind::STATEMENT_FUNCTION_DEF:
                         {

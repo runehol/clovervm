@@ -217,7 +217,7 @@ template <> struct fmt::formatter<cl::AstVector>
             fmt::format_to(out, "(");
         }
 
-        cl::AstChildren children = av.children[node_idx];
+        const cl::AstChildren &children = av.children[node_idx];
         switch(kind.node_kind)
         {
             case cl::AstNodeKind::STATEMENT_ASSIGN:
@@ -661,24 +661,27 @@ template <> struct fmt::formatter<cl::AstVector>
                 break;
 
             case cl::AstNodeKind::STATEMENT_EXCEPT_HANDLER:
-                emit_indent(out, indent);
-                fmt::format_to(out, "except");
-                if(children.size() >= 2)
                 {
-                    fmt::format_to(out, " ");
-                    render_node(av, out, children[0], indent,
-                                cl::ExpressionPrecedence::Lowest);
-                    if(children.size() == 3)
+                    const auto handler = av.except_handler(node_idx);
+                    emit_indent(out, indent);
+                    fmt::format_to(out, "except");
+                    if(handler.type >= 0)
                     {
-                        fmt::format_to(out, " as ");
-                        render_node(av, out, children[1], indent,
+                        fmt::format_to(out, " ");
+                        render_node(av, out, handler.type, indent,
                                     cl::ExpressionPrecedence::Lowest);
+                        if(handler.name >= 0)
+                        {
+                            fmt::format_to(out, " as ");
+                            render_node(av, out, handler.name, indent,
+                                        cl::ExpressionPrecedence::Lowest);
+                        }
                     }
+                    fmt::format_to(out, ":\n");
+                    render_node(av, out, handler.body, indent + 1,
+                                cl::ExpressionPrecedence::Lowest);
+                    break;
                 }
-                fmt::format_to(out, ":\n");
-                render_node(av, out, children.back(), indent + 1,
-                            cl::ExpressionPrecedence::Lowest);
-                break;
 
             case cl::AstNodeKind::STATEMENT_ELSE_HANDLER:
                 emit_indent(out, indent);
