@@ -344,7 +344,6 @@ template <> struct fmt::formatter<cl::CodeObject>
 
             case cl::Bytecode::Ldar:
             case cl::Bytecode::LoadLocalChecked:
-            case cl::Bytecode::ClearLocal:
             case cl::Bytecode::Star:
             case cl::Bytecode::DelLocal:
             case cl::Bytecode::MakeCell:
