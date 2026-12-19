@@ -175,6 +175,7 @@ namespace cl
         bool isupper() const;
 
         Member<TValue<SMI>> count;
+        Member<Optional<TValue<SMI>>> cached_hash;
         cl_wchar data[1];
 
         static size_t allocation_size_for(const std::wstring &str)
@@ -219,7 +220,7 @@ namespace cl
             return allocation_size_for(size_t(str->count.extract()));
         }
 
-        CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(String, Object, 1);
+        CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(String, Object, 2);
         CL_DECLARE_CUSTOM_OBJECT_SIZE(String, String::object_size_in_bytes);
     };
 
@@ -239,7 +240,16 @@ namespace cl
     TValue<String> exact_string_from_contents(ThreadState *thread,
                                               TValue<String> text);
     uint64_t string_hash(TValue<String> s);
-    TValue<SMI> string_hash_normalized(TValue<String> s);
+    NOINLINE TValue<SMI> string_hash_normalized_slow(TValue<String> s);
+    ALWAYSINLINE TValue<SMI> string_hash_normalized(TValue<String> s)
+    {
+        auto cached = s.extract()->cached_hash.value();
+        if(likely(cached.has_value()))
+        {
+            return cached.value();
+        }
+        return string_hash_normalized_slow(s);
+    }
     bool string_eq_slow_path(TValue<String> a, TValue<String> b);
     int string_compare(TValue<String> a, TValue<String> b);
     const cl_wchar *string_as_wchar_t(TValue<String> s);

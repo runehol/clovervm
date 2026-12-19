@@ -2193,9 +2193,11 @@ namespace cl
         return hash;
     }
 
-    TValue<SMI> string_hash_normalized(TValue<String> s)
+    TValue<SMI> string_hash_normalized_slow(TValue<String> s)
     {
-        return canonicalize_nonnegative_raw_hash(string_hash(s));
+        TValue<SMI> hash = canonicalize_nonnegative_raw_hash(string_hash(s));
+        s.extract()->cached_hash = Optional<TValue<SMI>>::some(hash);
+        return hash;
     }
 
     const cl_wchar *string_as_wchar_t(TValue<String> s)
