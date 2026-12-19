@@ -67,10 +67,8 @@ namespace cl
     // Inspect class namespaces only: this is constructor planning, not Python
     // attribute execution. The constructor thunk's MRO validity cell guards the
     // resolved methods; direct __new__/__init__ calls inspect the current MRO.
-    static Value mro_method(ThreadState *thread, ClassObject *cls,
-                            const wchar_t *name)
+    static Value mro_method(ClassObject *cls, TValue<String> key)
     {
-        TValue<String> key = interned_string(thread, name);
         Tuple *mro = native_cast<Tuple>(cls->get_mro_value());
         for(size_t i = 0; i < mro->size(); ++i)
         {
@@ -86,11 +84,10 @@ namespace cl
     {
         ClassObject *base =
             thread->class_for_native_layout(NativeLayoutId::OSError);
-        return mro_method(thread, cls, L"__new__") ==
-                   base->get_own_property(
-                       interned_string(thread, L"__new__")) &&
-               mro_method(thread, cls, L"__init__") !=
-                   base->get_own_property(interned_string(thread, L"__init__"));
+        auto new_name = thread->dunder_name(DunderName::New);
+        auto init_name = thread->dunder_name(DunderName::Init);
+        return mro_method(cls, new_name) == base->get_own_property(new_name) &&
+               mro_method(cls, init_name) != base->get_own_property(init_name);
     }
 
     Expected<TValue<Dict>> make_os_error_errno_map(ThreadState *thread)

@@ -48,7 +48,7 @@ namespace cl
         }
 
         AttributeReadDescriptor lookup = resolve_special_method_read_descriptor(
-            thread, callable, interned_string(thread, L"__call__"));
+            thread, callable, thread->dunder_name(DunderName::Call));
         if(lookup.is_found() &&
            lookup.plan.kind == AttributeReadPlanKind::BindFunctionReceiver &&
            lookup.is_cacheable())
@@ -83,7 +83,7 @@ namespace cl
             AttributeReadDescriptor lookup =
                 resolve_special_method_read_descriptor(
                     &thread, callable.value(),
-                    interned_string(&thread, L"__call__"));
+                    thread.dunder_name(DunderName::Call));
             if(!lookup.is_found())
             {
                 break;
