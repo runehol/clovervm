@@ -751,22 +751,17 @@ namespace cl
     }
 #endif
 
-    void VirtualMachine::trace_roots(gc::CloverHeapAdapter &adapter)
+    void VirtualMachine::reset_young_heaps()
     {
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
-        // Full tracing needs only roots. The first root can forward an owner.
-        reset_remembered_sets();
-#endif
-        gc::TracingCollector collector(adapter);
-        visit_collection_roots(
-            [&](HeapReferenceSlot slot) { collector.add_root(slot); });
-        collector.finish();
-        if(safepoint_trace_observer_for_testing_ != nullptr)
-            safepoint_trace_observer_for_testing_(
-                safepoint_trace_context_for_testing_, adapter);
+        for(auto &young: young_heaps)
+            young->release_slabs();
+        // Only live threads need a fresh cursor. Keep their heap addresses.
+        for(const auto &thread: threads)
+            *thread->young_heap_ = BumpHeap(
+                slab_pool, value_collectible_ptr_tag, &allocation_pressure_);
     }
 
-    void VirtualMachine::run_tracing_collection()
+    void VirtualMachine::run_full_collection()
     {
 #if CLOVERVM_VERIFY_REMEMBERED_SETS
         // Inspect the original graph before resetting membership or forwarding.
@@ -789,25 +784,30 @@ namespace cl
             gc::CloverHeapAdapter adapter(
                 &selected, gc::CloverHeapAdapter::Evacuation{
                                sources, destinations, placement});
-            trace_roots(adapter);
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+            // The first root can forward a recorded owner.
+            reset_remembered_sets();
+#endif
+            gc::TracingCollector collector(adapter);
+            visit_collection_roots(
+                [&](HeapReferenceSlot slot) { collector.add_root(slot); });
+            collector.finish();
+            if(safepoint_trace_observer_for_testing_ != nullptr)
+                safepoint_trace_observer_for_testing_(
+                    safepoint_trace_context_for_testing_, adapter);
             selected.sweep(gc::destroy_stable_object);
         }
 
         // The index and all borrows of the source mappings are gone.
         old_heap = std::move(next_old);
-        for(auto &young: young_heaps)
-            young->release_slabs();
-        // Only live threads need a fresh cursor. Keep their heap addresses.
-        for(const auto &thread: threads)
-            *thread->young_heap_ = BumpHeap(
-                slab_pool, value_collectible_ptr_tag, &allocation_pressure_);
+        reset_young_heaps();
         allocation_pressure_.reset();
     }
 
     void VirtualMachine::complete_safepoint()
     {
         if(safepoint_requests_.requested(SafepointAction::Collection))
-            run_tracing_collection();
+            run_full_collection();
         clear_safepoint_request();
         if(fire_every_safepoint_for_testing())
         {

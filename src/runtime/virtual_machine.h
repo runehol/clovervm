@@ -494,8 +494,8 @@ namespace cl
 #if CLOVERVM_VERIFY_REMEMBERED_SETS
         void verify_remembered_sets();
 #endif
-        void trace_roots(gc::CloverHeapAdapter &adapter);
-        void run_tracing_collection();
+        void reset_young_heaps();
+        void run_full_collection();
 
         void register_trusted_handler_metadata(TrustedHandlerTarget target,
                                                TrustedHandlerMetadata metadata);
