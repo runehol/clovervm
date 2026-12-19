@@ -1,4 +1,4 @@
-#include "gc/strong_marker.h"
+#include "gc/graph_marker.h"
 #include "gc_test_heap.h"
 
 #include "builtin_types/float.h"
@@ -92,7 +92,7 @@ namespace
 
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
         fixture::ScanCounts scans;
-        cl::gc::StrongMarker mark(adapter, fixture::ScanObserver{scans});
+        cl::gc::GraphMarker mark(adapter, fixture::ScanObserver{scans});
         for(TestCell &root: roots)
         {
             mark.add_root(TestSlot(root));

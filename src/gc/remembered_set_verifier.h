@@ -10,7 +10,7 @@ namespace cl::gc
 {
     class RememberedSet;
 
-    // Read-only StrongMarker adapter for one stop-the-world pass. Index all
+    // Read-only GraphMarker adapter for one stop-the-world pass. Index all
     // sets before adding roots. A record alone never makes its owner live.
     class RememberedSetVerifier
     {
@@ -22,7 +22,7 @@ namespace cl::gc
         bool try_mark(Object *object);
 
         template <typename Visitor>
-        void visit_strong_slots(Object *owner, Visitor &&visit)
+        void visit_reference_slots(Object *owner, Visitor &&visit)
         {
             visit_strong_reference_slots(owner, [&](Slot slot) {
                 check_edge(owner, slot.load_pointer(), Edge::Strong);

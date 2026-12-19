@@ -561,7 +561,7 @@ With generational tracking enabled, configure
 each collection, before reset or forwarding. This option defaults to off
 and works in both Debug and Release. The [verifier](../src/gc/remembered_set_verifier.cpp)
 indexes the VM's remembered sets in a temporary hash set. A separate
-visited set lets [StrongMarker](../src/gc/strong_marker.h) traverse the
+visited set lets [GraphMarker](../src/gc/graph_marker.h) traverse the
 ordinary collection roots and their strong closure exactly once per object.
 Remembered entries never seed traversal. Conservative and unreachable
 entries are allowed.

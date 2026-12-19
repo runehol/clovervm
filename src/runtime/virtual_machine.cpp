@@ -10,8 +10,8 @@
 #include "gc/remembered_set.h"
 #endif
 #if CLOVERVM_VERIFY_REMEMBERED_SETS
+#include "gc/graph_marker.h"
 #include "gc/remembered_set_verifier.h"
-#include "gc/strong_marker.h"
 #endif
 #include "builtin_types/bool.h"
 #include "builtin_types/bytearray.h"
@@ -745,7 +745,7 @@ namespace cl
         visit_remembered_sets([&](const gc::RememberedSet &set) {
             verifier.add_remembered_set(set);
         });
-        gc::StrongMarker marker(verifier);
+        gc::GraphMarker marker(verifier);
         visit_collection_roots(
             [&](HeapReferenceSlot slot) { marker.add_root(slot); });
         marker.drain();

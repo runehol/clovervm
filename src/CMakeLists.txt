@@ -33,7 +33,7 @@ configure_file(
     @ONLY)
 
 add_library(libclovervm_objects OBJECT
-    gc/strong_marker.h
+    gc/graph_marker.h
     gc/remembered_set.cpp
     gc/remembered_set.h
     gc/write_barrier.cpp

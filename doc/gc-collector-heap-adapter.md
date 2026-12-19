@@ -54,7 +54,7 @@ public:
     bool is_marked(Object *object) const;
 
     template<typename Visitor>
-    void visit_strong_slots(Object *object, Visitor &&visitor);
+    void visit_reference_slots(Object *object, Visitor &&visitor);
 };
 
 // Slot's existing/proposed common vocabulary:
@@ -75,13 +75,13 @@ An algorithm sketch:
 
 ```cpp
 template<typename Heap>
-class StrongMarker
+class GraphMarker
 {
     using Object = typename Heap::Object;
     using Slot = typename Heap::Slot;
 
 public:
-    explicit StrongMarker(Heap &heap) : heap_(heap) {}
+    explicit GraphMarker(Heap &heap) : heap_(heap) {}
 
     void add_root(Slot slot) { discover(slot.load_pointer()); }
 
@@ -91,7 +91,7 @@ public:
         {
             Object *object = pending_.front();
             pending_.pop_front();
-            heap_.visit_strong_slots(object, [&](Slot slot) {
+            heap_.visit_reference_slots(object, [&](Slot slot) {
                 discover(slot.load_pointer());
             });
         }
@@ -184,7 +184,7 @@ public:
     bool is_marked(Object *object) const { return marked_.contains(object); }
 
     template<typename Visitor>
-    void visit_strong_slots(Object *object, Visitor &&visitor)
+    void visit_reference_slots(Object *object, Visitor &&visitor)
     {
         for(TestCell &cell: object->strong_cells)
         {
@@ -528,7 +528,7 @@ and fatal destination exhaustion. These tests do not enable production copying.
 
 ## Implemented Mark Phase and Verification
 
-The shared algorithm lives in `src/gc/strong_marker.h` and the production
+The shared algorithm lives in `src/gc/graph_marker.h` and the production
 adapter in `src/gc/clover_heap_adapter.h`, under `cl::gc`. Existing memory
 primitives remain in `src/memory/`. Test-only representation and instrumentation
 live in `tests/gc_test_heap.h`, with coverage in `tests/test_gc_mark_phase.cpp`.
@@ -594,7 +594,7 @@ sweeping, even when Full participation includes those NonMoving records.
 
 The [first Lean slice](../proofs/gc/README.md) proves finite-graph strong closure,
 exactly-once scanning and the scan bound for an executable model corresponding
-to `StrongMarker`. It does not yet model evacuation or weak units. Complete
+to `GraphMarker`. It does not yet model evacuation or weak units. Complete
 runtime roots, faithful slot decoding/enumeration, resource success, and the
 C++ correspondence remain outside this proof; no production collection is
 enabled by it.

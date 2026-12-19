@@ -1,7 +1,7 @@
 #include "builtin_types/weak_reference.h"
+#include "gc/graph_marker.h"
 #include "gc/remembered_set.h"
 #include "gc/remembered_set_verifier.h"
-#include "gc/strong_marker.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_construction.h"
 #include "memory/root.h"
@@ -70,7 +70,7 @@ namespace
         context.vm().visit_remembered_sets([&](const RememberedSet &set) {
             verifier.add_remembered_set(set);
         });
-        StrongMarker marker(verifier);
+        GraphMarker marker(verifier);
         marker.add_root_object(ref);
         marker.drain();
         EXPECT_TRUE(verifier.try_mark(target));
@@ -106,7 +106,7 @@ namespace
         RememberedSetVerifier verifier;
         verifier.add_remembered_set(a);
         verifier.add_remembered_set(b);
-        StrongMarker marker(verifier);
+        GraphMarker marker(verifier);
         marker.add_root_object(first);
         marker.drain();
         EXPECT_FALSE(verifier.try_mark(second));

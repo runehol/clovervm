@@ -727,7 +727,7 @@ logical axioms are not assumptions about the collector's behavior.
 
 ## Correspondence and Limits
 
-| Lean model | C++ counterpart in `src/gc/strong_marker.h` |
+| Lean model | C++ counterpart in `src/gc/graph_marker.h` |
 |---|---|
 | `discover` membership check and mark insertion | Adapter `try_mark` |
 | Append a newly marked object to `pending` | `pending_.push_back` |
