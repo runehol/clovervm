@@ -326,12 +326,6 @@ namespace cl
         reserve_parameter_slots_and_frame_header();
     }
 
-    Expected<uint32_t>
-    CodeObjectBuilder::emit_clear_local(uint32_t source_offset, uint32_t reg)
-    {
-        return emit_opcode_reg(source_offset, Bytecode::ClearLocal, reg);
-    }
-
     Expected<uint32_t> CodeObjectBuilder::emit_ldar(uint32_t source_offset,
                                                     uint32_t reg)
     {
@@ -1662,15 +1656,6 @@ namespace cl
         return Expected<uint32_t>::ok(result);
     }
 
-    Expected<uint32_t> CodeObjectBuilder::emit_opcode_reg_constant_idx(
-        uint32_t source_offset, Bytecode c, uint32_t reg, uint8_t constant_idx)
-    {
-        uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, encode_reg(reg));
-        emplace_back(source_offset, constant_idx);
-        return Expected<uint32_t>::ok(result);
-    }
-
     Expected<uint32_t> CodeObjectBuilder::emit_opcode_native_target_idx(
         uint32_t source_offset, Bytecode c, uint8_t target_idx)
     {
@@ -1776,11 +1761,6 @@ namespace cl
     {
         assert(entry_idx < code_obj->exception_table.size());
         code_obj->exception_table[entry_idx].handler_pc = pc;
-    }
-
-    void CodeObjectBuilder::set_encoded_reg(uint32_t pos, uint32_t reg)
-    {
-        code_obj->code[pos] = encode_reg(reg);
     }
 
     void CodeObjectBuilder::assert_not_finalized() const

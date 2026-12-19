@@ -3439,14 +3439,6 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_clear_local(PARAMS)
-    {
-        START(2);
-        int8_t reg = pc[1];
-        fp[reg] = Value::not_present();
-        COMPLETE();
-    }
-
     static INTERP_CC Value op_star(PARAMS)
     {
         START(2);
@@ -7303,7 +7295,6 @@ namespace cl
         SET_TABLE_ENTRY(Bytecode::DelCell, op_del_cell);
         SET_TABLE_ENTRY(Bytecode::Enter, op_enter);
         SET_TABLE_ENTRY(Bytecode::CopyFreeVars, op_copy_free_vars);
-        SET_TABLE_ENTRY(Bytecode::ClearLocal, op_clear_local);
         SET_TABLE_ENTRY(Bytecode::Star, op_star);
         SET_TABLE_ENTRY(Bytecode::Mov, op_mov);
         SET_TABLE_ENTRY(Bytecode::LdaConstant, op_lda_constant);

@@ -303,10 +303,6 @@ namespace cl
                 effects.destination_register(0);
                 break;
 
-            case Bytecode::ClearLocal:
-                effects.destination_register(0);
-                break;
-
             case Bytecode::Star:
                 effects.source_accumulator();
                 effects.destination_register(0);

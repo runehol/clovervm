@@ -1941,7 +1941,6 @@ TEST(Codegen, local_augmented_assignment_in_loop_uses_dominating_binding)
                           "   23 InPlaceAdd r0, operator_ic[0]\n"
                           "   27 Star0\n"));
     EXPECT_NE(std::string::npos, actual.find("    0 Enter #10"));
-    EXPECT_EQ(std::string::npos, actual.find("ClearLocal r0"));
     EXPECT_EQ(std::string::npos, actual.find("LoadLocalChecked r0"));
 }
 
@@ -2622,49 +2621,6 @@ TEST(Codegen, normal_joins_clear_maybe_bound_entry_storage_without_later_reads)
         std::string actual = bytecode_str_from_file(source);
         // Enter owns entry initialization even when no Python read follows.
         EXPECT_NE(std::string::npos, actual.find("    0 Enter #"));
-        EXPECT_EQ(std::string::npos, actual.find("ClearLocal "));
-    }
-}
-
-TEST(Codegen, normal_joins_do_not_emit_individual_entry_clears)
-{
-    const wchar_t *sources[] = {
-        L"def f(flag):\n    x = 1\n    if flag:\n        x = 2\n"
-        L"    return None\n",
-        L"def f(flag):\n    if flag:\n        x = 1\n"
-        L"    else:\n        x = 2\n    return None\n",
-        L"def f(flag):\n    (x := 1) if flag else (x := 2)\n"
-        L"    return None\n",
-        L"def f(flag):\n    (x := flag) and 1\n    return None\n",
-        L"def f(x, flag):\n    if flag:\n        x = 1\n    return None\n",
-        L"def f(flag):\n    global x\n    if flag:\n        x = 1\n"
-        L"    return None\n",
-        L"def f(flag):\n    if flag:\n        x = 1\n        del x\n"
-        L"    return None\n",
-        L"def f(flag):\n    if flag:\n        x = 1\n        return None\n"
-        L"    return None\n",
-        L"class C:\n    if True:\n        x = 1\n",
-    };
-    for(const wchar_t *source: sources)
-    {
-        SCOPED_TRACE(source);
-        EXPECT_EQ(std::string::npos,
-                  bytecode_str_from_file(source).find("ClearLocal "));
-    }
-}
-
-TEST(Codegen, unreachable_normal_joins_do_not_request_gc_entry_clears)
-{
-    const wchar_t *sources[] = {
-        L"def f():\n    return None\n    if True:\n        x = 1\n",
-        L"def f():\n    return None\n    True and (x := 1)\n",
-        L"def f():\n    return None\n    (x := 1) if True else 0\n",
-    };
-    for(const wchar_t *source: sources)
-    {
-        SCOPED_TRACE(source);
-        EXPECT_EQ(std::string::npos,
-                  bytecode_str_from_file(source).find("ClearLocal "));
     }
 }
 
@@ -2711,8 +2667,6 @@ TEST(Codegen, loop_mixed_storage_is_cleared_only_in_the_prologue)
     for(const Case &test_case: cases)
     {
         SCOPED_TRACE(test_case.source);
-        std::string actual = bytecode_str_from_file(test_case.source);
-        EXPECT_EQ(std::string::npos, actual.find("ClearLocal "));
         test::VmTestContext context;
         CodeObject *module = context.compile_file(test_case.source);
         CodeObject *function =
@@ -2721,31 +2675,6 @@ TEST(Codegen, loop_mixed_storage_is_cleared_only_in_the_prologue)
         ASSERT_EQ(Bytecode::Enter, enter.encoded_opcode());
         EXPECT_EQ(0u, enter.operands()[0].value & 1);
         EXPECT_GE(enter.operands()[0].value, test_case.minimum_locals);
-    }
-}
-
-TEST(Codegen, loop_entry_does_not_emit_individual_binding_clears)
-{
-    const wchar_t *sources[] = {
-        L"def f(x, flag):\n    while flag:\n        x = 1\n"
-        L"        break\n    return x\n",
-        L"def f(flag):\n    x = 1\n    while flag:\n        x = 2\n"
-        L"        break\n    return x\n",
-        L"def f(items):\n    item = 0\n    x = 0\n"
-        L"    for item in items:\n        x = item\n    return x\n",
-        L"def f(flag):\n    global x\n    while flag:\n        x = 1\n"
-        L"        break\n    return None\n",
-        L"def f():\n    return None\n    while True:\n        x = 1\n",
-        L"def f(items):\n    return None\n    for item in items:\n        x = "
-        L"1\n",
-        L"def f(flag):\n    while flag:\n        pass\n"
-        L"    else:\n        x = 1\n    return None\n",
-    };
-    for(const wchar_t *source: sources)
-    {
-        SCOPED_TRACE(source);
-        EXPECT_EQ(std::string::npos,
-                  bytecode_str_from_file(source).find("ClearLocal "));
     }
 }
 
@@ -2767,29 +2696,10 @@ TEST(Codegen, loop_entry_clears_preserve_unbound_checks)
     }
 }
 
-TEST(Codegen, unreachable_accesses_do_not_request_entry_clears)
-{
-    const wchar_t *sources[] = {
-        L"def f(x):\n    return x\n    x\n",
-        L"def f(x):\n    return x\n    del x\n",
-        L"def f(x):\n    return x\n    if x:\n        y = 1\n",
-        L"def f():\n    return None\n    x\n    x = 1\n",
-    };
-    for(const wchar_t *source: sources)
-    {
-        SCOPED_TRACE(source);
-        // Unreachable accesses still receive annotations, but must not
-        // request a clear that executes before reachable instructions.
-        EXPECT_EQ(std::string::npos,
-                  bytecode_str_from_file(source).find("ClearLocal "));
-    }
-}
-
 TEST(Codegen, deleting_a_parameter_keeps_checks_without_clearing_its_argument)
 {
     std::string actual = bytecode_str_from_file(
         L"def f(x, flag):\n    if flag:\n        del x\n    return x\n");
-    EXPECT_EQ(std::string::npos, actual.find("ClearLocal "));
     EXPECT_NE(std::string::npos, actual.find("LoadLocalChecked p0"));
 }
 
@@ -2799,7 +2709,6 @@ TEST(Codegen, gc_entry_clear_does_not_make_a_local_semantically_bound)
         L"def f(flag):\n    if flag:\n        x = 1\n    return x\n");
     EXPECT_NE(std::string::npos, actual.find("    0 Enter #"));
     EXPECT_NE(std::string::npos, actual.find("LoadLocalChecked r0"));
-    EXPECT_EQ(std::string::npos, actual.find("ClearLocal "));
 }
 
 TEST(Codegen, walrus_skipped_paths_require_checked_local_loads)
