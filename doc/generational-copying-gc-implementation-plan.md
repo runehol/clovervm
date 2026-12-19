@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | Collection scheduling, remembered coverage and the transition from full moving GC to generational GC |
 | Owning layers | Allocators report pressure, the GC policy selects work, the VM manages spaces and the collector repairs references |
-| Validated against | Stage 10c at `5099d095` (2026-12-19) |
+| Validated against | Interpreter loop safepoints at `4dccc2e7` (2026-12-19) |
 | Supersedes | N/A |
 
 ## Current Stopping Point and Forward Route
@@ -26,6 +26,9 @@ request a full collection. Both builds record [collection statistics](#10b1-pres
 | With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, construction and pre-store barriers record owners. VM-owned sets survive thread exit. Full collection and teardown retire records before invalidating headers. The flag defaults to off. | [PR #287](https://github.com/runehol/clovervm/pull/287), [barriers](../src/gc/write_barrier.h), [VM lifetime tests](../tests/test_thread_state.cpp) |
 | Inverse shape transitions are strong. Callback-free Python weak references use weak repair. | [Shape ownership](generational-copying-gc.md#shape-transition-ownership), [WeakReference](../src/builtin_types/weak_reference.h), [Python lifetime tests](../tests/python/test_weakref.py) |
 | Young and stable heaps have separate 4 MiB budgets in generational builds. Both post `AllocationPressure`. Forced reclamation posts `ExplicitFullCollection`. | [Allocation pressure](../src/memory/allocation_pressure.h), [gc module](../src/runtime/gc_module.cpp), [request tests](../tests/test_thread_state.cpp) |
+
+[Interpreter loop safepoints](#interpreter-loop-safepoints) now service pressure
+inside call-free loops.
 
 [Isolated minors](../tests/test_gc_real_layout_evacuation.cpp) already exercise
 young-only selection, promotion, remembered owners and repeated collection.
@@ -368,12 +371,56 @@ functions after warmup, with eight calls per batch for N-body and 160 for
 Mandelbrot. The short harness comparison counters varied between runs.
 Mandelbrot reversed direction between run orders.
 
-A separate instrumented run with verification on found that
+Before loop polling, a separate instrumented run with verification on found that
 [Mandelbrot](../benchmark/mandelbrot.py) serviced one collection on return
 after allocating 65,155,904 young bytes. [N-body](../benchmark/nbody.py)
 serviced 244, peaking at 4,193,504 bytes between collections. The nursery
-budget requests work but cannot bound allocation between polls. Measuring
-the speed effect of polling loop backedges requires a separate experiment.
+budget requests work but cannot bound allocation between polls.
+
+#### Interpreter loop safepoints
+
+[Codegen](../src/compiler/codegen.cpp) selects polling sites explicitly.
+It emits `LoopJumpIfTrue` at the repeated `while` test and `LoopJump` for
+both specialized and generic `for` iteration. [Dictionary bytecode](../src/builtin_types/dict.cpp)
+also polls on entry iteration and mutation restart checks, including
+`LoopJumpIfFalse`. Bounded collision steps and post-rehash searches keep
+ordinary branches. The displacement sign has no effect on polling.
+
+The [interpreter](../src/runtime/interpreter.cpp) checks the pending flag
+before testing the condition, including on fallthrough. The fast path
+executes the branch inline. The slow path publishes the current jump PC
+and accumulator, services the request and tail-calls the ordinary handler
+with the repaired accumulator. A rearmed flag waits for the next poll.
+This keeps [Python truth testing](../tests/test_interpreter.cpp) to one
+evaluation and preserves the existing continuation. The [JIT translator](../src/jit/core_bytecode_translator.cpp)
+recognizes these branches. Compiled loop polling remains open.
+
+Median CPU time per invocation across five repetitions in generational
+Release with verification off, measured first at `f00a996d` and then at
+`4dccc2e7`. The runner could not set thread affinity. Small differences
+may reflect run order or noise.
+
+| Case | Before (ms) | With loop polls (ms) | CPU time change |
+|---|---:|---:|---:|
+| Mandelbrot/100 | 13.858 | 10.108 | −27.1% |
+| NBody/100000 | 237.336 | 237.038 | −0.1% |
+| WhileLoop/100000 | 0.344 | 0.355 | +3.2% |
+| ForLoop/100000 | 0.285 | 0.286 | +0.5% |
+| ForLoopSlowPath/100000 | 0.611 | 0.605 | −0.9% |
+| NestedForLoop/100000 | 3.895 | 3.926 | +0.8% |
+
+```sh
+build-release/benchmark/bench_clovervm --benchmark_filter='^BM_(NBody|Mandelbrot|WhileLoop|ForLoop|ForLoopSlowPath|NestedForLoop)/' --benchmark_min_time=2s --benchmark_repetitions=5 --benchmark_counters_tabular=true --benchmark_out_format=json
+```
+
+With verification enabled, a separate probe ran each benchmark twice
+after warmup. It sampled young heap bytes in the safepoint callback
+before collection and took differences of the VM collection count.
+Mandelbrot serviced 16 and 15 collections inside the workload, peaking at
+4,192,512 young bytes in both runs. N-body serviced 244 each time, peaking
+at 4,192,832 bytes. Results remained 252315 and 1 respectively. These
+peaks describe occupancy at serviced polls. A single iteration can still
+allocate past the budget.
 
 ## Completed foundations and remaining audits
 
