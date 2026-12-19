@@ -567,9 +567,8 @@ namespace cl
     size_t VirtualMachine::immortal_bytes_reserved_for_testing()
     {
         const std::lock_guard<std::mutex> lock(immortal_allocator_mutex);
-        return immortal_allocator == nullptr
-                   ? 0
-                   : immortal_allocator->bytes_reserved_for_testing();
+        return immortal_allocator == nullptr ? 0
+                                             : immortal_allocator->bytes_used();
     }
 
     VirtualMachine::~VirtualMachine()

@@ -529,8 +529,8 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
         EXPECT_EQ(2.5, other_root.extract()->value());
         EXPECT_EQ(cl::Value::from_oop(local), list->item_unchecked(0));
         EXPECT_EQ(&young, &thread.young_heap_for_testing());
-        EXPECT_EQ(0u, young.bytes_reserved_for_testing());
-        EXPECT_EQ(0u, departed.bytes_reserved_for_testing());
+        EXPECT_EQ(0u, young.bytes_used());
+        EXPECT_EQ(0u, departed.bytes_used());
         EXPECT_FALSE(
             vm.get_slab_pool().contains_active_address_for_testing(dedicated));
         make_young(young, 3.75);

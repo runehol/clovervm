@@ -269,7 +269,7 @@ TEST(SlabAllocator, EnumeratesDeadSlotsWithoutPublishingSweep)
         EXPECT_TRUE(slab.stable_is_marked(slot));
     }
     EXPECT_TRUE(dead_slots().empty());
-    EXPECT_EQ(StableSlabOccupancy::Full, slab.stable_apply_sweep());
+    EXPECT_EQ(StableSlabOccupancy::Full, slab.stable_apply_sweep().occupancy);
 
     // Leave a hole and a slot that a copy will occupy during tracing.
     slab.stable_release_slot(slots[1]);
@@ -422,11 +422,16 @@ TEST_F(StableHeapTest, ChargesAcquiredSlabsButNotReusedSlots)
     char *hole = heap.allocate(32);
     char *survivor = heap.allocate(32);
     EXPECT_FALSE(requests.pending());
-    heap.visit_mutable_slabs(
-        [](SlabAllocator &slab) { slab.stable_begin_collection(); });
-    ASSERT_TRUE(
-        SlabAllocator::from_object(survivor)->stable_try_mark(survivor));
-    heap.apply_sweep();
+    for(int i = 0; i < 2; ++i)
+    {
+        heap.visit_mutable_slabs(
+            [](SlabAllocator &slab) { slab.stable_begin_collection(); });
+        ASSERT_TRUE(
+            SlabAllocator::from_object(survivor)->stable_try_mark(survivor));
+        heap.apply_sweep();
+        EXPECT_EQ(64u, heap.allocated_bytes());
+        EXPECT_EQ(32u, heap.bytes_used());
+    }
     pressure.reset();
 
     EXPECT_EQ(hole, heap.allocate(32));
@@ -465,6 +470,7 @@ TEST_F(StableHeapTest, SelectsSmallestFittingRegularSizeClass)
 {
     constexpr size_t max_stride = 16 * 1024;
     size_t expected_slabs = 0;
+    size_t expected_bytes = 0;
     EXPECT_EQ(0u, slab_count());
     for(size_t stride = value_ptr_granularity; stride <= max_stride;
         stride *= 2)
@@ -480,6 +486,9 @@ TEST_F(StableHeapTest, SelectsSmallestFittingRegularSizeClass)
         EXPECT_EQ(first + stride, heap.allocate(stride - 1));
         EXPECT_EQ(first + 2 * stride, heap.allocate(stride));
         EXPECT_EQ(++expected_slabs, slab_count());
+        expected_bytes += 3 * stride;
+        EXPECT_EQ(expected_bytes, heap.allocated_bytes());
+        EXPECT_EQ(expected_bytes, heap.bytes_used());
     }
 }
 
@@ -493,6 +502,12 @@ TEST_F(StableHeapTest, SweepsRegularSlotsAndDedicatedOversizedSlabsTogether)
     constexpr size_t larger_extent = DefaultSlabSize + 1;
     char *retired = heap.allocate(boundary);
     char *survivor = heap.allocate(larger_extent);
+    constexpr size_t retained =
+        32 + 64 + DefaultSlabSize + value_ptr_granularity;
+    constexpr size_t allocated =
+        retained + 32 + 64 + 16 * 1024 + value_ptr_granularity;
+    EXPECT_EQ(allocated, heap.allocated_bytes());
+    EXPECT_EQ(allocated, heap.bytes_used());
     auto *retired_slab = SlabAllocator::from_object(retired);
     auto *survivor_slab = SlabAllocator::from_object(survivor);
     ASSERT_NE(nullptr, retired_slab);
@@ -532,6 +547,8 @@ TEST_F(StableHeapTest, SweepsRegularSlotsAndDedicatedOversizedSlabsTogether)
     EXPECT_EQ(6u, pool.stable_allocated_slots_for_testing());
     heap.apply_sweep();
     EXPECT_EQ(3u, pool.stable_allocated_slots_for_testing());
+    EXPECT_EQ(allocated, heap.allocated_bytes());
+    EXPECT_EQ(retained, heap.bytes_used());
     EXPECT_EQ(3u, slab_count());
     ASSERT_EQ(survivor_slab, find_slab(survivor));
     EXPECT_EQ('a', survivor[0]);
@@ -539,6 +556,15 @@ TEST_F(StableHeapTest, SweepsRegularSlotsAndDedicatedOversizedSlabsTogether)
     EXPECT_EQ(small_hole, heap.allocate(32));
     EXPECT_EQ(medium_hole, heap.allocate(64));
     EXPECT_EQ(3u, slab_count());
+    EXPECT_EQ(allocated + 96, heap.allocated_bytes());
+    EXPECT_EQ(retained + 96, heap.bytes_used());
+
+    heap.visit_mutable_slabs(
+        [](SlabAllocator &slab) { slab.stable_begin_collection(); });
+    heap.apply_sweep();
+    EXPECT_EQ(0u, pool.stable_allocated_slots_for_testing());
+    EXPECT_EQ(0u, heap.bytes_used());
+    EXPECT_EQ(allocated + 96, heap.allocated_bytes());
 }
 
 TEST(StableHeapDeathTest, RejectsOversizedAllocationRoundingOverflow)
@@ -936,14 +962,13 @@ TEST(BumpHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
 
     {
         BumpHeap heap(pool, value_immortal_ptr_tag);
-        EXPECT_EQ(0u, heap.bytes_reserved_for_testing());
+        EXPECT_EQ(0u, heap.bytes_used());
         char *first = heap.allocate(small_size);
-        EXPECT_EQ(small_size, heap.bytes_reserved_for_testing());
+        EXPECT_EQ(small_size, heap.bytes_used());
         char *second = heap.allocate(small_size);
-        EXPECT_EQ(2 * small_size, heap.bytes_reserved_for_testing());
+        EXPECT_EQ(2 * small_size, heap.bytes_used());
         char *large = heap.allocate(large_size);
-        EXPECT_EQ(2 * small_size + large_extent,
-                  heap.bytes_reserved_for_testing());
+        EXPECT_EQ(2 * small_size + large_extent, heap.bytes_used());
         first_slab = find_bump_slab(heap, first);
         second_slab = find_bump_slab(heap, second);
         SlabAllocator *large_slab = find_bump_slab(heap, large);
@@ -956,7 +981,7 @@ TEST(BumpHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
         EXPECT_EQ(second_slab, find_bump_slab(heap, after_large));
         EXPECT_EQ(second + small_size, after_large);
         EXPECT_EQ(2 * small_size + large_extent + value_ptr_granularity,
-                  heap.bytes_reserved_for_testing());
+                  heap.bytes_used());
         for(char *memory: {first, second, large})
         {
             SlabAllocator *slab = find_bump_slab(heap, memory);
@@ -965,7 +990,7 @@ TEST(BumpHeap, RefillAndDedicatedAllocationPreserveTheSmallSlabCursor)
         }
 
         heap.release_slabs();
-        EXPECT_EQ(0u, heap.bytes_reserved_for_testing());
+        EXPECT_EQ(0u, heap.bytes_used());
         EXPECT_EQ(2u, pool.empty_slab_cache_size_for_testing());
         heap.release_slabs();
         EXPECT_EQ(2u, pool.empty_slab_cache_size_for_testing());
@@ -1057,8 +1082,8 @@ TEST(BumpHeap, StandardSwapTransfersPoolsOffsetsAndAllocationState)
         std::swap(left, right);
         EXPECT_EQ(0u, left_pool.empty_slab_cache_size_for_testing());
         EXPECT_EQ(0u, right_pool.empty_slab_cache_size_for_testing());
-        EXPECT_EQ(2 * value_ptr_granularity, left.bytes_reserved_for_testing());
-        EXPECT_EQ(value_ptr_granularity, right.bytes_reserved_for_testing());
+        EXPECT_EQ(2 * value_ptr_granularity, left.bytes_used());
+        EXPECT_EQ(value_ptr_granularity, right.bytes_used());
         EXPECT_EQ(right_first + 2 * value_ptr_granularity, left.allocate(1));
         EXPECT_EQ(left_first + value_ptr_granularity, right.allocate(1));
         EXPECT_EQ('l', *left_first);
@@ -1102,7 +1127,7 @@ TEST(BumpHeap, MoveAssignmentReturnsTheDestinationsOldSlabs)
         EXPECT_EQ(0u, source_pool.empty_slab_cache_size_for_testing());
         // The moved-from heap has zero reserved bytes.
         // NOLINTNEXTLINE(bugprone-use-after-move)
-        EXPECT_EQ(0u, source.bytes_reserved_for_testing());
+        EXPECT_EQ(0u, source.bytes_used());
         source.release_slabs();
 
         BumpHeap &same_heap = destination;

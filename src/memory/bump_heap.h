@@ -55,7 +55,7 @@ namespace cl
         void visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
 
         // Includes alignment padding, but excludes unused slab space.
-        size_t bytes_reserved_for_testing() const
+        size_t bytes_used() const
         {
             return current_slab == nullptr
                        ? 0
