@@ -1609,7 +1609,7 @@ namespace cl::jit
         JumpTarget loop(&fixture.code_builder);
         loop.resolve().value();
         fixture.code_builder.emit_lda_true(0).value();
-        fixture.code_builder.emit_jump_if_true(0, loop).value();
+        fixture.code_builder.emit_loop_jump_if_true(0, loop).value();
         fixture.code_builder.emit_lda_none(0).value();
         fixture.code_builder.emit_return(0).value();
 

@@ -695,7 +695,9 @@ namespace cl
                 break;
 
             case Bytecode::JumpIfTrue:
+            case Bytecode::LoopJumpIfTrue:
             case Bytecode::JumpIfFalse:
+            case Bytecode::LoopJumpIfFalse:
             case Bytecode::JumpIfEqualSmi:
             case Bytecode::Return:
             case Bytecode::ReturnOrRaiseException:
@@ -720,6 +722,7 @@ namespace cl
             case Bytecode::ReturnExceptionMarkerToNative:
             case Bytecode::ReraiseActiveException:
             case Bytecode::Jump:
+            case Bytecode::LoopJump:
                 break;
 
             case Bytecode::Ldar0:
@@ -911,9 +914,7 @@ namespace cl
             assert(
                 Bytecode(
                     code_object.code[*instruction.continuation_pc_offset_]) ==
-                (instruction.encoded_opcode_ == Bytecode::JumpIfTrue
-                     ? Bytecode::FinishJumpIfTrue
-                     : Bytecode::FinishJumpIfFalse));
+                conditional_jump_continuation(instruction.encoded_opcode_));
         }
 
         if(info.compound_role == BytecodeCompoundRole::Truthiness)

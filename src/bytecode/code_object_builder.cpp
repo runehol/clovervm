@@ -911,6 +911,26 @@ namespace cl
         return emit_jump(source_offset, Bytecode::JumpIfTrue, target);
     }
 
+    Expected<uint32_t> CodeObjectBuilder::emit_loop_jump(uint32_t source_offset,
+                                                         JumpTarget &target)
+    {
+        return emit_jump(source_offset, Bytecode::LoopJump, target);
+    }
+
+    Expected<uint32_t>
+    CodeObjectBuilder::emit_loop_jump_if_false(uint32_t source_offset,
+                                               JumpTarget &target)
+    {
+        return emit_jump(source_offset, Bytecode::LoopJumpIfFalse, target);
+    }
+
+    Expected<uint32_t>
+    CodeObjectBuilder::emit_loop_jump_if_true(uint32_t source_offset,
+                                              JumpTarget &target)
+    {
+        return emit_jump(source_offset, Bytecode::LoopJumpIfTrue, target);
+    }
+
     Expected<uint32_t> CodeObjectBuilder::emit_jump_if_equal_smi(
         uint32_t source_offset, int8_t expected, JumpTarget &target)
     {
@@ -1711,14 +1731,13 @@ namespace cl
     {
         assert(c != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(c));
-        if(c == Bytecode::JumpIfTrue || c == Bytecode::JumpIfFalse)
+        if(bytecode_info(c).compound_role ==
+           BytecodeCompoundRole::ConditionalTruthiness)
         {
             uint8_t cache_idx = CL_TRY(allocate_operator_cache());
             emplace_back(source_offset, cache_idx);
             CL_TRY(
-                emit_opcode(source_offset, c == Bytecode::JumpIfTrue
-                                               ? Bytecode::FinishJumpIfTrue
-                                               : Bytecode::FinishJumpIfFalse));
+                emit_opcode(source_offset, conditional_jump_continuation(c)));
         }
         uint32_t pos = code_obj->code.size();
         emplace_back(source_offset, 0);

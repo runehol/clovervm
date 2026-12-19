@@ -451,6 +451,12 @@ namespace cl
                                               JumpTarget &target);
         Expected<uint32_t> emit_jump_if_true(uint32_t source_offset,
                                              JumpTarget &target);
+        Expected<uint32_t> emit_loop_jump(uint32_t source_offset,
+                                          JumpTarget &target);
+        Expected<uint32_t> emit_loop_jump_if_false(uint32_t source_offset,
+                                                   JumpTarget &target);
+        Expected<uint32_t> emit_loop_jump_if_true(uint32_t source_offset,
+                                                  JumpTarget &target);
         Expected<uint32_t> emit_jump_if_equal_smi(uint32_t source_offset,
                                                   int8_t expected,
                                                   JumpTarget &target);

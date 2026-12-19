@@ -7543,6 +7543,9 @@ namespace cl
         SET_TABLE_ENTRY(Bytecode::ForIterRangeStep, op_for_iter_range_step);
 
         SET_TABLE_ENTRY(Bytecode::Jump, op_jump);
+        SET_TABLE_ENTRY(Bytecode::LoopJump, op_jump);
+        SET_TABLE_ENTRY(Bytecode::LoopJumpIfTrue, op_jump_if_true);
+        SET_TABLE_ENTRY(Bytecode::LoopJumpIfFalse, op_jump_if_false);
         SET_TABLE_ENTRY(Bytecode::JumpIfTrue, op_jump_if_true);
         SET_TABLE_ENTRY(Bytecode::FinishJumpIfTrue,
                         op_finish_truthiness<TruthinessCompletion::JumpTrue>);

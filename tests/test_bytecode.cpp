@@ -113,6 +113,9 @@ TEST(BytecodeFormat, control_flow_metadata_identifies_jump_operands)
     constexpr TestCase test_cases[] = {
         {Bytecode::LdaNone, BytecodeControlFlow::Sequential, -1},
         {Bytecode::Jump, BytecodeControlFlow::UnconditionalJump, 1},
+        {Bytecode::LoopJump, BytecodeControlFlow::UnconditionalJump, 1},
+        {Bytecode::LoopJumpIfTrue, BytecodeControlFlow::ConditionalJump, 3},
+        {Bytecode::LoopJumpIfFalse, BytecodeControlFlow::ConditionalJump, 3},
         {Bytecode::JumpIfTrue, BytecodeControlFlow::ConditionalJump, 3},
         {Bytecode::JumpIfEqualSmi, BytecodeControlFlow::ConditionalJump, 2},
         {Bytecode::ForIter, BytecodeControlFlow::ConditionalJump, 2},

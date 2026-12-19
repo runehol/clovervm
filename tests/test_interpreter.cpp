@@ -13608,8 +13608,15 @@ make_conditional_truthiness_code(test::VmTestContext &context, Bytecode opcode,
     JumpTarget taken(&builder);
     if(opcode == Bytecode::JumpIfTrue)
         builder.emit_jump_if_true(0, taken).value();
-    else
+    else if(opcode == Bytecode::JumpIfFalse)
         builder.emit_jump_if_false(0, taken).value();
+    else if(opcode == Bytecode::LoopJumpIfTrue)
+        builder.emit_loop_jump_if_true(0, taken).value();
+    else
+    {
+        assert(opcode == Bytecode::LoopJumpIfFalse);
+        builder.emit_loop_jump_if_false(0, taken).value();
+    }
     builder.emit_return(0).value();
     taken.resolve().value();
     builder.emit_return(0).value();
@@ -13638,7 +13645,11 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
         ASSERT_TRUE(has_native_layout<Function>(method));
         CodeObject *callback =
             method.get_ptr<Function>()->code_object.extract();
-        for(Bytecode opcode: {Bytecode::JumpIfTrue, Bytecode::JumpIfFalse})
+        // All four opcodes can target a forward label. The emitter chooses
+        // polling sites independently of the displacement.
+        for(Bytecode opcode:
+            {Bytecode::JumpIfTrue, Bytecode::JumpIfFalse,
+             Bytecode::LoopJumpIfTrue, Bytecode::LoopJumpIfFalse})
         {
             CodeObject *caller = make_conditional_truthiness_code(
                 context, opcode, receiver.value());
@@ -13656,6 +13667,7 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
             EXPECT_GT(check.observations, 0u);
             context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
             std::string printed = fmt::to_string(*caller);
+            EXPECT_NE(std::string::npos, printed.find(bytecode_name(opcode)));
             EXPECT_EQ(std::string::npos, printed.find("FinishJump"));
             EXPECT_NE(std::string::npos, printed.find("operator_ic[0]"));
         }
