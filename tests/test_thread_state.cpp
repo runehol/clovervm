@@ -153,12 +153,22 @@ namespace cl
         ASSERT_FALSE(immortals->empty());
         ASSERT_TRUE(context.collect_at_safepoint());
         ASSERT_TRUE(immortals->empty());
-        ASSERT_TRUE(records.empty());
+        // Resuming the collection helper fills the entry adapter's call cache.
+        auto *adapter = vm.clover_function_entry_adapter(thread, 0).value();
+        auto expect_only_adapter = [&] {
+            size_t count = 0;
+            records.for_each_owner([&](HeapObject *owner) {
+                EXPECT_EQ(owner, adapter);
+                ++count;
+            });
+            EXPECT_EQ(count, 1u);
+        };
+        expect_only_adapter();
 
         auto *list = thread->make_object_raw<List>(thread, 3);
         EXPECT_EQ(list->size(), 3u);
         EXPECT_EQ(list->generation_state(), HeapGenerationState::Young);
-        EXPECT_TRUE(records.empty());
+        expect_only_adapter();
         {
             ThreadState::NoActiveThreadScope no_thread;
             auto *string =
@@ -188,7 +198,7 @@ namespace cl
         EXPECT_TRUE(immortal.get()->is_non_moving());
         EXPECT_EQ(immortal.get()->generation_state(),
                   HeapGenerationState::OldRemembered);
-        EXPECT_TRUE(records.empty());
+        expect_only_adapter();
         ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_TRUE(immortals->empty());
         EXPECT_EQ(immortal.get()->generation_state(), HeapGenerationState::Old);
