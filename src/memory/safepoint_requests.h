@@ -32,14 +32,14 @@ namespace cl
         // requesters.
         ALWAYSINLINE bool pending() const
         {
-            return pending_.load(std::memory_order_relaxed) != 0;
+            return pending_.load(std::memory_order_relaxed);
         }
 
         void request(SafepointAction action)
         {
             assert(action < SafepointAction::Count);
             actions_[size_t(action)].store(true, std::memory_order_relaxed);
-            pending_.store(1, std::memory_order_release);
+            pending_.store(true, std::memory_order_release);
         }
 
         // Inspect and clear only after synchronizing with all requesters.
@@ -55,24 +55,19 @@ namespace cl
         {
             for(auto &action: actions_)
                 action.store(false, std::memory_order_relaxed);
-            pending_.store(0, std::memory_order_relaxed);
+            pending_.store(false, std::memory_order_relaxed);
         }
 
         // Exercise a poll without scheduling any work.
         void request_poll_for_testing()
         {
-            pending_.store(1, std::memory_order_release);
+            pending_.store(true, std::memory_order_release);
         }
 
-        std::atomic<uint8_t> *pending_address_for_testing()
-        {
-            return &pending_;
-        }
+        std::atomic<bool> *pending_address_for_testing() { return &pending_; }
 
     private:
-        // Apple Clang on ARM64 emits ldrb + cbnz for a byte flag.
-        // atomic<bool> produced ldrb + cmp + b.eq on every hot poll.
-        std::atomic<uint8_t> pending_{0};
+        std::atomic<bool> pending_{false};
         std::array<std::atomic<bool>, size_t(SafepointAction::Count)>
             actions_{};
     };
