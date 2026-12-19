@@ -3,6 +3,7 @@
 #include "builtin_types/list.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
+#include "builtin_types/tuple.h"
 #include "builtin_types/weak_reference.h"
 #include "bytecode/code_object.h"
 #include "gc/remembered_set.h"
@@ -10,10 +11,13 @@
 #include "memory/root.h"
 #include "native_handle_test_helpers.h"
 #include "object_model/attr.h"
+#include "object_model/cell.h"
+#include "object_model/function.h"
 #include "object_model/overflow_slots.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
 #include "object_model/vm_array_backing.h"
+#include "runtime/exception_object.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
@@ -465,6 +469,206 @@ namespace
         EXPECT_FALSE(repaired->is_valid());
         EXPECT_FALSE(cell->is_valid());
         EXPECT_FALSE(other->is_valid());
+    }
+
+    TEST_F(VMMinorCollection, RepairsAndReplaysCacheOnlyCallTargets)
+    {
+        StackRoot<> functions(thread, context.run_file(LR"(
+def invoke(f):
+    return f()
+def make_target(result):
+    def target():
+        return result
+    return target
+(invoke, make_target)
+)"));
+        ASSERT_TRUE(has_native_layout<Tuple>(functions.value()));
+        ASSERT_TRUE(collect_minor());
+        auto *pair = functions.value().get_ptr<Tuple>();
+        auto invoke =
+            TValue<Function>::from_value_assumed(pair->item_unchecked(0));
+        auto make =
+            TValue<Function>::from_value_assumed(pair->item_unchecked(1));
+        auto *code = invoke.extract()->code_object.extract();
+        auto &caches = code->inline_caches.function_call_caches;
+        ASSERT_EQ(1u, caches.size());
+        const auto &cache = caches[0];
+        ASSERT_EQ(CallTargetGuardKind::Empty, cache.guard.kind);
+
+        // The factory returns a fresh closure each time. Only invoke's
+        // cache retains it once the call returns.
+        for(int result: {41, 42})
+        {
+            Value expected = Value::from_smi(result);
+            Value target = thread->call_clovervm_function(make, expected);
+            ASSERT_TRUE(has_native_layout<Function>(target));
+            ASSERT_EQ(HeapGenerationState::Young,
+                      target.as.ptr->generation_state());
+            ASSERT_EQ(HeapGenerationState::Old, code->generation_state());
+            ASSERT_EQ(expected, thread->call_clovervm_function(invoke, target));
+            ASSERT_EQ(CallTargetGuardKind::ExactCallable, cache.guard.kind);
+            ASSERT_EQ(target.as.ptr, cache.guard.identity);
+            ASSERT_EQ(target.as.ptr, cache.function);
+            expect_remembered(thread, code);
+
+            ASSERT_TRUE(collect_minor());
+            ASSERT_NE(nullptr, cache.function);
+            ASSERT_NE(target.as.ptr, cache.function);
+            ASSERT_EQ(cache.function, cache.guard.identity);
+            ASSERT_EQ(HeapGenerationState::Old,
+                      cache.function->generation_state());
+            Value repaired = Value::from_oop(cache.function);
+            ASSERT_TRUE(cache.guard.matches_exact(repaired, 0, cache.n_args));
+            EXPECT_EQ(expected,
+                      thread->call_clovervm_function(invoke, repaired));
+            EXPECT_EQ(HeapGenerationState::Old, code->generation_state());
+        }
+    }
+
+    TEST_F(VMMinorCollection, CachedAttributeStoreRemembersInstance)
+    {
+        StackRoot<> inputs(thread, context.run_file(LR"(
+class Box:
+    pass
+box = Box()
+box.value = None
+def store(obj, value):
+    obj.value = value
+store(box, 0)
+(store, box)
+)"));
+        ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
+        ASSERT_TRUE(collect_minor());
+        auto *pair = inputs.value().get_ptr<Tuple>();
+        auto store =
+            TValue<Function>::from_value_assumed(pair->item_unchecked(0));
+        Value box = pair->item_unchecked(1);
+        auto *code = store.extract()->code_object.extract();
+        const auto &caches = code->inline_caches.attribute_mutation_caches;
+        ASSERT_EQ(1u, caches.size());
+        ASSERT_TRUE(caches[0].matches(box));
+        ASSERT_EQ(AttributeMutationPlanKind::StoreExisting,
+                  caches[0].plan.kind);
+        ASSERT_EQ(StorageKind::Inline, caches[0].plan.storage_kind);
+        ASSERT_EQ(HeapGenerationState::Old, box.as.ptr->generation_state());
+
+        Value child = thread->make_object_value<Float>(3.5).raw_value();
+        ASSERT_EQ(Value::None(),
+                  thread->call_clovervm_function(store, box, child));
+        expect_remembered(thread, box.as.ptr);
+        EXPECT_EQ(HeapGenerationState::Old, code->generation_state());
+        ASSERT_TRUE(collect_minor());
+        Value repaired = box.get_ptr<Object>()->get_own_property(
+            vm.get_or_create_interned_string_value(L"value"));
+        ASSERT_TRUE(has_native_layout<Float>(repaired));
+        EXPECT_NE(child, repaired);
+        EXPECT_EQ(3.5, repaired.get_ptr<Float>()->value());
+    }
+
+    TEST_F(VMMinorCollection, CachedGlobalStoreRemembersModule)
+    {
+        StackRoot<> function(thread, context.run_file(LR"(
+saved = None
+def store(value):
+    global saved
+    saved = value
+store(0)
+store
+)"));
+        ASSERT_TRUE(has_native_layout<Function>(function.value()));
+        ASSERT_TRUE(collect_minor());
+        auto store = TValue<Function>::from_value_assumed(function.value());
+        auto *code = store.extract()->code_object.extract();
+        auto *module = code->get_defining_module().extract();
+        const auto &caches = code->inline_caches.module_global_mutation_caches;
+        ASSERT_EQ(1u, caches.size());
+        ASSERT_TRUE(caches[0].matches());
+        ASSERT_EQ(module, caches[0].store_existing.storage_owner);
+        ASSERT_EQ(StorageKind::Inline, caches[0].store_existing.storage_kind);
+        ASSERT_EQ(HeapGenerationState::Old, module->generation_state());
+
+        Value child = thread->make_object_value<Float>(4.5).raw_value();
+        ASSERT_EQ(Value::None(), thread->call_clovervm_function(store, child));
+        expect_remembered(thread, module);
+        EXPECT_EQ(HeapGenerationState::Old, code->generation_state());
+        ASSERT_TRUE(collect_minor());
+        Value repaired = module->get_own_property(
+            vm.get_or_create_interned_string_value(L"saved"));
+        ASSERT_TRUE(has_native_layout<Float>(repaired));
+        EXPECT_NE(child, repaired);
+        EXPECT_EQ(4.5, repaired.get_ptr<Float>()->value());
+    }
+
+    TEST_F(VMMinorCollection, NonlocalStoreRepairsSharedClosureCell)
+    {
+        StackRoot<> functions(thread, context.run_file(LR"(
+def make_pair():
+    captured = None
+    def store(value):
+        nonlocal captured
+        captured = value
+    def read():
+        return captured
+    return (store, read)
+make_pair()
+)"));
+        ASSERT_TRUE(has_native_layout<Tuple>(functions.value()));
+        ASSERT_TRUE(collect_minor());
+        auto *pair = functions.value().get_ptr<Tuple>();
+        auto store =
+            TValue<Function>::from_value_assumed(pair->item_unchecked(0));
+        auto read =
+            TValue<Function>::from_value_assumed(pair->item_unchecked(1));
+        ASSERT_TRUE(store.extract()->closure().has_value());
+        auto *cell = store.extract()
+                         ->closure()
+                         .value()
+                         .extract()
+                         ->item_unchecked(0)
+                         .get_ptr<Cell>();
+        ASSERT_EQ(HeapGenerationState::Old, cell->generation_state());
+        Value child = thread->make_object_value<Float>(5.5).raw_value();
+        ASSERT_EQ(Value::None(), thread->call_clovervm_function(store, child));
+        expect_remembered(thread, cell);
+        ASSERT_TRUE(collect_minor());
+        Value repaired = thread->call_clovervm_function(read);
+        ASSERT_TRUE(has_native_layout<Float>(repaired));
+        EXPECT_EQ(cell->value(), repaired);
+        EXPECT_NE(child, repaired);
+        EXPECT_EQ(5.5, repaired.get_ptr<Float>()->value());
+    }
+
+    TEST_F(VMMinorCollection, ReinitializationRepairsExceptionPayloadAliases)
+    {
+        StackRoot<> inputs(thread, context.run_file(LR"(
+def replace(exc, value):
+    StopIteration.__init__(exc, value)
+(replace, StopIteration())
+)"));
+        ASSERT_TRUE(has_native_layout<Tuple>(inputs.value()));
+        ASSERT_TRUE(collect_minor());
+        auto *pair = inputs.value().get_ptr<Tuple>();
+        auto replace =
+            TValue<Function>::from_value_assumed(pair->item_unchecked(0));
+        Value exception = pair->item_unchecked(1);
+        auto *stop = exception.get_ptr<StopIterationObject>();
+        ASSERT_EQ(HeapGenerationState::Old, stop->generation_state());
+        Value child = thread->make_object_value<Float>(6.5).raw_value();
+        ASSERT_EQ(Value::None(),
+                  thread->call_clovervm_function(replace, exception, child));
+        expect_remembered(thread, stop);
+        auto *args = stop->args.extract();
+        ASSERT_EQ(HeapGenerationState::Young, args->generation_state());
+        ASSERT_EQ(child, stop->value.value());
+        ASSERT_TRUE(collect_minor());
+        auto *repaired = stop->args.extract();
+        ASSERT_NE(args, repaired);
+        ASSERT_EQ(1u, repaired->size());
+        Value value = repaired->item_unchecked(0);
+        ASSERT_TRUE(has_native_layout<Float>(value));
+        EXPECT_NE(child, value);
+        EXPECT_EQ(value, stop->value.value());
+        EXPECT_EQ(6.5, value.get_ptr<Float>()->value());
     }
 
     TEST_F(VMMinorCollection, ScansRetiredThreadRecordsAndNursery)
