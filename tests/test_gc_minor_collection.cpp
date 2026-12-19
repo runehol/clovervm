@@ -1,5 +1,6 @@
 #include "builtin_types/float.h"
 #include "builtin_types/list.h"
+#include "builtin_types/weak_reference.h"
 #include "gc/remembered_set.h"
 #include "memory/root.h"
 #include "native_handle_test_helpers.h"
@@ -112,5 +113,88 @@ namespace
         auto *other_copy = immortal->item_unchecked(0).get_ptr<Float>();
         ASSERT_NE(other, other_copy);
         EXPECT_EQ(42.0, other_copy->value());
+    }
+
+    TEST_F(VMMinorCollection, RepairsYoungWeakTargetsAndDefersOldDeathToFull)
+    {
+        StackHeapRoot<Instance> target(
+            thread, thread->make_internal_raw<Instance>(vm.object_class()));
+        StackHeapRoot<WeakReference> ref(
+            thread, thread->make_object_raw<WeakReference>(target.get()));
+        auto *dead = thread->make_internal_raw<Instance>(vm.object_class());
+        StackHeapRoot<WeakReference> weak_only(
+            thread, thread->make_object_raw<WeakReference>(dead));
+        // A remembered weak slot also needs late repair before set reset.
+        StackHeapRoot<WeakReference> immortal(
+            thread, vm.make_immortal_object_raw<WeakReference>(dead));
+        auto *before = target.get();
+        ASSERT_TRUE(collect_minor());
+        ASSERT_NE(before, target.get());
+        EXPECT_EQ(Value::from_oop(target.get()), ref->dereference());
+        EXPECT_EQ(Value::None(), weak_only->dereference());
+        EXPECT_EQ(Value::None(), immortal->dereference());
+        EXPECT_EQ(HeapGenerationState::Old, immortal->generation_state());
+
+        Value promoted = ref->dereference();
+        target = nullptr;
+        ASSERT_TRUE(collect_minor());
+        EXPECT_EQ(promoted, ref->dereference());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_EQ(Value::None(), ref->dereference());
+    }
+
+    TEST_F(VMMinorCollection, WeaklyReachableOldOwnerRetainsYoungChild)
+    {
+        auto *cls = thread->make_internal_raw<ClassObject>(
+            thread, vm.get_or_create_interned_string_value(L"Owner"), 1,
+            vm.object_class(), NativeLayoutId::Instance);
+        auto name = vm.get_or_create_interned_string_value(L"child");
+        StackHeapRoot<Instance> owner(thread,
+                                      thread->make_internal_raw<Instance>(cls));
+        ASSERT_TRUE(owner->add_own_property(thread, name, Value::None()));
+        StackHeapRoot<WeakReference> ref(
+            thread, thread->make_object_raw<WeakReference>(owner.get()));
+        ASSERT_TRUE(collect_minor());
+        auto *child = thread->make_object_raw<Float>(3.5);
+        ASSERT_TRUE(owner
+                        ->set_existing_own_property(thread, name,
+                                                    Value::from_oop(child))
+                        .value());
+        owner = nullptr;
+
+        ASSERT_TRUE(collect_minor());
+        ASSERT_FALSE(ref->dereference().is_none());
+        auto *retained = ref->dereference().get_ptr<Instance>();
+        auto *copy = retained->get_own_property(name).get_ptr<Float>();
+        ASSERT_NE(child, copy);
+        EXPECT_EQ(3.5, copy->value());
+        EXPECT_EQ(HeapGenerationState::Old, copy->generation_state());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_EQ(Value::None(), ref->dereference());
+    }
+
+    TEST_F(VMMinorCollection, SharedPressureOverridesExplicitMinor)
+    {
+        auto *before = old.get();
+        vm.request_collection(CollectionKind::Minor);
+        vm.safepoint_requests().request(SafepointAction::AllocationPressure);
+        ASSERT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
+        EXPECT_NE(before, old.get());
+        EXPECT_FALSE(vm.safepoint_requests().pending());
+    }
+
+    TEST_F(VMMinorCollection, OnlyFullSweepReusesStableSlots)
+    {
+        // Use a separate heap so the dead chunk is the first reusable hole.
+        auto *allocator = vm.make_new_thread();
+        StackHeapRoot<HandleChunk> live(
+            thread, allocator->make_internal_raw<HandleChunk>());
+        auto *dead = allocator->make_internal_raw<HandleChunk>();
+        ASSERT_TRUE(collect_minor());
+        StackHeapRoot<HandleChunk> next(
+            thread, allocator->make_internal_raw<HandleChunk>());
+        EXPECT_NE(dead, next.get());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_EQ(dead, allocator->make_internal_raw<HandleChunk>());
     }
 }  // namespace
