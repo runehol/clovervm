@@ -916,6 +916,27 @@ TEST(BumpHeap, ChargesOnlyAcquiredSlabCapacity)
     EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
 }
 
+TEST(BumpHeap, ResetRetainsOnlyTheOrdinaryCursorWithoutChargingPressure)
+{
+    SlabPool pool;
+    SafepointRequests requests;
+    AllocationPressure pressure(requests, 0);
+    BumpHeap heap(pool, value_collectible_ptr_tag, &pressure);
+    heap.allocate(LargeAllocationSize - 1);
+    char *cursor = heap.allocate(LargeAllocationSize - 1);
+    char *dedicated = heap.allocate(DefaultSlabSize);
+    pressure.set_budget(DefaultSlabSize);
+
+    heap.reset_after_collection();
+    EXPECT_EQ(0u, heap.bytes_used());
+    EXPECT_EQ(1u, pool.empty_slab_cache_size_for_testing());
+    EXPECT_FALSE(pool.contains_active_address_for_testing(dedicated));
+    EXPECT_EQ(cursor, heap.allocate(LargeAllocationSize - 1));
+    EXPECT_FALSE(requests.pending());
+    heap.allocate(LargeAllocationSize - 1);
+    EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
+}
+
 TEST(BumpHeap, MovesTransferThePressureAccount)
 {
     SlabPool pool;

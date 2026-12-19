@@ -47,7 +47,8 @@ namespace cl
         // Leaves the heap empty. All references into its slabs must be retired.
         void release_slabs() noexcept;
 
-        // Reopen a released nursery without charging the collector's cursor.
+        // Reset a live nursery in place after retiring all its objects.
+        // The retained cursor slab does not charge allocation pressure.
         void reset_after_collection();
 
         // Visits borrowed slabs synchronously. Keep the slab list unchanged
@@ -67,6 +68,7 @@ namespace cl
         NOINLINE char *allocate_slow(size_t n_bytes);
         SlabAllocator *initialize_slab(SlabAllocator *slab,
                                        AllocationPressure *charge);
+        void clear_slabs(SlabAllocator *retain) noexcept;
         void take_state(BumpHeap &other) noexcept;
 
         SlabPool *pool = nullptr;

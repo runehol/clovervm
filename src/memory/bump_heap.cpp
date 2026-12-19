@@ -44,12 +44,15 @@ namespace cl
             std::exchange(other.bytes_reserved_outside_current_slab, 0);
     }
 
-    void BumpHeap::release_slabs() noexcept
+    void BumpHeap::release_slabs() noexcept { clear_slabs(nullptr); }
+
+    void BumpHeap::clear_slabs(SlabAllocator *retain) noexcept
     {
         for(SlabAllocator *slab: slabs)
         {
             slab->bump_deinitialize();
-            pool->return_empty_slab(slab);
+            if(slab != retain)
+                pool->return_empty_slab(slab);
         }
         slabs.clear();
         current_slab = nullptr;
@@ -58,8 +61,11 @@ namespace cl
 
     void BumpHeap::reset_after_collection()
     {
-        assert(pool && slabs.empty() && !current_slab);
-        current_slab = initialize_slab(pool->acquire_slab(), nullptr);
+        assert(pool && current_slab);
+        // Dedicated mappings never replace the ordinary allocation cursor.
+        SlabAllocator *cursor = current_slab;
+        clear_slabs(cursor);
+        current_slab = initialize_slab(cursor, nullptr);
     }
 
     void BumpHeap::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)

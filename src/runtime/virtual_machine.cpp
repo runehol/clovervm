@@ -765,11 +765,20 @@ namespace cl
 
     void VirtualMachine::reset_young_heaps()
     {
+        // Both inventories follow creation order. Only young_heaps keeps
+        // retired entries, so a single pass can skip those gaps.
+        auto live = threads.begin();
         for(auto &young: young_heaps)
-            young->release_slabs();
-        // Only live threads need a fresh cursor. Keep their heap addresses.
-        for(const auto &thread: threads)
-            thread->young_heap_->reset_after_collection();
+        {
+            if(live != threads.end() && (*live)->young_heap_ == young.get())
+            {
+                young->reset_after_collection();
+                ++live;
+            }
+            else
+                young->release_slabs();
+        }
+        assert(live == threads.end());
     }
 
 #if CLOVERVM_ENABLE_GENERATIONAL_GC

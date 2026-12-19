@@ -509,6 +509,9 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
     auto *dedicated = departed.allocate(cl::DefaultSlabSize);
     vm.pop_thread_for_testing();
 
+    // The live nursery follows a retired entry in the VM heap inventory.
+    auto &fresh = vm.make_new_thread()->young_heap_for_testing();
+    auto *cursor = make_young(fresh, 4.5);
     for(int round = 0; round < 2; ++round)
     {
         auto *before = local;
@@ -536,6 +539,9 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
         EXPECT_EQ(&young, &thread.young_heap_for_testing());
         EXPECT_EQ(0u, young.bytes_used());
         EXPECT_EQ(0u, departed.bytes_used());
+        departed.visit_slabs([](cl::SlabAllocator &) { ADD_FAILURE(); });
+        EXPECT_EQ(0u, fresh.bytes_used());
+        EXPECT_EQ(cursor, make_young(fresh, 4.5));
         EXPECT_FALSE(
             vm.get_slab_pool().contains_active_address_for_testing(dedicated));
         make_young(young, 3.75);
