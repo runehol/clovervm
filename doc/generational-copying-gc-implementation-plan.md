@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | Collection scheduling, remembered coverage and the transition from full moving GC to generational GC |
 | Owning layers | Allocators report pressure, the GC policy selects work, the VM manages spaces and the collector repairs references |
-| Validated against | Stage 10b.1 accounting based on `14ad7d8a` (2026-12-19) |
+| Validated against | Stage 10c at `5099d095` (2026-12-19) |
 | Supersedes | N/A |
 
 ## Current Stopping Point and Forward Route
@@ -52,7 +52,7 @@ for reasons and a separate enum for the selected operation.
 Keep a single `AllocationPressure` action alongside the two explicit
 requests. The inline threshold check in [AllocationPressure](../src/memory/allocation_pressure.h)
 posts that action once per crossing. The hot poll needs no heap information.
-At the committed safepoint, `CollectionPolicy::select_for_pressure()` reads
+In generational builds, `CollectionPolicy::select_for_pressure()` reads
 `stable_.over_budget()` with a relaxed load. Stable pressure always requires
 a full collection, including simultaneous crossings. Otherwise the pressure
 is from the nursery. A disabled budget never reports over budget.
@@ -85,8 +85,9 @@ private:
     CollectionKind select_for_pressure() const;
     AllocationPressure nursery_;
     AllocationPressure stable_;
+    static constexpr unsigned MinorLimit = 8;
+    unsigned minors_since_full_ = 0;
     CollectionStatistics statistics_;
-    size_t minors_since_full_ = 0;
 };
 ```
 
@@ -290,25 +291,89 @@ limits and Python-visible statistics remain outside this stage.
 
 ### 10c. Enable generational scheduling
 
-- [ ] Activate separate pressure budgets and the selection table in
+- [x] Activate separate pressure budgets and the selection table in
   generational builds. Measure pauses, promotion volume, stable retention,
   old heap growth and store cost. Choose budgets and the initial minor limit
   from those measurements. Keep thresholds in the policy.
-- [ ] Enable Python generation selection and verify the intrinsic return
+- [x] Enable Python generation selection and verify the intrinsic return
   boundary, live aliases and weak-only cycles in both builds.
 
 Keep the existing integer validation, negative no-request behavior and zero
 return value. In generational mode, `gc.collect(0)` requests a minor.
 `gc.collect()` defaults to generation 2 and every positive generation requests
 a full collection. Full-only builds continue to collect fully for every
-nonnegative argument. Update the intrinsic docstring and
-[Python tests](../tests/python/test_gc.py) together. Promote a cycle first,
-drop its strong roots and check that an explicit minor leaves the old cycle
-alone while a subsequent full clears its weak reference. Isolate this test
-from independent pressure requests.
+nonnegative argument. The [Python tests](../tests/python/test_gc.py) cover
+integer subclasses, live aliases and young cycles. The
+[VM tests](../tests/test_thread_state.cpp) disable pressure, promote a
+cycle and drop its strong roots by returning from a helper frame. An
+explicit minor leaves the old cycle intact until a subsequent full
+collection clears the weak reference.
 
-A count is the initial policy. Consider promotion or growth-based thresholds
-only after measurement. The allocator and collector interfaces stay the same.
+#### Initial scheduling measurements
+
+Keep 4 MiB per budget and a limit of eight minors for the initial opt-in
+policy. In a local Release experiment with verification off, a temporary
+driver allocated about 144 MiB of floats per run. Each round cleared an old,
+preallocated list, retained a fraction of the new floats in it and polled
+on nursery pressure. It also allocated 32 KiB of dead stable handle slots
+per MiB of nursery. The driver coalesced an explicit full request with
+pressure to simulate shorter limits. Limit zero means full on every crossing.
+
+Medians of three runs with 4 MiB budgets follow. GC time sums measured
+collector intervals across the run. Peak growth is the largest increase
+in old occupancy over the warmed baseline sampled after a collection.
+
+| Retained | Promoted (MiB) | GC ms, limit 0 | GC ms, limit 4 | GC ms, limit 8 | Peak growth MiB, limit 4 / 8 |
+|---|---:|---:|---:|---:|---:|
+| 1% | 1.44 | 20.31 | 9.35 | 8.25 | 0.20 / 0.36 |
+| 10% | 14.40 | 27.66 | 16.80 | 15.53 | 2.00 / 3.60 |
+| 90% | 129.54 | 95.98 | 82.59 | 82.25 | 17.99 / 32.39 |
+
+At limit eight, mean minor/full times ranged from 0.18/0.61 ms at 1%
+to 2.12/3.54 ms at 90%. Peak additional stable occupancy was 1 MiB.
+The stable budget never triggered independently in this workload, so its
+4 MiB starting value retains the previous sweep threshold. At 10% survival,
+2, 4 and 8 MiB budgets took 15.90, 15.53 and 19.60 ms of GC time respectively.
+These runs support the 4 MiB starting point for low survival. High survival
+is the case to investigate for promotion-based escalation. Doubling the
+limit from four to eight there bought little time for the extra memory.
+
+The following [benchmark cases](../benchmark/bench_interpreter.cpp) gave
+median CPU times of 0.425 ms for global collectible writes, 0.542 ms for
+instance collectible writes and 3.950 ms for memory reclamation. These
+are whole workloads on one build. They do not isolate barrier overhead.
+The runner reported that it could not set thread affinity.
+
+```sh
+build-release/benchmark/bench_clovervm --benchmark_filter='BM_(GlobalCollectibleWrite|InstanceAttributeCollectibleWrite|MemoryReclamation)/100000' --benchmark_min_time=2s --benchmark_repetitions=3 --benchmark_counters_tabular=true
+```
+
+#### N-body and Mandelbrot
+
+At `5099d095` the median CPU time per invocation across ten Release
+repetitions per build was as follows. Verification was off. Run the
+following command in each build, then repeat in reverse build order.
+
+```sh
+build-release/benchmark/bench_clovervm --benchmark_filter='BM_(NBody/100000|Mandelbrot/100)$' --benchmark_min_time=2s --benchmark_repetitions=5 --benchmark_counters_tabular=true --benchmark_out_format=json
+```
+
+| Case | Full-only | Generational | CPython 3.15.2 | Generational throughput vs CPython |
+|---|---:|---:|---:|---:|
+| N-body/100000 | 310.88 ms | 237.56 ms | 278.72 ms | 1.173× |
+| Mandelbrot/100 | 14.12 ms | 14.23 ms | 12.25 ms | 0.861× |
+
+The common CPython baseline used ten timed batches of the same Python
+functions after warmup, with eight calls per batch for N-body and 160 for
+Mandelbrot. The short harness comparison counters varied between runs.
+Mandelbrot reversed direction between run orders.
+
+A separate instrumented run with verification on found that
+[Mandelbrot](../benchmark/mandelbrot.py) serviced one collection on return
+after allocating 65,155,904 young bytes. [N-body](../benchmark/nbody.py)
+serviced 244, peaking at 4,193,504 bytes between collections. The nursery
+budget requests work but cannot bound allocation between polls. Measuring
+the speed effect of polling loop backedges requires a separate experiment.
 
 ## Completed foundations and remaining audits
 

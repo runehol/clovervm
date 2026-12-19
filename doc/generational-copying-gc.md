@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Stage 10b.1 accounting based on `14ad7d8a` (2026-12-19) |
+| Validated against | Stage 10c at `5099d095` (2026-12-19) |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
 CloverVM introduces movement before generations. The

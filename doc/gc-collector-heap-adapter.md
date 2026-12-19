@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | One collector algorithm instantiated against a test heap and CloverVM |
 | Owning layers | `src/gc/` owns traversal and the CloverVM adapter; memory layouts own slot enumeration; tests own the synthetic heap |
-| Validated against | Stage 10b routing at `07e8b9e8` (2026-12-19) |
+| Validated against | Stage 10c at `5099d095` (2026-12-19) |
 | Supersedes | N/A |
 
 This expands the collector boundary in the
