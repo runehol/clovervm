@@ -663,12 +663,13 @@ namespace
         ASSERT_EQ(code_slab, SlabAllocator::from_object(live));
         auto *live_child = live->constant_table.front().value().as.ptr;
         auto *shape = construct_object<Shape>(
-            other, TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0,
-            0, 0, shape_flag(ShapeFlag::None), 0);
+            other, TValue<ClassObject>::from_oop(vm.object_class()), 0, 0, 0,
+            shape_flag(ShapeFlag::None), 0);
         shape->make_non_moving();
-        auto *next =
-            shape->derive_transition(thread, name, ShapeTransitionVerb::Add);
-        ASSERT_EQ(shape, next->get_previous_shape());
+        // Keep a nonempty transition vector to destroy, without an inverse
+        // edge from the VM heap into this isolated sweep selection.
+        shape->derive_transition(thread, name, ShapeTransitionVerb::Add,
+                                 descriptor_flag(DescriptorFlag::StableSlot));
 
         // The dead cycle crosses heaps and includes a dedicated mapping.
         auto *small = make_slots(stable, 1, HeapGenerationState::Old);
@@ -684,19 +685,14 @@ namespace
             TracingCollector collection(adapter);
             WeakRoot weak{dead};
             collection.add_weak_root(weak.unit());
-            // The transition target lives outside the stable heap. Repair
-            // its weak predecessor before destroying the transition vector.
-            collection.add_remembered_owner(next);
             HeapObject *root = live;
             collection.add_root(HeapReferenceSlot(&root));
             collection.drain();
             EXPECT_EQ(dead, weak.target);
-            EXPECT_EQ(shape, next->get_previous_shape());
             collection.finish();
             std::unordered_set<HeapObject *> pending{dead, shape, small, large};
             selected.sweep([&](char *slot) {
                 EXPECT_EQ(nullptr, weak.target);
-                EXPECT_EQ(nullptr, next->get_previous_shape());
                 EXPECT_TRUE(code_slab->is_participating_in_collection());
                 EXPECT_TRUE(pool.contains_active_address_for_testing(shape));
                 EXPECT_TRUE(pool.contains_active_address_for_testing(small));

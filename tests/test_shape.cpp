@@ -655,7 +655,6 @@ TEST(Shape, InstanceRootShapeCarriesPresentedClass)
     Shape *root_shape = cls->get_instance_root_shape();
     ASSERT_NE(nullptr, root_shape);
     EXPECT_EQ(cls, root_shape->get_class());
-    EXPECT_EQ(nullptr, root_shape->get_previous_shape());
     ASSERT_EQ(2u, root_shape->property_count());
     EXPECT_EQ(2u, root_shape->present_count());
     EXPECT_EQ(0u, root_shape->latent_count());
@@ -789,7 +788,7 @@ TEST(Shape, ShapeFlagsAreStoredOnShape)
         shape_flag(ShapeFlag::IsClassObject) | immutable_shape_flags();
 
     Shape *shape = context.thread()->make_internal_raw<Shape>(
-        TValue<ClassObject>::from_oop(cls), nullptr, 0, 0,
+        TValue<ClassObject>::from_oop(cls), 0, 0,
         ClassObject::class_inline_storage_slot_count, flags, 0);
 
     EXPECT_EQ(flags, shape->flags());
@@ -864,7 +863,6 @@ TEST(Shape, AddAndDeleteTransitionsAreCached)
     EXPECT_EQ(StorageKind::Inline,
               shape_with_ab->get_property_storage_location(3).kind);
     EXPECT_EQ(1, shape_with_ab->get_property_storage_location(3).physical_idx);
-    EXPECT_EQ(shape_with_a, shape_with_ab->get_previous_shape());
     EXPECT_EQ(2, shape_with_ab->get_next_slot_index());
 
     ASSERT_EQ(3u, shape_with_b->property_count());
@@ -875,7 +873,6 @@ TEST(Shape, AddAndDeleteTransitionsAreCached)
     EXPECT_STREQ(L"__dict__",
                  shape_with_b->get_property_name(1).extract()->data);
     EXPECT_STREQ(L"b", shape_with_b->get_property_name(2).extract()->data);
-    EXPECT_EQ(shape_with_ab, shape_with_b->get_previous_shape());
     EXPECT_EQ(2, shape_with_b->get_next_slot_index());
 }
 
@@ -1029,6 +1026,8 @@ TEST(Shape, StableSlotDeleteMovesDescriptorToLatentAndReAddReusesSlot)
     Shape *root_shape = cls->get_instance_root_shape();
     Shape *shape_with_a = root_shape->derive_transition(
         context.thread(), a_name, ShapeTransitionVerb::Add, flags);
+    EXPECT_EQ(nullptr, shape_with_a->lookup_transition(
+                           a_name, ShapeTransitionVerb::Delete));
     Shape *shape_without_a = shape_with_a->derive_transition(
         context.thread(), a_name, ShapeTransitionVerb::Delete);
 
@@ -1046,6 +1045,8 @@ TEST(Shape, StableSlotDeleteMovesDescriptorToLatentAndReAddReusesSlot)
 
     Shape *shape_with_a_again = shape_without_a->derive_transition(
         context.thread(), a_name, ShapeTransitionVerb::Add);
+    EXPECT_EQ(nullptr, shape_with_a_again->lookup_transition(
+                           a_name, ShapeTransitionVerb::Delete));
     DescriptorLookup present_lookup =
         shape_with_a_again->lookup_descriptor_including_latent(a_name);
     EXPECT_TRUE(present_lookup.is_present());

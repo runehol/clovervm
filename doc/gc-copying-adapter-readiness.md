@@ -389,7 +389,7 @@ Full stable tracing requires coverage of every live native reference and
 strong inline-cache edges. Movement additionally requires writable locations
 and reloading aliases after repair. Minor collections add a remembered-owner
 set covering strong and weak stores, including strong cache entries and
-weak shape predecessors. No generational barrier is needed for full tracing.
+shape transitions. No generational barrier is needed for full tracing.
 
 The isolated phase now separates collection membership (`is_selected()`) from
 allocation capability (`is_movable()`). Movability does not depend on the

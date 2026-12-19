@@ -186,8 +186,7 @@ TEST(StrongReferenceSlots, RewritesArrayBackingHandlesWithoutVisitingElements)
     EXPECT_EQ(7, original_remap.parameter_index_at(0));
 }
 
-TEST(StrongReferenceSlots,
-     ShapeIncludesLatentNamesAndTransitionsNotPreviousShape)
+TEST(StrongReferenceSlots, ShapeIncludesLatentNamesAndTransitions)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -209,7 +208,6 @@ TEST(StrongReferenceSlots,
         latent->derive_transition(thread, name, ShapeTransitionVerb::Add);
     Shape *new_successor(successor->clone_with_flags(successor->flags()));
     ASSERT_EQ(1u, latent->latent_count());
-    ASSERT_EQ(root, latent->get_previous_shape());
     expect_references(latent, {cls, name.extract(), name.extract(), successor});
 
     size_t rewrites = 0;
@@ -230,7 +228,6 @@ TEST(StrongReferenceSlots,
     EXPECT_EQ(new_successor,
               latent->lookup_transition(replacement, ShapeTransitionVerb::Add,
                                         descriptor_flag(DescriptorFlag::None)));
-    EXPECT_EQ(root, latent->get_previous_shape());
     EXPECT_EQ(name, root->get_property_name(0));
     EXPECT_EQ(name, successor->get_property_name(0));
 
@@ -244,4 +241,29 @@ TEST(StrongReferenceSlots,
             slot.rewrite_pointer(successor);
         }
     });
+}
+
+TEST(StrongReferenceSlots, InverseDeleteTargetIsWritable)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    auto name = context.vm().get_or_create_interned_string_value(L"x");
+    auto cls_name =
+        context.vm().get_or_create_interned_string_value(L"Inverse");
+    auto *cls = thread->make_internal_raw<ClassObject>(
+        thread, cls_name, 1, context.vm().object_class(),
+        NativeLayoutId::Instance);
+    Shape *root = cls->get_instance_root_shape();
+    Shape *child =
+        root->derive_transition(thread, name, ShapeTransitionVerb::Add);
+    Shape *replacement = root->clone_with_flags(root->flags());
+    ASSERT_EQ(root,
+              child->lookup_transition(name, ShapeTransitionVerb::Delete));
+    visit_strong_reference_slots(child, [&](HeapReferenceSlot slot) {
+        if(slot.load_pointer() == root)
+            slot.rewrite_pointer(replacement);
+    });
+    EXPECT_EQ(replacement,
+              child->lookup_transition(name, ShapeTransitionVerb::Delete));
 }

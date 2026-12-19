@@ -300,8 +300,8 @@ namespace cl
             large = child->make_internal_raw<RawArrayBacking>(DefaultSlabSize);
             large->bytes[DefaultSlabSize - 1] = 42;
             shape = child->make_internal_raw<Shape>(
-                TValue<ClassObject>::from_oop(vm.object_class()), nullptr, 0, 0,
-                0, shape_flag(ShapeFlag::None), 0);
+                TValue<ClassObject>::from_oop(vm.object_class()), 0, 0, 0,
+                shape_flag(ShapeFlag::None), 0);
             shape->derive_transition(
                 child, vm.get_or_create_interned_string_value(L"key"),
                 ShapeTransitionVerb::Add);

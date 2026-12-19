@@ -56,9 +56,8 @@ order for the remaining work.
 - [x] Separate managed-reference release from native resource destruction.
 - [x] Audit layout references and scan custom owned storage, including code,
   shapes and tagged compiled constants.
-- [x] Enumerate and repair individual weak units in tests, including shape
-  backlinks and the original isolated weak cache callbacks. Stage 8 replaces
-  the cache callbacks with strong scanning.
+- [x] Enumerate and repair individual weak units in tests. Strong scanning
+  has since superseded both the shape backlink and weak cache callbacks.
   [Stage details](#3-cover-custom-layouts-and-weak-references)
 
 ### Stage 4. Mutable roots and callback contracts
@@ -119,8 +118,7 @@ collection before stage 8 sweeps. A bare poll does not run the collector.
   both extents. Verify that shortening the scan loses the live value's mark.
   [Instance trace test](../tests/test_gc_mark_phase.cpp)
 - [x] Trace a shape's class, latent descriptor name and strong successor at a
-  committed poll. A weak backlink alone leaves the predecessor unmarked.
-  The forward transition retains its target.
+  committed poll. Explicit inverse transitions also retain their targets.
   [Shape transition trace test](../tests/test_gc_mark_phase.cpp)
 - [x] Trace a list after backing replacement. Verify the replacement's cell
   count and extents, mark both elements, and leave the retired backing
@@ -177,9 +175,8 @@ collection before stage 8 sweeps. A bare poll does not run the collector.
   stable owners. See the [root coverage audit](#stage-6-inspect-live-tracing-before-sweep).
 - [x] Scan all eight inline-cache families [strongly](../src/bytecode/code_object_strong_slots.h)
   from the first fill. Code objects expose no weak cache units.
-- [x] At committed safepoints with a test observer, finish deferred weak
-  repair after strong closure. Preserve a predecessor discovered later
-  through a strong transition, then clear the backlink when that path disappears.
+- [x] Historically verified deferred weak repair at committed safepoints
+  using shape backlinks. Strong inverse transitions supersede that fixture.
 - [x] Share native destruction with VM shutdown and verify retirement before
   slot reuse [across two isolated heaps](gc-stable-heap-and-weak-repair-gaps.md#8-finish-native-teardown-before-slot-reuse).
 - [x] At an explicit VM collection, retire dead objects across all heaps
@@ -451,7 +448,7 @@ Implement this stage in bounded slices:
   the backing objects. Shape exposes class, all descriptor names (including
   latent descriptors), and owned transition names and successors. JitCodeObject
   exposes only its tagged pool prefix. Active inline-cache fields now participate in strong
-  scanning. `Shape::previous_shape` remains weak. Visits cannot recurse,
+  scanning. Shape transition targets are strong. Visits cannot recurse,
   allocate managed objects, safepoint, execute Python or mutate container
   structure. The regression tests exercise ordinary
   lazy spans, custom enumeration, repeated aliases, external backing-handle
@@ -464,7 +461,7 @@ Implement this stage in bounded slices:
   late-only interface has been replaced by per-unit enumeration and callbacks.
   Early repair preserves unresolved references; after strong closure the
   resolver reports an unforwarded source as dead, without marking or
-  dereferencing dead inputs. Shape exposes its back-link as one unit.
+  dereferencing dead inputs.
   The earlier weak-cache experiment was superseded by strong tracing
   of managed cache fields in stage 8. The
   [Native Layout Reference Audit](native-layout-reference-audit.md) records
@@ -902,8 +899,7 @@ forwarding, remembered-owner buffers or generational write barriers are needed.
    [tracing cache contract](generational-copying-gc.md#inline-cache-references).
    Preserve lookup validity checks.
 2. **Repair.** Visit weak units on reachable owners. Finish deferred repair
-   after strong closure. Clear dead shape predecessors before destroying
-   targets. Full traversal finds these units without a store log.
+   after strong closure and before destroying targets.
 3. **Retire and publish.** Destroy dead constructed objects across all
    participating heaps before publishing any completed bitmap or returning
    empty slabs. Keep native destruction separate from managed-edge release.
@@ -1029,8 +1025,7 @@ from outside the nursery.
 - Wire owner recording for strong and weak stores into old, stable and
   immortal owners. Cover construction, ordinary members, raw pointers,
   backings, bulk copies, class and shape updates, handles, cache writes and
-  admitted generated stores. Cache references are strong. A store to
-  `Shape::previous_shape` records its owner without retaining the target.
+  admitted generated stores. Cache references and shape transitions are strong.
 - Define thread publication and handoff. Compare remembered coverage with
   an exhaustive scan of both edge kinds using test generations before
   enabling nursery allocation. Exercise overwritten stores, weak-only

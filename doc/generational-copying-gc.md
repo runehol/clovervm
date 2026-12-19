@@ -420,10 +420,19 @@ Generational barriers record the code object on strong stores to young targets.
 A live cache can retain a class or function graph until replacement or clearing.
 Unreachable cycles are collectible. A retained invalid validity cell must still
 cause a cache miss. Semantic invalidation remains independent of reclamation.
-`Shape::previous_shape` stays weak and uses the generic repair protocol.
 
 This contract applies from the first cache fill. It closes the former
 [RC lifetime defect](gc-stable-heap-and-weak-repair-gaps.md#1-deferred-rc-validity-cell-defect).
+
+## Shape transition ownership
+
+Every transition strongly traces its name and its explicit, non-null target.
+When adding a new ordinary property to an instance or module, install an
+inverse delete transition to the source shape. This is safe only for a fresh
+append with no descriptor flags. Reactivating a latent descriptor or deleting
+another property must preserve descriptor order through ordinary derivation.
+Clones start with no transitions. A live inverse edge retains the source graph
+and full tracing collects unreachable cycles.
 
 ## Generational Barriers and Minor Collection
 

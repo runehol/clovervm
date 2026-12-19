@@ -234,7 +234,7 @@ selects every stable heap it owns, including heaps retained after thread exit. I
 linked managed frames, published cells, native and persistent roots, and
 canonical builtin classes. With no copying inputs, `TracingCollector::finish()`
 drains the strong worklist and resolves deferred weak units. An optional
-observer sees the marks and repaired shape backlinks before retirement.
+observer sees the marks before retirement.
 Only a `Collection` request triggers `StableSpaces::sweep`. It destroys dead
 objects across all selected heaps before publishing any free slots.
 
@@ -457,13 +457,10 @@ and lifetime cutover remain separate review gates.
 The accepted [weak repair unit design](gc-weak-repair-units.md) specifies the
 tri-state resolver, borrowed address/callback API, early
 repair, exact-unit deferral, coordinated payload reset, and lifetime/registration
-contracts. The isolated collector implements this protocol; CloverVM layout
-hooks enumerate individual IC entries and Shape backlinks through the same
-compact unit representation. The [tracing cache contract](generational-copying-gc.md#inline-cache-references)
-replaces the isolated IC callbacks with strong writable slots at the lifetime
-cutover. Shape backlinks continue to use weak resolution. The later generational
-rollout requires one remembered-owner set for both kinds of edges. Runtime
-barriers remain unwired.
+contracts. The isolated collector implements this protocol. The VM uses
+strong slots for [inline caches](generational-copying-gc.md#inline-cache-references)
+and [shape transitions](generational-copying-gc.md#shape-transition-ownership).
+Generational collection uses one remembered-owner set for both edge kinds.
 
 ## Evacuation Implementation Stages
 
@@ -498,10 +495,9 @@ records the runtime cutover and remaining work.
    survival/death, partially resolved units, tagged/primitive fields, exact-once
    callbacks, and reset actions without whole-owner rescanning. Release test
    source storage only after strong and weak repair completes.
-4. **CloverVM weak-unit enumeration.** The shape predecessor is a weak
-   unit. Tests exercise early and late resolution with stable slot addresses.
-   The earlier cache experiment has been superseded. Active managed cache
-   fields now participate in strong traversal.
+4. **CloverVM weak-unit enumeration.** Isolated tests exercise early and
+   late resolution. Shape transitions and active managed cache fields
+   participate in strong traversal.
 5. **CloverVM copying adapter readiness.** Review real header/forwarding state,
    source classification, collector-only slab allocation, layout copy admission,
    forwarding-safe metadata, source lifetime, and bitmap removal boundaries.

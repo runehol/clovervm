@@ -15,41 +15,7 @@ namespace cl
         : name(_name), verb(_verb), descriptor_flags(_descriptor_flags),
           next_shape(_next_shape)
     {
-    }
-
-    namespace
-    {
-        gc::WeakRepairResult repair_shape_backlink(Shape *&previous,
-                                                   WeakResolver resolver)
-        {
-            if(previous == nullptr)
-            {
-                return gc::WeakRepairResult::Complete;
-            }
-            WeakResolution resolution = resolver(previous);
-            switch(resolution.state)
-            {
-                case gc::WeakState::Resolved:
-                    HeapReferenceSlot(&previous).rewrite_pointer(
-                        resolution.target);
-                    return gc::WeakRepairResult::Complete;
-                case gc::WeakState::Pending:
-                    return gc::WeakRepairResult::Pending;
-                case gc::WeakState::Dead:
-                    previous = nullptr;
-                    return gc::WeakRepairResult::Complete;
-            }
-            __builtin_unreachable();
-        }
-    }  // namespace
-
-    void Shape::visit_weak_reference_units(HeapObject *obj,
-                                           WeakUnitVisitor visitor)
-    {
-        assert(obj->native_layout_id() == native_layout);
-        Shape *shape = static_cast<Shape *>(obj);
-        visitor(
-            WeakRepairUnit::bind<repair_shape_backlink>(shape->previous_shape));
+        assert(next_shape.extract() != nullptr);
     }
 
     void Shape::destroy(HeapObject *obj)
@@ -59,13 +25,11 @@ namespace cl
         shape->~Shape();
     }
 
-    Shape::Shape(TValue<ClassObject> _class_value, Shape *_previous_shape,
-                 int32_t _next_slot_index, uint32_t _property_count,
-                 uint32_t _inline_slot_capacity, ShapeFlags _shape_flags,
-                 uint32_t _present_count)
-        : HeapObject(native_layout), previous_shape(_previous_shape),
-          next_slot_index(_next_slot_index), property_count_(_property_count),
-          present_count_(_present_count),
+    Shape::Shape(TValue<ClassObject> _class_value, int32_t _next_slot_index,
+                 uint32_t _property_count, uint32_t _inline_slot_capacity,
+                 ShapeFlags _shape_flags, uint32_t _present_count)
+        : HeapObject(native_layout), next_slot_index(_next_slot_index),
+          property_count_(_property_count), present_count_(_present_count),
           inline_slot_capacity(_inline_slot_capacity),
           shape_flags(_shape_flags), transitions(), class_value(_class_value)
     {
@@ -107,7 +71,7 @@ namespace cl
         ShapeFlags shape_flags)
     {
         Shape *shape = make_internal_raw<Shape>(
-            class_value, nullptr, next_slot_index, descriptor_count,
+            class_value, next_slot_index, descriptor_count,
             inline_slot_capacity, shape_flags, present_count);
         // GC-invariant: Minor GC requires fresh stable shapes to be remembered.
         shape->initialize_root_descriptors(descriptors, descriptor_count);
@@ -122,7 +86,7 @@ namespace cl
     {
         // GC-invariant: Immortal bootstrap shapes use interned names.
         Shape *shape = vm->make_immortal_internal_raw<Shape>(
-            class_value, nullptr, next_slot_index, descriptor_count,
+            class_value, next_slot_index, descriptor_count,
             inline_slot_capacity, shape_flags, present_count);
         shape->initialize_root_descriptors(descriptors, descriptor_count);
         return shape;
@@ -141,8 +105,6 @@ namespace cl
                 descriptors[descriptor_idx].info;
         }
     }
-
-    Shape *Shape::get_previous_shape() const { return previous_shape; }
 
     int32_t Shape::lookup_descriptor_index(TValue<String> name) const
     {
@@ -218,10 +180,7 @@ namespace cl
                transition.get_descriptor_flags() == descriptor_flags &&
                string_eq(name, transition.get_name()))
             {
-                if(Shape *target = transition.resolve_target(previous_shape))
-                {
-                    return target;
-                }
+                return transition.get_next_shape();
             }
         }
         return nullptr;
@@ -291,7 +250,7 @@ namespace cl
 
         // GC-invariant: Minor GC requires fresh stable shapes to be remembered.
         Shape *next_shape = make_internal_raw<Shape>(
-            class_value, this, next_slot_index_for_shape, next_property_count,
+            class_value, next_slot_index_for_shape, next_property_count,
             inline_slot_capacity, shape_flags, present_count_ + 1);
         uint32_t next_property_idx = 0;
         for(uint32_t property_idx = 0; property_idx < present_count_;
@@ -326,8 +285,9 @@ namespace cl
            !descriptor.is_latent() &&
            descriptor_flags == descriptor_flag(DescriptorFlag::None))
         {
-            next_shape->transitions.push_back(
-                Transition::delete_to_predecessor(name));
+            next_shape->transitions.emplace_back(
+                name, ShapeTransitionVerb::Delete,
+                descriptor_flag(DescriptorFlag::None), this);
         }
         return next_shape;
     }
@@ -345,7 +305,7 @@ namespace cl
             keep_latent ? property_count_ : property_count_ - 1;
         // GC-invariant: Minor GC requires fresh stable shapes to be remembered.
         Shape *next_shape = make_internal_raw<Shape>(
-            class_value, this, next_slot_index, next_property_count,
+            class_value, next_slot_index, next_property_count,
             inline_slot_capacity, shape_flags, present_count_ - 1);
         uint32_t next_property_idx = 0;
         for(uint32_t property_idx = 0; property_idx < present_count_;
@@ -386,8 +346,8 @@ namespace cl
         assert(valid_shape_flags(new_shape_flags));
         // GC-invariant: Minor GC requires fresh stable shapes to be remembered.
         Shape *cloned_shape = make_internal_raw<Shape>(
-            class_value, previous_shape, next_slot_index, property_count_,
-            inline_slot_capacity, new_shape_flags, present_count_);
+            class_value, next_slot_index, property_count_, inline_slot_capacity,
+            new_shape_flags, present_count_);
         for(uint32_t property_idx = 0; property_idx < property_count_;
             ++property_idx)
         {
@@ -404,8 +364,8 @@ namespace cl
         assert(!has_flag(ShapeFlag::IsImmutable));
         // GC-invariant: Minor GC requires fresh stable shapes to be remembered.
         Shape *cloned_shape = make_internal_raw<Shape>(
-            new_class, previous_shape, next_slot_index, property_count_,
-            inline_slot_capacity, shape_flags, present_count_);
+            new_class, next_slot_index, property_count_, inline_slot_capacity,
+            shape_flags, present_count_);
         for(uint32_t property_idx = 0; property_idx < property_count_;
             ++property_idx)
         {
