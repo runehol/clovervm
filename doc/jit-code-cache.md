@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Opaque aligned pool allocation, standard `mmap` and packed macOS AArch64 `MAP_JIT` backends, heap `JitCodeObject` ownership, and one-time `CodeObject` installation are complete; moving-GC rewriting and other platform backends are deferred |
+| Implementation | Opaque aligned pool allocation, standard `mmap` and packed macOS AArch64 `MAP_JIT` backends, heap `JitCodeObject` ownership, and one-time `CodeObject` installation are complete; the collector repairs tagged pool slots. Additional platform backends remain open |
 | Scope | Stable code and constant-pool allocation, PC-relative reachability, writable and executable views, publication, and initial code lifetime |
 | Owning layers | The code cache owns virtual-memory placement, page protection, writable and executable views, and storage lifetime; the machine-code emitter owns sizing, semantic pool layout, and encoding against addresses supplied by the cache; `JitCodeObject` records the resulting code, opaque pool slice, and tagged prefix |
-| Validated against | Working tree on 2026-07-28; focused code-cache and executable AArch64 tests plus the full debug `all check` suite |
+| Validated against | Code cache on 2026-07-28, minor collection of published constants at `b47c67f1` |
 | Supersedes | The contiguous code-plus-pool placement in `doc/jit-machine-code-emission.md` |
 
 This document defines how compiled code and its opaque constant pool receive
@@ -417,6 +417,11 @@ The emitter currently places a contiguous tagged `Value` segment first in the
 opaque pool and records its element count. `JitCodeObject` exposes the prefix
 as `std::span<Value>` so the collector can trace and rewrite those slots
 without decoding instructions. Bytes after the prefix are unscanned.
+The stable `JitCodeObject` owns these slots for barrier purposes. A minor
+can find a young constant through the remembered code object and rewrite
+the published slot. The [publication test](../tests/test_jit_code_object.cpp)
+checks that both the code object and the code-cache view see the promoted
+constant.
 
 `CodeObject` embeds a nullable `MemberHeapPtr<JitCodeObject>`. Compilation fully
 constructs the heap object after physical code-cache publication and then
@@ -425,9 +430,8 @@ currently non-atomic; generated code is not replaced or retired during
 bring-up.
 
 The compilation session and emitter hold plain copies of managed values.
-Keep compilation free of safepoints through publication until the
-[compiler root audit](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
-is complete. The session must outlive creation of the heap `JitCodeObject`,
+The [compiler root contract](generational-copying-gc-implementation.md#full-moving-collection)
+excludes safepoints through publication. The session must outlive creation of the heap `JitCodeObject`,
 whose tagged pool prefix is traced. Abandoning compilation discards the
 temporary storage without installing anything.
 
@@ -491,9 +495,8 @@ The current immortal lifetime policy is complete for bring-up. Reclamation,
 retirement, dependency tracking, and slice reuse are not current concerns and
 do not block the code cache.
 
-Moving-GC tracing and rewriting of the `JitCodeObject` pool, thread-safe
-installation, Linux dual RW/RX mappings, and policies for other platforms are
-explicitly deferred.
+Thread-safe installation, Linux dual RW/RX mappings and policies for other
+platforms remain deferred.
 
 Future choices must not leak virtual-memory or platform publication mechanics
 into the target assembler or fragment-layout algorithm.

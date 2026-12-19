@@ -226,7 +226,7 @@ TEST(Dict, SemanticApiPopItemIfPresentDistinguishesNoneFromMissing)
     ThreadState::ActivationScope activation_scope(thread);
     StackRoot<TValue<Dict>> dict(thread,
                                  thread->make_object_value<Dict>(thread));
-    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
+    context.vm().request_collection(cl::CollectionKind::Full);
 
     ASSERT_FALSE(dict.extract()
                      ->set_item(thread, Value::from_smi(1), Value::None())
@@ -251,7 +251,7 @@ TEST(Dict, SemanticApiSetdefaultWithPresenceReportsInsertionAndHit)
     ThreadState::ActivationScope activation_scope(thread);
     StackRoot<TValue<Dict>> dict(thread,
                                  thread->make_object_value<Dict>(thread));
-    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
+    context.vm().request_collection(cl::CollectionKind::Full);
 
     Dict::SetDefaultResult inserted =
         dict.extract()
@@ -278,7 +278,7 @@ TEST(Dict, SemanticApiGetItemIfPresentPropagatesHashFailure)
     ThreadState::ActivationScope activation_scope(thread);
     StackRoot<TValue<Dict>> dict(thread,
                                  thread->make_object_value<Dict>(thread));
-    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
+    context.vm().request_collection(cl::CollectionKind::Full);
     Value bad_hash_key = context.run_file(L"class BadHash:\n"
                                           L"    def __hash__(self):\n"
                                           L"        return 'bad'\n"
@@ -1026,7 +1026,7 @@ namespace
                             CodeObject *, uint32_t, const PublishedFrameState &)
         {
             if(!thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             auto &state = *static_cast<InsertionRootObservation *>(opaque);
             // The original addresses are valid only before the first
@@ -1140,7 +1140,7 @@ d = {key: original}
             auto &state = *static_cast<Rewrite *>(opaque);
             if(state.done ||
                !thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             Tuple *cells = state.inputs.extract();
             if(!cells->item_unchecked(0).get_ptr<Dict>()->empty())
@@ -1283,7 +1283,7 @@ first = First()
             auto &state = *static_cast<Rewrite *>(opaque);
             if(state.done ||
                !thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             state.receiver = state.inputs.extract()->item_unchecked(1);
             state.key = state.inputs.extract()->item_unchecked(2);
@@ -1460,6 +1460,7 @@ TEST(Dict, PublicLookupRestartsAfterEqualityInsertionResize)
 {
     test::VmTestContext context;
 
+    context.vm().set_fire_every_safepoint_for_testing(true);
     EXPECT_EQ(Value::from_smi(99),
               context.run_file(L"d = {}\n"
                                L"mutated = False\n"
@@ -2216,7 +2217,7 @@ namespace
             auto &state = *static_cast<BulkOperands *>(opaque);
             if(state.rewritten ||
                !thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             state.first = state.inputs.extract()->item_unchecked(2);
             state.second = state.inputs.extract()->item_unchecked(3);
@@ -2955,7 +2956,7 @@ TEST(Dict, PublicSetItemRevalidatesTombstoneFilledDuringEquality)
                                L"d[stored] == 'stored'\n"));
 }
 
-TEST(Dict, SetItemOverwritesExistingValue)
+TEST(Dict, EqualStringOverwriteKeepsOriginalKeyUntilDeletion)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -2966,12 +2967,47 @@ TEST(Dict, SetItemOverwritesExistingValue)
     StackRoot<TValue<String>> key(thread,
                                   thread->make_object_value<String>(L"shared"));
 
+    StackRoot<TValue<String>> equal(
+        thread, thread->make_object_value<String>(L"shared"));
+    ASSERT_NE(key.raw_value(), equal.raw_value());
     set_dict_item(thread, dict.extract(), key.raw_value(), Value::from_smi(1));
-    set_dict_item(thread, dict.extract(), key.raw_value(), Value::from_smi(99));
+    set_dict_item(thread, dict.extract(), equal.raw_value(),
+                  Value::from_smi(99));
 
-    EXPECT_EQ(1u, dict.extract()->size());
+    ASSERT_EQ(1u, dict.extract()->size());
+    EXPECT_EQ(key.raw_value(), (*dict.extract()->begin()).key);
     EXPECT_EQ(Value::from_smi(99),
               get_dict_item(thread, dict.extract(), key.raw_value()));
+    // The same probe now finds a tombstone. Reinsert the new key and hash.
+    ASSERT_EQ(Value::None(),
+              del_dict_item(thread, dict.extract(), key.raw_value()));
+    set_dict_item(thread, dict.extract(), equal.raw_value(),
+                  Value::from_smi(7));
+    ASSERT_EQ(1u, dict.extract()->size());
+    EXPECT_EQ(equal.raw_value(), (*dict.extract()->begin()).key);
+    EXPECT_EQ(Value::from_smi(7),
+              get_dict_item(thread, dict.extract(), key.raw_value()));
+}
+
+TEST(Dict, OverwriteKeepsYoungValuesAliveAcrossMinorCollections)
+{
+    test::VmTestContext context;
+    context.vm().set_allocation_budget_for_testing(0);
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+import gc
+strings = {"key": None}
+general = {42: None}
+gc.collect()
+def replace(n):
+    strings["key"] = [n]
+    general[42] = [n + 1]
+replace(1)
+gc.collect(0)
+assert strings["key"][0] == 1 and general[42][0] == 2
+replace(3)
+gc.collect(0)
+strings["key"][0] == 3 and general[42][0] == 4
+)"));
 }
 
 TEST(Dict, SetItemOverwriteWithSameObjectPreservesIdentity)

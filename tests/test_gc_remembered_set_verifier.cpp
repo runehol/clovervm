@@ -1,7 +1,8 @@
+#include "builtin_types/float.h"
 #include "builtin_types/weak_reference.h"
+#include "gc/graph_marker.h"
 #include "gc/remembered_set.h"
 #include "gc/remembered_set_verifier.h"
-#include "gc/strong_marker.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_construction.h"
 #include "memory/root.h"
@@ -45,8 +46,7 @@ namespace
             ".*Old.*RawArrayBacking .*Young");
     }
 
-    TEST(RememberedSetVerifierDeathTest,
-         InspectsWeakTargetsWithoutTracingOrRepair)
+    TEST(RememberedSetVerifierDeathTest, VisitsWeakTargetsWithoutRepair)
     {
         test::VmTestContext context;
         auto *thread = context.thread();
@@ -70,13 +70,58 @@ namespace
         context.vm().visit_remembered_sets([&](const RememberedSet &set) {
             verifier.add_remembered_set(set);
         });
-        StrongMarker marker(verifier);
+        GraphMarker marker(verifier);
         marker.add_root_object(ref);
         marker.drain();
-        EXPECT_TRUE(verifier.try_mark(target));
+        EXPECT_FALSE(verifier.try_mark(target));
         EXPECT_EQ(ref->dereference().as.ptr, target);
         EXPECT_EQ(target->generation_state(), HeapGenerationState::Young);
         EXPECT_EQ(ref->generation_state(), HeapGenerationState::OldRemembered);
+    }
+
+    TEST(RememberedSetVerifierDeathTest, ChecksStrongStoresBehindWeakEdges)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        auto *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        auto *cls = thread->make_internal_raw<ClassObject>(
+            thread, vm.get_or_create_interned_string_value(L"Target"), 2,
+            vm.object_class(), NativeLayoutId::Instance);
+        StackHeapRoot<Instance> target(
+            thread, thread->make_internal_raw<Instance>(cls));
+        StackHeapRoot<WeakReference> ref(
+            thread, thread->make_object_raw<WeakReference>(target.get()));
+        auto child = vm.get_or_create_interned_string_value(L"child");
+        auto back = vm.get_or_create_interned_string_value(L"back");
+        ASSERT_TRUE(target->add_own_property(thread, child, Value::None()));
+        ASSERT_TRUE(
+            target->add_own_property(thread, back, Value::from_oop(ref.get())));
+        ASSERT_TRUE(context.collect_at_safepoint());
+
+        // The only path to the old owner now crosses a weak edge. The
+        // owner's strong back edge must not restart the verifier's walk.
+        auto *owner = target.get();
+        target = nullptr;
+        ASSERT_EQ(Value::from_oop(owner), ref->dereference());
+        ASSERT_EQ(HeapGenerationState::Old, owner->generation_state());
+        ASSERT_EQ(2u, owner->property_slot_count());
+        auto young = thread->make_object_value<Float>(1.5);
+        EXPECT_DEATH(
+            {
+                // Deliberately bypass the barrier on the first inline slot.
+                owner->inline_slot_base()[0] = young.raw_value();
+                context.collect_at_safepoint();
+            },
+            "unremembered strong edge from Instance .*Old.*Float .*Young");
+
+        ASSERT_TRUE(
+            owner->set_existing_own_property(thread, child, young.raw_value())
+                .value());
+        EXPECT_EQ(HeapGenerationState::OldRemembered,
+                  owner->generation_state());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_EQ(Value::None(), ref->dereference());
     }
 
     TEST(RememberedSetVerifierTest, SharedCycleAndConservativeRecords)
@@ -106,7 +151,7 @@ namespace
         RememberedSetVerifier verifier;
         verifier.add_remembered_set(a);
         verifier.add_remembered_set(b);
-        StrongMarker marker(verifier);
+        GraphMarker marker(verifier);
         marker.add_root_object(first);
         marker.drain();
         EXPECT_FALSE(verifier.try_mark(second));

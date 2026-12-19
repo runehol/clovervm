@@ -776,6 +776,7 @@ namespace cl::jit
                 return;
 
             case Bytecode::Jump:
+            case Bytecode::LoopJump:
                 {
                     assert(bytecode_block.successors().size() == 1);
                     BlockEdge *edge = make_state_edge(
@@ -787,7 +788,9 @@ namespace cl::jit
                 }
 
             case Bytecode::JumpIfTrue:
+            case Bytecode::LoopJumpIfTrue:
             case Bytecode::JumpIfFalse:
+            case Bytecode::LoopJumpIfFalse:
                 {
                     assert(inputs.size() == 1);
                     assert(bytecode_block.successors().size() == 2);
@@ -799,7 +802,9 @@ namespace cl::jit
                         TaggedValueClass::any_inline(), state);
 
                     bool jump_if_true =
-                        instruction.semantic_opcode() == Bytecode::JumpIfTrue;
+                        instruction.semantic_opcode() == Bytecode::JumpIfTrue ||
+                        instruction.semantic_opcode() ==
+                            Bytecode::LoopJumpIfTrue;
                     size_t true_successor = jump_if_true ? 1 : 0;
                     size_t false_successor = jump_if_true ? 0 : 1;
                     BlockEdge *true_edge = make_state_edge(

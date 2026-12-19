@@ -956,20 +956,21 @@ template <> struct fmt::formatter<cl::CodeObject>
                 break;
 
             case cl::Bytecode::JumpIfTrue:
+            case cl::Bytecode::LoopJumpIfTrue:
             case cl::Bytecode::JumpIfFalse:
+            case cl::Bytecode::LoopJumpIfFalse:
                 fmt::format_to(out, " ");
                 disassemble_operator_cache(code_obj, out, pc++);
                 assert(cl::Bytecode(code_obj.code[pc]) ==
-                       (cl::Bytecode(code_obj.code[pc - 2]) ==
-                                cl::Bytecode::JumpIfTrue
-                            ? cl::Bytecode::FinishJumpIfTrue
-                            : cl::Bytecode::FinishJumpIfFalse));
+                       cl::conditional_jump_continuation(
+                           cl::Bytecode(code_obj.code[pc - 2])));
                 ++pc;
                 fmt::format_to(out, ", ");
                 disassemble_jump_target(code_obj, out, pc);
                 pc += 2;
                 break;
             case cl::Bytecode::Jump:
+            case cl::Bytecode::LoopJump:
             case cl::Bytecode::FinishJumpIfTrue:
             case cl::Bytecode::FinishJumpIfFalse:
                 fmt::format_to(out, " ");

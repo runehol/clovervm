@@ -6,6 +6,7 @@
 #include <absl/functional/function_ref.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace cl
@@ -45,7 +46,8 @@ namespace cl
         visit_mutable_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
 
         // Publish participating slabs after all dead slots have been retired.
-        void apply_sweep();
+        // Return the number of bytes retired by this sweep.
+        uint64_t apply_sweep();
 
     private:
         NOINLINE char *allocate_slow();

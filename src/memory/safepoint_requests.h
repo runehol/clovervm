@@ -13,8 +13,16 @@ namespace cl
 {
     enum class SafepointAction : uint8_t
     {
-        Collection,
+        AllocationPressure,
+        ExplicitMinorCollection,
+        ExplicitFullCollection,
         Count
+    };
+
+    enum class CollectionKind : uint8_t
+    {
+        Minor,
+        Full
     };
 
     class SafepointRequests

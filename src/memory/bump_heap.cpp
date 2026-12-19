@@ -14,7 +14,7 @@ namespace cl
     BumpHeap::BumpHeap(SlabPool &pool, size_t allocation_offset,
                        AllocationPressure *pressure)
         : pool(&pool), allocation_offset(allocation_offset), pressure(pressure),
-          current_slab(initialize_slab(pool.acquire_slab()))
+          current_slab(initialize_slab(pool.acquire_slab(), pressure))
     {
     }
 
@@ -44,16 +44,28 @@ namespace cl
             std::exchange(other.bytes_reserved_outside_current_slab, 0);
     }
 
-    void BumpHeap::release_slabs() noexcept
+    void BumpHeap::release_slabs() noexcept { clear_slabs(nullptr); }
+
+    void BumpHeap::clear_slabs(SlabAllocator *retain) noexcept
     {
         for(SlabAllocator *slab: slabs)
         {
             slab->bump_deinitialize();
-            pool->return_empty_slab(slab);
+            if(slab != retain)
+                pool->return_empty_slab(slab);
         }
         slabs.clear();
         current_slab = nullptr;
         bytes_reserved_outside_current_slab = 0;
+    }
+
+    void BumpHeap::reset_after_collection()
+    {
+        assert(pool && current_slab);
+        // Dedicated mappings never replace the ordinary allocation cursor.
+        SlabAllocator *cursor = current_slab;
+        clear_slabs(cursor);
+        current_slab = initialize_slab(cursor, nullptr);
     }
 
     void BumpHeap::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
@@ -64,12 +76,13 @@ namespace cl
         }
     }
 
-    SlabAllocator *BumpHeap::initialize_slab(SlabAllocator *slab)
+    SlabAllocator *BumpHeap::initialize_slab(SlabAllocator *slab,
+                                             AllocationPressure *charge)
     {
         slab->initialize(SlabMode::Bump, allocation_offset);
         slabs.push_back(slab);
-        if(pressure != nullptr)
-            pressure->account(slab->size());
+        if(charge != nullptr)
+            charge->account(slab->size());
         return slab;
     }
 
@@ -88,14 +101,14 @@ namespace cl
             }
 
             slab = initialize_slab(
-                pool->acquire_slab(allocation_offset + aligned_size));
+                pool->acquire_slab(allocation_offset + aligned_size), pressure);
             bytes_reserved_outside_current_slab += aligned_size;
         }
         else
         {
             bytes_reserved_outside_current_slab +=
                 current_slab->bump_bytes_reserved();
-            current_slab = initialize_slab(pool->acquire_slab());
+            current_slab = initialize_slab(pool->acquire_slab(), pressure);
             slab = current_slab;
         }
 

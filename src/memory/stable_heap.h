@@ -10,6 +10,7 @@
 #include <bit>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace cl
@@ -26,6 +27,13 @@ namespace cl
         StableHeap(const StableHeap &) = delete;
         StableHeap &operator=(const StableHeap &) = delete;
 
+        // Count occupied strides, including slots reused after a sweep.
+        uint64_t allocated_bytes() const { return allocated_bytes_; }
+        uint64_t bytes_used() const
+        {
+            return allocated_bytes_ - retired_bytes_;
+        }
+
         // The extent is positive and includes the object header.
         char *allocate(size_t allocated_bytes)
         {
@@ -36,7 +44,9 @@ namespace cl
             }
             size_t extent = std::max(allocated_bytes, MinStride);
             size_t index = std::bit_width(extent - 1) - MinStrideShift;
-            return classes[index].allocate();
+            char *slot = classes[index].allocate();
+            allocated_bytes_ += MinStride << index;
+            return slot;
         }
 
         void visit_slabs(
@@ -58,6 +68,8 @@ namespace cl
 
         NOINLINE char *allocate_oversized(size_t allocated_bytes);
 
+        uint64_t allocated_bytes_ = 0;
+        uint64_t retired_bytes_ = 0;
         SlabPool &pool;
         AllocationPressure *pressure;
         std::array<StableSizeClass, ClassCount> classes;

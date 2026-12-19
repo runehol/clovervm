@@ -297,6 +297,11 @@ CL_BYTECODE(JumpIfFalse, OperatorCacheContinuationRelativeJump, ConditionalJump,
             ConditionalTruthiness)
 CL_BYTECODE(FinishJumpIfFalse, RelativeJump, ConditionalJump,
             ConditionalTruthinessContinuation)
+CL_BYTECODE(LoopJump, RelativeJump, UnconditionalJump, None)
+CL_BYTECODE(LoopJumpIfTrue, OperatorCacheContinuationRelativeJump, ConditionalJump,
+            ConditionalTruthiness)
+CL_BYTECODE(LoopJumpIfFalse, OperatorCacheContinuationRelativeJump, ConditionalJump,
+            ConditionalTruthiness)
 CL_BYTECODE(JumpIfEqualSmi, Smi8RelativeJump, ConditionalJump, None)
 
 CL_BYTECODE(MakeCell, Register, Sequential, None)

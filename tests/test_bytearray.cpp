@@ -90,7 +90,7 @@ TEST(ByteArray, SynchronousWritableBorrowPreservesLengthAndUnwrittenSuffix)
     FileResult read{};
     // Pending collection is deliberately left pending throughout the native
     // borrow; neither the borrow nor platform read enters a safepoint.
-    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
+    context.vm().request_collection(cl::CollectionKind::Full);
     with_bytearray_writable_bytes(context.thread(), owner.value(),
                                   [&](std::span<uint8_t> bytes) noexcept {
                                       read = platform_file_read(descriptors[0],
@@ -140,8 +140,7 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
         backing_address = source.extract()->view().data();
         iterator = thread->make_object_value<ByteArrayIterator>(source.value())
                        .raw_value();
-        context.vm().safepoint_requests().request(
-            cl::SafepointAction::Collection);
+        context.vm().request_collection(cl::CollectionKind::Full);
         EXPECT_EQ(Value::from_smi(7), thread->call_clovervm_method(
                                           iterator.raw_value(), next_name));
         // Returning the last item is not yet exhaustion.
@@ -162,7 +161,7 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
         thread->clear_pending_exception();
     }
     ASSERT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
-    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
+    context.vm().request_collection(cl::CollectionKind::Full);
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());
     thread->clear_pending_exception();
@@ -255,7 +254,7 @@ TEST(ByteArray, SliceAssignmentRootsIndexAcrossIterableCollection)
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
            uint32_t, const PublishedFrameState &) {
             if(!thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 HeapObject *object = slot.load_pointer();

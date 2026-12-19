@@ -488,6 +488,13 @@ namespace cl::gc::test
             return marked_.contains(object);
         }
 
+        // The mark-only oracle follows the same strong edges as tracing.
+        template <typename Visitor>
+        void visit_reference_slots(Object *object, Visitor &&visitor)
+        {
+            visit_strong_slots(object, std::forward<Visitor>(visitor));
+        }
+
         template <typename Visitor>
         void visit_strong_slots(Object *object, Visitor &&visitor)
         {

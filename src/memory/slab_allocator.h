@@ -26,6 +26,12 @@ namespace cl
         Empty,
     };
 
+    struct StableSweepResult
+    {
+        StableSlabOccupancy occupancy;
+        size_t retired_bytes;
+    };
+
     class SlabAllocator
     {
     public:
@@ -171,7 +177,7 @@ namespace cl
         }
 
         // The caller has retired every allocated slot marked free in scratch.
-        StableSlabOccupancy stable_apply_sweep();
+        StableSweepResult stable_apply_sweep();
 
     private:
         void initialize_stable(size_t offset, size_t stride);

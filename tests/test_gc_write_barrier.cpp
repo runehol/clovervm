@@ -76,16 +76,12 @@ namespace
 
     void expect_record(ThreadState *thread, HeapObject *owner)
     {
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         EXPECT_EQ(owner->generation_state(),
                   HeapGenerationState::OldRemembered);
         int count = 0;
         thread->remembered_set().for_each_owner(
             [&](HeapObject *entry) { count += entry == owner; });
         EXPECT_EQ(count, 1);
-#else
-        EXPECT_EQ(owner->generation_state(), HeapGenerationState::Old);
-#endif
     }
 
     TEST(WriteBarrier, InlineCacheFillsRememberTheCaller)
@@ -174,6 +170,31 @@ def negate(x): return -x
         EXPECT_EQ(child.generation_state(), HeapGenerationState::Young);
     }
 
+    TEST(WriteBarrier, PredicateOnlyRequestsUnrememberedOldToYoungStores)
+    {
+        Node owner;
+        test::VmTestContext context;
+        auto *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        StackHeapRoot<Float> old_child(thread,
+                                       thread->make_object_raw<Float>(3.5));
+        ASSERT_TRUE(context.collect_at_safepoint());
+        auto child = Value::from_oop(thread->make_object_raw<Float>(1.5));
+        EXPECT_FALSE(needs_write_barrier(&owner, child));
+        owner.set_generation_state(HeapGenerationState::Old);
+        EXPECT_FALSE(
+            needs_write_barrier(&owner, Value::from_oop(old_child.get())));
+        EXPECT_FALSE(needs_write_barrier(&owner, Value::from_smi(1)));
+        EXPECT_FALSE(needs_write_barrier(
+            &owner, Value::from_oop(
+                        context.vm().make_immortal_object_raw<Float>(2.5))));
+        EXPECT_TRUE(needs_write_barrier(&owner, child));
+        EXPECT_EQ(owner.generation_state(), HeapGenerationState::Old);
+        ensure_write_barrier(thread, &owner);
+        EXPECT_FALSE(needs_write_barrier(&owner, child));
+        expect_record(thread, &owner);
+    }
+
     TEST(WriteBarrier, StrategiesRecordOnceAndStoreOnce)
     {
         check_stores<BarrierStrategy::OwnerFirst>();
@@ -196,9 +217,7 @@ def negate(x): return -x
         barrier_store<BarrierStrategy::OwnerOnly>(
             thread, &other, &Node::payload, Value::True());
         expect_record(thread, &other);
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         EXPECT_TRUE(second->remembered_set().empty());
-#endif
     }
 
     struct Embedded

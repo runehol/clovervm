@@ -277,10 +277,24 @@ namespace cl
             entries.emplace_back(thread, this, key, value, hash);
             ++n_valid_entries;
         }
+        [[nodiscard]] bool try_write_existing(int32_t entry_idx, Value value)
+        {
+            assert(entry_idx >= 0 &&
+                   static_cast<size_t>(entry_idx) < entries.size());
+            assert(entries[entry_idx].valid());
+            return entries.try_write_value_member(
+                static_cast<size_t>(entry_idx), &Entry::value, value);
+        }
+        void write_existing_slow(ThreadState *thread, int32_t entry_idx,
+                                 Value value)
+        {
+            entries.write_value_member_slow(
+                thread, static_cast<size_t>(entry_idx), &Entry::value, value);
+        }
         void write_existing(ThreadState *thread, int32_t entry_idx, Value value)
         {
-            entries.write_value_member(thread, static_cast<size_t>(entry_idx),
-                                       &Entry::value, value);
+            if(!try_write_existing(entry_idx, value))
+                write_existing_slow(thread, entry_idx, value);
         }
         void copy_stored_entry(ThreadState *thread, Value key, Value value,
                                TValue<SMI> hash)
@@ -531,13 +545,15 @@ namespace cl
             }
             dict->write_new_at_slot(thread, write_idx, hash, key, value);
         }
-        static void overwrite_entry(ThreadState *thread, Dict *dict,
-                                    int32_t entry_idx, Value value)
+        [[nodiscard]] static bool
+        try_overwrite_entry(Dict *dict, int32_t entry_idx, Value value)
         {
-            assert(entry_idx >= 0 &&
-                   static_cast<size_t>(entry_idx) < dict->entries.size());
-            assert(dict->entries[entry_idx].valid());
-            dict->write_existing(thread, entry_idx, value);
+            return dict->try_write_existing(entry_idx, value);
+        }
+        static void overwrite_entry_slow(ThreadState *thread, Dict *dict,
+                                         int32_t entry_idx, Value value)
+        {
+            dict->write_existing_slow(thread, entry_idx, value);
         }
         static void delete_entry(ThreadState *thread, Dict *dict,
                                  size_t hash_idx)

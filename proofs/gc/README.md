@@ -10,8 +10,7 @@
 | Validated against | Lean 4.35.0; C++ `StrongClosure` and `Evacuation` at `33cb9cf6` (2026-11-01) |
 | Supersedes | N/A |
 
-This is a separate Lean project for the proof slices described in the
-[GC implementation plan](../../doc/generational-copying-gc-implementation-plan.md#lean-model-and-proof-obligations).
+This separate Lean project models the [copying collector](../../doc/generational-copying-gc-implementation.md#lean-model).
 It does not change the VM or participate in its CMake build.
 
 ## Build and Read
@@ -727,7 +726,7 @@ logical axioms are not assumptions about the collector's behavior.
 
 ## Correspondence and Limits
 
-| Lean model | C++ counterpart in `src/gc/strong_marker.h` |
+| Lean model | C++ counterpart in `src/gc/graph_marker.h` |
 |---|---|
 | `discover` membership check and mark insertion | Adapter `try_mark` |
 | Append a newly marked object to `pending` | `pending_.push_back` |

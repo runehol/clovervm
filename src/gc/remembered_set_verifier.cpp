@@ -55,15 +55,4 @@ namespace cl::gc
                 edge == Edge::Strong ? "strong" : "weak", layout_name(owner),
                 fmt::ptr(owner), layout_name(target), fmt::ptr(target)));
     }
-
-    void RememberedSetVerifier::verify_weak_references(Object *owner)
-    {
-        visit_weak_reference_units(owner, [&](cl::WeakRepairUnit unit) {
-            // Pending leaves each weak target untouched and unmarked.
-            unit.try_repair([&](Object *target) {
-                check_edge(owner, target, Edge::Weak);
-                return cl::WeakResolution::pending();
-            });
-        });
-    }
 }  // namespace cl::gc

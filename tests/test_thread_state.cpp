@@ -1,18 +1,17 @@
 #include "bytecode/code_object_builder.h"
+#include "gc/collection_policy.h"
 #include "gc_test_helpers.h"
 #include "memory/root.h"
 #include "test_helpers.h"
 
+#include "api/extension_handle.h"
 #include "builtin_types/bigint.h"
 #include "builtin_types/float.h"
 #include "builtin_types/list.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
-#include "api/extension_handle.h"
 #include "gc/remembered_set.h"
-#endif
 #include "import_system/module_global.h"
 #include "memory/safepoint_requests.h"
 #include "object_model/class_object.h"
@@ -27,6 +26,8 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
+#include <chrono>
 #include <thread>
 #include <type_traits>
 
@@ -101,8 +102,8 @@ namespace cl
         vm.clear_safepoint_request();
         vm.set_allocation_budget_for_testing(DefaultSlabSize);
         auto &child = vm.make_new_thread()->young_heap_for_testing();
-        EXPECT_TRUE(
-            vm.safepoint_requests().requested(SafepointAction::Collection));
+        EXPECT_TRUE(vm.safepoint_requests().requested(
+            SafepointAction::AllocationPressure));
         EXPECT_NE(&parent, &child);
         EXPECT_NE(&parent, &vm.old_heap_for_testing());
         EXPECT_NE(&child, &vm.old_heap_for_testing());
@@ -116,7 +117,6 @@ namespace cl
         EXPECT_NE(slot, parent.allocate(1));
     }
 
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
     TEST(ThreadState, RememberedSetsOutliveTheirThreads)
     {
         VirtualMachine vm;
@@ -273,7 +273,150 @@ namespace cl
         vm.pop_thread_for_testing();
         // RememberedSet destruction asserts that shutdown emptied every set.
     }
-#endif
+
+    TEST(CollectionPolicy, StableChargesSurviveMinorsAndTakePrecedence)
+    {
+        SafepointRequests requests;
+        gc::CollectionPolicy policy(requests);
+        policy.set_allocation_budget_for_testing(100);
+        for(int round = 0; round < 2; ++round)
+        {
+            policy.stable_pressure().account(99);
+            policy.nursery_pressure().account(99);
+            EXPECT_FALSE(requests.pending());
+            policy.nursery_pressure().account(1);
+            EXPECT_EQ(CollectionKind::Minor, policy.select(requests));
+            requests.clear();
+            policy.completed({CollectionKind::Minor});
+            policy.nursery_pressure().account(99);
+            EXPECT_FALSE(requests.pending());
+            if(round == 0)
+                policy.nursery_pressure().account(1);
+            policy.stable_pressure().account(1);
+            EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+            if(round == 1)
+                policy.nursery_pressure().account(1);
+            EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+            requests.clear();
+            policy.completed({CollectionKind::Full});
+        }
+    }
+
+    TEST(CollectionPolicy, OnlyPressureEscalatesAtMinorLimit)
+    {
+        SafepointRequests requests;
+        gc::CollectionPolicy policy(requests);
+        policy.set_allocation_budget_for_testing(1);
+        for(unsigned i = 0; i < 8; ++i)
+        {
+            policy.nursery_pressure().account(1);
+            EXPECT_EQ(CollectionKind::Minor, policy.select(requests));
+            requests.clear();
+            policy.completed({CollectionKind::Minor});
+        }
+        requests.request(SafepointAction::ExplicitMinorCollection);
+        EXPECT_EQ(CollectionKind::Minor, policy.select(requests));
+        policy.nursery_pressure().account(1);
+        EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+        requests.clear();
+        policy.completed({CollectionKind::Full});
+        policy.nursery_pressure().account(1);
+        EXPECT_EQ(CollectionKind::Minor, policy.select(requests));
+    }
+
+    TEST(CollectionPolicy, AccumulatesIntervalsByCompletedKind)
+    {
+        using namespace std::chrono_literals;
+        SafepointRequests requests;
+        gc::CollectionPolicy policy(requests);
+        const auto &stats = policy.statistics();
+        EXPECT_FALSE(stats.latest);
+        policy.completed({.kind = CollectionKind::Minor,
+                          .young_allocated_bytes = 80,
+                          .promoted_bytes = 16,
+                          .mutator_duration = 30ns,
+                          .collection_duration = 5ns});
+        policy.completed({.kind = CollectionKind::Full,
+                          .young_allocated_bytes = 48,
+                          .stable_allocated_bytes = 64,
+                          .promoted_bytes = 32,
+                          .old_copied_bytes = 16,
+                          .mutator_duration = 60ns,
+                          .collection_duration = 15ns});
+        EXPECT_EQ(2u, stats.total.count);
+        EXPECT_EQ(128u, stats.total.young_allocated_bytes);
+        EXPECT_EQ(64u, stats.total.stable_allocated_bytes);
+        EXPECT_EQ(48u, stats.total.promoted_bytes);
+        EXPECT_EQ(16u, stats.total.old_copied_bytes);
+        EXPECT_EQ(90ns, stats.total.mutator_duration);
+        EXPECT_EQ(20ns, stats.total.collection_duration);
+        EXPECT_EQ(5ns, stats.minor.collection_duration);
+        EXPECT_EQ(15ns, stats.full.collection_duration);
+        ASSERT_TRUE(stats.latest);
+        EXPECT_EQ(CollectionKind::Full, stats.latest->kind);
+    }
+
+    TEST(CollectionPolicy, FullOverridesNurseryPressureAndMinorInEitherOrder)
+    {
+        SafepointRequests requests;
+        gc::CollectionPolicy policy(requests);
+        constexpr SafepointAction reasons[] = {
+            SafepointAction::ExplicitMinorCollection,
+            SafepointAction::ExplicitFullCollection,
+            SafepointAction::AllocationPressure};
+        constexpr auto full = SafepointAction::ExplicitFullCollection;
+        for(auto first: reasons)
+        {
+            for(auto second: reasons)
+            {
+                requests.request(first);
+                EXPECT_EQ(first == full ? CollectionKind::Full
+                                        : CollectionKind::Minor,
+                          policy.select(requests));
+                requests.request(second);
+                EXPECT_EQ(first != full && second != full
+                              ? CollectionKind::Minor
+                              : CollectionKind::Full,
+                          policy.select(requests));
+                EXPECT_TRUE(requests.requested(first));
+                EXPECT_TRUE(requests.requested(second));
+                requests.clear();
+                EXPECT_FALSE(policy.select(requests).has_value());
+            }
+        }
+    }
+
+    TEST(ThreadState, ExplicitMinorSelectsNurseryOnly)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        vm.set_allocation_budget_for_testing(0);
+        auto *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        StackHeapRoot<List> survivor(thread, thread->make_object_raw<List>());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        auto *old = survivor.get();
+        ASSERT_EQ(HeapGenerationState::Old, old->generation_state());
+
+        StackHeapRoot<List> young(thread, thread->make_object_raw<List>());
+        auto *before = young.get();
+        vm.request_collection(CollectionKind::Minor);
+        EXPECT_TRUE(vm.safepoint_requests().requested(
+            SafepointAction::ExplicitMinorCollection));
+        EXPECT_FALSE(vm.safepoint_requests().requested(
+            SafepointAction::ExplicitFullCollection));
+        EXPECT_EQ(old, survivor.get());
+        ASSERT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
+        EXPECT_NE(before, young.get());
+        EXPECT_EQ(HeapGenerationState::Old, young->generation_state());
+        EXPECT_EQ(old, survivor.get());
+        EXPECT_FALSE(vm.safepoint_requests().pending());
+
+        auto *promoted = young.get();
+        vm.request_collection(CollectionKind::Minor);
+        ASSERT_TRUE(context.collect_at_safepoint());
+        EXPECT_NE(promoted, young.get());
+    }
 
     TEST(ThreadState, ExplicitCollectionRunsOnIntrinsicReturn)
     {
@@ -316,6 +459,71 @@ gc.collect(generation=1 << 120)
         EXPECT_FALSE(vm.safepoint_requests().pending());
     }
 
+    TEST(ThreadState, PythonZeroCollectsOnlyYoungCycles)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        vm.set_allocation_budget_for_testing(0);
+        const auto &stats = vm.collection_statistics();
+        auto initial = stats.total.count;
+        auto result = context.run_file(LR"(
+import gc
+import weakref
+
+class Node:
+    pass
+
+# Drop the temporary strong result of ref() when this frame returns.
+def is_alive(ref):
+    return ref() is not None
+
+def promoted_cycle():
+    node = Node()
+    node.next = node
+    ref = weakref.ref(node)
+    gc.collect()
+    assert ref() is node
+    return ref
+
+ref = promoted_cycle()
+gc.collect(generation=0)
+retained = is_alive(ref)
+gc.collect(1)
+assert ref() is None
+1 if retained else 0
+)");
+        ASSERT_EQ(initial + 3, stats.total.count);
+        EXPECT_EQ(CollectionKind::Full, stats.latest->kind);
+        EXPECT_EQ(1u, stats.minor.count);
+        EXPECT_EQ(Value::from_smi(1), result);
+    }
+
+    TEST(ThreadState, RequestDuringCollectionSurvivesToNextPoll)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        vm.set_allocation_budget_for_testing(0);
+        struct State
+        {
+            VirtualMachine &vm;
+            unsigned calls = 0;
+        } state{vm};
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &state = *static_cast<State *>(opaque);
+                EXPECT_FALSE(state.vm.safepoint_requests().pending());
+                if(++state.calls == 1)
+                    state.vm.request_collection(CollectionKind::Full);
+            },
+            &state);
+        vm.request_collection(CollectionKind::Full);
+        EXPECT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
+        EXPECT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(2u, state.calls);
+        EXPECT_FALSE(vm.safepoint_requests().pending());
+    }
+
     TEST(ThreadState, OnlyMutatorHeapsChargeTheCollectionBudget)
     {
         VirtualMachine vm;
@@ -328,8 +536,8 @@ gc.collect(generation=1 << 120)
         EXPECT_FALSE(vm.safepoint_requests().pending());
         vm.get_default_thread()->young_heap_for_testing().allocate(
             DefaultSlabSize);
-        EXPECT_TRUE(
-            vm.safepoint_requests().requested(SafepointAction::Collection));
+        EXPECT_TRUE(vm.safepoint_requests().requested(
+            SafepointAction::AllocationPressure));
     }
 
     TEST(ThreadState, AllocationsOutliveTheirThread)
@@ -387,10 +595,7 @@ gc.collect(generation=1 << 120)
         CodeObject *code = test::make_stable_test_code(*thread).extract();
         EXPECT_FALSE(code->is_forwarded());
         EXPECT_TRUE(code->is_non_moving());
-        constexpr auto expected = CLOVERVM_ENABLE_GENERATIONAL_GC
-                                      ? HeapGenerationState::OldRemembered
-                                      : HeapGenerationState::Old;
-        EXPECT_EQ(expected, code->generation_state());
+        EXPECT_EQ(HeapGenerationState::OldRemembered, code->generation_state());
     }
 
     TEST(ThreadState, ReplacingPropertyAndArraySlotsStoresNewValue)
@@ -442,21 +647,25 @@ gc.collect(generation=1 << 120)
     {
         SafepointRequests requests;
         EXPECT_FALSE(requests.pending());
-        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+        EXPECT_FALSE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
 
         requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
-        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+        EXPECT_FALSE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
 
-        requests.request(SafepointAction::Collection);
-        requests.request(SafepointAction::Collection);
+        requests.request(SafepointAction::ExplicitFullCollection);
+        requests.request(SafepointAction::ExplicitFullCollection);
         requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
-        EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+        EXPECT_TRUE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
 
         requests.clear();
         EXPECT_FALSE(requests.pending());
-        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+        EXPECT_FALSE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
     }
 
     TEST(SafepointRequests, InspectAfterRequestersHaveJoined)
@@ -464,16 +673,18 @@ gc.collect(generation=1 << 120)
         SafepointRequests requests;
         std::thread poll([&] { requests.request_poll_for_testing(); });
         std::thread collect(
-            [&] { requests.request(SafepointAction::Collection); });
+            [&] { requests.request(SafepointAction::ExplicitFullCollection); });
         poll.join();
         collect.join();
 
         EXPECT_TRUE(requests.pending());
-        EXPECT_TRUE(requests.requested(SafepointAction::Collection));
+        EXPECT_TRUE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
         requests.clear();
         requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
-        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+        EXPECT_FALSE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
     }
 
     TEST(ThreadState, SafepointRequestReadsVmFlag)
@@ -493,10 +704,11 @@ gc.collect(generation=1 << 120)
         EXPECT_FALSE(thread->safepoint_requested());
 
         auto &requests = context.vm().safepoint_requests();
-        requests.request(SafepointAction::Collection);
+        requests.request(SafepointAction::ExplicitFullCollection);
         EXPECT_TRUE(thread->safepoint_requested());
         context.vm().clear_safepoint_request();
-        EXPECT_FALSE(requests.requested(SafepointAction::Collection));
+        EXPECT_FALSE(
+            requests.requested(SafepointAction::ExplicitFullCollection));
     }
 
     static CodeObject *make_return_42_test_code(test::VmTestContext &context)
@@ -512,6 +724,123 @@ gc.collect(generation=1 << 120)
         builder.emit_lda_smi(0, 42).value();
         builder.emit_return(0).value();
         return builder.finalize().value();
+    }
+
+    TEST(ThreadState, SamplesAllocationAndSurvivalAcrossCommittedPolls)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        auto *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        vm.set_allocation_budget_for_testing(0);
+        // Reuse the same rooted function so the poll itself allocates nothing.
+        StackRoot<TValue<Function>> function(
+            thread,
+            thread->make_object_value<Function>(
+                TValue<CodeObject>::from_oop(make_return_42_test_code(context)),
+                Optional<TValue<String>>::none()));
+        auto poll = [&] {
+            return thread->call_clovervm_function(function.value());
+        };
+        const auto &stats = vm.collection_statistics();
+        vm.request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::from_smi(42), poll());
+        // Let the first call unwind before establishing steady occupancy.
+        vm.request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::from_smi(42), poll());
+        ASSERT_TRUE(stats.latest);
+        auto initial = stats.total.count;
+        auto stable = stats.latest->stable_bytes_after;
+
+        vm.safepoint_requests().request_poll_for_testing();
+        ASSERT_EQ(Value::from_smi(42), poll());
+        EXPECT_EQ(initial, stats.total.count);
+
+        constexpr size_t stride = std::bit_ceil(sizeof(HandleChunk));
+        auto *other = vm.make_new_thread();
+        StackHeapRoot<HandleChunk> live(
+            thread, other->make_internal_raw<HandleChunk>());
+        auto *hole = other->make_internal_raw<HandleChunk>();
+        auto *departing = vm.make_new_thread();
+        StackHeapRoot<Float> survivor(thread,
+                                      departing->make_object_raw<Float>(1.5));
+        StackHeapRoot<Float> alias(thread, survivor.get());
+        auto extent = departing->young_heap_for_testing().bytes_used();
+        ASSERT_GT(extent, 0u);
+        (void)departing->make_object_raw<Float>(2.5);
+        vm.pop_thread_for_testing();
+
+        vm.request_collection(CollectionKind::Minor);
+        vm.request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::from_smi(42), poll());
+        EXPECT_EQ(initial + 1, stats.total.count);
+        auto full = *stats.latest;
+        EXPECT_EQ(CollectionKind::Full, full.kind);
+        EXPECT_EQ(2 * extent, full.young_allocated_bytes);
+        EXPECT_EQ(extent, full.promoted_bytes);
+        EXPECT_EQ(alias.get(), survivor.get());
+        EXPECT_EQ(full.old_bytes_after, full.old_copied_bytes + extent);
+        EXPECT_EQ(2 * stride, full.stable_allocated_bytes);
+        EXPECT_EQ(stable + stride, full.stable_bytes_after);
+
+        EXPECT_EQ(hole, other->make_internal_raw<HandleChunk>());
+        StackHeapRoot<Float> child(thread, thread->make_object_raw<Float>(3.5));
+        vm.request_collection(CollectionKind::Minor);
+        ASSERT_EQ(Value::from_smi(42), poll());
+        auto next = *stats.latest;
+        EXPECT_EQ(stride, next.stable_allocated_bytes);
+        EXPECT_EQ(extent, next.young_allocated_bytes);
+        EXPECT_EQ(extent, next.promoted_bytes);
+        EXPECT_EQ(CollectionKind::Minor, next.kind);
+        EXPECT_EQ(0u, next.old_copied_bytes);
+        EXPECT_EQ(full.old_bytes_after + extent, next.old_bytes_after);
+        EXPECT_EQ(stable + 2 * stride, next.stable_bytes_after);
+
+        for(auto kind: {CollectionKind::Minor, CollectionKind::Full})
+        {
+            vm.request_collection(kind);
+            ASSERT_EQ(Value::from_smi(42), poll());
+            EXPECT_EQ(0u, stats.latest->young_allocated_bytes);
+            EXPECT_EQ(0u, stats.latest->stable_allocated_bytes);
+            EXPECT_EQ(0u, stats.latest->promoted_bytes);
+        }
+        EXPECT_EQ(initial + 4, stats.total.count);
+        EXPECT_EQ(next.old_bytes_after, stats.latest->old_copied_bytes);
+        EXPECT_EQ(stable + stride, stats.latest->stable_bytes_after);
+    }
+
+    TEST(ThreadState, LoopSafepointServicesPressureBeforeReturn)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        unsigned polls = 0;
+        vm.set_allocation_budget_for_testing(DefaultSlabSize);
+        vm.set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *, Value accumulator, Value *fp,
+               CodeObject *code, uint32_t offset,
+               const PublishedFrameState &frame) {
+                if(Bytecode(code->code[offset]) != Bytecode::LoopJumpIfTrue)
+                    return;
+                EXPECT_EQ(fp, frame.frame_pointer);
+                EXPECT_EQ(code->interpreted_pc_for_offset(offset),
+                          frame.resume_pc);
+                EXPECT_EQ(accumulator, frame.accumulator_or_not_present);
+                ++*static_cast<unsigned *>(opaque);
+            },
+            &polls);
+        EXPECT_EQ(Value::from_smi(42), context.run_file(LR"(
+def run():
+    anchor = [42]
+    alias = anchor
+    n = 8000.0
+    while n:
+        n = n - 1.0
+    assert anchor is alias
+    return anchor[0]
+run()
+)"));
+        vm.set_safepoint_callback_for_testing(nullptr, nullptr);
+        EXPECT_GT(polls, 0u);
     }
 
     TEST(ThreadState, CallSafepointPublishesCommittedCalleeFrame)

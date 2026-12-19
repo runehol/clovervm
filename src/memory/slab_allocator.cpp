@@ -147,7 +147,7 @@ namespace cl
         return true;
     }
 
-    StableSlabOccupancy SlabAllocator::stable_apply_sweep()
+    StableSweepResult SlabAllocator::stable_apply_sweep()
     {
         assert(mode_ == SlabMode::Stable);
         assert(participating_in_collection);
@@ -155,25 +155,29 @@ namespace cl
 
         auto installed = bitmap.words();
         auto completed = scratch_bitmap.words();
+        size_t retired_count = 0;
         size_t free_count = 0;
         for(size_t i = 0; i < stable_word_count; ++i)
         {
             uint64_t word = completed[i];
+            // A newly free bit retires one previously occupied slot.
+            retired_count += std::popcount(word & ~installed[i]);
             installed[i] = word;
             free_count += std::popcount(word);
         }
         stable_word_cursor = 0;
         stable_end_collection();
 
+        size_t retired_bytes = retired_count * stable_stride;
         if(free_count == 0)
         {
-            return StableSlabOccupancy::Full;
+            return {StableSlabOccupancy::Full, retired_bytes};
         }
         if(free_count == stable_slot_count)
         {
-            return StableSlabOccupancy::Empty;
+            return {StableSlabOccupancy::Empty, retired_bytes};
         }
-        return StableSlabOccupancy::Partial;
+        return {StableSlabOccupancy::Partial, retired_bytes};
     }
 
     void SlabAllocator::stable_deinitialize()

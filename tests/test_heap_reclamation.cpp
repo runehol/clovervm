@@ -30,7 +30,7 @@ namespace cl
                     .has_exception());
             ASSERT_EQ(general_shape, dict.value().extract()->get_shape());
         }
-        context.vm().safepoint_requests().request(SafepointAction::Collection);
+        context.vm().request_collection(CollectionKind::Full);
         ASSERT_FALSE(context.run_file(L"pass\n").is_exception_marker());
 
         ASSERT_TRUE(

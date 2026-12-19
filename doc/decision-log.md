@@ -623,8 +623,9 @@ tagged values may be synthesized as immediates or placed in the pool according
 to target encodability and profitability. Final pool creation and deduplication
 remain emitter work.
 
-Stable object-model metadata such as shapes and validity cells retains the
-separate direct-embedding and GC-visible metadata contract from D-0007.
+The original decision retained D-0007's separate metadata contract.
+The [implemented guard loads](jit-compiler-and-ir.md#embedded-runtime-references)
+use traced pool slots for both stable shapes and movable validity cells.
 
 ### Context
 
@@ -796,8 +797,8 @@ reconstructed accumulator from the fixed `Scratch[0]` handoff slot, carries a
 borrowed stable `CodeObject *` and inline `BytecodePCOffset`, ends transition
 execution, and identifies the interpreter continuation as an offset relative to
 the code object's bytecode base. The source `CodeObject`
-owns the published `JitCodeObject`, so the terminal back-reference does not add
-a retain under the current refcounted collector. Pointer-shaped tagged
+owns the published `JitCodeObject`. The terminal back-reference borrows
+the source object during transition execution. Pointer-shaped tagged
 constants are loaded through the compiled code object's constant pool.
 
 `instruction.def` explicitly declares transition-program eligibility. Generated
@@ -1084,6 +1085,7 @@ show that fast young collections alone cannot meet latency needs.
 
 ### References
 
+- [Minor and full collection in the VM](generational-copying-gc-implementation.md#minor-and-full-collections)
 - [GC design and staged rollout](generational-copying-gc.md#full-movement-before-generations)
 - [Native C++ rooting policies](native-rooting-policies.md)
 - [Tracing replaces deferred reference counting in PR #242](https://github.com/runehol/clovervm/pull/242)

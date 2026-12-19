@@ -1,4 +1,4 @@
-#include "gc/strong_marker.h"
+#include "gc/graph_marker.h"
 #include "gc_test_heap.h"
 
 #include "builtin_types/float.h"
@@ -6,6 +6,7 @@
 #include "builtin_types/str.h"
 #include "gc/clover_heap_adapter.h"
 #include "gc/evacuation_sources.h"
+#include "gc/write_barrier.h"
 #include "gc_test_helpers.h"
 #include "memory/heap_constants.h"
 #include "memory/heap_construction.h"
@@ -92,7 +93,7 @@ namespace
 
         TestHeapAdapter adapter(heap, TestCollectionKind::Full);
         fixture::ScanCounts scans;
-        cl::gc::StrongMarker mark(adapter, fixture::ScanObserver{scans});
+        cl::gc::GraphMarker mark(adapter, fixture::ScanObserver{scans});
         for(TestCell &root: roots)
         {
             mark.add_root(TestSlot(root));
@@ -329,6 +330,7 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
         thread.make_object_value<cl::Function>(
             code, cl::Optional<cl::TValue<cl::String>>::none()));
     auto &cache = program->inline_caches.function_call_caches.emplace_back();
+    cl::ensure_write_barrier(&thread, program);
     cache.guard = cl::CallTargetGuard::exact(cache_target.extract());
 
     ASSERT_FALSE(vm.fire_every_safepoint_for_testing());
@@ -338,8 +340,8 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
     auto *pressure = thread.make_internal_raw<cl::RawArrayBacking>(bytes);
     ASSERT_NE(nullptr, pressure);
     ASSERT_TRUE(thread.safepoint_requested());
-    ASSERT_TRUE(
-        vm.safepoint_requests().requested(cl::SafepointAction::Collection));
+    ASSERT_TRUE(vm.safepoint_requests().requested(
+        cl::SafepointAction::AllocationPressure));
 
     struct Observation
     {
@@ -353,8 +355,9 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
         [](void *opaque, const cl::gc::CloverHeapAdapter &marks) {
             auto &state = *static_cast<Observation *>(opaque);
             ++state.polls;
-            EXPECT_TRUE(marks.is_marked(state.program));
-            EXPECT_TRUE(marks.is_marked(state.constant.as.ptr));
+            // Only the full collector marks stable objects for sweep.
+            EXPECT_FALSE(marks.is_marked(state.program));
+            EXPECT_FALSE(marks.is_marked(state.constant.as.ptr));
             cl::HeapObject *target =
                 cl::test::trace_survivor(marks, state.cache_target);
             ASSERT_NE(nullptr, target);
@@ -388,8 +391,8 @@ TEST(GCCloverHeapAdapter, ForcedCollectionSweepsAndRearmsEveryPoll)
     vm.set_fire_every_safepoint_for_testing(true);
     for(int round = 0; round < 2; ++round)
     {
-        ASSERT_TRUE(
-            vm.safepoint_requests().requested(cl::SafepointAction::Collection));
+        ASSERT_TRUE(vm.safepoint_requests().requested(
+            cl::SafepointAction::ExplicitFullCollection));
         auto *dead =
             thread.make_internal_raw<cl::RawArrayBacking>(cl::DefaultSlabSize);
         ASSERT_TRUE(
@@ -433,13 +436,13 @@ TEST(GCCloverHeapAdapter, AllocationPressureCollectsAtNextCommittedPoll)
     vm.set_allocation_budget_for_testing(2 * cl::DefaultSlabSize);
     auto *first = allocate(thread);
     EXPECT_FALSE(thread.safepoint_requested());
-    vm.safepoint_requests().request(cl::SafepointAction::Collection);
+    vm.request_collection(cl::CollectionKind::Full);
     run();
     EXPECT_FALSE(active(first));
 
     for(int round = 0; round < 2; ++round)
     {
-        // Both explicit and pressure-triggered sweeps restore the budget.
+        // Both full and nursery collections restore the nursery budget.
         auto *a = allocate(thread);
         ASSERT_FALSE(thread.safepoint_requested());
         vm.safepoint_requests().request_poll_for_testing();
@@ -450,8 +453,8 @@ TEST(GCCloverHeapAdapter, AllocationPressureCollectsAtNextCommittedPoll)
         // the budget schedules collection but leaves both mappings intact.
         auto *b = allocate(*other);
         EXPECT_TRUE(thread.safepoint_requested());
-        EXPECT_TRUE(
-            vm.safepoint_requests().requested(cl::SafepointAction::Collection));
+        EXPECT_TRUE(vm.safepoint_requests().requested(
+            cl::SafepointAction::AllocationPressure));
         EXPECT_TRUE(active(a));
         EXPECT_TRUE(active(b));
         run();
@@ -504,11 +507,14 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
     auto *dedicated = departed.allocate(cl::DefaultSlabSize);
     vm.pop_thread_for_testing();
 
+    // The live nursery follows a retired entry in the VM heap inventory.
+    auto &fresh = vm.make_new_thread()->young_heap_for_testing();
+    auto *cursor = make_young(fresh, 4.5);
     for(int round = 0; round < 2; ++round)
     {
         auto *before = local;
         auto *other_before = other_root.extract();
-        vm.safepoint_requests().request(cl::SafepointAction::Collection);
+        vm.request_collection(cl::CollectionKind::Full);
         run();
 
         std::array spaces{cl::gc::EvacuationSource{
@@ -529,8 +535,11 @@ TEST(GCCloverHeapAdapter, FullCollectionPromotesAcrossThreadsAndMovesOldAgain)
         EXPECT_EQ(2.5, other_root.extract()->value());
         EXPECT_EQ(cl::Value::from_oop(local), list->item_unchecked(0));
         EXPECT_EQ(&young, &thread.young_heap_for_testing());
-        EXPECT_EQ(0u, young.bytes_reserved_for_testing());
-        EXPECT_EQ(0u, departed.bytes_reserved_for_testing());
+        EXPECT_EQ(0u, young.bytes_used());
+        EXPECT_EQ(0u, departed.bytes_used());
+        departed.visit_slabs([](cl::SlabAllocator &) { ADD_FAILURE(); });
+        EXPECT_EQ(0u, fresh.bytes_used());
+        EXPECT_EQ(cursor, make_young(fresh, 4.5));
         EXPECT_FALSE(
             vm.get_slab_pool().contains_active_address_for_testing(dedicated));
         make_young(young, 3.75);
@@ -566,12 +575,12 @@ TEST(GCCloverHeapAdapter, ExplicitCollectionReusesCycleSlotsAcrossHeaps)
     cl::StackHeapRoot<cl::CodeObject> rooted(&thread, a);
 
     auto collect = [&] {
-        vm.safepoint_requests().request(cl::SafepointAction::Collection);
+        vm.request_collection(cl::CollectionKind::Full);
         EXPECT_EQ(cl::Value::from_smi(42),
                   thread.run_clovervm_code_object(program.get()));
         EXPECT_FALSE(thread.safepoint_requested());
-        EXPECT_FALSE(
-            vm.safepoint_requests().requested(cl::SafepointAction::Collection));
+        EXPECT_FALSE(vm.safepoint_requests().requested(
+            cl::SafepointAction::ExplicitFullCollection));
     };
     collect();
     ASSERT_EQ(a, rooted.get());
@@ -651,7 +660,7 @@ TEST(GCCloverHeapAdapter, CollectionCompactsClassDependenciesBeforeMarkingCells)
                 cl::test::trace_survivor(marks, state.attached));
         },
         &observation);
-    vm.safepoint_requests().request(cl::SafepointAction::Collection);
+    vm.request_collection(cl::CollectionKind::Full);
     auto result = thread->run_clovervm_code_object(program.get());
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
     ASSERT_EQ(cl::Value::from_smi(42), result);
@@ -846,7 +855,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInitializedInstanceSlots)
                       visited);
         },
         &observation);
-    vm.safepoint_requests().request(cl::SafepointAction::Collection);
+    vm.request_collection(cl::CollectionKind::Full);
     cl::Value result = thread.run_clovervm_code_object(program.get());
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
@@ -1002,7 +1011,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesReplacementListBacking)
             EXPECT_EQ(expected_extent, info.copy_size);
         },
         &observation);
-    vm.safepoint_requests().request(cl::SafepointAction::Collection);
+    vm.request_collection(cl::CollectionKind::Full);
     cl::Value result = thread.run_clovervm_code_object(program.get());
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
 
@@ -1079,7 +1088,7 @@ TEST(GCCloverHeapAdapter, SafepointTracesInstanceOverflowSlotGrowth)
                         << "property " << index;
             },
             &observation);
-        vm.safepoint_requests().request(cl::SafepointAction::Collection);
+        vm.request_collection(cl::CollectionKind::Full);
         cl::Value result = thread.run_clovervm_code_object(program.get());
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
         EXPECT_EQ(cl::Value::from_smi(42), result);

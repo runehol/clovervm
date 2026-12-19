@@ -554,8 +554,7 @@ TEST(Interpreter, truthiness_conversion_handles_float_truthiness)
     StackRoot<TValue<Float>> one(
         test_context.thread(),
         test_context.thread()->make_object_value<Float>(1.0));
-    test_context.vm().safepoint_requests().request(
-        cl::SafepointAction::Collection);
+    test_context.vm().request_collection(cl::CollectionKind::Full);
 
     EXPECT_EQ(Value::False(),
               run_truthiness_conversion(test_context, Bytecode::ToBool,
@@ -6237,8 +6236,7 @@ TEST(Interpreter, cached_direct_method_call_observes_mro_mutations)
         test_context.thread(),
         test_context.thread()->make_internal_raw<Instance>(leaf.get())};
 
-    test_context.vm().safepoint_requests().request(
-        cl::SafepointAction::Collection);
+    test_context.vm().request_collection(cl::CollectionKind::Full);
 
     StackRoot<> base_method_1(test_context.thread(),
                               make_test_function(test_context, L"base_method_1",
@@ -7083,7 +7081,7 @@ invoke(Target(), Mapping())
            uint32_t, const PublishedFrameState &) {
             auto &state = *static_cast<Observation *>(opaque);
             if(!thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             ++state.collections;
             bool saw_entry = false;
@@ -8252,7 +8250,7 @@ raise TypeError(Argument())
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
            uint32_t, const PublishedFrameState &) {
             if(!thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             auto &state = *static_cast<Observation *>(opaque);
             state.collected = true;
@@ -13313,6 +13311,7 @@ struct TruthinessSafepointCheck
     Borrowed<Value> receiver;
     bool saves_receiver;
     size_t observations = 0;
+    size_t loop_polls = 0;
 };
 
 static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
@@ -13323,6 +13322,17 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
     auto &check = *static_cast<TruthinessSafepointCheck *>(opaque);
     EXPECT_EQ(fp, record.frame_pointer);
     EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset), record.resume_pc);
+    if(code == check.caller)
+    {
+        Bytecode opcode = Bytecode(code->code[pc_offset]);
+        if(opcode == Bytecode::LoopJumpIfTrue ||
+           opcode == Bytecode::LoopJumpIfFalse)
+        {
+            EXPECT_EQ(check.receiver.value(),
+                      record.accumulator_or_not_present);
+            ++check.loop_polls;
+        }
+    }
     if(code != check.callback)
         return;
     Value *caller_fp =
@@ -13610,12 +13620,51 @@ make_conditional_truthiness_code(test::VmTestContext &context, Bytecode opcode,
     JumpTarget taken(&builder);
     if(opcode == Bytecode::JumpIfTrue)
         builder.emit_jump_if_true(0, taken).value();
-    else
+    else if(opcode == Bytecode::JumpIfFalse)
         builder.emit_jump_if_false(0, taken).value();
+    else if(opcode == Bytecode::LoopJumpIfTrue)
+        builder.emit_loop_jump_if_true(0, taken).value();
+    else
+    {
+        assert(opcode == Bytecode::LoopJumpIfFalse);
+        builder.emit_loop_jump_if_false(0, taken).value();
+    }
     builder.emit_return(0).value();
     taken.resolve().value();
     builder.emit_return(0).value();
     return builder.finalize().value();
+}
+
+TEST(HeavyInterpreter, LoopSafepointsPreserveTruthCallsAndIterationState)
+{
+    test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    EXPECT_EQ(Value::from_smi(42), context.run_file(LR"(
+class Condition:
+    calls = 0
+    def __bool__(self):
+        self.calls += 1
+        return self.calls < 3
+c = Condition()
+total = 0
+while c:
+    total += 1
+assert c.calls == 3 and total == 2
+for x in range(4):
+    try:
+        if x == 2:
+            continue
+        total += x
+    finally:
+        total += 1
+for x in [12, 20, 99]:
+    if x == 99:
+        break
+    total += x
+else:
+    total = -1
+total
+)"));
 }
 
 TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
@@ -13640,7 +13689,11 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
         ASSERT_TRUE(has_native_layout<Function>(method));
         CodeObject *callback =
             method.get_ptr<Function>()->code_object.extract();
-        for(Bytecode opcode: {Bytecode::JumpIfTrue, Bytecode::JumpIfFalse})
+        // All four opcodes can target a forward label. The emitter chooses
+        // polling sites independently of the displacement.
+        for(Bytecode opcode:
+            {Bytecode::JumpIfTrue, Bytecode::JumpIfFalse,
+             Bytecode::LoopJumpIfTrue, Bytecode::LoopJumpIfFalse})
         {
             CodeObject *caller = make_conditional_truthiness_code(
                 context, opcode, receiver.value());
@@ -13655,9 +13708,13 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
                     context.thread()->run_clovervm_code_object(caller);
                 EXPECT_EQ(receiver.value(), result);
             }
+            const bool loop = opcode == Bytecode::LoopJumpIfTrue ||
+                              opcode == Bytecode::LoopJumpIfFalse;
+            EXPECT_EQ(loop ? 2u : 0u, check.loop_polls);
             EXPECT_GT(check.observations, 0u);
             context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
             std::string printed = fmt::to_string(*caller);
+            EXPECT_NE(std::string::npos, printed.find(bytecode_name(opcode)));
             EXPECT_EQ(std::string::npos, printed.find("FinishJump"));
             EXPECT_NE(std::string::npos, printed.find("operator_ic[0]"));
         }

@@ -7,7 +7,7 @@
 | Implementation | Implemented |
 | Scope | Heap slab allocation, accounting, reclamation, release, and reuse |
 | Owning layers | Allocator, heap metadata, tracing, and safepoints |
-| Validated against | Stage 8j.5 allocator and sweep tests (2026-12-13) |
+| Validated against | Slab cache and nursery reset at `b47c67f1` |
 | Supersedes | N/A |
 
 The VM shares one [SlabPool](../src/memory/slab_pool.cpp) across allocators.
@@ -40,9 +40,10 @@ until deinitialization. The pool serializes acquisition and return. Ordinary
 allocation within a current slab takes no pool lock.
 
 Before `return_empty_slab`, end collection participation and deinitialize
-the slab. The pool caches up to `DefaultAllocationBudget / DefaultSlabSize`
-mappings of its configured slab size. With the defaults, 64 empty slabs
-cover one 4 MiB allocation budget. The pool reuses the newest first and
+the slab. The [pool](../src/memory/slab_pool.h) caches up to
+`4 * DefaultAllocationBudget / DefaultSlabSize` mappings of its configured
+slab size. At 64 KiB per slab, 256 empty slabs cover 16 MiB. Each live
+nursery separately keeps its reset cursor slab. The pool reuses the newest first and
 evicts the oldest on overflow. It releases other
 sizes immediately. A cached mapping can change roles on its next acquisition.
 At shutdown the pool unmaps remaining slabs. It does not run object teardown.

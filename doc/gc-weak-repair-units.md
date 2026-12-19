@@ -4,16 +4,18 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Full collections repair `WeakReference` targets. Shape transitions and inline caches use strong slots. |
+| Implementation | Minor and full collections repair `WeakReference` targets. Shape transitions and inline caches use strong slots. |
 | Scope | Enumerated weak repair units, early resolution, exact-unit deferral, and coordinated payload invalidation |
 | Owning layers | Layout/cache code enumerates units and owns reset semantics; the generic collector owns resolution phase and deferred scheduling |
-| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
+| Validated against | VM weak repair at `b47c67f1` |
 | Supersedes | Whole-owner deferral and the late-only owner-wide weak repair hooks |
 
 This is the weak-repair part of the
 [collector and heap-adapter design](gc-collector-heap-adapter.md).
-Production uses it for weak units published by layouts. Remembered-unit
-coverage for minor collections remains future work.
+A minor visits weak slots on copied survivors and remembered owners.
+It repairs forwarded targets, clears dead young targets and leaves old
+targets for a full collection. The VM keeps remembered records until
+repair finishes. See the [VM weak lifetime tests](../tests/test_gc_minor_collection.cpp).
 
 The [tracing cache decision](generational-copying-gc.md#inline-cache-references)
 supersedes weak repair for inline caches in both the VM and the isolated
@@ -154,7 +156,7 @@ synthetic; real cache reset/ownership coverage is described below.
 layout descriptor's `visit_weak_units` function pointer. It replaces the old
 owner-wide repair hook without growing the descriptor. Layouts without weak
 units do not invoke the visitor. `CloverHeapAdapter::visit_weak_units()` delegates
-to this common entry point during full collections.
+to this common entry point during minor and full collections.
 
 The [layout tests](../tests/test_weak_reference_processing.cpp) check that
 populated code objects expose no weak units.
@@ -242,15 +244,17 @@ if weak substructures share a destruction boundary, enumerate the enclosing
 repair unit instead of overlapping independently scheduled subunits.
 
 Explicit weak roots can be enumerated as units by their root provider.
-The first tracing build visits weak units on all reachable owners.
+A full collection visits weak units on all reachable owners.
 After strong closure, complete deferred repair before native teardown. The
 [stable sweep](../src/gc/stable_spaces.h) retires dead slots across all
 participating heaps before publishing any completed free bitmap. A weak
 alias must never observe an unrelated object in a reused slot.
 
-Only the later nursery rollout can skip old owners.
+A minor skips old owners without remembered records.
 The [young collection protocol](../proofs/gc/young-weak.md) records an old
 owner for either a strong or a weak store to a young target. Visiting that
 owner enumerates its strong cells and exact weak units. A weak-only edge
 triggers inspection without retaining the target. Keep borrowed owner records
-valid until retirement. Runtime barriers and owner lifetime remain open.
+valid through repair. The [VM](../src/runtime/virtual_machine.cpp) resets
+remembered sets after a minor finishes repair and before a full collection
+can move or destroy recorded owners.

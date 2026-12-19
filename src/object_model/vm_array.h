@@ -563,14 +563,27 @@ namespace cl
             }
         }
 
-        void write_value_member(ThreadState *thread, size_t idx,
-                                Value T::*member, Value value)
+        [[nodiscard]] bool try_write_value_member(size_t idx, Value T::*member,
+                                                  Value value)
         {
             assert(idx < size());
             auto *storage = backing_ptr();
+            if(needs_write_barrier(storage, value))
+                return false;
             T *element = std::launder(storage_data(storage)) + idx;
-            ensure_write_barrier<BarrierStrategy::ChildFirst>(thread, storage,
-                                                              value);
+            element->*member = value;
+            return true;
+        }
+
+        // The fast path already established that the child is young.
+        void write_value_member_slow(ThreadState *thread, size_t idx,
+                                     Value T::*member, Value value)
+        {
+            assert(idx < size());
+            auto *storage = backing_ptr();
+            assert(needs_write_barrier(storage, value));
+            ensure_write_barrier(thread, storage);
+            T *element = std::launder(storage_data(storage)) + idx;
             element->*member = value;
         }
 

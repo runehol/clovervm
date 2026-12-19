@@ -3,20 +3,18 @@
 | Field | Value |
 |---|---|
 | Document type | Architecture contract |
-| Status | Proposed |
-| Implementation | Partial |
+| Status | Accepted for mutator stores. Bootstrap changes remain proposed. |
+| Implementation | Construction and pre-store barriers feed VM minor collections. Bootstrap restrictions below remain proposed. |
 | Scope | Mutator stores, construction and publication of traced heap edges |
 | Owning layers | Allocators finalize placement, mutators protect stores, and the collector scans and retires remembered records |
-| Validated against | `ae8aaa74` (2026-12-15) |
+| Validated against | Runtime barriers and collection at `b47c67f1` |
 | Supersedes | N/A |
 
-With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, the
-[pre-store helpers](../src/gc/write_barrier.h) record qualifying owners
+The [pre-store helpers](../src/gc/write_barrier.h) record qualifying owners
 in the mutating thread's [remembered set](../src/gc/remembered_set.h).
-The flag also enables the construction protocol. With the flag off, the
-helpers skip generation checks and recording. Both configurations perform
-the store and check embedded field containment in Debug builds.
-Minor collection and the bootstrap policy remain proposed.
+Debug builds also check that embedded fields belong to their owners.
+Both automatic and explicitly requested minor collections consume
+remembered records. The bootstrap policy below remains proposed.
 [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers)
 describes how to check this contract statically.
 
@@ -60,7 +58,7 @@ published objects still follow the ordinary store rules.
 
 After successful construction, [`ThreadState`](../src/runtime/thread_state.h)
 leaves nursery objects `Young`. Stable and immortal allocations set the
-non-moving bit. With the flag off, both publish as `Old`. With the flag on,
+non-moving bit.
 `record_new_owner()` appends owners that may initialize young references
 and transitions them directly from `Young` to `OldRemembered`. Exempt
 allocations transition directly to `Old`.
@@ -73,7 +71,7 @@ member initialization, leaves no traced edge to a young object at return.
 Include indirect allocations such as a container's backing storage.
 A `Shape *` alone cannot create a young edge because shapes are always old.
 
-| Placement with generational GC enabled | Trait true (default) | Trait false |
+| Placement | Trait true (default) | Trait false |
 |---|---|---|
 | Nursery | `Young` | `Young` |
 | Stable or immortal | `OldRemembered` | `Old` |

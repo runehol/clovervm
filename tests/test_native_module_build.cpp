@@ -770,7 +770,7 @@ namespace
                     });
             },
             &rewrite);
-        vm->safepoint_requests().request(SafepointAction::Collection);
+        vm->request_collection(CollectionKind::Full);
         Value result =
             thread->call_value_positional(resolve_handle(callback), nullptr, 0);
         vm->set_safepoint_callback_for_testing(nullptr, nullptr);

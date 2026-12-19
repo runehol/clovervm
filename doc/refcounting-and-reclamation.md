@@ -11,7 +11,7 @@
 | Supersedes | N/A |
 
 This document records the former deferred RC collector. The VM now uses
-[stable tracing](generational-copying-gc-implementation-plan.md#8-transfer-lifetime-authority-to-tracing).
+[generational copying collection](generational-copying-gc-implementation.md#collection-modes).
 The ZCT and its reclamation driver have been removed.
 
 Managed frame slots borrow values. Owning heap stores retain the incoming

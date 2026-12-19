@@ -750,7 +750,6 @@ TEST_F(ExpandedCallExecution, BytecodeMetadataDescribesAdjacentInputsAndCache)
     EXPECT_NE(std::string::npos, fmt::format("{}", *code).find("CallExpanded"));
 }
 
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
 TEST_F(ExpandedCallExecution, RemembersCallerOnTargetAndPlanInstallationOnly)
 {
     load(LR"(
@@ -775,7 +774,6 @@ def f(a=1, b=2): return a
                                       caller(), input(0), input(1), input(3)));
     EXPECT_EQ(HeapGenerationState::OldRemembered, generation());
 }
-#endif
 
 TEST_F(ExpandedCallExecution, PlanHitsReuseStorageAndReadCurrentDefaults)
 {

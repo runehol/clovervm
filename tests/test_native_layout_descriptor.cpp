@@ -895,7 +895,6 @@ TEST(NativeHandle, HandlesUseFrameCellsThenOverflowStorage)
     EXPECT_EQ(Value::from_oop(overflow_float), resolve_handle(overflow_handle));
 }
 
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
 TEST(NativeHandle, ExistingOverflowChunkIsRememberedOnceAfterCollection)
 {
     test::VmTestContext context;
@@ -925,7 +924,6 @@ TEST(NativeHandle, ExistingOverflowChunkIsRememberedOnceAfterCollection)
     EXPECT_EQ(resolve_handle(first).get_ptr<Float>()->value(), 1.5);
     EXPECT_EQ(resolve_handle(second).get_ptr<Float>()->value(), 2.5);
 }
-#endif
 
 TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
 {

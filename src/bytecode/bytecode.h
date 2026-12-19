@@ -441,6 +441,16 @@ namespace cl
         return BytecodeInfoTable[size_t(bytecode)];
     }
 
+    constexpr Bytecode conditional_jump_continuation(Bytecode opcode)
+    {
+        assert(bytecode_info(opcode).compound_role ==
+               BytecodeCompoundRole::ConditionalTruthiness);
+        return opcode == Bytecode::JumpIfTrue ||
+                       opcode == Bytecode::LoopJumpIfTrue
+                   ? Bytecode::FinishJumpIfTrue
+                   : Bytecode::FinishJumpIfFalse;
+    }
+
     constexpr uint8_t bytecode_length(Bytecode bytecode)
     {
         return bytecode_info(bytecode).length();

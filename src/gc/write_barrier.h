@@ -1,7 +1,6 @@
 #ifndef CL_WRITE_BARRIER_H
 #define CL_WRITE_BARRIER_H
 
-#include "build_config.h"
 #include "object_model/heap_object.h"
 #include "object_model/member.h"
 
@@ -23,7 +22,6 @@ namespace cl
 
     namespace barrier_detail
     {
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         void remember(ThreadState *thread, HeapObject *owner) noexcept;
 
         inline bool is_young_child(HeapObject *child)
@@ -36,29 +34,39 @@ namespace cl
             Value value = child.raw_value();
             return value.is_collectible_ptr() && is_young_child(value.as.ptr);
         }
-#endif
+
+        template <BarrierStrategy strategy, class Child>
+        [[nodiscard]] inline bool needs_barrier(HeapObject *owner, Child child)
+        {
+            if constexpr(strategy == BarrierStrategy::ChildFirst)
+            {
+                if(!is_young_child(child))
+                    return false;
+            }
+            if(!is_unremembered_old(owner->normal_generation_state()))
+                return false;
+            if constexpr(strategy == BarrierStrategy::OwnerFirst)
+                return is_young_child(child);
+            return true;
+        }
 
         template <BarrierStrategy strategy, class Child>
         inline void check_store(ThreadState *thread, HeapObject *owner,
                                 Child child)
         {
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
-            if constexpr(strategy == BarrierStrategy::ChildFirst)
-            {
-                if(!is_young_child(child))
-                    return;
-            }
-            if(!is_unremembered_old(owner->normal_generation_state()))
-                return;
-            if constexpr(strategy == BarrierStrategy::OwnerFirst)
-            {
-                if(!is_young_child(child))
-                    return;
-            }
-            remember(thread, owner);
-#endif
+            if(needs_barrier<strategy>(owner, child))
+                remember(thread, owner);
         }
     }  // namespace barrier_detail
+
+    // A false result covers only this owner and child, until the next
+    // safepoint. Check the tag before touching the owner's header.
+    [[nodiscard]] inline bool needs_write_barrier(HeapObject *owner,
+                                                  Value child)
+    {
+        return barrier_detail::needs_barrier<BarrierStrategy::ChildFirst>(
+            owner, child);
+    }
 
     // No safepoint or re-entry between this check and the protected store.
     inline void ensure_write_barrier(ThreadState *thread, HeapObject *owner)

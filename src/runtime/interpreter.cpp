@@ -595,13 +595,21 @@ namespace cl
             [&] { return resolve_call_slow(*thread, callable); });
     }
 
-    NOINLINE static INTERP_CC Value
-    op_committed_safepoint_with_accumulator_slow(PARAMS)
+    static Value service_committed_safepoint(ThreadState *thread, Value *fp,
+                                             const uint8_t *pc,
+                                             CodeObject *code_object,
+                                             Value accumulator)
     {
         thread->publish_safepoint(PublishedFrameState::interpreter(
             fp, pc, *code_object, accumulator));
-        accumulator =
-            thread->handle_safepoint(accumulator, fp, pc, code_object);
+        return thread->handle_safepoint(accumulator, fp, pc, code_object);
+    }
+
+    NOINLINE static INTERP_CC Value
+    op_committed_safepoint_with_accumulator_slow(PARAMS)
+    {
+        accumulator = service_committed_safepoint(thread, fp, pc, code_object,
+                                                  accumulator);
 
         START(0);
         COMPLETE();
@@ -4862,6 +4870,17 @@ namespace cl
         COMPLETE();
     }
 
+    NOINLINE static INTERP_CC Value op_dict_overwrite_entry_slow(PARAMS)
+    {
+        START(4);
+        TrustedDictBytecodeAccess::overwrite_entry_slow(
+            thread, fp[int8_t(pc[1])].get_ptr<Dict>(),
+            static_cast<int32_t>(fp[int8_t(pc[2])].get_smi()),
+            fp[int8_t(pc[3])]);
+        accumulator = Value::None();
+        COMPLETE();
+    }
+
     static INTERP_CC Value op_dict_overwrite_entry(PARAMS)
     {
         START(4);
@@ -4871,9 +4890,11 @@ namespace cl
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[entry_idx_reg].is_smi());
         assert(fp[entry_idx_reg].get_smi() >= 0);
-        TrustedDictBytecodeAccess::overwrite_entry(
-            thread, fp[receiver_reg].get_ptr<Dict>(),
-            static_cast<int32_t>(fp[entry_idx_reg].get_smi()), fp[value_reg]);
+        if(unlikely(!TrustedDictBytecodeAccess::try_overwrite_entry(
+               fp[receiver_reg].get_ptr<Dict>(),
+               static_cast<int32_t>(fp[entry_idx_reg].get_smi()),
+               fp[value_reg])))
+            MUSTTAIL return op_dict_overwrite_entry_slow(ARGS);
         accumulator = Value::None();
         COMPLETE();
     }
@@ -5727,7 +5748,7 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_jump(PARAMS)
+    static ALWAYSINLINE INTERP_CC Value op_jump(PARAMS)
     {
         int16_t rel_target = read_int16_le(&pc[1]);
         pc += 3;
@@ -5737,7 +5758,7 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_jump_if_true(PARAMS)
+    static ALWAYSINLINE INTERP_CC Value op_jump_if_true(PARAMS)
     {
         if(unlikely((accumulator.as.integer & value_ptr_mask) != 0))
         {
@@ -5752,7 +5773,7 @@ namespace cl
         COMPLETE();
     }
 
-    static INTERP_CC Value op_jump_if_false(PARAMS)
+    static ALWAYSINLINE INTERP_CC Value op_jump_if_false(PARAMS)
     {
         if(unlikely((accumulator.as.integer & value_ptr_mask) != 0))
         {
@@ -5765,6 +5786,37 @@ namespace cl
             pc += read_int16_le(offset);
         START(0);
         COMPLETE();
+    }
+
+    template <DispatchTableEntry Resume>
+    NOINLINE static INTERP_CC Value op_loop_safepoint_slow(PARAMS)
+    {
+        // The condition has not been tested yet. Resume at this same PC
+        // through the ordinary handler, even if the poll was rearmed.
+        accumulator = service_committed_safepoint(thread, fp, pc, code_object,
+                                                  accumulator);
+        MUSTTAIL return Resume(ARGS);
+    }
+
+    static INTERP_CC Value op_loop_jump(PARAMS)
+    {
+        if(unlikely(thread->safepoint_requested()))
+            MUSTTAIL return op_loop_safepoint_slow<op_jump>(ARGS);
+        MUSTTAIL return op_jump(ARGS);
+    }
+
+    static INTERP_CC Value op_loop_jump_if_true(PARAMS)
+    {
+        if(unlikely(thread->safepoint_requested()))
+            MUSTTAIL return op_loop_safepoint_slow<op_jump_if_true>(ARGS);
+        MUSTTAIL return op_jump_if_true(ARGS);
+    }
+
+    static INTERP_CC Value op_loop_jump_if_false(PARAMS)
+    {
+        if(unlikely(thread->safepoint_requested()))
+            MUSTTAIL return op_loop_safepoint_slow<op_jump_if_false>(ARGS);
+        MUSTTAIL return op_jump_if_false(ARGS);
     }
 
     static INTERP_CC Value op_jump_if_equal_smi(PARAMS)
@@ -7543,6 +7595,9 @@ namespace cl
         SET_TABLE_ENTRY(Bytecode::ForIterRangeStep, op_for_iter_range_step);
 
         SET_TABLE_ENTRY(Bytecode::Jump, op_jump);
+        SET_TABLE_ENTRY(Bytecode::LoopJump, op_loop_jump);
+        SET_TABLE_ENTRY(Bytecode::LoopJumpIfTrue, op_loop_jump_if_true);
+        SET_TABLE_ENTRY(Bytecode::LoopJumpIfFalse, op_loop_jump_if_false);
         SET_TABLE_ENTRY(Bytecode::JumpIfTrue, op_jump_if_true);
         SET_TABLE_ENTRY(Bytecode::FinishJumpIfTrue,
                         op_finish_truthiness<TruthinessCompletion::JumpTrue>);

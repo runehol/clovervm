@@ -51,16 +51,8 @@ option(CLOVERVM_BUILD_BENCHMARK
        "Build the benchmark binary as part of the default target" ON)
 option(CLOVERVM_ENABLE_JIT
        "Enable JIT compilation during ordinary program execution" OFF)
-option(CLOVERVM_ENABLE_GENERATIONAL_GC
-       "Enable generational GC infrastructure" OFF)
-
 option(CLOVERVM_VERIFY_REMEMBERED_SETS
        "Verify reachable generational edges before collection" OFF)
-
-if(CLOVERVM_VERIFY_REMEMBERED_SETS AND NOT CLOVERVM_ENABLE_GENERATIONAL_GC)
-    message(FATAL_ERROR
-            "CLOVERVM_VERIFY_REMEMBERED_SETS requires CLOVERVM_ENABLE_GENERATIONAL_GC")
-endif()
 
 if(CLOVERVM_ENABLE_JIT AND
    NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")

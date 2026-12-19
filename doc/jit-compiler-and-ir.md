@@ -7,7 +7,7 @@
 | Implementation | Partial; structural bytecode-to-Core translation, optimization, Core-to-Machine side-exit lowering, forwarding definitions, generic register allocation/materialization, executable transition programs and side-exit interpreter handoff, interpreter-aligned AArch64 context registers, multi-block AArch64 emission, restricted trusted-handler calls, interpreter/JIT entry thunks, and synchronous runtime tiering are implemented; general sinking, compiled safepoints and managed calls, and broader lowering remain |
 | Scope | JIT pipeline, Core IR, exit state, effects, backend lowering, and compiled execution contracts |
 | Owning layers | The JIT owns IR and compiled execution; bytecode, runtime frames, object semantics, and reclamation remain authoritative contracts |
-| Validated against | `57c093f2` (2026-08-07) and the focused JIT instruction, CFG, rewrite, allocation-constraint, emitter, code-cache, and executable AArch64 tests |
+| Validated against | `57c093f2` (2026-08-07) and the focused JIT instruction, CFG, rewrite, allocation-constraint, emitter, code-cache, and executable AArch64 tests. Guard loads and pool publication checked at `b47c67f1`. |
 | Supersedes | N/A |
 
 This document defines the durable architecture and IR contracts for the
@@ -1059,9 +1059,9 @@ machine-code constant pool. Graph construction and rewriting call
 The session records each `Value` until teardown. These copies provide neither
 rooting nor pinning. Core never needs machine-code pool indices.
 
-Compiler allocation may request a future safepoint. Keep compilation free of
-safepoints through publication until the [compiler root audit](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
-covers every live reference. After publication the collector visits the
+Compiler allocation may request a future safepoint. The
+[compiler root contract](generational-copying-gc-implementation.md#full-moving-collection)
+excludes safepoints through publication. After publication the collector visits the
 tagged pool prefix through the heap `JitCodeObject`. Failed compilation
 discards the temporary session and emitter storage.
 
@@ -1431,8 +1431,8 @@ and fuse it into one initialization operation that installs the properties and
 produces `Shape<S3>`. This is deferred. It is legal only when intermediate
 shapes cannot be observed, value evaluation order is preserved, all guards run
 before mutation begins, and the commit sequence cannot safepoint, fail, or
-deoptimize partway through. Reference-counting and future write-barrier effects
-must remain equivalent.
+deoptimize partway through. Preserve remembered coverage for each owner
+whose scanner can see a new young reference.
 
 ### Optional partition realization
 
@@ -1628,12 +1628,12 @@ dominance, effect dependencies, and bailout state.
 
 ### Embedded runtime references
 
-Compiled code distinguishes stable compiler-facing metadata from movable
-managed constants. `Shape` and `ValidityCell` objects are allocated from
-non-moving stable pools. A backend may embed their addresses directly in
-machine instructions, but every such pointer must also appear in the owning
-compiled code object's stable-metadata array so the GC can keep the pool entry
-alive and trace any managed references reachable through it.
+The [AArch64 guard emitter](../src/jit/aarch64_cfg_emitter.cpp) uses
+constant-pool loads for expected shapes and validity cells. The
+[assembler](../src/jit/aarch64_assembler.cpp) routes heap pointers through
+`add_heap_object_to_constant_pool()`, which stores them as tagged values.
+Shapes have stable placement. Validity cells can move. Both need a traced
+slot to keep the guard operand alive.
 
 Every Python `Value` constant whose bits identify a managed pointer resides in
 the compiled code unit's constant pool. The pool is a separate stable-addressed
@@ -1653,28 +1653,17 @@ to `MachineCodeEmitter::add_value_to_constant_pool()`, which deduplicates their
 raw `Value` bit patterns and returns final `ConstantPoolEntry` handles. Core never
 observes those handles or pool indices.
 
-Code generation records both reference classes during emission. Verification
-rejects a directly embedded Shape or ValidityCell pointer missing from the
-stable-metadata array, any pointer-valued `Value` embedded as an instruction
-immediate, or any pool load that lacks an emitter-owned `Value`. The
-graph-building and rewrite APIs require pointer constants to be registered with
-the session before construction. Backend relocation metadata remains for code
-targets and native symbols rather than managed object movement.
+Compilation runs without safepoints through publication. The
+[session](../src/jit/compilation_session.h) holds temporary copies of
+pointer constants. Those copies neither pin nor root objects. Introducing
+compiler safepoints requires finding and repairing every live copy.
 
-A heap `JitCodeObject` describes the stable code-cache allocation, final entry
-address, and precisely sized `Value` pool. It has its own native layout, retains
-the external pool slots, and releases them through custom deallocation. Its
-mutable `Value` span is the future surface through which a moving collection
-can trace and rewrite the pool without decoding machine code. A `CodeObject`
-publishes a nullable member reference to it after all code, pool slots, and
-metadata are initialized. Initial installation is deliberately non-atomic.
-
-The compilation session remains alive through that construction and
-publication step. Its retains protect every direct compiler reference until the
-`JitCodeObject` owns the initialized pool; only then may the session be
-destroyed. Initial generated code is installed once and remains
-alive until its owning heap objects and code-cache lifetime policy permit
-reclamation.
+The stable [JitCodeObject](../src/jit/jit_code_object.h) exposes the tagged
+prefix of the finalized pool to its scanner. Construction records the owner
+when needed. The source `CodeObject` publishes a member reference to the
+initialized code object. [Publication tests](../tests/test_jit_code_object.cpp)
+check that a minor rewrites a young constant in place and that pointer-like
+raw data outside the prefix is ignored.
 
 ### Snapshots, transitions, and future root maps
 

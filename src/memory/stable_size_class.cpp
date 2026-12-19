@@ -57,8 +57,9 @@ namespace cl
         }
     }
 
-    void StableSizeClass::apply_sweep()
+    uint64_t StableSizeClass::apply_sweep()
     {
+        uint64_t retired_bytes = 0;
         available_slabs.reserve(slabs.size());
         available_slabs.clear();
         // A slab acquired during tracing still has its original cursor.
@@ -72,7 +73,8 @@ namespace cl
             {
                 return false;
             }
-            auto occupancy = slab->stable_apply_sweep();
+            auto [occupancy, retired] = slab->stable_apply_sweep();
+            retired_bytes += retired;
             if(occupancy == StableSlabOccupancy::Partial)
             {
                 available_slabs.push_back(slab);
@@ -85,5 +87,6 @@ namespace cl
             }
             return false;
         });
+        return retired_bytes;
     }
 }  // namespace cl

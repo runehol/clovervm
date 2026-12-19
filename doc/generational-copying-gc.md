@@ -3,24 +3,15 @@
 | Field | Value |
 |---|---|
 | Document type | Design |
-| Status | Proposed |
-| Implementation | Full stop-the-world copying collection is the VM default. Minor collections are pending. |
+| Status | Accepted for generational collection. Native export and identity alternatives remain proposals. |
+| Implementation | Minor and full copying collections are implemented. Identity and native export proposals remain open. |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Production movement at `79debe96` (2026-12-14) |
+| Validated against | Collector and JIT pool at `b47c67f1` |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
-CloverVM introduces movement before generations. The
-[implementation plan](generational-copying-gc-implementation-plan.md)
-separates the two changes so full traversal can verify relocation before
-minor collections start relying on store barriers.
-
-| Stage | Collection scope | How incoming references are found |
-|---|---|---|
-| 8. Stable tracing | Mark and sweep all collectible stable heaps | Trace the entire reachable graph from roots |
-| 9. Full movement | Evacuate every moving heap and sweep all collectible stable heaps | Trace the same graph and rewrite every surviving reference to a moved object |
-| 10. Generations | Add nursery-only collections with immediate promotion | Scan roots and remembered owners on minors, retain full traversal for full collections |
-| 11. Expansion | Admit more layouts and execution paths | Verify each new source of references and remove transitional machinery |
+The [implementation notes](generational-copying-gc-implementation.md)
+describe scheduling, root scanning and collection measurements.
 
 Tracing governs object lifetime in every build. Full VM collections evacuate
 all young heaps and the current old heap into a fresh old heap and sweep stable
@@ -29,34 +20,37 @@ young heap. `CodeObject`, `jit::JitCodeObject`, and `Shape` stay stable for nati
 destruction. `HandleChunk` stays stable because native handles point into its
 slots. Immortal allocation is separate.
 
-Young and old currently describe allocation and survivor placement. Every VM
-collection traverses the full reachable graph. Minor collections and runtime
-remembered-owner barriers are stage 10 work.
+Nursery pressure and explicit minor requests can trigger a nursery
+collection at a committed safepoint.
+Stable pressure and explicit full requests require a full collection.
+The [Python intrinsic](../src/runtime/gc_module.cpp) requests a minor for
+`gc.collect(0)` and a full collection for positive generations, including
+the default. Negative generations post no request. The intrinsic polls before
+returning zero to Python. See the
+[scheduling policy](generational-copying-gc-implementation.md#selection-and-completion).
 
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
 
 This design supersedes the earlier non-moving generational mark-sweep direction.
 The VM uses writable roots, layout-based slot enumeration, byte copying, and
-strong and weak reference repair. The remembered-owner set and young-only
-collection are exercised in isolation. See the implementation plan for the
-remaining runtime integration work.
+strong and weak reference repair. Callback-free [Python weak references](../src/builtin_types/weak_reference.h)
+exercise weak repair in production. Young-only collection is exercised in
+[isolated fixtures](../tests/test_gc_real_layout_evacuation.cpp) and
+[VM tests](../tests/test_gc_minor_collection.cpp).
 
-The target design allows ordinary VM objects to move, so it is incompatible with a collector
-strategy that preserves raw addresses for all managed objects. Raw-address
-exposure beyond a relocation-exclusion scope instead requires permanent
-placement in the non-moving heap.
-
-The target collector uses stop-the-world generational copying.
+The VM uses stop-the-world generational copying. A raw address into a
+movable object is valid only while relocation is excluded.
 
 - Mutators allocate movable objects in per-thread young heaps.
 - The collector copies movable survivors into one VM-wide old heap.
 - Full collections evacuate the old heap along with every young heap.
-- A separate permanently non-moving heap holds extension-owned objects and
-  objects or backing storage whose raw addresses must be exposed.
+- Stable heaps hold objects that require fixed addresses. Native extension
+  and buffer export policies are discussed separately below.
 - Roots and heap references are updated after object movement.
 
-Native API support follows from that collector choice:
+The native API design builds on those constraints. Extension APIs below
+are proposals.
 
 - VM-internal intrinsic functions may use raw `Value` directly, but cannot let
   unrooted values survive safepoints;
@@ -115,14 +109,13 @@ The current one is a frozen source while the collector fills its replacement.
 
 | Collection | Frozen moving sources | Destination for movable survivors | Stable heaps |
 |---|---|---|---|
-| Stage 9 full | All young heaps and the current old heap | Fresh old heap | Mark and sweep |
-| Stage 10 minor | All young heaps | Append to the current old heap | Skip sweep |
-| Stage 10 full | All young heaps and the current old heap | Fresh old heap | Mark and sweep |
+| Minor | All young heaps | Append to the current old heap | Skip sweep |
+| Full | All young heaps and the current old heap | Fresh old heap | Mark and sweep |
 
 ### Full movement before generations
 
-[Stage 9](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
-uses young and old to name allocation roles. Every collection is full.
+[Stage 9](generational-copying-gc-implementation.md#full-moving-collection)
+introduced young and old allocation roles with full collections only.
 
 1. At the committed safepoint, freeze every young heap and the current old
    heap. Build the source index from their slabs. Keep the fresh old heap
@@ -143,9 +136,9 @@ or remembered records.
 
 ### Generational policy
 
-Stage 10 adds minor collections to the same heap arrangement. The young
-heaps together form the nursery. Once [remembered coverage](#generational-barriers-and-minor-collection)
-is verified, a minor collection traces from roots and remembered owners,
+The young heaps together form the nursery. A minor collection traces
+from roots and
+[remembered owners](#generational-barriers-and-minor-collection),
 promotes survivors immediately and resets the young heaps. The old heap
 keeps its existing slabs and receives the new copies. Full collections
 continue to use a fresh destination.
@@ -194,16 +187,134 @@ protocol. The first tracing build uses this sweep without copying.
 
 ### Allocation pressure
 
-Each VM shares one [4 MiB budget](../src/memory/allocation_pressure.h)
-across its young and stable heaps. Charge the capacity of each slab acquired
-from the pool, including cached slabs and dedicated mappings. Allocations
+Young and stable heaps have separate VM-wide [4 MiB budgets](../src/memory/allocation_pressure.h).
+Crossing either budget posts the same pressure action.
+Charge the capacity of each slab acquired
+for mutator use, including cached slabs and dedicated mappings. Allocations
 within a slab and acquisitions by the old and immortal heaps cost no budget.
 
 Each charge uses a relaxed atomic add on the VM's 64-bit byte count.
-Only the charge that crosses the budget requests `Collection` at the next
+Only the charge that crosses the budget posts `AllocationPressure` for the next
 committed safepoint. Safepoint requests handle publication separately.
-Reset the count after sweep and change the budget only while all mutators
-are quiescent. A zero budget disables pressure requests.
+Reset serviced counters and change budgets only while mutators are quiescent.
+A zero budget disables pressure requests.
+
+The [scheduling policy](generational-copying-gc-implementation.md#collection-scheduling)
+keeps slab charging in the allocators. The VM-owned [policy](../src/gc/collection_policy.cpp)
+selects a full collection for stable pressure or an explicit full request. Nursery pressure normally selects a minor. Only pressure can
+trigger escalation at the minor limit. An explicit minor alone stays minor. The
+[VM](../src/runtime/virtual_machine.cpp) consumes the pending actions before
+collection and resets live nursery cursors in place without charging the budget.
+
+### Stage 10b.1 accounting contract
+
+**Collect statistics on every collection in every build.** The
+[statistics](../src/gc/collection_statistics.h) require no build flag,
+runtime switch or verifier.
+Disabling pressure with a zero budget still leaves measurements active.
+Keep slab acquisitions as the scheduling signal. Measure the space that
+objects occupy independently so that reuse and fragmentation are visible.
+
+| Event | Pressure charge | Mutator allocation | Collector work |
+|---|---|---|---|
+| Create a thread's first nursery | Initial slab capacity | Zero until used | None |
+| Allocate in a nursery | Capacity of any newly acquired slab | Aligned object extent | None |
+| Allocate in stable space | Capacity of any newly acquired slab | Slot stride, including reused holes | None |
+| Reset a live nursery after GC | Zero | Zero | Cursor setup |
+| Promote a young survivor | Zero | Zero | Promoted bytes |
+| Evacuate an old survivor during full GC | Zero | Zero | Old copied bytes |
+
+Charge cached and oversized slabs at their acquired capacity. Exclude
+immortal storage from the collectible heap figures. Count object headers
+and allocation padding in occupied bytes. Exclude unused slab tails, slab
+metadata and free slots. These figures measure managed storage, not RSS.
+
+#### Pressure and request lifetime
+
+At a committed safepoint, select work from the pending actions and consume
+those actions while requesters are quiescent. Clear them before collection
+begins. A request posted during collection stays pending for the next poll.
+Rearm forced collection after servicing the poll. A bare poll produces no
+sample and leaves the measurement interval open.
+
+After all source borrows expire, release every slab from retired nurseries.
+For live threads, [reset the nursery](../src/memory/bump_heap.cpp) in place.
+Keep the ordinary cursor slab and return the other slabs to the pool.
+Reinitializing the retained slab adds no pressure. Charge subsequent expansion
+and each new thread's first slab. This prevents short-lived threads from
+bypassing pressure even if they exit before collection.
+
+| Budget | After minor | After full |
+|---|---|---|
+| Nursery | Reset | Reset |
+| Stable | Preserve all charges | Reset |
+
+#### Measuring occupied space
+
+Expose the existing [bump heap calculation](../src/memory/bump_heap.h)
+as `bytes_used()`. It combines the current cursor with earlier slabs and
+dedicated allocations. Sum all young heaps before retirement. Each collection
+empties the nursery, so this sum gives the interval's young allocation volume
+without another instruction on the allocation fast path.
+
+Each [stable heap](../src/memory/stable_heap.h) maintains cumulative
+allocated and retired bytes. Add the slot stride once per successful
+allocation, including oversized slots. Add retired strides during sweep
+before releasing empty slabs. Use heap-local counters under the existing
+allocator serialization. Expose `allocated_bytes()` and derive
+`bytes_used()` as allocated minus retired. The VM sums allocated bytes across
+all heaps, including those retained after thread exit, and subtracts the
+previously recorded allocation total (initially zero). This counts reuse even
+when occupancy returns to its previous value.
+Neither counter resets at collection.
+
+#### Collection samples
+
+The VM measures each completed collection. The policy receives a value
+with no borrowed heap pointers.
+
+```cpp
+struct CollectionSample
+{
+    CollectionKind kind;
+    uint64_t young_allocated_bytes;
+    uint64_t stable_allocated_bytes;
+    uint64_t promoted_bytes;
+    uint64_t old_copied_bytes;
+    uint64_t old_bytes_after;
+    uint64_t stable_bytes_after;
+    std::chrono::nanoseconds mutator_duration;
+    std::chrono::nanoseconds collection_duration;
+};
+```
+
+Use a monotonic clock. Measure mutator elapsed time from the previous
+resumption to collection entry, starting the first interval with VM allocation
+accounting. Capture allocation totals before tracing. Time collection from
+the start of collector work through weak repair, any stable sweep, source
+retirement and cursor reset. Exclude verifier and test observer time from
+both durations. Keep clock reads at collection boundaries and around any
+active test observer.
+
+For a minor, old heap growth equals promotion volume and old copied bytes
+are zero. For a full collection, classify each first copy by its source
+generation before forwarding at the [evacuation boundary](../src/gc/evacuation_destinations.cpp).
+Count aligned destination allocation extents for young sources. Use the
+[allocation size](../src/memory/heap_object_copy.cpp) rather than the
+possibly smaller byte range copied by `memcpy`. Subtract promotions from
+the fresh old heap's occupancy to obtain old copied bytes. Aliases count once.
+
+Read old and stable occupancy after collection. Only a full collection
+establishes the live footprint. A minor leaves unswept old and stable
+objects in place, including some garbage.
+
+`CollectionPolicy::completed(const CollectionSample &)` updates pressure
+and records the sample in VM-owned `CollectionStatistics`. Keep the latest
+sample, counts and cumulative byte and duration totals overall and by kind.
+Occupancy is a snapshot. Never sum successive snapshots as allocation volume.
+Keep storage bounded with no dynamic allocation or sample history.
+
+#### Using the measurements
 
 For later tuning, Kirisame, Shenoy and Panchekha propose a square-root rule
 in [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455)
@@ -211,8 +322,22 @@ in [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2
 live memory of `sqrt(L * g / (c * s))`, where `L` is live bytes, `g` is
 allocation throughput, `s` is collection throughput and `c` controls the
 memory versus CPU tradeoff. The model estimates collection time as `L / s`.
-We could measure that duration directly. Estimating `g` needs separate
-attention because allocations into existing holes consume no new capacity.
+[Figure 4](https://arxiv.org/pdf/2204.10455#page=11) separates live memory,
+allocation bytes and elapsed time, and collection bytes and duration.
+Keep the raw measurements so later estimates can smooth bytes and durations
+separately. For CloverVM, substituting measured full collection time for
+`L / s` gives candidate headroom `sqrt(g * full_duration / c)`.
+
+| Derived measurement | Calculation |
+|---|---|
+| Full live footprint | Old plus stable occupancy after full collection |
+| Allocation throughput | Young plus stable allocation divided by mutator duration |
+| Nursery survival fraction | Promoted bytes divided by young allocation |
+| Minor evacuation throughput | Minor promoted bytes divided by minor duration |
+| GC time fraction | Collection time divided by combined mutator and collection time |
+
+Use matching intervals and leave ratios undefined when the denominator
+is zero. Adaptive limits, smoothing and background sampling are future work.
 
 ## Object and Storage Categories
 
@@ -436,8 +561,8 @@ and full tracing collects unreachable cycles.
 
 ## Generational Barriers and Minor Collection
 
-These requirements start with the [stage 10 generational rollout](generational-copying-gc-implementation-plan.md#10-introduce-generational-collection).
-They also govern full collections once the runtime holds remembered records.
+The [remembered-set verifier](generational-copying-gc-implementation.md#remembered-set-verification)
+checks the following requirements on reachable owners before collection.
 
 Young collections evacuate live young objects and update references from roots
 and remembered old objects. They must not scan the entire old generation.
@@ -467,7 +592,7 @@ defines how allocators publish new owners and how mutators protect direct
 and bulk stores. Recording an old owner once covers all its traced slots.
 The `Old` to `OldRemembered` transition prevents duplicate entries.
 
-With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, the VM owns one remembered
+The VM owns one remembered
 set for immortal allocations and one per thread. Each `ThreadState` borrows
 its set. Thread exit leaves the set in the VM inventory alongside the
 thread's heaps. If multiple threads
@@ -483,29 +608,29 @@ minor collection. After the remembered object has been scanned and repaired, the
 collector clears its remembered state back to `Old`; future old-to-young stores
 rebuild remembered-set entries through the write barrier.
 
-The standalone `gc::RememberedSet` component uses a singly linked owning
-chain of fixed 4 KiB blocks, each containing one owning link, a sealed count,
-and 510 owner pointers. A borrowed current-block cursor and its hot used count
-delimit the active prefix. Blocks before the cursor use their sealed counts and
-may be partial; blocks after it are spare capacity. The current block always
-uses the container's count, not its own possibly stale/uninitialized count.
+The [remembered set](../src/gc/remembered_set.h) links 4 KiB blocks
+aligned on 4 KiB boundaries. Each holds an owning link, a sealed count
+and 510 owner pointers. The current block uses a bump pointer to the next
+free entry. Earlier blocks use their sealed counts and may be partial.
+Later blocks are spare capacity.
 Append reuses the next block or allocates one without relocating prior entries.
 Pointer cells are initialized only when appended and are never globally cleared.
 Iteration stops at the active cursor, ignoring stale cells in cached blocks.
 
-Appending into the current block is inline. An `unlikely` empty/full-block check
-calls `advance_block_slow()` only for initial allocation or rollover, including
-rollover into a cached spare block. The generic post-store `record_store()` helper
-delegates to `record_unremembered_owner()`: that primitive requires a valid,
-non-forwarded owner in exactly Old state, appends it, and sets OldRemembered.
-It does not check tags or child generation and permits conservative recording.
-Store callers can hoist known facts and choose their rejection order before
-calling the primitive; no combinatorial mode-template API is introduced.
-Rollover seals the old current block with its used count before advancing. No
-sealed-count access is added to ordinary append.
+The inline append checks the low 12 bits of the bump pointer. Only a null
+pointer or the end of a block has all those bits clear. In either case
+`advance_block_slow()` selects a spare block or allocates one. Rollover
+seals the previous block. Ordinary appends store the owner and advance
+the pointer without updating a count.
+
+The [pre-store helpers](../src/gc/write_barrier.h) choose the order of
+owner and child checks. `record_unremembered_owner()` requires an
+unforwarded `Old` owner, appends it and sets `OldRemembered`. Conservative
+recording is legal. Construction uses `record_new_owner()` to publish
+a stable or immortal owner from its provisional generation.
 
 `RememberedSet::reset()` changes recorded owners from `OldRemembered` to
-`Old`, then resets the cursor and count while
+`Old`, then rewinds the bump pointer while
 retaining the block chain for reuse. Destruction requires no outstanding records
 and frees blocks iteratively without touching inactive owner pointers. Peak block
 capacity is retained by reset; handoff may relinquish spare capacity as described
@@ -517,12 +642,12 @@ sets must be consumed under one collection/reset protocol.
 distinct sets. It detaches the receiver's spare chain (its entire cached chain
 when empty). A nonempty receiver seals its current block and links in the
 source's entire chain, including source spares; an empty receiver installs that
-chain as its head. It adopts the source cursor/count. The source receives the
+chain as its head. It adopts the source block and bump pointer. The source receives the
 receiver's displaced spare chain with an empty cursor. Existing receiver active
 entries remain in place. An empty source is a no-op. General move
 construction/assignment remain deleted.
 
-Handoff performs constant pointer/count work without allocation, deallocation,
+Handoff performs constant work without allocation, deallocation,
 entry copying, owner traversal, or header access. Partially sealed blocks in the
 middle of the chain make this possible. Entry addresses and OldRemembered flags
 remain unchanged. The source may be reused or destroyed; destruction can free
@@ -545,25 +670,31 @@ closure and weak repair finish before resetting the sets.
 
 The [VM retirement fixture](../tests/test_thread_state.cpp) uses allocation
 records for stable owners and seeds a promoted owner's record directly.
-With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, existing pre-store helpers
-record owners in the mutating thread's set. Minor collection is pending.
+Pre-store helpers record owners in the mutating thread's set. Minor
+collections consume these records.
 
-With generational tracking enabled, configure
-`-DCLOVERVM_VERIFY_REMEMBERED_SETS=ON` to run a read-only pass before
+Configure `-DCLOVERVM_VERIFY_REMEMBERED_SETS=ON` to run a read-only pass before
 each collection, before reset or forwarding. This option defaults to off
 and works in both Debug and Release. The [verifier](../src/gc/remembered_set_verifier.cpp)
 indexes the VM's remembered sets in a temporary hash set. A separate
-visited set lets [StrongMarker](../src/gc/strong_marker.h) traverse the
-ordinary collection roots and their strong closure exactly once per object.
+visited set lets [GraphMarker](../src/gc/graph_marker.h) traverse the
+graph from the ordinary collection roots through both strong and weak
+edges, scanning each discovered object once.
 Remembered entries never seed traversal. Conservative and unreachable
 entries are allowed.
 
 Every reachable `OldRemembered` owner must appear in the index. An edge
 from a reachable `Old` owner to a `Young` target is fatal, including weak
 edges. Weak repair callbacks must expose every target without mutating the
-unit when the resolver always returns `Pending`. Weak targets are checked
-without marking them. Coverage depends on the root and layout scanners
-and excludes objects outside the strong closure.
+unit when the resolver always returns `Pending`. The verifier follows each
+target using its own worklist and visited set. No collector mark, forwarding
+pointer or weak slot changes during this pass. Coverage depends on root and
+layout enumeration and excludes objects disconnected from all roots.
+
+For example, a weak reference may be the only path to an old instance with
+a young child. A minor leaves the old instance in place, so Python can
+recover it through the weak reference. The verifier checks the instance's
+store even if the following full collection would clear the weak reference.
 
 This object-level remembered policy is intentionally coarse. Large backing
 stores, module globals, or other high-churn structures can later receive more
@@ -673,27 +804,19 @@ depending on non-moving ordinary old storage, but is not yet a selected scheme.
 
 ## Stable JIT Metadata and Compiled Constants
 
-Shapes and validity cells are compiler-facing identity metadata and are
-allocated from dedicated non-moving stable pools. Generated machine code may
-embed their addresses directly. Every compiled code object also records those
-addresses in a stable-metadata array; the collector treats that array as the
-authoritative lifetime and tracing boundary for metadata referenced by code.
-Pool entries may be reclaimed and their addresses reused only after no runtime
-object, IC, compilation session, or executable compiled code references them.
+A stable code address does not imply stable object addresses. A `Shape`
+has stable placement, while a [validity cell can move](../tests/test_gc_minor_collection.cpp).
+The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp) loads both kinds
+of guard operand through the [tagged constant pool](../src/jit/machine_code_emitter.h).
+The collector can repair those slots without decoding machine instructions.
 
-Managed Python constants remain movable. Each compiled code object owns a
-separate constant array whose slots have stable addresses but whose `Value`
-contents are traced and rewritten by the collector. Machine code reaches these
-slots through PC-relative loads and must not embed the current managed-object
-pointer as an immediate. Collection therefore updates constant slots without
-decoding, rewriting, or making instruction pages writable.
-
-The JIT backend records both kinds of reference during emission, and compiled
-code verification checks that every embedded stable-metadata pointer is listed
-and every managed constant use names a traced slot. Compiled code and both
-arrays remain alive as one lifecycle unit. Stable-pool entries that themselves
-own managed references participate in ordinary precise tracing even though the
-entries are not relocated.
+The [JIT code object](../src/jit/jit_code_object.h) exposes the tagged
+prefix of its pool. Raw data after that prefix is opaque. A newly
+published stable code object with young constants needs remembered
+coverage. The [publication test](../tests/test_jit_code_object.cpp) checks
+that a minor updates the slot in the published pool. A live pointer
+already loaded into a machine register would still need publication and
+repair if execution stopped there.
 
 ## Native API Layers
 

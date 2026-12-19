@@ -790,7 +790,7 @@ TEST(ModuleGlobalBytecode, CachedBuiltinsLoadInvalidatesOnBuiltinsReassignment)
         context.make_test_module_object(
             second_builtins_name,
             context.vm().global_builtins_module().raw_value()));
-    context.vm().safepoint_requests().request(cl::SafepointAction::Collection);
+    context.vm().request_collection(cl::CollectionKind::Full);
     ASSERT_TRUE(first_builtins
                     ->set_own_property(context.thread(), global_name,
                                        Value::from_smi(1))

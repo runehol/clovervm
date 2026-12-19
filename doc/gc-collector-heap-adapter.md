@@ -4,14 +4,14 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | The VM uses the shared collector for full evacuation and stable sweep. Young-only collection and remembered sets are exercised in isolation. |
+| Implementation | Partial |
 | Scope | One collector algorithm instantiated against a test heap and CloverVM |
 | Owning layers | `src/gc/` owns traversal and the CloverVM adapter; memory layouts own slot enumeration; tests own the synthetic heap |
-| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
+| Validated against | Stage 10c at `5099d095` (2026-12-19) |
 | Supersedes | N/A |
 
 This expands the collector boundary in the
-[GC implementation plan](generational-copying-gc-implementation-plan.md).
+[GC implementation notes](generational-copying-gc-implementation.md).
 The [main GC design](generational-copying-gc.md) still owns generation, movement,
 pinning, and lifetime policy. This document does not change those decisions.
 
@@ -30,8 +30,8 @@ Neither adapter may hide graph traversal in a `trace_object()` or
 No virtual heap hierarchy, policy matrix, configurable collector strategies, or
 elaborate concept machinery is needed. Both instantiations run the same
 template body. The VM uses it to evacuate all young and old heaps, repair
-references, and prepare stable marks for sweep. The runtime still needs
-remembered-owner publication and barriers before enabling minor collections.
+references, and prepare stable marks for sweep. Minors select
+only young heaps, scan remembered owners and append to the old heap.
 The sketches below record the design and its implementation stages.
 
 ## First Slice: Non-Moving Strong Closure
@@ -54,7 +54,7 @@ public:
     bool is_marked(Object *object) const;
 
     template<typename Visitor>
-    void visit_strong_slots(Object *object, Visitor &&visitor);
+    void visit_reference_slots(Object *object, Visitor &&visitor);
 };
 
 // Slot's existing/proposed common vocabulary:
@@ -75,13 +75,13 @@ An algorithm sketch:
 
 ```cpp
 template<typename Heap>
-class StrongMarker
+class GraphMarker
 {
     using Object = typename Heap::Object;
     using Slot = typename Heap::Slot;
 
 public:
-    explicit StrongMarker(Heap &heap) : heap_(heap) {}
+    explicit GraphMarker(Heap &heap) : heap_(heap) {}
 
     void add_root(Slot slot) { discover(slot.load_pointer()); }
 
@@ -91,7 +91,7 @@ public:
         {
             Object *object = pending_.front();
             pending_.pop_front();
-            heap_.visit_strong_slots(object, [&](Slot slot) {
+            heap_.visit_reference_slots(object, [&](Slot slot) {
                 discover(slot.load_pointer());
             });
         }
@@ -184,7 +184,7 @@ public:
     bool is_marked(Object *object) const { return marked_.contains(object); }
 
     template<typename Visitor>
-    void visit_strong_slots(Object *object, Visitor &&visitor)
+    void visit_reference_slots(Object *object, Visitor &&visitor)
     {
         for(TestCell &cell: object->strong_cells)
         {
@@ -227,16 +227,16 @@ reference encoding; its collector-only rewrite bypasses mutator barriers and
 preserves pointer storage class. The template must not reinterpret tagged bits
 or substitute ordinary ownership assignments for that operation.
 
-In the tracing build, the [VM](../src/runtime/virtual_machine.cpp) marks at
-a committed safepoint for a `Collection` request or a test observer.
-Allocation pressure and explicit requests use the same action. The VM
-selects every stable heap it owns, including heaps retained after thread exit. It traces
-linked managed frames, published cells, native and persistent roots, and
-canonical builtin classes. With no copying inputs, `TracingCollector::finish()`
-drains the strong worklist and resolves deferred weak units. An optional
-observer sees the marks before retirement.
-Only a `Collection` request triggers `StableSpaces::sweep`. It destroys dead
-objects across all selected heaps before publishing any free slots.
+At a committed safepoint, the [policy](../src/gc/collection_policy.cpp)
+selects a full collection for stable pressure or an explicit full request.
+Nursery pressure selects a minor until eight minors have completed. An explicit minor alone stays minor. A bare poll
+skips collection. For a full collection the [VM](../src/runtime/virtual_machine.cpp)
+selects every stable heap it owns, including heaps retained after thread exit.
+It traces linked managed frames, published cells, native and persistent roots
+and canonical builtin classes. `TracingCollector::finish()` drains the strong
+worklist and resolves deferred weak units. An optional test observer sees the
+marks before `StableSpaces::sweep` destroys dead objects across all selected
+heaps and publishes free slots.
 
 ## Evacuation adapter responsibilities
 
@@ -465,8 +465,8 @@ Generational collection uses one remembered-owner set for both edge kinds.
 ## Evacuation Implementation Stages
 
 These record the preparatory sequence that led to the production full collector.
-The [implementation plan](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
-records the runtime cutover and remaining work.
+The [implementation notes](generational-copying-gc-implementation.md#full-moving-collection)
+describe the production collector.
 
 1. **Single-object copying and forwarding in the test heap.** Extend
    `tests/gc_test_heap.h` with explicit normal/forwarded source state, a
@@ -529,7 +529,7 @@ and fatal destination exhaustion. These tests do not enable production copying.
 
 ## Implemented Mark Phase and Verification
 
-The shared algorithm lives in `src/gc/strong_marker.h` and the production
+The shared algorithm lives in `src/gc/graph_marker.h` and the production
 adapter in `src/gc/clover_heap_adapter.h`, under `cl::gc`. Existing memory
 primitives remain in `src/memory/`. Test-only representation and instrumentation
 live in `tests/gc_test_heap.h`, with coverage in `tests/test_gc_mark_phase.cpp`.
@@ -582,7 +582,10 @@ The [immortal owner test](../tests/test_gc_real_layout_evacuation.cpp#L549)
 follows a cycle through two immortal owners and checks repair of the outgoing
 edge. A [weak-only immortal](../tests/test_gc_real_layout_evacuation.cpp#L942)
 survives without being marked or scanned. The [minor test](../tests/test_gc_real_layout_evacuation.cpp#L909)
-requires an explicit remembered owner. The VM still needs complete root coverage and tracing authority.
+supplies an explicit remembered owner. In the VM, the collector receives
+[published roots and remembered owners](generational-copying-gc-implementation.md#minor-and-full-collections)
+from live and retired thread storage. [VM tests](../tests/test_gc_minor_collection.cpp)
+exercise discovery through the actual barriers.
 
 Owner/backing graphs use ordinary strong cells. Selection and forwarding apply
 independently to each object, regardless of root order or preferred destination.
@@ -595,7 +598,7 @@ sweeping, even when Full participation includes those NonMoving records.
 
 The [first Lean slice](../proofs/gc/README.md) proves finite-graph strong closure,
 exactly-once scanning and the scan bound for an executable model corresponding
-to `StrongMarker`. It does not yet model evacuation or weak units. Complete
+to `GraphMarker`. It does not yet model evacuation or weak units. Complete
 runtime roots, faithful slot decoding/enumeration, resource success, and the
 C++ correspondence remain outside this proof; no production collection is
 enabled by it.

@@ -351,22 +351,21 @@ Their primitive operands must remain available so recovery can construct the
 required Python objects.
 
 A boundary that can safepoint and then return to compiled code needs an explicit
-policy. Depending on the final GC and call conventions, lowering may:
+policy. The call and recovery conventions determine which options apply.
 
-- keep primitive virtual values live while publishing only existing managed
-  roots;
-- materialize selected values before the safepoint;
-- record a recoverable recipe in published JIT metadata;
-- leave compiled execution before entering the safepoint.
+- Keep primitive virtual values live while publishing existing managed roots.
+- Materialize selected values before the safepoint.
+- Record a recoverable recipe in published JIT metadata.
+- Leave compiled execution before entering the safepoint.
 
-This document does not select that policy before the GC redesign. It requires
-the choice to be explicit and forbids treating an unmaterialized object as if a
-collector could already discover it.
+The policy remains open for virtual values. Every materialized managed
+reference live across a collection must have a [writable root](native-rooting-policies.md).
+Reload it after collection, including references used by a recovery recipe.
+A recipe alone cannot keep a managed operand alive.
 
-Materialization also depends on the runtime allocation contract. The Semantic
-design should not encode the current slab bitmap or a particular future nursery
-layout. Core materialization operations and the backend use the allocation ABI
-established by the runtime.
+Core materialization uses the runtime allocation ABI. Keep slab geometry
+out of Semantic IR. When materialization stores a managed reference, apply
+the [construction and store rules](generational-write-barriers.md).
 
 ## Verification
 

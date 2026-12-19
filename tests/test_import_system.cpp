@@ -402,7 +402,7 @@ True
             auto &state = *static_cast<Rewrite *>(opaque);
             if(state.done ||
                !thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 if(slot.load_pointer() == state.original)
@@ -1597,7 +1597,7 @@ public1 = 42
         [](void *opaque, ThreadState *thread, Value, Value *, CodeObject *,
            uint32_t, const PublishedFrameState &) {
             if(!thread->get_machine()->safepoint_requests().requested(
-                   SafepointAction::Collection))
+                   SafepointAction::AllocationPressure))
                 return;
             thread->visit_native_root_slots([&](HeapReferenceSlot slot) {
                 HeapObject *object = slot.load_pointer();

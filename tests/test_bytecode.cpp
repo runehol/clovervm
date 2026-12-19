@@ -113,6 +113,9 @@ TEST(BytecodeFormat, control_flow_metadata_identifies_jump_operands)
     constexpr TestCase test_cases[] = {
         {Bytecode::LdaNone, BytecodeControlFlow::Sequential, -1},
         {Bytecode::Jump, BytecodeControlFlow::UnconditionalJump, 1},
+        {Bytecode::LoopJump, BytecodeControlFlow::UnconditionalJump, 1},
+        {Bytecode::LoopJumpIfTrue, BytecodeControlFlow::ConditionalJump, 3},
+        {Bytecode::LoopJumpIfFalse, BytecodeControlFlow::ConditionalJump, 3},
         {Bytecode::JumpIfTrue, BytecodeControlFlow::ConditionalJump, 3},
         {Bytecode::JumpIfEqualSmi, BytecodeControlFlow::ConditionalJump, 2},
         {Bytecode::ForIter, BytecodeControlFlow::ConditionalJump, 2},
@@ -241,7 +244,7 @@ TEST(BytecodeInstruction, range_loop_effects_are_uniform_and_rmw)
               iter.destinations()[1].kind);
 
     BytecodeInstruction backedge =
-        find_instruction(*code_object, Bytecode::Jump);
+        find_instruction(*code_object, Bytecode::LoopJump);
     ASSERT_TRUE(backedge.jump_target_pc_offset().has_value());
     EXPECT_LT(backedge.operands()[0].signed_value(), 0);
     EXPECT_EQ(14, *backedge.jump_target_pc_offset());
@@ -631,8 +634,8 @@ TEST(BytecodeInstruction, conditional_truthiness_bundles_share_branch_base)
         for(const BytecodeInstruction &instruction: block.instructions())
         {
             Bytecode opcode = instruction.encoded_opcode();
-            if(opcode != Bytecode::JumpIfTrue &&
-               opcode != Bytecode::JumpIfFalse)
+            if(bytecode_info(opcode).compound_role !=
+               BytecodeCompoundRole::ConditionalTruthiness)
                 continue;
             auto format = bytecode_info(opcode).format_info();
             EXPECT_EQ(5u, format.length());
@@ -647,7 +650,8 @@ TEST(BytecodeInstruction, conditional_truthiness_bundles_share_branch_base)
                       *instruction.continuation_pc_offset());
             BytecodeInstruction finish = decode_instruction(
                 *code, *instruction.continuation_pc_offset());
-            EXPECT_EQ(opcode == Bytecode::JumpIfTrue
+            EXPECT_EQ((opcode == Bytecode::JumpIfTrue ||
+                       opcode == Bytecode::LoopJumpIfTrue)
                           ? Bytecode::FinishJumpIfTrue
                           : Bytecode::FinishJumpIfFalse,
                       finish.encoded_opcode());
@@ -656,9 +660,16 @@ TEST(BytecodeInstruction, conditional_truthiness_bundles_share_branch_base)
                       finish.jump_target_pc_offset());
             EXPECT_TRUE(instruction.destinations().empty());
             if(*instruction.jump_target_pc_offset() < instruction.pc_offset())
+            {
+                EXPECT_EQ(Bytecode::LoopJumpIfTrue, opcode);
                 ++backward;
+            }
             else
+            {
+                EXPECT_TRUE(opcode == Bytecode::JumpIfTrue ||
+                            opcode == Bytecode::JumpIfFalse);
                 ++forward;
+            }
             for(const BytecodeBlock &candidate: decoder.blocks())
                 EXPECT_NE(*instruction.continuation_pc_offset(),
                           candidate.start_pc_offset());

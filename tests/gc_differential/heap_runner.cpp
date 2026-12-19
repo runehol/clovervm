@@ -1,6 +1,6 @@
 #include "heap_runner.h"
 
-#include "gc/strong_marker.h"
+#include "gc/graph_marker.h"
 #include "gc/tracing_collector.h"
 
 #include <algorithm>
@@ -209,8 +209,8 @@ namespace cl::gc::test::differential
                 {
                     case Algorithm::Mark:
                         {
-                            StrongMarker collection(adapter_,
-                                                    ScanObserver{scans_});
+                            GraphMarker collection(adapter_,
+                                                   ScanObserver{scans_});
                             for(auto &root: roots_)
                                 collection.add_root(TestSlot(root));
                             collection.drain();

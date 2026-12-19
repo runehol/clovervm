@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Moving and stable heaps serve production full collections. Minor collections are pending. |
+| Implementation | Minor collections promote into the old heap. Full collections replace it and sweep stable storage. |
 | Scope | Slab ownership, allocation, and storage reuse in the moving and stable heaps |
 | Owning layers | The heap owns mappings and allocation. The collector owns liveness, reference repair, and retirement. |
-| Validated against | Production movement at `79debe96` (2026-12-14) |
+| Validated against | Collection and allocation policy at `b47c67f1` |
 | Supersedes | N/A |
 
 The VM uses one young bump heap per thread for movable collectible allocations
@@ -80,10 +80,11 @@ at least 32 KiB use a dedicated mapping and preserve the current cursor.
 The heap returns a byte pointer and records every slab for `visit_slabs`
 and `release_slabs`.
 
-Young and old heaps both use the collectible offset. Young slab acquisitions
-charge the same allocation budget as stable slabs. Old and immortal slab
-acquisitions do not charge that budget. Keep accounting on the slab
-acquisition path so an ordinary cursor advance has no additional work.
+Young and old heaps both use the collectible offset. Young and stable
+slab acquisitions charge separate VM-wide 4 MiB budgets. Old and immortal
+heaps charge neither. A minor resets only nursery pressure. A full
+collection resets both. Cursor advances within a slab incur no charge.
+See [pressure accounting](generational-copying-gc-implementation.md#pressure-accounting-and-collection-statistics).
 
 The collector selects moving inputs by building a collection-local
 [page index](../src/gc/evacuation_sources.cpp) from the chosen bump heaps.
@@ -93,8 +94,11 @@ the index, even when they contain objects of the same generation.
 Worklist evacuation discovers objects through roots and references. The moving
 allocation path can therefore omit per-object occupancy updates. Once evacuation
 has copied the survivors and completed strong and weak reference repair, the
-heap recycles the evacuated source slabs whole. Individual slots in those slabs
-have no separate release step. [Copying design](generational-copying-gc.md)
+VM resets each live nursery in place. It keeps the ordinary cursor slab
+without charging it again and releases the remaining slabs. Retired
+threads release every nursery slab. Individual objects need no separate
+release step. A minor appends survivors to the old heap. A full collection
+also evacuates the old heap and retires its source slabs.
 
 ## Stable heap
 

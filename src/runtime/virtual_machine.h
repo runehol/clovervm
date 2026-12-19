@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -20,7 +21,7 @@
 #include "builtin_types/intern_store.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
-#include "memory/allocation_pressure.h"
+#include "gc/collection_policy.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_construction.h"
 #include "memory/heap_reference_slot.h"
@@ -102,12 +103,13 @@ namespace cl
         trusted_handler_metadata(TrustedHandlerTarget target) const;
 
         SafepointRequests &safepoint_requests() { return safepoint_requests_; }
+        void request_collection(CollectionKind kind);
         void clear_safepoint_request() { safepoint_requests_.clear(); }
         void set_fire_every_safepoint_for_testing(bool enabled)
         {
             fire_every_safepoint_for_testing_ = enabled;
             if(enabled)
-                safepoint_requests_.request(SafepointAction::Collection);
+                request_collection(CollectionKind::Full);
         }
         bool fire_every_safepoint_for_testing() const
         {
@@ -121,9 +123,14 @@ namespace cl
             safepoint_callback_context_for_testing_ = context;
         }
 
+        const gc::CollectionStatistics &collection_statistics() const
+        {
+            return collection_policy_.statistics();
+        }
+
         void set_allocation_budget_for_testing(size_t bytes)
         {
-            allocation_pressure_.set_budget(bytes);
+            collection_policy_.set_allocation_budget_for_testing(bytes);
         }
 
         // The observer borrows the marks until it returns. It must not mutate
@@ -137,7 +144,6 @@ namespace cl
 
         SlabPool &get_slab_pool() { return slab_pool; }
         BumpHeap &old_heap_for_testing() { return old_heap; }
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         template <typename Visitor> void visit_remembered_sets(Visitor &&visit)
         {
             for(const auto &set: remembered_sets_)
@@ -145,7 +151,6 @@ namespace cl
                 visit(*set);
             }
         }
-#endif
         size_t immortal_bytes_reserved_for_testing();
 
         template <typename Source>
@@ -442,11 +447,9 @@ namespace cl
             T *object =
                 construct_object_at<T>(memory, std::forward<Args>(args)...);
             object->make_non_moving();
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
             if constexpr(T::may_initialize_young_references)
                 record_new_immortal_owner(object);
             else
-#endif
                 object->set_generation_state(HeapGenerationState::Old);
             return object;
         }
@@ -482,11 +485,9 @@ namespace cl
         jit::CodeCache *make_code_cache();
         BumpHeap *make_young_heap();
         StableHeap *make_stable_heap();
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         gc::RememberedSet *make_remembered_set();
         void record_new_immortal_owner(HeapObject *owner);
         void reset_remembered_sets();
-#endif
         std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();
         template <typename Visitor>
@@ -494,8 +495,14 @@ namespace cl
 #if CLOVERVM_VERIFY_REMEMBERED_SETS
         void verify_remembered_sets();
 #endif
-        void trace_roots(gc::CloverHeapAdapter &adapter);
-        void run_tracing_collection();
+        using CollectionClock = std::chrono::steady_clock;
+        void observe_collection(const gc::CloverHeapAdapter &adapter,
+                                CollectionClock::time_point &start);
+        void collect(CollectionKind kind);
+        void reset_young_heaps();
+        void run_minor_collection(CollectionClock::time_point &start);
+        void run_full_collection(gc::CollectionSample &sample,
+                                 CollectionClock::time_point &start);
 
         void register_trusted_handler_metadata(TrustedHandlerTarget target,
                                                TrustedHandlerMetadata metadata);
@@ -541,17 +548,16 @@ namespace cl
         SafepointRequests safepoint_requests_;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
-        AllocationPressure allocation_pressure_{safepoint_requests_};
+        gc::CollectionPolicy collection_policy_{safepoint_requests_};
+        CollectionClock::time_point mutator_start_ = CollectionClock::now();
         BumpHeap old_heap{slab_pool, value_collectible_ptr_tag};
         // Thread exit leaves its allocations available to future collections.
         std::vector<std::unique_ptr<BumpHeap>> young_heaps;
         std::vector<std::unique_ptr<StableHeap>> stable_heaps;
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         // Retain each thread's records in the VM inventory after thread exit.
         std::vector<std::unique_ptr<gc::RememberedSet>> remembered_sets_;
         gc::RememberedSet *const immortal_remembered_set_ =
             make_remembered_set();
-#endif
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;
         // Populated only during builtin registration; immutable afterward.

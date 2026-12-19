@@ -51,7 +51,10 @@ namespace cl
         oversized_slabs.push_back(slab);
         if(pressure)
             pressure->account(slab->size());
-        return slab->stable_allocate();
+        char *slot = slab->stable_allocate();
+        assert(slot != nullptr);
+        allocated_bytes_ += stride;
+        return slot;
     }
 
     void StableHeap::visit_slabs(
@@ -84,14 +87,15 @@ namespace cl
     {
         for(StableSizeClass &size_class: classes)
         {
-            size_class.apply_sweep();
+            retired_bytes_ += size_class.apply_sweep();
         }
         std::erase_if(oversized_slabs, [&](SlabAllocator *slab) {
             if(!slab->is_participating_in_collection())
             {
                 return false;
             }
-            auto occupancy = slab->stable_apply_sweep();
+            auto [occupancy, retired] = slab->stable_apply_sweep();
+            retired_bytes_ += retired;
             assert(occupancy != StableSlabOccupancy::Partial);
             if(occupancy == StableSlabOccupancy::Empty)
             {
