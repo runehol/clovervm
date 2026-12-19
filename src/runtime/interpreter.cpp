@@ -4870,6 +4870,17 @@ namespace cl
         COMPLETE();
     }
 
+    NOINLINE static INTERP_CC Value op_dict_overwrite_entry_slow(PARAMS)
+    {
+        START(4);
+        TrustedDictBytecodeAccess::overwrite_entry_slow(
+            thread, fp[int8_t(pc[1])].get_ptr<Dict>(),
+            static_cast<int32_t>(fp[int8_t(pc[2])].get_smi()),
+            fp[int8_t(pc[3])]);
+        accumulator = Value::None();
+        COMPLETE();
+    }
+
     static INTERP_CC Value op_dict_overwrite_entry(PARAMS)
     {
         START(4);
@@ -4879,9 +4890,11 @@ namespace cl
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[entry_idx_reg].is_smi());
         assert(fp[entry_idx_reg].get_smi() >= 0);
-        TrustedDictBytecodeAccess::overwrite_entry(
-            thread, fp[receiver_reg].get_ptr<Dict>(),
-            static_cast<int32_t>(fp[entry_idx_reg].get_smi()), fp[value_reg]);
+        if(unlikely(!TrustedDictBytecodeAccess::try_overwrite_entry(
+               fp[receiver_reg].get_ptr<Dict>(),
+               static_cast<int32_t>(fp[entry_idx_reg].get_smi()),
+               fp[value_reg])))
+            MUSTTAIL return op_dict_overwrite_entry_slow(ARGS);
         accumulator = Value::None();
         COMPLETE();
     }

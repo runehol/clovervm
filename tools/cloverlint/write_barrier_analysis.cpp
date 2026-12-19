@@ -857,8 +857,53 @@ namespace cloverlint
                 }
             }
 
+            // Only the false edge of a direct predicate proves this pair.
+            // A shared successor may also be reached without the check.
+            void apply_barrier_guard(const CFGBlock &block, State &state)
+            {
+                if(block.pred_size() != 1)
+                    return;
+                const CFGBlock *pred = *block.pred_begin();
+                if(!pred || pred->succ_size() != 2 ||
+                   (pred->succ_begin() + 1)->getReachableBlock() != &block)
+                    return;
+                auto *branch =
+                    llvm::dyn_cast_or_null<IfStmt>(pred->getTerminatorStmt());
+                if(!branch)
+                    return;
+                auto *call = llvm::dyn_cast<CallExpr>(
+                    branch->getCond()->IgnoreParenImpCasts());
+                auto *callee = call ? call->getDirectCallee() : nullptr;
+                if(!callee || !callee->getIdentifier() ||
+                   callee->getName() != "needs_write_barrier" ||
+                   callee->getQualifiedNameAsString() !=
+                       "cl::needs_write_barrier" ||
+                   callee->getTemplatedKind() != FunctionDecl::TK_NonTemplate ||
+                   callee->getNumParams() != 2 || callee->isVariadic() ||
+                   !callee->getReturnType()->isBooleanType() ||
+                   flow.barrier_safepoints.contains(call))
+                    return;
+                auto owner_type = callee->getParamDecl(0)->getType();
+                auto child_type = callee->getParamDecl(1)->getType();
+                if(!owner_type->isPointerType() ||
+                   owner_type->getPointeeType().hasQualifiers())
+                    return;
+                auto *object =
+                    owner_type->getPointeeType()->getAsCXXRecordDecl();
+                auto *value = child_type->getAsCXXRecordDecl();
+                if(!object ||
+                   object->getQualifiedNameAsString() != "cl::HeapObject" ||
+                   !value || value->getQualifiedNameAsString() != "cl::Value")
+                    return;
+                auto owner = binding(call->getArg(0));
+                auto child = binding(call->getArg(1));
+                if(owner && child)
+                    state.safe_pairs.insert({*owner, *child});
+            }
+
             void transfer(const CFGBlock &block, State &state, bool report)
             {
+                apply_barrier_guard(block, state);
                 for(const auto &element: block)
                 {
                     auto *stmt = flow.statement(element);

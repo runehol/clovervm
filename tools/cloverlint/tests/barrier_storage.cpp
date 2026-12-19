@@ -215,6 +215,44 @@ namespace cl
         void memcpy(void *, const void *, decltype(sizeof(0)));
     }
 
+    bool needs_write_barrier(HeapObject *, Value);
+    bool needs_write_barrier(HeapObject *, HeapObject *);
+
+    void fast_store(ValueArrayBacking *a, ValueArrayBacking *b,
+                    Value Entry::*member, Value value, Value other)
+    {
+        if(needs_write_barrier(a, value))
+            return;
+        auto *p = std::launder(ValueArray<Entry>::storage_data(a));
+        p->*member = value;
+        p->*member = other;      // warn
+        b->elements[0] = value;  // warn
+        value = other;
+        p->*member = value;  // warn
+    }
+
+    void predicate_edges(ValueArrayBacking *a, Value value)
+    {
+        needs_write_barrier(a, value);
+        a->elements[0] = value;  // warn
+        if(needs_write_barrier(a, value))
+            a->elements[1] = value;  // warn
+        else
+            a->elements[2] = value;
+        a->elements[3] = value;  // warn
+        if(needs_write_barrier(a, value))
+            return;
+        run_interpreter();
+        a->elements[4] = value;  // warn
+    }
+
+    void wrong_predicate(PtrBacking *a, HeapObject *child)
+    {
+        if(needs_write_barrier(a, child))
+            return;
+        a->elements[0] = child;  // warn
+    }
+
     void unprotected(ValueArrayBacking *a, Value Entry::*member, Value key,
                      Value value, const Entry *source, unsigned count)
     {

@@ -174,6 +174,33 @@ def negate(x): return -x
         EXPECT_EQ(child.generation_state(), HeapGenerationState::Young);
     }
 
+    TEST(WriteBarrier, PredicateOnlyRequestsUnrememberedOldToYoungStores)
+    {
+        Node owner;
+        test::VmTestContext context;
+        auto *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        StackHeapRoot<Float> old_child(thread,
+                                       thread->make_object_raw<Float>(3.5));
+        ASSERT_TRUE(context.collect_at_safepoint());
+        auto child = Value::from_oop(thread->make_object_raw<Float>(1.5));
+        EXPECT_FALSE(needs_write_barrier(&owner, child));
+        owner.set_generation_state(HeapGenerationState::Old);
+        EXPECT_FALSE(
+            needs_write_barrier(&owner, Value::from_oop(old_child.get())));
+        EXPECT_FALSE(needs_write_barrier(&owner, Value::from_smi(1)));
+        EXPECT_FALSE(needs_write_barrier(
+            &owner, Value::from_oop(
+                        context.vm().make_immortal_object_raw<Float>(2.5))));
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+        EXPECT_TRUE(needs_write_barrier(&owner, child));
+        EXPECT_EQ(owner.generation_state(), HeapGenerationState::Old);
+#endif
+        ensure_write_barrier(thread, &owner);
+        EXPECT_FALSE(needs_write_barrier(&owner, child));
+        expect_record(thread, &owner);
+    }
+
     TEST(WriteBarrier, StrategiesRecordOnceAndStoreOnce)
     {
         check_stores<BarrierStrategy::OwnerFirst>();
