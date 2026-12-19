@@ -13311,6 +13311,7 @@ struct TruthinessSafepointCheck
     Borrowed<Value> receiver;
     bool saves_receiver;
     size_t observations = 0;
+    size_t loop_polls = 0;
 };
 
 static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
@@ -13321,6 +13322,17 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
     auto &check = *static_cast<TruthinessSafepointCheck *>(opaque);
     EXPECT_EQ(fp, record.frame_pointer);
     EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset), record.resume_pc);
+    if(code == check.caller)
+    {
+        Bytecode opcode = Bytecode(code->code[pc_offset]);
+        if(opcode == Bytecode::LoopJumpIfTrue ||
+           opcode == Bytecode::LoopJumpIfFalse)
+        {
+            EXPECT_EQ(check.receiver.value(),
+                      record.accumulator_or_not_present);
+            ++check.loop_polls;
+        }
+    }
     if(code != check.callback)
         return;
     Value *caller_fp =
@@ -13623,6 +13635,38 @@ make_conditional_truthiness_code(test::VmTestContext &context, Bytecode opcode,
     return builder.finalize().value();
 }
 
+TEST(HeavyInterpreter, LoopSafepointsPreserveTruthCallsAndIterationState)
+{
+    test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    EXPECT_EQ(Value::from_smi(42), context.run_file(LR"(
+class Condition:
+    calls = 0
+    def __bool__(self):
+        self.calls += 1
+        return self.calls < 3
+c = Condition()
+total = 0
+while c:
+    total += 1
+assert c.calls == 3 and total == 2
+for x in range(4):
+    try:
+        if x == 2:
+            continue
+        total += x
+    finally:
+        total += 1
+for x in [12, 20, 99]:
+    if x == 99:
+        break
+    total += x
+else:
+    total = -1
+total
+)"));
+}
+
 TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
 {
     test::VmTestContext context;
@@ -13664,6 +13708,9 @@ TEST(Interpreter, conditional_truthiness_roots_saved_operand_and_hides_finisher)
                     context.thread()->run_clovervm_code_object(caller);
                 EXPECT_EQ(receiver.value(), result);
             }
+            const bool loop = opcode == Bytecode::LoopJumpIfTrue ||
+                              opcode == Bytecode::LoopJumpIfFalse;
+            EXPECT_EQ(loop ? 2u : 0u, check.loop_polls);
             EXPECT_GT(check.observations, 0u);
             context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
             std::string printed = fmt::to_string(*caller);

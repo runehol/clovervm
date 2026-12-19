@@ -858,6 +858,40 @@ assert ref() is None
         EXPECT_EQ(stable + stride, stats.latest->stable_bytes_after);
     }
 
+    TEST(ThreadState, LoopSafepointServicesPressureBeforeReturn)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        unsigned polls = 0;
+        vm.set_allocation_budget_for_testing(DefaultSlabSize);
+        vm.set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *, Value accumulator, Value *fp,
+               CodeObject *code, uint32_t offset,
+               const PublishedFrameState &frame) {
+                if(Bytecode(code->code[offset]) != Bytecode::LoopJumpIfTrue)
+                    return;
+                EXPECT_EQ(fp, frame.frame_pointer);
+                EXPECT_EQ(code->interpreted_pc_for_offset(offset),
+                          frame.resume_pc);
+                EXPECT_EQ(accumulator, frame.accumulator_or_not_present);
+                ++*static_cast<unsigned *>(opaque);
+            },
+            &polls);
+        EXPECT_EQ(Value::from_smi(42), context.run_file(LR"(
+def run():
+    anchor = [42]
+    alias = anchor
+    n = 8000.0
+    while n:
+        n = n - 1.0
+    assert anchor is alias
+    return anchor[0]
+run()
+)"));
+        vm.set_safepoint_callback_for_testing(nullptr, nullptr);
+        EXPECT_GT(polls, 0u);
+    }
+
     TEST(ThreadState, CallSafepointPublishesCommittedCalleeFrame)
     {
         test::VmTestContext context;

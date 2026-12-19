@@ -1460,6 +1460,7 @@ TEST(Dict, PublicLookupRestartsAfterEqualityInsertionResize)
 {
     test::VmTestContext context;
 
+    context.vm().set_fire_every_safepoint_for_testing(true);
     EXPECT_EQ(Value::from_smi(99),
               context.run_file(L"d = {}\n"
                                L"mutated = False\n"
