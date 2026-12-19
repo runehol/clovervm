@@ -1,3 +1,4 @@
+#include "builtin_types/str.h"
 #include "bytecode/code_object.h"
 #include "gc/clover_heap_adapter.h"
 #include "gc_test_helpers.h"
@@ -133,6 +134,50 @@ namespace cl::jit
         });
         EXPECT_EQ(1u, jit_references);
     }
+
+#if CLOVERVM_ENABLE_GENERATIONAL_GC
+    TEST(JitCodeObject, MinorRepairsPublishedTaggedConstants)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        vm.set_allocation_budget_for_testing(0);
+        auto *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        StackHeapRoot<CodeObject> code(thread, context.compile_file(L"pass"));
+        ASSERT_TRUE(context.collect_at_safepoint());
+        ASSERT_EQ(HeapGenerationState::Old, code->generation_state());
+
+        auto child = thread->make_object_value<String>(L"pool");
+        ASSERT_EQ(HeapGenerationState::Young,
+                  child.extract()->generation_state());
+        auto published =
+            publish_test_code(thread->code_cache(), child.raw_value());
+        auto *jit = thread->make_internal_raw<JitCodeObject>(
+            published.code(), test_interpreter_tail_entry_thunk(),
+            published.constant_pool(), published.tagged_value_count(),
+            published.encoded_code_size(), 0);
+        code->publish_jit_code(jit);
+        // The two code objects are stable. Only the tagged pool points young.
+        ASSERT_EQ(HeapGenerationState::Old, code->generation_state());
+        ASSERT_EQ(HeapGenerationState::OldRemembered, jit->generation_state());
+
+        auto minors = vm.collection_statistics().minor.count;
+        vm.request_collection(CollectionKind::Minor);
+        ASSERT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
+        ASSERT_EQ(minors + 1, vm.collection_statistics().minor.count);
+        ASSERT_EQ(jit, code->get_jit_code());
+        EXPECT_EQ(HeapGenerationState::Old, jit->generation_state());
+        ASSERT_EQ(1u, jit->tagged_values().size());
+        Value repaired = jit->tagged_values()[0];
+        ASSERT_NE(child.raw_value(), repaired);
+        ASSERT_TRUE(has_native_layout<String>(repaired));
+        EXPECT_EQ(HeapGenerationState::Old,
+                  repaired.as.ptr->generation_state());
+        EXPECT_EQ(L"pool",
+                  string_view(TValue<String>::from_value_assumed(repaired)));
+        EXPECT_EQ(repaired, published.tagged_values()[0]);
+    }
+#endif
 
     TEST(JitCodeObject, TieringBudgetTriggersOnlyOnTransitionToZero)
     {

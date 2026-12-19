@@ -6,6 +6,7 @@
 #include "builtin_types/tuple.h"
 #include "builtin_types/weak_reference.h"
 #include "bytecode/code_object.h"
+#include "bytecode/code_object_builder.h"
 #include "gc/remembered_set.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
@@ -669,6 +670,39 @@ def replace(exc, value):
         EXPECT_NE(child, value);
         EXPECT_EQ(value, stop->value.value());
         EXPECT_EQ(6.5, value.get_ptr<Float>()->value());
+    }
+
+    TEST_F(VMMinorCollection, RepairsPublishedBytecodeConstants)
+    {
+        StackHeapRoot<CodeObject> code(thread, nullptr);
+        uint8_t index;
+        Value before;
+        {
+            auto name = vm.get_or_create_interned_string_value(L"<constant>");
+            CodeObjectBuilder builder(thread, nullptr,
+                                      vm.global_builtins_module().value(),
+                                      nullptr, name);
+            auto constant = thread->make_object_value<String>(L"constant");
+            ASSERT_EQ(HeapGenerationState::Young,
+                      constant.extract()->generation_state());
+            before = constant.raw_value();
+            index = builder.allocate_constant(constant).value();
+            builder.emit_lda_constant(0, index).value();
+            builder.emit_return(0).value();
+            code = builder.finalize().value();
+        }
+        // Only the finalized code's constant table retains the string.
+        expect_remembered(thread, code.get());
+        ASSERT_TRUE(collect_minor());
+        EXPECT_EQ(HeapGenerationState::Old, code->generation_state());
+        Value repaired = code->constant_table.at(index).value();
+        ASSERT_NE(before, repaired);
+        ASSERT_TRUE(has_native_layout<String>(repaired));
+        EXPECT_EQ(HeapGenerationState::Old,
+                  repaired.as.ptr->generation_state());
+        EXPECT_EQ(L"constant",
+                  string_view(TValue<String>::from_value_assumed(repaired)));
+        EXPECT_EQ(repaired, thread->run_clovervm_code_object(code.get()));
     }
 
     TEST_F(VMMinorCollection, ScansRetiredThreadRecordsAndNursery)
