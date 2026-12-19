@@ -137,6 +137,8 @@ add_library(libclovervm_objects OBJECT
     builtin_types/file_io.h
     builtin_types/random_engine.cpp
     builtin_types/random_engine.h
+    builtin_types/weak_reference.cpp
+    builtin_types/weak_reference.h
     platform/file_io.h
     builtin_types/float.cpp
     builtin_types/float.h

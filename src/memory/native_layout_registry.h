@@ -55,6 +55,7 @@
     V(ValueArrayBacking);                                                      \
     V(HeapPtrArrayBacking);                                                    \
     V(HandleChunk);                                                            \
+    V(WeakReference);                                                          \
     V(RandomEngine);                                                           \
     V(ClassObject);
 

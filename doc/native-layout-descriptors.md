@@ -137,8 +137,9 @@ During enumeration, the visitor must keep slot storage valid and avoid
 managed allocation, safepoints, Python execution and container mutation.
 
 `visit_weak_reference_units(object, visitor)` invokes the optional descriptor
-hook. Shape transitions and CodeObject caches use strong scanning.
-The isolated cache repair tests exercise weak units separately.
+hook. The movable `WeakReference` exposes its referent. Shape transitions
+and CodeObject caches use strong scanning. The isolated cache repair tests
+exercise weak units separately.
 A borrowed `WeakResolver` reports Resolved, Pending, or Dead. Early
 repair leaves unresolved fields unchanged and defers only their exact unit;
 after strong closure, late resolution reports unforwarded source targets dead.

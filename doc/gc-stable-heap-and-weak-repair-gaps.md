@@ -144,6 +144,12 @@ replacement are strong stores by the owning `CodeObject`.
 successive minors, clear a weak-only target, repair one kept alive by
 another root and preserve a young target reachable only through a live cache.
 
+The callback-free `WeakReference` initializes its weak target before
+publication and has no mutator setter. The [isolated remembered-owner
+test](../tests/test_gc_real_layout_evacuation.cpp) supplies owners directly
+and checks forwarding and clearing. It does not verify discovery of owners
+by a production minor collection.
+
 ## 6. Retire remembered owners during full collection
 
 [`RememberedSet::reset()`](../src/gc/remembered_set.cpp) writes each owner's
@@ -159,7 +165,7 @@ that repeated young stores to the reused slot yield one record.
 
 A populated cache keeps its guard live. Code objects no longer publish weak cache units.
 Plan cleanup remains part of replacement, clearing and owner teardown.
-Retain the generic [weak repair protocol](gc-weak-repair-units.md) for future weak layouts.
+The movable `WeakReference` uses the generic [weak repair protocol](gc-weak-repair-units.md) for its referent.
 
 ## 8. Finish native teardown before slot reuse
 

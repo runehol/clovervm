@@ -24,7 +24,7 @@ minor collections start relying on store barriers.
 
 Tracing governs object lifetime in every build. Full VM collections evacuate
 all young heaps and the current old heap into a fresh old heap and sweep stable
-heaps. Collectible allocations for 49 of the 53 registered layouts start on the
+heaps. Collectible allocations for 50 of the 54 registered layouts start on the
 young heap. `CodeObject`, `jit::JitCodeObject`, and `Shape` stay stable for native
 destruction. `HandleChunk` stays stable because native handles point into its
 slots. Immortal allocation is separate.

@@ -77,11 +77,17 @@ owner scanner must not recursively enumerate them.
 | `ValueArrayBacking` | Recorded Value-cell extent | Cells include compound entry records |
 | `HeapPtrArrayBacking` | Recorded raw-pointer cell extent | Null cells are valid |
 | `HandleChunk` | All initialized handle cells | Native extension context/frontier pointers are roots/borrow state outside the chunk, not chunk fields |
+| `WeakReference` | No additional strong edges | `target_` is one nullable weak unit. The cached hash and presence flag are scalar. |
 | `RandomEngine` | No additional edges | MT19937 state words and index are native data |
 | `ClassObject` | Name, bases, MRO, inline attrs, two current validity cells, attached-cell array backing, instance root shape and constructor thunk | The attached-cell backing owns its validity cells. The class owns the cached constructor thunk. |
 
 `Invalid` and `TestOnly` IDs are deliberately not production registry entries.
-No Python-visible weakref layout currently exists.
+
+[WeakReference](../src/builtin_types/weak_reference.cpp) is movable. The
+destination object publishes its own target field for repair. Construction
+sets it once, and only the collector can subsequently forward or clear it.
+The referent has no reverse link. [Full VM tests](../tests/test_weakref.cpp)
+cover movement, last-root removal, cycles and repeated collections.
 
 ## CodeObject Cache Fields
 
@@ -109,6 +115,7 @@ strong work. Targets outside the collection, forwarded movable targets and
 marked stationary targets resolve immediately. An unresolved target remains
 unchanged, and the driver queues its exact repair unit for a late pass. After
 strong closure, the late pass reports unresolved selected targets as dead.
+`WeakReference` clears its target when the resolver reports it dead.
 The owner must stay valid through repair. Active managed cache fields
 participate in strong closure and never enter this weak repair queue.
 See the [descriptor contract](native-layout-descriptors.md).
@@ -133,7 +140,7 @@ their storage is still valid.
 and filename strings. Neither requires an extra collectible root for that
 storage. Stage 4 still owns the audit of native temporaries across re-entry.
 
-All 53 registry entries have an inventory row. The
+All 54 registry entries have an inventory row. The
 [descriptor tests](../tests/test_native_layout_descriptor.cpp) compare the
 unified table with each layout declaration. Independent checks cover the
 following cases.
@@ -184,7 +191,7 @@ extent and source liveness.
   require stable placement until there is a relocation strategy for them.
 - `HandleChunk` stays stable because native handles point into its slots.
 - File descriptors and any future finalization/native resource policy remain
-  separate from tracing. Python finalizers, resurrection, Python weakrefs, and
+  separate from tracing. Python finalizers, resurrection, weakref callbacks, and
   extension-owned opaque fields are not implemented here.
 
 [Weak-reference unit tests](../tests/test_weak_reference_processing.cpp) use

@@ -1,3 +1,4 @@
+#include "builtin_types/weak_reference.h"
 #include "gc/clover_heap_adapter.h"
 #include "gc/evacuation_destinations.h"
 #include "gc/evacuation_sources.h"
@@ -921,6 +922,46 @@ namespace
         ASSERT_TRUE(young->is_forwarded());
         EXPECT_EQ(young->forwarding_target(), edge(owner, 0));
         record.expect_canonical_copies(adapter, sources);
+    }
+
+    TEST(GCRealLayoutEvacuation,
+         RememberedWeakReferencesDoNotRetainYoungTargets)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        SlabPool pool;
+        BumpHeap nursery(pool, value_collectible_ptr_tag);
+        BumpHeap old(pool, value_collectible_ptr_tag);
+        StableHeap stable(pool);
+        auto *live = construct_object<Instance>(nursery, vm.object_class());
+        auto *dead = construct_object<Instance>(nursery, vm.object_class());
+        live->set_generation_state(HeapGenerationState::Young);
+        dead->set_generation_state(HeapGenerationState::Young);
+        auto *first = vm.make_immortal_object_raw<WeakReference>(live);
+        auto *second = vm.make_immortal_object_raw<WeakReference>(dead);
+        visit_strong_reference_slots(second, [&](HeapReferenceSlot slot) {
+            EXPECT_NE(dead, slot.load_pointer());
+        });
+        std::array spaces{
+            EvacuationSource{&nursery, HeapGenerationState::Young}};
+        EvacuationSources sources(spaces);
+        EvacuationDestinations destinations(old, stable);
+        auto placement = [](HeapObject *) { return CopyDestination::Old; };
+        CloverHeapAdapter adapter(
+            nullptr,
+            CloverHeapAdapter::Evacuation{sources, destinations, placement});
+        TracingCollector collection(adapter);
+        collection.add_remembered_owner(first);
+        collection.add_remembered_owner(second);
+        EXPECT_FALSE(live->is_forwarded());
+        EXPECT_FALSE(dead->is_forwarded());
+        HeapObject *alias = live;
+        collection.add_root(HeapReferenceSlot(&alias));
+        collection.finish();
+        ASSERT_TRUE(live->is_forwarded());
+        EXPECT_EQ(alias, first->dereference().as.ptr);
+        EXPECT_FALSE(dead->is_forwarded());
+        EXPECT_EQ(Value::None(), second->dereference());
     }
 
     TEST(GCRealLayoutEvacuation, FullKeepsWeakOnlyImmortalWithoutScanningIt)
