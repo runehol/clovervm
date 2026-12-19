@@ -5,6 +5,7 @@
 #include "memory/safepoint_requests.h"
 
 #include <cstdint>
+#include <optional>
 
 namespace cl::gc
 {
@@ -18,6 +19,9 @@ namespace cl::gc
         AllocationPressure &nursery_pressure() { return pressure_; }
         AllocationPressure &stable_pressure() { return pressure_; }
 
+        // Inspect only at a committed safepoint with requesters quiescent.
+        std::optional<CollectionKind>
+        select(const SafepointRequests &requests) const;
         void completed_full() { pressure_.reset(); }
 
         void set_allocation_budget_for_testing(uint64_t bytes)

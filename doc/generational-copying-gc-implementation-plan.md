@@ -7,15 +7,16 @@
 | Implementation | Partial |
 | Scope | Collection scheduling, remembered coverage and the transition from full moving GC to generational GC |
 | Owning layers | Allocators report pressure, the GC policy selects work, the VM manages spaces and the collector repairs references |
-| Validated against | `db1210a2` (2026-12-19) |
+| Validated against | Stage 10a on `db1210a2` (2026-12-19) |
 | Supersedes | N/A |
 
 ## Current Stopping Point and Forward Route
 
-**Every VM collection is still full.** The next independent change is
-[request and policy plumbing](#10a-centralize-collection-requests).
-It can land while remembered coverage is being verified. Running a VM minor
-depends on both pieces. Automatic scheduling comes last.
+**Every VM collection is still full.** The [collection policy](../src/gc/collection_policy.cpp)
+now selects work at the committed safepoint. The next step is
+[explicit VM minors](#10b-execute-an-explicit-vm-minor), gated on
+[verified remembered coverage](#remembered-coverage-prerequisite).
+Automatic scheduling comes last.
 
 | Already in the VM | Evidence |
 |---|---|
@@ -23,7 +24,7 @@ depends on both pieces. Automatic scheduling comes last.
 | 50 of 54 layouts start movable. `CodeObject`, `JitCodeObject`, `Shape` and `HandleChunk` stay stable. Immortal allocation is separate. | [Layout registry](../src/memory/native_layout_registry.h), [placement contract](generational-copying-gc.md#heap-spaces-and-movement-policy) |
 | With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, construction and pre-store barriers record owners. VM-owned sets survive thread exit. Full collection and teardown retire records before invalidating headers. The flag defaults to off. | [PR #287](https://github.com/runehol/clovervm/pull/287), [barriers](../src/gc/write_barrier.h), [VM lifetime tests](../tests/test_thread_state.cpp) |
 | Inverse shape transitions are strong. Callback-free Python weak references use weak repair. | [Shape ownership](generational-copying-gc.md#shape-transition-ownership), [WeakReference](../src/builtin_types/weak_reference.h), [Python lifetime tests](../tests/python/test_weakref.py) |
-| Young and stable heaps share a 4 MiB budget. Pressure, nonnegative `gc.collect` calls and forced reclamation request the same `Collection` action. | [Allocation pressure](../src/memory/allocation_pressure.h), [gc module](../src/runtime/gc_module.cpp), [request tests](../tests/test_thread_state.cpp) |
+| Young and stable heaps share a 4 MiB budget. Budget crossings post `AllocationPressure`. Nonnegative `gc.collect` calls and forced reclamation post `ExplicitFullCollection`. | [Allocation pressure](../src/memory/allocation_pressure.h), [gc module](../src/runtime/gc_module.cpp), [request tests](../tests/test_thread_state.cpp) |
 
 [Isolated minors](../tests/test_gc_real_layout_evacuation.cpp) already exercise
 young-only selection, promotion, remembered owners and repeated collection.
@@ -34,10 +35,10 @@ Their declared fixtures cannot establish coverage of all VM stores. The
 
 ### 10a. Centralize collection requests
 
-- [ ] Introduce the policy, request reasons and explicit VM API. Migrate all
+- [x] Introduce the policy, request reasons and explicit VM API. Migrate all
   callers, including test helpers. Keep a single shared budget and full-only
   execution in both builds for this slice.
-- [ ] Separate root enumeration and nursery retirement from full collection.
+- [x] Separate root enumeration and nursery retirement from full collection.
   Verify unchanged full collection, bare polls and forced reclamation.
 
 #### From allocation to a pending request
@@ -46,6 +47,12 @@ Bind each heap to its counter at construction. The allocator reports capacity
 acquired. Only the policy decides whether a pressure event warrants a full
 collection. Use the existing [safepoint action flags](../src/memory/safepoint_requests.h)
 for reasons and a separate enum for the selected operation.
+
+Stage 10a uses a single `AllocationPressure` action for the shared counter.
+The VM records explicit minor and full requests separately. In both builds,
+the policy selects full for any of these three reasons and no collection for
+a bare poll. Stage 10b introduces the first actual minor. The following
+target interface splits the pressure action in 10c.
 
 ```cpp
 enum class SafepointAction : uint8_t
@@ -84,8 +91,8 @@ slab does no accounting. Old and immortal heaps have no counter. A zero
 budget disables requests. Only the crossing charge posts an action.
 
 The VM constructs `SafepointRequests` before `gc::CollectionPolicy` and
-the policy before the heaps that borrow its counters. Put the policy in
-`src/gc/collection_policy.h` and `.cpp`. The policy exposes the following interface.
+the policy before the heaps that borrow its counters. The [policy](../src/gc/collection_policy.h)
+gains a second counter and minor accounting as scheduling is enabled.
 
 ```cpp
 class CollectionPolicy
@@ -109,8 +116,8 @@ private:
 Until automatic scheduling is enabled, both accessors return the same
 counter and crossing it requires a full collection. Reset that shared
 counter only on full collection, including during explicit minor tests.
-Keep that binding in full-only builds. With automatic scheduling, bind young heaps to
-`nursery_` and stable heaps to `stable_` across all threads. Bind replacement
+Keep that binding in full-only builds. With automatic scheduling, bind young
+heaps to `nursery_` and stable heaps to `stable_` across all threads. Bind replacement
 young heaps through the same accessor. Configure budgets and reset counters
 only while mutators are quiescent.
 

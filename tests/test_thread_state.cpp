@@ -1,4 +1,5 @@
 #include "bytecode/code_object_builder.h"
+#include "gc/collection_policy.h"
 #include "gc_test_helpers.h"
 #include "memory/root.h"
 #include "test_helpers.h"
@@ -274,6 +275,76 @@ namespace cl
         // RememberedSet destruction asserts that shutdown emptied every set.
     }
 #endif
+
+    TEST(CollectionPolicy, SharedBudgetResetsOnlyAfterCollection)
+    {
+        SafepointRequests requests;
+        gc::CollectionPolicy policy(requests);
+        policy.set_allocation_budget_for_testing(100);
+        policy.nursery_pressure().account(60);
+        EXPECT_FALSE(requests.pending());
+        requests.request_poll_for_testing();
+        EXPECT_FALSE(policy.select(requests).has_value());
+        requests.clear();
+
+        policy.stable_pressure().account(40);
+        EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
+        EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+        policy.completed_full();
+        requests.clear();
+
+        policy.stable_pressure().account(99);
+        EXPECT_FALSE(requests.pending());
+        policy.nursery_pressure().account(1);
+        EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+    }
+
+    TEST(CollectionPolicy, FullOnlyRoutingPreservesRequestReasons)
+    {
+        SafepointRequests requests;
+        gc::CollectionPolicy policy(requests);
+        constexpr SafepointAction reasons[] = {
+            SafepointAction::ExplicitMinorCollection,
+            SafepointAction::ExplicitFullCollection,
+            SafepointAction::AllocationPressure};
+        for(auto first: reasons)
+        {
+            for(auto second: reasons)
+            {
+                requests.request(first);
+                EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+                requests.request(second);
+                EXPECT_EQ(CollectionKind::Full, policy.select(requests));
+                EXPECT_TRUE(requests.requested(first));
+                EXPECT_TRUE(requests.requested(second));
+                requests.clear();
+                EXPECT_FALSE(policy.select(requests).has_value());
+            }
+        }
+    }
+
+    TEST(ThreadState, ExplicitMinorRequestStillRunsFullCollection)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        vm.set_allocation_budget_for_testing(0);
+        auto *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        StackHeapRoot<List> survivor(thread, thread->make_object_raw<List>());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        auto *old = survivor.get();
+        ASSERT_EQ(HeapGenerationState::Old, old->generation_state());
+
+        vm.request_collection(CollectionKind::Minor);
+        EXPECT_TRUE(vm.safepoint_requests().requested(
+            SafepointAction::ExplicitMinorCollection));
+        EXPECT_FALSE(vm.safepoint_requests().requested(
+            SafepointAction::ExplicitFullCollection));
+        EXPECT_EQ(old, survivor.get());
+        ASSERT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
+        EXPECT_NE(old, survivor.get());
+        EXPECT_FALSE(vm.safepoint_requests().pending());
+    }
 
     TEST(ThreadState, ExplicitCollectionRunsOnIntrinsicReturn)
     {

@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Collection routing and placement at `db1210a2` (2026-12-19) |
+| Validated against | Collection routing and placement with Stage 10a on `db1210a2` (2026-12-19) |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
 CloverVM introduces movement before generations. The
@@ -201,14 +201,15 @@ from the pool, including cached slabs and dedicated mappings. Allocations
 within a slab and acquisitions by the old and immortal heaps cost no budget.
 
 Each charge uses a relaxed atomic add on the VM's 64-bit byte count.
-Only the charge that crosses the budget requests `Collection` at the next
+Only the charge that crosses the budget posts `AllocationPressure` for the next
 committed safepoint. Safepoint requests handle publication separately.
 Reset the count after sweep and change the budget only while all mutators
 are quiescent. A zero budget disables pressure requests.
 
 The [Stage 10 scheduling plan](generational-copying-gc-implementation-plan.md#10a-centralize-collection-requests)
-keeps slab charging in the allocators and moves the decision to a VM-owned
-policy at the committed safepoint. Once automatic scheduling is enabled,
+keeps slab charging in the allocators. The VM-owned [policy](../src/gc/collection_policy.cpp)
+currently selects full collection for pressure or either explicit request.
+Once automatic scheduling is enabled,
 nursery pressure can select a full collection. An explicit minor alone
 always selects a minor. Stable charges accumulate until a full sweep.
 

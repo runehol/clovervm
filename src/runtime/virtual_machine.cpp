@@ -803,7 +803,6 @@ namespace cl
         // The index and all borrows of the source mappings are gone.
         old_heap = std::move(next_old);
         reset_young_heaps();
-        collection_policy_.completed_full();
     }
 
     void VirtualMachine::request_collection(CollectionKind kind)
@@ -823,12 +822,13 @@ namespace cl
 
     void VirtualMachine::complete_safepoint()
     {
-        if(safepoint_requests_.requested(SafepointAction::AllocationPressure) ||
-           safepoint_requests_.requested(
-               SafepointAction::ExplicitMinorCollection) ||
-           safepoint_requests_.requested(
-               SafepointAction::ExplicitFullCollection))
+        if(auto kind = collection_policy_.select(safepoint_requests_))
+        {
+            assert(*kind == CollectionKind::Full);
             run_full_collection();
+            // Exclude the initial slabs acquired when rebuilding young heaps.
+            collection_policy_.completed_full();
+        }
         clear_safepoint_request();
         if(fire_every_safepoint_for_testing())
         {
