@@ -332,11 +332,6 @@ namespace cloverlint
             {
                 if((fact.possible & old).any())
                 {
-                    // Other old bindings might alias the owner. Only the
-                    // checked binding can exclude unremembered old.
-                    for(auto &[var, other]: locals)
-                        if((other.possible & old).any())
-                            other.possible |= remembered;
                     fact.possible |= remembered;
                     if(effect == BarrierEffect::Owner)
                         fact.possible &= ~old;

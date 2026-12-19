@@ -543,10 +543,11 @@ to the following effects.
   store against the same owner and converted child. Recognize explicit
   helper contracts. Do not infer effects from arbitrary function names.
 
-When a check may record an owner, conservatively treat every other
-tracked identity that may be `Old` as a possible alias. Add
-`OldRemembered` to its possibilities and retain `Old`. A possible alias
-inherits neither an owner-wide guarantee nor a safe pair.
+Update only the checked binding. Another binding may alias the same
+object, but its existing `Old` possibility already requires a barrier.
+Adding `OldRemembered` alongside `Old` would leave that obligation
+unchanged. A possible alias inherits neither an owner-wide guarantee
+nor a safe pair.
 
 At joins, union possible states and intersect guaranteed pairs after
 matching identities on incoming edges. Iterate loop backedges to a fixed
