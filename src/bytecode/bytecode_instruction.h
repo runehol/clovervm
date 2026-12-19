@@ -120,6 +120,13 @@ namespace cl
         static void decode_value_effects(const CodeObject &,
                                          BytecodeInstruction &);
 
+        const BytecodeOperand *cache_operand() const;
+
+        template <typename Cache>
+        const Cache *
+        cache_at(BytecodeOperandKind expected_kind,
+                 const std::vector<Cache> InlineCacheTables::*table) const;
+
         Bytecode encoded_opcode_ = Bytecode::Invalid;
         Bytecode semantic_opcode_ = Bytecode::Invalid;
         uint32_t pc_offset_ = 0;
@@ -132,14 +139,6 @@ namespace cl
         std::vector<BytecodeValueLocation> destinations_;
 
         const InlineCacheTables *inline_cache_tables_ = nullptr;
-        int16_t attribute_read_cache_index_ = -1;
-        int16_t attribute_mutation_cache_index_ = -1;
-        int16_t module_global_read_cache_index_ = -1;
-        int16_t module_global_mutation_cache_index_ = -1;
-        int16_t function_call_cache_index_ = -1;
-        int16_t keyword_call_cache_index_ = -1;
-        int16_t expanded_call_cache_index_ = -1;
-        int16_t operator_cache_index_ = -1;
     };
 
     BytecodeInstruction decode_instruction(const CodeObject &code_object,

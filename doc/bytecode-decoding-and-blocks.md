@@ -2,9 +2,13 @@
 
 | Field | Value |
 |---|---|
-| Status | Implemented |
+| Document type | Architecture contract |
+| Status | Accepted |
+| Implementation | Implemented |
 | Scope | Shared bytecode metadata, semantic decoding, lightweight blocks, and compilation-time inline-cache snapshots |
-| Ownership | The bytecode layer owns decoding and bytecode blocks; the shared JIT state layer owns opcode-blind symbolic state tracking; each concrete IR translator owns traversal, CFG construction, opcode semantics, SSA values, and later analysis |
+| Owning layers | The bytecode layer owns decoding and bytecode blocks; the shared JIT state layer owns opcode-blind symbolic state tracking; each concrete IR translator owns traversal, CFG construction, opcode semantics, SSA values, and later analysis |
+| Validated against | N/A |
+| Supersedes | N/A |
 
 ## Purpose
 
@@ -76,9 +80,24 @@ cache tables, including variable-length cache storage. Every instruction
 produced through that decoder refers to the same snapshot, so compilation sees
 a coherent view even if it later becomes stale.
 
-The snapshot uses the same cache structures as the code object rather than a
-parallel snapshot hierarchy. Decoded instructions retain a separate optional
-index for each cache kind; instructions with two cache kinds retain both.
+The snapshot uses the same cache structures as the code object. Each
+instruction has **at most one inline-cache operand**. A compile-time check
+enforces this for every opcode, including compound instructions whose format
+includes continuation operands.
+
+The [opcode table](../src/bytecode/bytecode.h) derives `cache_operand_index`
+from the operand format at compile time. It holds the zero-based position in
+the decoded operand list, or `-1` for an instruction without a cache. The
+operand itself carries the cache kind and the index into the corresponding
+snapshot table. For example, `LoadMethod` has its attribute-read cache at
+position 2, before the continuation register. A subsequent
+`CallMethodKeyword` has its own keyword-call cache at position 5.
+
+The [typed accessors](../src/bytecode/bytecode_instruction.cpp) use the
+encoded opcode to locate the operand and check its kind before indexing the
+snapshot. They return `nullptr` for a different kind, a missing cache operand,
+or a standalone instruction without a snapshot. Decoded instructions borrow
+the snapshot from the decoder and store no separate cache indices.
 
 The current implementation relies on the existing single-threaded cache
 mutation policy. Concurrent mutation will require synchronization around the

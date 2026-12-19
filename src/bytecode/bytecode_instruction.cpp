@@ -4,88 +4,86 @@
 
 namespace cl
 {
-    template <typename Cache>
-    static const Cache *cache_at(const std::vector<Cache> &caches,
-                                 int16_t index)
+    const BytecodeOperand *BytecodeInstruction::cache_operand() const
     {
-        if(index < 0)
-        {
+        int8_t idx = bytecode_info(encoded_opcode_).cache_operand_index;
+        if(idx < 0)
             return nullptr;
-        }
-        assert(size_t(index) < caches.size());
-        return &caches[size_t(index)];
+
+        assert(size_t(idx) < operands_.size());
+        return &operands_[size_t(idx)];
+    }
+
+    template <typename Cache>
+    const Cache *BytecodeInstruction::cache_at(
+        BytecodeOperandKind expected_kind,
+        const std::vector<Cache> InlineCacheTables::*table) const
+    {
+        if(!inline_cache_tables_)
+            return nullptr;
+
+        const BytecodeOperand *operand = cache_operand();
+        if(!operand || operand->kind != expected_kind)
+            return nullptr;
+
+        const auto &caches = inline_cache_tables_->*table;
+        assert(operand->value < caches.size());
+        return &caches[operand->value];
     }
 
     const AttributeReadInlineCache *
     BytecodeInstruction::attribute_read_cache() const
     {
-        return inline_cache_tables_ == nullptr
-                   ? nullptr
-                   : cache_at(inline_cache_tables_->attribute_read_caches,
-                              attribute_read_cache_index_);
+        return cache_at(BytecodeOperandKind::AttributeReadCache,
+                        &InlineCacheTables::attribute_read_caches);
     }
 
     const AttributeMutationInlineCache *
     BytecodeInstruction::attribute_mutation_cache() const
     {
-        return inline_cache_tables_ == nullptr
-                   ? nullptr
-                   : cache_at(inline_cache_tables_->attribute_mutation_caches,
-                              attribute_mutation_cache_index_);
+        return cache_at(BytecodeOperandKind::AttributeMutationCache,
+                        &InlineCacheTables::attribute_mutation_caches);
     }
 
     const ModuleGlobalReadInlineCache *
     BytecodeInstruction::module_global_read_cache() const
     {
-        return inline_cache_tables_ == nullptr
-                   ? nullptr
-                   : cache_at(inline_cache_tables_->module_global_read_caches,
-                              module_global_read_cache_index_);
+        return cache_at(BytecodeOperandKind::ModuleGlobalReadCache,
+                        &InlineCacheTables::module_global_read_caches);
     }
 
     const ModuleGlobalMutationInlineCache *
     BytecodeInstruction::module_global_mutation_cache() const
     {
-        return inline_cache_tables_ == nullptr
-                   ? nullptr
-                   : cache_at(
-                         inline_cache_tables_->module_global_mutation_caches,
-                         module_global_mutation_cache_index_);
+        return cache_at(BytecodeOperandKind::ModuleGlobalMutationCache,
+                        &InlineCacheTables::module_global_mutation_caches);
     }
 
     const FunctionCallInlineCache *
     BytecodeInstruction::function_call_cache() const
     {
-        return inline_cache_tables_ == nullptr
-                   ? nullptr
-                   : cache_at(inline_cache_tables_->function_call_caches,
-                              function_call_cache_index_);
+        return cache_at(BytecodeOperandKind::FunctionCallCache,
+                        &InlineCacheTables::function_call_caches);
     }
 
     const KeywordCallInlineCache *
     BytecodeInstruction::keyword_call_cache() const
     {
-        return inline_cache_tables_ == nullptr
-                   ? nullptr
-                   : cache_at(inline_cache_tables_->keyword_call_caches,
-                              keyword_call_cache_index_);
+        return cache_at(BytecodeOperandKind::KeywordCallCache,
+                        &InlineCacheTables::keyword_call_caches);
     }
 
     const ExpandedCallInlineCache *
     BytecodeInstruction::expanded_call_cache() const
     {
-        return inline_cache_tables_ == nullptr
-                   ? nullptr
-                   : cache_at(inline_cache_tables_->expanded_call_caches,
-                              expanded_call_cache_index_);
+        return cache_at(BytecodeOperandKind::ExpandedCallCache,
+                        &InlineCacheTables::expanded_call_caches);
     }
 
     const OperatorInlineCache *BytecodeInstruction::operator_cache() const
     {
-        return inline_cache_tables_ == nullptr
-                   ? nullptr
-                   : cache_at(inline_cache_tables_->operator_caches,
-                              operator_cache_index_);
+        return cache_at(BytecodeOperandKind::OperatorCache,
+                        &InlineCacheTables::operator_caches);
     }
 
     static int16_t read_int16_le(const uint8_t *p)
@@ -830,47 +828,6 @@ namespace cl
             }
 
             instruction.operands_.push_back({kind, value});
-            switch(kind)
-            {
-                case BytecodeOperandKind::AttributeReadCache:
-                    assert(instruction.attribute_read_cache_index_ == -1);
-                    instruction.attribute_read_cache_index_ = int16_t(value);
-                    break;
-                case BytecodeOperandKind::AttributeMutationCache:
-                    assert(instruction.attribute_mutation_cache_index_ == -1);
-                    instruction.attribute_mutation_cache_index_ =
-                        int16_t(value);
-                    break;
-                case BytecodeOperandKind::ModuleGlobalReadCache:
-                    assert(instruction.module_global_read_cache_index_ == -1);
-                    instruction.module_global_read_cache_index_ =
-                        int16_t(value);
-                    break;
-                case BytecodeOperandKind::ModuleGlobalMutationCache:
-                    assert(instruction.module_global_mutation_cache_index_ ==
-                           -1);
-                    instruction.module_global_mutation_cache_index_ =
-                        int16_t(value);
-                    break;
-                case BytecodeOperandKind::FunctionCallCache:
-                    assert(instruction.function_call_cache_index_ == -1);
-                    instruction.function_call_cache_index_ = int16_t(value);
-                    break;
-                case BytecodeOperandKind::ExpandedCallCache:
-                    assert(instruction.expanded_call_cache_index_ == -1);
-                    instruction.expanded_call_cache_index_ = int16_t(value);
-                    break;
-                case BytecodeOperandKind::KeywordCallCache:
-                    assert(instruction.keyword_call_cache_index_ == -1);
-                    instruction.keyword_call_cache_index_ = int16_t(value);
-                    break;
-                case BytecodeOperandKind::OperatorCache:
-                    assert(instruction.operator_cache_index_ == -1);
-                    instruction.operator_cache_index_ = int16_t(value);
-                    break;
-                default:
-                    break;
-            }
         }
 
         if(instruction.encoded_opcode_ >= Bytecode::Ldar0 &&
