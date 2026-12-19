@@ -201,9 +201,22 @@ rules independently before routing real VM minors.
 
 ### Remembered coverage prerequisite
 
-- [ ] Compare recorded owners with an independent exhaustive scan of old,
-  stable and immortal owners at a committed safepoint **before** full
-  collection resets membership. Fix missing stores and retain regressions.
+#### 10a.1. Verify transitively through weak references
+
+The [verifier](../src/gc/remembered_set_verifier.h) uses its own
+[graph traversal](../src/gc/graph_marker.h) before reset or forwarding.
+Follow strong and weak edges from ordinary roots. A weakly reachable old
+instance can survive a minor and expose a young child after resumption.
+Check that edge even when the instance has no strong path from the roots.
+Remembered entries supply membership evidence only. Disconnected garbage
+is outside this traversal.
+
+- [ ] Run the [verifier regressions](../tests/test_gc_remembered_set_verifier.cpp)
+  for missing stores behind weak edges, mixed cycles and unchanged weak
+  liveness. Verify that the ordinary mark-only adapter stays strong-only.
+- [ ] Compare recorded owners with the independent traversal of reachable
+  old, stable and immortal owners at committed safepoints. Fix missing stores
+  and retain regressions.
 - [ ] Verify repeated writes, overwritten edges, aliases, constructor
   publication, thread exit, dead and forwarded owners, storage reuse and
   recording again after reset. Include backings, bulk copies, class and shape

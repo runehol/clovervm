@@ -28,7 +28,15 @@ namespace cl::gc
                 check_edge(owner, slot.load_pointer(), Edge::Strong);
                 visit(slot);
             });
-            verify_weak_references(owner);
+            visit_weak_reference_units(owner, [&](cl::WeakRepairUnit unit) {
+                unit.try_repair([&](Object *target) {
+                    check_edge(owner, target, Edge::Weak);
+                    // GraphMarker reads this temporary slot synchronously.
+                    // Only the verifier's visited set records discovery.
+                    visit(Slot(&target));
+                    return cl::WeakResolution::pending();
+                });
+            });
         }
 
     private:
@@ -38,7 +46,6 @@ namespace cl::gc
             Weak
         };
         static void check_edge(Object *owner, Object *target, Edge edge);
-        static void verify_weak_references(Object *owner);
 
         absl::flat_hash_set<Object *> remembered_;
         absl::flat_hash_set<Object *> visited_;

@@ -562,16 +562,23 @@ each collection, before reset or forwarding. This option defaults to off
 and works in both Debug and Release. The [verifier](../src/gc/remembered_set_verifier.cpp)
 indexes the VM's remembered sets in a temporary hash set. A separate
 visited set lets [GraphMarker](../src/gc/graph_marker.h) traverse the
-ordinary collection roots and their strong closure exactly once per object.
+graph from the ordinary collection roots through both strong and weak
+edges, scanning each discovered object once.
 Remembered entries never seed traversal. Conservative and unreachable
 entries are allowed.
 
 Every reachable `OldRemembered` owner must appear in the index. An edge
 from a reachable `Old` owner to a `Young` target is fatal, including weak
 edges. Weak repair callbacks must expose every target without mutating the
-unit when the resolver always returns `Pending`. Weak targets are checked
-without marking them. Coverage depends on the root and layout scanners
-and excludes objects outside the strong closure.
+unit when the resolver always returns `Pending`. The verifier follows each
+target using its own worklist and visited set. No collector mark, forwarding
+pointer or weak slot changes during this pass. Coverage depends on root and
+layout enumeration and excludes objects disconnected from all roots.
+
+For example, a weak reference may be the only path to an old instance with
+a young child. A minor leaves the old instance in place, so Python can
+recover it through the weak reference. The verifier checks the instance's
+store even if the following full collection would clear the weak reference.
 
 This object-level remembered policy is intentionally coarse. Large backing
 stores, module globals, or other high-churn structures can later receive more
