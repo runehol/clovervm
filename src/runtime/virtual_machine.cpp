@@ -758,9 +758,7 @@ namespace cl
             young->release_slabs();
         // Only live threads need a fresh cursor. Keep their heap addresses.
         for(const auto &thread: threads)
-            *thread->young_heap_ =
-                BumpHeap(slab_pool, value_collectible_ptr_tag,
-                         &collection_policy_.nursery_pressure());
+            thread->young_heap_->reset_after_collection();
     }
 
 #if CLOVERVM_ENABLE_GENERATIONAL_GC
@@ -856,7 +854,10 @@ namespace cl
 
     void VirtualMachine::complete_safepoint()
     {
-        if(auto kind = collection_policy_.select(safepoint_requests_))
+        auto kind = collection_policy_.select(safepoint_requests_);
+        // Consume this poll's reasons before any new requests can be posted.
+        clear_safepoint_request();
+        if(kind)
         {
 #if CLOVERVM_VERIFY_REMEMBERED_SETS
             // Inspect the original graph before resetting membership or
@@ -875,7 +876,6 @@ namespace cl
                 collection_policy_.completed_full();
             }
         }
-        clear_safepoint_request();
         if(fire_every_safepoint_for_testing())
         {
             request_collection(CollectionKind::Full);

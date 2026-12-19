@@ -408,6 +408,32 @@ gc.collect(generation=1 << 120)
         EXPECT_FALSE(vm.safepoint_requests().pending());
     }
 
+    TEST(ThreadState, RequestDuringCollectionSurvivesToNextPoll)
+    {
+        test::VmTestContext context;
+        auto &vm = context.vm();
+        vm.set_allocation_budget_for_testing(0);
+        struct State
+        {
+            VirtualMachine &vm;
+            unsigned calls = 0;
+        } state{vm};
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &state = *static_cast<State *>(opaque);
+                EXPECT_FALSE(state.vm.safepoint_requests().pending());
+                if(++state.calls == 1)
+                    state.vm.request_collection(CollectionKind::Full);
+            },
+            &state);
+        vm.request_collection(CollectionKind::Full);
+        EXPECT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
+        EXPECT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(2u, state.calls);
+        EXPECT_FALSE(vm.safepoint_requests().pending());
+    }
+
     TEST(ThreadState, OnlyMutatorHeapsChargeTheCollectionBudget)
     {
         VirtualMachine vm;

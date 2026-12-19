@@ -47,6 +47,9 @@ namespace cl
         // Leaves the heap empty. All references into its slabs must be retired.
         void release_slabs() noexcept;
 
+        // Reopen a released nursery without charging the collector's cursor.
+        void reset_after_collection();
+
         // Visits borrowed slabs synchronously. Keep the slab list unchanged
         // during the visit and the mappings alive while using their pointers.
         void visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
@@ -62,7 +65,8 @@ namespace cl
 
     private:
         NOINLINE char *allocate_slow(size_t n_bytes);
-        SlabAllocator *initialize_slab(SlabAllocator *slab);
+        SlabAllocator *initialize_slab(SlabAllocator *slab,
+                                       AllocationPressure *charge);
         void take_state(BumpHeap &other) noexcept;
 
         SlabPool *pool = nullptr;

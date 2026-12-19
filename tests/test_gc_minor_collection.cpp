@@ -173,6 +173,40 @@ namespace
         EXPECT_EQ(Value::None(), ref->dereference());
     }
 
+    TEST_F(VMMinorCollection, MinorPreservesStablePressureAcrossCursorRebuilds)
+    {
+        StackHeapRoot<CodeObject> code(thread, context.compile_file(L"42\n"));
+        ASSERT_TRUE(context.collect_at_safepoint());
+        for(int live_threads: {1, 2})
+        {
+            auto *other = vm.make_new_thread();
+            vm.set_allocation_budget_for_testing(2 * DefaultSlabSize);
+            // The new thread's first stable slot acquires a fresh slab.
+            (void)other->make_internal_raw<HandleChunk>();
+            if(live_threads == 1)
+                vm.pop_thread_for_testing();
+
+            auto *before = old.get();
+            for(int i = 0; i < 2; ++i)
+            {
+                vm.request_collection(CollectionKind::Minor);
+                ASSERT_EQ(Value::from_smi(42),
+                          thread->run_clovervm_code_object(code.get()));
+                ASSERT_EQ(before, old.get());
+                ASSERT_FALSE(vm.safepoint_requests().pending());
+            }
+
+            // A dedicated mapping crosses only if the stable charge survived.
+            thread->young_heap_for_testing().allocate(DefaultSlabSize);
+            ASSERT_TRUE(vm.safepoint_requests().requested(
+                SafepointAction::AllocationPressure));
+            ASSERT_EQ(Value::from_smi(42),
+                      thread->run_clovervm_code_object(code.get()));
+            EXPECT_NE(before, old.get());
+            EXPECT_FALSE(vm.safepoint_requests().pending());
+        }
+    }
+
     TEST_F(VMMinorCollection, SharedPressureOverridesExplicitMinor)
     {
         auto *before = old.get();

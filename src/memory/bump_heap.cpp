@@ -14,7 +14,7 @@ namespace cl
     BumpHeap::BumpHeap(SlabPool &pool, size_t allocation_offset,
                        AllocationPressure *pressure)
         : pool(&pool), allocation_offset(allocation_offset), pressure(pressure),
-          current_slab(initialize_slab(pool.acquire_slab()))
+          current_slab(initialize_slab(pool.acquire_slab(), pressure))
     {
     }
 
@@ -56,6 +56,12 @@ namespace cl
         bytes_reserved_outside_current_slab = 0;
     }
 
+    void BumpHeap::reset_after_collection()
+    {
+        assert(pool && slabs.empty() && !current_slab);
+        current_slab = initialize_slab(pool->acquire_slab(), nullptr);
+    }
+
     void BumpHeap::visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor)
     {
         for(SlabAllocator *slab: slabs)
@@ -64,12 +70,13 @@ namespace cl
         }
     }
 
-    SlabAllocator *BumpHeap::initialize_slab(SlabAllocator *slab)
+    SlabAllocator *BumpHeap::initialize_slab(SlabAllocator *slab,
+                                             AllocationPressure *charge)
     {
         slab->initialize(SlabMode::Bump, allocation_offset);
         slabs.push_back(slab);
-        if(pressure != nullptr)
-            pressure->account(slab->size());
+        if(charge != nullptr)
+            charge->account(slab->size());
         return slab;
     }
 
@@ -88,14 +95,14 @@ namespace cl
             }
 
             slab = initialize_slab(
-                pool->acquire_slab(allocation_offset + aligned_size));
+                pool->acquire_slab(allocation_offset + aligned_size), pressure);
             bytes_reserved_outside_current_slab += aligned_size;
         }
         else
         {
             bytes_reserved_outside_current_slab +=
                 current_slab->bump_bytes_reserved();
-            current_slab = initialize_slab(pool->acquire_slab());
+            current_slab = initialize_slab(pool->acquire_slab(), pressure);
             slab = current_slab;
         }
 
