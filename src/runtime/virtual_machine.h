@@ -144,7 +144,6 @@ namespace cl
 
         SlabPool &get_slab_pool() { return slab_pool; }
         BumpHeap &old_heap_for_testing() { return old_heap; }
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         template <typename Visitor> void visit_remembered_sets(Visitor &&visit)
         {
             for(const auto &set: remembered_sets_)
@@ -152,7 +151,6 @@ namespace cl
                 visit(*set);
             }
         }
-#endif
         size_t immortal_bytes_reserved_for_testing();
 
         template <typename Source>
@@ -449,11 +447,9 @@ namespace cl
             T *object =
                 construct_object_at<T>(memory, std::forward<Args>(args)...);
             object->make_non_moving();
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
             if constexpr(T::may_initialize_young_references)
                 record_new_immortal_owner(object);
             else
-#endif
                 object->set_generation_state(HeapGenerationState::Old);
             return object;
         }
@@ -489,11 +485,9 @@ namespace cl
         jit::CodeCache *make_code_cache();
         BumpHeap *make_young_heap();
         StableHeap *make_stable_heap();
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         gc::RememberedSet *make_remembered_set();
         void record_new_immortal_owner(HeapObject *owner);
         void reset_remembered_sets();
-#endif
         std::vector<StableHeap *> stable_heap_inventory() const;
         void retire_stable_objects();
         template <typename Visitor>
@@ -506,9 +500,7 @@ namespace cl
                                 CollectionClock::time_point &start);
         void collect(CollectionKind kind);
         void reset_young_heaps();
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         void run_minor_collection(CollectionClock::time_point &start);
-#endif
         void run_full_collection(gc::CollectionSample &sample,
                                  CollectionClock::time_point &start);
 
@@ -562,12 +554,10 @@ namespace cl
         // Thread exit leaves its allocations available to future collections.
         std::vector<std::unique_ptr<BumpHeap>> young_heaps;
         std::vector<std::unique_ptr<StableHeap>> stable_heaps;
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         // Retain each thread's records in the VM inventory after thread exit.
         std::vector<std::unique_ptr<gc::RememberedSet>> remembered_sets_;
         gc::RememberedSet *const immortal_remembered_set_ =
             make_remembered_set();
-#endif
         std::vector<std::unique_ptr<ThreadState>> threads;
         InternStore<std::wstring, String> interned_strings;
         // Populated only during builtin registration; immutable afterward.

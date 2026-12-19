@@ -228,8 +228,8 @@ preserves pointer storage class. The template must not reinterpret tagged bits
 or substitute ordinary ownership assignments for that operation.
 
 At a committed safepoint, the [policy](../src/gc/collection_policy.cpp)
-selects a full collection for shared pressure, stable pressure or an explicit
-full request. In generational builds nursery pressure selects a minor until
+selects a full collection for stable pressure or an explicit full request.
+Nursery pressure selects a minor until
 the minor limit is reached. An explicit minor alone stays minor. A bare poll
 skips collection. For a full collection the [VM](../src/runtime/virtual_machine.cpp)
 selects every stable heap it owns, including heaps retained after thread exit.

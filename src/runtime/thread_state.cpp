@@ -89,10 +89,7 @@ namespace cl
           safepoint_requests_(&machine->safepoint_requests()),
           young_heap_(machine->make_young_heap()),
           stable_heap_(machine->make_stable_heap()),
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
-          remembered_set_(machine->make_remembered_set()),
-#endif
-          stack(1024 * 1024)
+          remembered_set_(machine->make_remembered_set()), stack(1024 * 1024)
     {
         assert(code_cache_ != nullptr);
         Value *sentinel_fp = compute_clover_frame_sentinel(stack);

@@ -12,10 +12,6 @@ set_target_properties(test_clovervm PROPERTIES
 
 enable_sanitizers(test_clovervm)
 
-if(CLOVERVM_ENABLE_GENERATIONAL_GC)
-    target_sources(test_clovervm PRIVATE test_gc_minor_collection.cpp)
-endif()
-
 if(CLOVERVM_VERIFY_REMEMBERED_SETS)
     target_sources(test_clovervm PRIVATE test_gc_remembered_set_verifier.cpp)
 endif()
@@ -24,6 +20,7 @@ target_sources(test_clovervm PRIVATE
 	test_helpers.cpp
 	gc_test_heap.h
 	test_gc_mark_phase.cpp
+	test_gc_minor_collection.cpp
 	test_gc_remembered_set.cpp
 	test_gc_write_barrier.cpp
 	test_gc_evacuation_destinations.cpp

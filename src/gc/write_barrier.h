@@ -1,7 +1,6 @@
 #ifndef CL_WRITE_BARRIER_H
 #define CL_WRITE_BARRIER_H
 
-#include "build_config.h"
 #include "object_model/heap_object.h"
 #include "object_model/member.h"
 
@@ -23,7 +22,6 @@ namespace cl
 
     namespace barrier_detail
     {
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         void remember(ThreadState *thread, HeapObject *owner) noexcept;
 
         inline bool is_young_child(HeapObject *child)
@@ -36,12 +34,10 @@ namespace cl
             Value value = child.raw_value();
             return value.is_collectible_ptr() && is_young_child(value.as.ptr);
         }
-#endif
 
         template <BarrierStrategy strategy, class Child>
         [[nodiscard]] inline bool needs_barrier(HeapObject *owner, Child child)
         {
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
             if constexpr(strategy == BarrierStrategy::ChildFirst)
             {
                 if(!is_young_child(child))
@@ -52,19 +48,14 @@ namespace cl
             if constexpr(strategy == BarrierStrategy::OwnerFirst)
                 return is_young_child(child);
             return true;
-#else
-            return false;
-#endif
         }
 
         template <BarrierStrategy strategy, class Child>
         inline void check_store(ThreadState *thread, HeapObject *owner,
                                 Child child)
         {
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
             if(needs_barrier<strategy>(owner, child))
                 remember(thread, owner);
-#endif
         }
     }  // namespace barrier_detail
 

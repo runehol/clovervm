@@ -6,9 +6,7 @@
 #include "api/extension_handle.h"
 #include "bootstrap/builtins.h"
 #include "build_config.h"
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
 #include "gc/remembered_set.h"
-#endif
 #if CLOVERVM_VERIFY_REMEMBERED_SETS
 #include "gc/graph_marker.h"
 #include "gc/remembered_set_verifier.h"
@@ -664,7 +662,6 @@ namespace cl
             .get();
     }
 
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
     gc::RememberedSet *VirtualMachine::make_remembered_set()
     {
         return remembered_sets_
@@ -684,7 +681,6 @@ namespace cl
     {
         visit_remembered_sets([](gc::RememberedSet &set) { set.reset(); });
     }
-#endif
 
     std::vector<StableHeap *> VirtualMachine::stable_heap_inventory() const
     {
@@ -697,9 +693,7 @@ namespace cl
 
     void VirtualMachine::retire_stable_objects()
     {
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         reset_remembered_sets();
-#endif
         // No survivors at shutdown. Only invoke native destruction.
         gc::StableSpaces spaces(stable_heap_inventory());
         spaces.sweep(gc::destroy_stable_object);
@@ -781,7 +775,6 @@ namespace cl
         assert(live == threads.end());
     }
 
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
     void
     VirtualMachine::run_minor_collection(CollectionClock::time_point &start)
     {
@@ -816,7 +809,6 @@ namespace cl
         }
         reset_young_heaps();
     }
-#endif
 
     void VirtualMachine::run_full_collection(gc::CollectionSample &sample,
                                              CollectionClock::time_point &start)
@@ -838,10 +830,8 @@ namespace cl
             gc::CloverHeapAdapter adapter(
                 &selected, gc::CloverHeapAdapter::Evacuation{
                                sources, destinations, placement});
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
             // The first root can forward a recorded owner.
             reset_remembered_sets();
-#endif
             gc::TracingCollector collector(adapter);
             visit_collection_roots(
                 [&](HeapReferenceSlot slot) { collector.add_root(slot); });
@@ -889,7 +879,6 @@ namespace cl
         verify_remembered_sets();
 #endif
         auto start = CollectionClock::now();
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         if(kind == CollectionKind::Minor)
         {
             auto before = old_heap.bytes_used();
@@ -897,7 +886,6 @@ namespace cl
             sample.promoted_bytes = old_heap.bytes_used() - before;
         }
         else
-#endif
         {
             assert(kind == CollectionKind::Full);
             run_full_collection(sample, start);

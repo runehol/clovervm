@@ -11,9 +11,7 @@
 #include "builtin_types/module_object.h"
 #include "builtin_types/str.h"
 #include "builtin_types/tuple.h"
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
 #include "gc/remembered_set.h"
-#endif
 #include "import_system/module_global.h"
 #include "memory/safepoint_requests.h"
 #include "object_model/class_object.h"
@@ -119,7 +117,6 @@ namespace cl
         EXPECT_NE(slot, parent.allocate(1));
     }
 
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
     TEST(ThreadState, RememberedSetsOutliveTheirThreads)
     {
         VirtualMachine vm;
@@ -276,9 +273,7 @@ namespace cl
         vm.pop_thread_for_testing();
         // RememberedSet destruction asserts that shutdown emptied every set.
     }
-#endif
 
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
     TEST(CollectionPolicy, StableChargesSurviveMinorsAndTakePrecedence)
     {
         SafepointRequests requests;
@@ -328,31 +323,6 @@ namespace cl
         policy.nursery_pressure().account(1);
         EXPECT_EQ(CollectionKind::Minor, policy.select(requests));
     }
-#else
-    TEST(CollectionPolicy, SharedBudgetResetsOnlyAfterCollection)
-    {
-        SafepointRequests requests;
-        gc::CollectionPolicy policy(requests);
-        policy.set_allocation_budget_for_testing(100);
-        policy.nursery_pressure().account(60);
-        EXPECT_FALSE(requests.pending());
-        requests.request_poll_for_testing();
-        EXPECT_FALSE(policy.select(requests).has_value());
-        requests.clear();
-
-        policy.stable_pressure().account(40);
-        EXPECT_TRUE(requests.requested(SafepointAction::AllocationPressure));
-        EXPECT_EQ(CollectionKind::Full, policy.select(requests));
-        policy.completed({CollectionKind::Full});
-        requests.clear();
-
-        policy.stable_pressure().account(99);
-        EXPECT_FALSE(requests.pending());
-        policy.nursery_pressure().account(1);
-        EXPECT_EQ(CollectionKind::Full, policy.select(requests));
-    }
-
-#endif
 
     TEST(CollectionPolicy, AccumulatesIntervalsByCompletedKind)
     {
@@ -395,19 +365,17 @@ namespace cl
             SafepointAction::ExplicitFullCollection,
             SafepointAction::AllocationPressure};
         constexpr auto full = SafepointAction::ExplicitFullCollection;
-        constexpr auto minor_result = CLOVERVM_ENABLE_GENERATIONAL_GC
-                                          ? CollectionKind::Minor
-                                          : CollectionKind::Full;
         for(auto first: reasons)
         {
             for(auto second: reasons)
             {
                 requests.request(first);
-                EXPECT_EQ(first == full ? CollectionKind::Full : minor_result,
+                EXPECT_EQ(first == full ? CollectionKind::Full
+                                        : CollectionKind::Minor,
                           policy.select(requests));
                 requests.request(second);
                 EXPECT_EQ(first != full && second != full
-                              ? minor_result
+                              ? CollectionKind::Minor
                               : CollectionKind::Full,
                           policy.select(requests));
                 EXPECT_TRUE(requests.requested(first));
@@ -418,7 +386,7 @@ namespace cl
         }
     }
 
-    TEST(ThreadState, ExplicitMinorSelectsNurseryOnlyInGenerationalBuilds)
+    TEST(ThreadState, ExplicitMinorSelectsNurseryOnly)
     {
         test::VmTestContext context;
         auto &vm = context.vm();
@@ -441,11 +409,7 @@ namespace cl
         ASSERT_EQ(Value::from_smi(42), context.run_file(L"42\n"));
         EXPECT_NE(before, young.get());
         EXPECT_EQ(HeapGenerationState::Old, young->generation_state());
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         EXPECT_EQ(old, survivor.get());
-#else
-        EXPECT_NE(old, survivor.get());
-#endif
         EXPECT_FALSE(vm.safepoint_requests().pending());
 
         auto *promoted = young.get();
@@ -495,7 +459,7 @@ gc.collect(generation=1 << 120)
         EXPECT_FALSE(vm.safepoint_requests().pending());
     }
 
-    TEST(ThreadState, PythonZeroCollectsOnlyYoungCyclesInGenerationalBuilds)
+    TEST(ThreadState, PythonZeroCollectsOnlyYoungCycles)
     {
         test::VmTestContext context;
         auto &vm = context.vm();
@@ -530,13 +494,8 @@ assert ref() is None
 )");
         ASSERT_EQ(initial + 3, stats.total.count);
         EXPECT_EQ(CollectionKind::Full, stats.latest->kind);
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         EXPECT_EQ(1u, stats.minor.count);
         EXPECT_EQ(Value::from_smi(1), result);
-#else
-        EXPECT_EQ(0u, stats.minor.count);
-        EXPECT_EQ(Value::from_smi(0), result);
-#endif
     }
 
     TEST(ThreadState, RequestDuringCollectionSurvivesToNextPoll)
@@ -636,10 +595,7 @@ assert ref() is None
         CodeObject *code = test::make_stable_test_code(*thread).extract();
         EXPECT_FALSE(code->is_forwarded());
         EXPECT_TRUE(code->is_non_moving());
-        constexpr auto expected = CLOVERVM_ENABLE_GENERATIONAL_GC
-                                      ? HeapGenerationState::OldRemembered
-                                      : HeapGenerationState::Old;
-        EXPECT_EQ(expected, code->generation_state());
+        EXPECT_EQ(HeapGenerationState::OldRemembered, code->generation_state());
     }
 
     TEST(ThreadState, ReplacingPropertyAndArraySlotsStoresNewValue)
@@ -835,15 +791,10 @@ assert ref() is None
         EXPECT_EQ(stride, next.stable_allocated_bytes);
         EXPECT_EQ(extent, next.young_allocated_bytes);
         EXPECT_EQ(extent, next.promoted_bytes);
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
         EXPECT_EQ(CollectionKind::Minor, next.kind);
         EXPECT_EQ(0u, next.old_copied_bytes);
         EXPECT_EQ(full.old_bytes_after + extent, next.old_bytes_after);
         EXPECT_EQ(stable + 2 * stride, next.stable_bytes_after);
-#else
-        EXPECT_EQ(CollectionKind::Full, next.kind);
-        EXPECT_EQ(stable + stride, next.stable_bytes_after);
-#endif
 
         for(auto kind: {CollectionKind::Minor, CollectionKind::Full})
         {

@@ -10,14 +10,11 @@
 | Validated against | `ae8aaa74` (2026-12-15) |
 | Supersedes | N/A |
 
-With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, the
-[pre-store helpers](../src/gc/write_barrier.h) record qualifying owners
+The [pre-store helpers](../src/gc/write_barrier.h) record qualifying owners
 in the mutating thread's [remembered set](../src/gc/remembered_set.h).
-The flag also enables the construction protocol. With the flag off, the
-helpers skip generation checks and recording. Both configurations perform
-the store and check embedded field containment in Debug builds.
-Explicit VM minors consume remembered records. Automatic scheduling and
-the bootstrap policy remain proposed.
+Debug builds also check that embedded fields belong to their owners.
+Both automatic and explicitly requested minor collections consume
+remembered records. The bootstrap policy below remains proposed.
 [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers)
 describes how to check this contract statically.
 
@@ -61,7 +58,7 @@ published objects still follow the ordinary store rules.
 
 After successful construction, [`ThreadState`](../src/runtime/thread_state.h)
 leaves nursery objects `Young`. Stable and immortal allocations set the
-non-moving bit. With the flag off, both publish as `Old`. With the flag on,
+non-moving bit.
 `record_new_owner()` appends owners that may initialize young references
 and transitions them directly from `Young` to `OldRemembered`. Exempt
 allocations transition directly to `Old`.
@@ -74,7 +71,7 @@ member initialization, leaves no traced edge to a young object at return.
 Include indirect allocations such as a container's backing storage.
 A `Shape *` alone cannot create a young edge because shapes are always old.
 
-| Placement with generational GC enabled | Trait true (default) | Trait false |
+| Placement | Trait true (default) | Trait false |
 |---|---|---|
 | Nursery | `Young` | `Young` |
 | Stable or immortal | `OldRemembered` | `Old` |

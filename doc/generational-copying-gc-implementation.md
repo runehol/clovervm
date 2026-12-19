@@ -2,20 +2,20 @@
 
 ## Collection modes
 
-**Generational builds now schedule nursery collections automatically.**
+The VM schedules nursery collections automatically.
 Stable pressure and explicit full requests take precedence. Nursery pressure
 selects a full collection after eight completed minors. An explicit minor
-alone always selects a minor. Full-only builds still share one pressure budget.
+alone always selects a minor.
 Python `gc.collect(0)` requests a minor. The default and positive generations
-request a full collection. Both builds record [collection statistics](#pressure-accounting-and-collection-statistics).
+request a full collection. The VM records [collection statistics](#pressure-accounting-and-collection-statistics).
 
 | Already in the VM | Evidence |
 |---|---|
 | Full moving GC evacuates all young heaps and replaces the old heap. It sweeps stable storage. | [VM orchestration](../src/runtime/virtual_machine.cpp), [full collection tests](../tests/test_gc_mark_phase.cpp) |
 | 50 of 54 layouts start movable. `CodeObject`, `JitCodeObject`, `Shape` and `HandleChunk` stay stable. Immortal allocation is separate. | [Layout registry](../src/memory/native_layout_registry.h), [placement contract](generational-copying-gc.md#heap-spaces-and-movement-policy) |
-| With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, construction and pre-store barriers record owners. VM-owned sets survive thread exit. Full collection and teardown retire records before invalidating headers. The flag defaults to off. | [PR #287](https://github.com/runehol/clovervm/pull/287), [barriers](../src/gc/write_barrier.h), [VM lifetime tests](../tests/test_thread_state.cpp) |
+| Construction and pre-store barriers record owners. VM-owned sets survive thread exit. Full collection and teardown retire records before invalidating headers. | [PR #287](https://github.com/runehol/clovervm/pull/287), [barriers](../src/gc/write_barrier.h), [VM lifetime tests](../tests/test_thread_state.cpp) |
 | Inverse shape transitions are strong. Callback-free Python weak references use weak repair. | [Shape ownership](generational-copying-gc.md#shape-transition-ownership), [WeakReference](../src/builtin_types/weak_reference.h), [Python lifetime tests](../tests/python/test_weakref.py) |
-| Young and stable heaps have separate 4 MiB budgets in generational builds. Both post `AllocationPressure`. Forced reclamation posts `ExplicitFullCollection`. | [Allocation pressure](../src/memory/allocation_pressure.h), [gc module](../src/runtime/gc_module.cpp), [request tests](../tests/test_thread_state.cpp) |
+| Young and stable heaps have separate 4 MiB budgets. Both post `AllocationPressure`. Forced reclamation posts `ExplicitFullCollection`. | [Allocation pressure](../src/memory/allocation_pressure.h), [gc module](../src/runtime/gc_module.cpp), [request tests](../tests/test_thread_state.cpp) |
 
 [Interpreter loop safepoints](#interpreter-loop-safepoints) now service pressure
 inside call-free loops.
@@ -32,7 +32,7 @@ for reasons and a separate enum for the selected operation.
 Keep a single `AllocationPressure` action alongside the two explicit
 requests. The inline threshold check in [AllocationPressure](../src/memory/allocation_pressure.h)
 posts that action once per crossing. The hot poll needs no heap information.
-In generational builds, `CollectionPolicy::select_for_pressure()` reads
+`CollectionPolicy::select_for_pressure()` reads
 `stable_.over_budget()` with a relaxed load. Stable pressure always requires
 a full collection, including simultaneous crossings. Otherwise the pressure
 is from the nursery. A disabled budget never reports over budget.
@@ -48,11 +48,9 @@ The VM constructs `SafepointRequests` before `gc::CollectionPolicy` and
 the policy before the heaps that borrow its counters. The [policy](../src/gc/collection_policy.h)
 owns the counters, selection logic and always-on collection statistics.
 
-Full-only builds bind nursery and stable pressure to one counter and collect fully
-on every crossing. With automatic scheduling, bind young
-heaps to `nursery_` and stable heaps to `stable_` across all threads. Preserve
-bindings when resetting cursors. Configure budgets and reset counters
-only while mutators are quiescent.
+All threads share two counters. Young heaps charge `nursery_` and
+stable heaps charge `stable_`. The bindings survive cursor resets.
+Budget changes and counter resets require quiescent mutators.
 
 ### Explicit requests and safepoints
 
@@ -84,7 +82,7 @@ intrinsic return before Python resumes.
 
 ### Selection and completion
 
-An explicit minor alone always runs a minor in a generational build. The
+An explicit minor alone always runs a minor. The
 [policy](../src/gc/collection_policy.cpp) applies the first matching rule.
 
 | Pending work | Selected operation |
@@ -161,17 +159,15 @@ from a leak.
 ## Pressure accounting and collection statistics
 
 The [accounting contract](generational-copying-gc.md#stage-10b1-accounting-contract)
-applies to both builds. The VM snapshots live and retired heaps at collection
-entry and records [samples](generational-copying-gc.md#collection-samples)
+covers live and retired heaps. The VM snapshots both at collection entry and records [samples](generational-copying-gc.md#collection-samples)
 by collection kind and overall. Collector timing excludes the verifier and
 test observers. A bare poll produces no sample.
 
 ## Python generation selection
 
-In generational mode, `gc.collect(0)` requests a minor.
+`gc.collect(0)` requests a minor.
 `gc.collect()` defaults to generation 2 and every positive generation requests
-a full collection. Full-only builds continue to collect fully for every
-nonnegative argument. The [Python tests](../tests/python/test_gc.py) cover
+a full collection. Negative generations post no request. The [Python tests](../tests/python/test_gc.py) cover
 integer subclasses, live aliases and young cycles. The
 [VM tests](../tests/test_thread_state.cpp) disable pressure, promote a
 cycle and drop its strong roots by returning from a helper frame. An
@@ -219,14 +215,14 @@ build-release/benchmark/bench_clovervm --benchmark_filter='BM_(GlobalCollectible
 ### N-body and Mandelbrot
 
 At `5099d095` the median CPU time per invocation across ten Release
-repetitions per build was as follows. Verification was off. Run the
-following command in each build, then repeat in reverse build order.
+repetitions compared full collection at every crossing with generational
+scheduling. The benchmark ran in both orders with verification off.
 
 ```sh
 build-release/benchmark/bench_clovervm --benchmark_filter='BM_(NBody/100000|Mandelbrot/100)$' --benchmark_min_time=2s --benchmark_repetitions=5 --benchmark_counters_tabular=true --benchmark_out_format=json
 ```
 
-| Case | Full-only | Generational | CPython 3.15.2 | Generational throughput vs CPython |
+| Case | Full collection at each crossing | Generational | CPython 3.15.2 | Generational throughput vs CPython |
 |---|---:|---:|---:|---:|
 | N-body/100000 | 310.88 ms | 237.56 ms | 278.72 ms | 1.173× |
 | Mandelbrot/100 | 14.12 ms | 14.23 ms | 12.25 ms | 0.861× |

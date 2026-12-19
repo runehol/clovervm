@@ -356,10 +356,8 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
             auto &state = *static_cast<Observation *>(opaque);
             ++state.polls;
             // Only the full collector marks stable objects for sweep.
-            EXPECT_EQ(!CLOVERVM_ENABLE_GENERATIONAL_GC,
-                      marks.is_marked(state.program));
-            EXPECT_EQ(!CLOVERVM_ENABLE_GENERATIONAL_GC,
-                      marks.is_marked(state.constant.as.ptr));
+            EXPECT_FALSE(marks.is_marked(state.program));
+            EXPECT_FALSE(marks.is_marked(state.constant.as.ptr));
             cl::HeapObject *target =
                 cl::test::trace_survivor(marks, state.cache_target);
             ASSERT_NE(nullptr, target);

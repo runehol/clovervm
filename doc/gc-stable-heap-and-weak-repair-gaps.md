@@ -21,7 +21,7 @@ owners and repair surviving references before releasing moving source slabs.
 [Items 3 and 4](#3-distinguish-stable-immortal-and-moving-storage) cover
 placement and stable destinations during evacuation.
 
-**Generational builds.** Full collection retires remembered records before
+**Remembered sets.** Full collection retires remembered records before
 root discovery. Minor collection retains records through weak repair.
 See [remembered-set verification](generational-copying-gc-implementation.md#remembered-set-verification).
 Checked items below record isolated coverage.

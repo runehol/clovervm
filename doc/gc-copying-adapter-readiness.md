@@ -23,7 +23,7 @@ to evacuate all young and old sources into a fresh old heap, repair strong and
 weak references, and sweep stable heaps. [PR #273](https://github.com/runehol/clovervm/pull/273)
 made young allocation the default for 49 of 53 registered layouts.
 
-Generational builds now use [write barriers and nursery collections](generational-copying-gc-implementation.md#collection-modes).
+The VM uses [write barriers and nursery collections](generational-copying-gc-implementation.md#collection-modes).
 The preparatory checkpoints and their test results
 below describe the state at the time of the investigation.
 

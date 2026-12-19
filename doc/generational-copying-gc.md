@@ -20,13 +20,13 @@ young heap. `CodeObject`, `jit::JitCodeObject`, and `Shape` stay stable for nati
 destruction. `HandleChunk` stays stable because native handles point into its
 slots. Immortal allocation is separate.
 
-With `CLOVERVM_ENABLE_GENERATIONAL_GC`, nursery pressure and explicit
-minor requests can evacuate just the nursery at a committed safepoint.
+Nursery pressure and explicit minor requests can trigger a nursery
+collection at a committed safepoint.
 Stable pressure and explicit full requests require a full collection.
 The [Python intrinsic](../src/runtime/gc_module.cpp) requests a minor for
 `gc.collect(0)` and a full collection for positive generations, including
 the default. Negative generations post no request. The intrinsic polls before
-returning zero to Python. Ordinary builds run only full collections. See the
+returning zero to Python. See the
 [scheduling policy](generational-copying-gc-implementation.md#selection-and-completion).
 
 The concrete template/heap-adapter design is kept separately in
@@ -191,9 +191,8 @@ protocol. The first tracing build uses this sweep without copying.
 
 ### Allocation pressure
 
-Full-only builds share one [4 MiB budget](../src/memory/allocation_pressure.h)
-across young and stable heaps. In generational builds, Stage 10c assigns
-each space its own VM-wide budget with the same pressure action.
+Young and stable heaps have separate VM-wide [4 MiB budgets](../src/memory/allocation_pressure.h).
+Crossing either budget posts the same pressure action.
 Charge the capacity of each slab acquired
 for mutator use, including cached slabs and dedicated mappings. Allocations
 within a slab and acquisitions by the old and immortal heaps cost no budget.
@@ -206,8 +205,7 @@ A zero budget disables pressure requests.
 
 The [scheduling policy](generational-copying-gc-implementation.md#collection-scheduling)
 keeps slab charging in the allocators. The VM-owned [policy](../src/gc/collection_policy.cpp)
-selects a full collection for shared or stable pressure and explicit full
-requests. Nursery pressure normally selects a minor. Only pressure can
+selects a full collection for stable pressure or an explicit full request. Nursery pressure normally selects a minor. Only pressure can
 trigger escalation at the minor limit. An explicit minor alone stays minor. The
 [VM](../src/runtime/virtual_machine.cpp) consumes the pending actions before
 collection and resets live nursery cursors in place without charging the budget.
@@ -226,7 +224,7 @@ objects occupy independently so that reuse and fragmentation are visible.
 | Create a thread's first nursery | Initial slab capacity | Zero until used | None |
 | Allocate in a nursery | Capacity of any newly acquired slab | Aligned object extent | None |
 | Allocate in stable space | Capacity of any newly acquired slab | Slot stride, including reused holes | None |
-| Rebuild an empty nursery after GC | Zero | Zero | Cursor setup |
+| Reset a live nursery after GC | Zero | Zero | Cursor setup |
 | Promote a young survivor | Zero | Zero | Promoted bytes |
 | Evacuate an old survivor during full GC | Zero | Zero | Old copied bytes |
 
@@ -252,9 +250,8 @@ bypassing pressure even if they exit before collection.
 
 | Budget | After minor | After full |
 |---|---|---|
-| Shared in 10b.1 and full-only builds | Preserve all charges | Reset |
-| Nursery with automatic scheduling in 10c | Reset | Reset |
-| Stable with automatic scheduling in 10c | Preserve all charges | Reset |
+| Nursery | Reset | Reset |
+| Stable | Preserve all charges | Reset |
 
 #### Measuring occupied space
 
@@ -599,7 +596,7 @@ defines how allocators publish new owners and how mutators protect direct
 and bulk stores. Recording an old owner once covers all its traced slots.
 The `Old` to `OldRemembered` transition prevents duplicate entries.
 
-With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, the VM owns one remembered
+The VM owns one remembered
 set for immortal allocations and one per thread. Each `ThreadState` borrows
 its set. Thread exit leaves the set in the VM inventory alongside the
 thread's heaps. If multiple threads
@@ -677,11 +674,10 @@ closure and weak repair finish before resetting the sets.
 
 The [VM retirement fixture](../tests/test_thread_state.cpp) uses allocation
 records for stable owners and seeds a promoted owner's record directly.
-With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, existing pre-store helpers
-record owners in the mutating thread's set. Explicit minors consume these records.
+Pre-store helpers record owners in the mutating thread's set. Minor
+collections consume these records.
 
-With generational tracking enabled, configure
-`-DCLOVERVM_VERIFY_REMEMBERED_SETS=ON` to run a read-only pass before
+Configure `-DCLOVERVM_VERIFY_REMEMBERED_SETS=ON` to run a read-only pass before
 each collection, before reset or forwarding. This option defaults to off
 and works in both Debug and Release. The [verifier](../src/gc/remembered_set_verifier.cpp)
 indexes the VM's remembered sets in a temporary hash set. A separate

@@ -135,7 +135,6 @@ namespace cl::jit
         EXPECT_EQ(1u, jit_references);
     }
 
-#if CLOVERVM_ENABLE_GENERATIONAL_GC
     TEST(JitCodeObject, MinorRepairsPublishedTaggedConstants)
     {
         test::VmTestContext context;
@@ -177,7 +176,6 @@ namespace cl::jit
                   string_view(TValue<String>::from_value_assumed(repaired)));
         EXPECT_EQ(repaired, published.tagged_values()[0]);
     }
-#endif
 
     TEST(JitCodeObject, TieringBudgetTriggersOnlyOnTransitionToZero)
     {
