@@ -261,8 +261,10 @@ namespace cl
                                                   Value self, Value key,
                                                   Value value)
     {
-        CL_TRY(self.get_ptr<Dict>()->set_item_for_str(
-            thread, TValue<String>::from_value_unchecked(key), value));
+        auto *dict = self.get_ptr<Dict>();
+        assert(is_exact_dict_string_key_shape(thread, dict));
+        dict->string_keyed_insert(
+            thread, TValue<String>::from_value_unchecked(key), value);
         return Value::None();
     }
 
