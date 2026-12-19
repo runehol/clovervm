@@ -7,16 +7,18 @@
 | Implementation | Partial |
 | Scope | Collection scheduling, remembered coverage and the transition from full moving GC to generational GC |
 | Owning layers | Allocators report pressure, the GC policy selects work, the VM manages spaces and the collector repairs references |
-| Validated against | Stage 10a on `db1210a2` (2026-12-19) |
+| Validated against | Stage 10b runtime at `07e8b9e8` (2026-12-19) |
 | Supersedes | N/A |
 
 ## Current Stopping Point and Forward Route
 
-**Every VM collection is still full.** The [collection policy](../src/gc/collection_policy.cpp)
-now selects work at the committed safepoint. The next step is
-[explicit VM minors](#10b-execute-an-explicit-vm-minor), gated on
-[verified remembered coverage](#remembered-coverage-prerequisite).
-Automatic scheduling comes last.
+**Generational builds can run explicit VM minors.** Use
+`vm.request_collection(CollectionKind::Minor)` to request one at the next
+committed safepoint. Pressure and explicit full requests take precedence.
+Ordinary builds, Python `gc.collect()` and forced reclamation still use full
+collections. The next step is to settle
+[pressure accounting and collection statistics](#10b1-pressure-accounting-and-collection-statistics)
+before automatic scheduling.
 
 | Already in the VM | Evidence |
 |---|---|
@@ -48,10 +50,10 @@ acquired. Only the policy decides whether a pressure event warrants a full
 collection. Use the existing [safepoint action flags](../src/memory/safepoint_requests.h)
 for reasons and a separate enum for the selected operation.
 
-Stage 10a uses a single `AllocationPressure` action for the shared counter.
-The VM records explicit minor and full requests separately. In both builds,
-the policy selects full for any of these three reasons and no collection for
-a bare poll. Stage 10b introduces the first actual minor. The following
+Stage 10a introduced a single `AllocationPressure` action for the shared counter.
+The VM records explicit minor and full requests separately. Stage 10b
+selects a minor only for an explicit minor alone in generational builds.
+A bare poll selects no collection in either build. The following
 target interface splits the pressure action in 10c.
 
 ```cpp
@@ -138,30 +140,11 @@ through clear. The VM currently services requests on its single mutator.
 
 At a committed poll, [ThreadState](../src/runtime/thread_state.cpp) publishes
 the frame before entering `complete_safepoint()` under `NoActiveThreadScope`.
-The VM runs at most one collection. After 10b the VM dispatches the selected operation as follows.
-
-```cpp
-void VirtualMachine::complete_safepoint()
-{
-    if(auto kind = collection_policy_.select(safepoint_requests_))
-    {
-        switch(*kind)
-        {
-            case CollectionKind::Minor:
-                run_minor_collection();
-                collection_policy_.completed_minor();
-                break;
-            case CollectionKind::Full:
-                run_full_collection();
-                collection_policy_.completed_full();
-                break;
-        }
-    }
-    clear_safepoint_request();
-    if(fire_every_safepoint_for_testing())
-        request_collection(CollectionKind::Full);
-}
-```
+The VM runs at most one collection. In
+[`complete_safepoint()`](../src/runtime/virtual_machine.cpp) the policy
+selects work first. If enabled, the verifier checks the original graph before
+either collector runs. Only the full path calls `completed_full()` to reset
+the shared budget. Minor completion accounting is deferred to 10b.1.
 
 Keep minor dispatch out of full-only builds. A bare poll returns
 `std::nullopt` from selection and leaves budgets and heaps intact. Clear
@@ -211,7 +194,7 @@ Check that edge even when the instance has no strong path from the roots.
 Remembered entries supply membership evidence only. Disconnected garbage
 is outside this traversal.
 
-- [ ] Run the [verifier regressions](../tests/test_gc_remembered_set_verifier.cpp)
+- [x] Run the [verifier regressions](../tests/test_gc_remembered_set_verifier.cpp)
   for missing stores behind weak edges, mixed cycles and unchanged weak
   liveness. Verify that the ordinary mark-only adapter stays strong-only.
 - [ ] Compare recorded owners with the independent traversal of reachable
@@ -236,13 +219,16 @@ weak-only and strongly aliased young-target fixtures.
 
 ### 10b. Execute an explicit VM minor
 
-Depends on 10a and verified remembered coverage. Keep pressure, forced
-reclamation and Python calls full-only during this slice.
+The [VM minor tests](../tests/test_gc_minor_collection.cpp) exercise
+10a routing with remembered owners. Keep pressure, forced
+reclamation and Python calls full-only during this slice. Reuse the existing
+cursor rebuild and shared pressure counter. Isolate explicit minor tests
+from incidental pressure. Replacement-slab accounting belongs to 10b.1.
 
-- [ ] Enable explicit C++ minor requests in generational builds. Exercise
+- [x] Enable explicit C++ minor requests in generational builds. Exercise
   both collector paths through committed safepoints and observe the actual
   choice, including coalesced requests.
-- [ ] Verify successive minors interleaved with full collections, weak repair,
+- [x] Verify successive minors interleaved with full collections, weak repair,
   aliasing, heap lifetime and retirement against equivalent full runs.
 
 Keep separate VM orchestration functions. Share `visit_collection_roots`
@@ -274,6 +260,25 @@ forwarding starts is fatal. Never resume a partially rewritten heap.
 Compare identity, sharing, rewritten slots and weak results. An unswept old
 owner can retain a young target longer than a full trace would. Include a
 subsequent full collection to distinguish conservative retention from a leak.
+
+### 10b.1. Pressure accounting and collection statistics
+
+Known limitation of explicit VM minors until this slice lands. The
+[bump heap constructor](../src/memory/bump_heap.cpp) charges the first
+slab for each rebuilt nursery cursor. If that charge crosses the shared
+threshold during a minor, clearing the serviced safepoint actions can lose
+the new request. The counter then stays above the threshold and subsequent
+charges cannot trigger another crossing.
+
+- [ ] Define what each counter measures and when it resets. Distinguish
+  mutator allocation, slab capacity, replacement cursors and promoted bytes.
+  Decide how to account for collector work before changing the charging rules.
+- [ ] Preserve outstanding pressure across collection boundaries. Test a
+  minor just below the threshold with one and multiple live threads. Verify
+  that pressure is serviced or can trigger again, and that stable charges
+  survive successive minors until a full sweep.
+- [ ] Check statistics against known allocation and promotion volumes across
+  interleaved minor and full collections before using them to tune policy.
 
 ### 10c. Enable generational scheduling
 

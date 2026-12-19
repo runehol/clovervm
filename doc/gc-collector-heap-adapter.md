@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | The VM uses the shared collector for full evacuation and stable sweep. Young-only collection and remembered sets are exercised in isolation. |
+| Implementation | Partial |
 | Scope | One collector algorithm instantiated against a test heap and CloverVM |
 | Owning layers | `src/gc/` owns traversal and the CloverVM adapter; memory layouts own slot enumeration; tests own the synthetic heap |
-| Validated against | Relevant allocator and collector contracts at `1ee26bd2` (2026-12-12) |
+| Validated against | Stage 10b routing at `07e8b9e8` (2026-12-19) |
 | Supersedes | N/A |
 
 This expands the collector boundary in the
@@ -30,8 +30,8 @@ Neither adapter may hide graph traversal in a `trace_object()` or
 No virtual heap hierarchy, policy matrix, configurable collector strategies, or
 elaborate concept machinery is needed. Both instantiations run the same
 template body. The VM uses it to evacuate all young and old heaps, repair
-references, and prepare stable marks for sweep. The runtime still needs
-remembered-owner publication and barriers before enabling minor collections.
+references, and prepare stable marks for sweep. Explicit minors select
+only young heaps, scan remembered owners and append to the old heap.
 The sketches below record the design and its implementation stages.
 
 ## First Slice: Non-Moving Strong Closure
@@ -228,8 +228,9 @@ preserves pointer storage class. The template must not reinterpret tagged bits
 or substitute ordinary ownership assignments for that operation.
 
 At a committed safepoint, the [policy](../src/gc/collection_policy.cpp)
-currently selects a full collection for pressure or either explicit request.
-A bare poll skips collection. The [VM](../src/runtime/virtual_machine.cpp)
+selects a full collection for shared pressure or an explicit full request.
+An explicit minor alone selects a minor in generational builds. A bare poll
+skips collection. For a full collection the [VM](../src/runtime/virtual_machine.cpp)
 selects every stable heap it owns, including heaps retained after thread exit.
 It traces linked managed frames, published cells, native and persistent roots
 and canonical builtin classes. `TracingCollector::finish()` drains the strong

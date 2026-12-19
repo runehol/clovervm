@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | Generational moving collection, root and slot rewriting, stable placement and exports, and CloverVM native handles |
 | Owning layers | The memory manager owns collection; object layouts, root publication, and native APIs provide trace/update boundaries |
-| Validated against | Collection routing and placement with Stage 10a on `db1210a2` (2026-12-19) |
+| Validated against | Stage 10b routing at `07e8b9e8` (2026-12-19) |
 | Supersedes | Earlier non-moving generational mark-sweep direction |
 
 CloverVM introduces movement before generations. The
@@ -29,10 +29,10 @@ young heap. `CodeObject`, `jit::JitCodeObject`, and `Shape` stay stable for nati
 destruction. `HandleChunk` stays stable because native handles point into its
 slots. Immortal allocation is separate.
 
-Young and old currently describe allocation and survivor placement. Every VM
-collection traverses the full reachable graph. The optional generational
-build records remembered owners and retires their records on full collection.
-Runtime minors depend on [verified coverage](generational-copying-gc-implementation-plan.md#remembered-coverage-prerequisite).
+With `CLOVERVM_ENABLE_GENERATIONAL_GC`, an explicit C++ minor request
+can evacuate just the nursery at a committed safepoint. Pressure and
+explicit full requests still select full collection. Ordinary builds run
+only full collections. See the [scheduling plan](generational-copying-gc-implementation-plan.md#10b-execute-an-explicit-vm-minor).
 
 The concrete template/heap-adapter design is kept separately in
 [Isolated Collector and Heap Adapter](gc-collector-heap-adapter.md).
@@ -40,8 +40,9 @@ The concrete template/heap-adapter design is kept separately in
 This design supersedes the earlier non-moving generational mark-sweep direction.
 The VM uses writable roots, layout-based slot enumeration, byte copying, and
 strong and weak reference repair. Callback-free [Python weak references](../src/builtin_types/weak_reference.h)
-exercise weak repair in production. Young-only collection currently runs in
-[isolated fixtures](../tests/test_gc_real_layout_evacuation.cpp).
+exercise weak repair in production. Young-only collection is exercised in
+[isolated fixtures](../tests/test_gc_real_layout_evacuation.cpp) and
+[VM tests](../tests/test_gc_minor_collection.cpp).
 
 The target design allows ordinary VM objects to move, so it is incompatible with a collector
 strategy that preserves raw addresses for all managed objects. Raw-address
@@ -123,7 +124,7 @@ The current one is a frozen source while the collector fills its replacement.
 ### Full movement before generations
 
 [Stage 9](generational-copying-gc-implementation-plan.md#9-enable-full-moving-collection)
-uses young and old to name allocation roles. Every collection is full.
+introduced young and old allocation roles with full collections only.
 
 1. At the committed safepoint, freeze every young heap and the current old
    heap. Build the source index from their slabs. Keep the fresh old heap
@@ -145,8 +146,8 @@ or remembered records.
 ### Generational policy
 
 Stage 10 adds minor collections to the same heap arrangement. The young
-heaps together form the nursery. Once [remembered coverage](#generational-barriers-and-minor-collection)
-is verified, a minor collection traces from roots and remembered owners,
+heaps together form the nursery. A minor collection traces from roots and
+[remembered owners](#generational-barriers-and-minor-collection),
 promotes survivors immediately and resets the young heaps. The old heap
 keeps its existing slabs and receives the new copies. Full collections
 continue to use a fresh destination.
@@ -208,10 +209,11 @@ are quiescent. A zero budget disables pressure requests.
 
 The [Stage 10 scheduling plan](generational-copying-gc-implementation-plan.md#10a-centralize-collection-requests)
 keeps slab charging in the allocators. The VM-owned [policy](../src/gc/collection_policy.cpp)
-currently selects full collection for pressure or either explicit request.
-Once automatic scheduling is enabled,
-nursery pressure can select a full collection. An explicit minor alone
-always selects a minor. Stable charges accumulate until a full sweep.
+selects full collection for shared pressure or any explicit full request.
+An explicit minor leaves the shared counter intact. Rebuilding nursery
+cursors can cross the threshold during collection and lose the new request
+when actions are cleared. [Stage 10b.1](generational-copying-gc-implementation-plan.md#10b1-pressure-accounting-and-collection-statistics)
+addresses this before automatic scheduling.
 
 For later tuning, Kirisame, Shenoy and Panchekha propose a square-root rule
 in [Optimal Heap Limits for Reducing Browser Memory Use](https://arxiv.org/abs/2204.10455)
@@ -554,7 +556,7 @@ closure and weak repair finish before resetting the sets.
 The [VM retirement fixture](../tests/test_thread_state.cpp) uses allocation
 records for stable owners and seeds a promoted owner's record directly.
 With `CLOVERVM_ENABLE_GENERATIONAL_GC` enabled, existing pre-store helpers
-record owners in the mutating thread's set. Minor collection is pending.
+record owners in the mutating thread's set. Explicit minors consume these records.
 
 With generational tracking enabled, configure
 `-DCLOVERVM_VERIFY_REMEMBERED_SETS=ON` to run a read-only pass before

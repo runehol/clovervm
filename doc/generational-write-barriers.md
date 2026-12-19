@@ -16,7 +16,8 @@ in the mutating thread's [remembered set](../src/gc/remembered_set.h).
 The flag also enables the construction protocol. With the flag off, the
 helpers skip generation checks and recording. Both configurations perform
 the store and check embedded field containment in Debug builds.
-Minor collection and the bootstrap policy remain proposed.
+Explicit VM minors consume remembered records. Automatic scheduling and
+the bootstrap policy remain proposed.
 [CloverLint](../tools/cloverlint/DESIGN.md#generational-write-barriers)
 describes how to check this contract statically.
 
