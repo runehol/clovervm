@@ -9,11 +9,14 @@
 #include "memory/root.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
+#include <cerrno>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <unistd.h>
 
 using namespace cl;
@@ -23,12 +26,19 @@ namespace
     class TemporaryImportRoot
     {
     public:
-        TemporaryImportRoot()
-            : path(std::filesystem::temp_directory_path() /
-                   std::filesystem::path(L"clovervm-import-test"))
+        TemporaryImportRoot() : path(create_directory()) {}
+
+        static std::filesystem::path create_directory()
         {
-            std::filesystem::remove_all(path);
-            std::filesystem::create_directories(path);
+            std::string pattern = (std::filesystem::temp_directory_path() /
+                                   "clovervm-import-test-XXXXXX")
+                                      .string();
+            if(mkdtemp(pattern.data()) == nullptr)
+            {
+                throw std::system_error(errno, std::generic_category(),
+                                        "create temporary import directory");
+            }
+            return pattern;
         }
 
         ~TemporaryImportRoot() { std::filesystem::remove_all(path); }
