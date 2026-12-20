@@ -220,12 +220,6 @@ namespace cl
         Expected<CodeObject *> codegen_function(int32_t node_idx);
         Expected<CodeObject *> codegen_class(int32_t node_idx);
 
-        struct JumpDestination
-        {
-            JumpTarget &target;
-            JumpKind kind = JumpKind::Forward;
-        };
-
         struct LoopTargetSet
         {
             LoopTargetSet(JumpTarget *_break_target,
@@ -3010,7 +3004,8 @@ namespace cl
         // Leave the last comparison result in the accumulator. An earlier
         // false result skips the remaining operands without being tested again.
         Expected<void> codegen_comparison(int32_t node_idx,
-                                          JumpDestination skip_target)
+                                          JumpTarget &skip_target,
+                                          JumpKind jump_kind)
         {
             AstChildren children = av.children[node_idx];
             uint32_t source_offset = av.source_offsets[node_idx];
@@ -3033,23 +3028,23 @@ namespace cl
                 if(!last)
                 {
                     CL_TRY(code_obj->emit_conditional_jump(
-                        source_offset, skip_target.target, JumpOn::False,
-                        skip_target.kind));
+                        source_offset, skip_target, JumpOn::False, jump_kind));
                     recv = prod;
                 }
             }
             return Expected<void>::ok();
         }
 
-        Expected<void> codegen_jump_if(int32_t node_idx, JumpDestination dest,
-                                       JumpOn when, uint32_t source_offset)
+        Expected<void> codegen_jump_if(int32_t node_idx, JumpTarget &target,
+                                       JumpKind jump_kind, JumpOn when,
+                                       uint32_t source_offset)
         {
             AstKind kind = av.kinds[node_idx];
             AstChildren children = av.children[node_idx];
             if(kind.node_kind == AstNodeKind::EXPRESSION_UNARY &&
                kind.operator_kind == AstOperatorKind::NOT)
             {
-                return codegen_jump_if(children[0], dest,
+                return codegen_jump_if(children[0], target, jump_kind,
                                        when == JumpOn::True ? JumpOn::False
                                                             : JumpOn::True,
                                        av.source_offsets[node_idx]);
@@ -3063,11 +3058,12 @@ namespace cl
                 // A short circuit either takes the requested branch or skips
                 // the entire right operand to reach the fallthrough path.
                 JumpTarget done(code_obj);
-                CL_TRY(codegen_jump_if(children[0],
-                                       shortcut == when ? dest
-                                                        : JumpDestination{done},
-                                       shortcut, av.source_offsets[node_idx]));
-                CL_TRY(codegen_jump_if(children[1], dest, when, source_offset));
+                CL_TRY(codegen_jump_if(
+                    children[0], shortcut == when ? target : done,
+                    shortcut == when ? jump_kind : JumpKind::Forward, shortcut,
+                    av.source_offsets[node_idx]));
+                CL_TRY(codegen_jump_if(children[1], target, jump_kind, when,
+                                       source_offset));
                 return done.resolve();
             }
 
@@ -3075,13 +3071,15 @@ namespace cl
             {
                 JumpTarget alternative(code_obj);
                 JumpTarget done(code_obj);
-                CL_TRY(codegen_jump_if(children[0], {alternative},
-                                       JumpOn::False,
+                CL_TRY(codegen_jump_if(children[0], alternative,
+                                       JumpKind::Forward, JumpOn::False,
                                        av.source_offsets[node_idx]));
-                CL_TRY(codegen_jump_if(children[1], dest, when, source_offset));
+                CL_TRY(codegen_jump_if(children[1], target, jump_kind, when,
+                                       source_offset));
                 CL_TRY(code_obj->emit_jump(av.source_offsets[node_idx], done));
                 CL_TRY(alternative.resolve());
-                CL_TRY(codegen_jump_if(children[2], dest, when, source_offset));
+                CL_TRY(codegen_jump_if(children[2], target, jump_kind, when,
+                                       source_offset));
                 return done.resolve();
             }
 
@@ -3089,16 +3087,16 @@ namespace cl
             {
                 JumpTarget done(code_obj);
                 CL_TRY(codegen_comparison(
-                    node_idx,
-                    when == JumpOn::False ? dest : JumpDestination{done}));
-                CL_TRY(code_obj->emit_conditional_jump(
-                    source_offset, dest.target, when, dest.kind));
+                    node_idx, when == JumpOn::False ? target : done,
+                    when == JumpOn::False ? jump_kind : JumpKind::Forward));
+                CL_TRY(code_obj->emit_conditional_jump(source_offset, target,
+                                                       when, jump_kind));
                 return done.resolve();
             }
 
             CL_TRY(codegen_node(node_idx));
-            CL_TRY(code_obj->emit_conditional_jump(source_offset, dest.target,
-                                                   when, dest.kind));
+            CL_TRY(code_obj->emit_conditional_jump(source_offset, target, when,
+                                                   jump_kind));
             return Expected<void>::ok();
         }
 
@@ -3361,8 +3359,9 @@ namespace cl
                 case AstNodeKind::STATEMENT_ASSERT:
                     {
                         JumpTarget ok_target(code_obj);
-                        CL_TRY(codegen_jump_if(children[0], {ok_target},
-                                               JumpOn::True, source_offset));
+                        CL_TRY(codegen_jump_if(children[0], ok_target,
+                                               JumpKind::Forward, JumpOn::True,
+                                               source_offset));
                         if(children.size() == 1)
                         {
                             CL_TRY(code_obj->emit_raise_assertion_error(
@@ -3499,7 +3498,8 @@ namespace cl
                 case AstNodeKind::EXPRESSION_COMPARISON:
                     {
                         JumpTarget skip_target(code_obj);
-                        CL_TRY(codegen_comparison(node_idx, {skip_target}));
+                        CL_TRY(codegen_comparison(node_idx, skip_target,
+                                                  JumpKind::Forward));
                         CL_TRY(skip_target.resolve());
                         break;
                     }
@@ -3508,9 +3508,9 @@ namespace cl
                     {
                         JumpTarget alternative_target(code_obj);
                         JumpTarget done_target(code_obj);
-                        CL_TRY(codegen_jump_if(children[0],
-                                               {alternative_target},
-                                               JumpOn::False, source_offset));
+                        CL_TRY(codegen_jump_if(children[0], alternative_target,
+                                               JumpKind::Forward, JumpOn::False,
+                                               source_offset));
                         CL_TRY(codegen_node(children[1]));
                         CL_TRY(code_obj->emit_jump(source_offset, done_target));
                         CL_TRY(alternative_target.resolve());
@@ -3592,9 +3592,9 @@ namespace cl
                         for(size_t i = 0; i < children.size() - 1; i += 2)
                         {
                             JumpTarget next_target(code_obj);
-                            CL_TRY(codegen_jump_if(children[i], {next_target},
-                                                   JumpOn::False,
-                                                   source_offset));
+                            CL_TRY(codegen_jump_if(
+                                children[i], next_target, JumpKind::Forward,
+                                JumpOn::False, source_offset));
                             CL_TRY(codegen_node(children[i + 1]));  // then
 
                             if(i + 2 != children.size())
@@ -3622,8 +3622,9 @@ namespace cl
                         JumpTarget else_target(code_obj);
                         JumpTarget break_target(code_obj);
                         JumpTarget continue_target(code_obj);
-                        CL_TRY(codegen_jump_if(children[0], {else_target},
-                                               JumpOn::False, source_offset));
+                        CL_TRY(codegen_jump_if(children[0], else_target,
+                                               JumpKind::Forward, JumpOn::False,
+                                               source_offset));
 
                         CL_TRY(loop_start_target.resolve());
 
@@ -3636,9 +3637,9 @@ namespace cl
                         CL_TRY(continue_target.resolve());
                         // Each branch back to the body must poll, including
                         // a short circuit or a failed comparison under not.
-                        CL_TRY(codegen_jump_if(
-                            children[0], {loop_start_target, JumpKind::Loop},
-                            JumpOn::True, source_offset));
+                        CL_TRY(codegen_jump_if(children[0], loop_start_target,
+                                               JumpKind::Loop, JumpOn::True,
+                                               source_offset));
                         CL_TRY(else_target.resolve());
                         if(children.size() == 3)
                         {
