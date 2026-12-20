@@ -81,7 +81,8 @@ namespace cl
         recorder->record = PublishedFrameState::idle(
             context.thread()->clover_frame_sentinel());
         recorder->pc_offset = 0;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         context.vm().set_safepoint_callback_for_testing(
             record_target_safepoint_callback, recorder);
     }
@@ -652,6 +653,7 @@ assert ref() is None
 
         requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
+        EXPECT_TRUE(requests.requested(SafepointAction::TestPoll));
         EXPECT_FALSE(
             requests.requested(SafepointAction::ExplicitFullCollection));
 
@@ -661,9 +663,11 @@ assert ref() is None
         EXPECT_TRUE(requests.pending());
         EXPECT_TRUE(
             requests.requested(SafepointAction::ExplicitFullCollection));
+        EXPECT_TRUE(requests.requested(SafepointAction::TestPoll));
 
         requests.clear();
         EXPECT_FALSE(requests.pending());
+        EXPECT_FALSE(requests.requested(SafepointAction::TestPoll));
         EXPECT_FALSE(
             requests.requested(SafepointAction::ExplicitFullCollection));
     }
@@ -903,7 +907,8 @@ run()
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         Value pair_value = context.run_file(L"class C:\n"
                                             L"    def __hash__(self):\n"
                                             L"        return 10 ** 100\n"
@@ -992,7 +997,8 @@ run()
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope active_thread(thread);
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         Value pair_value = context.run_file(L"class Truthy:\n"
                                             L"    def __eq__(self, other):\n"
                                             L"        return 1\n"

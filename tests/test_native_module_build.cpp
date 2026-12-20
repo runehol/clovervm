@@ -228,7 +228,8 @@ run_import()
             ++observed.initializer_polls;
         },
         &observation);
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     Value result = thread->run_clovervm_code_object(importer);
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_FALSE(result.is_exception_marker());
@@ -289,7 +290,8 @@ TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
             observed.rewrote = true;
         },
         &observation);
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     Value result = import_module_absolute(thread, name);
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
 
@@ -437,7 +439,7 @@ run_import()
         },
         &observed);
 
-    vm.set_fire_every_safepoint_for_testing(true);
+    vm.start_forcing_safepoints(cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(
         thread->run_clovervm_code_object(importer).is_exception_marker());
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
@@ -1199,7 +1201,8 @@ def contains_entry():
                 });
         },
         &observation);
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     auto run = [&](const wchar_t *name) {
         return thread->call_clovervm_function(
             TValue<Function>::from_value_assumed(global(name)));

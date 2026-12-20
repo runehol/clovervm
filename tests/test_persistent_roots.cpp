@@ -328,7 +328,7 @@ run()
         },
         &observation);
 
-    vm.set_fire_every_safepoint_for_testing(true);
+    vm.start_forcing_safepoints(cl::SafepointAction::ExplicitFullCollection);
     Value caught = thread.run_clovervm_code_object(program);
     vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
     vm.set_safepoint_callback_for_testing(nullptr, nullptr);

@@ -297,7 +297,8 @@ TEST(Dict, StringSubclassKeysPromoteEverySemanticEntryPoint)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     StackRoot<Value> key(thread,
                          context.run_file(L"class S(str): pass\nS('key')\n"));
     ASSERT_FALSE(key.value().is_exception_marker());
@@ -424,7 +425,8 @@ TEST(Dict, StringSubclassHashFailuresPreservePromotionAndContents)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     StackRoot<Value> key(thread, context.run_file(LR"(
 class S(str):
     def __hash__(self): raise ValueError("hash failed")
@@ -1460,7 +1462,8 @@ TEST(Dict, PublicLookupRestartsAfterEqualityInsertionResize)
 {
     test::VmTestContext context;
 
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_EQ(Value::from_smi(99),
               context.run_file(L"d = {}\n"
                                L"mutated = False\n"
@@ -4340,12 +4343,14 @@ TEST(Dict, IteratorsReleaseTerminalSourcesAndRetainSizeErrorSources)
     check_dict_iterator_source_lifetime<DictItemIterator>();
 }
 
-TEST(Dict, IteratorLifecycleUnderEverySafepointReclamation)
+static void check_iterator_lifecycle(test::ReclamationMode mode)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    context.vm().set_fire_every_safepoint_for_testing(true);
-    EXPECT_EQ(Value::True(), context.run_file(LR"(
+    if(mode == test::ReclamationMode::EverySafepoint)
+        context.vm().start_forcing_safepoints(
+            SafepointAction::ExplicitFullCollection);
+    const auto source = test::reclamation_source(mode, LR"(
 import operator
 for kind in ('keys', 'values', 'items'):
     d = {'a': [1], 'b': [2]}
@@ -4356,14 +4361,33 @@ for kind in ('keys', 'values', 'items'):
     d.get(42)
     assert operator.length_hint(i) == 1
     d['b'] = [3]
+    if focused_collection: gc.collect()
     del d
+    if focused_collection: gc.collect()
     rest = list(i)
     assert len(rest) == 1
     if kind == 'keys': assert first == 'a' and rest == ['b']
     elif kind == 'values': assert first == [1] and rest == [[3]]
     else: assert first == ('a', [1]) and rest == [('b', [3])]
     assert next(i, None) is None
+    if focused_collection: gc.collect()
     assert operator.length_hint(i) == 0
 True
-)"));
+)");
+    const auto before = context.vm().collection_statistics().full.count;
+    EXPECT_EQ(Value::True(), context.run_file(source.c_str()));
+    if(mode == test::ReclamationMode::Regular)
+    {
+        EXPECT_GE(context.vm().collection_statistics().full.count - before, 9u);
+    }
+}
+
+TEST(Dict, IteratorLifecycleAcrossCollections)
+{
+    check_iterator_lifecycle(test::ReclamationMode::Regular);
+}
+
+TEST(HeavyDict, IteratorLifecycleUnderEverySafepointReclamation)
+{
+    check_iterator_lifecycle(test::ReclamationMode::EverySafepoint);
 }

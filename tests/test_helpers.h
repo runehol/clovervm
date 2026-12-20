@@ -23,6 +23,21 @@ namespace cl::test
     // Available between GoogleTest's global environment setup and teardown.
     ThreadState &compiler_thread();
 
+    enum class ReclamationMode
+    {
+        Regular,
+        EverySafepoint
+    };
+
+    inline std::wstring reclamation_source(ReclamationMode mode,
+                                           const wchar_t *source)
+    {
+        const wchar_t *setup = mode == ReclamationMode::Regular
+                                   ? L"import gc\nfocused_collection = True\n"
+                                   : L"focused_collection = False\n";
+        return std::wstring(setup) + source;
+    }
+
     inline TValue<String> native_exception_message(TValue<Exception> exception)
     {
         Tuple *args = exception.extract()->args.extract();
