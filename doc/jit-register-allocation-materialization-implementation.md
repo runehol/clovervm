@@ -75,15 +75,20 @@ The normalization proofs depend only on `propext` and `Quot.sound`.
 
 ### 1.4 Resolve a normalized transfer
 
-- [ ] Implement [one resolver step](jit-register-allocation-materialization.md#resolution).
+- [x] Implement [one resolver step](jit-register-allocation-materialization.md#resolution).
   Keep `AnyLocation` sources, cached readiness and stable priority order.
   Use at most one substitution, `save` or `reuseLoad`.
-- [ ] Implement total recursion by pending length. Keep `temporary` local
+- [x] Implement total recursion by pending length. Keep `temporary` local
   to a stack-to-stack copy. Check the readiness flags against a full
   rescan after each step in the directed examples.
-- [ ] Pin exact output for multiple readers, a store that releases a load,
+- [x] Pin exact output for multiple readers, a store that releases a load,
   register and stack fan-out, disjoint cycles and a stack swap using both
   scratch roles. Check effects against slice 1.2.
+
+Verified with a clean `lake build` on Lean 4.35.0. All 13
+[resolver examples](../proofs/jit/CloverJIT/ResolverExamples.lean)
+check exact output, effects at input endpoints and cached readiness
+against a full rescan. The length and termination proofs use only `propext`.
 
 ## Stage 2. Lean proofs
 

@@ -55,3 +55,16 @@ and no identity writes.
 ordered assignments and effects for cancellation, reinsertion, fan-out
 and a spill followed by a fixed operand copy. The general proof that
 composition preserves effects is planned for slice 2.1.
+
+## Resolution
+
+[Resolver.lean](CloverJIT/Resolver.lean) defines `lowerSequence` as
+composition followed by resolution. Each step selects a bounded index,
+emits copies, removes one assignment and updates the surviving sources
+and readiness flags. The proof of `step_length` justifies recursion on
+the pending list length, including steps that break cycles.
+
+[ResolverExamples.lean](CloverJIT/ResolverExamples.lean) checks exact
+copy order, compares origins at every input endpoint and recomputes
+readiness throughout each example. These checks cover both register
+classes. The general effect and location proofs belong to Stage 2.

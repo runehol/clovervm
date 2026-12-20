@@ -4,3 +4,5 @@ import CloverJIT.TransferEffect
 import CloverJIT.TransferEffectExamples
 import CloverJIT.Composition
 import CloverJIT.CompositionExamples
+import CloverJIT.Resolver
+import CloverJIT.ResolverExamples
