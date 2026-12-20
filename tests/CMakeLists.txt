@@ -211,25 +211,6 @@ gtest_discover_tests(test_clovervm
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
 	"${CMAKE_CURRENT_SOURCE_DIR}/test_labels.cmake")
 
-add_custom_target(check
-COMMAND test_clovervm "--gtest_filter=-${CLOVERVM_HEAVY_TEST_FILTER}" --gtest_brief=1
-COMMAND clovervm -c "assert 1 + 2 == 3"
-DEPENDS test_clovervm clovervm check_native_module_linkage
-WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-USES_TERMINAL
-)
-
-add_custom_target(check-all
-COMMAND test_clovervm --gtest_brief=1
-COMMAND clovervm -c "assert 1 + 2 == 3"
-DEPENDS test_clovervm clovervm check_native_module_linkage
-WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-USES_TERMINAL
-)
-
-add_dependencies(check check_gc_cpp)
-add_dependencies(check-all check_gc_cpp)
-
 set(clovervm_cli_check_command
     "${CMAKE_COMMAND}"
     "-DRUNNER=$<TARGET_FILE:clovervm>"
@@ -241,5 +222,37 @@ add_custom_target(check_clovervm_cli
     VERBATIM)
 add_test(NAME CloverVMCLI COMMAND ${clovervm_cli_check_command})
 set_tests_properties(CloverVMCLI PROPERTIES LABELS "regular;full")
-add_dependencies(check check_clovervm_cli)
-add_dependencies(check-all check_clovervm_cli)
+
+function(add_clovervm_check target)
+    # Keep more shards ready than Ninja can usually run at once.
+    set(shard_count 80)
+    math(EXPR last_shard "${shard_count} - 1")
+    set(shards "")
+    foreach(index RANGE "${last_shard}")
+        set(shard "${target}_shard_${index}")
+        set(dir "${CMAKE_CURRENT_BINARY_DIR}/${target}-shards/$<CONFIG>/${index}")
+        add_custom_target(${shard}
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}/tmp"
+            COMMAND "${CMAKE_COMMAND}" -E env
+                "TMPDIR=${dir}/tmp"
+                "GTEST_TOTAL_SHARDS=${shard_count}"
+                "GTEST_SHARD_INDEX=${index}"
+                $<TARGET_FILE:test_clovervm> ${ARGN} --gtest_brief=1
+                "--gtest_output=xml:${dir}/report.xml"
+            DEPENDS test_clovervm
+            COMMENT "Running ${target} GoogleTest shard ${index}"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            VERBATIM)
+        list(APPEND shards "${shard}")
+    endforeach()
+
+    add_custom_target(${target}
+        COMMAND clovervm -c "assert 1 + 2 == 3"
+        DEPENDS ${shards} clovervm check_native_module_linkage check_gc_cpp
+            check_clovervm_cli
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        VERBATIM)
+endfunction()
+
+add_clovervm_check(check "--gtest_filter=-${CLOVERVM_HEAVY_TEST_FILTER}")
+add_clovervm_check(check-all)

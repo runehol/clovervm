@@ -49,6 +49,12 @@ ninja -C build-release all
 ninja -C build-release check-all
 ```
 
+The `check` and `check-all` targets each run 80 deterministic GoogleTest shards.
+Ninja controls how many jobs run at once. Use `-k 0` to keep running shards
+after a failure. Per-shard XML reports are under
+`build-debug/tests/check-shards/Debug/` for the regular Debug suite and
+`build-release/tests/check-all-shards/Release/` for the full Release suite.
+
 Tests in suites whose names start with `Heavy` are broad fixtures replayed with
 forced reclamation. Small, focused lifetime and safepoint regressions stay in
 the regular suite. Use the `Heavy` suite prefix for new broad stress replays,
@@ -64,8 +70,8 @@ ctest --test-dir build-release -L '^full$' -LE '^regular$' --output-on-failure
 
 Regular tests carry both labels; broad stress replays carry only `full`.
 Unfiltered CTest and direct `test_clovervm` execution also run the full suite.
-Pull requests and pushes to `main` run the regular suite in Debug and Release
-with Clang and GCC. The [heavy reclamation workflow](.github/workflows/heavy-tests.yml)
+Pull requests and pushes to `main` run the regular suite in Debug and the full
+suite in Release with Clang and GCC. The [heavy reclamation workflow](.github/workflows/heavy-tests.yml)
 runs only the heavy tests with Clang Release at 02:17 UTC nightly and can
 also be started manually from GitHub Actions.
 
