@@ -199,6 +199,7 @@ add_library(libclovervm_objects OBJECT
     jit/bundle_location_assignments.h
     jit/bundle_splitter.cpp
     jit/block_fixed_point.h
+    jit/block_materializer.h
     jit/block_order.cpp
     jit/block_order.h
     jit/block_parameter_join.cpp

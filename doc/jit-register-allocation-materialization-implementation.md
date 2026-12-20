@@ -255,9 +255,13 @@ All 19 focused transfer tests and `ninja -C build-debug all check` passed.
 
 ### 3.4a Block-local lowering
 
-- [ ] Implement the templated block algorithm. Apply the placement
+- [x] Implement the templated block algorithm. Apply the placement
   table once per block and lower each class independently. Check
   instruction and arm order with a recording output adapter.
+
+All 24 focused tests and `ninja -C build-debug all check` passed.
+The [block tests](../tests/test_jit_block_materializer.cpp) check query
+counts, copy placement and independent helper decisions for each arm.
 
 ### 3.4b CFG projection
 
