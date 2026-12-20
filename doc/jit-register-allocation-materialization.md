@@ -964,19 +964,29 @@ pair, the resolver is total even for an all-stack cycle.
 
 ### Allocator output
 
-The [backend](../src/jit/aarch64_backend.cpp) owns the
-[allocation result](../src/jit/register_allocator.h) through emission.
 Today [`allocate_registers`](../src/jit/register_allocator.cpp) calls
-materialization internally and destroys its local allocation state on
-return. Split those calls so the backend retains the result and any
-backing storage needed for lazy lookup, including the prepared problem
-if the lookup borrows its occurrence data.
+materialization internally. Move materialization to the
+[backend](../src/jit/aarch64_backend.cpp). The final step **inside**
+`allocate_registers` publishes the allocation after `assign_bundles`
+succeeds. The backend receives a `PublishedAllocation` on success and
+owns it through emission.
 
-The schedule and occurrence lookup are read-only views of that result.
-They share program registers and a single frame layout. Materialization
-borrows the schedule and returns the rebuilt CFG and
-[instruction ID overlay](#instruction-id-overlay). The backend combines
-the overlay with the allocator's occurrence lookup for the
+```cpp
+class PublishedAllocation
+{
+public:
+    const ResolvedTransferSchedule &transfers() const;
+    const OccurrenceAssignments &assignments() const;
+    uint32_t managed_frame_spill_extent() const;
+};
+```
+
+The published result owns the resolved schedule and any storage needed
+by occurrence lookup. Both views use the same register identities and
+frame layout. Bundle IDs, fragments and abstract spill slots stay private
+to allocation. Materialization borrows only the schedule and returns the
+rebuilt CFG and [instruction ID overlay](#instruction-id-overlay). The
+backend combines the overlay with occurrence lookup for the
 [observer](#compilation-observer) and emitter.
 
 The [`TransferSchedule` concept](../src/jit/transfer_schedule.h) pairs the
@@ -1043,8 +1053,44 @@ Ordinary [composition](#composition) recovers the incoming source. This
 removes the [current materializer's](../src/jit/allocation_materializer.cpp)
 special search for a regular transfer feeding a fixed copy.
 
-The adapter can populate the sparse schedule directly without copying
-the full bundle assignment table or allocating a vector per instruction.
+Build `ResolvedTransferSchedule` eagerly during publication. Populate
+only points with transfers and finalize the backing storage before
+exposing borrowed spans. Queries return existing views without resolving
+bundles or computing frame offsets. This requires neither a second bundle
+assignment table nor a vector per instruction. Release the internal
+bundle schedule once publication and allocator verification are complete.
+
+### Occurrence assignments
+
+Keep the [existing definition and temporary assignments](../src/jit/location_assignments.h)
+and add sparse overrides for program-value inputs. The allocator exposes
+a read-only lookup on original instructions.
+
+```cpp
+class OccurrenceAssignments
+{
+public:
+    PhysicalLocation input(Instruction instruction, size_t operand_index) const;
+    PhysicalLocation result(InstructionId original_instruction_id) const;
+    PhysicalLocation temporary(InstructionId original_instruction_id,
+                               size_t temporary_index) const;
+};
+```
+
+During publication, compare each input occurrence's effective location
+with its definition's assigned location. Use the required destination
+register for a fixed operand copy. Store an override keyed by
+`(original_instruction_id, operand_index)` only when the locations differ.
+This handles splits and two uses of the same definition in different
+registers at one instruction. Edge arguments belong to the transfer
+schedule. Snapshot operands have no program-value lookup.
+
+For an input, skip the override lookup if the table is empty. Return a
+matching override immediately. Otherwise read the defining instruction ID
+with [`instruction.operand_word(operand_index)`](../src/jit/instruction.cpp)
+and return its result location. The caller already holds the instruction,
+so it needn't decode the operand or pass a separate `ProgramValueRef`.
+The assignments object needs no separate storage pointer.
 
 ### Shared frame layout
 
@@ -1076,6 +1122,8 @@ Retain the internal bundle and fragment checks.
 - Require unique destinations within each published phase after resolving
   aliases. Check class agreement and exclude reserved scratch registers
   from program assignments and transfer endpoints.
+- Compare the published lookup with the effective assignment of every
+  instruction occurrence, including inputs that use the definition fallback.
 - Check stack slot classes before composition using the same
   [sequence boundaries](#uninterrupted-transfer-sequences) as the
   materializer. Check entry together with the first instruction or lone
@@ -1085,26 +1133,90 @@ Retain the internal bundle and fragment checks.
 
 ### Input and output adapters
 
-[`Block::instructions()`](../src/jit/control_flow_graph.h) includes the
-[terminator](../src/jit/control_flow_graph.cpp). Expose the preceding
-instructions as `body`. Query `before` for the last instruction exactly
-once as `beforeTerminator`, including for unconditional branches.
-The [CFG verifier](../src/jit/cfg_verifier.cpp) checks that only the last
-instruction is a terminator.
-
-The builder consumes one logical block at a time in source order.
-Production and differential tests use the same builder. The exact
-interface remains open.
+The block algorithm takes two adapters. It treats original instruction
+IDs and targets as opaque identities. Only the output adapter sees the
+identities allocated for the new CFG.
 
 ```cpp
-template<typename AllocatedBlock, typename Builder>
-void materialize_block(const AllocatedBlock &block, Builder &builder);
+template<typename Input, typename Output>
+void materialize_block(const Input &input, Output &output);
 
-builder.emit_original(instruction, before);
-builder.emit_unconditional_branch(instruction, before_terminator, edge);
-builder.emit_conditional_branch(instruction, before_terminator, true_edge, false_edge);
-builder.emit_terminal(instruction, before_terminator);
+template<typename Target>
+struct AllocatedEdge
+{
+    Target original_target;
+    TransferSequence transfers;
+};
+
+template<typename Target>
+struct LoweredArm
+{
+    Target original_target;
+    Copies copies;
+
+    bool needs_helper() const;
+};
 ```
+
+Production can use `const Block *` for `Target`. Focused tests can use
+integers and a recording output adapter. Differential tests exercise
+the production builder.
+
+#### Input view
+
+```cpp
+template<TransferSchedule Schedule>
+class AllocatedBlockView
+{
+public:
+    AllocatedBlockView(const Block &block, const Schedule &schedule);
+
+    TransferSequence entry() const;
+    std::span<const InstructionId> body() const;
+    TransferSequence before(InstructionId original_instruction_id) const;
+    InstructionId terminator() const;
+    TransferSequence exit() const;
+    auto edges() const;
+};
+```
+
+Borrow the block and schedule. Split the [original ID list](../src/jit/control_flow_graph.h)
+at its last instruction, the terminator guaranteed by the
+[CFG verifier](../src/jit/cfg_verifier.cpp). Return zero, one or two
+`AllocatedEdge` values in [successor order](../src/jit/instruction.cpp),
+looking up transfers by the original edge even when targets coincide.
+
+The algorithm combines entry with the first `before`, querying each
+instruction exactly once including the terminator. For a branch, read
+exit once and combine it separately with each arm's transfers. Lower
+each combined sequence per class. A lowered arm needs a helper exactly
+when either copy list is nonempty.
+
+#### Output builder
+
+The driver binds the builder to one rebuilt block at a time in source
+order. Its interface for a given `Target` is
+
+```cpp
+void emit_original(InstructionId original_instruction_id,
+                   const Copies &before);
+void emit_terminal(InstructionId original_instruction_id,
+                   const Copies &before);
+void emit_unconditional_branch(InstructionId original_instruction_id,
+                               const Copies &before,
+                               const LoweredArm<Target> &edge);
+void emit_conditional_branch(InstructionId original_instruction_id,
+                             const Copies &before,
+                             const LoweredArm<Target> &true_edge,
+                             const LoweredArm<Target> &false_edge);
+```
+
+The driver creates all rebuilt original blocks before lowering any
+body. The builder looks up each `original_target` in that mapping,
+routing through a fresh helper if needed. It uses
+`original_instruction_id` to reuse an instruction or recover the branch
+and record its replacement in the [overlay](#instruction-id-overlay).
+The algorithm never receives a rebuilt ID or constructs an intermediate CFG.
 
 ### Assembling the emission CFG
 
@@ -1191,11 +1303,12 @@ new level and copy kinds.
 
 ## Emitter responsibilities
 
-The [current interface](../src/jit/location_assignments.h) assigns one
-location per `ProgramValueRef`. To handle splits without rewriting uses,
-translate rebuilt branches through the [ID overlay](#instruction-id-overlay)
-and query the original [occurrence](../src/jit/allocation_problem.h).
-Inserted copies bypass both steps.
+Pass the instruction being emitted and the operand index to the effective
+[occurrence lookup](#occurrence-assignments). For rebuilt branches the
+[ID overlay](#instruction-id-overlay) supplies the original ID for the
+override key. The fallback can read the condition directly from the rebuilt
+instruction because its operand and index are unchanged. Inserted copies
+carry their own locations.
 
 | Emitter request | Lookup key |
 |---|---|
@@ -1336,6 +1449,9 @@ remaining boundaries with real allocations and the production emitter.
 - Reject cross-class reuse of a slot between exit and edge. Accept reuse
   after an opaque instruction and on mutually exclusive arms compatible
   with the common exit sequence.
+- Exercise an empty override table, a fallback with unrelated overrides,
+  and two uses of one value at distinct operand indices with different
+  effective registers. Cover both inline and indirect operands.
 - Inspect both phases of a [spill at a call](../tests/test_jit_allocation_materializer.cpp).
   Check the spill slot, the fixed copy's source and the call operand's
   effective register. Verify that composition forwards the incoming
