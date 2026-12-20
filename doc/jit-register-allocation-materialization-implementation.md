@@ -204,14 +204,36 @@ including exact copy order and independent execution of both forms.
 Debug checks recompute readiness after each step. The full
 `ninja -C build-debug all check` passed.
 
-### 3.3 Materialized IR and verification
+### 3.3a Materialized IR level and CFG rules
 
-- [ ] Add [`IRLevel::Materialized` and the three copy kinds](jit-register-allocation-materialization.md#materialized-instructions-and-verification).
-  Check typed attribute round trips, alignment and inline storage.
-- [ ] Extend [CFG verification](../src/jit/cfg_verifier.cpp). Test retained
-  local parameters, empty edge arguments and parameterless helpers.
-  Reject malformed copies, unavailable definitions and nonempty edge
-  arguments. Keep existing SSA checks at other levels.
+- [x] Add [`IRLevel::Materialized`](jit-register-allocation-materialization.md#materialized-instructions-and-verification)
+  and its generated instruction kinds. Check that every Machine instruction
+  remains legal and that existing levels keep their instruction sets.
+- [x] Extend [CFG verification](../src/jit/cfg_verifier.cpp). Require empty
+  edge arguments at Materialized, including edges to retained parameters.
+  Test parameterless helpers, unavailable definitions and incompatible
+  operands. Keep existing SSA edge checks at other levels.
+- [x] Verify reused side-exit regions against Machine legality. Exercise a
+  valid region containing `BoxF64` in a Materialized graph.
+
+All 37 focused CFG and instruction schema tests passed, along with
+`ninja -C build-debug all check`.
+
+### 3.3b Location attributes
+
+- [ ] Add typed [instruction attributes](../src/jit/instruction.h) for
+  `PhysicalRegister` and `StackLocation`. Test one-word register and
+  two-word stack encodings in [storage tests](../tests/test_jit_storage.cpp).
+  Round-trip both register classes, all stack kinds and signed offsets.
+
+### 3.3c Copy instructions and verification
+
+- [ ] Declare `RegisterMove`, `RegisterLoadStack` and `RegisterStoreStack`
+  in the [instruction schema](../src/jit/instruction.def) for Materialized
+  only. Check generated accessors, stack-first alignment and inline storage.
+- [ ] Reject malformed copy attributes and cross-class moves. Verify the
+  three kinds are legal in Materialized block bodies and rejected in
+  side-exit regions and at other IR levels.
 
 ### 3.4 Block lowering and projection
 
@@ -272,6 +294,11 @@ Debug checks recompute readiness after each step. The full
 - [ ] Adapt [AArch64 emission](jit-register-allocation-materialization.md#emitter-responsibilities)
   to explicit copies and occurrence lookup. Check branch ID translation,
   comparison fusion, fallthrough, side-exit binding and transition generation.
+- [ ] Exercise [side-exit transition emission](../src/jit/aarch64_transition.cpp)
+  with an F64 defined in a register and spilled at the exit. Resolve the
+  source through occurrence lookup, check that `BoxF64` reads the spill
+  offset, then execute the transition and verify the boxed value reaches
+  the intended interpreter slot. Give the old register a different value.
 - [ ] Wire [both observer callbacks](jit-register-allocation-materialization.md#compilation-observer)
   and the dump tool. Verify callback order and resolve two uses of one
   value in different locations. Exercise the complete path in focused

@@ -1294,8 +1294,14 @@ originals.
 [Graph publication](../src/jit/graph_builder.cpp) runs the
 [CFG verifier](../src/jit/cfg_verifier.cpp). Preserve structural checks,
 block-local definition availability, operand representation checks and
-side-exit verification. Verify the new copy attributes. For `Materialized`
-only, replace edge argument count and representation matching against
+side-exit verification. In a `Materialized` CFG, check reused side-exit
+parameters and instructions against `Machine` legality. The three new
+copy kinds belong only in block bodies. Recovery reads the location
+bound at the exit and performs conversions such as `BoxF64` in the
+[transition program](../src/jit/transition_program_emitter.cpp).
+
+Verify the new copy attributes. For `Materialized` only, replace edge
+argument count and representation matching against
 target parameters with a requirement that edge arguments be empty.
 Other IR levels retain their existing checks.
 Update [emitter dispatch](../src/jit/aarch64_cfg_emitter.cpp) for the

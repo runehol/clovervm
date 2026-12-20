@@ -331,6 +331,33 @@ namespace cl::jit
             InstructionKind::ResumeInInterpreter, IRLevelMask::Machine));
     }
 
+    TEST(JitInstructionSchema, MaterializedIncludesEveryMachineFamily)
+    {
+        for(uint8_t i = 0;
+            i < static_cast<uint8_t>(InstructionFamilyKind::Count); ++i)
+        {
+            const auto &metadata = instruction_family_metadata(
+                static_cast<InstructionFamilyKind>(i));
+            if(ir_levels_include(metadata.allowed_ir_levels,
+                                 IRLevelMask::Machine))
+            {
+                EXPECT_TRUE(ir_levels_include(metadata.allowed_ir_levels,
+                                              IRLevelMask::Materialized))
+                    << unsigned(i);
+            }
+        }
+        EXPECT_FALSE(instruction_kind_is_allowed_at(InstructionKind::Snapshot,
+                                                    IRLevel::Materialized));
+        EXPECT_FALSE(instruction_kind_is_allowed_at(
+            InstructionKind::ResumeInInterpreter, IRLevel::Materialized));
+        EXPECT_EQ(MaterializedInstructionKind::Return,
+                  materialized_instruction_kind(InstructionKind::Return));
+        EXPECT_EQ(MaterializedInstructionKind::BareReturn,
+                  materialized_instruction_kind<BareReturnInstruction>());
+        EXPECT_EQ(InstructionKind::BoxF64,
+                  instruction_kind(MaterializedInstructionKind::BoxF64));
+    }
+
     TEST(JitInstructionSchema, EncodesResultsAndDenseFamilies)
     {
         EXPECT_EQ(ResultClass::None,
@@ -574,7 +601,8 @@ namespace cl::jit
                   ConstF64Instruction::Representation);
         EXPECT_EQ(EffectProfile::None, ConstF64Instruction::MustEffects);
         EXPECT_EQ(EffectProfile::None, ConstF64Instruction::MayEffects);
-        EXPECT_EQ(IRLevelMask::Core | IRLevelMask::Machine,
+        EXPECT_EQ(IRLevelMask::Core | IRLevelMask::Machine |
+                      IRLevelMask::Materialized,
                   ConstF64Instruction::AllowedIRLevels);
         EXPECT_EQ(IRLevelMask::Core, AddSMIInstruction::AllowedIRLevels);
         EXPECT_FALSE(AddSMIInstruction::IsVariadic);
@@ -611,9 +639,9 @@ namespace cl::jit
                   ResumeInInterpreterInstruction::MayEffects);
         EXPECT_TRUE(has_effects(ResumeInInterpreterInstruction::MustEffects,
                                 EffectProfile::TerminateBlock));
-        EXPECT_EQ(IRLevelMask::Machine,
+        EXPECT_EQ(IRLevelMask::Machine | IRLevelMask::Materialized,
                   ResumeInInterpreterWithSideExitInstruction::AllowedIRLevels);
-        EXPECT_EQ(IRLevelMask::Machine,
+        EXPECT_EQ(IRLevelMask::Machine | IRLevelMask::Materialized,
                   InlineTagGuardWithSideExitInstruction::AllowedIRLevels);
         EXPECT_EQ(terminating_side_exit,
                   ResumeInInterpreterWithSideExitInstruction::MustEffects);

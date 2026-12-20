@@ -172,6 +172,7 @@ namespace cl::jit
         Core = 1 << 1,
         Machine = 1 << 2,
         Transition = 1 << 3,
+        Materialized = 1 << 4,
     };
 
     enum class IRLevelMask : uint8_t
@@ -181,17 +182,23 @@ namespace cl::jit
         Core = static_cast<uint8_t>(IRLevel::Core),
         Machine = static_cast<uint8_t>(IRLevel::Machine),
         Transition = static_cast<uint8_t>(IRLevel::Transition),
+        Materialized = static_cast<uint8_t>(IRLevel::Materialized),
+        MachineMaterialized = static_cast<uint8_t>(IRLevel::Machine) |
+            static_cast<uint8_t>(IRLevel::Materialized),
         SemanticCore = static_cast<uint8_t>(IRLevel::Semantic) |
-                       static_cast<uint8_t>(IRLevel::Core),
-        CoreMachine = static_cast<uint8_t>(IRLevel::Core) |
-                      static_cast<uint8_t>(IRLevel::Machine),
+            static_cast<uint8_t>(IRLevel::Core),
+        CoreMachineMaterialized = static_cast<uint8_t>(IRLevel::Materialized) |
+            static_cast<uint8_t>(IRLevel::Core) |
+            static_cast<uint8_t>(IRLevel::Machine),
         CoreTransition = static_cast<uint8_t>(IRLevel::Core) |
-                         static_cast<uint8_t>(IRLevel::Transition),
-        CoreMachineTransition = static_cast<uint8_t>(IRLevel::Core) |
-                                static_cast<uint8_t>(IRLevel::Machine) |
-                                static_cast<uint8_t>(IRLevel::Transition),
+            static_cast<uint8_t>(IRLevel::Transition),
+        CoreMachineMaterializedTransition =
+                static_cast<uint8_t>(IRLevel::Materialized) |
+            static_cast<uint8_t>(IRLevel::Core) |
+            static_cast<uint8_t>(IRLevel::Machine) |
+            static_cast<uint8_t>(IRLevel::Transition),
         SemanticCoreMachineTransition =
-            static_cast<uint8_t>(IRLevel::Semantic) |
+                static_cast<uint8_t>(IRLevel::Semantic) |
             static_cast<uint8_t>(IRLevel::Core) |
             static_cast<uint8_t>(IRLevel::Machine) |
             static_cast<uint8_t>(IRLevel::Transition),
@@ -366,16 +373,20 @@ namespace cl::jit
     callback(name, Core)
 #define CL_JIT_IR_LEVEL_MEMBERS_Machine(callback, name)                       \
     callback(name, Machine)
+#define CL_JIT_IR_LEVEL_MEMBERS_Materialized(callback, name)                   \
+    callback(name, Materialized)
+#define CL_JIT_IR_LEVEL_MEMBERS_MachineMaterialized(callback, name)            \
+    callback(name, Machine) callback(name, Materialized)
 #define CL_JIT_IR_LEVEL_MEMBERS_Transition(callback, name)                    \
     callback(name, Transition)
 #define CL_JIT_IR_LEVEL_MEMBERS_SemanticCore(callback, name)                  \
     callback(name, Semantic) callback(name, Core)
-#define CL_JIT_IR_LEVEL_MEMBERS_CoreMachine(callback, name)                   \
-    callback(name, Core) callback(name, Machine)
+#define CL_JIT_IR_LEVEL_MEMBERS_CoreMachineMaterialized(callback, name)        \
+    callback(name, Core) callback(name, Machine) callback(name, Materialized)
 #define CL_JIT_IR_LEVEL_MEMBERS_CoreTransition(callback, name)                \
     callback(name, Core) callback(name, Transition)
-#define CL_JIT_IR_LEVEL_MEMBERS_CoreMachineTransition(callback, name)         \
-    callback(name, Core) callback(name, Machine) callback(name, Transition)
+#define CL_JIT_IR_LEVEL_MEMBERS_CoreMachineMaterializedTransition(cb, name) \
+    CL_JIT_IR_LEVEL_MEMBERS_CoreMachineMaterialized(cb, name) cb(name, Transition)
 #define CL_JIT_IR_LEVEL_MEMBERS_SemanticCoreMachineTransition(callback, name) \
     callback(name, Semantic) callback(name, Core) callback(name, Machine)     \
         callback(name, Transition)
@@ -393,6 +404,7 @@ namespace cl::jit
     CL_JIT_INSTRUCTION_FAMILY(name, ir_levels, result, effects, operands,     \
                               attributes, CL_JIT_SINGLETON_SUBKINDS)
 
+#define CL_JIT_LEVEL_KIND_MEMBER_Materialized(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Semantic(name)                               \
     name = static_cast<uint16_t>(InstructionKind::name),
 #define CL_JIT_LEVEL_KIND_MEMBER_Core(name)
@@ -406,7 +418,9 @@ namespace cl::jit
 #undef CL_JIT_LEVEL_KIND_MEMBER_Machine
 #undef CL_JIT_LEVEL_KIND_MEMBER_Core
 #undef CL_JIT_LEVEL_KIND_MEMBER_Semantic
+#undef CL_JIT_LEVEL_KIND_MEMBER_Materialized
 
+#define CL_JIT_LEVEL_KIND_MEMBER_Materialized(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Semantic(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Core(name)                                   \
     name = static_cast<uint16_t>(InstructionKind::name),
@@ -420,7 +434,9 @@ namespace cl::jit
 #undef CL_JIT_LEVEL_KIND_MEMBER_Machine
 #undef CL_JIT_LEVEL_KIND_MEMBER_Core
 #undef CL_JIT_LEVEL_KIND_MEMBER_Semantic
+#undef CL_JIT_LEVEL_KIND_MEMBER_Materialized
 
+#define CL_JIT_LEVEL_KIND_MEMBER_Materialized(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Semantic(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Core(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)                                \
@@ -434,7 +450,25 @@ namespace cl::jit
 #undef CL_JIT_LEVEL_KIND_MEMBER_Machine
 #undef CL_JIT_LEVEL_KIND_MEMBER_Core
 #undef CL_JIT_LEVEL_KIND_MEMBER_Semantic
+#undef CL_JIT_LEVEL_KIND_MEMBER_Materialized
 
+#define CL_JIT_LEVEL_KIND_MEMBER_Semantic(name)
+#define CL_JIT_LEVEL_KIND_MEMBER_Core(name)
+#define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)
+#define CL_JIT_LEVEL_KIND_MEMBER_Materialized(name)                            \
+    name = static_cast<uint16_t>(InstructionKind::name),
+#define CL_JIT_LEVEL_KIND_MEMBER_Transition(name)
+    enum class MaterializedInstructionKind : uint16_t
+    {
+#include "jit/instruction.def"
+    };
+#undef CL_JIT_LEVEL_KIND_MEMBER_Transition
+#undef CL_JIT_LEVEL_KIND_MEMBER_Materialized
+#undef CL_JIT_LEVEL_KIND_MEMBER_Machine
+#undef CL_JIT_LEVEL_KIND_MEMBER_Core
+#undef CL_JIT_LEVEL_KIND_MEMBER_Semantic
+
+#define CL_JIT_LEVEL_KIND_MEMBER_Materialized(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Semantic(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Core(name)
 #define CL_JIT_LEVEL_KIND_MEMBER_Machine(name)
@@ -456,6 +490,7 @@ namespace cl::jit
 #undef CL_JIT_LEVEL_KIND_MEMBER_Machine
 #undef CL_JIT_LEVEL_KIND_MEMBER_Core
 #undef CL_JIT_LEVEL_KIND_MEMBER_Semantic
+#undef CL_JIT_LEVEL_KIND_MEMBER_Materialized
 
 #undef CL_JIT_INSTRUCTION
 #undef CL_JIT_INSTRUCTION_FAMILY
@@ -463,9 +498,11 @@ namespace cl::jit
 #undef CL_JIT_IR_LEVELS
 #undef CL_JIT_LEVEL_KIND_MEMBER
 #undef CL_JIT_IR_LEVEL_MEMBERS_SemanticCoreMachineTransition
-#undef CL_JIT_IR_LEVEL_MEMBERS_CoreMachineTransition
+#undef CL_JIT_IR_LEVEL_MEMBERS_CoreMachineMaterializedTransition
 #undef CL_JIT_IR_LEVEL_MEMBERS_CoreTransition
-#undef CL_JIT_IR_LEVEL_MEMBERS_CoreMachine
+#undef CL_JIT_IR_LEVEL_MEMBERS_CoreMachineMaterialized
+#undef CL_JIT_IR_LEVEL_MEMBERS_MachineMaterialized
+#undef CL_JIT_IR_LEVEL_MEMBERS_Materialized
 #undef CL_JIT_IR_LEVEL_MEMBERS_SemanticCore
 #undef CL_JIT_IR_LEVEL_MEMBERS_Transition
 #undef CL_JIT_IR_LEVEL_MEMBERS_Machine
@@ -676,6 +713,26 @@ namespace cl::jit
     }
 
     constexpr InstructionKind instruction_kind(MachineInstructionKind kind)
+    {
+        return static_cast<InstructionKind>(kind);
+    }
+
+    inline MaterializedInstructionKind
+    materialized_instruction_kind(InstructionKind kind)
+    {
+        assert(instruction_kind_is_allowed_at(kind, IRLevelMask::Materialized));
+        return static_cast<MaterializedInstructionKind>(kind);
+    }
+
+    template <typename ConcreteInstruction>
+    consteval MaterializedInstructionKind materialized_instruction_kind()
+    {
+        return instruction_detail::instruction_kind_for_level<
+            MaterializedInstructionKind, IRLevelMask::Materialized,
+            ConcreteInstruction>();
+    }
+
+    constexpr InstructionKind instruction_kind(MaterializedInstructionKind kind)
     {
         return static_cast<InstructionKind>(kind);
     }
@@ -1899,6 +1956,16 @@ namespace cl::jit
 #define CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(family, variable)               \
     CL_JIT_LEVEL_INSTRUCTION_FAMILY_CASE(                                      \
         family, variable, machine_instruction_kind)
+
+#define CL_JIT_MATERIALIZED_INSTRUCTION_MATCH(instruction)                     \
+    CL_JIT_LEVEL_INSTRUCTION_MATCH(instruction, materialized_instruction_kind)
+#define CL_JIT_MATERIALIZED_INSTRUCTION_KIND_CASE(name)                        \
+    CL_JIT_LEVEL_INSTRUCTION_KIND_CASE(name, materialized_instruction_kind)
+#define CL_JIT_MATERIALIZED_INSTRUCTION_CASE(name, variable)                   \
+    CL_JIT_LEVEL_INSTRUCTION_CASE(name, variable, materialized_instruction_kind)
+#define CL_JIT_MATERIALIZED_INSTRUCTION_FAMILY_CASE(family, variable)          \
+    CL_JIT_LEVEL_INSTRUCTION_FAMILY_CASE(                                      \
+        family, variable, materialized_instruction_kind)
 
     // clang-format on
 

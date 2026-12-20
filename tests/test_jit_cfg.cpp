@@ -142,6 +142,113 @@ namespace cl::jit
         expect_invalid_with(builder, "is not legal in Machine IR");
     }
 
+    TEST(JitCfg, MaterializedEdgesReachRetainedParametersDirectlyAndViaHelper)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Materialized);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        Block *helper = builder.emplace_block();
+        auto condition = emplace_constant(builder, entry, Value::True());
+        builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, condition, builder.make_block_edge(entry, target),
+            builder.make_block_edge(entry, helper));
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            helper, builder.make_block_edge(helper, target));
+        auto parameter =
+            builder.emplace_parameter<ParameterInstruction>(target);
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(parameter));
+
+        auto *graph = builder.finalize();
+        EXPECT_TRUE(graph->is_published());
+        EXPECT_EQ(IRLevel::Materialized, graph->ir_level());
+        EXPECT_EQ(2u, target->predecessor_edges().size());
+    }
+
+    TEST(JitCfgVerifier, MaterializedRejectsEvenMatchingEdgeArguments)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Materialized);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        std::array arguments{
+            ProgramValueRef(emplace_constant(builder, entry, Value::True()))};
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, target, arguments));
+        auto parameter =
+            builder.emplace_parameter<ParameterInstruction>(target);
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(parameter));
+
+        expect_invalid_with(builder,
+                            "must have no arguments in Materialized IR");
+    }
+
+    TEST(JitCfgVerifier, MachineStillRequiresArgumentsForParameters)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Machine);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, target));
+        auto parameter =
+            builder.emplace_parameter<ParameterInstruction>(target);
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(parameter));
+
+        expect_invalid_with(builder, "supplies 0 arguments for 1 target");
+    }
+
+    TEST(JitCfgVerifier, MaterializedRejectsIncompatibleOperandRepresentation)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Materialized);
+        Block *entry = builder.emplace_block();
+        auto parameter =
+            builder.emplace_parameter<ParameterF64Instruction>(entry);
+        // Bypass the typed constructor to exercise verification of a malformed
+        // use.
+        auto wrong =
+            decode_instruction_operand<OperandClass::ProgramValue,
+                                       ValueRepresentation::TaggedValue>(
+                parameter.id().value());
+        builder.emplace_instruction<BareReturnInstruction>(entry, wrong);
+
+        expect_invalid_with(builder, "incompatible representation");
+    }
+
+    TEST(JitCfg, MaterializedReusesMachineSideExitWithBoxF64)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder machine(session, IRLevel::Machine);
+        Block *entry = machine.emplace_block();
+        auto source = machine.emplace_parameter<ParameterF64Instruction>(entry);
+        auto parameter = machine.make_instruction<ParameterF64Instruction>();
+        auto box =
+            machine.make_instruction<BoxF64Instruction>(F64Ref(parameter));
+        std::array captured{ProgramValueRef(box)};
+        auto exit = machine.make_instruction<ExitToInterpreterInstruction>(
+            captured, BytecodePCOffset{7});
+        std::array parameters{parameter.id()};
+        std::array instructions{box.id(), exit.id()};
+        auto *region = machine.make_side_exit_region(parameters, instructions);
+        std::array arguments{ProgramValueRef(source)};
+        auto owner = machine.emplace_instruction<
+            ResumeInInterpreterWithSideExitInstruction>(entry, arguments,
+                                                        region->id());
+        machine.finalize();
+
+        GraphBuilder materialized(session, IRLevel::Materialized);
+        Block *rebuilt = materialized.emplace_block();
+        materialized.append_parameter(rebuilt, source);
+        materialized.append_instruction(rebuilt, owner);
+        auto *graph = materialized.finalize();
+        EXPECT_EQ(region, &graph->storage()->side_exit_region(
+                              owner.side_exit_region()));
+    }
+
     TEST(JitCfg, ExplicitUnconditionalBranchAndReturnFormValidGraph)
     {
         CompilationSession session{test::compiler_thread()};
@@ -562,23 +669,26 @@ namespace cl::jit
 
     TEST(JitCfgVerifier, RejectsReferenceAcrossBlocks)
     {
-        CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
-        Block *entry = builder.emplace_block();
-        Block *exit = builder.emplace_block();
-        ParameterInstruction parameter =
-            builder.make_instruction<ParameterInstruction>();
-        builder.append_parameter(entry, parameter);
-        BlockEdge *edge = builder.make_block_edge(entry, exit);
-        builder.append_instruction(
-            entry,
-            builder.make_instruction<UnconditionalBranchInstruction>(edge));
-        builder.append_instruction(
-            exit, builder.make_instruction<BareReturnInstruction>(
-                      TaggedValueRef(parameter)));
+        for(auto level: {IRLevel::Core, IRLevel::Materialized})
+        {
+            CompilationSession session{test::compiler_thread()};
+            GraphBuilder builder(session, level);
+            Block *entry = builder.emplace_block();
+            Block *exit = builder.emplace_block();
+            ParameterInstruction parameter =
+                builder.make_instruction<ParameterInstruction>();
+            builder.append_parameter(entry, parameter);
+            BlockEdge *edge = builder.make_block_edge(entry, exit);
+            builder.append_instruction(
+                entry,
+                builder.make_instruction<UnconditionalBranchInstruction>(edge));
+            builder.append_instruction(
+                exit, builder.make_instruction<BareReturnInstruction>(
+                          TaggedValueRef(parameter)));
 
-        expect_invalid_with(builder,
-                            "outside its block or before its definition");
+            expect_invalid_with(builder,
+                                "outside its block or before its definition");
+        }
     }
 
     TEST(JitCfg, OneStorageCanOwnMultipleGraphs)

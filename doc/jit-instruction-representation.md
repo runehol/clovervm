@@ -845,21 +845,21 @@ An instruction definition may name one IR level or an explicit set when the
 same semantic kind is valid in more than one IR. Allowed levels are kind
 metadata and consume no space in an instruction. The schema also generates
 `SemanticInstructionKind`, `CoreInstructionKind`, `MachineInstructionKind`,
-and `TransitionInstructionKind`; each contains only the kinds declared for
-that level while retaining the shared physical `InstructionKind` value.
+`MaterializedInstructionKind`, and `TransitionInstructionKind`. Each contains
+only the kinds declared for that level while retaining the shared physical
+`InstructionKind` value.
 Level-specific dispatch checks the stored kind's metadata mask, converts it to
 the filtered enum, and switches exhaustively. The
 `CL_JIT_<LEVEL>_INSTRUCTION_MATCH` and
 `CL_JIT_<LEVEL>_INSTRUCTION_CASE` helpers require the dispatching IR explicitly
 and reject a concrete case type that is not declared for that level.
 
-The schema names only meaningful membership sets rather than accepting an
-arbitrary combination of level bits. Initial sets include the four individual
-levels, `SemanticCore`, `CoreMachine`, `CoreTransition`,
-`CoreMachineTransition`, and `SemanticCoreMachineTransition`. A new
-combination is added only when an instruction genuinely spans that exact set of
-IRs. The implemented CFG is Core and its builder, rewriter, and verifier reject
-kinds not declared Core-legal.
+The schema names each supported combination of levels. Machine instructions
+also belong to Materialized so the new CFG can reuse original instructions.
+Their membership sets are `MachineMaterialized`, `CoreMachineMaterialized`
+and `CoreMachineMaterializedTransition`. The verifier checks instructions
+against the graph's level. In a [Materialized CFG](jit-register-allocation-materialization.md#materialized-instructions-and-verification),
+reused side-exit regions retain Machine legality.
 
 For Core graphs, verification additionally requires every `ProgramValue` def to
 have one legal representation, every operand constraint to match its def, and
@@ -889,7 +889,8 @@ public:
         ValueRepresentation::F64;
     static constexpr EffectProfile MustEffects = EffectProfile::None;
     static constexpr EffectProfile MayEffects = EffectProfile::None;
-    static constexpr IRLevelMask AllowedIRLevels = IRLevelMask::CoreMachine;
+    static constexpr IRLevelMask AllowedIRLevels =
+        IRLevelMask::CoreMachineMaterialized;
     static constexpr bool IsVariadic = false;
 
     F64Ref lhs() const;
