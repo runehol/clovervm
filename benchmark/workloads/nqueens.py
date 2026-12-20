@@ -1,13 +1,9 @@
 def run(n):
     """Count every placement of n nonattacking queens on an n-by-n board."""
-    columns = []
-    descending = []
-    ascending = []
-    for _ in range(n):
-        columns.append(False)
-    for _ in range(2 * n - 1):
-        descending.append(False)
-        ascending.append(False)
+    columns = [False] * n
+    diagonal_count = 2 * n - 1
+    descending = [False] * diagonal_count
+    ascending = [False] * diagonal_count
 
     def place(row):
         if row == n:
