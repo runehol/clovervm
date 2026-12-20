@@ -204,17 +204,17 @@ including exact copy order and independent execution of both forms.
 Debug checks recompute readiness after each step. The full
 `ninja -C build-debug all check` passed.
 
-### 3.3a Materialized IR level and CFG rules
+### 3.3a Machine IR level and CFG rules
 
-- [x] Add [`IRLevel::Materialized`](jit-register-allocation-materialization.md#materialized-instructions-and-verification)
+- [x] Add [`IRLevel::Machine`](jit-register-allocation-materialization.md#machine-instructions-and-verification)
   and its generated instruction kinds. Check that every MachineSSA instruction
   remains legal and that existing levels keep their instruction sets.
 - [x] Extend [CFG verification](../src/jit/cfg_verifier.cpp). Require empty
-  edge arguments at Materialized, including edges to retained parameters.
+  edge arguments at Machine, including edges to retained parameters.
   Test parameterless helpers, unavailable definitions and incompatible
   operands. Keep existing SSA edge checks at other levels.
 - [x] Verify reused side-exit regions against MachineSSA legality. Exercise a
-  valid region containing `BoxF64` in a Materialized graph.
+  valid region containing `BoxF64` in a Machine graph.
 
 All 37 focused CFG and instruction schema tests passed, along with
 `ninja -C build-debug all check`.
@@ -229,10 +229,10 @@ All 37 focused CFG and instruction schema tests passed, along with
 ### 3.3c Copy instructions and verification
 
 - [ ] Declare `RegisterMove`, `RegisterLoadStack` and `RegisterStoreStack`
-  in the [instruction schema](../src/jit/instruction.def) for Materialized
+  in the [instruction schema](../src/jit/instruction.def) for Machine
   only. Check generated accessors, stack-first alignment and inline storage.
 - [ ] Reject malformed copy attributes and cross-class moves. Verify the
-  three kinds are legal in Materialized block bodies and rejected in
+  three kinds are legal in Machine block bodies and rejected in
   side-exit regions and at other IR levels.
 
 ### 3.4 Block lowering and projection

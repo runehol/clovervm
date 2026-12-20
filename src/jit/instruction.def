@@ -43,7 +43,7 @@
 
 #define CL_JIT_Parameter_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_Parameter_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(Parameter, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(Parameter, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_Parameter_OPERANDS,
                    CL_JIT_Parameter_ATTRIBUTES)
@@ -52,7 +52,7 @@ CL_JIT_INSTRUCTION(Parameter, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 
 #define CL_JIT_ParameterF64_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_ParameterF64_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(ParameterF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(ParameterF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, F64, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
                    CL_JIT_ParameterF64_OPERANDS, CL_JIT_ParameterF64_ATTRIBUTES)
@@ -61,8 +61,7 @@ CL_JIT_INSTRUCTION(ParameterF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 
 #define CL_JIT_ParameterPointer_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_ParameterPointer_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(ParameterPointer,
-                   CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(ParameterPointer, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, Pointer, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
                    CL_JIT_ParameterPointer_OPERANDS,
@@ -73,7 +72,7 @@ CL_JIT_INSTRUCTION(ParameterPointer,
 #define CL_JIT_Mov_OPERANDS(fixed, variadic, snapshot_values)                 \
     fixed(source, ProgramValue, TaggedValue)
 #define CL_JIT_Mov_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(Mov, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(Mov, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_Mov_OPERANDS,
                    CL_JIT_Mov_ATTRIBUTES)
@@ -83,7 +82,7 @@ CL_JIT_INSTRUCTION(Mov, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 #define CL_JIT_MovF64_OPERANDS(fixed, variadic, snapshot_values)              \
     fixed(source, ProgramValue, F64)
 #define CL_JIT_MovF64_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(MovF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(MovF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, F64, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_MovF64_OPERANDS,
                    CL_JIT_MovF64_ATTRIBUTES)
@@ -93,7 +92,7 @@ CL_JIT_INSTRUCTION(MovF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 #define CL_JIT_MovPointer_OPERANDS(fixed, variadic, snapshot_values)           \
     fixed(source, ProgramValue, Pointer)
 #define CL_JIT_MovPointer_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(MovPointer, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(MovPointer, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, Pointer, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_MovPointer_OPERANDS,
                    CL_JIT_MovPointer_ATTRIBUTES)
@@ -103,7 +102,7 @@ CL_JIT_INSTRUCTION(MovPointer, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 #define CL_JIT_LoadStack_OPERANDS(fixed, variadic, snapshot_values)           \
     fixed(source, ProgramValue, TaggedValue)
 #define CL_JIT_LoadStack_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(LoadStack, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(LoadStack, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_LoadStack_OPERANDS,
                    CL_JIT_LoadStack_ATTRIBUTES)
@@ -113,7 +112,7 @@ CL_JIT_INSTRUCTION(LoadStack, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 #define CL_JIT_LoadStackF64_OPERANDS(fixed, variadic, snapshot_values)        \
     fixed(source, ProgramValue, F64)
 #define CL_JIT_LoadStackF64_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(LoadStackF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(LoadStackF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, F64, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
                    CL_JIT_LoadStackF64_OPERANDS, CL_JIT_LoadStackF64_ATTRIBUTES)
@@ -123,8 +122,7 @@ CL_JIT_INSTRUCTION(LoadStackF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 #define CL_JIT_LoadStackPointer_OPERANDS(fixed, variadic, snapshot_values)     \
     fixed(source, ProgramValue, Pointer)
 #define CL_JIT_LoadStackPointer_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(LoadStackPointer,
-                   CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(LoadStackPointer, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, Pointer, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
                    CL_JIT_LoadStackPointer_OPERANDS,
@@ -135,7 +133,7 @@ CL_JIT_INSTRUCTION(LoadStackPointer,
 #define CL_JIT_StoreStack_OPERANDS(fixed, variadic, snapshot_values)          \
     fixed(source, ProgramValue, TaggedValue)
 #define CL_JIT_StoreStack_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(StoreStack, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(StoreStack, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_StoreStack_OPERANDS,
                    CL_JIT_StoreStack_ATTRIBUTES)
@@ -145,7 +143,7 @@ CL_JIT_INSTRUCTION(StoreStack, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 #define CL_JIT_StoreStackF64_OPERANDS(fixed, variadic, snapshot_values)       \
     fixed(source, ProgramValue, F64)
 #define CL_JIT_StoreStackF64_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(StoreStackF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(StoreStackF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, F64, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
                    CL_JIT_StoreStackF64_OPERANDS,
@@ -156,8 +154,7 @@ CL_JIT_INSTRUCTION(StoreStackF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 #define CL_JIT_StoreStackPointer_OPERANDS(fixed, variadic, snapshot_values)    \
     fixed(source, ProgramValue, Pointer)
 #define CL_JIT_StoreStackPointer_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(StoreStackPointer,
-                   CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(StoreStackPointer, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, Pointer, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
                    CL_JIT_StoreStackPointer_OPERANDS,
@@ -197,7 +194,7 @@ CL_JIT_INSTRUCTION_FAMILY(
     each(SubSMIWithSideExit, __VA_ARGS__)                                      \
     each(MulSMIWithSideExit, __VA_ARGS__)
 CL_JIT_INSTRUCTION_FAMILY(BinaryArithmeticSMIWithSideExit,
-                          CL_JIT_IR_LEVELS(MachineSSAMaterialized),
+                          CL_JIT_IR_LEVELS(MachineSSAMachine),
                           CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                           CL_JIT_EFFECT_BOUNDS(None, SideExit),
                           CL_JIT_BinaryArithmeticSMIWithSideExit_OPERANDS,
@@ -215,7 +212,7 @@ CL_JIT_INSTRUCTION_FAMILY(BinaryArithmeticSMIWithSideExit,
     each(OrrSMI, __VA_ARGS__)                                                  \
     each(EorSMI, __VA_ARGS__)
 CL_JIT_INSTRUCTION_FAMILY(BinaryLogicalSMI,
-                          CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+                          CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                           CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                           CL_JIT_EFFECT_BOUNDS(None, None),
                           CL_JIT_BinaryLogicalSMI_OPERANDS,
@@ -236,7 +233,7 @@ CL_JIT_INSTRUCTION_FAMILY(BinaryLogicalSMI,
     each(GreaterSMI, __VA_ARGS__)                                              \
     each(GreaterEqualSMI, __VA_ARGS__)
 CL_JIT_INSTRUCTION_FAMILY(BinaryComparisonSMI,
-                          CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+                          CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                           CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                           CL_JIT_EFFECT_BOUNDS(None, None),
                           CL_JIT_BinaryComparisonSMI_OPERANDS,
@@ -253,7 +250,7 @@ CL_JIT_INSTRUCTION_FAMILY(BinaryComparisonSMI,
         each(LessF64, __VA_ARGS__) each(LessEqualF64, __VA_ARGS__)             \
             each(GreaterF64, __VA_ARGS__) each(GreaterEqualF64, __VA_ARGS__)
 CL_JIT_INSTRUCTION_FAMILY(BinaryComparisonF64,
-                          CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+                          CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                           CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                           CL_JIT_EFFECT_BOUNDS(None, None),
                           CL_JIT_BinaryComparisonF64_OPERANDS,
@@ -269,8 +266,7 @@ CL_JIT_INSTRUCTION_FAMILY(BinaryComparisonF64,
 #define CL_JIT_IsComparison_SUBKINDS(each, ...)                               \
     each(Is, __VA_ARGS__)                                                      \
     each(IsNot, __VA_ARGS__)
-CL_JIT_INSTRUCTION_FAMILY(IsComparison,
-                          CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION_FAMILY(IsComparison, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                           CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                           CL_JIT_EFFECT_BOUNDS(None, None),
                           CL_JIT_IsComparison_OPERANDS,
@@ -285,7 +281,7 @@ CL_JIT_INSTRUCTION_FAMILY(IsComparison,
 #define CL_JIT_UnaryArithmeticF64_SUBKINDS(each, ...)                         \
     each(NegF64, __VA_ARGS__)
 CL_JIT_INSTRUCTION_FAMILY(UnaryArithmeticF64,
-                          CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+                          CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                           CL_JIT_RESULT(ProgramValue, F64, Def),
                           CL_JIT_EFFECT_BOUNDS(None, None),
                           CL_JIT_UnaryArithmeticF64_OPERANDS,
@@ -301,7 +297,7 @@ CL_JIT_INSTRUCTION_FAMILY(UnaryArithmeticF64,
     each(AddF64, __VA_ARGS__) each(SubF64, __VA_ARGS__)                        \
         each(MulF64, __VA_ARGS__) each(DivF64, __VA_ARGS__)
 CL_JIT_INSTRUCTION_FAMILY(BinaryArithmeticF64,
-                          CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+                          CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                           CL_JIT_RESULT(ProgramValue, F64, Def),
                           CL_JIT_EFFECT_BOUNDS(None, None),
                           CL_JIT_BinaryArithmeticF64_OPERANDS,
@@ -313,8 +309,7 @@ CL_JIT_INSTRUCTION_FAMILY(BinaryArithmeticF64,
 #define CL_JIT_BoxF64_OPERANDS(fixed, variadic, snapshot_values)               \
     fixed(source, ProgramValue, F64)
 #define CL_JIT_BoxF64_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(BoxF64,
-                   CL_JIT_IR_LEVELS(CoreMachineSSAMaterializedTransition),
+CL_JIT_INSTRUCTION(BoxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(Allocate, Allocate),
                    CL_JIT_BoxF64_OPERANDS, CL_JIT_BoxF64_ATTRIBUTES)
@@ -324,7 +319,7 @@ CL_JIT_INSTRUCTION(BoxF64,
 #define CL_JIT_UnboxF64_OPERANDS(fixed, variadic, snapshot_values)            \
     fixed(source, ProgramValue, TaggedValue)
 #define CL_JIT_UnboxF64_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(UnboxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(UnboxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, F64, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_UnboxF64_OPERANDS,
                    CL_JIT_UnboxF64_ATTRIBUTES)
@@ -358,7 +353,7 @@ CL_JIT_INSTRUCTION_FAMILY(
     each(PointerAndShapeGuardWithSideExit, __VA_ARGS__)                        \
     each(ShapeOnlyGuardWithSideExit, __VA_ARGS__)
 CL_JIT_INSTRUCTION_FAMILY(ShapeGuardWithSideExit,
-                          CL_JIT_IR_LEVELS(MachineSSAMaterialized),
+                          CL_JIT_IR_LEVELS(MachineSSAMachine),
                           CL_JIT_RESULT(ProgramValue, TaggedValue,
                                         ForwardingDef),
                           CL_JIT_EFFECT_BOUNDS(None, SideExit),
@@ -389,7 +384,7 @@ CL_JIT_INSTRUCTION(ValidityCellGuard, CL_JIT_IR_LEVELS(Core),
     attribute(validity, ValidityCell)                                          \
     attribute(side_exit_region, SideExitRegionId)
 CL_JIT_INSTRUCTION(ValidityCellGuardWithSideExit,
-                   CL_JIT_IR_LEVELS(MachineSSAMaterialized),
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
                    CL_JIT_EFFECT_BOUNDS(None, SideExit),
                    CL_JIT_ValidityCellGuardWithSideExit_OPERANDS,
@@ -418,7 +413,7 @@ CL_JIT_INSTRUCTION(InlineTagGuard, CL_JIT_IR_LEVELS(Core),
     attribute(expected_class, TaggedValueClass)                                \
     attribute(side_exit_region, SideExitRegionId)
 CL_JIT_INSTRUCTION(InlineTagGuardWithSideExit,
-                   CL_JIT_IR_LEVELS(MachineSSAMaterialized),
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
                    CL_JIT_EFFECT_BOUNDS(None, SideExit),
                    CL_JIT_InlineTagGuardWithSideExit_OPERANDS,
@@ -429,7 +424,7 @@ CL_JIT_INSTRUCTION(InlineTagGuardWithSideExit,
 #define CL_JIT_Const_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_Const_ATTRIBUTES(attribute)                                    \
     attribute(constant, ValueConstant)
-CL_JIT_INSTRUCTION(Const, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(Const, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_Const_OPERANDS,
                    CL_JIT_Const_ATTRIBUTES)
@@ -438,7 +433,7 @@ CL_JIT_INSTRUCTION(Const, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 
 #define CL_JIT_ConstF64_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_ConstF64_ATTRIBUTES(attribute) attribute(bits, F64Bits)
-CL_JIT_INSTRUCTION(ConstF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(ConstF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, F64, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_ConstF64_OPERANDS,
                    CL_JIT_ConstF64_ATTRIBUTES)
@@ -447,7 +442,7 @@ CL_JIT_INSTRUCTION(ConstF64, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 
 #define CL_JIT_Uninitialized_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_Uninitialized_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(Uninitialized, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(Uninitialized, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
                    CL_JIT_Uninitialized_OPERANDS,
@@ -458,8 +453,7 @@ CL_JIT_INSTRUCTION(Uninitialized, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
 #define CL_JIT_SaveLinkRegisterToFrame_OPERANDS(fixed, variadic,             \
                                                 snapshot_values)
 #define CL_JIT_SaveLinkRegisterToFrame_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(SaveLinkRegisterToFrame,
-                   CL_JIT_IR_LEVELS(MachineSSAMaterialized),
+CL_JIT_INSTRUCTION(SaveLinkRegisterToFrame, CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(None, None, NoDef),
                    CL_JIT_EFFECT_BOUNDS(MachineState, MachineState),
                    CL_JIT_SaveLinkRegisterToFrame_OPERANDS,
@@ -471,7 +465,7 @@ CL_JIT_INSTRUCTION(SaveLinkRegisterToFrame,
                                                      snapshot_values)
 #define CL_JIT_RestoreLinkRegisterFromFrame_ATTRIBUTES(attribute)
 CL_JIT_INSTRUCTION(RestoreLinkRegisterFromFrame,
-                   CL_JIT_IR_LEVELS(MachineSSAMaterialized),
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(None, None, NoDef),
                    CL_JIT_EFFECT_BOUNDS(MachineState, MachineState),
                    CL_JIT_RestoreLinkRegisterFromFrame_OPERANDS,
@@ -483,11 +477,12 @@ CL_JIT_INSTRUCTION(RestoreLinkRegisterFromFrame,
     variadic(arguments, ProgramValue, TaggedValue)
 #define CL_JIT_TrustedHandlerCall_ATTRIBUTES(attribute)                       \
     attribute(handler, TrustedHandlerTarget)
-CL_JIT_INSTRUCTION(
-    TrustedHandlerCall, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
-    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-    CL_JIT_EFFECT_BOUNDS_MAY_TWO(MachineState, MachineState, CallPython),
-    CL_JIT_TrustedHandlerCall_OPERANDS, CL_JIT_TrustedHandlerCall_ATTRIBUTES)
+CL_JIT_INSTRUCTION(TrustedHandlerCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(MachineState, MachineState,
+                                                CallPython),
+                   CL_JIT_TrustedHandlerCall_OPERANDS,
+                   CL_JIT_TrustedHandlerCall_ATTRIBUTES)
 #undef CL_JIT_TrustedHandlerCall_ATTRIBUTES
 #undef CL_JIT_TrustedHandlerCall_OPERANDS
 
@@ -532,7 +527,7 @@ CL_JIT_INSTRUCTION(Snapshot, CL_JIT_IR_LEVELS(Core),
     program_values(captured_values, Snapshot)
 #define CL_JIT_ExitToInterpreter_ATTRIBUTES(attribute)                         \
     attribute(resume_pc_offset, BytecodePCOffset)
-CL_JIT_INSTRUCTION(ExitToInterpreter, CL_JIT_IR_LEVELS(MachineSSAMaterialized),
+CL_JIT_INSTRUCTION(ExitToInterpreter, CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(None, None, NoDef),
                    CL_JIT_EXACT_EFFECTS_THREE(SideExit, ControlFlow,
                                               TerminateBlock),
@@ -559,7 +554,7 @@ CL_JIT_INSTRUCTION(ResumeInInterpreter, CL_JIT_IR_LEVELS(Core),
 #define CL_JIT_ResumeInInterpreterWithSideExit_ATTRIBUTES(attribute)           \
     attribute(side_exit_region, SideExitRegionId)
 CL_JIT_INSTRUCTION(ResumeInInterpreterWithSideExit,
-                   CL_JIT_IR_LEVELS(MachineSSAMaterialized),
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(None, None, NoDef),
                    CL_JIT_EXACT_EFFECTS_THREE(SideExit, ControlFlow,
                                               TerminateBlock),
@@ -573,8 +568,7 @@ CL_JIT_INSTRUCTION(ResumeInInterpreterWithSideExit,
 #define CL_JIT_ConditionalBranch_ATTRIBUTES(attribute)                        \
     attribute(true_edge, BlockEdge)                                            \
     attribute(false_edge, BlockEdge)
-CL_JIT_INSTRUCTION(ConditionalBranch,
-                   CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(ConditionalBranch, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(None, None, NoDef),
                    CL_JIT_EXACT_EFFECTS_TWO(ControlFlow, TerminateBlock),
                    CL_JIT_ConditionalBranch_OPERANDS,
@@ -585,8 +579,7 @@ CL_JIT_INSTRUCTION(ConditionalBranch,
 #define CL_JIT_UnconditionalBranch_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_UnconditionalBranch_ATTRIBUTES(attribute)                     \
     attribute(edge, BlockEdge)
-CL_JIT_INSTRUCTION(UnconditionalBranch,
-                   CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(UnconditionalBranch, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(None, None, NoDef),
                    CL_JIT_EXACT_EFFECTS_TWO(ControlFlow, TerminateBlock),
                    CL_JIT_UnconditionalBranch_OPERANDS,
@@ -597,7 +590,7 @@ CL_JIT_INSTRUCTION(UnconditionalBranch,
 #define CL_JIT_BareReturn_OPERANDS(fixed, variadic, snapshot_values)          \
     fixed(return_value, ProgramValue, TaggedValue)
 #define CL_JIT_BareReturn_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(BareReturn, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(BareReturn, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(None, None, NoDef),
                    CL_JIT_EXACT_EFFECTS_TWO(ControlFlow, TerminateBlock),
                    CL_JIT_BareReturn_OPERANDS, CL_JIT_BareReturn_ATTRIBUTES)
@@ -610,7 +603,7 @@ CL_JIT_INSTRUCTION(BareReturn, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
     fixed(return_code_object, ProgramValue, TaggedValue)                      \
     fixed(return_pc, ProgramValue, Pointer)
 #define CL_JIT_Return_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(Return, CL_JIT_IR_LEVELS(CoreMachineSSAMaterialized),
+CL_JIT_INSTRUCTION(Return, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(None, None, NoDef),
                    CL_JIT_EXACT_EFFECTS_TWO(ControlFlow, TerminateBlock),
                    CL_JIT_Return_OPERANDS, CL_JIT_Return_ATTRIBUTES)

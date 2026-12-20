@@ -60,8 +60,8 @@ namespace cl::jit
                     return "Core";
                 case IRLevel::MachineSSA:
                     return "MachineSSA";
-                case IRLevel::Materialized:
-                    return "Materialized";
+                case IRLevel::Machine:
+                    return "Machine";
                 case IRLevel::Transition:
                     return "Transition";
             }
@@ -130,7 +130,7 @@ namespace cl::jit
             const absl::flat_hash_set<InstructionId> &graph_instructions)
         {
             // Materialization reuses the original MachineSSA side-exit regions.
-            IRLevel region_level = graph.ir_level() == IRLevel::Materialized
+            IRLevel region_level = graph.ir_level() == IRLevel::Machine
                                        ? IRLevel::MachineSSA
                                        : graph.ir_level();
             std::string region_name = side_exit_region_name(region.id());
@@ -600,15 +600,14 @@ namespace cl::jit
             {
                 const std::vector<ProgramValueRef> &arguments =
                     edge->arguments();
-                if(graph.ir_level() == IRLevel::Materialized)
+                if(graph.ir_level() == IRLevel::Machine)
                 {
                     // Transfers implement parameter passing. The target
                     // retains its parameters as local definitions.
                     if(!arguments.empty())
                     {
-                        return invalid(
-                            edge_name(edge) +
-                            " must have no arguments in Materialized IR");
+                        return invalid(edge_name(edge) +
+                                       " must have no arguments in Machine IR");
                     }
                     continue;
                 }

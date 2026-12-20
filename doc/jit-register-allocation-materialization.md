@@ -29,7 +29,7 @@ even if the allocator overwrites a needed value.
 
 In the [Lean model](../proofs/jit/README.md), a `MaterializedBlock` still carries copies
 on edges. C++ publishes
-[`IRLevel::Materialized`](#assembling-the-emission-cfg) **after assembly**,
+[`IRLevel::Machine`](#assembling-the-emission-cfg) **after assembly**,
 with helpers and concrete locations. [Differential tests](#differential-tests-for-the-materializer)
 compare the two implementations at that boundary.
 
@@ -1221,7 +1221,7 @@ The algorithm never receives a rebuilt ID or constructs an intermediate CFG.
 ### Assembling the emission CFG
 
 Always build a fresh [`ControlFlowGraph`](../src/jit/control_flow_graph.h)
-at `IRLevel::Materialized`. Empty schedules and fully cancelled transfers
+at `IRLevel::Machine`. Empty schedules and fully cancelled transfers
 still yield a new CFG, with no inserted copies or helpers. Keep the
 `MachineSSA` graph intact. Both graphs share the session's
 [`CompilationStorage`](../src/jit/compilation_storage.h).
@@ -1267,11 +1267,11 @@ registers and stack attributes directly from the lowered copies. Only
 the input adapter needs to distinguish a spill slot from a fixed cell
 when computing an address.
 
-### Materialized instructions and verification
+### Machine instructions and verification
 
 Extend the [IR level masks](../src/jit/instruction.h) to admit the reused
-instructions and side-exit regions at `Materialized`. Add three
-`Materialized`-only instructions corresponding to `InsertedCopy`.
+instructions and side-exit regions at `Machine`. Add three
+`Machine`-only instructions corresponding to `InsertedCopy`.
 
 | Instruction | Destination attribute | Source attribute |
 |---|---|---|
@@ -1294,13 +1294,13 @@ originals.
 [Graph publication](../src/jit/graph_builder.cpp) runs the
 [CFG verifier](../src/jit/cfg_verifier.cpp). Preserve structural checks,
 block-local definition availability, operand representation checks and
-side-exit verification. In a `Materialized` CFG, check reused side-exit
+side-exit verification. In a `Machine` CFG, check reused side-exit
 parameters and instructions against `MachineSSA` legality. The three new
 copy kinds belong only in block bodies. Recovery reads the location
 bound at the exit and performs conversions such as `BoxF64` in the
 [transition program](../src/jit/transition_program_emitter.cpp).
 
-Verify the new copy attributes. For `Materialized` only, replace edge
+Verify the new copy attributes. For `Machine` only, replace edge
 argument count and representation matching against
 target parameters with a requirement that edge arguments be empty.
 Other IR levels retain their existing checks.
@@ -1352,7 +1352,7 @@ The [backend](../src/jit/aarch64_backend.cpp) currently calls
 | Callback | When | Read-only inputs |
 |---|---|---|
 | `on_machine_ssa_ir` | After MachineSSA lowering and link register preservation, before allocation | Original `MachineSSA` CFG |
-| `on_materialized_ir` | After projection and verification, before emission | Published `Materialized` CFG and effective occurrence assignments |
+| `on_machine_ir` | After projection and verification, before emission | Published `Machine` CFG and effective occurrence assignments |
 
 Pass the same occurrence lookup view used by the emitter, including
 [branch ID translation](#instruction-id-overlay). The observer can query
@@ -1473,7 +1473,7 @@ remaining boundaries with real allocations and the production emitter.
   emission using the copied order. Use an edge whose source and target
   have different loop depths and check that both rebuilt blocks retain
   their own depths while the helper inherits the source depth.
-- For empty and fully cancelling schedules, require a fresh `Materialized`
+- For empty and fully cancelling schedules, require a fresh `Machine`
   CFG with rebuilt branches, no helpers and no inserted copies. Preserve
   original copy instructions.
 - Check that entry and terminator sequences run once in order in a
@@ -1482,7 +1482,7 @@ remaining boundaries with real allocations and the production emitter.
 - Verify `MachineSSA` still enforces SSA and rejects explicit location copies.
   Check original parameter IDs and order, parameterless helpers and empty
   edge arguments. Exercise direct and helper edges into parameterized
-  blocks. Verify `Materialized` rejects nonempty edge arguments, missing
+  blocks. Verify `Machine` rejects nonempty edge arguments, missing
   local definitions, incompatible operands and malformed copy attributes.
   Check scratch bindings, attribute round trips and inline storage.
 
@@ -1502,6 +1502,6 @@ remaining boundaries with real allocations and the production emitter.
   Verify that the materialized observer resolves a rebuilt branch's
   condition and distinguishes two uses of one value in different locations.
 - Move [execution tests](../tests/test_aarch64_execution.cpp) that inspect
-  inserted moves or helpers to `on_materialized_ir`. Count `RegisterMove`
+  inserted moves or helpers to `on_machine_ir`. Count `RegisterMove`
   separately from original SSA moves. Keep checks of pre-allocation
   instruction selection on `on_machine_ssa_ir`.

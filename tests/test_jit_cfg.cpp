@@ -142,10 +142,10 @@ namespace cl::jit
         expect_invalid_with(builder, "is not legal in MachineSSA IR");
     }
 
-    TEST(JitCfg, MaterializedEdgesReachRetainedParametersDirectlyAndViaHelper)
+    TEST(JitCfg, MachineEdgesReachRetainedParametersDirectlyAndViaHelper)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Materialized);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         Block *helper = builder.emplace_block();
@@ -162,14 +162,14 @@ namespace cl::jit
 
         auto *graph = builder.finalize();
         EXPECT_TRUE(graph->is_published());
-        EXPECT_EQ(IRLevel::Materialized, graph->ir_level());
+        EXPECT_EQ(IRLevel::Machine, graph->ir_level());
         EXPECT_EQ(2u, target->predecessor_edges().size());
     }
 
-    TEST(JitCfgVerifier, MaterializedRejectsEvenMatchingEdgeArguments)
+    TEST(JitCfgVerifier, MachineRejectsEvenMatchingEdgeArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Materialized);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         std::array arguments{
@@ -181,8 +181,7 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(
             target, TaggedValueRef(parameter));
 
-        expect_invalid_with(builder,
-                            "must have no arguments in Materialized IR");
+        expect_invalid_with(builder, "must have no arguments in Machine IR");
     }
 
     TEST(JitCfgVerifier, MachineSSAStillRequiresArgumentsForParameters)
@@ -201,10 +200,10 @@ namespace cl::jit
         expect_invalid_with(builder, "supplies 0 arguments for 1 target");
     }
 
-    TEST(JitCfgVerifier, MaterializedRejectsIncompatibleOperandRepresentation)
+    TEST(JitCfgVerifier, MachineRejectsIncompatibleOperandRepresentation)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Materialized);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         auto parameter =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -219,7 +218,7 @@ namespace cl::jit
         expect_invalid_with(builder, "incompatible representation");
     }
 
-    TEST(JitCfg, MaterializedReusesMachineSSASideExitWithBoxF64)
+    TEST(JitCfg, MachineReusesMachineSSASideExitWithBoxF64)
     {
         CompilationSession session{test::compiler_thread()};
         GraphBuilder machine_ssa(session, IRLevel::MachineSSA);
@@ -243,11 +242,11 @@ namespace cl::jit
                                                         region->id());
         machine_ssa.finalize();
 
-        GraphBuilder materialized(session, IRLevel::Materialized);
-        Block *rebuilt = materialized.emplace_block();
-        materialized.append_parameter(rebuilt, source);
-        materialized.append_instruction(rebuilt, owner);
-        auto *graph = materialized.finalize();
+        GraphBuilder machine(session, IRLevel::Machine);
+        Block *rebuilt = machine.emplace_block();
+        machine.append_parameter(rebuilt, source);
+        machine.append_instruction(rebuilt, owner);
+        auto *graph = machine.finalize();
         EXPECT_EQ(region, &graph->storage()->side_exit_region(
                               owner.side_exit_region()));
     }
@@ -672,7 +671,7 @@ namespace cl::jit
 
     TEST(JitCfgVerifier, RejectsReferenceAcrossBlocks)
     {
-        for(auto level: {IRLevel::Core, IRLevel::Materialized})
+        for(auto level: {IRLevel::Core, IRLevel::Machine})
         {
             CompilationSession session{test::compiler_thread()};
             GraphBuilder builder(session, level);

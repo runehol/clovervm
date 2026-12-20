@@ -845,7 +845,7 @@ An instruction definition may name one IR level or an explicit set when the
 same semantic kind is valid in more than one IR. Allowed levels are kind
 metadata and consume no space in an instruction. The schema also generates
 `SemanticInstructionKind`, `CoreInstructionKind`, `MachineSSAInstructionKind`,
-`MaterializedInstructionKind`, and `TransitionInstructionKind`. Each contains
+`MachineInstructionKind`, and `TransitionInstructionKind`. Each contains
 only the kinds declared for that level while retaining the shared physical
 `InstructionKind` value.
 Level-specific dispatch checks the stored kind's metadata mask, converts it to
@@ -855,10 +855,10 @@ the filtered enum, and switches exhaustively. The
 and reject a concrete case type that is not declared for that level.
 
 The schema names each supported combination of levels. MachineSSA instructions
-also belong to Materialized so the new CFG can reuse original instructions.
-Their membership sets are `MachineSSAMaterialized`, `CoreMachineSSAMaterialized`
-and `CoreMachineSSAMaterializedTransition`. The verifier checks instructions
-against the graph's level. In a [Materialized CFG](jit-register-allocation-materialization.md#materialized-instructions-and-verification),
+also belong to Machine so the new CFG can reuse original instructions.
+Their membership sets are `MachineSSAMachine`, `CoreMachineSSAMachine`
+and `CoreMachineSSAMachineTransition`. The verifier checks instructions
+against the graph's level. In a [Machine CFG](jit-register-allocation-materialization.md#machine-instructions-and-verification),
 reused side-exit regions retain MachineSSA legality.
 
 For Core graphs, verification additionally requires every `ProgramValue` def to
@@ -890,7 +890,7 @@ public:
     static constexpr EffectProfile MustEffects = EffectProfile::None;
     static constexpr EffectProfile MayEffects = EffectProfile::None;
     static constexpr IRLevelMask AllowedIRLevels =
-        IRLevelMask::CoreMachineSSAMaterialized;
+        IRLevelMask::CoreMachineSSAMachine;
     static constexpr bool IsVariadic = false;
 
     F64Ref lhs() const;
