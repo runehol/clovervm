@@ -1694,3 +1694,9 @@ static void BM_Richards(benchmark::State &state)
                                  0, benchmark_cpp::richards_run);
 }
 BENCHMARK(BM_Richards);
+
+static void BM_Hexiom(benchmark::State &state)
+{
+    run_workload_comparison_case(state, "benchmark/workloads/hexiom.py", 1, 0);
+}
+BENCHMARK(BM_Hexiom);
