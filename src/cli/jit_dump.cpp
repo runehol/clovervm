@@ -376,9 +376,9 @@ namespace
             fmt::print("Optimized Core IR:\n{}\n", cl::jit::format_ir(graph));
         }
 
-        void on_machine_ir(const cl::jit::ControlFlowGraph &graph) override
+        void on_machine_ssa_ir(const cl::jit::ControlFlowGraph &graph) override
         {
-            fmt::print("Machine IR:\n{}\n", cl::jit::format_ir(graph));
+            fmt::print("MachineSSA IR:\n{}\n", cl::jit::format_ir(graph));
         }
 
         void on_machine_code(const cl::jit::PublishedCode &code) override

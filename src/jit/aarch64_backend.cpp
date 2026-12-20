@@ -25,7 +25,7 @@ namespace cl::jit
             return Result<AArch64CompiledCode, AArch64CompilationError>::error(
                 std::move(lowering).error());
         }
-        assert(graph.ir_level() == IRLevel::Machine);
+        assert(graph.ir_level() == IRLevel::MachineSSA);
         insert_aarch64_link_register_preservation(session, graph);
 
         AllocationConstraints constraints =
@@ -41,7 +41,7 @@ namespace cl::jit
             std::move(materialized_result).value();
         if(observer != nullptr)
         {
-            observer->on_machine_ir(graph);
+            observer->on_machine_ssa_ir(graph);
         }
 
         auto emission = emit_aarch64_from_cfg(graph, materialized.locations(),

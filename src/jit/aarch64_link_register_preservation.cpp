@@ -13,7 +13,7 @@ namespace cl::jit
                                               ControlFlowGraph &graph)
     {
         assert(graph.is_published());
-        assert(graph.ir_level() == IRLevel::Machine);
+        assert(graph.ir_level() == IRLevel::MachineSSA);
 
         bool has_call = false;
         for(const Block *block: graph.blocks())

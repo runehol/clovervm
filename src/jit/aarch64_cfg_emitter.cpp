@@ -451,7 +451,7 @@ namespace cl::jit
                                    MachineAddress side_exit_thunk)
     {
         assert(graph.is_published());
-        assert(graph.ir_level() == IRLevel::Machine);
+        assert(graph.ir_level() == IRLevel::MachineSSA);
 
         const Block *entry = graph.normal_entry_block();
         assert(entry != nullptr);
@@ -488,9 +488,9 @@ namespace cl::jit
 
         auto emit_single_instruction = [&](Instruction instruction,
                                            const Block *next_block) {
-            switch(CL_JIT_MACHINE_INSTRUCTION_MATCH(instruction))
+            switch(CL_JIT_MACHINE_SSA_INSTRUCTION_MATCH(instruction))
             {
-                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(Uninitialized)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Uninitialized)
                 {
                     // Side exits recover unavailable values too. Define a
                     // valid sentinel rather than expose stale register bits.
@@ -501,7 +501,7 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(Const, constant_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(Const, constant_instruction)
                 {
                     Value constant = constant_instruction.constant();
                     XRegister destination = assigned_register(
@@ -518,7 +518,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(ConstF64, constant_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(ConstF64,
+                                                    constant_instruction)
                 {
                     uint64_t bits = constant_instruction.bits();
                     DRegister destination = assigned_f64_register(
@@ -542,7 +543,7 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(UnboxF64, unbox_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(UnboxF64, unbox_instruction)
                 {
                     assembler.ldr(assigned_f64_register(
                                       locations, F64Ref(unbox_instruction)),
@@ -552,31 +553,32 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(BinaryLogicalSMI,
-                                                       logical_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(BinaryLogicalSMI,
+                                                           logical_instruction)
                 {
                     emit_binary_logical_smi(assembler, locations,
                                             logical_instruction);
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(UnaryArithmeticF64,
-                                                       arithmetic_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(
+                    UnaryArithmeticF64, arithmetic_instruction)
                 {
                     emit_unary_arithmetic_f64(assembler, locations,
                                               arithmetic_instruction);
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(BinaryArithmeticF64,
-                                                       arithmetic_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(
+                    BinaryArithmeticF64, arithmetic_instruction)
                 {
                     emit_binary_arithmetic_f64(assembler, locations,
                                                arithmetic_instruction);
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(IsComparison, comparison)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(IsComparison,
+                                                           comparison)
                 {
                     AArch64Condition true_condition =
                         emit_is_comparison(assembler, locations, comparison);
@@ -585,8 +587,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(BinaryComparisonSMI,
-                                                       comparison)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(BinaryComparisonSMI,
+                                                           comparison)
                 {
                     AArch64Condition true_condition =
                         emit_binary_comparison_smi(assembler, locations,
@@ -596,8 +598,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(BinaryComparisonF64,
-                                                       comparison)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(BinaryComparisonF64,
+                                                           comparison)
                 {
                     AArch64Condition true_condition =
                         emit_binary_comparison_f64(assembler, locations,
@@ -607,7 +609,7 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(Mov, move_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(Mov, move_instruction)
                 {
                     assembler.mov(assigned_register(
                                       locations, ProgramValueRef(instruction)),
@@ -616,7 +618,7 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(MovF64, move_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(MovF64, move_instruction)
                 {
                     assembler.emit_fp_unary(
                         FPUnaryOp::Mov,
@@ -627,8 +629,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(MovPointer,
-                                                move_pointer_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(MovPointer,
+                                                    move_pointer_instruction)
                 {
                     assembler.mov(
                         assigned_register(locations,
@@ -638,7 +640,7 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadStack, load_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(LoadStack, load_instruction)
                 {
                     assembler.ldr(assigned_register(
                                       locations, ProgramValueRef(instruction)),
@@ -648,8 +650,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadStackPointer,
-                                                load_pointer_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(LoadStackPointer,
+                                                    load_pointer_instruction)
                 {
                     assembler.ldr(
                         assigned_register(locations,
@@ -660,7 +662,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadStackF64, load_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(LoadStackF64,
+                                                    load_instruction)
                 {
                     assembler.ldr(
                         assigned_f64_register(locations,
@@ -672,7 +675,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreStack, store_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(StoreStack,
+                                                    store_instruction)
                 {
                     assembler.str(
                         assigned_register(locations,
@@ -683,8 +687,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreStackPointer,
-                                                store_pointer_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(StoreStackPointer,
+                                                    store_pointer_instruction)
                 {
                     assembler.str(
                         assigned_register(locations,
@@ -695,8 +699,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreStackF64,
-                                                store_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(StoreStackF64,
+                                                    store_instruction)
                 {
                     assembler.str(
                         assigned_f64_register(locations,
@@ -707,7 +711,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(SaveLinkRegisterToFrame)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                    SaveLinkRegisterToFrame)
                 {
                     assembler.str(
                         XRegister(30), AArch64ManagedFramePointerRegister,
@@ -715,7 +720,7 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
+                CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                     RestoreLinkRegisterFromFrame)
                 {
                     assembler.ldr(
@@ -724,8 +729,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(TrustedHandlerCall,
-                                                call_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(TrustedHandlerCall,
+                                                    call_instruction)
                 {
                     assert(assigned_register(locations,
                                              ProgramValueRef(call_instruction))
@@ -744,7 +749,7 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(BoxF64, box_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(BoxF64, box_instruction)
                 {
                     PhysicalLocation source = locations.location_for(
                         ProgramValueRef(box_instruction.source()));
@@ -774,8 +779,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(AddSMIWithSideExit,
-                                                add_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(AddSMIWithSideExit,
+                                                    add_instruction)
                 {
                     assembler.emit_arithmetic_reg(
                         ArithmeticOp::Adds,
@@ -789,8 +794,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(SubSMIWithSideExit,
-                                                sub_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(SubSMIWithSideExit,
+                                                    sub_instruction)
                 {
                     assembler.emit_arithmetic_reg(
                         ArithmeticOp::Subs,
@@ -804,8 +809,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(MulSMIWithSideExit,
-                                                mul_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(MulSMIWithSideExit,
+                                                    mul_instruction)
                 {
                     XRegister result = assigned_register(
                         locations, ProgramValueRef(mul_instruction));
@@ -828,8 +833,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(ShapeGuardWithSideExit,
-                                                       guard_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(
+                    ShapeGuardWithSideExit, guard_instruction)
                 {
                     XRegister input = assigned_register(
                         locations, guard_instruction.object());
@@ -855,8 +860,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(ValidityCellGuardWithSideExit,
-                                                guard_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(
+                    ValidityCellGuardWithSideExit, guard_instruction)
                 {
                     assembler.ldr(XRegister(16), guard_instruction.validity());
                     assembler.ldr(WRegister(16), XRegister(16),
@@ -868,8 +873,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(InlineTagGuardWithSideExit,
-                                                guard_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(InlineTagGuardWithSideExit,
+                                                    guard_instruction)
                 {
                     XRegister input =
                         assigned_register(locations, guard_instruction.value());
@@ -883,8 +888,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(ConditionalBranch,
-                                                branch_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(ConditionalBranch,
+                                                    branch_instruction)
                 {
                     const Block *true_target =
                         branch_instruction.true_edge()->target();
@@ -902,8 +907,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(UnconditionalBranch,
-                                                branch_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(UnconditionalBranch,
+                                                    branch_instruction)
                 {
                     const Block *target = branch_instruction.edge()->target();
                     if(target != next_block)
@@ -913,15 +918,15 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(ResumeInInterpreterWithSideExit,
-                                                resume_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(
+                    ResumeInInterpreterWithSideExit, resume_instruction)
                 {
                     assembler.b(side_exit_target(
                         make_side_exit_binding(resume_instruction)));
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(Return, return_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(Return, return_instruction)
                 {
                     assert(assigned_register(locations,
                                              return_instruction.return_value())
@@ -962,7 +967,8 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(BareReturn, return_instruction)
+                CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(BareReturn,
+                                                    return_instruction)
                 {
                     (void)assigned_register(locations,
                                             return_instruction.return_value());

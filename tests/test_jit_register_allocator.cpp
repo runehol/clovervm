@@ -1013,7 +1013,7 @@ namespace cl::jit
          LocationIndependentSideExitUseStaysInFixedStackLocation)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1220,7 +1220,7 @@ namespace cl::jit
     TEST(JitRegisterAllocator, SpillsFixedOperandCopyCarrierAcrossTrustedCall)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1276,7 +1276,7 @@ namespace cl::jit
     TEST(JitRegisterAllocator, SpillsUnrelatedValueAcrossTrustedCall)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction argument =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1334,7 +1334,7 @@ namespace cl::jit
     TEST(JitRegisterAllocator, SpillsF64ValueAcrossClobberingBox)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction source =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -1415,7 +1415,7 @@ namespace cl::jit
     TEST(JitRegisterAllocator, RejectsSpillCarrierWithObservableCallOperand)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1462,7 +1462,7 @@ namespace cl::jit
     TEST(JitRegisterAllocator, ReusesCallLocalSpillSlots)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction first =
             builder.emplace_parameter<ParameterInstruction>(entry);

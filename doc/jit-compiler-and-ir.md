@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Partial; structural bytecode-to-Core translation, optimization, Core-to-Machine side-exit lowering, forwarding definitions, generic register allocation/materialization, executable transition programs and side-exit interpreter handoff, interpreter-aligned AArch64 context registers, multi-block AArch64 emission, restricted trusted-handler calls, interpreter/JIT entry thunks, and synchronous runtime tiering are implemented; general sinking, compiled safepoints and managed calls, and broader lowering remain |
+| Implementation | Partial; structural bytecode-to-Core translation, optimization, Core-to-MachineSSA side-exit lowering, forwarding definitions, generic register allocation/materialization, executable transition programs and side-exit interpreter handoff, interpreter-aligned AArch64 context registers, multi-block AArch64 emission, restricted trusted-handler calls, interpreter/JIT entry thunks, and synchronous runtime tiering are implemented; general sinking, compiled safepoints and managed calls, and broader lowering remain |
 | Scope | JIT pipeline, Core IR, exit state, effects, backend lowering, and compiled execution contracts |
 | Owning layers | The JIT owns IR and compiled execution; bytecode, runtime frames, object semantics, and reclamation remain authoritative contracts |
 | Validated against | `57c093f2` (2026-08-07) and the focused JIT instruction, CFG, rewrite, allocation-constraint, emitter, code-cache, and executable AArch64 tests. Guard loads and pool publication checked at `b47c67f1`. |
@@ -947,7 +947,7 @@ identity whose bits on normal continuation are exactly those of fixed
 ProgramValue operand 0. The source and result must have the same
 `ValueRepresentation`, and the instruction emits no independent result write.
 The contract does not imply purity: a forwarding instruction may guard, side
-exit, mutate state, or otherwise carry effects. Core and Machine instruction
+exit, mutate state, or otherwise carry effects. Core and MachineSSA instruction
 kinds declare forwarding independently so lowering cannot silently lose the
 property.
 
@@ -955,7 +955,7 @@ The implemented forwarding instruction kinds are:
 
 ```text
 Core:    ShapeGuard, ValidityCellGuard, InlineTagGuard, CheckNotImplemented
-Machine: ShapeGuardWithSideExit, ValidityCellGuardWithSideExit,
+MachineSSA: ShapeGuardWithSideExit, ValidityCellGuardWithSideExit,
          InlineTagGuardWithSideExit
 ```
 
@@ -1671,9 +1671,9 @@ A Core `Snapshot` is the authoritative logical description of
 interpreter-visible state. It already names the resume state, active logical
 frame chain, program values, and boxing or reification actions needed to leave
 compiled execution. Constants appear through ordinary `Const` defs. The
-Core-to-Machine side-exit lowering removes the Snapshot and any sunk
+Core-to-MachineSSA side-exit lowering removes the Snapshot and any sunk
 definitions from executable block order by cloning them into a storage-owned
-`SideExitRegion`. The Machine owner carries the region ID plus ordinary
+`SideExitRegion`. The MachineSSA owner carries the region ID plus ordinary
 executable arguments corresponding to the region parameters.
 
 After sinking and allocation, transition planning combines:
@@ -1718,7 +1718,7 @@ code policy is specified by the bring-up plan.
 
 Each Core IR failure retains an explicit non-returning exit consuming a
 `SnapshotRef` until the backend boundary. Side-exit lowering then creates a
-storage-owned `SideExitRegion`, replaces the consumer with its Machine owner,
+storage-owned `SideExitRegion`, replaces the consumer with its MachineSSA owner,
 and exposes the external frontier as a trailing executable argument range.
 Side-exit frame publication is transition work, not an effectful Core
 instruction and not an ordinary CFG successor.
@@ -1730,7 +1730,7 @@ SideExitRegion:
     parameters
     cloned instructions ending in ExitToInterpreter
 
-Machine owner:
+MachineSSA owner:
     executable argument corresponding to each region parameter
     post-allocation argument -> register | spill | canonical slot
 ```
@@ -1741,7 +1741,7 @@ frame-header synchronization, and any explicitly eligible no-safepoint
 computation or materialization. Active inline frames already have canonical
 backing regions and do not require allocation or layout reconstruction.
 
-Machine liveness at the exit does not blindly include every def transitively
+MachineSSA liveness at the exit does not blindly include every def transitively
 named by the Snapshot. It recursively traverses sunk instructions and includes
 only the non-sunk physical frontier. The transition program evaluates the sunk
 closure after obtaining those values.

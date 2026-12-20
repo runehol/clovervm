@@ -290,7 +290,7 @@ namespace cl::jit
             std::is_same_v<std::underlying_type_t<CoreInstructionKind>,
                            uint16_t>);
         static_assert(
-            std::is_same_v<std::underlying_type_t<MachineInstructionKind>,
+            std::is_same_v<std::underlying_type_t<MachineSSAInstructionKind>,
                            uint16_t>);
         static_assert(
             std::is_same_v<std::underlying_type_t<TransitionInstructionKind>,
@@ -299,16 +299,16 @@ namespace cl::jit
         EXPECT_EQ(static_cast<uint8_t>(IRLevelMask::Core) |
                       static_cast<uint8_t>(IRLevelMask::Transition),
                   static_cast<uint8_t>(IRLevelMask::CoreTransition));
-        EXPECT_EQ(
-            static_cast<uint8_t>(IRLevelMask::Semantic) |
-                static_cast<uint8_t>(IRLevelMask::Core) |
-                static_cast<uint8_t>(IRLevelMask::Machine) |
-                static_cast<uint8_t>(IRLevelMask::Transition),
-            static_cast<uint8_t>(IRLevelMask::SemanticCoreMachineTransition));
+        EXPECT_EQ(static_cast<uint8_t>(IRLevelMask::Semantic) |
+                      static_cast<uint8_t>(IRLevelMask::Core) |
+                      static_cast<uint8_t>(IRLevelMask::MachineSSA) |
+                      static_cast<uint8_t>(IRLevelMask::Transition),
+                  static_cast<uint8_t>(
+                      IRLevelMask::SemanticCoreMachineSSATransition));
         EXPECT_TRUE(instruction_kind_is_allowed_at(InstructionKind::Return,
                                                    IRLevelMask::Core));
         EXPECT_TRUE(instruction_kind_is_allowed_at(InstructionKind::Return,
-                                                   IRLevelMask::Machine));
+                                                   IRLevelMask::MachineSSA));
         EXPECT_FALSE(instruction_kind_is_allowed_at(InstructionKind::Return,
                                                     IRLevelMask::Transition));
         EXPECT_EQ(CoreInstructionKind::Return,
@@ -317,21 +317,21 @@ namespace cl::jit
                   core_instruction_kind<BareReturnInstruction>());
         EXPECT_EQ(InstructionKind::Return,
                   instruction_kind(CoreInstructionKind::Return));
-        EXPECT_EQ(MachineInstructionKind::Return,
-                  machine_instruction_kind(InstructionKind::Return));
-        EXPECT_EQ(MachineInstructionKind::BareReturn,
-                  machine_instruction_kind<BareReturnInstruction>());
+        EXPECT_EQ(MachineSSAInstructionKind::Return,
+                  machine_ssa_instruction_kind(InstructionKind::Return));
+        EXPECT_EQ(MachineSSAInstructionKind::BareReturn,
+                  machine_ssa_instruction_kind<BareReturnInstruction>());
         EXPECT_FALSE(instruction_kind_is_allowed_at(InstructionKind::Snapshot,
-                                                    IRLevelMask::Machine));
+                                                    IRLevelMask::MachineSSA));
         EXPECT_TRUE(instruction_kind_is_allowed_at(
-            InstructionKind::ExitToInterpreter, IRLevelMask::Machine));
+            InstructionKind::ExitToInterpreter, IRLevelMask::MachineSSA));
         EXPECT_FALSE(instruction_kind_is_allowed_at(
             InstructionKind::ExitToInterpreter, IRLevelMask::Core));
         EXPECT_FALSE(instruction_kind_is_allowed_at(
-            InstructionKind::ResumeInInterpreter, IRLevelMask::Machine));
+            InstructionKind::ResumeInInterpreter, IRLevelMask::MachineSSA));
     }
 
-    TEST(JitInstructionSchema, MaterializedIncludesEveryMachineFamily)
+    TEST(JitInstructionSchema, MaterializedIncludesEveryMachineSSAFamily)
     {
         for(uint8_t i = 0;
             i < static_cast<uint8_t>(InstructionFamilyKind::Count); ++i)
@@ -339,7 +339,7 @@ namespace cl::jit
             const auto &metadata = instruction_family_metadata(
                 static_cast<InstructionFamilyKind>(i));
             if(ir_levels_include(metadata.allowed_ir_levels,
-                                 IRLevelMask::Machine))
+                                 IRLevelMask::MachineSSA))
             {
                 EXPECT_TRUE(ir_levels_include(metadata.allowed_ir_levels,
                                               IRLevelMask::Materialized))
@@ -601,7 +601,7 @@ namespace cl::jit
                   ConstF64Instruction::Representation);
         EXPECT_EQ(EffectProfile::None, ConstF64Instruction::MustEffects);
         EXPECT_EQ(EffectProfile::None, ConstF64Instruction::MayEffects);
-        EXPECT_EQ(IRLevelMask::Core | IRLevelMask::Machine |
+        EXPECT_EQ(IRLevelMask::Core | IRLevelMask::MachineSSA |
                       IRLevelMask::Materialized,
                   ConstF64Instruction::AllowedIRLevels);
         EXPECT_EQ(IRLevelMask::Core, AddSMIInstruction::AllowedIRLevels);
@@ -639,9 +639,9 @@ namespace cl::jit
                   ResumeInInterpreterInstruction::MayEffects);
         EXPECT_TRUE(has_effects(ResumeInInterpreterInstruction::MustEffects,
                                 EffectProfile::TerminateBlock));
-        EXPECT_EQ(IRLevelMask::Machine | IRLevelMask::Materialized,
+        EXPECT_EQ(IRLevelMask::MachineSSA | IRLevelMask::Materialized,
                   ResumeInInterpreterWithSideExitInstruction::AllowedIRLevels);
-        EXPECT_EQ(IRLevelMask::Machine | IRLevelMask::Materialized,
+        EXPECT_EQ(IRLevelMask::MachineSSA | IRLevelMask::Materialized,
                   InlineTagGuardWithSideExitInstruction::AllowedIRLevels);
         EXPECT_EQ(terminating_side_exit,
                   ResumeInInterpreterWithSideExitInstruction::MustEffects);
@@ -1004,7 +1004,7 @@ namespace cl::jit
     TEST(JitSideExitBinding, ComparesAndHashesByRegionAndOrderedArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         ParameterInstruction first =
             builder.make_instruction<ParameterInstruction>();
         ParameterInstruction second =

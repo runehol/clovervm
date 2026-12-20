@@ -207,13 +207,13 @@ Debug checks recompute readiness after each step. The full
 ### 3.3a Materialized IR level and CFG rules
 
 - [x] Add [`IRLevel::Materialized`](jit-register-allocation-materialization.md#materialized-instructions-and-verification)
-  and its generated instruction kinds. Check that every Machine instruction
+  and its generated instruction kinds. Check that every MachineSSA instruction
   remains legal and that existing levels keep their instruction sets.
 - [x] Extend [CFG verification](../src/jit/cfg_verifier.cpp). Require empty
   edge arguments at Materialized, including edges to retained parameters.
   Test parameterless helpers, unavailable definitions and incompatible
   operands. Keep existing SSA edge checks at other levels.
-- [x] Verify reused side-exit regions against Machine legality. Exercise a
+- [x] Verify reused side-exit regions against MachineSSA legality. Exercise a
   valid region containing `BoxF64` in a Materialized graph.
 
 All 37 focused CFG and instruction schema tests passed, along with

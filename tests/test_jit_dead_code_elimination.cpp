@@ -216,7 +216,7 @@ namespace cl::jit
     TEST(JitDeadCodeElimination, RetainsSideExitArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction input =
             builder.emplace_parameter<ParameterInstruction>(entry);

@@ -12,7 +12,7 @@
 
 ## Materialization contract
 
-The allocator publishes two views of the same `Machine` CFG. Materialization
+The allocator publishes two views of the same `MachineSSA` CFG. Materialization
 reads the **transfer schedule**. The emitter uses **occurrence assignments**
 to locate each original operand, result and temporary. A split live range
 can change locations without changing an instruction or its SSA references.
@@ -631,7 +631,7 @@ even when their targets coincide. Fallthrough depends on emission layout.
 across IR levels. These are `Return`, `BareReturn`, `ResumeInInterpreter` and
 `ResumeInInterpreterWithSideExit`. The ID identifies the original operation.
 Each can have a `beforeTerminator` sequence and has no exit or edge transfers.
-Projection only encounters the kinds admitted by `Machine`.
+Projection only encounters the kinds admitted by `MachineSSA`.
 
 ### One block shape after scheduling
 
@@ -1223,7 +1223,7 @@ The algorithm never receives a rebuilt ID or constructs an intermediate CFG.
 Always build a fresh [`ControlFlowGraph`](../src/jit/control_flow_graph.h)
 at `IRLevel::Materialized`. Empty schedules and fully cancelled transfers
 still yield a new CFG, with no inserted copies or helpers. Keep the
-`Machine` graph intact. Both graphs share the session's
+`MachineSSA` graph intact. Both graphs share the session's
 [`CompilationStorage`](../src/jit/compilation_storage.h).
 
 Preserve source order and map normal and exception entries to the
@@ -1295,7 +1295,7 @@ originals.
 [CFG verifier](../src/jit/cfg_verifier.cpp). Preserve structural checks,
 block-local definition availability, operand representation checks and
 side-exit verification. In a `Materialized` CFG, check reused side-exit
-parameters and instructions against `Machine` legality. The three new
+parameters and instructions against `MachineSSA` legality. The three new
 copy kinds belong only in block bodies. Recovery reads the location
 bound at the exit and performs conversions such as `BoxF64` in the
 [transition program](../src/jit/transition_program_emitter.cpp).
@@ -1346,12 +1346,12 @@ produce it, including when a helper copies it to another register.
 ## Compilation observer
 
 The [backend](../src/jit/aarch64_backend.cpp) currently calls
-`on_machine_ir` after allocation. Expose both stages through the optional
+`on_machine_ssa_ir` after allocation. Expose both stages through the optional
 [`JitCompilationObserver`](../src/jit/jit_compiler.h).
 
 | Callback | When | Read-only inputs |
 |---|---|---|
-| `on_machine_ir` | After Machine lowering and link register preservation, before allocation | Original `Machine` CFG |
+| `on_machine_ssa_ir` | After MachineSSA lowering and link register preservation, before allocation | Original `MachineSSA` CFG |
 | `on_materialized_ir` | After projection and verification, before emission | Published `Materialized` CFG and effective occurrence assignments |
 
 Pass the same occurrence lookup view used by the emitter, including
@@ -1479,7 +1479,7 @@ remaining boundaries with real allocations and the production emitter.
 - Check that entry and terminator sequences run once in order in a
   terminator-only block. Check ID preservation and absence of helpers
   for `terminal`. Keep the four zero-successor cases in the logical tests.
-- Verify `Machine` still enforces SSA and rejects explicit location copies.
+- Verify `MachineSSA` still enforces SSA and rejects explicit location copies.
   Check original parameter IDs and order, parameterless helpers and empty
   edge arguments. Exercise direct and helper edges into parameterized
   blocks. Verify `Materialized` rejects nonempty edge arguments, missing
@@ -1504,4 +1504,4 @@ remaining boundaries with real allocations and the production emitter.
 - Move [execution tests](../tests/test_aarch64_execution.cpp) that inspect
   inserted moves or helpers to `on_materialized_ir`. Count `RegisterMove`
   separately from original SSA moves. Keep checks of pre-allocation
-  instruction selection on `on_machine_ir`.
+  instruction selection on `on_machine_ssa_ir`.

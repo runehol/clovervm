@@ -49,7 +49,7 @@ namespace cl::jit
 
         ASSERT_TRUE(lowered);
         EXPECT_TRUE(std::move(lowered).value());
-        EXPECT_EQ(IRLevel::Machine, graph->ir_level());
+        EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
         ASSERT_EQ(1u, entry->instructions().size());
         auto owner = entry->instruction_at(0)
                          .as<ResumeInInterpreterWithSideExitInstruction>();
@@ -245,7 +245,7 @@ namespace cl::jit
 
         ASSERT_TRUE(lowered);
         EXPECT_TRUE(std::move(lowered).value());
-        EXPECT_EQ(IRLevel::Machine, graph->ir_level());
+        EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
         ASSERT_EQ(2u, entry->instructions().size());
         auto owner = entry->instruction_at(0)
                          .as<InlineTagGuardWithSideExitInstruction>();
@@ -368,7 +368,7 @@ namespace cl::jit
 
         ASSERT_TRUE(lowered);
         EXPECT_TRUE(std::move(lowered).value());
-        EXPECT_EQ(IRLevel::Machine, graph->ir_level());
+        EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
         ASSERT_EQ(2u, entry->instructions().size());
         auto owner =
             entry->instruction_at(0).as<AddSMIWithSideExitInstruction>();
@@ -406,10 +406,11 @@ namespace cl::jit
             BinaryArithmeticSMIWithSnapshotSubkind::AddSMI,
             BinaryArithmeticSMIWithSnapshotSubkind::SubSMI,
             BinaryArithmeticSMIWithSnapshotSubkind::MulSMI};
-        std::array<BinaryArithmeticSMIWithSideExitSubkind, 3> machine_subkinds =
-            {BinaryArithmeticSMIWithSideExitSubkind::AddSMIWithSideExit,
-             BinaryArithmeticSMIWithSideExitSubkind::SubSMIWithSideExit,
-             BinaryArithmeticSMIWithSideExitSubkind::MulSMIWithSideExit};
+        std::array<BinaryArithmeticSMIWithSideExitSubkind, 3>
+            machine_ssa_subkinds = {
+                BinaryArithmeticSMIWithSideExitSubkind::AddSMIWithSideExit,
+                BinaryArithmeticSMIWithSideExitSubkind::SubSMIWithSideExit,
+                BinaryArithmeticSMIWithSideExitSubkind::MulSMIWithSideExit};
         std::array<ProgramValueRef, 1> captured = {ProgramValueRef(lhs)};
         Instruction result = lhs;
         for(size_t index = 0; index < core_subkinds.size(); ++index)
@@ -433,9 +434,9 @@ namespace cl::jit
         ASSERT_TRUE(lowered);
         EXPECT_TRUE(std::move(lowered).value());
         ASSERT_EQ(4u, entry->instructions().size());
-        for(size_t index = 0; index < machine_subkinds.size(); ++index)
+        for(size_t index = 0; index < machine_ssa_subkinds.size(); ++index)
         {
-            EXPECT_EQ(machine_subkinds[index],
+            EXPECT_EQ(machine_ssa_subkinds[index],
                       entry->instruction_at(index)
                           .as<BinaryArithmeticSMIWithSideExitInstruction>()
                           .subkind());

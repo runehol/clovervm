@@ -58,8 +58,8 @@ namespace cl::jit
                     return "Semantic";
                 case IRLevel::Core:
                     return "Core";
-                case IRLevel::Machine:
-                    return "Machine";
+                case IRLevel::MachineSSA:
+                    return "MachineSSA";
                 case IRLevel::Materialized:
                     return "Materialized";
                 case IRLevel::Transition:
@@ -129,9 +129,9 @@ namespace cl::jit
             const ControlFlowGraph &graph, const SideExitRegion &region,
             const absl::flat_hash_set<InstructionId> &graph_instructions)
         {
-            // Materialization reuses the original Machine side-exit regions.
+            // Materialization reuses the original MachineSSA side-exit regions.
             IRLevel region_level = graph.ir_level() == IRLevel::Materialized
-                                       ? IRLevel::Machine
+                                       ? IRLevel::MachineSSA
                                        : graph.ir_level();
             std::string region_name = side_exit_region_name(region.id());
             if(region.instruction_ids().empty())

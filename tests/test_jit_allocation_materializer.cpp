@@ -240,7 +240,7 @@ namespace cl::jit
         code_object->n_temporaries = 0;
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =

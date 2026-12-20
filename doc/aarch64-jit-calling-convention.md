@@ -162,14 +162,14 @@ or in its restricted call-local managed-frame spill carriers. Those carriers
 cannot cross a Snapshot, side exit, safepoint, Python call, or interpreter
 reentry and therefore are not general root-visible spills.
 
-A graph containing a native call is non-leaf. After side-exit lowering, Machine
+A graph containing a native call is non-leaf. After side-exit lowering, MachineSSA
 IR stores incoming `x30` in the compiled-return frame-header slot at function
 entry and restores it immediately before each normal return. The save and
 restores are explicit `MachineState` effects, not hidden emitter behavior. Leaf
 graphs retain their prologue-free return shape. The initial pass does not
 shrink-wrap this preservation.
 
-Whether a Machine instruction lowers to a call is AArch64 backend policy, not
+Whether a MachineSSA instruction lowers to a call is AArch64 backend policy, not
 target-independent instruction metadata. One backend call-properties query is
 shared by link-register preservation and allocation-constraint construction.
 Call presence requires link-register preservation; permission to use restricted

@@ -647,7 +647,7 @@ namespace cl::jit
         ControlFlowGraph *graph = builder.finalize();
 
         GraphRewriter rewriter(session, *graph);
-        rewriter.set_target_ir_level(IRLevel::Machine);
+        rewriter.set_target_ir_level(IRLevel::MachineSSA);
         RewriteSummary summary = rewriter.rewrite_instructions(
             InstructionTraversal(),
             [](RewriteContext &, const GraphQueries &, const Block &,
@@ -656,7 +656,7 @@ namespace cl::jit
         EXPECT_FALSE(summary.instructions_changed);
         EXPECT_FALSE(summary.terminators_changed);
         EXPECT_TRUE(summary.ir_level_changed);
-        EXPECT_EQ(IRLevel::Machine, graph->ir_level());
+        EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
         EXPECT_EQ(1u, graph->mutation_generation());
     }
 
@@ -2340,7 +2340,7 @@ namespace cl::jit
     TEST(JitGraphRewriter, RewritesSideExitArgumentsWithoutChangingInputs)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);

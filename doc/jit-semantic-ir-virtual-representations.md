@@ -23,7 +23,7 @@ The two compilation paths are:
 tier 1:
     decoded bytecode + IC snapshots
         -> Core IR
-        -> Machine IR
+        -> MachineSSA IR
         -> machine code
 
 tier 2:
@@ -31,7 +31,7 @@ tier 2:
         -> Semantic IR
         -> inference, inlining, and virtual representation planning
         -> Core IR
-        -> Machine IR
+        -> MachineSSA IR
         -> machine code
 ```
 
@@ -251,7 +251,7 @@ must instead capture that existing box so recovery preserves its identity.
 
 Semantic-to-Core lowering can express this using an explicit materialization
 instruction referenced only by Snapshots. Existing Core sinking marks eligible
-instructions, Core-to-Machine lowering moves their computation into side-exit
+instructions, Core-to-MachineSSA lowering moves their computation into side-exit
 regions, and transition programs evaluate the recipe only on exit.
 
 This division preserves a useful narrow Core mechanism without making Core

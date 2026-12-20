@@ -132,14 +132,14 @@ namespace cl::jit
     TEST(JitCfg, RejectsInstructionsOutsideDeclaredIRLevel)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         SnapshotRef snapshot(builder.emplace_instruction<SnapshotInstruction>(
             entry, std::span<const ProgramValueRef>{}, BytecodePCOffset{0}));
         builder.emplace_instruction<ResumeInInterpreterInstruction>(entry,
                                                                     snapshot);
 
-        expect_invalid_with(builder, "is not legal in Machine IR");
+        expect_invalid_with(builder, "is not legal in MachineSSA IR");
     }
 
     TEST(JitCfg, MaterializedEdgesReachRetainedParametersDirectlyAndViaHelper)
@@ -185,10 +185,10 @@ namespace cl::jit
                             "must have no arguments in Materialized IR");
     }
 
-    TEST(JitCfgVerifier, MachineStillRequiresArgumentsForParameters)
+    TEST(JitCfgVerifier, MachineSSAStillRequiresArgumentsForParameters)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         builder.emplace_instruction<UnconditionalBranchInstruction>(
@@ -219,26 +219,29 @@ namespace cl::jit
         expect_invalid_with(builder, "incompatible representation");
     }
 
-    TEST(JitCfg, MaterializedReusesMachineSideExitWithBoxF64)
+    TEST(JitCfg, MaterializedReusesMachineSSASideExitWithBoxF64)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder machine(session, IRLevel::Machine);
-        Block *entry = machine.emplace_block();
-        auto source = machine.emplace_parameter<ParameterF64Instruction>(entry);
-        auto parameter = machine.make_instruction<ParameterF64Instruction>();
+        GraphBuilder machine_ssa(session, IRLevel::MachineSSA);
+        Block *entry = machine_ssa.emplace_block();
+        auto source =
+            machine_ssa.emplace_parameter<ParameterF64Instruction>(entry);
+        auto parameter =
+            machine_ssa.make_instruction<ParameterF64Instruction>();
         auto box =
-            machine.make_instruction<BoxF64Instruction>(F64Ref(parameter));
+            machine_ssa.make_instruction<BoxF64Instruction>(F64Ref(parameter));
         std::array captured{ProgramValueRef(box)};
-        auto exit = machine.make_instruction<ExitToInterpreterInstruction>(
+        auto exit = machine_ssa.make_instruction<ExitToInterpreterInstruction>(
             captured, BytecodePCOffset{7});
         std::array parameters{parameter.id()};
         std::array instructions{box.id(), exit.id()};
-        auto *region = machine.make_side_exit_region(parameters, instructions);
+        auto *region =
+            machine_ssa.make_side_exit_region(parameters, instructions);
         std::array arguments{ProgramValueRef(source)};
-        auto owner = machine.emplace_instruction<
+        auto owner = machine_ssa.emplace_instruction<
             ResumeInInterpreterWithSideExitInstruction>(entry, arguments,
                                                         region->id());
-        machine.finalize();
+        machine_ssa.finalize();
 
         GraphBuilder materialized(session, IRLevel::Materialized);
         Block *rebuilt = materialized.emplace_block();
@@ -304,7 +307,7 @@ namespace cl::jit
     TEST(JitCfg, OwnsSideExitRegionAndBindingArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         TaggedValueRef source = emplace_constant(builder, entry, Value::True());
         ParameterInstruction region_parameter =
@@ -350,7 +353,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsSideExitBindingWithWrongArity)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         ParameterInstruction region_parameter =
             builder.make_instruction<ParameterInstruction>();
@@ -372,7 +375,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsSideExitBindingWithWrongRepresentation)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         TaggedValueRef source = emplace_constant(builder, entry, Value::True());
         ParameterF64Instruction region_parameter =
@@ -396,7 +399,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsSideExitRegionWithoutFinalExitToInterpreter)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         TaggedValueRef source = emplace_constant(builder, entry, Value::True());
         ParameterInstruction region_parameter =
@@ -417,7 +420,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsSideExitRegionReferenceOutsideRegion)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        GraphBuilder builder(session, IRLevel::MachineSSA);
         Block *entry = builder.emplace_block();
         TaggedValueRef source = emplace_constant(builder, entry, Value::True());
         std::array<ProgramValueRef, 1> snapshot_values = {source};

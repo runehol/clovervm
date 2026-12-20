@@ -300,7 +300,7 @@ namespace cl::jit
          FoldsProducersAndJoinExposedConsumersAcrossIRLevels)
     {
         constexpr uint64_t input_bits = 0x3ff8000000000000;
-        for(IRLevel level: {IRLevel::Core, IRLevel::Machine})
+        for(IRLevel level: {IRLevel::Core, IRLevel::MachineSSA})
         {
             CompilationSession session{test::compiler_thread()};
             GraphBuilder builder(session, level);

@@ -1481,12 +1481,12 @@ one predecessor range and one successor range, not overlapping duplicate SSA
 definitions. Repeating the same edge transfer or proposed bundle merge is
 idempotent.
 
-Every non-empty edge transfer set is materialized as a dedicated Machine IR
+Every non-empty edge transfer set is materialized as a dedicated MachineSSA IR
 transfer block. Its parameters receive the predecessor-side locations, its
 parallel transfers establish the successor parameter locations, and its
 outgoing edge targets the original successor. Using one representation for
 ordinary and critical edges keeps conditional-edge transfers out of the
-predecessor's unconditional instruction stream. Machine block layout may place
+predecessor's unconditional instruction stream. MachineSSA block layout may place
 the transfer block immediately after an unconditional predecessor or
 immediately before a conditionally reached successor and omit one branch
 through fallthrough, so the dedicated CFG block does not inherently add a

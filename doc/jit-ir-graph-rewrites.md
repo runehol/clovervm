@@ -901,8 +901,8 @@ shape.
 F64 join conversion is an instructive client, not policy embedded in the
 rewriter. Its identity and snapshot restrictions belong to F64 box
 simplification. Snapshot-only box sinking into side exits is a different
-Core-to-Machine transformation: it identifies rematerializable cones, lowers
-them into side-exit regions, and relies on Machine IR dead-code elimination for
+Core-to-MachineSSA transformation: it identifies rematerializable cones, lowers
+them into side-exit regions, and relies on MachineSSA IR dead-code elimination for
 the hot-path originals.
 
 ## Related Documents
