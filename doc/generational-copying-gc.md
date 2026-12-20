@@ -118,14 +118,14 @@ The current one is a frozen source while the collector fills its replacement.
 introduced young and old allocation roles with full collections only.
 
 1. At the committed safepoint, freeze every young heap and the current old
-   heap. Build the source index from their slabs. Keep the fresh old heap
-   outside the index.
+   heap. Mark their slabs as evacuation sources. Leave the fresh old
+   heap unmarked.
 2. Trace from roots. Copy each live movable object once, install forwarding
    and rewrite references. Scan copies, marked stable objects and reachable
    immortal owners to closure. Objects that require permanent stable placement
    go to stable storage.
 3. Finish weak repair and native retirement while the sources are intact.
-   Drop the source index before returning any indexed slab to the pool.
+   Clear the source flags before returning any source slab to the pool.
 4. Replace the VM's old heap with the completed destination. Reset the young
    heaps in place so each live thread resumes with the same heap pointer and
    a fresh allocation cursor. No thread takes ownership of the survivor heap.
@@ -164,7 +164,7 @@ exposed beyond a relocation-exclusion scope require stable storage.
 
 The isolated implementation separates moving source selection from stable
 sweep participation. [EvacuationSources](../src/gc/evacuation_sources.cpp)
-indexes the selected moving mappings. [StableSpaces](../src/gc/stable_spaces.h)
+marks the selected moving slabs. [StableSpaces](../src/gc/stable_spaces.h)
 prepares the existing slabs of each selected stable heap. The NonMoving bit
 alone cannot select a slab for sweeping because immortals also carry it.
 
@@ -577,8 +577,8 @@ barriers. Export shadows can instead provide stable data without relocating the
 original. Dead young objects are not copied. After the minor collection, the
 nursery can be reused wholesale.
 
-Keep source mappings alive through strong closure and weak repair. Drop
-the collection-local index before recycling the source slabs. See the
+Keep source mappings alive through strong closure and weak repair. Clear
+the source flags before recycling the source slabs. See the
 [routing and lifetime contract](gc-copying-adapter-readiness.md#collection-routing-and-space-lifetime).
 
 Minor collection should evacuate the full young generation reachable from roots

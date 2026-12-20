@@ -10,6 +10,7 @@
 #include "gc/remembered_set.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
+#include "memory/slab_allocator.h"
 #include "native_handle_test_helpers.h"
 #include "object_model/attr.h"
 #include "object_model/cell.h"
@@ -53,6 +54,22 @@ namespace
                    !vm.safepoint_requests().pending() && old.get() == before;
         }
     };
+
+    TEST_F(VMMinorCollection, ClearsSourceFlagsBeforeResumingAfterMinorAndFull)
+    {
+        auto check = [&] {
+            for(auto *heap:
+                {&thread->young_heap_for_testing(), &vm.old_heap_for_testing()})
+                heap->visit_slabs([](const SlabAllocator &slab) {
+                    EXPECT_EQ(EvacuationSourceKind::None,
+                              slab.evacuation_source());
+                });
+        };
+        ASSERT_TRUE(collect_minor());
+        check();
+        ASSERT_TRUE(context.collect_at_safepoint());
+        check();
+    }
 
     TEST_F(VMMinorCollection, RepairsAliasesAndCyclesAcrossRepeatedStores)
     {

@@ -63,9 +63,9 @@ object starts within the first 64 KiB because a larger mapping contains just
 one object at the initial offset. The pointer survives pool reuse.
 
 Never use this operation to validate an arbitrary address, an interior pointer
-or a stale reference. The [evacuation index](../src/gc/evacuation_sources.cpp)
-answers a different question. It indexes 4 KiB granules of selected moving
-sources for one collection.
+or a stale reference. The [evacuation guard](../src/gc/evacuation_sources.cpp)
+uses this lookup to read the source generation recorded on each selected
+bump slab. The guard clears that state before any slab returns to the pool.
 
 ## Stable slot accounting
 

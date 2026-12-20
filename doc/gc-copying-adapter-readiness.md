@@ -32,7 +32,7 @@ below describe the state at the time of the investigation.
 | Current code | Established | Still missing for copying |
 |---|---|---|
 | [HeapObject](../src/object_model/heap_object.h) | Contains standalone eight-byte HeapHeader with GC state, native layout ID, property slot count and tested forwarding encoding | Runtime source-space selection, remembered coverage, and admitted production forwarding |
-| [EvacuationSources](../src/gc/evacuation_sources.h) | Collection-local page table with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission |
+| [EvacuationSources](../src/gc/evacuation_sources.h) | Scoped slab flags with source generation and NonMoving validation after forwarding | Runtime space-role selection and lifetime, layout admission |
 | [Layout descriptors](../src/memory/native_layout_descriptor.h) | Unified allocation/copy query, ordinary strong spans, custom strong and weak hooks | Explicit relocation admission and forwarding-safe metadata contract |
 | [Instance](../src/object_model/instance.cpp) | Shape-derived capacity, property-counted lazy initialized prefix | Forwarding-safe metadata contract during real copying |
 | [Array backings](../src/object_model/vm_array_backing.h) | Live reference backings have local capacity counts; raw backings copy full byte storage | Relocation admission; no retired-backing copy requirement |
@@ -244,7 +244,7 @@ concurrently through strong and weak repair. The fresh heap replaces the
 VM's current old heap at retirement. The [same ownership rules](generational-copying-gc.md#heap-ownership-and-allocation)
 apply across both kinds of collection.
 
-The collection-scoped `EvacuationSources` index borrows frozen input mappings.
+The collection-scoped `EvacuationSources` guard borrows frozen input mappings.
 Stop using it before those mappings are retired. Neither destination may be an
 evacuation input; destination growth must not change containment of inputs or
 earlier destination addresses. This is a caller contract, not a new runtime
@@ -266,14 +266,12 @@ authorize runtime retirement. The isolated collector's
 `OrdinaryAndStablePathsJoinSameClosure` test independently covers strong closure
 across ordinary and NonMoving promotion paths.
 
-The classification code builds a collection-scoped `gc::EvacuationSources`
-index using `BumpHeap::visit_slabs()`. Callers supply a span of
-`EvacuationSource` records containing a borrowed space pointer and expected
-Young or Old generation (Old also accepts OldRemembered headers). Construction
-indexes every page of the selected slabs in a private table. Each entry holds the
-slab pointer and its expected generation. A duplicate page is fatal. Lookups
-use 4 KiB keys and run without locking after construction. Stable marking
-uses the slab backpointer directly.
+One noncopyable `gc::EvacuationSources` guard per collection visits the
+selected bump heaps and sets each slab's source flag to Young or Old.
+Selecting an already flagged slab is fatal. All other slabs remain unselected.
+For a known live object start, `SlabAllocator::from_object()` follows the
+mapping's backpointer to read the flag. Old sources accept OldRemembered
+headers too. Stable sweep participation is independent.
 
 An object outside the selected mappings is not a collected moving source. An
 object inside must be movable and have the expected generation; contradiction
@@ -283,9 +281,10 @@ not selected as sources, even if both source and destination are movable Old
 objects. This query assumes valid object pointers; mapping membership does not
 prove that an arbitrary address is a constructed object or allocation start.
 
-The index owns the page table. Selected source mappings must outlive it, and
-source allocation stops before the snapshot is built. Destination spaces
-may continue growing independently. The index alone cannot establish stable-object liveness.
+Keep the selected heaps alive and frozen throughout the guard's lifetime.
+Its destructor revisits the heaps and clears every flag before reset or
+release. Destination spaces may grow independently. Source membership
+alone cannot establish stable-object liveness.
 In particular, returning false does not establish that an outside-source object
 is live or that a full collection can skip scanning it.
 
@@ -478,7 +477,7 @@ This is the original preparatory sequence. Full movement is now active
      safe metadata access. Plan runtime wiring without enabling it ahead
      of the activation gates below.
      The [NonMoving header migration](gc-object-header.md#code-migration-slices),
-     placement-specific construction policy, source-containment index,
+     placement-specific construction policy, source guard,
      borrowed destination component, and real-layout evacuation tests are
      implemented. Production admission/wiring, forwarding-safe metadata and
      lifetime ownership remain gates. Keep reference mapping ahead of full

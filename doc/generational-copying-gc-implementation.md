@@ -144,7 +144,7 @@ defines which targets participate.
 | Seed traversal | Add roots and call `add_remembered_owner` for each recorded owner | Add roots only |
 | Finish | Promote all young survivors immediately, drain strong work and finish weak repair, then reset sets | Evacuate movable survivors, trace reachable stable and immortal owners and finish weak repair |
 | Before storage reuse | Notify the trace observer, skip stable sweep | Notify the trace observer, destroy dead stable objects and publish free slots |
-| Retire | Drop source index and borrows, keep the old heap | Drop source index and borrows, replace old heap |
+| Retire | Clear source flags and drop borrows, keep the old heap | Clear source flags and drop borrows, replace old heap |
 
 Enumerate the published accumulator and code, managed frames, native roots,
 thread and VM persistent cells and canonical builtin classes. A root pointing
