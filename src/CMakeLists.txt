@@ -276,6 +276,9 @@ add_library(libclovervm_objects OBJECT
     jit/side_exit_lowering.h
     jit/standard_code_memory.cpp
     jit/standard_code_memory.h
+    jit/transfer_composition.cpp
+    jit/transfer_composition.h
+    jit/transfer_schedule.h
     jit/transition_executor.cpp
     jit/transition_executor.h
     jit/transition_program.cpp

@@ -1,0 +1,41 @@
+#ifndef CL_JIT_TRANSFER_SCHEDULE_H
+#define CL_JIT_TRANSFER_SCHEDULE_H
+
+#include "jit/instruction.h"
+#include "jit/physical_location.h"
+
+#include <concepts>
+#include <span>
+
+namespace cl::jit
+{
+    class Block;
+
+    struct Transfer
+    {
+        RegisterClass register_class;
+        PhysicalLocation source;
+        PhysicalLocation destination;
+
+        friend bool operator==(const Transfer &, const Transfer &) = default;
+    };
+
+    // Destinations are unique within a phase. All uses of one frame offset
+    // in an uninterrupted sequence must agree on its register class.
+    using ParallelTransfer = std::span<const Transfer>;
+    using TransferSequence = std::span<const ParallelTransfer>;
+
+    // The provider keeps both levels of borrowed storage alive throughout
+    // materialization. An absent point returns an empty sequence.
+    template <typename Schedule>
+    concept TransferSchedule =
+        requires(const Schedule &schedule, const Block *block, InstructionId id,
+                 const BlockEdge *edge) {
+            { schedule.entry(block) } -> std::same_as<TransferSequence>;
+            { schedule.before(id) } -> std::same_as<TransferSequence>;
+            { schedule.exit(block) } -> std::same_as<TransferSequence>;
+            { schedule.edge(edge) } -> std::same_as<TransferSequence>;
+        };
+}  // namespace cl::jit
+
+#endif  // CL_JIT_TRANSFER_SCHEDULE_H

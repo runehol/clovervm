@@ -6,7 +6,7 @@
 | Status | Draft |
 | Implementation | Partial |
 | Scope | Lowering allocated blocks and assembling the emission CFG from lowered arms |
-| Owning layers | Allocation supplies transfers and occurrence assignments. Materialization lowers transfers. Projection builds helpers and resolves copy locations. The emitter looks up original operands and chooses layout. |
+| Owning layers | Allocation supplies transfers and occurrence assignments. Materialization lowers transfers. Projection builds helpers and binds scratch registers. The emitter looks up original operands and chooses layout. |
 | Validated against | N/A |
 | Supersedes | N/A |
 
@@ -127,7 +127,8 @@ those roles to target registers.
 
 A `StackSlot` index identifies abstract storage. Its class describes a
 particular use of that storage. The allocator can reuse one index for a
-different class in a later sequence. Projection resolves slots to frame offsets.
+different class in a later sequence. The C++ input adapter uses
+the resolved frame offset as the identity of a stack cell.
 
 ### Transfer types
 
@@ -972,50 +973,54 @@ backing storage needed for lazy lookup, including the prepared problem
 if the lookup borrows its occurrence data.
 
 The schedule and occurrence lookup are read-only views of that result.
-They share program register and abstract slot identities. Materialization
+They share program registers and a single frame layout. Materialization
 borrows the schedule and returns the rebuilt CFG and
 [instruction ID overlay](#instruction-id-overlay). The backend combines
 the overlay with the allocator's occurrence lookup for the
 [observer](#compilation-observer) and emitter.
 
-Pair the [existing transfer points](../src/jit/allocation_problem.h)
-with the original CFG to obtain an [allocated block](#allocated-block).
+The [`TransferSchedule` concept](../src/jit/transfer_schedule.h) pairs the
+[existing transfer points](../src/jit/allocation_problem.h) with the
+original CFG to obtain an [allocated block](#allocated-block).
 
 ```cpp
 struct Transfer
 {
     RegisterClass register_class;
-    ProgramLocation source;
-    ProgramLocation destination;
+    PhysicalLocation source;
+    PhysicalLocation destination;
 };
 
-class TransferSchedule
-{
-public:
-    TransferSequence entry(const Block *block) const;
-    TransferSequence before(InstructionId id) const;
-    TransferSequence exit(const Block *block) const;
-    TransferSequence edge(const BlockEdge *edge) const;
-};
+using ParallelTransfer = std::span<const Transfer>;
+using TransferSequence = std::span<const ParallelTransfer>;
 ```
 
-An empty view means no transfers. Publish the exit sequence once and
-key edge queries by the actual edge, since two arms can share a target.
+The provider owns the storage behind both spans. Its four queries
+`entry(block)`, `before(id)`, `exit(block)` and `edge(edge)` return
+`TransferSequence` in execution order. An empty view means no transfers.
+Publish the exit sequence once and key edge queries by the actual edge,
+since two arms can share a target.
+
+[`compose_transfers`](../src/jit/transfer_composition.cpp) takes a register
+class and a sequence. It returns one owning vector in the same
+[first-destination order](#composition) as Lean.
 
 ### Publishing transfers after assignment
 
 Keep `BundleTransferSchedule` internal while [splitting](../src/jit/bundle_splitter.cpp)
-can still remap bundle IDs. Publish the schedule at the end of
-[`assign_bundles`](../src/jit/register_assigner.cpp), after assignment,
+can still remap bundle IDs. Publish the schedule once
+[`assign_bundles`](../src/jit/register_assigner.cpp) completes assignment,
 spilling and [edge reconciliation](../src/jit/allocation_bundles.cpp).
+The [caller](../src/jit/register_allocator.cpp) has both the final
+assignments and the CFG metadata needed for frame layout.
 This preserves the existing liveness, splitting and assignment algorithms.
 
-- Resolve regular transfers through the final bundle locations and carry
-  the register class even for stack-to-stack transfers. Keep spill slots
-  abstract. Each [`ProgramLocation`](../src/jit/bundle_location_assignments.h)
-  names a register, a stack cell with a known frame offset, or a
-  `SpillSlotId` whose offset projection will resolve. Both stack forms
-  are memory operands during transfer lowering.
+- The input adapter translates each final
+  [`ProgramLocation`](../src/jit/bundle_location_assignments.h) to a
+  [`PhysicalLocation`](../src/jit/physical_location.h). Keep registers
+  and fixed stack locations unchanged. Resolve each `SpillSlotId` using
+  the [shared frame layout](#shared-frame-layout). Carry the register
+  class even for stack-to-stack transfers.
 - Extend `TransferPhase` with `FixedOperandCopy` after `Regular`. For each
   fixed operand constraint, use the occurrence anchor to find the owning
   instruction and the final covering bundle to find its location after
@@ -1038,10 +1043,24 @@ Ordinary [composition](#composition) recovers the incoming source. This
 removes the [current materializer's](../src/jit/allocation_materializer.cpp)
 special search for a regular transfer feeding a fixed copy.
 
-Keep the storage choice open. The allocator can resolve endpoints once
-or expose lazy views over sparse bundle assignments. Both must expose
-the same ordered phases. Neither requires a second CFG or a vector per
-instruction.
+The adapter can populate the sparse schedule directly without copying
+the full bundle assignment table or allocating a vector per instruction.
+
+### Shared frame layout
+
+The input adapter uses the [current offset calculation](../src/jit/allocation_materializer.cpp).
+Slot `i` maps to `-(ordinary_extent + i + 1)`, where `ordinary_extent` is
+the ABI-aligned size of locals and temporaries in frame slots. The
+[allocator](../src/jit/register_assigner.cpp) can reuse a `SpillSlotId`
+across disjoint live ranges. Occurrence lookup and the
+[backend's](../src/jit/aarch64_backend.cpp) managed frame spill extent
+use the same layout.
+
+Stack equality uses only the signed frame offset, including across
+different stack kinds. Preserve the kind for emission. Resolve aliases
+before checking destination uniqueness and class consistency. Distinct
+cells in one sequence must have distinct offsets. Frame layout is outside
+the Lean proof.
 
 ### Allocator verification
 
@@ -1130,26 +1149,11 @@ operand index stay unchanged. Emit the targets of `i93`.
 
 ### Resolving locations during projection
 
-Keep the schedule, resolver and lowered arms abstract. When building
-the `Materialized` CFG, the C++ projection adapter resolves each inserted
-copy's endpoints once.
-
-- Map program registers to [`PhysicalRegister`](../src/jit/physical_register.h).
-  Bind `saved` and `temporary` using the [validated pair](#target-configuration)
-  for that class.
-- Map each abstract slot to a [`StackLocation`](../src/jit/physical_location.h)
-  with its kind and frame offset. Share the frame layout with occurrence
-  lookup. A slot's offset is independent of register class. Distinct slots
-  must denote distinct cells. References to one cell must already share
-  one identity during lowering, even across stack location kinds.
-
-The [allocator](../src/jit/register_assigner.cpp) reuses storage across
-disjoint live ranges by reusing a `SpillSlotId`. Projection takes over
-the [current offset calculation](../src/jit/allocation_materializer.cpp).
-Slot `i` maps to `-(ordinary_extent + i + 1)`, where `ordinary_extent` is
-the ABI-aligned size of locals and temporaries in frame slots. The
-[backend](../src/jit/aarch64_backend.cpp) obtains the managed frame spill
-extent from the same layout. Frame layout is outside the Lean proof.
+Projection binds `saved` and `temporary` using the
+[validated pair](#target-configuration) for that class. It copies program
+registers and stack attributes directly from the lowered copies. Only
+the input adapter needs to distinguish a spill slot from a fixed cell
+when computing an address.
 
 ### Materialized instructions and verification
 

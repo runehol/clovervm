@@ -182,11 +182,14 @@ For C++ changes, run focused tests while iterating and
 
 ### 3.1 Transfer representation and composition
 
-- [ ] Define the [schedule views](jit-register-allocation-materialization.md#allocator-output)
-  using program registers, abstract slots and class information. Supply
+- [x] Define the [schedule views](jit-register-allocation-materialization.md#allocator-output)
+  using `PhysicalLocation` endpoints and explicit register classes. Supply
   fixture schedules at all four transfer points without running allocation.
-- [ ] Implement the same ordered composition as Lean. Reuse the directed
+- [x] Implement the same ordered composition as Lean. Reuse the directed
   cases from 1.3 and check exact order, normalization and class separation.
+
+Verified with all six [composition tests](../tests/test_jit_transfer_composition.cpp)
+and `ninja -C build-debug all check`.
 
 ### 3.2 Sequential copies
 
@@ -212,7 +215,7 @@ For C++ changes, run focused tests while iterating and
 - [ ] Implement [fresh CFG projection](jit-register-allocation-materialization.md#assembling-the-emission-cfg)
   with the production builder. Reuse originals and side exits, rebuild
   branches with the ID overlay and append helpers in deterministic order.
-  Resolve scratch roles and frame slots from fixture configuration.
+  Resolve scratch roles at projection. Fixtures supply resolved stack cells.
 - [ ] Check publication, normal and exception entries, parameter IDs,
   `bytecode_state_order`, loop depths and overlay lookup. Empty and fully
   cancelled schedules must still yield a fresh CFG.
@@ -247,7 +250,8 @@ For C++ changes, run focused tests while iterating and
   at target configuration time. Move the insufficient-scratch regression
   there and keep the successful all-stack cycle.
 - [ ] Publish [resolved transfers](jit-register-allocation-materialization.md#publishing-transfers-after-assignment)
-  after final assignment and edge reconciliation. Expose fixed operand
+  after final assignment and edge reconciliation. Resolve spill slots in
+  the input adapter using the shared frame layout. Expose fixed operand
   copies after regular transfers. Provide occurrence lookup for inputs,
   results and temporaries, including effective fixed operands.
 - [ ] Extend the [allocator verifier](jit-register-allocation-materialization.md#allocator-verification).
@@ -259,7 +263,7 @@ For C++ changes, run focused tests while iterating and
 
 - [ ] Make the [backend](../src/jit/aarch64_backend.cpp) own the allocation
   result and any borrowed backing storage through emission. Share the frame
-  layout between occurrence lookup, copy projection and spill extent.
+  layout between occurrence lookup, schedule publication and spill extent.
 - [ ] Adapt [AArch64 emission](jit-register-allocation-materialization.md#emitter-responsibilities)
   to explicit copies and occurrence lookup. Check branch ID translation,
   comparison fusion, fallthrough, side-exit binding and transition generation.
