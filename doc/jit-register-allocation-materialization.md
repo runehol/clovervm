@@ -1375,33 +1375,18 @@ locations. Read inserted copies directly from their location attributes.
 
 ### Differential tests for the materializer
 
-Follow the [GC verification approach](../proofs/gc/README.md). Compare
-the **complete assembled CFG** before layout or fallthrough elimination.
-A shared JSON fixture following the [GC format precedent](../proofs/gc/differential-format.md)
-supplies a finite set of allocated blocks with distinct IDs, ordered sequences and
-resolvable targets. Reject malformed phases at decoding. As in the
-[GC runner](../tests/gc_differential/heap_runner.cpp), adapt the test
-input to the [production interface](#allocator-output) and run the real
-materializer and CFG builder.
+Follow the [GC verification approach](../proofs/gc/README.md). Both
+runners read the same [allocated CFG fixture](../proofs/jit/materializer-differential-format.md#input)
+and emit the same [symbolic result](../proofs/jit/materializer-differential-format.md#output)
+for the complete assembled CFG before layout or fallthrough elimination.
 
-1. Supply Lean with a lookup function. Enumerate originals and all three
-   possible helper IDs per source in the harness, including absent arms.
-   Project each `LoweredArm` into its next block and optional helper
-   before comparing with the assembled C++ CFG.
-2. Match original blocks by source identity. Pair helpers using the
-   [assembly order](#assembling-the-emission-cfg), independently of the
-   targets under test. Require fresh, distinct helper IDs and exact block
-   coverage. Reject unresolved references. Check that all edge argument
-   lists and helper parameter lists are empty. Compare original parameter
-   IDs against the source CFG in integration tests, since Lean omits them.
-3. Compare terminator kinds and targets arm by arm. Check each rebuilt
-   branch's original ID and condition independently. Match fresh helper
-   branch IDs by owning helper.
-4. Expand Lean's copy lists in GPR then SIMD order. Compare complete
-   instruction streams, including empty copy positions and reused IDs.
-   Independently map the expected locations using the fixture's register
-   configuration and frame layout. Check each copy opcode and decoded
-   register class, number, stack kind and signed offset.
+Lean enumerates original blocks and possible helpers. C++ projects the
+published graph back to fixture identities and symbolic locations.
+The [projection checks](../proofs/jit/materializer-differential-format.md#producing-comparable-results)
+validate facts omitted from JSON, including the branch overlay, concrete
+stack attributes and parameter preservation. Derive helper identities
+independently of observed branch targets so swapped arms remain visible.
+Python checks exact structural equality, including instruction order.
 
 ### Differential cases
 
@@ -1434,7 +1419,7 @@ Pin these output choices with hand-written examples.
 ### Negative tests for the differential comparator
 
 For each row, mutate one field or sequence in an otherwise matching
-C++ result. Keep the fixture and Lean result fixed. Require the comparator
+symbolic C++ result. Keep the fixture and Lean result fixed. Require the comparator
 itself to reject the mutation. A runner failure is insufficient.
 
 | Check | Mutation |
@@ -1444,11 +1429,17 @@ itself to reject the mutation. A runner failure is insufficient.
 | Block coverage | Add an unreferenced helper with a fresh ID. |
 | Copy order | Exchange two distinct copies, even if their effects commute. |
 | Cycle breaking | Delete the save while retaining the copy that reads `saved`. |
-| Scratch binding | Replace one scratch register with the other reserved register of the same class. |
-| Stack addressing | Change a stack attribute's frame offset to another valid offset, preserving its kind. |
+| Scratch binding | Exchange a scratch role for the other role of the same class. |
+| Stack addressing | Change a symbolic stack operand to another valid slot of the same class. |
 | Copy placement | Move a copy across an original instruction without changing either instruction. |
 | Class coverage | Remove all copies of one class from a helper containing both classes. |
-| Branch identity | Change a rebuilt branch's ID overlay entry to name another original branch of the same kind. Keep the emitted branch and targets unchanged. |
+| Branch identity | Change a branch's symbolic instruction ID to another original branch of the same kind. Keep its targets unchanged. |
+
+Separately test the C++ projection before serialization. Corrupt a branch
+overlay entry, change a condition, add an edge argument or alter a retained
+parameter ID and require rejection. Change a concrete stack kind or signed
+offset and require rejection for an unmapped pair or a different symbolic
+slot for another valid pair. Exercise both scratch roles in each class.
 
 ### Integration tests for production adapters
 

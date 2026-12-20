@@ -4,6 +4,9 @@ This standalone Lean project models [JIT register allocation materialization](..
 The [implementation plan](../../doc/jit-register-allocation-materialization-implementation.md)
 tracks the executable specification, lowering algorithm and proofs.
 
+The [materializer differential format](materializer-differential-format.md)
+specifies the shared JSON fixtures and symbolic output for Lean and C++.
+
 ## Build
 
 Run from the repository root with the pinned Lean 4.35.0 toolchain.

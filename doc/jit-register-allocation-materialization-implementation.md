@@ -282,16 +282,27 @@ graphs, including equal-target arms and a cancelled backedge.
 
 ## Stage 4. Differential testing
 
-### 4.1 Shared fixtures and runners
+### 4.1a Shared format and Lean runner
 
-- [ ] Define one file format for allocated blocks, ordered phases and
-  projection inputs. Follow the [GC differential harness](../proofs/gc/differential-format.md).
-  Reject malformed inputs and run identical directed fixtures through
-  Lean and the production C++ builder.
-- [ ] Compare [complete assembled graphs](jit-register-allocation-materialization.md#differential-tests-for-the-materializer)
-  before layout. Derive helper identities independently of observed
-  targets. Check exact streams, branch identities, copy attributes and
-  resolved offsets against independent fixture expectations.
+- [x] Define the [allocated CFG input and shared symbolic output](../proofs/jit/materializer-differential-format.md)
+  with a matched example, following the [GC precedent](../proofs/gc/differential-format.md).
+- [ ] Decode and validate fixtures in Lean. Run `transformCFG`, enumerate
+  originals and helpers, and test exact output and malformed inputs.
+
+### 4.1b C++ runner
+
+- [ ] Validate the same fixtures, build real `MachineSSA` inputs and project
+  the published `Machine` CFG into the shared output format. Derive helper
+  identities independently of observed targets.
+- [ ] Test [projection checks](../proofs/jit/materializer-differential-format.md#producing-comparable-results)
+  before serialization, including branch identity, conditions, parameters,
+  edge arguments, scratch bindings and concrete stack attributes.
+
+### 4.1c Comparator and directed fixtures
+
+- [ ] Run identical directed fixtures through both runners. Validate and
+  compare [complete symbolic graphs](jit-register-allocation-materialization.md#differential-tests-for-the-materializer)
+  before layout and check hand-written expectations.
 
 ### 4.2 Validate the comparator and run campaigns
 

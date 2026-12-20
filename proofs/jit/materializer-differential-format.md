@@ -1,0 +1,261 @@
+# Materializer Differential Format v1
+
+| Field | Value |
+|---|---|
+| Document type | Design |
+| Status | Proposed |
+| Implementation | Not started |
+| Scope | Allocated CFG fixtures and symbolic emission CFG results before layout |
+| Owning layers | Lean and C++ validate fixtures and serialize results. C++ checks projection invariants. Python compares the two results. |
+| Validated against | N/A |
+| Supersedes | N/A |
+
+Both runners read the same **input** file and write the same **output**
+format. Input attaches parallel transfers to original instructions and
+edges. Output lists the actual sequential instructions and helper blocks.
+The comparator checks exact JSON structure, including array order. Object
+member order and whitespace have no significance.
+
+Follow the [GC runner convention](../gc/differential-format.md#run-configuration).
+On success, write one complete JSON result to stdout and exit zero. On
+failure, write a diagnostic to stderr, emit no result and exit nonzero.
+A failed runner cannot establish a match or a mismatch.
+
+## Input
+
+Both arms of block 0 reach block 1. Only the true arm swaps registers.
+The two phases before instruction 1 execute in order.
+
+```json
+{
+  "version": 1,
+  "scratch": {
+    "gpr":  { "saved": 16, "temporary": 17 },
+    "simd": { "saved": 30, "temporary": 31 }
+  },
+  "stack_slots": [
+    { "kind": "spill_slot", "offset": -7 },
+    { "kind": "local_or_temporary", "offset": -2 }
+  ],
+  "blocks": [
+    {
+      "id": 0,
+      "entry": [
+        [["x0", "xstack0"], ["v0", "vstack1"]]
+      ],
+      "body": [
+        { "id": 0, "before": [] },
+        {
+          "id": 1,
+          "before": [
+            [["x2", "x0"]],
+            [["x3", "x2"]]
+          ]
+        }
+      ],
+      "terminator": {
+        "kind": "conditional_branch",
+        "id": 2,
+        "before": [],
+        "exit": [],
+        "true": {
+          "target": 1,
+          "transfers": [
+            [["x0", "x1"], ["x1", "x0"]]
+          ]
+        },
+        "false": { "target": 1, "transfers": [] }
+      }
+    },
+    {
+      "id": 1,
+      "entry": [],
+      "body": [],
+      "terminator": {
+        "kind": "unconditional_branch",
+        "id": 3,
+        "before": [],
+        "exit": [],
+        "target": 2,
+        "transfers": []
+      }
+    },
+    {
+      "id": 2,
+      "entry": [],
+      "body": [],
+      "terminator": { "kind": "terminal", "id": 4, "before": [] }
+    }
+  ]
+}
+```
+
+### Locations and configuration
+
+| Location | Meaning |
+|---|---|
+| `x3`, `v3` | GPR 3, SIMD register 3 |
+| `xstack0`, `vstack0` | Slot 0 accessed as GPR or SIMD |
+| `xsaved`, `xtemporary` | GPR scratch roles, output only |
+| `vsaved`, `vtemporary` | SIMD scratch roles, output only |
+
+Use lowercase names and unsigned decimal indices without leading zeros
+except `0`. Register numbers are in 0–63, following [PhysicalRegister](../../src/jit/physical_register.h).
+Each class reserves two distinct numbers. Neither may appear as a program
+register of that class. Program register numbers pass through unchanged.
+
+Stack indices select entries in the zero-based `stack_slots` array.
+Each entry gives a [stack kind](../../src/jit/physical_location.h)
+(`incoming_parameter`, `local_or_temporary`, `outgoing_call_argument` or
+`spill_slot`) and a signed 32-bit frame offset. Require distinct offsets
+across the fixture so the C++ runner can reverse the mapping unambiguously.
+This restriction applies to fixtures only.
+
+### Transfer sequences
+
+Every `entry`, `before`, `exit` and `transfers` uses the same nesting.
+
+| JSON | Meaning |
+|---|---|
+| `["x0", "x1"]` | Assignment, destination first |
+| `[["x0", "x1"], ["x1", "x0"]]` | One parallel phase, here a swap |
+| `[[["x0", "x1"]], [["x2", "x0"]]]` | Two phases in execution order |
+| `[]` | Empty sequence when used at a transfer point |
+
+Both operands must have the same class, including for stack-to-stack
+copies. Within a phase all reads precede all writes. Destinations must be
+unique. Repeated sources, identity assignments and empty phases are legal.
+Preserve assignment order when partitioning by class.
+
+A slot has one class within each [uninterrupted sequence](../../doc/jit-register-allocation-materialization.md#uninterrupted-transfer-sequences).
+Check entry together with the first `before` (the terminator's for an
+empty body), each subsequent `before` separately, and exit together with
+each arm separately. Thus `xstack0` and `vstack0` can occur on opposite
+arms if the common exit does not use slot 0.
+
+### Blocks and terminators
+
+Require version 1 and a nonempty array of blocks in source order. The first
+is the normal entry. Block IDs and instruction IDs are nonnegative integers
+in separate namespaces. Each is unique within its namespace across the
+fixture. Body and terminator instructions share one namespace. All targets
+must resolve, including forward references and self-edges.
+
+Each block has `id`, `entry`, an ordered `body` of objects with `id` and
+`before`, and one `terminator`. All terminators have `kind`, `id` and
+`before`. The remaining fields depend on the kind.
+
+| Kind | Additional input fields |
+|---|---|
+| `terminal` | None |
+| `unconditional_branch` | `exit`, `target`, `transfers` |
+| `conditional_branch` | `exit`, `true`, `false`. Each arm has `target` and `transfers`. |
+
+Both runners reject malformed inputs before lowering, including missing,
+unexpected or mistyped fields and violations of the constraints above.
+
+## Output
+
+For the input above, composition redirects the read of `x2` to `x0`.
+The true arm now targets a helper. The false arm still goes directly to 1.
+
+```json
+{
+  "blocks": [
+    {
+      "id": 0,
+      "body": [
+        ["load", "x0", "xstack0"],
+        ["load", "v0", "vstack1"],
+        ["original", 0],
+        ["mov", "x2", "x0"],
+        ["mov", "x3", "x0"],
+        ["original", 1]
+      ],
+      "terminator": {
+        "kind": "conditional_branch",
+        "id": 2,
+        "true": [0, "true"],
+        "false": 1
+      }
+    },
+    {
+      "id": 1,
+      "body": [],
+      "terminator": { "kind": "unconditional_branch", "id": 3, "target": 2 }
+    },
+    {
+      "id": 2,
+      "body": [],
+      "terminator": { "kind": "terminal", "id": 4 }
+    },
+    {
+      "id": [0, "true"],
+      "body": [
+        ["mov", "xsaved", "x0"],
+        ["mov", "x0", "x1"],
+        ["mov", "x1", "xsaved"]
+      ],
+      "terminator": { "kind": "unconditional_branch", "target": 1 }
+    }
+  ]
+}
+```
+
+The result contains only `blocks`. Emit originals in input order, then
+helpers in source order, true before false. Use the same identity syntax
+for block IDs and targets. An original has its input ID. A helper has
+`[source_id, arm]` with arm `"unconditional"`, `"true"` or `"false"`.
+Only arms with surviving copies have helpers.
+
+A block has `id`, a flat `body` and a `terminator`. At each position emit
+GPR copies then SIMD copies. Preserve the resulting instruction order.
+
+| Body item | Operand types |
+|---|---|
+| `["original", id]` | Original fixture instruction ID |
+| `["mov", dst, src]` | Register, register |
+| `["load", dst, src]` | Register, stack |
+| `["store", dst, src]` | Stack, register |
+
+Copy operands share a class. Register operands may use scratch names.
+Original terminators retain their kind and fixture instruction ID.
+An unconditional branch has `target`, a conditional branch has `true`
+and `false` targets, and a terminal has no targets. Helper terminators
+are unconditional branches to originals and omit `id`.
+
+## Producing comparable results
+
+**Lean** supplies the input blocks as a lookup to
+[`transformCFG`](CloverJIT/Assembly.lean). Enumerate `lookupOriginal` and
+all three `lookupHelper` arms per source. Emit only present helpers.
+
+**C++** builds a real `MachineSSA` graph and records the correspondence
+between fixture IDs and allocated IDs. Use one tagged parameter per block,
+opaque constants for body instructions and the parameter for conditions,
+returns and outgoing arguments. Resolve slots from the fixture and call
+[`materialize_cfg`](../../src/jit/cfg_materializer.h). Serialize the
+published `Machine` graph before layout.
+
+Check facts lost in serialization before accepting the C++ result.
+
+- Match rebuilt originals by source order. Determine which arms need
+  helpers independently of observed targets. For each arm, trace each
+  written destination backwards through exit and arm phases, one lookup
+  per phase. Any changed origin requires a helper. Pair those arms in
+  assembly order with the remaining blocks. Require exact coverage and
+  fresh, distinct block IDs. Translate **actual** targets through this map.
+- Check retained parameter IDs, empty helper parameter lists, empty edge
+  arguments and preserved branch conditions. Check reused instructions by
+  ID. Require fresh IDs for copies, rebuilt branches and helper branches.
+  Recover each rebuilt branch's fixture ID through the overlay and check
+  it against the source terminator. Reject unresolved references.
+- Decode actual copy opcodes and operands. Reverse scratch bindings by
+  class and number and stack bindings by kind and signed offset. Derive
+  the stack class from the register operand. Reject unmapped locations.
+  Never substitute expected operands or targets for observed ones.
+
+**Python** validates the shared result shape and compares the two parsed
+results exactly. No ID renumbering, phase reconstruction or instruction
+sorting is needed. Check directed examples against hand-written results
+as well, so a shared error in both runners cannot pass those examples.
