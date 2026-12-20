@@ -294,11 +294,32 @@ passed the Lake build, axiom audit, format, exact-output and CLI checks.
 The [shared example](../tests/materializer_differential/fixtures/example.json)
 matches the documented input and output pair.
 
-### 4.1b C++ runner
+### 4.1b.1 C++ fixture decoder
 
-- [ ] Validate the same fixtures, build real `MachineSSA` inputs and project
-  the published `Machine` CFG into the shared output format. Derive helper
-  identities independently of observed targets.
+- [x] Decode the [shared input](../proofs/jit/materializer-differential-format.md#input)
+  into owning fixture types. Resolve locations into production transfers
+  and preserve phase, assignment and arm order.
+- [x] Test the shared example and malformed inputs, including scratch
+  reservations, duplicate destinations and stack class conflicts within
+  uninterrupted sequences.
+
+The [decoder tests](../tests/materializer_differential/test_format.cpp)
+passed alongside the existing materializer tests (32 focused tests total).
+`ninja -C build-debug all check` passed.
+
+### 4.1b.2 C++ input graph and schedule adapter
+
+- [ ] Build real `MachineSSA` graphs with the production builder. Record
+  fixture identities for original blocks and instructions.
+- [ ] Adapt fixture-owned transfers to `TransferSchedule` and invoke
+  `materialize_cfg`. Test original edge lookups and published graphs.
+
+### 4.1b.3 C++ symbolic projection and CLI
+
+- [ ] Serialize the published `Machine` CFG in the shared output format.
+  Derive helper identities independently of observed targets.
+- [ ] Add the standalone `materializer_cpp` runner. Check the shared example
+  against its expected result and exercise CLI failures.
 - [ ] Test [projection checks](../proofs/jit/materializer-differential-format.md#producing-comparable-results)
   before serialization, including branch identity, conditions, parameters,
   edge arguments, scratch bindings and concrete stack attributes.
