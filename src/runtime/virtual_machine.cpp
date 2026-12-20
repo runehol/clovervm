@@ -908,9 +908,9 @@ namespace cl
         clear_safepoint_request();
         if(kind)
             collect(*kind);
-        if(fire_every_safepoint_for_testing())
+        if(forced_safepoint_action_)
         {
-            request_collection(CollectionKind::Full);
+            safepoint_requests_.request(*forced_safepoint_action_);
         }
     }
 

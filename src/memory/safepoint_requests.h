@@ -16,6 +16,8 @@ namespace cl
         AllocationPressure,
         ExplicitMinorCollection,
         ExplicitFullCollection,
+        // Enter the safepoint handler without requesting a collection.
+        TestPoll,
         Count
     };
 
@@ -59,10 +61,7 @@ namespace cl
         }
 
         // Exercise a poll without scheduling any work.
-        void request_poll_for_testing()
-        {
-            pending_.store(true, std::memory_order_release);
-        }
+        void request_poll_for_testing() { request(SafepointAction::TestPoll); }
 
         std::atomic<bool> *pending_address_for_testing() { return &pending_; }
 

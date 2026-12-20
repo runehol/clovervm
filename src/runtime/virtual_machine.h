@@ -124,15 +124,28 @@ namespace cl
         SafepointRequests &safepoint_requests() { return safepoint_requests_; }
         void request_collection(CollectionKind kind);
         void clear_safepoint_request() { safepoint_requests_.clear(); }
+        void start_forcing_safepoints(SafepointAction action)
+        {
+            forced_safepoint_action_ = action;
+            safepoint_requests_.request(action);
+        }
+        void stop_forcing_safepoints() { forced_safepoint_action_.reset(); }
         void set_fire_every_safepoint_for_testing(bool enabled)
         {
-            fire_every_safepoint_for_testing_ = enabled;
             if(enabled)
-                request_collection(CollectionKind::Full);
+                start_forcing_safepoints(
+                    SafepointAction::ExplicitFullCollection);
+            else
+                stop_forcing_safepoints();
         }
         bool fire_every_safepoint_for_testing() const
         {
-            return fire_every_safepoint_for_testing_;
+            return forced_safepoint_action() ==
+                   SafepointAction::ExplicitFullCollection;
+        }
+        std::optional<SafepointAction> forced_safepoint_action() const
+        {
+            return forced_safepoint_action_;
         }
         void
         set_safepoint_callback_for_testing(SafepointCallbackForTesting callback,
@@ -651,7 +664,7 @@ namespace cl
         Member<Optional<TValue<ModuleObject>>> sys_module_;
         Member<Optional<TValue<Dict>>> imported_modules_;
         std::unique_ptr<NativeLibraryHandleCache> native_library_handles_;
-        bool fire_every_safepoint_for_testing_ = false;
+        std::optional<SafepointAction> forced_safepoint_action_;
         SafepointCallbackForTesting safepoint_callback_for_testing_ = nullptr;
         void *safepoint_callback_context_for_testing_ = nullptr;
         SafepointTraceObserverForTesting safepoint_trace_observer_for_testing_ =

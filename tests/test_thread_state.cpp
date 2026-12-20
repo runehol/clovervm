@@ -652,6 +652,7 @@ assert ref() is None
 
         requests.request_poll_for_testing();
         EXPECT_TRUE(requests.pending());
+        EXPECT_TRUE(requests.requested(SafepointAction::TestPoll));
         EXPECT_FALSE(
             requests.requested(SafepointAction::ExplicitFullCollection));
 
@@ -661,9 +662,11 @@ assert ref() is None
         EXPECT_TRUE(requests.pending());
         EXPECT_TRUE(
             requests.requested(SafepointAction::ExplicitFullCollection));
+        EXPECT_TRUE(requests.requested(SafepointAction::TestPoll));
 
         requests.clear();
         EXPECT_FALSE(requests.pending());
+        EXPECT_FALSE(requests.requested(SafepointAction::TestPoll));
         EXPECT_FALSE(
             requests.requested(SafepointAction::ExplicitFullCollection));
     }
