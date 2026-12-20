@@ -3622,10 +3622,8 @@ namespace cl
                         JumpTarget else_target(code_obj);
                         JumpTarget break_target(code_obj);
                         JumpTarget continue_target(code_obj);
-                        CL_TRY(codegen_node(
-                            children[0]));  // condition, initial check
-                        CL_TRY(code_obj->emit_jump_if_false(source_offset,
-                                                            else_target));
+                        CL_TRY(codegen_jump_if(children[0], {else_target},
+                                               JumpOn::False, source_offset));
 
                         CL_TRY(loop_start_target.resolve());
 
@@ -3636,10 +3634,11 @@ namespace cl
                         loop_targets.pop_back();
 
                         CL_TRY(continue_target.resolve());
-                        CL_TRY(codegen_node(
-                            children[0]));  // condition, non-initial check
-                        CL_TRY(code_obj->emit_loop_jump_if_true(
-                            source_offset, loop_start_target));
+                        // Each branch back to the body must poll, including
+                        // a short circuit or a failed comparison under not.
+                        CL_TRY(codegen_jump_if(
+                            children[0], {loop_start_target, JumpKind::Loop},
+                            JumpOn::True, source_offset));
                         CL_TRY(else_target.resolve());
                         if(children.size() == 3)
                         {

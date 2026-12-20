@@ -11627,6 +11627,62 @@ True
 )"));
 }
 
+TEST(Interpreter, while_short_circuit_preserves_cleanup_and_else)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+class A:
+    def __bool__(self):
+        self.calls += 1
+        return self.calls <= 2
+
+a = A()
+a.calls = 0
+while a or False:
+    try:
+        events.append(a.calls)
+        continue
+    finally:
+        events.append("cleanup")
+else:
+    events.append("else")
+assert events == [1, "cleanup", 2, "cleanup", "else"]
+assert a.calls == 3
+
+class Result:
+    def __bool__(self):
+        self.calls += 1
+        return self.calls > 2
+
+class Item:
+    def __lt__(self, other):
+        return result
+
+result = Result()
+result.calls = 0
+n = 0
+while not (Item() < Item() < Item()):
+    n += 1
+    if n > 2:
+        break
+else:
+    n += 10
+assert n == 12
+assert result.calls == 4
+
+n = 0
+while (n < 1 and True) or not (n > 2):
+    n += 1
+    if n == 2:
+        break
+else:
+    assert False
+assert n == 2
+True
+)"));
+}
+
 TEST(Interpreter, numeric_bool_methods_validate_receivers_and_subclass_payloads)
 {
     test::VmTestContext context;
