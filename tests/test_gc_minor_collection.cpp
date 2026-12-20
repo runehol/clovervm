@@ -157,38 +157,27 @@ namespace
                 thread, key,
                 thread->make_object_value<Float>(i + 0.5).raw_value());
         };
-        // Three entries leave a spare slot in the four-entry backing.
-        for(int i = 0; i < 3; ++i)
+        for(int i = 0; i < 11; ++i)
             insert(i);
         ASSERT_TRUE(collect_minor());
-        auto *storage = array_backing<ValueArrayBacking>(dict.get());
+        auto *storage = array_backing<DictBacking>(dict.get());
         ASSERT_NE(nullptr, storage);
         ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
-        insert(3);
-        ASSERT_EQ(storage, array_backing<ValueArrayBacking>(dict.get()));
+        auto generation = dict->table_generation();
+        insert(11);
+        ASSERT_EQ(generation, dict->table_generation());
+        ASSERT_EQ(storage, array_backing<DictBacking>(dict.get()));
         expect_remembered(thread, storage);
         ASSERT_TRUE(collect_minor());
 
         ASSERT_EQ(HeapGenerationState::Old, dict->generation_state());
-        insert(4);
-        ASSERT_NE(storage, array_backing<ValueArrayBacking>(dict.get()));
-        expect_remembered(thread, dict.get());
-        ASSERT_TRUE(collect_minor());
-        // Reset the record from entry growth before the raw probe table
-        // grows. The next insert must remember both distinct owners.
-        for(int i = 5; i < 13; ++i)
-            insert(i);
-        ASSERT_TRUE(collect_minor());
-        storage = array_backing<ValueArrayBacking>(dict.get());
-        ASSERT_NE(nullptr, storage);
-        ASSERT_EQ(HeapGenerationState::Old, dict->generation_state());
-        ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
-        auto generation = dict->table_generation();
-        insert(13);
+        insert(12);
         ASSERT_NE(generation, dict->table_generation());
-        ASSERT_EQ(storage, array_backing<ValueArrayBacking>(dict.get()));
+        ASSERT_NE(storage, array_backing<DictBacking>(dict.get()));
         expect_remembered(thread, dict.get());
-        expect_remembered(thread, storage);
+        ASSERT_TRUE(collect_minor());
+        insert(13);
+        expect_remembered(thread, array_backing<DictBacking>(dict.get()));
         ASSERT_TRUE(collect_minor());
 
         int i = 0;

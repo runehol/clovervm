@@ -218,6 +218,44 @@ TEST(NativeLayoutDescriptor, LayoutInfoRawBackingCopiesAllReservedBytes)
     EXPECT_EQ(42u, array[0]);
 }
 
+TEST(NativeLayoutDescriptor,
+     DictBackingCopiesBucketsButTracesOnlyInitializedEntries)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackHeapRoot<Dict> dict(thread, thread->make_object_raw<Dict>(thread));
+    StackRoot<TValue<String>> key(thread,
+                                  thread->make_object_value<String>(L"key"));
+    HeapObject *storage = nullptr;
+    visit_strong_reference_slots(dict.get(), [&](HeapReferenceSlot slot) {
+        auto *target = slot.load_pointer();
+        if(target && target->native_layout_id() == NativeLayoutId::DictBacking)
+            storage = target;
+    });
+    ASSERT_NE(nullptr, storage);
+    auto check = [&](size_t count) {
+        auto info = native_layout_info(storage);
+        EXPECT_EQ(DictBacking::allocation_size_for(16), info.allocated_size);
+        EXPECT_EQ(info.allocated_size, info.copy_size);
+        ASSERT_TRUE(info.strong_span.has_value());
+        EXPECT_EQ(3 * count, info.strong_span->value_count);
+        size_t visited = 0;
+        visit_strong_reference_slots(storage,
+                                     [&](HeapReferenceSlot) { ++visited; });
+        EXPECT_EQ(3 * count, visited);
+    };
+    check(0);
+    dict->string_keyed_insert(thread, key.value(), Value::from_smi(1));
+    check(1);
+    EXPECT_EQ(Value::None(), dict->string_keyed_delete(thread, key.value()));
+    check(1);
+    dict->string_keyed_insert(thread, key.value(), Value::from_smi(2));
+    check(2);
+    dict->clear();
+    check(0);
+}
+
 TEST(NativeLayoutDescriptor, LayoutInfoEmptyRawBackingPreservesItsFullExtent)
 {
     RawArrayBacking backing(0);

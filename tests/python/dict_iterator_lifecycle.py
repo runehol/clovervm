@@ -110,12 +110,12 @@ for kind in ('dict', 'keys', 'values', 'items'):
     assert next(i, 'done') == 'done'
 
     # Cover native string operations and managed/general dict insertion.
-    # 13 entries cross CloverVM's initial resize threshold, with a hole before
-    # the iterator cursor. Value updates must not compact that hole away.
+    # Fill all 12 entry positions, then delete before the iterator cursor.
+    # Updating an existing key must not compact the hole away.
     for general in (False, True):
         for operation in ('assign', 'setitem', 'update', 'setdefault'):
             d = {}
-            for n in range(13):
+            for n in range(12):
                 d[str(n)] = n
             if general:
                 d.get(42)
@@ -123,16 +123,16 @@ for kind in ('dict', 'keys', 'values', 'items'):
             i = make_iterator(d, kind)
             assert next(i) == element('1', 1, kind)
             if operation == 'assign':
-                d['12'] = 99
+                d['11'] = 99
             elif operation == 'setitem':
-                dict.__setitem__(d, '12', 99)
+                dict.__setitem__(d, '11', 99)
             elif operation == 'update':
-                d.update({'12': 99})
+                d.update({'11': 99})
             else:
-                assert d.setdefault('12', 99) == 12
+                assert d.setdefault('11', 99) == 11
             assert next(i) == element('2', 2, kind)
-            assert operator.length_hint(i) == 10
-            assert len(list(i)) == 10
+            assert operator.length_hint(i) == 9
+            assert len(list(i)) == 9
             assert next(i, 'done') == 'done'
 
 
@@ -225,8 +225,9 @@ class CountingKey:
 
 for operation in ('assign', 'update', 'setdefault'):
     comparisons = []
+    # The stored key and 11 integers fill the initial backing.
     d = {CountingKey('stored'): 1}
-    for n in range(12):
+    for n in range(11):
         d[n] = n
     key = CountingKey('missing')
     source = {key: 99}
@@ -238,7 +239,7 @@ for operation in ('assign', 'update', 'setdefault'):
     else:
         assert d.setdefault(key, 99) == 99
     assert comparisons == ['stored']
-    assert len(d) == 14 and d[key] == 99
+    assert len(d) == 13 and d[key] == 99
 
 for kind in ('dict', 'keys', 'values', 'items'):
     i = make_iterator({'a': 1}, kind)
