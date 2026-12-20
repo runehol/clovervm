@@ -13,8 +13,8 @@ cd proofs/jit
 lake build
 ```
 
-The default target checks the model and examples with warnings treated
-as errors. The project uses only the bundled Lean libraries and builds
+The default target checks the model, examples, proofs and axiom audit
+with warnings treated as errors. The project uses only the bundled Lean libraries and builds
 independently of the VM.
 
 ## Transfer model
@@ -53,8 +53,14 @@ and no identity writes.
 
 [CompositionExamples.lean](CloverJIT/CompositionExamples.lean) checks
 ordered assignments and effects for cancellation, reinsertion, fan-out
-and a spill followed by a fixed operand copy. The general proof that
-composition preserves effects is planned for slice 2.1.
+and a spill followed by a fixed operand copy.
+
+[CompositionProofs.lean](CloverJIT/CompositionProofs.lean) proves
+`compose_correct` for every sequence and destination. Cancelled
+writes and absent destinations share the identity case. The separate
+`compose_locations` theorem shows that both endpoints of each retained
+assignment occur in the input. [Audit.lean](CloverJIT/Audit.lean) checks
+the transitive axiom dependencies of these claims in the default build.
 
 ## Resolution
 

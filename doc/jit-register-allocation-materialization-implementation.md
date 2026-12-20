@@ -98,11 +98,16 @@ Finish the sequence proof before adding block machinery.
 
 ### 2.1 Composition correctness
 
-- [ ] Prove that destination collection covers exactly the written
+- [x] Prove that destination collection covers exactly the written
   locations, once each. Prove [lookup after composition](jit-register-allocation-materialization.md#composition-correctness)
   equals the scheduled origin for retained, cancelled and absent destinations.
-- [ ] Prove every retained endpoint occurs in the input. Build and audit
+- [x] Prove every retained endpoint occurs in the input. Build and audit
   the composition claims.
+
+Verified with a clean `lake build` on Lean 4.35.0. The
+[default audit](../proofs/jit/CloverJIT/Audit.lean) checks destination
+coverage, uniqueness, `compose_correct` and `compose_locations`.
+All four depend only on `propext` and `Quot.sound`.
 
 ### 2.2 Resolver step
 

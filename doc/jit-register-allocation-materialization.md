@@ -463,15 +463,27 @@ program location used by a copy must occur in the input sequence.
 
 ### Composition correctness
 
-Prove that `distinctDestinations` contains exactly the
-destinations written by the input, each once. A retained destination
-maps directly to `scheduledOrigin phases dst`. A filtered one has identity origin.
-For any destination absent from the input, every lookup in the fold
-returns the destination unchanged. These cases establish
+The [Lean proof](../proofs/jit/CloverJIT/CompositionProofs.lean) establishes
+that `distinctDestinations` contains exactly the written locations, each
+once. It then splits on whether the scheduled origin equals the destination.
+
+- **Identity.** The composed transfer has no entry for this destination.
+  Lookup returns the destination itself. This covers both cancelled writes
+  and locations that were never written.
+- **Nonidentity.** An unwritten location keeps its origin, so a changed
+  location must have been written. Composition retains it and records
+  its scheduled origin as the source.
+
+Both cases establish the same equality for every program destination.
 
 ```lean
 lookup (compose phases).val.assignments dst = scheduledOrigin phases dst
 ```
+
+The separate `compose_locations` theorem accounts for both endpoints.
+Every retained destination was written. Tracing an origin backwards
+either leaves the query unchanged or finds a source in an input phase.
+This supplies the composition part of [location preservation](#no-new-program-locations).
 
 ### One resolver step
 

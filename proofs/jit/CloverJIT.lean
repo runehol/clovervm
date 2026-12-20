@@ -6,3 +6,5 @@ import CloverJIT.Composition
 import CloverJIT.CompositionExamples
 import CloverJIT.Resolver
 import CloverJIT.ResolverExamples
+import CloverJIT.CompositionProofs
+import CloverJIT.Audit
