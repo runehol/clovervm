@@ -293,9 +293,12 @@ namespace cl
 
         NOINLINE void insert_hashed(ThreadState *thread, TValue<String> key,
                                     Value value, TValue<SMI> hash);
-        NOINLINE void insert_hashed_slow(ThreadState *thread,
-                                         TValue<String> key, Value value,
-                                         TValue<SMI> hash);
+        NOINLINE void insert_colliding(ThreadState *thread, TValue<String> key,
+                                       Value value, TValue<SMI> hash);
+
+        NOINLINE void insert_absent(ThreadState *thread, TValue<String> key,
+                                    Value value, TValue<SMI> hash,
+                                    int32_t *bucket);
 
         const int32_t *find_entry(ThreadState *thread,
                                   TValue<String> key) const;
@@ -352,27 +355,28 @@ namespace cl
             }
             return probe.hash_idx;
         }
-        void write_new_at_slot(ThreadState *thread, size_t hash_idx,
+        void write_new_at_slot(ThreadState *thread, int32_t &bucket,
                                TValue<SMI> hash, Value key, Value value)
         {
             int32_t idx = static_cast<int32_t>(backing->size());
-            buckets()[hash_idx] = idx;
             ensure_write_barrier(thread, backing.extract());
             backing->append(key, value, hash);
+            bucket = idx;
             ++n_valid_entries;
         }
         [[nodiscard]] bool try_write_existing(int32_t entry_idx, Value value)
         {
             assert(entry_idx >= 0 &&
                    static_cast<size_t>(entry_idx) < backing->size());
-            assert(entries()[entry_idx].valid());
+            Entry &entry = entries()[entry_idx];
+            assert(entry.valid());
             if(needs_write_barrier(backing.extract(), value))
                 return false;
-            entries()[entry_idx].value = value;
+            entry.value = value;
             return true;
         }
-        void write_existing_slow(ThreadState *thread, int32_t entry_idx,
-                                 Value value)
+        NOINLINE void write_existing_slow(ThreadState *thread,
+                                          int32_t entry_idx, Value value)
         {
             ensure_write_barrier(thread, backing.extract());
             entries()[entry_idx].value = value;
@@ -388,18 +392,20 @@ namespace cl
             resize_general_if_needed(thread);
             uint64_t raw_hash = hash.extract();
             size_t hash_idx = raw_hash & hash_mask;
-            while(buckets()[hash_idx] != not_present)
+            int32_t *indices = buckets();
+            while(indices[hash_idx] != not_present)
             {
                 hash_idx = (hash_idx + 1) & hash_mask;
             }
-            write_new_at_slot(thread, hash_idx, hash, key, value);
+            write_new_at_slot(thread, indices[hash_idx], hash, key, value);
         }
         void delete_entry_at_slot(ThreadState *thread, size_t hash_idx)
         {
-            int32_t entry_idx = buckets()[hash_idx];
+            int32_t &bucket = buckets()[hash_idx];
+            int32_t entry_idx = bucket;
             assert(entry_idx >= 0);
             entries()[entry_idx].invalidate();
-            buckets()[hash_idx] = tombstone;
+            bucket = tombstone;
             --n_valid_entries;
         }
         void resize_general_if_needed(ThreadState *thread)
@@ -622,18 +628,20 @@ namespace cl
                                Value key, Value value)
         {
             assert(hash_idx < dict->backing->bucket_count);
-            assert(dict->buckets()[hash_idx] == Dict::not_present);
+            int32_t *indices = dict->buckets();
+            assert(indices[hash_idx] == Dict::not_present);
             size_t write_idx = hash_idx;
             if(first_tombstone_idx >= 0)
             {
                 size_t tombstone_idx = static_cast<size_t>(first_tombstone_idx);
                 if(tombstone_idx < dict->backing->bucket_count &&
-                   dict->buckets()[tombstone_idx] == Dict::tombstone)
+                   indices[tombstone_idx] == Dict::tombstone)
                 {
                     write_idx = tombstone_idx;
                 }
             }
-            dict->write_new_at_slot(thread, write_idx, hash, key, value);
+            dict->write_new_at_slot(thread, indices[write_idx], hash, key,
+                                    value);
         }
         [[nodiscard]] static bool
         try_overwrite_entry(Dict *dict, int32_t entry_idx, Value value)
