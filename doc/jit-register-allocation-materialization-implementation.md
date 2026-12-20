@@ -320,13 +320,20 @@ self-edge. All 34 focused tests and `ninja -C build-debug all check` passed.
 
 ### 4.1b.3 C++ symbolic projection and CLI
 
-- [ ] Serialize the published `Machine` CFG in the shared output format.
+- [x] Serialize the published `Machine` CFG in the shared output format.
   Derive helper identities independently of observed targets.
-- [ ] Add the standalone `materializer_cpp` runner. Check the shared example
+- [x] Add the standalone `materializer_cpp` runner. Check the shared example
   against its expected result and exercise CLI failures.
-- [ ] Test [projection checks](../proofs/jit/materializer-differential-format.md#producing-comparable-results)
+- [x] Test [projection checks](../proofs/jit/materializer-differential-format.md#producing-comparable-results)
   before serialization, including branch identity, conditions, parameters,
   edge arguments, scratch bindings and concrete stack attributes.
+
+The [projection tests](../tests/materializer_differential/test_runner.cpp)
+and [CLI checks](../tests/materializer_differential/check_cli.cmake) passed,
+along with all 37 focused tests and `ninja -C build-debug all check`.
+The CFG verifier rejects nonempty Machine edge arguments at publication.
+A direct comparison of both executables matched on the shared example
+and six temporary variants covering cancellation, helper routing and cycles.
 
 ### 4.1c Comparator and directed fixtures
 

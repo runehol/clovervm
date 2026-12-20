@@ -254,7 +254,7 @@ function(add_clovervm_check target)
     add_custom_target(${target}
         COMMAND clovervm -c "assert 1 + 2 == 3"
         DEPENDS ${shards} clovervm check_native_module_linkage check_gc_cpp
-            check_clovervm_cli
+            check_clovervm_cli check_materializer_cpp
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
         VERBATIM)
 endfunction()

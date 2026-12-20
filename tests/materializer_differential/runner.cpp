@@ -111,4 +111,13 @@ namespace cl::jit::differential
         input.graph = builder.finalize();
         return input;
     }
+
+    std::string run_fixture(ThreadState &thread, const Fixture &fixture)
+    {
+        CompilationSession session(thread);
+        auto input = build_input(session, fixture);
+        auto output = materialize_cfg(session, *input.graph, input.schedule,
+                                      fixture.scratch);
+        return serialize_result(fixture, input, output);
+    }
 }  // namespace cl::jit::differential

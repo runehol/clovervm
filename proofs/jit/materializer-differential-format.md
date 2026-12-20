@@ -21,8 +21,18 @@ On success, write one complete JSON result to stdout and exit zero. On
 failure, write a diagnostic to stderr, emit no result and exit nonzero.
 A failed runner cannot establish a match or a mismatch.
 
-The [Lean runner](README.md#materializer-differential-runner) is available.
-The C++ runner and Python comparator are planned.
+Run the [Lean runner](README.md#materializer-differential-runner) and
+[C++ runner](../../tests/materializer_differential/main.cpp) from the
+repository root after building both projects.
+
+```sh
+fixture=tests/materializer_differential/fixtures/example.json
+proofs/jit/.lake/build/bin/materializer_lean "$fixture" > lean.json
+build-debug/tests/materializer_differential/materializer_cpp "$fixture" > cpp.json
+```
+
+The Debug `check` target includes [CLI checks](../../tests/materializer_differential/check_cli.cmake)
+for the shared example and failure handling. The Python comparator is planned.
 
 ## Input
 
@@ -240,7 +250,8 @@ returns and outgoing arguments. Resolve slots from the fixture and call
 [`materialize_cfg`](../../src/jit/cfg_materializer.h). Serialize the
 published `Machine` graph before layout.
 
-Check facts lost in serialization before accepting the C++ result.
+The [C++ projection](../../tests/materializer_differential/projection.cpp)
+checks facts lost in serialization before accepting the result.
 
 - Match rebuilt originals by source order. Determine which arms need
   helpers independently of observed targets. For each arm, trace each

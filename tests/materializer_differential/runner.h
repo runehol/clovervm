@@ -6,6 +6,7 @@
 #include <absl/container/flat_hash_map.h>
 
 #include <cstdint>
+#include <string>
 
 namespace cl::jit::differential
 {
@@ -43,6 +44,11 @@ namespace cl::jit::differential
     FixtureInput build_input(CompilationSession &session,
                              const Fixture &fixture);
     FixtureInput build_input(CompilationSession &, const Fixture &&) = delete;
+
+    std::string serialize_result(const Fixture &fixture,
+                                 const FixtureInput &input,
+                                 const MaterializedCFG &output);
+    std::string run_fixture(ThreadState &thread, const Fixture &fixture);
 }  // namespace cl::jit::differential
 
 #endif  // CL_MATERIALIZER_DIFFERENTIAL_RUNNER_H

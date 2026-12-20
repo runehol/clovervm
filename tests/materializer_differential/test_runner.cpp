@@ -3,11 +3,14 @@
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <cstddef>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace cl::jit::differential
 {
@@ -167,5 +170,127 @@ namespace cl::jit::differential
         }
         EXPECT_EQ(id, overlay.original_id(rebuilt->instruction_ids().back()));
         EXPECT_EQ(rebuilt, rebuilt->block_successor_edges()[0]->target());
+    }
+
+    namespace
+    {
+        using Json = nlohmann::json;
+
+        Fixture branch_fixture()
+        {
+            return parse_fixture(R"({
+              "version":1,
+              "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
+              "stack_slots":[{"kind":"spill_slot","offset":-3},{"kind":"local_or_temporary","offset":-9}],
+              "blocks":[{"id":9,"entry":[],"body":[{"id":13,"before":[]}],
+                "terminator":{"id":7,"kind":"conditional_branch","before":[],"exit":[],
+                  "true":{"target":9,"transfers":[[["xstack0","xstack1"],["xstack1","xstack0"]]]},
+                  "false":{"target":9,"transfers":[[["vstack0","vstack1"],["vstack1","vstack0"]]]}}}]
+            })");
+        }
+
+        void expect_rejection(const Fixture &fixture, const FixtureInput &input,
+                              const MaterializedCFG &output,
+                              const char *message)
+        {
+            try
+            {
+                serialize_result(fixture, input, output);
+                FAIL() << "projection accepted inconsistent CFG";
+            }
+            catch(const std::runtime_error &e)
+            {
+                EXPECT_STREQ(message, e.what());
+            }
+        }
+    }  // namespace
+
+    TEST(JitMaterializerRunner, SerializesObservedScratchAndStackOperands)
+    {
+        const auto fixture = branch_fixture();
+        CompilationSession session{test::compiler_thread()};
+        auto input = build_input(session, fixture);
+        auto output = materialize_cfg(session, *input.graph, input.schedule,
+                                      fixture.scratch);
+        auto blocks =
+            Json::parse(serialize_result(fixture, input, output)).at("blocks");
+        ASSERT_EQ(3u, blocks.size());
+        EXPECT_EQ(blocks[1]["id"], Json::array({9, "true"}));
+        EXPECT_EQ(blocks[2]["id"], Json::array({9, "false"}));
+        EXPECT_EQ(blocks[1]["body"], Json::parse(R"([
+          ["load","xsaved","xstack0"],["load","xtemporary","xstack1"],
+          ["store","xstack0","xtemporary"],["store","xstack1","xsaved"]])"));
+        EXPECT_EQ(blocks[2]["body"], Json::parse(R"([
+          ["load","vsaved","vstack0"],["load","vtemporary","vstack1"],
+          ["store","vstack0","vtemporary"],["store","vstack1","vsaved"]])"));
+
+        // Decode the same physical copies with different bindings. The
+        // serializer must expose the difference even if every name resolves.
+        auto other = fixture;
+        std::swap(other.scratch.gpr.saved, other.scratch.gpr.temporary);
+        std::swap(other.slots[0], other.slots[1]);
+        auto changed = Json::parse(serialize_result(other, input, output));
+        EXPECT_EQ(changed["blocks"][1]["body"][0],
+                  Json::array({"load", "xtemporary", "xstack1"}));
+        other.slots[1] = {StackLocationKind::IncomingParameter, -3};
+        expect_rejection(other, input, output, "unmapped stack location");
+        other.slots[1] = {StackLocationKind::SpillSlot, -4};
+        expect_rejection(other, input, output, "unmapped stack location");
+    }
+
+    TEST(JitMaterializerRunner, PreservesWrongArmRoutingForComparison)
+    {
+        auto expected = branch_fixture();
+        auto &term = expected.blocks[0].terminator;
+        term.exit = term.edges[0].transfers;
+        term.edges[1].transfers.clear();
+        // Exit and true cancel. Only false should have a helper.
+        auto actual = expected;
+        auto &edges = actual.blocks[0].terminator.edges;
+        std::swap(edges[0], edges[1]);
+        CompilationSession session{test::compiler_thread()};
+        auto input = build_input(session, actual);
+        auto output = materialize_cfg(session, *input.graph, input.schedule,
+                                      actual.scratch);
+        auto blocks =
+            Json::parse(serialize_result(expected, input, output)).at("blocks");
+        ASSERT_EQ(2u, blocks.size());
+        EXPECT_EQ(blocks[1]["id"], Json::array({9, "false"}));
+        EXPECT_EQ(blocks[0]["terminator"]["true"], blocks[1]["id"]);
+        EXPECT_EQ(blocks[0]["terminator"]["false"], 9);
+        expect_rejection(branch_fixture(), input, output,
+                         "unexpected block count");
+    }
+
+    TEST(JitMaterializerRunner, RejectsIncorrectOverlayParametersAndCondition)
+    {
+        auto fixture = branch_fixture();
+        for(auto &arm: fixture.blocks[0].terminator.edges)
+            arm.transfers.clear();
+        CompilationSession session{test::compiler_thread()};
+        auto input = build_input(session, fixture);
+        auto output = materialize_cfg(session, *input.graph, input.schedule,
+                                      fixture.scratch);
+        output.overlay = {};
+        expect_rejection(fixture, input, output, "incorrect branch overlay");
+
+        auto *source = input.graph->blocks()[0];
+        auto constant = source->instruction_at(0).as<ConstInstruction>();
+        GraphBuilder builder(session, IRLevel::Machine);
+        auto *block = builder.emplace_block();
+        builder.append_parameter(
+            block, source->parameter_at(0).as<ParameterInstruction>());
+        builder.append_instruction(block, constant);
+        auto *yes = builder.make_block_edge(block, block);
+        auto *no = builder.make_block_edge(block, block);
+        builder.emplace_instruction<ConditionalBranchInstruction>(
+            block, TaggedValueRef(constant), yes, no);
+        expect_rejection(fixture, input, {builder.finalize(), {}},
+                         "changed branch condition");
+
+        auto other = build_input(session, fixture);
+        auto wrong = materialize_cfg(session, *other.graph, other.schedule,
+                                     fixture.scratch);
+        expect_rejection(fixture, input, wrong, "incorrect block parameters");
     }
 }  // namespace cl::jit::differential
