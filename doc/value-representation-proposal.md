@@ -5,12 +5,18 @@
 | Document type | Design |
 | Status | Proposed |
 | Implementation | Not started |
-| Scope | 64-bit values, float identity and shapes, raw heap pointers, and collector and JIT boundaries |
+| Scope | Unified `Tagged<T>` handles, managed storage, 64-bit encoding, float identity and shapes, and collector and JIT boundaries |
 | Owning layers | Object model owns encoding and identity. The heap owns object addresses and lifetime metadata. The interpreter and JIT implement the same value semantics. |
-| Validated against | CloverVM `fc919298` for the existing interfaces and `9d2de36c` for the string equality experiments on 2026-12-20 |
+| Validated against | CloverVM `6b707a34` for the existing interfaces and `9d2de36c` for the string equality experiments on 2026-12-20 |
 | Supersedes | N/A. [Value representation](value-representation.md) remains the implemented contract. |
 
 ## Decision
+
+Use one `Tagged<T>` template for all managed values. The type parameter
+describes which values the word may hold. `Value` accepts any valid tagged
+word. `PythonValue` accepts only values that can be exposed to Python.
+Keep internal heap references tagged too. Untag on dereference so C++
+methods receive an ordinary `this` pointer and ordinary GC spans stay uniform.
 
 Use bit zero to distinguish every heap reference in a `Value` from every
 immediate. Use two low bits for self-tagged doubles and four for small
@@ -19,11 +25,88 @@ test and the existing two-test truthiness fast path. Common float results
 can travel through ordinary interpreter slots, arguments and containers
 without allocation.
 
-An immediate float has identity by bit pattern, which
-changes observable Python behavior. A tagged reference and a raw heap
-pointer now have different bits. Separate their storage and conversion
-contracts before changing the encoding. Sharing one heap tag also removes
-the shortcut for rejecting unequal interned strings during name lookup.
+An immediate float has identity by bit pattern, which changes observable
+Python behavior. Sharing one heap tag also removes the shortcut for
+rejecting unequal interned strings during name lookup.
+
+## One tagged value type
+
+Each `Tagged<T>` holds one machine word. Use aliases for the broad value
+types and compile-time unions for alternatives. The encoded word itself
+identifies the alternative, so a union needs no additional discriminator.
+
+```cpp
+using Value = Tagged<Any>;
+using PythonValue = Tagged<PythonAny>;
+
+template<typename T>
+using Optional = Union<T, None>;
+
+using CLInt = Union<SMI, BigInt>;
+using CLFloat = Union<SmallFloat, Float>;
+```
+
+Keep the physical hierarchy. [HeapObject](../src/object_model/heap_object.h)
+provides the common heap header. [Object](../src/object_model/object.h)
+adds Python object state. Python visibility and heap residency overlap.
+
+| Example | Widens to `Value` | Widens to `PythonValue` | Widens to `Tagged<HeapObject>` |
+|---|---|---|---|
+| `Tagged<String>` | Yes | Yes | Yes |
+| `Tagged<Shape>` | Yes | No | Yes |
+| `Tagged<SMI>` | Yes | Yes | No |
+| `Tagged<CLFloat>` | Yes | Yes | No |
+| `not_present` or `exception_marker` | Yes | No | No |
+
+Allow implicit widening only when every possible source value belongs to
+the destination type. Narrowing requires a check or an established proof.
+Neither conversion changes the word. A pointer test alone cannot prove
+Python visibility. Use `PythonValue` at Python-facing boundaries and
+`Expected<PythonValue>` for fallible results. The exception marker encodes
+failure and can never be a successful Python result.
+
+### Absence and storage
+
+`Tagged<Optional<Shape>>` holds either a tagged shape or Python `None`.
+Initialize an absent field with the encoded `None` word. Zero encodes SMI
+zero and is invalid for this field. Narrow to `Tagged<Shape>` before
+dereferencing. Where `None` is a valid payload and absence must be distinct,
+use an explicit alternative such as `not_present` in a VM-internal slot.
+
+Give members, roots and views the semantic type directly. `Member<T>`
+stores a `Tagged<T>`, an owning root keeps it live, and `Borrowed<T>`
+reads it from an existing traced cell. For example, the shape field in
+`Object` can be absent during bootstrap. The string hash cache can likewise
+be empty before the first hash computation.
+
+```cpp
+// Object
+Member<Optional<Shape>> shape;
+Member<Optional<OverflowSlots>> overflow_storage;
+
+// String
+Member<Optional<SMI>> cached_hash;
+```
+
+Replace the parallel [heap pointer](../src/object_model/heap_ptr.h) and
+[root](../src/memory/root.h) families. In the table, use `Optional<T>` in
+place of `T` wherever the old pointer can be null.
+
+| Current spelling | Proposed spelling |
+|---|---|
+| `TValue<T>` or `HeapPtr<T>` | `Tagged<T>` |
+| `Member<TValue<T>>` or `MemberHeapPtr<T>` | `Member<T>` |
+| `StackRoot<TValue<T>>` or `StackHeapRoot<T>` | `StackRoot<T>` |
+| `RegisteredRoot<TValue<T>>` or `RegisteredHeapRoot<T>` | `RegisteredRoot<T>` |
+| `Borrowed<TValue<T>>` or `BorrowedHeap<T>` | `Borrowed<T>` over a tagged cell |
+| `RegisteredBorrowedRoot<TValue<T>>` or `RegisteredBorrowedHeapRoot<T>` | `RegisteredBorrowedRoot<T>` over a tagged cell |
+
+Remove `HeapRoot` and the raw heap arm of the [owned root cell](../src/memory/root_policy.h).
+One `Value` cell suffices. Keep stack lifetime, registration and borrowing
+as separate policies. A writable alias must preserve the cell's declared
+type throughout a borrow. Migrate borrowed storage itself before switching
+its views. Native owners that require a real `T**` need the explicit raw
+slot boundary described below.
 
 ## Word layout
 
@@ -77,7 +160,8 @@ asr x0, x0, #4
 This yields 0 for `False`, 1 for `True` and the original integer for every
 SMI. Operations that distinguish the two types still check the full tag.
 
-The branch fast path assumes that the caller has excluded VM sentinels.
+The branch fast path requires a `PythonValue`. A generic `Value` may
+contain a VM sentinel or an internal heap record.
 
 ```cpp
 if (v & 3)
@@ -157,8 +241,9 @@ Python type, `float`. Normalize all four low-nibble patterns of an immediate
 float to one shape. The singleton family needs exact-word discrimination
 where its members have different Python types. A generic low-nibble lookup
 in [ShapeKey](../src/object_model/shape_key.h) would get both cases wrong.
-Shape keys that hold raw shape pointers also need their own unambiguous
-discriminator and relocation contract.
+Store the heap case of a shape key as a tagged shape reference. Keep inline
+keys and the invalid key distinguishable from references. Strong tracing
+and weak repair must preserve the tag when a shape moves.
 
 A cache specialized for one float shape must guard that shape. An exact
 builtin float operation can accept either shape by selecting the matching
@@ -173,27 +258,45 @@ existing box whenever its identity is observable. Equal payloads alone
 cannot justify merging two potentially boxed results. Apply the same rule
 to snapshot-only boxing in [transition programs](jit-transition-program.md).
 
-## Separate tagged values from raw heap pointers
+## Tagged storage and C++ dereference
 
-Today [Value](../src/object_model/value.h) and
-[HeapReferenceSlot](../src/memory/heap_reference_slot.h) rely on the
-allocator placing tag bits in the object address. Under this proposal, an
-object at `0x1000` appears as `0x1001` in a tagged slot and `0x1000` in a
-raw pointer slot. A collector cannot infer the slot format from its contents.
-For example, the raw address `0x1000` also encodes the SMI 256.
+An object at `0x1000` has the word `0x1001` in every managed reference
+slot. Narrowing a `Value` to a `Tagged<String>` keeps those bits. Only
+access to the C++ object needs the address `0x1000`.
+Follow the pattern of [V8's `Tagged<T>`](https://github.com/v8/v8/blob/99177362ac46dcf8e111ff74b922fa3f7b95420d/src/objects/tagged.h#L740-L801).
 
-| Storage | Read a reference | After relocation to address P |
+```cpp
+auto text = Tagged<String>::from_value_assumed(value); // after a type check
+auto length = text->count.extract();                   // ordinary field access
+String *raw = text.extract();                          // explicit native access
+```
+
+Provide `operator->` only for types guaranteed to denote a heap object.
+It delegates to `extract()`, which subtracts one from the tagged word and
+returns a real `T*`. SMIs have no dereference operation. Narrow a
+`Tagged<CLFloat>` to `Tagged<Float>` before accessing a boxed float.
+Centralize the inverse conversion in the object model. Never store an odd address in
+a C++ pointer or alias a tagged word through a `T**`.
+
+### Storage and relocation
+
+| Storage | Contents | After moving the target to P |
 |---|---|---|
-| `Value`, `TValue<T>`, tagged roots and members | Test bit 0, then subtract 1 | Write P + 1 |
-| Raw heap pointers, heap roots and `MemberHeapPtr<T>` | Use the address directly, respecting nullability | Write P |
+| Managed slots, including `Member<T>` and VM-owned roots | Tagged word | Write P + 1 for a reference, leave immediates unchanged |
+| Explicitly registered native `T**` borrowing an existing raw slot | Actual pointer or null | Write P through the raw slot |
+| Temporary C++ `T*`, including `this` | Actual address | Reload from a live root after a safepoint |
 
-- Centralize tagging and untagging at the object-model boundary. Never
-  dereference a tagged word as a C++ pointer or alias a tagged cell through
-  a raw pointer slot. A null raw pointer is distinct from Python `None`.
-- Make the slot format explicit to scanners, including native containers,
-  borrowed roots, weak repair, inline caches and JIT metadata. Preserve
-  the format on every rewrite. Continue to root and reload across
-  safepoints under the [native rooting policy](native-rooting-policies.md).
+Keep [ordinary reference spans](../src/memory/native_layout_descriptor.h)
+uniform. [HeapReferenceSlot](../src/memory/heap_reference_slot.h) can skip
+even words, decode odd words for tracing and retag replacements. No per-field
+format map is needed. Register borrowed raw slots separately so the collector
+knows their format from the registration. A raw address such as `0x1000`
+would otherwise look like SMI 256. A tagged wrapper alone does not root a
+value. Follow the [native rooting policy](native-rooting-policies.md).
+
+- Preserve tagged storage in scanned native containers, managed frame slots,
+  inline caches, JIT constant pools and transition programs. Keep weak slots
+  weak and retag surviving targets during repair.
 - Both collectible and immortal objects use the same tag. Move lifetime
   classification to heap metadata. Audit the [write barrier](../src/gc/write_barrier.h),
   [tracing and weak liveness](../src/gc/clover_heap_adapter.h), forwarding
@@ -228,15 +331,16 @@ most of the lost throughput.
 
 ### Testing both hash caches with one OR
 
-Each cache holds an optional SMI. Read the raw tagged words so a single
-mask test can check both for absence. This works because `value_none` is
+Each `Member<Optional<SMI>>` cache holds an SMI or `None`. Read the raw
+tagged words so a single mask test can check both for absence. This works
+because `value_none` is
 a single bit that every SMI clears, currently `0x01` and here `0x04`.
 
 ```cpp
 if (a.raw_value().as.integer == b.raw_value().as.integer)
     return true;
-const auto ah = a.extract()->cached_hash.raw_value().as.integer;
-const auto bh = b.extract()->cached_hash.raw_value().as.integer;
+const auto ah = a->cached_hash.raw_value().as.integer;
+const auto bh = b->cached_hash.raw_value().as.integer;
 if (ah != bh && ((ah | bh) & value_none) == 0)
     return false;
 return string_eq_slow_path(a, b);
@@ -291,15 +395,23 @@ between eager hashing and the header bit.
 
 ## Validation and remaining decisions
 
-1. Separate tagged and raw slot access under the existing encoding first.
-   Force relocation with both kinds of roots and fields referring to one
-   object. Check strong updates, weak repair, nulls and sentinel handling.
-2. Check tag disjointness, SMI overflow, boolean conversion and the full
+1. Unify wrappers and root cells under the existing encoding first.
+   Check one-word size, widening, rejected conversions and dereference
+   constraints at compile time. Test that internal records and sentinels
+   cannot reach Python APIs. Migrate managed fields and update
+   [scanner coverage](../tools/cloverlint/scanner_coverage.cpp) to recognize
+   every semantic type that can contain a reference, including unions.
+2. Remove direct pointer aliases such as [`Shape::get_class`](../src/object_model/shape.h).
+   After switching to odd pointers, force relocation of one target shared by
+   a tagged field, an owned root and a borrowed native slot. Verify P + 1
+   in managed storage and P in the native slot. Check weak repair, native
+   nulls, absent optional fields, SMI zero and sentinel handling.
+3. Check tag disjointness, SMI overflow, boolean conversion and the full
    truth table. Exercise every exponent and both signs with boundary
    fractions, signed zeros, infinities and distinct NaN payloads.
-3. Compare interpreter, compiled and recovered results for identity,
+4. Compare interpreter, compiled and recovered results for identity,
    numeric equality, hashing and container membership. Exercise both
    result shapes at one cache site and cross a boxing boundary in a loop.
-4. Decide where lifetime and interning metadata live. Measure pointer-heavy
+5. Decide where lifetime and interning metadata live. Measure pointer-heavy
    code, string comparisons, barrier and collection costs alongside float
    allocations, heap footprint and interpreter throughput before adoption.
