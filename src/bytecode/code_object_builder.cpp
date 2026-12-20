@@ -892,43 +892,71 @@ namespace cl
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_jump(uint32_t source_offset,
+                                                    JumpTarget &target,
+                                                    JumpKind kind)
+    {
+        return emit_jump(source_offset,
+                         kind == JumpKind::Loop ? Bytecode::LoopJump
+                                                : Bytecode::Jump,
+                         target);
+    }
+
+    Expected<uint32_t> CodeObjectBuilder::emit_conditional_jump(
+        uint32_t source_offset, JumpTarget &target, JumpOn when, JumpKind kind)
+    {
+        if(kind == JumpKind::Loop)
+            return emit_jump(source_offset,
+                             when == JumpOn::True ? Bytecode::LoopJumpIfTrue
+                                                  : Bytecode::LoopJumpIfFalse,
+                             target);
+        return emit_jump(source_offset,
+                         when == JumpOn::True ? Bytecode::JumpIfTrue
+                                              : Bytecode::JumpIfFalse,
+                         target);
+    }
+
+    Expected<uint32_t> CodeObjectBuilder::emit_jump(uint32_t source_offset,
                                                     JumpTarget &target)
     {
-        return emit_jump(source_offset, Bytecode::Jump, target);
+        return emit_jump(source_offset, target, JumpKind::Forward);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_jump_if_false(uint32_t source_offset,
                                           JumpTarget &target)
     {
-        return emit_jump(source_offset, Bytecode::JumpIfFalse, target);
+        return emit_conditional_jump(source_offset, target, JumpOn::False,
+                                     JumpKind::Forward);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_jump_if_true(uint32_t source_offset,
                                          JumpTarget &target)
     {
-        return emit_jump(source_offset, Bytecode::JumpIfTrue, target);
+        return emit_conditional_jump(source_offset, target, JumpOn::True,
+                                     JumpKind::Forward);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_loop_jump(uint32_t source_offset,
                                                          JumpTarget &target)
     {
-        return emit_jump(source_offset, Bytecode::LoopJump, target);
+        return emit_jump(source_offset, target, JumpKind::Loop);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_loop_jump_if_false(uint32_t source_offset,
                                                JumpTarget &target)
     {
-        return emit_jump(source_offset, Bytecode::LoopJumpIfFalse, target);
+        return emit_conditional_jump(source_offset, target, JumpOn::False,
+                                     JumpKind::Loop);
     }
 
     Expected<uint32_t>
     CodeObjectBuilder::emit_loop_jump_if_true(uint32_t source_offset,
                                               JumpTarget &target)
     {
-        return emit_jump(source_offset, Bytecode::LoopJumpIfTrue, target);
+        return emit_conditional_jump(source_offset, target, JumpOn::True,
+                                     JumpKind::Loop);
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_jump_if_equal_smi(
