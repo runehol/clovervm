@@ -1700,3 +1700,10 @@ static void BM_Hexiom(benchmark::State &state)
     run_workload_comparison_case(state, "benchmark/workloads/hexiom.py", 1, 0);
 }
 BENCHMARK(BM_Hexiom);
+
+static void BM_Havlak(benchmark::State &state)
+{
+    run_workload_comparison_case(state, "benchmark/workloads/havlak.py", 1500,
+                                 0);
+}
+BENCHMARK(BM_Havlak);
