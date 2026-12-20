@@ -7,7 +7,7 @@
 | Implementation | Not started |
 | Scope | 64-bit values, float identity and shapes, raw heap pointers, and collector and JIT boundaries |
 | Owning layers | Object model owns encoding and identity. The heap owns object addresses and lifetime metadata. The interpreter and JIT implement the same value semantics. |
-| Validated against | CloverVM `fc919298` on 2026-12-20 for the existing interfaces |
+| Validated against | CloverVM `fc919298` for the existing interfaces and `9d2de36c` for the string equality experiments on 2026-12-20 |
 | Supersedes | N/A. [Value representation](value-representation.md) remains the implemented contract. |
 
 ## Decision
@@ -19,10 +19,11 @@ test and the existing two-test truthiness fast path. Common float results
 can travel through ordinary interpreter slots, arguments and containers
 without allocation.
 
-There are two costs. An immediate float has identity by bit pattern, which
+An immediate float has identity by bit pattern, which
 changes observable Python behavior. A tagged reference and a raw heap
 pointer now have different bits. Separate their storage and conversion
-contracts before changing the encoding.
+contracts before changing the encoding. Sharing one heap tag also removes
+the shortcut for rejecting unequal interned strings during name lookup.
 
 ## Word layout
 
@@ -208,6 +209,85 @@ On AArch64 a load of a field at byte offset 8 can use
 aligned. Larger offsets or repeated uses may favor untagging once. Tagging
 no longer requires 32-byte allocation granules. Actual object alignment
 and slab stride remain allocator decisions.
+
+## String equality with one heap tag
+
+Today [`string_eq`](../src/builtin_types/str.h) accepts identical pointers
+and rejects distinct pointers when both strings carry the immortal tag.
+Without that tag, a [shape lookup](../src/object_model/shape.cpp) can end
+up comparing characters for every rejected name. Two alternatives recover
+most of the lost throughput.
+
+- **Interned bit.** Set one bit in the reserved byte of
+  [`HeapHeader`](../src/object_model/heap_header.h) when the intern pool
+  creates a string. After a pointer mismatch, reject if both bits are set.
+- **Cached hashes.** Populate `String::cached_hash` once on a miss in the
+  [intern factory](../src/runtime/virtual_machine.h). The pool hashes its
+  native key separately. Reject unequal hashes whenever both are present,
+  including for ordinary strings that already have cached hashes.
+
+### Testing both hash caches with one OR
+
+Each cache holds an optional SMI. Read the raw tagged words so a single
+mask test can check both for absence. This works because `value_none` is
+a single bit that every SMI clears, currently `0x01` and here `0x04`.
+
+```cpp
+if (a.raw_value().as.integer == b.raw_value().as.integer)
+    return true;
+const auto ah = a.extract()->cached_hash.raw_value().as.integer;
+const auto bh = b.extract()->cached_hash.raw_value().as.integer;
+if (ah != bh && ((ah | bh) & value_none) == 0)
+    return false;
+return string_eq_slow_path(a, b);
+```
+
+If either cache is empty, including when both are empty, compare contents.
+Equal hashes also require a content check. For example, `"az"` and `"bY"`
+collide under the [current string hash](../src/builtin_types/str.cpp).
+This test depends on the cache containing only an SMI or `None`.
+
+### Cost of removing the immortal tag
+
+Release builds on macOS AArch64 at `9d2de36c` with the JIT off gave the
+following throughput changes relative to stock. Each variant used the
+regular object tag for all immortals, tracked lifetime in slab metadata
+and kept pointer equality. The hash columns differ only in how they test
+for missing hashes.
+
+| Benchmark | No shortcut | Separate hash checks | Hash OR | Interned bit |
+|---|---:|---:|---:|---:|
+| All 107, geometric mean | −2.24% | −0.76% | −0.27% | −0.46% |
+| Global add/delete | −50.04% | −11.88% | −11.56% | −8.50% |
+| Python descriptor read | −20.43% | −7.85% | −5.17% | −4.83% |
+| Raytrace | −14.43% | −3.58% | −3.06% | −1.12% |
+| Richards | −6.75% | −2.67% | −3.09% | −2.06% |
+| Cached instance attribute read | −1.14% | −0.79% | +0.61% | +0.59% |
+
+Each build ran `bench_clovervm --benchmark_min_time=2s` once. Throughput
+ratios use stock CPU time divided by variant CPU time, with equal weight
+per benchmark. The small gap between the two best suite averages is
+inconclusive. Four interleaved rounds of focused probes gave these median
+times in nanoseconds per operation, where lower is better.
+
+| Probe | Stock | Separate hash checks | Hash OR | Interned bit |
+|---|---:|---:|---:|---:|
+| Dynamic lookup of the tenth attribute, mixed name lengths | 52.88 | 60.31 | 57.06 | 55.13 |
+| Global add/delete | 34.85 | 38.89 | 38.81 | 37.03 |
+| Python `!=` on strings with a long common prefix | 4.54 | 4.51 | 4.84 | 5.08 |
+
+The bit was cheaper on repeated name scans. After a pointer mismatch in
+`Shape::resolve_present_property`, Clang emitted two byte loads, `and` and
+`tbnz` for the bit. Hash OR used two word loads, `cmp`, `b.eq`, `orr` and
+`tbz`. It avoids two dependent conditional comparisons at the cost of an
+extra branch.
+
+These experiments retained 32-byte allocation granules and the existing
+pointer encoding. They isolate the loss of the immortal tag and include
+the cost of moving lifetime checks to heap metadata. They leave the effects
+of tagged addresses, tighter packing and immediate floats unmeasured.
+Measure startup and intern pool population separately before choosing
+between eager hashing and the header bit.
 
 ## Validation and remaining decisions
 
