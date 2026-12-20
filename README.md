@@ -71,9 +71,7 @@ ctest --test-dir build-release -L '^full$' -LE '^regular$' --output-on-failure
 Regular tests carry both labels; broad stress replays carry only `full`.
 Unfiltered CTest and direct `test_clovervm` execution also run the full suite.
 Pull requests and pushes to `main` run the regular suite in Debug and the full
-suite in Release with Clang and GCC. The [heavy reclamation workflow](.github/workflows/heavy-tests.yml)
-runs only the heavy tests with Clang Release at 02:17 UTC nightly and can
-also be started manually from GitHub Actions.
+suite in Release with Clang and GCC.
 
 For a [remembered-set verification run](doc/generational-copying-gc-implementation.md#remembered-set-verification),
 configure with `-DCLOVERVM_VERIFY_REMEMBERED_SETS=ON`. This diagnostic walks
