@@ -122,3 +122,29 @@ and ID, and all targets.
 [BlockExamples.lean](CloverJIT/BlockExamples.lean) includes a lone terminal,
 a branch with equal targets, both classes on an unconditional edge and a
 misplaced load from a slot used elsewhere in the block.
+
+## Assembly and CFG lookup
+
+[Assembly.lean](CloverJIT/Assembly.lean) maps each allocated block to an
+original with lowered arms. A nonempty arm owns one helper identified by
+the source block and arm. `followArm` reads the projected terminator and
+looks up the helper it names, recovering the copies and final target.
+
+[AssemblyProofs.lean](CloverJIT/AssemblyProofs.lean) connects those lookups
+to the input CFG.
+
+- `helper_correspondence` pairs each helper with exactly one referring arm.
+- `followArm_correct` recovers the exact materialized edge, including both
+  classes of copies. `followArm_target` recovers the allocated target.
+- `transformCFG_sound` proves effect equality and location preservation
+  against the input phases at each position of each present source block.
+- `transformCFG_targets` proves that if every input target exists, every
+  emitted branch resolves, including the final branch of each helper.
+
+[AssemblyExamples.lean](CloverJIT/AssemblyExamples.lean) exercises a
+self-edge with SIMD copies, equal targets with distinct helpers and a
+common exit swap cancelled on only one arm.
+
+The proofs start at the allocated CFG and end at the projected Lean CFG.
+Allocator correctness, physical register and frame mappings, C++ algorithm
+correspondence and machine code emission remain outside these theorems.

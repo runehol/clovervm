@@ -14,4 +14,7 @@ import CloverJIT.SequenceExamples
 import CloverJIT.Block
 import CloverJIT.BlockProofs
 import CloverJIT.BlockExamples
+import CloverJIT.Assembly
+import CloverJIT.AssemblyProofs
+import CloverJIT.AssemblyExamples
 import CloverJIT.Audit

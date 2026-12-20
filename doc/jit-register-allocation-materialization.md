@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Draft |
-| Implementation | Not started |
+| Implementation | Partial |
 | Scope | Lowering allocated blocks and assembling the emission CFG from lowered arms |
 | Owning layers | Allocation supplies transfers and occurrence assignments. Materialization lowers transfers. Projection builds helpers and resolves copy locations. The emitter looks up original operands and chooses layout. |
 | Validated against | N/A |
@@ -27,7 +27,7 @@ even if the allocator overwrites a needed value.
 | [Lowering](#lowering-transfers) | `Block.map lower` | Instructions, targets and transfer effects. Only scratch locations may be introduced. |
 | [Assembly](#assembling-outgoing-arms) | `assembleBlock` | Each arm's copies and original target, via at most one helper |
 
-In the proposed Lean model, a `MaterializedBlock` still carries copies
+In the [Lean model](../proofs/jit/README.md), a `MaterializedBlock` still carries copies
 on edges. C++ publishes
 [`IRLevel::Materialized`](#assembling-the-emission-cfg) **after assembly**,
 with helpers and concrete locations. [Differential tests](#differential-tests-for-the-materializer)
@@ -932,13 +932,19 @@ the source block, select the requested terminator arm and apply
 
 ### CFG theorem
 
-The transformed CFG has the same original block IDs as the input.
+The [assembly proofs](../proofs/jit/CloverJIT/AssemblyProofs.lean) establish
+that the transformed CFG has the same original block IDs as the input.
 By the [arm routing theorem](#arm-routing-theorem), every helper has
 exactly one referring arm and every helper reference resolves. Each
 arm reaches its original target with the scheduled effect and uses only
 scheduled program locations. If all input targets exist, all emitted
 targets resolve. No enumeration, entry point or induction over paths
 is needed.
+
+`transformCFG_sound` compares the copies reached through the projected
+terminator and helper lookups with the original attachments at each
+position. The Lean proof ends here. The [differential tests](#differential-tests-for-the-materializer)
+will check the C++ builder against these projected results.
 
 ## C++ allocation contract
 

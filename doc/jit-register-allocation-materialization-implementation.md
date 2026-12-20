@@ -159,13 +159,19 @@ The audit found only `propext` and `Quot.sound`.
 
 ### 2.5 Assembly and CFG lookup
 
-- [ ] Build `Block Copies LoweredArm`. Derive targets and helper lookup
+- [x] Build `Block Copies LoweredArm`. Derive targets and helper lookup
   from each arm. Prove [routing](jit-register-allocation-materialization.md#arm-routing-theorem)
   and lift it through `transformCFG`. Prove target resolution assuming
   all original targets exist.
-- [ ] Exercise absent sources, terminals, self-edges, equal targets,
+- [x] Exercise absent sources, terminals, self-edges, equal targets,
   unconditional helpers and cancellation on just one arm. Run the full
   Lake build with examples and audits before starting C++.
+
+Verified with a clean `lake build` on Lean 4.35.0, including 19
+[assembly examples](../proofs/jit/CloverJIT/AssemblyExamples.lean).
+The [CFG proofs](../proofs/jit/CloverJIT/AssemblyProofs.lean) add nine
+claims to the default audit. All 29 claims passed with only `propext`
+and `Quot.sound` across the project.
 
 ## Stage 3. C++ materializer
 
