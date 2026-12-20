@@ -309,10 +309,14 @@ passed alongside the existing materializer tests (32 focused tests total).
 
 ### 4.1b.2 C++ input graph and schedule adapter
 
-- [ ] Build real `MachineSSA` graphs with the production builder. Record
+- [x] Build real `MachineSSA` graphs with the production builder. Record
   fixture identities for original blocks and instructions.
-- [ ] Adapt fixture-owned transfers to `TransferSchedule` and invoke
+- [x] Adapt fixture-owned transfers to `TransferSchedule` and invoke
   `materialize_cfg`. Test original edge lookups and published graphs.
+
+The [runner tests](../tests/materializer_differential/test_runner.cpp) check
+borrowed phase storage, equal-target arms, sparse IDs and a cancelled
+self-edge. All 34 focused tests and `ninja -C build-debug all check` passed.
 
 ### 4.1b.3 C++ symbolic projection and CLI
 
