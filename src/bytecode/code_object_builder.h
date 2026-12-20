@@ -18,6 +18,18 @@ namespace cl
     class Function;
     class Tuple;
 
+    enum class JumpOn : uint8_t
+    {
+        False,
+        True,
+    };
+
+    enum class JumpKind : uint8_t
+    {
+        Forward,
+        Loop,
+    };
+
     enum class JumpRelocationKind : uint8_t
     {
         BytecodeRelativeI16,
@@ -445,6 +457,11 @@ namespace cl
                                          uint32_t value_reg);
         Expected<uint32_t> emit_del_item(uint32_t source_offset,
                                          uint32_t receiver_reg);
+        Expected<uint32_t> emit_jump(uint32_t source_offset, JumpTarget &target,
+                                     JumpKind kind);
+        Expected<uint32_t> emit_conditional_jump(uint32_t source_offset,
+                                                 JumpTarget &target,
+                                                 JumpOn when, JumpKind kind);
         Expected<uint32_t> emit_jump(uint32_t source_offset,
                                      JumpTarget &target);
         Expected<uint32_t> emit_jump_if_false(uint32_t source_offset,

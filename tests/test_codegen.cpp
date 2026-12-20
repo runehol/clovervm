@@ -532,6 +532,36 @@ TEST(Codegen, if_elif_else)
     EXPECT_EQ(expected, actual);
 }
 
+TEST(Codegen, while_short_circuit_polls_on_every_backedge)
+{
+    test::VmTestContext context;
+    CodeObject *code =
+        context.compile_file(L"while a or not (b < c < d):\n    x = 1\n");
+    int backedges = 0;
+    for(uint32_t pc = 0; pc < code->size();)
+    {
+        auto instruction = decode_instruction(*code, pc);
+        pc = instruction.next_pc_offset();
+        auto target = instruction.jump_target_pc_offset();
+        if(!target)
+            continue;
+        Bytecode op = instruction.semantic_opcode();
+        if(*target < pc)
+        {
+            EXPECT_EQ(backedges == 0 ? Bytecode::LoopJumpIfTrue
+                                     : Bytecode::LoopJumpIfFalse,
+                      op);
+            ++backedges;
+        }
+        else
+        {
+            EXPECT_NE(Bytecode::LoopJumpIfTrue, op);
+            EXPECT_NE(Bytecode::LoopJumpIfFalse, op);
+        }
+    }
+    EXPECT_EQ(3, backedges);
+}
+
 TEST(Codegen, while_else)
 {
     const wchar_t *test_case = L"a = 2\n"

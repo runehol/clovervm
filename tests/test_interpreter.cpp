@@ -11477,6 +11477,212 @@ True
     EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
 }
 
+TEST(Interpreter, if_short_circuit_tests_each_operand_once)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class A:
+    def __bool__(self):
+        self.calls += 1
+        return self.calls == 1
+
+def fail():
+    raise AssertionError
+
+a = A()
+a.calls = 0
+if a or fail():
+    pass
+else:
+    assert False
+assert a.calls == 1
+
+a.calls = 0
+x = a or fail()
+if x:
+    assert False
+assert x is a
+assert a.calls == 2
+
+class B:
+    def __len__(self):
+        self.calls += 1
+        return self.calls - 1
+
+b = B()
+b.calls = 0
+if False:
+    assert False
+elif not ((b and fail()) or False):
+    pass
+else:
+    assert False
+assert b.calls == 1
+
+class Bad:
+    def __bool__(self):
+        raise ValueError
+
+try:
+    if Bad() and fail():
+        assert False
+except ValueError:
+    pass
+else:
+    assert False
+True
+)"));
+}
+
+TEST(Interpreter, conditional_expressions_and_assertions_short_circuit)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+class A:
+    def __bool__(self):
+        events.append("test")
+        return True
+
+def message():
+    events.append("message")
+    return "failed"
+
+a = A()
+assert a or False, message()
+assert events == ["test"]
+x = a if a or False else message()
+assert x is a
+assert events == ["test", "test"]
+if ((a or False) if True else message()):
+    events.append("body")
+if (message() if False else (a or False)):
+    events.append("body")
+assert events == ["test", "test", "test", "body", "test", "body"]
+try:
+    assert not (a or False), message()
+except AssertionError:
+    pass
+else:
+    assert False
+assert events == ["test", "test", "test", "body", "test", "body", "test", "message"]
+True
+)"));
+}
+
+TEST(Interpreter, chained_condition_preserves_operands_and_tests_results_once)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+class Result:
+    def __bool__(self):
+        events.append("test")
+        return self.truth
+
+class Item:
+    def __lt__(self, other):
+        events.append("compare")
+        return result
+
+def item(n):
+    events.append(n)
+    return Item()
+
+result = Result()
+result.truth = False
+if item(1) < item(2) < item(3):
+    assert False
+assert events == [1, 2, "compare", "test"]
+events = []
+if not (item(1) < item(2) < item(3)):
+    pass
+else:
+    assert False
+assert events == [1, 2, "compare", "test"]
+events = []
+x = item(1) < item(2) < item(3)
+assert x is result
+assert events == [1, 2, "compare", "test"]
+events = []
+result.truth = True
+assert item(1) < item(2) < item(3) < item(4)
+assert events == [1, 2, "compare", "test", 3, "compare", "test", 4, "compare", "test"]
+
+class Bad:
+    def __bool__(self):
+        raise ValueError
+
+result = Bad()
+events = []
+try:
+    if item(1) < item(2) < item(3):
+        assert False
+except ValueError:
+    pass
+else:
+    assert False
+assert events == [1, 2, "compare"]
+True
+)"));
+}
+
+TEST(Interpreter, while_short_circuit_preserves_cleanup_and_else)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+class A:
+    def __bool__(self):
+        self.calls += 1
+        return self.calls <= 2
+
+a = A()
+a.calls = 0
+while a or False:
+    try:
+        events.append(a.calls)
+        continue
+    finally:
+        events.append("cleanup")
+else:
+    events.append("else")
+assert events == [1, "cleanup", 2, "cleanup", "else"]
+assert a.calls == 3
+
+class Result:
+    def __bool__(self):
+        self.calls += 1
+        return self.calls > 2
+
+class Item:
+    def __lt__(self, other):
+        return result
+
+result = Result()
+result.calls = 0
+n = 0
+while not (Item() < Item() < Item()):
+    n += 1
+    if n > 2:
+        break
+else:
+    n += 10
+assert n == 12
+assert result.calls == 4
+
+n = 0
+while (n < 1 and True) or not (n > 2):
+    n += 1
+    if n == 2:
+        break
+else:
+    assert False
+assert n == 2
+True
+)"));
+}
+
 TEST(Interpreter, numeric_bool_methods_validate_receivers_and_subclass_payloads)
 {
     test::VmTestContext context;
