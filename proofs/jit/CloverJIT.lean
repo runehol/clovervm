@@ -9,4 +9,6 @@ import CloverJIT.Resolver
 import CloverJIT.ResolverInvariants
 import CloverJIT.ResolverProofs
 import CloverJIT.ResolverExamples
+import CloverJIT.SequenceProofs
+import CloverJIT.SequenceExamples
 import CloverJIT.Audit

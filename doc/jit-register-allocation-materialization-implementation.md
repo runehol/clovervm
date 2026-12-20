@@ -129,12 +129,18 @@ only on `propext` and `Quot.sound`.
 
 ### 2.3 Whole sequence
 
-- [ ] Split the backward fold over concatenation and induct on pending
+- [x] Split the backward fold over concatenation and induct on pending
   length. Combine resolution with composition to prove
   `scheduledEffect phases = copyEffect (lowerSequence phases)`.
-- [ ] Prove [no new program locations](jit-register-allocation-materialization.md#no-new-program-locations)
+- [x] Prove [no new program locations](jit-register-allocation-materialization.md#no-new-program-locations)
   separately. Show why a dead load from an unrelated slot passes effect
   equality but violates this property. Audit both theorems.
+
+Verified with a clean `lake build` on Lean 4.35.0, including the
+[dead-load counterexample](../proofs/jit/CloverJIT/SequenceExamples.lean).
+The [whole-sequence theorems](../proofs/jit/CloverJIT/SequenceProofs.lean)
+`lowerSequence_correct` and `lowerSequence_locations` both passed the
+default audit with only `propext` and `Quot.sound`.
 
 ### 2.4 Scheduling and block lowering
 

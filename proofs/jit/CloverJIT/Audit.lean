@@ -1,5 +1,6 @@
 import CloverJIT.CompositionProofs
 import CloverJIT.ResolverProofs
+import CloverJIT.SequenceProofs
 
 /- Guard the transitive axiom dependencies of the public claims in the default build.
    Proof holes and new assumptions must fail the audit. -/
@@ -47,3 +48,11 @@ import CloverJIT.ResolverProofs
 /-- info: 'CloverJIT.step_correct' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.step_correct
+
+/-- info: 'CloverJIT.lowerSequence_correct' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.lowerSequence_correct
+
+/-- info: 'CloverJIT.lowerSequence_locations' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.lowerSequence_locations

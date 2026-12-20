@@ -86,4 +86,21 @@ permutation of the destinations. This leaves `saved` free to break a cycle.
 [ResolverProofs.lean](CloverJIT/ResolverProofs.lean) proves `step_correct`.
 For every program destination, tracing through the remaining parallel
 phase and then the emitted copies recovers the original pending source
-or the untouched location. Slice 2.3 lifts this result to the full sequence.
+or the untouched location.
+
+## Whole-sequence correctness
+
+[SequenceProofs.lean](CloverJIT/SequenceProofs.lean) proves two properties
+for every uninterrupted transfer sequence in either register class.
+
+- `lowerSequence_correct` proves that every program destination has the
+  same origin after the sequential copies as after the scheduled phases.
+  The proof follows the resolver's recursion and then applies composition
+  correctness.
+- `lowerSequence_locations` proves that every program register or stack slot
+  read or written by the copies occurs in the input sequence. Only scratch
+  registers are exempt.
+
+[SequenceExamples.lean](CloverJIT/SequenceExamples.lean) shows why both
+properties matter. Loading an unrelated stack slot into scratch preserves
+the empty schedule's effect while violating the location requirement.
