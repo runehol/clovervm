@@ -59,7 +59,8 @@ TEST(HeavyByteArray, SemanticsAndCallbacksSurviveEverySafepointReclamation)
                            std::istreambuf_iterator<char>());
         std::wstring wide(source.begin(), source.end());
         test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(wide.c_str()).is_exception_marker());
     }
 }
@@ -72,7 +73,8 @@ TEST(HeavyBinaryStrip, SemanticsSurviveEverySafepointReclamation)
                        std::istreambuf_iterator<char>());
     std::wstring wide(source.begin(), source.end());
     test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(wide.c_str()).is_exception_marker());
 }
 
@@ -391,7 +393,8 @@ TEST(ByteArray, ConstructionAndBasicMutationSurviveCollection)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     Value result = context.run_file(L"assert len(bytearray()) == 0\n"
                                     L"assert len(bytearray(3)) == 3\n"
                                     L"a = bytearray([65, 66, 67])\n"
@@ -411,7 +414,8 @@ TEST(ByteArray, ConstructionAndBasicMutationSurviveCollection)
 TEST(ByteArray, IterationRepresentationAndImmutableCopiesSurviveCollection)
 {
     test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context
                      .run_file(L"a = bytearray(b'AB')\n"
                                L"assert repr(a) == \"bytearray(b'AB')\"\n"

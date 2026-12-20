@@ -113,7 +113,8 @@ TEST(HeavyPythonSourceFiles, SequenceContainsSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/sequence_contains.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -126,7 +127,8 @@ TEST(HeavyPythonSourceFiles,
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -135,7 +137,8 @@ TEST(PythonSourceFiles, BoundMethodSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_bound_method.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -144,7 +147,8 @@ TEST(HeavyPythonSourceFiles, PrintSurvivesEverySafepointReclamation)
     std::wstring source =
         read_source_file("tests/python/test_print_builtin.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -153,7 +157,8 @@ TEST(HeavyPythonSourceFiles, PathParentsSurviveEverySafepointReclamation)
     std::wstring source =
         read_source_file("tests/python/test_pathlib_parents.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -165,7 +170,8 @@ TEST(HeavyPythonSourceFiles, ArgumentParsingSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -175,7 +181,8 @@ TEST(PythonSourceFiles, CallableDescriptorMutationSurvivesReclamation)
     std::wstring source =
         read_source_file("tests/python/callable_descriptor_mutation.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -184,7 +191,8 @@ TEST(PythonSourceFiles, DescriptorCallableCompositionSurvivesReclamation)
     std::wstring source =
         read_source_file("tests/python/descriptor_callable_composition.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -193,7 +201,8 @@ TEST(PythonSourceFiles, MembershipIteratorFallbackSurvivesReclamation)
     std::wstring source = read_source_file(
         "tests/python/membership_iterator_binding_fallback.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -202,7 +211,8 @@ TEST(PythonSourceFiles, GenericContainsHooksSurviveReclamation)
     std::wstring source =
         read_source_file("tests/python/generic_contains_hooks.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -211,7 +221,8 @@ TEST(PythonSourceFiles, GenericTruthinessHooksSurviveReclamation)
     std::wstring source =
         read_source_file("tests/python/generic_truthiness_hooks.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -219,7 +230,8 @@ TEST(HeavyPythonSourceFiles, CsvSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_csv.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -228,7 +240,8 @@ TEST(HeavyPythonSourceFiles, CollectionsDequeSurvivesEverySafepointReclamation)
     std::wstring source =
         read_source_file("tests/python/test_collections_deque.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -243,7 +256,8 @@ TEST(HeavyPythonSourceFiles,
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -258,7 +272,8 @@ TEST(HeavyPythonSourceFiles,
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -271,7 +286,8 @@ TEST(HeavyPythonSourceFiles, StatisticsSpreadSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -281,7 +297,8 @@ TEST(HeavyPythonSourceFiles, StatisticsFmeanSurvivesEverySafepointReclamation)
     std::wstring source =
         read_source_file("tests/python/test_statistics_fmean.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -290,7 +307,8 @@ TEST(HeavyPythonSourceFiles, FloatIntegerRatioSurvivesEverySafepointReclamation)
     std::wstring source =
         read_source_file("tests/python/float_as_integer_ratio.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -303,7 +321,8 @@ TEST(HeavyPythonSourceFiles, MathLogAndIsnanSurviveEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -312,7 +331,8 @@ TEST(HeavyPythonSourceFiles, SequenceRepeatSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/sequence_repeat.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -321,7 +341,8 @@ TEST(HeavyPythonSourceFiles, OperatorInplaceSurvivesEverySafepointReclamation)
     std::wstring source =
         read_source_file("tests/python/test_operator_inplace.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -330,7 +351,8 @@ TEST(HeavyPythonSourceFiles, OperatorCallbacksSurviveEverySafepointReclamation)
     std::wstring source =
         read_source_file("tests/python/operator_descriptor_callbacks.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -339,7 +361,8 @@ TEST(HeavyPythonSourceFiles, OperatorGettersSurviveEverySafepointReclamation)
     std::wstring source =
         read_source_file("tests/python/test_operator_getters.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -353,7 +376,8 @@ TEST(HeavyPythonSourceFiles,
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -362,7 +386,8 @@ TEST(HeavyPythonSourceFiles, UrlSplitSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_urllib_split.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -370,7 +395,8 @@ TEST(HeavyPythonSourceFiles, HtmlSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_html.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -382,7 +408,8 @@ TEST(HeavyPythonSourceFiles, ConfigParserSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -397,7 +424,8 @@ TEST(HeavyPythonSourceFiles,
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -406,7 +434,8 @@ TEST(HeavyPythonSourceFiles, RandomSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_random.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -418,7 +447,8 @@ TEST(HeavyPythonSourceFiles, BinasciiHexSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -431,7 +461,8 @@ TEST(HeavyPythonSourceFiles, StringPaddingSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -444,7 +475,8 @@ TEST(HeavyPythonSourceFiles, BinaryPaddingSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -453,7 +485,8 @@ TEST(HeavyPythonSourceFiles, BinaryCaseSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/binary_case.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -465,7 +498,8 @@ TEST(HeavyPythonSourceFiles, BinaryHexSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -474,7 +508,8 @@ TEST(HeavyPythonSourceFiles, IntToBytesSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/int_to_bytes.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -482,7 +517,8 @@ TEST(HeavyPythonSourceFiles, IntFromBytesSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/int_from_bytes.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -490,7 +526,8 @@ TEST(HeavyPythonSourceFiles, StructSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_struct.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -517,7 +554,8 @@ TEST(HeavyPythonSourceFiles, BytesSplittingSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/bytes_split.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -527,7 +565,8 @@ TEST(HeavyPythonSourceFiles,
     std::wstring source =
         read_source_file("tests/python/string_separator_search.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -539,7 +578,8 @@ TEST(HeavyPythonSourceFiles, BytesJoinSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -552,7 +592,8 @@ TEST(HeavyPythonSourceFiles, StringJoinSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -562,7 +603,8 @@ TEST(HeavyPythonSourceFiles,
 {
     std::wstring source = read_source_file("tests/python/builtin_int_bases.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -570,7 +612,8 @@ TEST(HeavyPythonSourceFiles, HeapqMergeSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/heapq_merge.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -581,7 +624,8 @@ TEST(HeavyPythonSourceFiles, BinasciiCRCSurvivesEverySafepointReclamation)
     {
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker())
             << path;
     }
@@ -595,7 +639,8 @@ TEST(HeavyPythonSourceFiles, Base64BytearraySurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -610,7 +655,8 @@ TEST(HeavyPythonSourceFiles, Ascii85SurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -625,7 +671,8 @@ TEST(HeavyPythonSourceFiles, Base85SurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -648,7 +695,8 @@ TEST(HeavyPythonSourceFiles,
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker())
             << "itertools state must stay rooted across input and callbacks";
     }
@@ -658,7 +706,8 @@ TEST(HeavyPythonSourceFiles, IntTrueDivisionSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/int_true_division.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -670,7 +719,8 @@ TEST(HeavyPythonSourceFiles, FileIOSurvivesEverySafepointReclamation)
     {
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -683,7 +733,8 @@ TEST(HeavyPythonSourceFiles, IOBaseSurvivesEverySafepointReclamation)
     {
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -701,7 +752,8 @@ TEST(HeavyPythonSourceFiles, RawIOReadsSurviveEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -717,7 +769,8 @@ TEST(HeavyPythonSourceFiles, BufferedIOBaseSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -737,7 +790,8 @@ TEST(HeavyPythonSourceFiles, BufferedReaderSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -758,7 +812,8 @@ TEST(HeavyPythonSourceFiles, BufferedWriterSurvivesEverySafepointReclamation)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -774,7 +829,8 @@ TEST(HeavyTextCodecReclamation, OneShotConversionAndErrors)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -788,7 +844,8 @@ TEST(HeavyUnicodeErrorReclamation, ConstructorAndOverflowAttributes)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -805,7 +862,8 @@ TEST(HeavyOSErrorReclamation, ConstructorAndLatentAttributes)
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     }
 }
@@ -814,7 +872,8 @@ TEST_P(HeavyTupleSubclassReclamationTest, RunsSelfCheckingSource)
 {
     std::wstring source = read_source_file(GetParam().path);
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker())
         << "tuple integration source raised during forced reclamation";
 }
@@ -837,7 +896,8 @@ TEST(HeavyPythonSourceFiles, LineTabSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/line_tab_methods.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     ASSERT_FALSE(context.run_file(source.c_str()).is_exception_marker());
     // Record actual wrapper tiering coverage, rather than inferring it from
     // the build option or the repeated-call count. Publication alone does not
@@ -863,7 +923,8 @@ TEST(HeavyPythonSourceFiles, WeakRefSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_weakref.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
@@ -872,6 +933,7 @@ TEST(HeavyPythonSourceFiles,
 {
     std::wstring source = read_source_file("tests/python/test_gc.py");
     cl::test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }

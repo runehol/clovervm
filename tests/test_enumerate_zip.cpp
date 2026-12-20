@@ -32,7 +32,8 @@ TEST(HeavyEnumerateZip, ManagedCallbacksSurviveEverySafepointReclamation)
         ThreadState::ActivationScope activation(thread);
         auto code = thread->compile(wide.c_str(), StartRule::File);
         ASSERT_FALSE(code.has_exception());
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         Value result = thread->run_clovervm_code_object(code.value());
         ASSERT_FALSE(result.is_exception_marker());
     }

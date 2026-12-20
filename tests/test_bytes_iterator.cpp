@@ -15,7 +15,8 @@ TEST(HeavyBytesIterator, SemanticsSurviveEverySafepointReclamation)
     std::string source((std::istreambuf_iterator<char>(input)), {});
     std::wstring wide(source.begin(), source.end());
     test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context.run_file(wide.c_str()).is_exception_marker());
 }
 

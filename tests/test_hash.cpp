@@ -312,7 +312,8 @@ TEST(Hash, TupleHashRecomputesElementsAndPropagatesDirectReceiverError)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation_scope(context.thread());
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_FALSE(context
                      .run_file(LR"PY(
 class Element:
@@ -345,7 +346,8 @@ TEST(Hash, TupleKeysUseNativeDictionaryHashProtocolDuringReclamation)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation_scope(thread);
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     StackRoot<Value> keys(thread, context.run_file(LR"PY(
 class Element:
     def __init__(self, value):

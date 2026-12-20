@@ -1598,8 +1598,8 @@ def augmented_xor_immediate(a):
         StackRoot<Value> operand(fixture.thread(),
                                  fixture.call(L"make_operand"));
         ASSERT_FALSE(operand.value().is_exception_marker());
-        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
-            true);
+        fixture.thread()->get_machine()->start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_EQ(
             Value::from_smi(103),
             fixture.call(L"augmented", operand.value(), Value::from_smi(3)));
@@ -1637,15 +1637,14 @@ def augmented_xor_immediate(a):
         ASSERT_TRUE(fixture.jit_compile(L"target"));
         ASSERT_TRUE(fixture.is_jit_compiled(L"target"));
 
-        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
-            true);
+        fixture.thread()->get_machine()->start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         fixture.thread()->set_trace_interpreter_instructions(true);
         testing::internal::CaptureStderr();
         Value result = fixture.call(L"caller");
         std::string trace = testing::internal::GetCapturedStderr();
         fixture.thread()->set_trace_interpreter_instructions(false);
-        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
-            false);
+        fixture.thread()->get_machine()->stop_forcing_safepoints();
         fixture.thread()->get_machine()->clear_safepoint_request();
 
         EXPECT_EQ(Value::from_smi(42), result);
@@ -1743,7 +1742,8 @@ second_read = second[0]
         Observation observation{code, {fixture.thread(), Value::not_present()}};
         VirtualMachine *machine = fixture.thread()->get_machine();
         // The native entry adapter can poll before calling the reader.
-        machine->set_fire_every_safepoint_for_testing(true);
+        machine->start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         machine->set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *, Value accumulator, Value *,
                CodeObject *current, uint32_t pc_offset,
@@ -1800,8 +1800,8 @@ def run(): return reduce(subtract, [10, 2, 3])
 )");
         ASSERT_TRUE(fixture.jit_compile(L"subtract"));
         ASSERT_TRUE(fixture.jit_compile(L"run"));
-        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
-            true);
+        fixture.thread()->get_machine()->start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         EXPECT_EQ(Value::from_smi(5), fixture.call(L"run"));
     }
 
@@ -1897,7 +1897,8 @@ def run(): return reduce(subtract, [10, 2, 3])
             Borrowed<TValue<Function>> expected;
             bool observed = false;
         };
-        context.vm().set_fire_every_safepoint_for_testing(true);
+        context.vm().start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         auto observe = [](void *opaque, ThreadState *, Value accumulator,
                           Value *, CodeObject *current, uint32_t pc_offset,
                           const PublishedFrameState &record) {
@@ -1982,7 +1983,7 @@ def run(fail):
         } observation{target, fixture.code_object(L"run")};
         VirtualMachine *vm = thread->get_machine();
         // Compiled entry requests the only poll expected for each call.
-        vm->set_fire_every_safepoint_for_testing(false);
+        vm->stop_forcing_safepoints();
         vm->set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *current_thread, Value accumulator,
                Value *fp, CodeObject *code, uint32_t pc_offset,
@@ -2076,8 +2077,8 @@ def probe():
         Observation observation{
             code,
             {fixture.thread(), TValue<Function>::from_value_assumed(target)}};
-        fixture.thread()->get_machine()->set_fire_every_safepoint_for_testing(
-            true);
+        fixture.thread()->get_machine()->start_forcing_safepoints(
+            cl::SafepointAction::ExplicitFullCollection);
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
             [](void *opaque, ThreadState *, Value accumulator, Value *,
                CodeObject *code, uint32_t pc_offset,
@@ -2190,9 +2191,8 @@ contains_impl(container, 7)
             // The fixture module owns the function and its code throughout.
             Observation observation{fixture.code_object(L"probe")};
             ASSERT_FALSE(fixture.is_jit_compiled(L"probe"));
-            fixture.thread()
-                ->get_machine()
-                ->set_fire_every_safepoint_for_testing(true);
+            fixture.thread()->get_machine()->start_forcing_safepoints(
+                cl::SafepointAction::ExplicitFullCollection);
             fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
                 [](void *opaque, ThreadState *, Value accumulator, Value *,
                    CodeObject *code, uint32_t pc_offset,
@@ -2249,9 +2249,7 @@ contains_impl(container, 7)
             fixture.thread()->set_trace_interpreter_instructions(false);
             fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
                 nullptr, nullptr);
-            fixture.thread()
-                ->get_machine()
-                ->set_fire_every_safepoint_for_testing(false);
+            fixture.thread()->get_machine()->stop_forcing_safepoints();
             EXPECT_FALSE(fixture.is_jit_compiled(L"probe"));
         }
     }  // namespace

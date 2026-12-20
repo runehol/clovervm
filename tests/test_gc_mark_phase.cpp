@@ -309,7 +309,8 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
 {
     cl::test::VmTestContext context;
     cl::VirtualMachine &vm = context.vm();
-    if(vm.fire_every_safepoint_for_testing())
+    if(vm.forced_safepoint_action() ==
+       cl::SafepointAction::ExplicitFullCollection)
     {
         GTEST_SKIP() << "Requires allocation pressure to be the only safepoint "
                         "request";
@@ -333,7 +334,8 @@ TEST(GCCloverHeapAdapter, SafepointAfterLargeAllocation)
     cl::ensure_write_barrier(&thread, program);
     cache.guard = cl::CallTargetGuard::exact(cache_target.extract());
 
-    ASSERT_FALSE(vm.fire_every_safepoint_for_testing());
+    ASSERT_FALSE(vm.forced_safepoint_action() ==
+                 cl::SafepointAction::ExplicitFullCollection);
     ASSERT_FALSE(thread.safepoint_requested());
     // The backing header pushes the extent beyond the pressure threshold.
     constexpr size_t bytes = cl::DefaultAllocationBudget;
@@ -388,7 +390,7 @@ TEST(GCCloverHeapAdapter, ForcedCollectionSweepsAndRearmsEveryPoll)
                                               context.compile_file(L"42\n"));
     ASSERT_NE(nullptr, program.get());
     vm.set_allocation_budget_for_testing(0);
-    vm.set_fire_every_safepoint_for_testing(true);
+    vm.start_forcing_safepoints(cl::SafepointAction::ExplicitFullCollection);
     for(int round = 0; round < 2; ++round)
     {
         ASSERT_TRUE(vm.safepoint_requests().requested(

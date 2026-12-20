@@ -297,7 +297,8 @@ TEST(Dict, StringSubclassKeysPromoteEverySemanticEntryPoint)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     StackRoot<Value> key(thread,
                          context.run_file(L"class S(str): pass\nS('key')\n"));
     ASSERT_FALSE(key.value().is_exception_marker());
@@ -424,7 +425,8 @@ TEST(Dict, StringSubclassHashFailuresPreservePromotionAndContents)
     test::VmTestContext context;
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     StackRoot<Value> key(thread, context.run_file(LR"(
 class S(str):
     def __hash__(self): raise ValueError("hash failed")
@@ -1460,7 +1462,8 @@ TEST(Dict, PublicLookupRestartsAfterEqualityInsertionResize)
 {
     test::VmTestContext context;
 
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_EQ(Value::from_smi(99),
               context.run_file(L"d = {}\n"
                                L"mutated = False\n"
@@ -4344,7 +4347,8 @@ TEST(Dict, IteratorLifecycleUnderEverySafepointReclamation)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     EXPECT_EQ(Value::True(), context.run_file(LR"(
 import operator
 for kind in ('keys', 'values', 'items'):

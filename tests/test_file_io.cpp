@@ -420,7 +420,8 @@ TEST(FileIO, ReadIntoPreservesShortResultsAndBorrowedStorage)
     TestFd writer(descriptors[1]);
     ASSERT_EQ(0, fcntl(reader.fd, F_SETFL, O_NONBLOCK));
     test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     ASSERT_EQ(Value::None(),
               run(context, L"io.reader = io.FileIO(" +
                                std::to_wstring(reader.fd) +
@@ -477,7 +478,8 @@ TEST(FileIO, ReadAllReturnsAvailablePipeDataOrNoneBeforeEOF)
     TestFd writer(descriptors[1]);
     ASSERT_EQ(0, fcntl(reader.fd, F_SETFL, O_NONBLOCK));
     test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     ASSERT_EQ(Value::None(),
               run(context, L"io.reader = io.FileIO(" +
                                std::to_wstring(reader.fd) +
@@ -508,7 +510,8 @@ TEST(BufferedReader, NonblockingPipeAndExplicitClose)
     TestFd writer(descriptors[1]);
     ASSERT_EQ(0, fcntl(reader.fd, F_SETFL, O_NONBLOCK));
     test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     ASSERT_EQ(
         Value::None(),
         run(context,
@@ -575,7 +578,8 @@ TEST(BufferedWriter, NonblockingPipePreservesAcceptedSuffix)
     ASSERT_EQ(-1, filled);
     ASSERT_TRUE(errno == EAGAIN || errno == EWOULDBLOCK);
     test::VmTestContext context;
-    context.vm().set_fire_every_safepoint_for_testing(true);
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
     ASSERT_EQ(Value::None(),
               run(context,
                   L"io.raw = io.FileIO(" + std::to_wstring(writer.fd) +

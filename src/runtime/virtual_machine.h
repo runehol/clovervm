@@ -130,19 +130,6 @@ namespace cl
             safepoint_requests_.request(action);
         }
         void stop_forcing_safepoints() { forced_safepoint_action_.reset(); }
-        void set_fire_every_safepoint_for_testing(bool enabled)
-        {
-            if(enabled)
-                start_forcing_safepoints(
-                    SafepointAction::ExplicitFullCollection);
-            else
-                stop_forcing_safepoints();
-        }
-        bool fire_every_safepoint_for_testing() const
-        {
-            return forced_safepoint_action() ==
-                   SafepointAction::ExplicitFullCollection;
-        }
         std::optional<SafepointAction> forced_safepoint_action() const
         {
             return forced_safepoint_action_;
