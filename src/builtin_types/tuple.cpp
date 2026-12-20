@@ -155,6 +155,64 @@ namespace cl
             .raw_value();
     }
 
+    static Value trusted_tuple_contains(ThreadState *thread, Value self,
+                                        Value value)
+    {
+        StackRoot<TValue<Tuple>> owner(thread,
+                                       TValue<Tuple>::from_value_assumed(self));
+        StackRoot<Value> needle(thread, value);
+        const size_t size = owner.extract()->size();
+        for(size_t i = 0; i < size; ++i)
+        {
+            Value item = owner.extract()->item_unchecked(i);
+            if(item == needle.value())
+                return Value::True();
+            if(!item.is_ptr() && !needle.value().is_ptr())
+            {
+                // Match op_eq, including bool promotion to integer 0/1.
+                if(((item.as.integer ^ needle.value().as.integer) &
+                    value_boolean_to_integer_mask) == 0)
+                    return Value::True();
+                continue;
+            }
+            StackRoot<Value> current(thread, item);
+            if(CL_TRY(thread->test_equal(current.value(), needle.value())))
+                return Value::True();
+        }
+        return Value::False();
+    }
+
+    static Value native_tuple_contains(ThreadState *thread, Value self,
+                                       Value needle)
+    {
+        if(!has_native_layout<Tuple>(self))
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", L"tuple.__contains__ expects a tuple receiver");
+        return trusted_tuple_contains(thread, self, needle);
+    }
+
+    using TupleContainsHandler = TrustedHandlerDefinition<
+        trusted_tuple_contains,
+        TrustedHandlerEffects::Allocate | TrustedHandlerEffects::Safepoint |
+            TrustedHandlerEffects::Raise | TrustedHandlerEffects::CallPython>;
+
+    class TupleContainsResolver final
+        : public TrustedHandlerResolverBase<TupleContainsHandler>
+    {
+    public:
+        static TrustedResolution resolve(VirtualMachine *vm, ShapeKey receiver,
+                                         ShapeKey,
+                                         TrustedHandlerOperandOrder order,
+                                         TrustedHandlerArity arity)
+        {
+            if(arity != TrustedHandlerArity::Binary ||
+               order != TrustedHandlerOperandOrder::Normal ||
+               vm->shape_for_key(receiver)->get_class() != vm->tuple_class())
+                return TrustedResolution::no_trusted_handler_call_untrusted();
+            return TupleContainsHandler::resolution();
+        }
+    };
+
     template <OrderingOp Operation>
     static bool tuple_order_sizes(size_t left, size_t right)
     {
@@ -448,6 +506,10 @@ namespace cl
                 builtin_intrinsic_method(L"__getitem__", native_tuple_getitem,
                                          L"Return self[index]."),
                 resolve_trusted_tuple_getitem_handler),
+            with_trusted_handler_resolver<TupleContainsResolver>(
+                vm,
+                builtin_intrinsic_method(L"__contains__", native_tuple_contains,
+                                         L"Return key in self.")),
             builtin_intrinsic_method(L"__iter__", native_tuple_iter,
                                      L"Implement iter(self)."),
             builtin_intrinsic_method(L"__add__", native_tuple_add,
