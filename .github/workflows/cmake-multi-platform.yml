@@ -87,12 +87,9 @@ jobs:
 
     - name: Test
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
-      # The full label includes both regular and Heavy tests.
       env:
-        TEST_LABEL: ${{ matrix.build_type == 'Release' && '^full$' || '^regular$' }}
-      run: >
-        ctest --build-config ${{ matrix.build_type }} -L "$TEST_LABEL"
-        --no-tests=error --output-on-failure
+        CHECK_TARGET: ${{ matrix.build_type == 'Release' && 'check-all' || 'check' }}
+      run: ninja -k 0 "$CHECK_TARGET"
 
     - name: Run advisory clang-tidy
       if: matrix.build_type == 'Debug'
@@ -142,7 +139,5 @@ jobs:
     - name: Test
       working-directory: build
       env:
-        TEST_LABEL: ${{ matrix.build_type == 'Release' && '^full$' || '^regular$' }}
-      run: >
-        ctest --build-config ${{ matrix.build_type }} -L "$TEST_LABEL"
-        --no-tests=error --output-on-failure
+        CHECK_TARGET: ${{ matrix.build_type == 'Release' && 'check-all' || 'check' }}
+      run: ninja -k 0 "$CHECK_TARGET"
