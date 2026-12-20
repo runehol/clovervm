@@ -8,6 +8,7 @@
 #include <climits>
 #include <fcntl.h>
 #include <gtest/gtest.h>
+#include <optional>
 #include <signal.h>
 #include <string>
 #ifdef __APPLE__
@@ -412,7 +413,8 @@ TEST(FileIO, PlatformReadCapsOversizedMacOSRequest)
 }
 #endif
 
-TEST(FileIO, ReadIntoPreservesShortResultsAndBorrowedStorage)
+static void check_read_into_preserves_short_results_and_borrowed_storage(
+    std::optional<SafepointAction> action)
 {
     int descriptors[2];
     ASSERT_EQ(0, pipe(descriptors));
@@ -420,8 +422,8 @@ TEST(FileIO, ReadIntoPreservesShortResultsAndBorrowedStorage)
     TestFd writer(descriptors[1]);
     ASSERT_EQ(0, fcntl(reader.fd, F_SETFL, O_NONBLOCK));
     test::VmTestContext context;
-    context.vm().start_forcing_safepoints(
-        cl::SafepointAction::ExplicitFullCollection);
+    if(action)
+        context.vm().start_forcing_safepoints(*action);
     ASSERT_EQ(Value::None(),
               run(context, L"io.reader = io.FileIO(" +
                                std::to_wstring(reader.fd) +
@@ -448,6 +450,17 @@ TEST(FileIO, ReadIntoPreservesShortResultsAndBorrowedStorage)
     EXPECT_GE(fcntl(reader.fd, F_GETFD), 0);
 }
 
+TEST(FileIO, ReadIntoPreservesShortResultsAndBorrowedStorage)
+{
+    check_read_into_preserves_short_results_and_borrowed_storage(std::nullopt);
+}
+
+TEST(HeavyFileIO, ReadIntoPreservesShortResultsAndBorrowedStorage)
+{
+    check_read_into_preserves_short_results_and_borrowed_storage(
+        SafepointAction::ExplicitFullCollection);
+}
+
 TEST(FileIO, ReadIntoReportsExternalCloseEvenForEmptyDestination)
 {
     TestFd descriptor(temporary_fd());
@@ -470,7 +483,8 @@ TEST(FileIO, ReadIntoReportsExternalCloseEvenForEmptyDestination)
                 L"assert not io.reader.closed\nio.reader.close()\nNone\n"));
 }
 
-TEST(FileIO, ReadAllReturnsAvailablePipeDataOrNoneBeforeEOF)
+static void check_read_all_returns_available_pipe_data_or_none_before_eof(
+    std::optional<SafepointAction> action)
 {
     int descriptors[2];
     ASSERT_EQ(0, pipe(descriptors));
@@ -478,8 +492,8 @@ TEST(FileIO, ReadAllReturnsAvailablePipeDataOrNoneBeforeEOF)
     TestFd writer(descriptors[1]);
     ASSERT_EQ(0, fcntl(reader.fd, F_SETFL, O_NONBLOCK));
     test::VmTestContext context;
-    context.vm().start_forcing_safepoints(
-        cl::SafepointAction::ExplicitFullCollection);
+    if(action)
+        context.vm().start_forcing_safepoints(*action);
     ASSERT_EQ(Value::None(),
               run(context, L"io.reader = io.FileIO(" +
                                std::to_wstring(reader.fd) +
@@ -502,7 +516,19 @@ TEST(FileIO, ReadAllReturnsAvailablePipeDataOrNoneBeforeEOF)
     EXPECT_GE(fcntl(reader.fd, F_GETFD), 0);
 }
 
-TEST(BufferedReader, NonblockingPipeAndExplicitClose)
+TEST(FileIO, ReadAllReturnsAvailablePipeDataOrNoneBeforeEOF)
+{
+    check_read_all_returns_available_pipe_data_or_none_before_eof(std::nullopt);
+}
+
+TEST(HeavyFileIO, ReadAllReturnsAvailablePipeDataOrNoneBeforeEOF)
+{
+    check_read_all_returns_available_pipe_data_or_none_before_eof(
+        SafepointAction::ExplicitFullCollection);
+}
+
+static void
+check_nonblocking_pipe_and_explicit_close(std::optional<SafepointAction> action)
 {
     int descriptors[2];
     ASSERT_EQ(0, pipe(descriptors));
@@ -510,8 +536,8 @@ TEST(BufferedReader, NonblockingPipeAndExplicitClose)
     TestFd writer(descriptors[1]);
     ASSERT_EQ(0, fcntl(reader.fd, F_SETFL, O_NONBLOCK));
     test::VmTestContext context;
-    context.vm().start_forcing_safepoints(
-        cl::SafepointAction::ExplicitFullCollection);
+    if(action)
+        context.vm().start_forcing_safepoints(*action);
     ASSERT_EQ(
         Value::None(),
         run(context,
@@ -543,6 +569,17 @@ TEST(BufferedReader, NonblockingPipeAndExplicitClose)
     EXPECT_GE(fcntl(reader.fd, F_GETFD), 0);
 }
 
+TEST(BufferedReader, NonblockingPipeAndExplicitClose)
+{
+    check_nonblocking_pipe_and_explicit_close(std::nullopt);
+}
+
+TEST(HeavyBufferedReader, NonblockingPipeAndExplicitClose)
+{
+    check_nonblocking_pipe_and_explicit_close(
+        SafepointAction::ExplicitFullCollection);
+}
+
 TEST(BufferedReader, AbandonmentDoesNotCloseOwnedDescriptor)
 {
     TestFd descriptor(temporary_fd());
@@ -560,7 +597,8 @@ TEST(BufferedReader, AbandonmentDoesNotCloseOwnedDescriptor)
     EXPECT_GE(fcntl(descriptor.fd, F_GETFD), 0);
 }
 
-TEST(BufferedWriter, NonblockingPipePreservesAcceptedSuffix)
+static void check_nonblocking_pipe_preserves_accepted_suffix(
+    std::optional<SafepointAction> action)
 {
     int descriptors[2];
     ASSERT_EQ(0, pipe(descriptors));
@@ -578,8 +616,8 @@ TEST(BufferedWriter, NonblockingPipePreservesAcceptedSuffix)
     ASSERT_EQ(-1, filled);
     ASSERT_TRUE(errno == EAGAIN || errno == EWOULDBLOCK);
     test::VmTestContext context;
-    context.vm().start_forcing_safepoints(
-        cl::SafepointAction::ExplicitFullCollection);
+    if(action)
+        context.vm().start_forcing_safepoints(*action);
     ASSERT_EQ(Value::None(),
               run(context,
                   L"io.raw = io.FileIO(" + std::to_wstring(writer.fd) +
@@ -609,6 +647,17 @@ TEST(BufferedWriter, NonblockingPipePreservesAcceptedSuffix)
     ASSERT_EQ(7, read(reader.fd, output, sizeof(output)));
     EXPECT_EQ(std::string("abcdefg"), std::string(output, 7));
     EXPECT_GE(fcntl(writer.fd, F_GETFD), 0);
+}
+
+TEST(BufferedWriter, NonblockingPipePreservesAcceptedSuffix)
+{
+    check_nonblocking_pipe_preserves_accepted_suffix(std::nullopt);
+}
+
+TEST(HeavyBufferedWriter, NonblockingPipePreservesAcceptedSuffix)
+{
+    check_nonblocking_pipe_preserves_accepted_suffix(
+        SafepointAction::ExplicitFullCollection);
 }
 
 TEST(BufferedWriter, AbandonmentDoesNotFlushOrCloseOwnedDescriptor)
