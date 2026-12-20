@@ -1722,3 +1722,10 @@ static void BM_Raytrace(benchmark::State &state)
     }
 }
 BENCHMARK(BM_Raytrace);
+
+static void BM_NQueens(benchmark::State &state)
+{
+    run_workload_comparison_case(state, "benchmark/workloads/nqueens.py", 10,
+                                 724);
+}
+BENCHMARK(BM_NQueens);
