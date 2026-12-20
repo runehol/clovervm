@@ -102,6 +102,37 @@ class T(tuple):
     __len__ = forbidden
 
 
+class RaisingElement:
+    def __eq__(self, other):
+        raise self.error
+
+
+def check_equality_exception(sequence):
+    error = ValueError("membership")
+    bad = RaisingElement()
+    bad.error = error
+    needle = Needle()
+    values = sequence([bad, needle])
+    # Repeat each call at the same site before checking recovery.
+    for i in range(2):
+        try:
+            needle in values
+            assert False
+        except ValueError as exc:
+            assert exc is error
+        assert bad in values
+        try:
+            values.__contains__(needle)
+            assert False
+        except ValueError as exc:
+            assert exc is error
+        assert values.__contains__(bad) is True
+
+
+for sequence in (list, tuple, L, T):
+    check_equality_exception(sequence)
+
+
 def override(self, needle):
     return 0
 
