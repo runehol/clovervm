@@ -38,11 +38,12 @@ publishing, require passing local verification and completed local reviews with
 actionable in-scope findings resolved, subject to any user-approved exception to
 local review. When the user authorizes opening a PR, commit only intended
 changes, run repository-required checks at the revision being pushed, and push
-the PR branch. Open and attach the PR against the authorized repository and
-target branch. When delivery includes landing, mark a draft PR ready for review
-and continue in the same chat. Authorization to open the PR covers monitoring
-and merging once the conditions below are met. Honor explicit instructions to
-stop before publication or merge or to leave the PR in draft.
+the PR branch. Open the PR ready for review by default against the authorized
+repository and target branch, then attach it to the chat. Create a draft only
+when the user asks for one. Leave a requested draft in that state until the
+user authorizes marking it ready. Continue delivery in the same chat.
+Authorization to open the PR covers monitoring and merging once the conditions
+below are met. Honor explicit instructions to stop before publication or merge.
 
 ### Verify review on GitHub before merging
 
