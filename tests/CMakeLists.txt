@@ -91,6 +91,7 @@ target_sources(test_clovervm PRIVATE
 	test_jit_register_allocator.cpp
 	test_jit_side_exit_lowering.cpp
 	test_jit_transfer_composition.cpp
+	test_jit_transfer_resolver.cpp
 	test_machine_address.cpp
 	test_machine_code_emitter.cpp
 	test_native_module_build.cpp

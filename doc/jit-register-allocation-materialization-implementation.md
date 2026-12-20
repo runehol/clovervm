@@ -193,11 +193,16 @@ and `ninja -C build-debug all check`.
 
 ### 3.2 Sequential copies
 
-- [ ] Port the resolver step and loop with linear searches and stable
+- [x] Port the resolver step and loop with linear searches and stable
   removal. Preserve the three priorities, single substitution and
   readiness update. Keep scratch roles abstract.
-- [ ] Run the 1.4 cases against exact copy lists. Check that a remaining
+- [x] Run the 1.4 cases against exact copy lists. Check that a remaining
   reader blocks a write and a load redirect can release it immediately.
+
+All 12 [resolver tests](../tests/test_jit_transfer_resolver.cpp) passed,
+including exact copy order and independent execution of both forms.
+Debug checks recompute readiness after each step. The full
+`ninja -C build-debug all check` passed.
 
 ### 3.3 Materialized IR and verification
 

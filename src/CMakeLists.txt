@@ -278,6 +278,8 @@ add_library(libclovervm_objects OBJECT
     jit/standard_code_memory.h
     jit/transfer_composition.cpp
     jit/transfer_composition.h
+    jit/transfer_resolver.cpp
+    jit/transfer_resolver.h
     jit/transfer_schedule.h
     jit/transition_executor.cpp
     jit/transition_executor.h
