@@ -43,3 +43,15 @@ destination.
 [TransferEffectExamples.lean](CloverJIT/TransferEffectExamples.lean)
 compares simultaneous and sequential reads, checks a swap with and
 without its save, and follows a stack copy through SIMD scratch.
+
+## Composition
+
+[Composition.lean](CloverJIT/Composition.lean) collects destinations in
+first-appearance order and traces each through the full sequence.
+`compose` returns one parallel transfer with proofs of unique destinations
+and no identity writes.
+
+[CompositionExamples.lean](CloverJIT/CompositionExamples.lean) checks
+ordered assignments and effects for cancellation, reinsertion, fan-out
+and a spill followed by a fixed operand copy. The general proof that
+composition preserves effects is planned for slice 2.1.

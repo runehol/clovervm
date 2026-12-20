@@ -2,3 +2,5 @@ import CloverJIT.Transfer
 import CloverJIT.TransferExamples
 import CloverJIT.TransferEffect
 import CloverJIT.TransferEffectExamples
+import CloverJIT.Composition
+import CloverJIT.CompositionExamples

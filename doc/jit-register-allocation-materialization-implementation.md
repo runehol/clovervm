@@ -61,12 +61,17 @@ cover phase order, scratch dependence and stack copies.
 
 ### 1.3 Compose parallel phases
 
-- [ ] Implement [composition](jit-register-allocation-materialization.md#composition)
+- [x] Implement [composition](jit-register-allocation-materialization.md#composition)
   in first-destination order. Package uniqueness and absence of identities
   in `NormalizedTransfer`.
-- [ ] Check cancelling swaps, cancellation followed by reinsertion, fan-out
+- [x] Check cancelling swaps, cancellation followed by reinsertion, fan-out
   after a swap and a regular spill followed by a fixed operand copy.
   Compare the exact ordered assignments as well as their effects.
+
+Verified with a clean `lake build` on Lean 4.35.0. The
+[composition examples](../proofs/jit/CloverJIT/CompositionExamples.lean)
+check exact assignment order and effects at every fixture location.
+The normalization proofs depend only on `propext` and `Quot.sound`.
 
 ### 1.4 Resolve a normalized transfer
 
