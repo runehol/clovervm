@@ -598,6 +598,35 @@ namespace cl
                         detail::grown_capacity(capacity(), current_size + 1));
             }
 
+            return emplace_with_capacity(thread, current_size,
+                                         std::forward<Args>(args)...);
+        }
+
+        // Fail without modifying the array if growth or remembering the backing
+        // would require a call. The shared store still owns the barrier check.
+        template <typename... Args>
+        [[nodiscard]] bool try_emplace_back(ThreadState *thread, Args &&...args)
+        {
+            size_t current_size = size();
+            if(current_size == capacity() ||
+               is_unremembered_old(backing_ptr()->normal_generation_state()))
+                return false;
+            emplace_with_capacity(thread, current_size,
+                                  std::forward<Args>(args)...);
+            return true;
+        }
+
+        void push_back(ThreadState *thread, HeapObject *owner, const T &value)
+        {
+            emplace_back(thread, owner, value);
+        }
+
+    private:
+        template <typename... Args>
+        ALWAYSINLINE const T emplace_with_capacity(ThreadState *thread,
+                                                   size_t current_size,
+                                                   Args &&...args)
+        {
             auto *storage = backing_ptr();
             T *slot = storage_data(storage) + current_size;
             if constexpr(std::is_same_v<T, Value>)
@@ -616,12 +645,6 @@ namespace cl
             return *slot;
         }
 
-        void push_back(ThreadState *thread, HeapObject *owner, const T &value)
-        {
-            emplace_back(thread, owner, value);
-        }
-
-    private:
         static Value *element_cells(T *element)
         {
             return reinterpret_cast<Value *>(element);
