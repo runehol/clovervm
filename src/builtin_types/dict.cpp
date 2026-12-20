@@ -2811,25 +2811,56 @@ namespace cl
     {
         value.assert_not_vm_sentinel();
 
-        TValue<SMI> hash = string_keyed_hash(thread, key);
-        int32_t *entry = find_entry_with_provided_hash(thread, key, hash);
-        int32_t idx = *entry;
-        if(idx < 0)
+        // Separating the probe lets cache hits tail-call it without the
+        // stack frame needed to compute a missing hash.
+        return insert_hashed(thread, key, value,
+                             string_keyed_hash(thread, key));
+    }
+
+    void Dict::insert_hashed(ThreadState *thread, TValue<String> key,
+                             Value value, TValue<SMI> hash)
+    {
+        uint32_t mask = hash_table.size() - 1;
+        uint32_t slot = hash.extract() & mask;
+        int32_t idx = hash_table[slot];
+        if(idx >= 0)
         {
-            if(needs_resize_for_insert())
+            if(entries[idx].key == key.raw_value() &&
+               try_write_existing(idx, value))
+                return;
+        }
+        else if(idx == not_present && !needs_resize_for_insert())
+        {
+            // A tombstone cannot establish absence. Only publish the bucket
+            // after the backing has accepted the entire entry.
+            int32_t next = entries.size();
+            if(entries.try_emplace_back(thread, key.raw_value(), value, hash))
             {
-                grow(thread);
-                entry = find_entry_with_provided_hash(thread, key, hash);
+                hash_table[slot] = next;
+                ++n_valid_entries;
+                return;
             }
-            idx = entries.size();
-            *entry = idx;
-            entries.emplace_back(thread, this, key.raw_value(), value, hash);
-            ++n_valid_entries;
         }
-        else
+        return insert_hashed_slow(thread, key, value, hash);
+    }
+
+    void Dict::insert_hashed_slow(ThreadState *thread, TValue<String> key,
+                                  Value value, TValue<SMI> hash)
+    {
+        int32_t *entry = find_entry_with_provided_hash(thread, key, hash);
+        if(*entry >= 0)
         {
-            write_existing(thread, idx, value);
+            write_existing(thread, *entry, value);
+            return;
         }
+        if(needs_resize_for_insert())
+        {
+            grow(thread);
+            entry = find_entry_with_provided_hash(thread, key, hash);
+        }
+        write_new_at_slot(thread,
+                          static_cast<size_t>(entry - hash_table.data()), hash,
+                          key.raw_value(), value);
     }
 
     bool Dict::string_keyed_insert_if_absent(ThreadState *thread,

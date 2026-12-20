@@ -213,6 +213,12 @@ namespace cl
         constexpr static int32_t not_present = -1;
         constexpr static size_t min_table_size = 16;
 
+        NOINLINE void insert_hashed(ThreadState *thread, TValue<String> key,
+                                    Value value, TValue<SMI> hash);
+        NOINLINE void insert_hashed_slow(ThreadState *thread,
+                                         TValue<String> key, Value value,
+                                         TValue<SMI> hash);
+
         const int32_t *find_entry(ThreadState *thread,
                                   TValue<String> key) const;
         const int32_t *

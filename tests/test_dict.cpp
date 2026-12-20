@@ -2989,6 +2989,36 @@ TEST(Dict, EqualStringOverwriteKeepsOriginalKeyUntilDeletion)
               get_dict_item(thread, dict.extract(), key.raw_value()));
 }
 
+TEST(Dict, AppendToClearedOldBackingKeepsYoungKeysAndValuesAlive)
+{
+    test::VmTestContext context;
+    context.vm().set_allocation_budget_for_testing(0);
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+import gc
+d = {"a": 0, "b": 0, "c": 0, "d": 0}
+d.clear()
+gc.collect()
+def insert(n):
+    d[str(n)] = [n]
+insert(42)
+insert(43)
+gc.collect(0)
+list(d) == ["42", "43"] and d["42"][0] == 42 and d["43"][0] == 43
+)"));
+}
+
+TEST(Dict, OverwriteBeyondFirstBucketTombstonePreservesOrder)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+# "a" and "q" share their first bucket in a 16-slot table.
+d = {"a": 1, "q": 2, "b": 3}
+del d["a"]
+d["q"] = 4
+list(d) == ["q", "b"] and d["q"] == 4
+)"));
+}
+
 TEST(Dict, OverwriteKeepsYoungValuesAliveAcrossMinorCollections)
 {
     test::VmTestContext context;
