@@ -2725,6 +2725,26 @@ TEST(Interpreter, native_string_contains_rejects_non_string_needle)
                         L"'in <string>' requires string as left operand");
 }
 
+TEST(Interpreter, sequence_membership_caches_trusted_handlers)
+{
+    for(const wchar_t *source:
+        {L"def check(a, x): return x in a\ncheck([1], 1)\ncheck([1], 2)\n",
+         L"def check(a, x): return x in a\ncheck((1,), 1)\ncheck((1,), 2)\n"})
+    {
+        test::VmTestContext context;
+        ThreadState::ActivationScope activation(context.thread());
+        Value function = make_test_function(context, L"check", source);
+        CodeObject *code =
+            native_cast<Function>(function)->code_object.extract();
+        ASSERT_FALSE(code->inline_caches.operator_caches.empty());
+        const auto &cache = code->inline_caches.operator_caches[0];
+        EXPECT_FALSE(cache.trusted_handler.is_null());
+        EXPECT_EQ(nullptr, cache.function);
+        EXPECT_NE(nullptr, cache.operand_lookup_validity_cells[0]);
+        EXPECT_EQ(nullptr, cache.operand_lookup_validity_cells[1]);
+    }
+}
+
 TEST(Interpreter, native_contains_membership_uses_trusted_handler)
 {
     test::VmTestContext test_context;

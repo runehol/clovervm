@@ -98,6 +98,64 @@ namespace cl
         return Value::None();
     }
 
+    static Value trusted_list_contains(ThreadState *thread, Value self,
+                                       Value value)
+    {
+        StackRoot<TValue<List>> owner(thread,
+                                      TValue<List>::from_value_assumed(self));
+        StackRoot<Value> needle(thread, value);
+        // Comparison can resize the list or replace its backing storage.
+        for(size_t i = 0; i < owner.extract()->size(); ++i)
+        {
+            Value item = owner.extract()->item_unchecked(i);
+            if(item == needle.value())
+                return Value::True();
+            if(!item.is_ptr() && !needle.value().is_ptr())
+            {
+                // Match op_eq, including bool promotion to integer 0/1.
+                if(((item.as.integer ^ needle.value().as.integer) &
+                    value_boolean_to_integer_mask) == 0)
+                    return Value::True();
+                continue;
+            }
+            StackRoot<Value> current(thread, item);
+            if(CL_TRY(thread->test_equal(current.value(), needle.value())))
+                return Value::True();
+        }
+        return Value::False();
+    }
+
+    static Value native_list_contains(ThreadState *thread, Value self,
+                                      Value needle)
+    {
+        if(!has_native_layout<List>(self))
+            return thread->set_pending_builtin_exception_string(
+                L"TypeError", L"list.__contains__ expects a list receiver");
+        return trusted_list_contains(thread, self, needle);
+    }
+
+    using ListContainsHandler = TrustedHandlerDefinition<
+        trusted_list_contains,
+        TrustedHandlerEffects::Allocate | TrustedHandlerEffects::Safepoint |
+            TrustedHandlerEffects::Raise | TrustedHandlerEffects::CallPython>;
+
+    class ListContainsResolver final
+        : public TrustedHandlerResolverBase<ListContainsHandler>
+    {
+    public:
+        static TrustedResolution resolve(VirtualMachine *vm, ShapeKey receiver,
+                                         ShapeKey,
+                                         TrustedHandlerOperandOrder order,
+                                         TrustedHandlerArity arity)
+        {
+            if(arity != TrustedHandlerArity::Binary ||
+               order != TrustedHandlerOperandOrder::Normal ||
+               vm->shape_for_key(receiver)->get_class() != vm->list_class())
+                return TrustedResolution::no_trusted_handler_call_untrusted();
+            return ListContainsHandler::resolution();
+        }
+    };
+
     template <OrderingOp Operation>
     static bool list_order_sizes(size_t left, size_t right)
     {
@@ -555,6 +613,10 @@ namespace cl
                 builtin_intrinsic_method(L"__delitem__", native_list_delitem,
                                          L"Delete self[index]."),
                 resolve_trusted_list_delitem_handler),
+            with_trusted_handler_resolver<ListContainsResolver>(
+                vm,
+                builtin_intrinsic_method(L"__contains__", native_list_contains,
+                                         L"Return key in self.")),
             builtin_intrinsic_method(L"__iter__", native_list_iter,
                                      L"Implement iter(self)."),
             with_trusted_handler_resolver<RepeatResolver<List>>(
