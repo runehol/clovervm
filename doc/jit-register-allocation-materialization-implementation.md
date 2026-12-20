@@ -1,0 +1,238 @@
+# JIT Register Allocation Materialization Implementation Plan
+
+| Field | Value |
+|---|---|
+| Document type | Implementation plan |
+| Status | Proposed |
+| Implementation | Not started |
+| Scope | Prove the executable Lean algorithm, reproduce it in C++, then switch the VM to the new materializer |
+| Owning layers | Lean owns the model and proofs. The JIT owns allocation, materialization, projection and emission. The differential harness checks correspondence. |
+| Validated against | N/A |
+| Supersedes | N/A |
+
+The [design](jit-register-allocation-materialization.md) defines the contract.
+Work in order. Each numbered slice is a reviewable change. Check a box
+only after the work is complete and its verification passes. Leave partial work
+open and record what remains beside it.
+
+| Stage | Finish line |
+|---|---|
+| [1. Executable Lean algorithm](#stage-1-executable-lean-algorithm) | Run composition and resolution on one register class |
+| [2. Lean proofs](#stage-2-lean-proofs) | Prove transfer correctness, then lift it through scheduling and CFG assembly |
+| [3. C++ materializer](#stage-3-c-materializer) | Build a verified emission CFG from supplied schedules without switching the backend |
+| [4. Differential testing](#stage-4-differential-testing) | Compare complete C++ and Lean results, including helper routing |
+| [5. VM integration](#stage-5-vm-integration) | Publish real allocations, emit and execute the rebuilt CFG, then retire the old path |
+
+The proof starts at the **published schedule**. Preserve its effects for
+arbitrary incoming contents, even if the allocation is wrong. Proving SSA
+dataflow, constraint satisfaction and recovery belongs to separate allocator
+work. Differential tests check the C++ implementation against the Lean model.
+
+## Stage 1. Executable Lean algorithm
+
+Start with a single uninterrupted transfer sequence. No CFG, instruction
+semantics or C++ adapter is needed yet. Follow the [GC project](../proofs/gc/README.md)
+with a standalone Lake project under `proofs/jit/`. Include examples in
+the default `lake build` from the first slice.
+
+### 1.1 Locations, phases and copies
+
+- [ ] Pin the toolchain and define the [typed locations and transfers](jit-register-allocation-materialization.md#transfer-model).
+  Require unique destinations per phase. Permit fan-out and self-copies.
+- [ ] Exercise both classes, empty phases and repeated destinations across
+  phases. Check that duplicate destinations within a phase, scratch
+  endpoints in a scheduled transfer and cross-class moves are rejected.
+
+### 1.2 Independent effect specification
+
+- [ ] Implement [lookup and origin](jit-register-allocation-materialization.md#transfer-semantics)
+  with one backward fold. Interpret each inserted copy as a singleton
+  phase. Compare program destinations while retaining scratch origins.
+- [ ] Trace a swap on both sides. Delete the save and show the resulting
+  scratch origin. Also show that an overwritten read with no surviving
+  effect is harmless.
+
+### 1.3 Compose parallel phases
+
+- [ ] Implement [composition](jit-register-allocation-materialization.md#composition)
+  in first-destination order. Package uniqueness and absence of identities
+  in `NormalizedTransfer`.
+- [ ] Check cancelling swaps, cancellation followed by reinsertion, fan-out
+  after a swap and a regular spill followed by a fixed operand copy.
+  Compare the exact ordered assignments as well as their effects.
+
+### 1.4 Resolve a normalized transfer
+
+- [ ] Implement [one resolver step](jit-register-allocation-materialization.md#resolution).
+  Keep `AnyLocation` sources, cached readiness and stable priority order.
+  Use at most one substitution, `save` or `reuseLoad`.
+- [ ] Implement total recursion by pending length. Keep `temporary` local
+  to a stack-to-stack copy. Check the readiness flags against a full
+  rescan after each step in the directed examples.
+- [ ] Pin exact output for multiple readers, a store that releases a load,
+  register and stack fan-out, disjoint cycles and a stack swap using both
+  scratch roles. Check effects against slice 1.2.
+
+## Stage 2. Lean proofs
+
+Keep each theorem in the default build. Follow the [GC axiom audit](../proofs/gc/CloverGC/Audit.lean)
+for public claims. Reject proof holes and new assumed correctness axioms.
+Finish the sequence proof before adding block machinery.
+
+### 2.1 Composition correctness
+
+- [ ] Prove that destination collection covers exactly the written
+  locations, once each. Prove [lookup after composition](jit-register-allocation-materialization.md#composition-correctness)
+  equals the scheduled origin for retained, cancelled and absent destinations.
+- [ ] Prove every retained endpoint occurs in the input. Build and audit
+  the composition claims.
+
+### 2.2 Resolver step
+
+- [ ] Establish the initial invariants and prove their preservation.
+  Include accurate readiness, unique destinations, no identities and no
+  pending read of `temporary`. Prove why only the writer of the consumed
+  source can become newly ready.
+- [ ] Prove that a stuck list consists of cycles and leaves `saved` free.
+  Prove the [one-step equality](jit-register-allocation-materialization.md#one-resolver-step)
+  for no substitution, load reuse and cycle saving. Include a swap whose
+  residual phase still reads `saved`.
+
+### 2.3 Whole sequence
+
+- [ ] Split the backward fold over concatenation and induct on pending
+  length. Combine resolution with composition to prove
+  `scheduledEffect phases = copyEffect (lowerSequence phases)`.
+- [ ] Prove [no new program locations](jit-register-allocation-materialization.md#no-new-program-locations)
+  separately. Show why a dead load from an unrelated slot passes effect
+  equality but violates this property. Audit both theorems.
+
+### 2.4 Scheduling and block lowering
+
+- [ ] Implement the [block types](jit-register-allocation-materialization.md#block-interface),
+  `schedule` and `Block.map`. Prove ordered phase coverage independently
+  of effect equality. Include entry before a lone terminator and the
+  full exit sequence on both arms before arm-specific transfers.
+- [ ] Prove the map composition law, [block theorem](jit-register-allocation-materialization.md#block-theorem)
+  and instruction preservation. Check original copies remain opaque,
+  equal targets retain distinct arms and locations stay local to each position.
+
+### 2.5 Assembly and CFG lookup
+
+- [ ] Build `Block Copies LoweredArm`. Derive targets and helper lookup
+  from each arm. Prove [routing](jit-register-allocation-materialization.md#arm-routing-theorem)
+  and lift it through `transformCFG`. Prove target resolution assuming
+  all original targets exist.
+- [ ] Exercise absent sources, terminals, self-edges, equal targets,
+  unconditional helpers and cancellation on just one arm. Run the full
+  Lake build with examples and audits before starting C++.
+
+## Stage 3. C++ materializer
+
+Use supplied schedules and real graph construction. Keep the existing
+backend path active until the new one has passed differential testing.
+For C++ changes, run focused tests while iterating and
+`ninja -C build-debug all check` before completing each slice.
+
+### 3.1 Transfer representation and composition
+
+- [ ] Define the [schedule views](jit-register-allocation-materialization.md#allocator-output)
+  using program registers, abstract slots and class information. Supply
+  fixture schedules at all four transfer points without running allocation.
+- [ ] Implement the same ordered composition as Lean. Reuse the directed
+  cases from 1.3 and check exact order, normalization and class separation.
+
+### 3.2 Sequential copies
+
+- [ ] Port the resolver step and loop with linear searches and stable
+  removal. Preserve the three priorities, single substitution and
+  readiness update. Keep scratch roles abstract.
+- [ ] Run the 1.4 cases against exact copy lists. Check that a remaining
+  reader blocks a write and a load redirect can release it immediately.
+
+### 3.3 Materialized IR and verification
+
+- [ ] Add [`IRLevel::Materialized` and the three copy kinds](jit-register-allocation-materialization.md#materialized-instructions-and-verification).
+  Check typed attribute round trips, alignment and inline storage.
+- [ ] Extend [CFG verification](../src/jit/cfg_verifier.cpp). Test retained
+  local parameters, empty edge arguments and parameterless helpers.
+  Reject malformed copies, unavailable definitions and nonempty edge
+  arguments. Keep existing SSA checks at other levels.
+
+### 3.4 Block lowering and projection
+
+- [ ] Adapt the final instruction as the terminator. Apply the placement
+  table once per block, lower each class and emit GPR before SIMD.
+- [ ] Implement [fresh CFG projection](jit-register-allocation-materialization.md#assembling-the-emission-cfg)
+  with the production builder. Reuse originals and side exits, rebuild
+  branches with the ID overlay and append helpers in deterministic order.
+  Resolve scratch roles and frame slots from fixture configuration.
+- [ ] Check publication, normal and exception entries, parameter IDs,
+  `bytecode_state_order`, loop depths and overlay lookup. Empty and fully
+  cancelled schedules must still yield a fresh CFG.
+
+## Stage 4. Differential testing
+
+### 4.1 Shared fixtures and runners
+
+- [ ] Define one file format for allocated blocks, ordered phases and
+  projection inputs. Follow the [GC differential harness](../proofs/gc/differential-format.md).
+  Reject malformed inputs and run identical directed fixtures through
+  Lean and the production C++ builder.
+- [ ] Compare [complete assembled graphs](jit-register-allocation-materialization.md#differential-tests-for-the-materializer)
+  before layout. Derive helper identities independently of observed
+  targets. Check exact streams, branch identities, copy attributes and
+  resolved offsets against independent fixture expectations.
+
+### 4.2 Validate the comparator and run campaigns
+
+- [ ] Require rejection of every [single-output mutation](jit-register-allocation-materialization.md#negative-tests-for-the-differential-comparator).
+  Distinguish mismatches from runner failures.
+- [ ] Run the [directed cases](jit-register-allocation-materialization.md#differential-cases)
+  and bounded Hypothesis campaigns. Record commands, seeds and case counts.
+  Retain failing inputs and both outputs for replay. Resolve discrepancies
+  before connecting the production allocator.
+
+## Stage 5. VM integration
+
+### 5.1 Publish real schedules and occurrence assignments
+
+- [ ] Validate [two distinct scratch registers per class](jit-register-allocation-materialization.md#target-configuration)
+  at target configuration time. Move the insufficient-scratch regression
+  there and keep the successful all-stack cycle.
+- [ ] Publish [resolved transfers](jit-register-allocation-materialization.md#publishing-transfers-after-assignment)
+  after final assignment and edge reconciliation. Expose fixed operand
+  copies after regular transfers. Provide occurrence lookup for inputs,
+  results and temporaries, including effective fixed operands.
+- [ ] Extend the [allocator verifier](jit-register-allocation-materialization.md#allocator-verification).
+  Check native request coverage, aliases, reserved registers and slot class
+  consistency across entire sequences. Exercise real allocations through
+  the new builder, including spills at calls and duplicate edge arguments.
+
+### 5.2 Emission and observation
+
+- [ ] Make the [backend](../src/jit/aarch64_backend.cpp) own the allocation
+  result and any borrowed backing storage through emission. Share the frame
+  layout between occurrence lookup, copy projection and spill extent.
+- [ ] Adapt [AArch64 emission](jit-register-allocation-materialization.md#emitter-responsibilities)
+  to explicit copies and occurrence lookup. Check branch ID translation,
+  comparison fusion, fallthrough, side-exit binding and transition generation.
+- [ ] Wire [both observer callbacks](jit-register-allocation-materialization.md#compilation-observer)
+  and the dump tool. Verify callback order and resolve two uses of one
+  value in different locations. Exercise the complete path in focused
+  execution tests before switching normal compilation.
+
+### 5.3 Switch compilation and retire the old path
+
+- [ ] Switch normal compilation and migrate all in-repo callers and tests.
+  Run the [duplicate-edge regression](jit-allocation-materialization-script.md#required-duplicate-edge-alias-regressions)
+  through direct JIT compilation and actual tiered execution. Confirm
+  `x13 ← x6` preserves `x6` in the focused fixture. An interpreter-only
+  result does not cover the original abort.
+- [ ] Remove obsolete materializer rewrites, fixups and lookup plumbing.
+  Preserve the [transition emitter's](../src/jit/transition_program_emitter.cpp)
+  use of the shared parallel assignment resolver.
+- [ ] Repeat the Lake build and axiom audits, differential campaigns,
+  [production integration cases](jit-register-allocation-materialization.md#integration-tests-for-production-adapters)
+  and full Debug checks on the final tree. Record results and update
+  implementation status only after verification succeeds.
