@@ -3,6 +3,7 @@
 
 #include "memory/heap_constants.h"
 #include "memory/slab_allocator.h"
+#include <absl/container/flat_hash_map.h>
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
@@ -45,7 +46,8 @@ namespace cl
         SlabAllocator *try_take_cached_empty_slab_locked();
 
         mutable std::mutex pool_mutex;
-        std::deque<std::unique_ptr<SlabAllocator>> slabs;
+        absl::flat_hash_map<SlabAllocator *, std::unique_ptr<SlabAllocator>>
+            slabs;
         std::deque<SlabAllocator *> empty_slab_cache;
         size_t slab_size;
     };

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <utility>
 
 namespace cl
 {
@@ -17,20 +18,16 @@ namespace cl
             }
         }
 
-        return slabs
-            .emplace_front(std::make_unique<SlabAllocator>(mapping_size))
-            .get();
+        auto owned = std::make_unique<SlabAllocator>(mapping_size);
+        auto *slab = owned.get();
+        slabs.emplace(slab, std::move(owned));
+        return slab;
     }
 
     void SlabPool::erase_slab_locked(SlabAllocator *slab)
     {
-        auto it = std::find_if(
-            slabs.begin(), slabs.end(),
-            [slab](const std::unique_ptr<SlabAllocator> &owned_slab) {
-                return owned_slab.get() == slab;
-            });
-        assert(it != slabs.end());
-        slabs.erase(it);
+        [[maybe_unused]] size_t erased = slabs.erase(slab);
+        assert(erased == 1);
     }
 
     void SlabPool::cache_empty_slab_locked(SlabAllocator *slab)
@@ -77,7 +74,7 @@ namespace cl
     {
         const std::lock_guard<std::mutex> lock(pool_mutex);
         size_t total = 0;
-        for(const std::unique_ptr<SlabAllocator> &slab: slabs)
+        for(const auto &[slab, owner]: slabs)
         {
             total += slab->stable_allocated_slots_for_testing();
         }
@@ -89,7 +86,7 @@ namespace cl
     {
         const uintptr_t target = reinterpret_cast<uintptr_t>(address);
         const std::lock_guard<std::mutex> lock(pool_mutex);
-        for(const auto &slab: slabs)
+        for(const auto &[slab, owner]: slabs)
         {
             if(slab->is_initialized() &&
                target >= reinterpret_cast<uintptr_t>(slab->start()) &&

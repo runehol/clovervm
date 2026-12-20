@@ -40,7 +40,8 @@ until deinitialization. The pool serializes acquisition and return. Ordinary
 allocation within a current slab takes no pool lock.
 
 Before `return_empty_slab`, end collection participation and deinitialize
-the slab. The [pool](../src/memory/slab_pool.h) caches up to
+the slab. The [pool](../src/memory/slab_pool.h) indexes owned mappings by
+slab address for expected constant-time removal. The pool caches up to
 `4 * DefaultAllocationBudget / DefaultSlabSize` mappings of its configured
 slab size. At 64 KiB per slab, 256 empty slabs cover 16 MiB. Each live
 nursery separately keeps its reset cursor slab. The pool reuses the newest first and
