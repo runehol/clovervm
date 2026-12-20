@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Not started |
+| Implementation | Partial |
 | Scope | Allocated CFG fixtures and symbolic emission CFG results before layout |
 | Owning layers | Lean and C++ validate fixtures and serialize results. C++ checks projection invariants. Python compares the two results. |
 | Validated against | N/A |
@@ -20,6 +20,9 @@ Follow the [GC runner convention](../gc/differential-format.md#run-configuration
 On success, write one complete JSON result to stdout and exit zero. On
 failure, write a diagnostic to stderr, emit no result and exit nonzero.
 A failed runner cannot establish a match or a mismatch.
+
+The [Lean runner](README.md#materializer-differential-runner) is available.
+The C++ runner and Python comparator are planned.
 
 ## Input
 

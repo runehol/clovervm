@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "scratch": {
+    "gpr":  { "saved": 16, "temporary": 17 },
+    "simd": { "saved": 30, "temporary": 31 }
+  },
+  "stack_slots": [
+    { "kind": "spill_slot", "offset": -7 },
+    { "kind": "local_or_temporary", "offset": -2 }
+  ],
+  "blocks": [
+    {
+      "id": 0,
+      "entry": [
+        [["x0", "xstack0"], ["v0", "vstack1"]]
+      ],
+      "body": [
+        { "id": 0, "before": [] },
+        {
+          "id": 1,
+          "before": [
+            [["x2", "x0"]],
+            [["x3", "x2"]]
+          ]
+        }
+      ],
+      "terminator": {
+        "kind": "conditional_branch",
+        "id": 2,
+        "before": [],
+        "exit": [],
+        "true": {
+          "target": 1,
+          "transfers": [
+            [["x0", "x1"], ["x1", "x0"]]
+          ]
+        },
+        "false": { "target": 1, "transfers": [] }
+      }
+    },
+    {
+      "id": 1,
+      "entry": [],
+      "body": [],
+      "terminator": {
+        "kind": "unconditional_branch",
+        "id": 3,
+        "before": [],
+        "exit": [],
+        "target": 2,
+        "transfers": []
+      }
+    },
+    {
+      "id": 2,
+      "entry": [],
+      "body": [],
+      "terminator": { "kind": "terminal", "id": 4, "before": [] }
+    }
+  ]
+}

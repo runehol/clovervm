@@ -1,9 +1,26 @@
 name = "clover_jit"
 version = "0.1.0"
-defaultTargets = ["CloverJIT"]
+defaultTargets = ["CloverJIT", "materializer_lean", "materializer_format_tests", "materializer_runner_tests", "materializer_cli_tests"]
 
 [[lean_lib]]
 name = "CloverJIT"
 
 [leanOptions]
 warningAsError = true
+
+[[lean_exe]]
+name = "materializer_lean"
+root = "MaterializerMain"
+
+[[lean_exe]]
+name = "materializer_format_tests"
+root = "MaterializerFormatTests"
+
+[[lean_exe]]
+name = "materializer_runner_tests"
+root = "MaterializerRunnerTests"
+
+[[lean_exe]]
+name = "materializer_cli_tests"
+root = "MaterializerCliTests"
+needs = ["materializer_lean"]

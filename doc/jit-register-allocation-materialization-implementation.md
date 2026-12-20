@@ -286,8 +286,13 @@ graphs, including equal-target arms and a cancelled backedge.
 
 - [x] Define the [allocated CFG input and shared symbolic output](../proofs/jit/materializer-differential-format.md)
   with a matched example, following the [GC precedent](../proofs/gc/differential-format.md).
-- [ ] Decode and validate fixtures in Lean. Run `transformCFG`, enumerate
+- [x] Decode and validate fixtures in Lean. Run `transformCFG`, enumerate
   originals and helpers, and test exact output and malformed inputs.
+
+The [Lean runner and tests](../proofs/jit/README.md#materializer-differential-runner)
+passed the Lake build, axiom audit, format, exact-output and CLI checks.
+The [shared example](../tests/materializer_differential/fixtures/example.json)
+matches the documented input and output pair.
 
 ### 4.1b C++ runner
 

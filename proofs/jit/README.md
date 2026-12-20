@@ -20,6 +20,31 @@ The default target checks the model, examples, proofs and axiom audit
 with warnings treated as errors. The project uses only the bundled Lean libraries and builds
 independently of the VM.
 
+## Materializer differential runner
+
+From `proofs/jit`, run the [example](../../tests/materializer_differential/fixtures/example.json)
+or any fixture in the [v1 format](materializer-differential-format.md).
+
+```sh
+lake exe materializer_lean ../../tests/materializer_differential/fixtures/example.json
+```
+
+The runner writes a single symbolic CFG to stdout. On failure it writes
+a diagnostic to stderr and exits nonzero. The default build compiles the
+runner and its tests. Run the tests separately from the same directory.
+
+```sh
+lake exe materializer_format_tests
+lake exe materializer_runner_tests
+lake exe materializer_cli_tests
+```
+
+The [decoder](CloverJIT/MaterializerDifferential/Format.lean) checks the
+fixture configuration, constructs typed transfers, and uses `schedule`
+to validate stack classes. The [runner](CloverJIT/MaterializerDifferential/Runner.lean)
+calls `transformCFG` and serializes the original and helper lookups.
+The JSON adapters are outside the proof and axiom audit.
+
 ## Transfer model
 
 [Transfer.lean](CloverJIT/Transfer.lean) defines a parallel phase as a
