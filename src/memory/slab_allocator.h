@@ -19,6 +19,13 @@ namespace cl
         Stable,
     };
 
+    enum class EvacuationSourceKind : uint8_t
+    {
+        None,
+        Young,
+        Old,
+    };
+
     enum class StableSlabOccupancy
     {
         Full,
@@ -101,6 +108,18 @@ namespace cl
 
         // The caller has retired the object before releasing its slot.
         void stable_release_slot(char *slot);
+
+        EvacuationSourceKind evacuation_source() const
+        {
+            return evacuation_source_;
+        }
+        void begin_evacuation(EvacuationSourceKind source);
+        void end_evacuation()
+        {
+            assert(mode_ == SlabMode::Bump);
+            assert(evacuation_source_ != EvacuationSourceKind::None);
+            evacuation_source_ = EvacuationSourceKind::None;
+        }
 
         void stable_begin_collection();
         void stable_end_collection()
@@ -210,6 +229,7 @@ namespace cl
         SlabBitmap bitmap;
         SlabMode mode_ = SlabMode::Uninitialized;
         bool participating_in_collection = false;
+        EvacuationSourceKind evacuation_source_ = EvacuationSourceKind::None;
         size_t stable_stride = 0;
         size_t stable_slot_count = 0;
         size_t stable_word_count = 0;

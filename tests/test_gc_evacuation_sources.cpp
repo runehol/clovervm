@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 using namespace cl;
@@ -51,21 +52,34 @@ namespace
     }
 }  // namespace
 
-TEST(GCEvacuationSources, CopiedIndexRetainsSelectedSlabSnapshot)
+static_assert(!std::is_copy_constructible_v<EvacuationSources>);
+static_assert(!std::is_copy_assignable_v<EvacuationSources>);
+
+TEST(GCEvacuationSources, ClearsAllSourceFlagsOnScopeExit)
 {
     SlabPool pool;
-    BumpHeap source(pool, value_collectible_ptr_tag);
-    BumpHeap outside(pool, value_collectible_ptr_tag);
-    auto *collected = make_header(source, HeapGenerationState::Young);
-    auto *uncollected = make_header(outside, HeapGenerationState::Young);
-    std::array spaces{EvacuationSource{&source, HeapGenerationState::Young}};
-    auto copy = [&] {
-        EvacuationSources original(spaces);
-        return EvacuationSources(original);
-    }();
-
-    EXPECT_TRUE(copy.contains(collected));
-    EXPECT_FALSE(copy.contains(uncollected));
+    BumpHeap young(pool, value_collectible_ptr_tag);
+    BumpHeap old(pool, value_collectible_ptr_tag);
+    auto *small = make_header(young, HeapGenerationState::Young);
+    auto *large =
+        make_header(old, HeapGenerationState::Old, DefaultSlabSize + 1);
+    std::array spaces{EvacuationSource{&young, HeapGenerationState::Young},
+                      EvacuationSource{&old, HeapGenerationState::Old}};
+    {
+        EvacuationSources selected(spaces);
+        EXPECT_TRUE(selected.contains(small));
+        EXPECT_TRUE(selected.contains(large));
+        young.visit_slabs([](const SlabAllocator &slab) {
+            EXPECT_EQ(EvacuationSourceKind::Young, slab.evacuation_source());
+        });
+        old.visit_slabs([](const SlabAllocator &slab) {
+            EXPECT_EQ(EvacuationSourceKind::Old, slab.evacuation_source());
+        });
+    }
+    for(auto *heap: {&young, &old})
+        heap->visit_slabs([](const SlabAllocator &slab) {
+            EXPECT_EQ(EvacuationSourceKind::None, slab.evacuation_source());
+        });
 }
 
 TEST(GCEvacuationSources, MinorRoutingAppendsToExistingDestinations)
@@ -152,7 +166,6 @@ TEST(GCEvacuationSources, FullRoutingRetainsFreshOldAndExistingNonMovingStorage)
             expect_disjoint_mappings(*source, non_moving);
         }
         expect_disjoint_mappings(next_old, non_moving);
-        // The containment index dies before its borrowed source mappings.
     }
     for(HeapObject *survivor: survivors)
     {
@@ -172,8 +185,10 @@ TEST(GCEvacuationSources, EmptySelectionAndEmptySpaceContainNoObjects)
     BumpHeap outside(pool, value_collectible_ptr_tag);
     HeapObject *object = make_header(outside, HeapGenerationState::Old);
     empty.release_slabs();
-    EvacuationSources no_sources(std::span<const EvacuationSource>{});
-    EXPECT_FALSE(no_sources.contains(object));
+    {
+        EvacuationSources no_sources(std::span<const EvacuationSource>{});
+        EXPECT_FALSE(no_sources.contains(object));
+    }
     std::array selected{EvacuationSource{&empty, HeapGenerationState::Young}};
     EvacuationSources empty_source(selected);
     EXPECT_FALSE(empty_source.contains(object));
@@ -198,12 +213,13 @@ TEST(GCEvacuationSources, ContainsSelectedInputsButNotSameGenerationCopies)
     std::array full_spaces{
         EvacuationSource{&old, HeapGenerationState::Old},
         EvacuationSource{&nursery, HeapGenerationState::Young}};
-    EvacuationSources minor(young_spaces);
+    {
+        EvacuationSources minor(young_spaces);
+        EXPECT_TRUE(minor.contains(young));
+        EXPECT_FALSE(minor.contains(old_object));
+        EXPECT_FALSE(minor.contains(remembered));
+    }
     EvacuationSources full(full_spaces);
-
-    EXPECT_TRUE(minor.contains(young));
-    EXPECT_FALSE(minor.contains(old_object));
-    EXPECT_FALSE(minor.contains(remembered));
     EXPECT_TRUE(full.contains(young));
     EXPECT_TRUE(full.contains(old_object));
     EXPECT_TRUE(full.contains(remembered));
@@ -216,7 +232,6 @@ TEST(GCEvacuationSources, ContainsSelectedInputsButNotSameGenerationCopies)
     {
         auto *copy = make_header(destination, HeapGenerationState::Old,
                                  DefaultSlabSize + 1);
-        EXPECT_FALSE(minor.contains(copy));
         EXPECT_FALSE(full.contains(copy));
     }
 }
@@ -341,10 +356,12 @@ TEST(GCEvacuationSourcesDeathTest,
     std::array young_spaces{
         EvacuationSource{&space, HeapGenerationState::Young}};
     std::array old_spaces{EvacuationSource{&space, HeapGenerationState::Old}};
+    {
+        EvacuationSources old_selection(old_spaces);
+        EXPECT_DEATH((void)old_selection.contains(young),
+                     "generation does not match");
+    }
     EvacuationSources young_selection(young_spaces);
-    EvacuationSources old_selection(old_spaces);
-    EXPECT_DEATH((void)old_selection.contains(young),
-                 "generation does not match");
     EXPECT_DEATH((void)young_selection.contains(old),
                  "generation does not match");
     EXPECT_DEATH((void)young_selection.contains(remembered),

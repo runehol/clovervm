@@ -840,7 +840,7 @@ namespace cl
             selected.sweep(gc::destroy_stable_object);
         }
 
-        // The index and all borrows of the source mappings are gone.
+        // The source flags are clear and all source borrows have ended.
         // Size the spare destination before returning the source slabs.
         slab_pool.set_full_collection_cache_target(
             next_old.ordinary_slab_count());

@@ -86,10 +86,10 @@ heaps charge neither. A minor resets only nursery pressure. A full
 collection resets both. Cursor advances within a slab incur no charge.
 See [pressure accounting](generational-copying-gc-implementation.md#pressure-accounting-and-collection-statistics).
 
-The collector selects moving inputs by building a collection-local
-[page index](../src/gc/evacuation_sources.cpp) from the chosen bump heaps.
-The caller supplies each source generation. Destination heaps stay outside
-the index, even when they contain objects of the same generation.
+The [evacuation guard](../src/gc/evacuation_sources.cpp) marks each selected
+bump slab with its source generation. Destination slabs remain unmarked,
+even when they contain objects of the same generation. The guard clears
+the marks before any source heap is reset or released.
 
 Worklist evacuation discovers objects through roots and references. The moving
 allocation path can therefore omit per-object occupancy updates. Once evacuation

@@ -1,7 +1,6 @@
 #include "gc/evacuation_sources.h"
 
 #include "memory/bump_heap.h"
-#include "memory/heap_constants.h"
 #include "memory/slab_allocator.h"
 #include "runtime/fatal.h"
 
@@ -9,18 +8,10 @@
 
 namespace cl::gc
 {
-    namespace
-    {
-        uintptr_t page_key(const void *address)
-        {
-            return reinterpret_cast<uintptr_t>(address) >>
-                   SlabLookupGranuleShift;
-        }
-    }  // namespace
-
     EvacuationSources::EvacuationSources(
         std::span<const EvacuationSource> sources) noexcept
     {
+        heaps_.reserve(sources.size());
         for(const EvacuationSource &source: sources)
         {
             if(source.space == nullptr)
@@ -32,26 +23,27 @@ namespace cl::gc
             {
                 fatal("evacuation space generation must be Young or Old");
             }
-            source.space->visit_slabs([&](const SlabAllocator &slab) {
-                uintptr_t first_page = page_key(slab.start());
-                uintptr_t last_page = page_key(slab.end() - 1);
-                PageEntry entry{&slab, source.generation};
-                for(uintptr_t page = first_page; page <= last_page; ++page)
-                {
-                    if(!pages_.emplace(page, entry).second)
-                    {
-                        fatal("evacuation space mappings overlap");
-                    }
-                }
-            });
+            auto kind = source.generation == HeapGenerationState::Young
+                            ? EvacuationSourceKind::Young
+                            : EvacuationSourceKind::Old;
+            heaps_.push_back(source.space);
+            source.space->visit_slabs(
+                [kind](SlabAllocator &slab) { slab.begin_evacuation(kind); });
         }
+    }
+
+    EvacuationSources::~EvacuationSources()
+    {
+        for(BumpHeap *heap: heaps_)
+            heap->visit_slabs(
+                [](SlabAllocator &slab) { slab.end_evacuation(); });
     }
 
     bool EvacuationSources::contains(const HeapObject *object) const noexcept
     {
         assert(object != nullptr);
-        auto page = pages_.find(page_key(object));
-        if(page == pages_.end())
+        auto kind = SlabAllocator::from_object(object)->evacuation_source();
+        if(kind == EvacuationSourceKind::None)
         {
             return false;
         }
@@ -61,7 +53,7 @@ namespace cl::gc
         }
         HeapGenerationState generation = object->generation_state();
         bool matches =
-            page->second.generation == HeapGenerationState::Young
+            kind == EvacuationSourceKind::Young
                 ? generation == HeapGenerationState::Young
                 : generation == HeapGenerationState::Old ||
                       generation == HeapGenerationState::OldRemembered;

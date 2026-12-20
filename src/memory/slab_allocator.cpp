@@ -211,9 +211,19 @@ namespace cl
         return allocated;
     }
 
+    void SlabAllocator::begin_evacuation(EvacuationSourceKind source)
+    {
+        assert(mode_ == SlabMode::Bump);
+        assert(source != EvacuationSourceKind::None);
+        if(evacuation_source_ != EvacuationSourceKind::None)
+            fatal("evacuation space mappings overlap");
+        evacuation_source_ = source;
+    }
+
     void SlabAllocator::bump_deinitialize()
     {
         assert(mode_ == SlabMode::Bump);
+        assert(evacuation_source_ == EvacuationSourceKind::None);
         curr_ptr = nullptr;
         allocation_end_ptr = nullptr;
         first_slot = nullptr;
