@@ -28,20 +28,20 @@ namespace cl
         uint32_t static_reference_count;
         uint64_t value_offset_words;
         uint32_t additional_reference_count;
+        uint32_t count_multiplier;
         void (*visit_weak_units)(HeapObject *, WeakUnitVisitor);
 
         static constexpr ReferenceDescriptor
         static_span(uint64_t value_offset_words, uint32_t reference_count)
         {
             return ReferenceDescriptor{
-                ReferenceKind::StaticSpan, false, 0,      reference_count,
-                value_offset_words,        0,     nullptr};
+                ReferenceKind::StaticSpan, false, 0, reference_count,
+                value_offset_words,        0,     1, nullptr};
         }
 
-        static constexpr ReferenceDescriptor
-        dynamic_smi_span(uint16_t count_offset_words,
-                         uint64_t value_offset_words,
-                         uint32_t additional_reference_count)
+        static constexpr ReferenceDescriptor dynamic_smi_span(
+            uint16_t count_offset_words, uint64_t value_offset_words,
+            uint32_t additional_reference_count, uint32_t count_multiplier = 1)
         {
             return ReferenceDescriptor{ReferenceKind::DynamicSmiSpan,
                                        false,
@@ -49,6 +49,7 @@ namespace cl
                                        0,
                                        value_offset_words,
                                        additional_reference_count,
+                                       count_multiplier,
                                        nullptr};
         }
 
@@ -62,13 +63,14 @@ namespace cl
                                        0,
                                        value_offset_words,
                                        additional_reference_count,
+                                       1,
                                        nullptr};
         }
 
         static constexpr ReferenceDescriptor custom()
         {
             return ReferenceDescriptor{
-                ReferenceKind::Custom, false, 0, 0, 0, 0, nullptr};
+                ReferenceKind::Custom, false, 0, 0, 0, 0, 1, nullptr};
         }
     };
 
@@ -120,7 +122,8 @@ namespace cl
                     assert(dynamic_count >= 0);
                     return OrdinaryReferenceSpan{
                         descriptor.value_offset_words,
-                        static_cast<uint64_t>(dynamic_count) +
+                        static_cast<uint64_t>(dynamic_count) *
+                                descriptor.count_multiplier +
                             descriptor.additional_reference_count};
                 }
             case ReferenceKind::DynamicPropertyCountSpan:
@@ -231,7 +234,8 @@ namespace cl
                     return ReferenceDescriptor::dynamic_smi_span(
                         T::native_value_count_offset_in_words(),
                         T::native_value_offset_in_words(),
-                        T::native_additional_reference_count());
+                        T::native_additional_reference_count(),
+                        T::native_count_multiplier);
                 }
                 else if constexpr(T::native_reference_kind ==
                                   ReferenceKind::DynamicPropertyCountSpan)
@@ -321,8 +325,9 @@ namespace cl
             {
                 case ReferenceKind::Custom:
                     return descriptor.has_custom_strong_slots;
-                case ReferenceKind::StaticSpan:
                 case ReferenceKind::DynamicSmiSpan:
+                    return descriptor.count_multiplier != 0;
+                case ReferenceKind::StaticSpan:
                 case ReferenceKind::DynamicPropertyCountSpan:
                     return true;
             }
