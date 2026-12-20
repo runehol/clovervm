@@ -1707,3 +1707,18 @@ static void BM_Havlak(benchmark::State &state)
                                  0);
 }
 BENCHMARK(BM_Havlak);
+
+static void BM_Raytrace(benchmark::State &state)
+{
+    try
+    {
+        benchmark_cpp::validate_raytrace();
+        run_workload_comparison_case(state, "benchmark/workloads/raytrace.py",
+                                     100, 0, benchmark_cpp::raytrace_run);
+    }
+    catch(const std::exception &err)
+    {
+        state.SkipWithError(err.what());
+    }
+}
+BENCHMARK(BM_Raytrace);
