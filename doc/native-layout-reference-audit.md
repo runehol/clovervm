@@ -54,7 +54,8 @@ owner scanner must not recursively enumerate them.
 | `Float` | No additional edges | Double payload is native data. NaNs use a canonical address-independent hash. |
 | `Cell` | Current value | An empty cell holds the `not_present` sentinel |
 | `Function` | Code object, name, qualified name, module, optional defaults tuple, docstring and closure tuple | The closure tuple owns its cells. Copied call-signature metadata is scalar. |
-| `Dict` | Hash-table and entry-array backing handles | Hash-table indices are raw; entry backing contains key/value and SMI hash cells. Relocation must preserve hash/identity invariants |
+| `Dict` | One `DictBacking` handle | Bucket offset is relative to the movable backing |
+| `DictBacking` | Three cells per initialized entry | Raw buckets follow entry capacity and are copied without tracing |
 | `SlotDict` | Target object | Iterator helpers are transient, not heap fields |
 | `IOBaseObject` | No additional heap edges | Base-closed flag is bool |
 | `BufferedIOBaseObject` | Inherited IOBase cells only | No additional native resource state |

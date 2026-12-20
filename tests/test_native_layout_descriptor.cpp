@@ -104,6 +104,8 @@ namespace
                   descriptor.references.static_reference_count);
         EXPECT_EQ(references.value_offset_words,
                   descriptor.references.value_offset_words);
+        EXPECT_EQ(references.count_multiplier,
+                  descriptor.references.count_multiplier);
         EXPECT_EQ(references.additional_reference_count,
                   descriptor.references.additional_reference_count);
         EXPECT_EQ(detail::native_destroy_function<T>(), descriptor.destroy);
@@ -214,6 +216,44 @@ TEST(NativeLayoutDescriptor, LayoutInfoRawBackingCopiesAllReservedBytes)
     ASSERT_TRUE(info.strong_span.has_value());
     EXPECT_EQ(0u, info.strong_span->value_count);
     EXPECT_EQ(42u, array[0]);
+}
+
+TEST(NativeLayoutDescriptor,
+     DictBackingCopiesBucketsButTracesOnlyInitializedEntries)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation_scope(thread);
+    StackHeapRoot<Dict> dict(thread, thread->make_object_raw<Dict>(thread));
+    StackRoot<TValue<String>> key(thread,
+                                  thread->make_object_value<String>(L"key"));
+    HeapObject *storage = nullptr;
+    visit_strong_reference_slots(dict.get(), [&](HeapReferenceSlot slot) {
+        auto *target = slot.load_pointer();
+        if(target && target->native_layout_id() == NativeLayoutId::DictBacking)
+            storage = target;
+    });
+    ASSERT_NE(nullptr, storage);
+    auto check = [&](size_t count) {
+        auto info = native_layout_info(storage);
+        EXPECT_EQ(DictBacking::allocation_size_for(16), info.allocated_size);
+        EXPECT_EQ(info.allocated_size, info.copy_size);
+        ASSERT_TRUE(info.strong_span.has_value());
+        EXPECT_EQ(3 * count, info.strong_span->value_count);
+        size_t visited = 0;
+        visit_strong_reference_slots(storage,
+                                     [&](HeapReferenceSlot) { ++visited; });
+        EXPECT_EQ(3 * count, visited);
+    };
+    check(0);
+    dict->string_keyed_insert(thread, key.value(), Value::from_smi(1));
+    check(1);
+    EXPECT_EQ(Value::None(), dict->string_keyed_delete(thread, key.value()));
+    check(1);
+    dict->string_keyed_insert(thread, key.value(), Value::from_smi(2));
+    check(2);
+    dict->clear();
+    check(0);
 }
 
 TEST(NativeLayoutDescriptor, LayoutInfoEmptyRawBackingPreservesItsFullExtent)
@@ -1474,6 +1514,20 @@ TEST(NativeLayoutDescriptor, RawArrayBackingNativeObjectSizeUsesStorageBytes)
 
     EXPECT_EQ(RawArrayBacking::allocation_size_for(27),
               object_size_in_bytes(backing));
+}
+
+TEST(NativeLayoutDescriptor, ScaledSpanCountsRecordsBeforeAddingFixedCells)
+{
+    ValueArrayBacking backing(2);
+    auto descriptor = ReferenceDescriptor::dynamic_smi_span(
+        ValueArrayBacking::native_value_count_offset_in_words(),
+        ValueArrayBacking::native_value_offset_in_words(), 1, 3);
+    auto span = resolve_ordinary_reference_span(&backing, descriptor);
+    ASSERT_TRUE(span.has_value());
+    EXPECT_EQ(7u, span->value_count);
+    descriptor.count_multiplier = 0;
+    EXPECT_FALSE(native_layout_descriptor_detail::reference_descriptor_is_valid(
+        descriptor));
 }
 
 TEST(NativeLayoutDescriptor, ValueArrayBackingUsesDynamicSmiReferenceDescriptor)

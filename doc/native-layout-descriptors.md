@@ -157,13 +157,15 @@ Dynamic spans use one of two count sources:
 The scanner computes the span length in cells.
 
 ```cpp
-dynamic_count + additional_reference_count
+dynamic_count * count_multiplier + additional_reference_count
 ```
 
-The dynamic count is already normalized to the number of `Value` cells visited
-by the scanner. There is no per-layout scale factor in reclamation. Backing
-records that store arrays of structs must store the physical `Value` cell count,
-not the number of logical elements.
+The multiplier defaults to one. A scaled SMI span can count initialized records
+instead of individual cells. `DictBacking` stores the entry count and uses a
+multiplier of three for each key, value and tagged hash. Deleted entries retain
+their position with cleared cells until compaction. The scanner skips spare
+entry capacity and the trailing raw buckets. A moving copy includes the buckets,
+so its extent is the full allocation.
 
 For `Instance`, the property slot count is the initialized inline-slot prefix.
 Unused inline capacity remains uninitialized. The instance's current `Shape`
@@ -234,7 +236,7 @@ below remain a later representation change.
 The current descriptors establish the expected distribution:
 
 - most layouts have a static object size and static strong span;
-- `Tuple`, `ValueArrayBacking`, and `WeakValidityCellArrayBacking` read a dynamic count
+- `Tuple`, `ValueArrayBacking`, and `DictBacking` read a dynamic count
   from an SMI field;
 - `Instance` uses its shape for allocated capacity and
   `property_slot_count` for its initialized inline prefix and reference count;
@@ -561,6 +563,8 @@ CL_DECLARE_STATIC_VALUE_SPAN(type, first_value_member, count_expr)
 CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(type, base_type, own_count_expr)
 CL_DECLARE_DYNAMIC_SMI_VALUE_SPAN(type, count_member, first_value_member,
                                   additional_reference_count_expr)
+CL_DECLARE_SCALED_SMI_VALUE_SPAN(type, count_member, first_value_member,
+                                 additional_reference_count_expr, multiplier)
 CL_DECLARE_DYNAMIC_SMI_VALUE_SPAN_EXTENDS(type, base_type, count_member,
                                           own_additional_reference_count_expr)
 CL_DECLARE_DYNAMIC_PROPERTY_COUNT_VALUE_SPAN(type, first_value_member,
@@ -622,7 +626,7 @@ The registered native layouts currently include:
   `TupleIterator`, `ListIterator`, `ExceptionObject`, `StopIterationObject`,
   `Function`, `Dict`, `String`, `Instance`, `CodeObject`, `ClassObject`
 - internal heap records: `ValidityCell`, `Scope`, `Shape`, `OverflowSlots`,
-  `RawArrayBacking`, `ValueArrayBacking`, `WeakValidityCellArrayBacking`, `HandleChunk`
+  `RawArrayBacking`, `ValueArrayBacking`, `DictBacking`, `WeakValidityCellArrayBacking`, `HandleChunk`
 
 `NativeLayoutId::TestOnly` is intentionally allowed to remain invalid while the
 remaining test-only uses are parked.
@@ -643,6 +647,7 @@ mechanics; the registry remains the exhaustive source of registered IDs.
 | `StopIterationObject` | `StaticSpan` via `ExceptionObject` | static |
 | `Function` | `StaticSpan` via `InlineSlotObject` | static |
 | `Dict` | `StaticSpan` | static |
+| `DictBacking` | `DynamicSmiSpan` with three cells per initialized entry | custom from bucket count |
 | `String` | `StaticSpan` | custom from character count |
 | `Instance` | `DynamicPropertyCountSpan` via `InlineSlotObject` | custom from shape inline capacity |
 | `CodeObject` | `Custom` | static |

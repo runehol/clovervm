@@ -67,6 +67,14 @@ namespace cl
 
 #define CL_DECLARE_DYNAMIC_SMI_VALUE_SPAN(                                     \
     type, count_member, first_value_member, additional_reference_count_expr)   \
+    CL_DECLARE_SCALED_SMI_VALUE_SPAN(type, count_member, first_value_member,   \
+                                     additional_reference_count_expr, 1)
+
+#define CL_DECLARE_SCALED_SMI_VALUE_SPAN(                                      \
+    type, count_member, first_value_member, additional_reference_count_expr,   \
+    multiplier)                                                                \
+    static constexpr uint32_t native_count_multiplier = multiplier;            \
+    static_assert(native_count_multiplier > 0);                                \
     static constexpr ReferenceKind native_reference_kind =                     \
         ReferenceKind::DynamicSmiSpan;                                         \
     static constexpr uint32_t native_value_count_offset_in_words()             \
@@ -93,6 +101,7 @@ namespace cl
                       ReferenceKind::StaticSpan,                               \
                   "Dynamic inherited native value spans require a static "     \
                   "base span");                                                \
+    static constexpr uint32_t native_count_multiplier = 1;                     \
     static constexpr ReferenceKind native_reference_kind =                     \
         ReferenceKind::DynamicSmiSpan;                                         \
     static constexpr uint32_t native_value_count_offset_in_words()             \

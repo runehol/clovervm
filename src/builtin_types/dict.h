@@ -1,12 +1,19 @@
 #ifndef CL_DICT_H
 #define CL_DICT_H
 
+#include "gc/write_barrier.h"
 #include "memory/root.h"
 #include "object_model/builtin_class_registry.h"
 #include "object_model/object.h"
 #include "object_model/typed_value.h"
-#include "object_model/vm_array.h"
+#include "runtime/fatal.h"
+#include <algorithm>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <span>
+#include <type_traits>
 
 namespace cl
 {
@@ -19,12 +26,12 @@ namespace cl
     class Tuple;
     struct TrustedDictBytecodeAccess;
 
-    class Dict : public Object
+    // Only the initialized entry prefix is traced. The raw bucket indices
+    // follow the entire entry capacity and must move with the backing.
+    class DictBacking : public HeapObject
     {
-    private:
-        friend struct DictStorageLayoutAssertions;
+        friend class Dict;
         friend struct TrustedDictBytecodeAccess;
-
         class Entry
         {
         public:
@@ -43,6 +50,79 @@ namespace cl
                 hash = TValue<SMI>::from_smi(0);
             }
         };
+
+        static_assert(sizeof(Entry) == 3 * sizeof(Value));
+        static_assert(std::is_trivially_copyable_v<Entry>);
+        static constexpr int32_t empty_bucket = -1;
+        static constexpr uint32_t capacity_for(uint32_t count)
+        {
+            return count - count / 4;
+        }
+
+        Member<TValue<SMI>> entry_count;
+        uint32_t entry_capacity;
+        uint32_t bucket_count;
+        alignas(Entry) std::byte storage[sizeof(Entry)];
+
+        Entry *entries() { return reinterpret_cast<Entry *>(storage); }
+        size_t buckets_offset() const
+        {
+            return CL_OFFSETOF(DictBacking, storage) +
+                   sizeof(Entry) * entry_capacity;
+        }
+        int32_t *buckets(size_t offset)
+        {
+            assert(offset == buckets_offset());
+            return reinterpret_cast<int32_t *>(
+                reinterpret_cast<std::byte *>(this) + offset);
+        }
+        size_t size() const
+        {
+            return static_cast<size_t>(entry_count.extract());
+        }
+        void append(Value key, Value value, TValue<SMI> hash)
+        {
+            size_t idx = size();
+            assert(idx < entry_capacity);
+            std::construct_at(entries() + idx, key, value, hash);
+            entry_count = TValue<SMI>::from_smi(idx + 1);
+        }
+
+    public:
+        static constexpr NativeLayoutId native_layout =
+            NativeLayoutId::DictBacking;
+        explicit DictBacking(uint32_t count)
+            : HeapObject(native_layout), entry_count(TValue<SMI>::from_smi(0)),
+              entry_capacity(capacity_for(count)), bucket_count(count)
+        {
+            std::fill_n(buckets(buckets_offset()), count, empty_bucket);
+        }
+        static size_t allocation_size_for(uint32_t count)
+        {
+            static_assert(sizeof(size_t) == 8);
+            if(unlikely(count < 4 || !std::has_single_bit(count)))
+                fatal("Invalid dictionary bucket count");
+            return CL_OFFSETOF(DictBacking, storage) +
+                   sizeof(Entry) * capacity_for(count) +
+                   sizeof(int32_t) * count;
+        }
+        static size_t object_size_in_bytes(const DictBacking *backing)
+        {
+            return allocation_size_for(backing->bucket_count);
+        }
+        CL_DECLARE_SCALED_SMI_VALUE_SPAN(DictBacking, entry_count, storage, 0,
+                                         3);
+        CL_DECLARE_CUSTOM_OBJECT_SIZE(DictBacking,
+                                      DictBacking::object_size_in_bytes);
+    };
+
+    class Dict : public Object
+    {
+    private:
+        friend struct DictStorageLayoutAssertions;
+        friend struct TrustedDictBytecodeAccess;
+
+        using Entry = DictBacking::Entry;
 
     public:
         static constexpr uint32_t kPredefinedInlineSlotCount = 0;
@@ -161,7 +241,7 @@ namespace cl
 
         Iterator begin() const;
         Iterator end() const;
-        size_t entry_storage_size() const { return entries.size(); }
+        size_t entry_storage_size() const { return backing->size(); }
         bool entry_at(size_t idx, EntryView &out) const;
 
         void clear();
@@ -207,17 +287,18 @@ namespace cl
                                    TValue<String> key) const;
 
     private:
-        constexpr static uint32_t max_load_nom = 3;
-        constexpr static uint32_t max_load_denom = 4;
         constexpr static int32_t tombstone = -2;
-        constexpr static int32_t not_present = -1;
-        constexpr static size_t min_table_size = 16;
+        constexpr static int32_t not_present = DictBacking::empty_bucket;
+        constexpr static uint32_t min_table_size = 16;
 
         NOINLINE void insert_hashed(ThreadState *thread, TValue<String> key,
                                     Value value, TValue<SMI> hash);
-        NOINLINE void insert_hashed_slow(ThreadState *thread,
-                                         TValue<String> key, Value value,
-                                         TValue<SMI> hash);
+        NOINLINE void insert_colliding(ThreadState *thread, TValue<String> key,
+                                       Value value, TValue<SMI> hash);
+
+        NOINLINE void insert_absent(ThreadState *thread, TValue<String> key,
+                                    Value value, TValue<SMI> hash,
+                                    int32_t *bucket);
 
         const int32_t *find_entry(ThreadState *thread,
                                   TValue<String> key) const;
@@ -240,13 +321,12 @@ namespace cl
         Probe probe_start(TValue<SMI> hash) const
         {
             return Probe{hash,
-                         static_cast<uint64_t>(hash.extract()) &
-                             (hash_table.size() - 1),
-                         -1, table_generation_};
+                         static_cast<uint64_t>(hash.extract()) & hash_mask, -1,
+                         table_generation_};
         }
         void probe_advance(Probe &probe) const
         {
-            probe.hash_idx = (probe.hash_idx + 1) & (hash_table.size() - 1);
+            probe.hash_idx = (probe.hash_idx + 1) & hash_mask;
         }
         void probe_record_tombstone(Probe &probe, int32_t entry_status) const
         {
@@ -264,7 +344,7 @@ namespace cl
         bool probe_recorded_tombstone_still_available(const Probe &probe) const
         {
             return probe.first_tombstone_idx >= 0 &&
-                   hash_table[static_cast<size_t>(probe.first_tombstone_idx)] ==
+                   buckets()[static_cast<size_t>(probe.first_tombstone_idx)] ==
                        tombstone;
         }
         size_t probe_write_slot(const Probe &probe) const
@@ -275,27 +355,31 @@ namespace cl
             }
             return probe.hash_idx;
         }
-        void write_new_at_slot(ThreadState *thread, size_t hash_idx,
+        void write_new_at_slot(ThreadState *thread, int32_t &bucket,
                                TValue<SMI> hash, Value key, Value value)
         {
-            int32_t idx = static_cast<int32_t>(entries.size());
-            hash_table[hash_idx] = idx;
-            entries.emplace_back(thread, this, key, value, hash);
+            int32_t idx = static_cast<int32_t>(backing->size());
+            ensure_write_barrier(thread, backing.extract());
+            backing->append(key, value, hash);
+            bucket = idx;
             ++n_valid_entries;
         }
         [[nodiscard]] bool try_write_existing(int32_t entry_idx, Value value)
         {
             assert(entry_idx >= 0 &&
-                   static_cast<size_t>(entry_idx) < entries.size());
-            assert(entries[entry_idx].valid());
-            return entries.try_write_value_member(
-                static_cast<size_t>(entry_idx), &Entry::value, value);
+                   static_cast<size_t>(entry_idx) < backing->size());
+            Entry &entry = entries()[entry_idx];
+            assert(entry.valid());
+            if(needs_write_barrier(backing.extract(), value))
+                return false;
+            entry.value = value;
+            return true;
         }
-        void write_existing_slow(ThreadState *thread, int32_t entry_idx,
-                                 Value value)
+        NOINLINE void write_existing_slow(ThreadState *thread,
+                                          int32_t entry_idx, Value value)
         {
-            entries.write_value_member_slow(
-                thread, static_cast<size_t>(entry_idx), &Entry::value, value);
+            ensure_write_barrier(thread, backing.extract());
+            entries()[entry_idx].value = value;
         }
         void write_existing(ThreadState *thread, int32_t entry_idx, Value value)
         {
@@ -307,21 +391,21 @@ namespace cl
         {
             resize_general_if_needed(thread);
             uint64_t raw_hash = hash.extract();
-            size_t hash_idx = raw_hash & (hash_table.size() - 1);
-            while(hash_table[hash_idx] != not_present)
+            size_t hash_idx = raw_hash & hash_mask;
+            int32_t *indices = buckets();
+            while(indices[hash_idx] != not_present)
             {
-                hash_idx = (hash_idx + 1) & (hash_table.size() - 1);
+                hash_idx = (hash_idx + 1) & hash_mask;
             }
-            write_new_at_slot(thread, hash_idx, hash, key, value);
+            write_new_at_slot(thread, indices[hash_idx], hash, key, value);
         }
         void delete_entry_at_slot(ThreadState *thread, size_t hash_idx)
         {
-            int32_t entry_idx = hash_table[hash_idx];
+            int32_t &bucket = buckets()[hash_idx];
+            int32_t entry_idx = bucket;
             assert(entry_idx >= 0);
-            entries.set(thread, entry_idx,
-                        Entry(Value::not_present(), Value::None(),
-                              TValue<SMI>::from_smi(0)));
-            hash_table[hash_idx] = tombstone;
+            entries()[entry_idx].invalidate();
+            bucket = tombstone;
             --n_valid_entries;
         }
         void resize_general_if_needed(ThreadState *thread)
@@ -333,8 +417,7 @@ namespace cl
         }
         bool needs_resize_for_insert() const
         {
-            return entries.size() >
-                   hash_table.size() * max_load_nom / max_load_denom;
+            return backing->size() == backing->entry_capacity;
         }
         bool entry_still_matches(TValue<SMI> generation, size_t hash_idx,
                                  int32_t entry_idx, Value candidate_key) const
@@ -343,17 +426,17 @@ namespace cl
             {
                 return false;
             }
-            if(hash_idx >= hash_table.size() ||
-               hash_table[hash_idx] != entry_idx)
+            if(hash_idx >= backing->bucket_count ||
+               buckets()[hash_idx] != entry_idx)
             {
                 return false;
             }
             if(entry_idx < 0 ||
-               static_cast<size_t>(entry_idx) >= entries.size())
+               static_cast<size_t>(entry_idx) >= backing->size())
             {
                 return false;
             }
-            const Entry &entry = entries[entry_idx];
+            const Entry &entry = entries()[entry_idx];
             return entry.valid() && entry.key == candidate_key;
         }
 
@@ -394,16 +477,22 @@ namespace cl
             table_generation_ = TValue<SMI>::from_smi(generation + 1);
         }
 
-        RawArray<int32_t> hash_table;
-        ValueArray<Entry> entries;
-        size_t n_valid_entries;
+        Entry *entries() { return backing->entries(); }
+        const Entry *entries() const { return backing->entries(); }
+        int32_t *buckets() { return backing->buckets(buckets_offset); }
+        const int32_t *buckets() const
+        {
+            return backing->buckets(buckets_offset);
+        }
+
+        MemberHeapPtr<DictBacking> backing;
+        size_t buckets_offset;
+        uint32_t hash_mask;
+        uint32_t n_valid_entries;
         TValue<SMI> table_generation_;
 
     public:
-        CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(
-            Dict, Object,
-            decltype(hash_table)::embedded_value_count +
-                decltype(entries)::embedded_value_count);
+        CL_DECLARE_STATIC_VALUE_SPAN_EXTENDS(Dict, Object, 1);
         CL_DECLARE_STATIC_OBJECT_SIZE(Dict);
     };
 
@@ -433,9 +522,9 @@ namespace cl
         static bool next_entry(const Dict *dict, size_t &index, Value &key,
                                Value &value, TValue<SMI> &hash)
         {
-            while(index < dict->entries.size())
+            while(index < dict->backing->size())
             {
-                Dict::Entry entry = dict->entries[index++];
+                Dict::Entry entry = dict->entries()[index++];
                 if(entry.valid())
                 {
                     key = entry.key;
@@ -467,8 +556,8 @@ namespace cl
         static int64_t probe_for_lookup(const Dict *dict, TValue<SMI> hash,
                                         size_t hash_idx)
         {
-            assert(hash_idx < dict->hash_table.size());
-            int32_t entry_idx = dict->hash_table[hash_idx];
+            assert(hash_idx < dict->backing->bucket_count);
+            int32_t entry_idx = dict->buckets()[hash_idx];
             if(entry_idx == Dict::not_present)
             {
                 return ProbeMiss;
@@ -478,15 +567,15 @@ namespace cl
                 return ProbeContinue;
             }
             assert(entry_idx >= 0 &&
-                   static_cast<size_t>(entry_idx) < dict->entries.size());
-            return dict->entries[entry_idx].hash == hash ? entry_idx
-                                                         : ProbeContinue;
+                   static_cast<size_t>(entry_idx) < dict->backing->size());
+            return dict->entries()[entry_idx].hash == hash ? entry_idx
+                                                           : ProbeContinue;
         }
         static int64_t probe_for_insert(const Dict *dict, TValue<SMI> hash,
                                         size_t hash_idx)
         {
-            assert(hash_idx < dict->hash_table.size());
-            int32_t entry_idx = dict->hash_table[hash_idx];
+            assert(hash_idx < dict->backing->bucket_count);
+            int32_t entry_idx = dict->buckets()[hash_idx];
             if(entry_idx == Dict::not_present)
             {
                 return InsertProbeEmpty;
@@ -496,27 +585,28 @@ namespace cl
                 return InsertProbeTombstone;
             }
             assert(entry_idx >= 0 &&
-                   static_cast<size_t>(entry_idx) < dict->entries.size());
-            return dict->entries[entry_idx].hash == hash ? entry_idx
-                                                         : InsertProbeHashMiss;
+                   static_cast<size_t>(entry_idx) < dict->backing->size());
+            return dict->entries()[entry_idx].hash == hash
+                       ? entry_idx
+                       : InsertProbeHashMiss;
         }
         static size_t probe_advance(const Dict *dict, size_t hash_idx)
         {
-            return (hash_idx + 1) & (dict->hash_table.size() - 1);
+            return (hash_idx + 1) & dict->hash_mask;
         }
         static Value entry_key(const Dict *dict, int32_t entry_idx)
         {
             assert(entry_idx >= 0 &&
-                   static_cast<size_t>(entry_idx) < dict->entries.size());
-            assert(dict->entries[entry_idx].valid());
-            return dict->entries[entry_idx].key;
+                   static_cast<size_t>(entry_idx) < dict->backing->size());
+            assert(dict->entries()[entry_idx].valid());
+            return dict->entries()[entry_idx].key;
         }
         static Value entry_value(const Dict *dict, int32_t entry_idx)
         {
             assert(entry_idx >= 0 &&
-                   static_cast<size_t>(entry_idx) < dict->entries.size());
-            assert(dict->entries[entry_idx].valid());
-            return dict->entries[entry_idx].value;
+                   static_cast<size_t>(entry_idx) < dict->backing->size());
+            assert(dict->entries()[entry_idx].valid());
+            return dict->entries()[entry_idx].value;
         }
         static bool entry_still_matches(const Dict *dict,
                                         TValue<SMI> generation, size_t hash_idx,
@@ -537,19 +627,21 @@ namespace cl
                                int64_t first_tombstone_idx, TValue<SMI> hash,
                                Value key, Value value)
         {
-            assert(hash_idx < dict->hash_table.size());
-            assert(dict->hash_table[hash_idx] == Dict::not_present);
+            assert(hash_idx < dict->backing->bucket_count);
+            int32_t *indices = dict->buckets();
+            assert(indices[hash_idx] == Dict::not_present);
             size_t write_idx = hash_idx;
             if(first_tombstone_idx >= 0)
             {
                 size_t tombstone_idx = static_cast<size_t>(first_tombstone_idx);
-                if(tombstone_idx < dict->hash_table.size() &&
-                   dict->hash_table[tombstone_idx] == Dict::tombstone)
+                if(tombstone_idx < dict->backing->bucket_count &&
+                   indices[tombstone_idx] == Dict::tombstone)
                 {
                     write_idx = tombstone_idx;
                 }
             }
-            dict->write_new_at_slot(thread, write_idx, hash, key, value);
+            dict->write_new_at_slot(thread, indices[write_idx], hash, key,
+                                    value);
         }
         [[nodiscard]] static bool
         try_overwrite_entry(Dict *dict, int32_t entry_idx, Value value)
@@ -564,8 +656,8 @@ namespace cl
         static void delete_entry(ThreadState *thread, Dict *dict,
                                  size_t hash_idx)
         {
-            assert(hash_idx < dict->hash_table.size());
-            assert(dict->hash_table[hash_idx] >= 0);
+            assert(hash_idx < dict->backing->bucket_count);
+            assert(dict->buckets()[hash_idx] >= 0);
             dict->delete_entry_at_slot(thread, hash_idx);
         }
     };

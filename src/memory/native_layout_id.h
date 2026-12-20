@@ -54,6 +54,7 @@ namespace cl
         OverflowSlots,
         RawArrayBacking,
         ValueArrayBacking,
+        DictBacking,
         WeakValidityCellArrayBacking,
         HandleChunk,
         Cell,
