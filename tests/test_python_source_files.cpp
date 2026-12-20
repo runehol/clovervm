@@ -300,6 +300,14 @@ TEST(HeavyPythonSourceFiles, MathLogAndIsnanSurviveEverySafepointReclamation)
     }
 }
 
+TEST(HeavyPythonSourceFiles, SequenceRepeatSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/sequence_repeat.py");
+    cl::test::VmTestContext context;
+    context.vm().set_fire_every_safepoint_for_testing(true);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, OperatorInplaceSurvivesEverySafepointReclamation)
 {
     std::wstring source =

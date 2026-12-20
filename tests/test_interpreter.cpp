@@ -3679,6 +3679,27 @@ TEST(Interpreter, subscript_load_replaces_cache_for_different_slice_shapes)
               none_cache.operand_shape_keys[1]);
 }
 
+TEST(Interpreter, sequence_repeat_caches_trusted_integer_handlers)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(L"n = 3\n"
+                                            L"columns = [False] * n\n"
+                                            L"flags = (False,) * n\n");
+    ASSERT_FALSE(
+        context.thread()->run_clovervm_code_object(code).is_exception_marker());
+    const auto &caches = code->inline_caches.operator_caches;
+    ASSERT_EQ(2u, caches.size());
+    for(const OperatorInlineCache &cache: caches)
+    {
+        EXPECT_NE(nullptr, cache.trusted_handler.binary);
+        EXPECT_EQ(ShapeKey::from_value(Value::from_smi(3)),
+                  cache.operand_shape_keys[1]);
+    }
+    EXPECT_NE(caches[0].trusted_handler.binary,
+              caches[1].trusted_handler.binary);
+}
+
 TEST(Interpreter, subscript_load_caches_trusted_builtin_slice_handlers)
 {
     test::VmTestContext test_context;
