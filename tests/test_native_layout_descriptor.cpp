@@ -990,7 +990,7 @@ TEST(NativeLayoutDescriptor, StringUsesStaticReferencesAndCustomObjectSize)
     EXPECT_EQ(ReferenceKind::StaticSpan, references.kind);
     EXPECT_EQ(String::native_value_offset_in_words(),
               references.value_offset_words);
-    EXPECT_EQ(String::native_static_reference_count(),
+    EXPECT_EQ(Object::native_static_reference_count() + 2,
               references.static_reference_count);
 
     const ObjectSizeDescriptor &object_size =

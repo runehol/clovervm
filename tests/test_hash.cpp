@@ -197,11 +197,53 @@ TEST(Hash, StringHashNormalizedFitsSmi)
         L"this string is long enough to overflow raw smi hash storage");
 
     uint64_t raw = string_hash(value);
+    EXPECT_TRUE(value.extract()->cached_hash.value().is_none());
     TValue<SMI> normalized = string_hash_normalized(value);
+    EXPECT_EQ(canonicalize_nonnegative_raw_hash(raw).raw_value(),
+              normalized.raw_value());
+    EXPECT_EQ(normalized.raw_value(), value.extract()->cached_hash.raw_value());
+    EXPECT_EQ(normalized.raw_value(),
+              string_hash_normalized(value).raw_value());
 
     EXPECT_GT(raw, uint64_t(value_smi_max));
     EXPECT_GE(normalized.extract(), 0);
     EXPECT_LT(normalized.extract(), clover_hash_modulus);
+}
+
+TEST(Hash, DictCachesNormalizedHashOnEachStringKey)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    auto dict = thread->make_object_value<Dict>(thread);
+    auto key = thread->make_object_value<String>(L"alpha");
+    auto equal = thread->make_object_value<String>(L"alpha");
+    ASSERT_NE(key.extract(), equal.extract());
+    ASSERT_TRUE(key.extract()->cached_hash.value().is_none());
+    dict.extract()->string_keyed_insert(thread, key, Value::from_smi(1));
+    Value expected =
+        canonicalize_nonnegative_raw_hash(string_hash(key)).raw_value();
+    EXPECT_EQ(expected, key.extract()->cached_hash.raw_value());
+    EXPECT_TRUE(equal.extract()->cached_hash.value().is_none());
+    dict.extract()->string_keyed_insert(thread, equal, Value::from_smi(2));
+    EXPECT_EQ(expected, equal.extract()->cached_hash.raw_value());
+    EXPECT_EQ(Value::from_smi(2),
+              dict.extract()->string_keyed_lookup(thread, key));
+}
+
+TEST(Hash, CachedStringHashPreservesSubclassDispatch)
+{
+    test::FileRunner run(LR"(
+class Key(str):
+    def __hash__(self):
+        return 42
+
+key = Key("alpha")
+assert str.__hash__(key) == hash("alpha")
+assert hash(key) == 42
+assert {key: 1}[key] == 1
+)");
+    EXPECT_FALSE(run.return_value.is_exception_marker());
 }
 
 TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
