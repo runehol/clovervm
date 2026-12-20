@@ -5039,16 +5039,26 @@ namespace cl
                                                 selected);
             entry = selected.cache_entry;
         }
+        constexpr bool preserve_receiver =
+            Completion == TruthinessCompletion::JumpTrue ||
+            Completion == TruthinessCompletion::JumpFalse;
         if(!entry.trusted_handler.is_null())
         {
+            // A short-circuit jump needs the original operand even if the
+            // handler moves it. Use the same scanned slot as managed calls.
+            if constexpr(preserve_receiver)
+                continuation_slots(fp, code_object)[-1] = receiver;
             publish_native_frame(thread, fp, code_object);
             Value result = entry.trusted_handler.unary(thread, receiver);
-            if(unlikely(result.is_exception_marker()))
+            if(!result.is_exception_marker())
+                result = validate_truthiness_result(thread, result,
+                                                    entry.truth_result_kind);
+            if constexpr(preserve_receiver)
             {
-                MUSTTAIL return propagate_pending_exception(ARGS);
+                Value &saved = continuation_slots(fp, code_object)[-1];
+                receiver = saved;
+                saved = Value::not_present();
             }
-            result = validate_truthiness_result(thread, result,
-                                                entry.truth_result_kind);
             if(unlikely(result.is_exception_marker()))
             {
                 MUSTTAIL return propagate_pending_exception(ARGS);
@@ -5058,9 +5068,6 @@ namespace cl
             START(0);
             COMPLETE();
         }
-        constexpr bool preserve_receiver =
-            Completion == TruthinessCompletion::JumpTrue ||
-            Completion == TruthinessCompletion::JumpFalse;
         DispatchTableEntry target = enter_truthiness_function(
             accumulator, thread, fp, pc, dispatch, code_object, entry,
             preserve_receiver ? receiver : Value::not_present());
