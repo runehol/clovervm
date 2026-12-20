@@ -1286,8 +1286,11 @@ attribute **first** for both loads and stores to meet the eight-byte
 alignment check. Both forms then fit in three inline slots. The table
 shows dataflow direction independently of storage order.
 
-The emitter reads these attributes directly. Inserted copies have no
-`ProgramValueRef` inputs, SSA results or occurrence lookups. Existing
+The emitter selects the encoding from the register class. All three
+instructions have `MachineState` effects and encode `None` for both result
+class and representation. They have no `ProgramValueRef` inputs or
+occurrence lookups. A same-register move is legal even though the
+resolver eliminates identities. Existing
 [SSA copy instructions](../src/jit/instruction.def) remain opaque
 originals.
 

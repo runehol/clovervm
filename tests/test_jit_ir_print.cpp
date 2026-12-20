@@ -48,6 +48,36 @@ namespace cl::jit
         EXPECT_EQ(format_ir(*graph), fmt::format("{}", *graph));
     }
 
+    TEST(JitIRPrint, PrintsMachineCopiesWithExplicitLocations)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Machine);
+        Block *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        PhysicalRegister src(RegisterClass::GPR, 1);
+        PhysicalRegister dst(RegisterClass::GPR, 2);
+        PhysicalRegister fp(RegisterClass::SIMD, 3);
+        StackLocation spill(StackLocationKind::SpillSlot, -17);
+        builder.emplace_instruction<RegisterMoveInstruction>(entry, dst, src);
+        builder.emplace_instruction<RegisterLoadStackInstruction>(entry, spill,
+                                                                  fp);
+        builder.emplace_instruction<RegisterStoreStackInstruction>(entry, spill,
+                                                                   fp);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(parameter));
+
+        EXPECT_EQ("graph {\n"
+                  "bb0(%0):\n"
+                  "  register_move {destination = gpr2, source = gpr1}\n"
+                  "  register_load_stack {source = spill_slot(-17), "
+                  "destination = simd3}\n"
+                  "  register_store_stack {destination = spill_slot(-17), "
+                  "source = simd3}\n"
+                  "  bare_return %0\n"
+                  "}\n",
+                  format_ir(*builder.finalize()));
+    }
+
     TEST(JitIRPrint, PrintsTaggedValueClassBySemanticName)
     {
         CompilationSession session{test::compiler_thread()};

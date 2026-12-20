@@ -20,6 +20,54 @@
 
 namespace cl::jit
 {
+    const char *register_class_name(RegisterClass register_class)
+    {
+        switch(register_class)
+        {
+            case RegisterClass::GPR:
+                return "gpr";
+            case RegisterClass::SIMD:
+                return "simd";
+            case RegisterClass::Count:
+                break;
+        }
+        fatal("invalid register class in JIT dump");
+    }
+
+    namespace
+    {
+        const char *stack_location_kind_name(StackLocationKind kind)
+        {
+            switch(kind)
+            {
+                case StackLocationKind::IncomingParameter:
+                    return "incoming_parameter";
+                case StackLocationKind::LocalOrTemporary:
+                    return "local_or_temporary";
+                case StackLocationKind::OutgoingCallArgument:
+                    return "outgoing_call_argument";
+                case StackLocationKind::SpillSlot:
+                    return "spill_slot";
+            }
+            fatal("invalid stack location kind in JIT dump");
+        }
+
+    }  // namespace
+
+    std::string format_physical_location(PhysicalLocation location)
+    {
+        if(location.is_register())
+        {
+            PhysicalRegister reg = location.reg();
+            return fmt::format("{}{}",
+                               register_class_name(reg.register_class()),
+                               reg.number());
+        }
+        StackLocation stack = location.stack();
+        return fmt::format("{}({})", stack_location_kind_name(stack.kind()),
+                           stack.frame_offset());
+    }
+
     namespace
     {
         class IRPrintState
@@ -239,6 +287,21 @@ namespace cl::jit
             {
                 attribute_separator(name);
                 format("{} ({:#018x})", std::bit_cast<double>(bits), bits);
+            }
+
+            void attribute_PhysicalRegister(std::string_view name,
+                                            PhysicalRegister reg)
+            {
+                attribute_separator(name);
+                write(format_physical_location(PhysicalLocation::reg(reg)));
+            }
+
+            void attribute_StackLocation(std::string_view name,
+                                         StackLocation location)
+            {
+                attribute_separator(name);
+                write(format_physical_location(
+                    PhysicalLocation::stack(location)));
             }
 
             void attribute_BytecodePCOffset(std::string_view name,

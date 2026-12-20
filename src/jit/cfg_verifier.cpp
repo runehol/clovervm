@@ -419,6 +419,43 @@ namespace cl::jit
                 };
                 switch(CL_JIT_INSTRUCTION_MATCH(instruction))
                 {
+                    CL_JIT_INSTRUCTION_CASE(RegisterMove, move)
+                    {
+                        if(!valid_physical_register_attribute(move.slot(0)) ||
+                           !valid_physical_register_attribute(move.slot(1)))
+                        {
+                            return invalid(
+                                instruction_name(move) +
+                                " has an invalid register attribute");
+                        }
+                        if(move.destination().register_class() !=
+                           move.source().register_class())
+                        {
+                            return invalid(instruction_name(move) +
+                                           " moves between register classes");
+                        }
+                        break;
+                    }
+                    CL_JIT_INSTRUCTION_KIND_CASE(RegisterLoadStack)
+                    CL_JIT_INSTRUCTION_KIND_CASE(RegisterStoreStack)
+                    {
+                        // Both layouts put the two-word stack attribute first.
+                        if(!valid_stack_location_kind_attribute(
+                               instruction.slot(0)))
+                        {
+                            return invalid(
+                                instruction_name(instruction) +
+                                " has an invalid stack location kind");
+                        }
+                        if(!valid_physical_register_attribute(
+                               instruction.slot(2)))
+                        {
+                            return invalid(
+                                instruction_name(instruction) +
+                                " has an invalid register attribute");
+                        }
+                        break;
+                    }
                     CL_JIT_INSTRUCTION_FAMILY_CASE(
                         BinaryArithmeticSMIWithSideExit, owner)
                     {

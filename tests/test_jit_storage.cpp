@@ -276,6 +276,65 @@ namespace cl::jit
         }
     }
 
+    TEST(JitInstructionSchema, MachineCopiesHaveOnlyInlineLocationAttributes)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Machine);
+        PhysicalRegister dst(RegisterClass::SIMD, 2);
+        PhysicalRegister src(RegisterClass::SIMD, 1);
+        StackLocation spill(StackLocationKind::SpillSlot, -17);
+        auto move = builder.make_instruction<RegisterMoveInstruction>(dst, src);
+        auto load =
+            builder.make_instruction<RegisterLoadStackInstruction>(spill, dst);
+        auto store =
+            builder.make_instruction<RegisterStoreStackInstruction>(spill, src);
+
+        for(Instruction copy: std::array<Instruction, 3>{move, load, store})
+        {
+            auto kind = copy.kind();
+            const auto &metadata = instruction_kind_metadata(kind);
+            EXPECT_EQ(IRLevelMask::Machine, metadata.allowed_ir_levels);
+            EXPECT_EQ(EffectProfile::MachineState, metadata.must_effects);
+            EXPECT_EQ(EffectProfile::MachineState, metadata.may_effects);
+            EXPECT_EQ(ResultClass::None, copy.result_class());
+            EXPECT_EQ(ValueRepresentation::None,
+                      instruction_value_representation(kind));
+            EXPECT_EQ(ResultDefinitionKind::NoDef,
+                      metadata.result_definition_kind);
+            EXPECT_EQ(0u, copy.operand_count());
+            EXPECT_FALSE(copy.operands_are_indirect());
+            EXPECT_EQ(2u, metadata.attribute_count);
+            EXPECT_EQ(kind == InstructionKind::RegisterMove ? 2u : 3u,
+                      metadata.inline_slot_count);
+        }
+
+        EXPECT_EQ(dst, move.destination());
+        EXPECT_EQ(src, move.source());
+        EXPECT_EQ(dst, load.destination());
+        EXPECT_EQ(src, store.source());
+        for(auto stack: {load.source(), store.destination()})
+        {
+            EXPECT_EQ(spill.kind(), stack.kind());
+            EXPECT_EQ(spill.frame_offset(), stack.frame_offset());
+        }
+        EXPECT_EQ(move.slot(0), load.slot(2));
+        EXPECT_EQ(move.slot(1), store.slot(2));
+        EXPECT_EQ(static_cast<uint32_t>(spill.kind()), load.slot(0));
+        EXPECT_EQ(static_cast<uint32_t>(spill.frame_offset()), load.slot(1));
+        EXPECT_EQ(load.slot(0), store.slot(0));
+        EXPECT_EQ(load.slot(1), store.slot(1));
+    }
+
+    TEST(JitInstructionSchema, RejectsInvalidLocationWordsBeforeNarrowing)
+    {
+        EXPECT_FALSE(valid_physical_register_attribute(
+            PhysicalRegister::MaxRegistersPerClass));
+        EXPECT_FALSE(valid_physical_register_attribute(
+            static_cast<uint32_t>(RegisterClass::Count) << 8));
+        EXPECT_FALSE(valid_physical_register_attribute(0x10000u));
+        EXPECT_FALSE(valid_stack_location_kind_attribute(0x100u));
+    }
+
     TEST(JitInstructionSchema, GeneratesIntrinsicMetadata)
     {
         const InstructionFamilyMetadata &add =

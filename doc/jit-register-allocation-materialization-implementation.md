@@ -232,12 +232,16 @@ The attribute tests check exact word contents and round trips for all
 
 ### 3.3c Copy instructions and verification
 
-- [ ] Declare `RegisterMove`, `RegisterLoadStack` and `RegisterStoreStack`
+- [x] Declare `RegisterMove`, `RegisterLoadStack` and `RegisterStoreStack`
   in the [instruction schema](../src/jit/instruction.def) for Machine
   only. Check generated accessors, stack-first alignment and inline storage.
-- [ ] Reject malformed copy attributes and cross-class moves. Verify the
+- [x] Reject malformed copy attributes and cross-class moves. Verify the
   three kinds are legal in Machine block bodies and rejected in
   side-exit regions and at other IR levels.
+
+All 97 focused tests and `ninja -C build-debug all check` passed.
+The tests cover identity moves, printed locations and rejection of
+Machine copies in MachineSSA blocks and side-exit regions.
 
 ### 3.4 Block lowering and projection
 
@@ -318,6 +322,9 @@ The attribute tests check exact word contents and round trips for all
 - [ ] Remove obsolete materializer rewrites, fixups and lookup plumbing.
   Preserve the [transition emitter's](../src/jit/transition_program_emitter.cpp)
   use of the shared parallel assignment resolver.
+- [ ] Retire the nine SSA copy instructions (`Mov`, `LoadStack` and
+  `StoreStack` and their F64 and Pointer variants) with the old materializer.
+  Migrate remaining test uses and remove obsolete emitter cases.
 - [ ] Repeat the Lake build and axiom audits, differential campaigns,
   [production integration cases](jit-register-allocation-materialization.md#integration-tests-for-production-adapters)
   and full Debug checks on the final tree. Record results and update

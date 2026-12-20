@@ -610,4 +610,36 @@ CL_JIT_INSTRUCTION(Return, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 #undef CL_JIT_Return_ATTRIBUTES
 #undef CL_JIT_Return_OPERANDS
 
+#define CL_JIT_RegisterMove_OPERANDS(fixed, variadic, snapshot_values)
+#define CL_JIT_RegisterMove_ATTRIBUTES(attribute)                              \
+    attribute(destination, PhysicalRegister) attribute(source, PhysicalRegister)
+CL_JIT_INSTRUCTION(RegisterMove, CL_JIT_IR_LEVELS(Machine),
+                   CL_JIT_RESULT(None, None, NoDef),
+                   CL_JIT_EFFECT_BOUNDS(MachineState, MachineState),
+                   CL_JIT_RegisterMove_OPERANDS, CL_JIT_RegisterMove_ATTRIBUTES)
+#undef CL_JIT_RegisterMove_ATTRIBUTES
+#undef CL_JIT_RegisterMove_OPERANDS
+
+#define CL_JIT_RegisterLoadStack_OPERANDS(fixed, variadic, snapshot_values)
+#define CL_JIT_RegisterLoadStack_ATTRIBUTES(attribute)                         \
+    attribute(source, StackLocation) attribute(destination, PhysicalRegister)
+CL_JIT_INSTRUCTION(RegisterLoadStack, CL_JIT_IR_LEVELS(Machine),
+                   CL_JIT_RESULT(None, None, NoDef),
+                   CL_JIT_EFFECT_BOUNDS(MachineState, MachineState),
+                   CL_JIT_RegisterLoadStack_OPERANDS,
+                   CL_JIT_RegisterLoadStack_ATTRIBUTES)
+#undef CL_JIT_RegisterLoadStack_ATTRIBUTES
+#undef CL_JIT_RegisterLoadStack_OPERANDS
+
+#define CL_JIT_RegisterStoreStack_OPERANDS(fixed, variadic, snapshot_values)
+#define CL_JIT_RegisterStoreStack_ATTRIBUTES(attribute)                        \
+    attribute(destination, StackLocation) attribute(source, PhysicalRegister)
+CL_JIT_INSTRUCTION(RegisterStoreStack, CL_JIT_IR_LEVELS(Machine),
+                   CL_JIT_RESULT(None, None, NoDef),
+                   CL_JIT_EFFECT_BOUNDS(MachineState, MachineState),
+                   CL_JIT_RegisterStoreStack_OPERANDS,
+                   CL_JIT_RegisterStoreStack_ATTRIBUTES)
+#undef CL_JIT_RegisterStoreStack_ATTRIBUTES
+#undef CL_JIT_RegisterStoreStack_OPERANDS
+
 #undef CL_JIT_SINGLETON_SUBKINDS

@@ -1234,6 +1234,18 @@ namespace cl::jit
         return decode_instruction_attribute_storage<uint64_t>(words);
     }
 
+    // Check the full words before narrowing to the typed attributes.
+    constexpr bool valid_physical_register_attribute(uint32_t word)
+    {
+        return (word >> 8) < static_cast<uint32_t>(RegisterClass::Count) &&
+               (word & 0xffu) < PhysicalRegister::MaxRegistersPerClass;
+    }
+
+    constexpr bool valid_stack_location_kind_attribute(uint32_t word)
+    {
+        return word <= static_cast<uint32_t>(StackLocationKind::SpillSlot);
+    }
+
     inline PhysicalRegister
     decode_instruction_attribute_PhysicalRegister(const CompilationStorage *,
                                                   const uint32_t *words)

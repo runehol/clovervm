@@ -1,5 +1,6 @@
 #include "jit/register_allocator.h"
 
+#include "jit/ir_print.h"
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -109,57 +110,13 @@ namespace cl::jit
             fatal("invalid occurrence anchor in JIT allocator dump");
         }
 
-        const char *register_class_name(RegisterClass register_class)
-        {
-            switch(register_class)
-            {
-                case RegisterClass::GPR:
-                    return "gpr";
-                case RegisterClass::SIMD:
-                    return "simd";
-                case RegisterClass::Count:
-                    break;
-            }
-            fatal("invalid register class in JIT allocator dump");
-        }
-
-        const char *stack_location_kind_name(StackLocationKind kind)
-        {
-            switch(kind)
-            {
-                case StackLocationKind::IncomingParameter:
-                    return "incoming_parameter";
-                case StackLocationKind::LocalOrTemporary:
-                    return "local_or_temporary";
-                case StackLocationKind::OutgoingCallArgument:
-                    return "outgoing_call_argument";
-                case StackLocationKind::SpillSlot:
-                    return "spill_slot";
-            }
-            fatal("invalid stack location kind in JIT allocator dump");
-        }
-
-        std::string format_location(PhysicalLocation location)
-        {
-            if(location.is_register())
-            {
-                PhysicalRegister reg = location.reg();
-                return fmt::format("{}{}",
-                                   register_class_name(reg.register_class()),
-                                   reg.number());
-            }
-            StackLocation stack = location.stack();
-            return fmt::format("{}({})", stack_location_kind_name(stack.kind()),
-                               stack.frame_offset());
-        }
-
         std::string format_location(ProgramLocation location)
         {
             if(location.is_spill_slot())
             {
                 return fmt::format("spill{}", location.spill_slot().value());
             }
-            return format_location(location.physical());
+            return format_physical_location(location.physical());
         }
 
         std::string format_transfer_point(TransferPoint point,
@@ -237,7 +194,7 @@ namespace cl::jit
                     problem.fixed_constraints()[fixed_ids[index].value()];
                 fmt::format_to(std::back_inserter(out), "o{}:{}",
                                fixed.occurrence.value(),
-                               format_location(fixed.location));
+                               format_physical_location(fixed.location));
             }
             fmt::format_to(std::back_inserter(out), "]");
         }
@@ -282,7 +239,7 @@ namespace cl::jit
                 if(fixed != nullptr)
                 {
                     fmt::format_to(std::back_inserter(out), "fixed = {}, ",
-                                   format_location(fixed->location));
+                                   format_physical_location(fixed->location));
                 }
                 fmt::format_to(std::back_inserter(out), "weight = {}}}\n",
                                occurrence.spill_weight);

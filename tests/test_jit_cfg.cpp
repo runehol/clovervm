@@ -142,6 +142,82 @@ namespace cl::jit
         expect_invalid_with(builder, "is not legal in MachineSSA IR");
     }
 
+    TEST(JitCfg, MachineAllowsIdentityRegisterMove)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Machine);
+        Block *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        PhysicalRegister reg(RegisterClass::GPR, 1);
+        builder.emplace_instruction<RegisterMoveInstruction>(entry, reg, reg);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(parameter));
+        EXPECT_TRUE(builder.finalize()->is_published());
+    }
+
+    TEST(JitCfgVerifier, MachineRejectsCrossClassRegisterMove)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Machine);
+        Block *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<RegisterMoveInstruction>(
+            entry, PhysicalRegister(RegisterClass::GPR, 0),
+            PhysicalRegister(RegisterClass::SIMD, 0));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(parameter));
+        expect_invalid_with(builder, "moves between register classes");
+    }
+
+    TEST(JitCfgVerifier, MachineRejectsInvalidStackKind)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Machine);
+        Block *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<RegisterLoadStackInstruction>(
+            entry, StackLocation(static_cast<StackLocationKind>(255), -1),
+            PhysicalRegister(RegisterClass::GPR, 0));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(parameter));
+        expect_invalid_with(builder, "invalid stack location kind");
+    }
+
+    TEST(JitCfgVerifier, MachineCopiesAreIllegalInMachineSSAAndSideExitRegions)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder factory(session, IRLevel::Machine);
+        PhysicalRegister reg(RegisterClass::GPR, 0);
+        StackLocation stack(StackLocationKind::LocalOrTemporary, -1);
+        std::array<Instruction, 3> copies{
+            factory.make_instruction<RegisterMoveInstruction>(
+                reg, PhysicalRegister(RegisterClass::GPR, 1)),
+            factory.make_instruction<RegisterLoadStackInstruction>(stack, reg),
+            factory.make_instruction<RegisterStoreStackInstruction>(stack,
+                                                                    reg)};
+        for(Instruction copy: copies)
+        {
+            GraphBuilder ssa(session, IRLevel::MachineSSA);
+            Block *source = ssa.emplace_block();
+            auto value = ssa.emplace_parameter<ParameterInstruction>(source);
+            ssa.append_instruction(source, copy);
+            ssa.emplace_instruction<BareReturnInstruction>(
+                source, TaggedValueRef(value));
+            expect_invalid_with(ssa, "is not legal in MachineSSA IR");
+
+            GraphBuilder machine(session, IRLevel::Machine);
+            Block *entry = machine.emplace_block();
+            auto exit = machine.make_instruction<ExitToInterpreterInstruction>(
+                std::span<const ProgramValueRef>{}, BytecodePCOffset{0});
+            std::array body{copy.id(), exit.id()};
+            auto *region = machine.make_side_exit_region({}, body);
+            machine.emplace_instruction<
+                ResumeInInterpreterWithSideExitInstruction>(
+                entry, std::span<const ProgramValueRef>{}, region->id());
+            expect_invalid_with(machine, "is not legal in MachineSSA IR");
+        }
+    }
+
     TEST(JitCfg, MachineEdgesReachRetainedParametersDirectlyAndViaHelper)
     {
         CompilationSession session{test::compiler_thread()};
