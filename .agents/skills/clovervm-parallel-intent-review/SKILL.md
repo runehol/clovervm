@@ -1,9 +1,16 @@
 ---
 name: clovervm-parallel-intent-review
-description: Review the concrete intent and implementation boundary of a bounded CloverVM parallel task before coding; use the existing readiness skill for deep single-thread design.
+description: Use at launch for every delegated CloverVM worktree task, including a single worker, research, readiness and prerequisites. Review the implementation boundary before coding and follow authorized delivery.
 ---
 
 # Parallel Intent Review
+
+Load this skill when another chat delegates a worktree task, even if the
+handoff omits the skill name or makes no mention of parallel work. Start by
+verifying the worktree and the authorized scope. Research can proceed within
+that scope. If the task moves to implementation, use this skill's review gate
+in the same chat. Reserve `implementation-readiness-review` for non-delegated
+design work.
 
 Make the proposed change cheap for a busy maintainer to accept, redirect, defer,
 or reject. This is a compact picture of the intended implementation, not an
@@ -69,8 +76,8 @@ sufficient; do not demand another ceremonial approval after that decision.
 Also flag material object-model, layout, descriptor or dispatch-policy changes
 under project instructions; a local helper is not a reason to hide them.
 
-Every task launched with an intent-review gate waits for the human's explicit
-agreement before implementation. A simple task gets a shorter sketch, not an
+Every delegated worktree task waits for the human's explicit agreement
+before implementation. A simple task gets a shorter sketch, not an
 exemption. Honor explicit existing authorization covering the concrete boundary;
 routine choices within that boundary need no repeated gate.
 If a material assumption fails during coding, stop with evidence and a revised
@@ -80,7 +87,8 @@ Carry the authorized end state into implementation. After implementation and
 local verification, follow the
 [worker review and delivery workflow](../clovervm-parallel-wave-coordinator/references/worker-review-and-delivery.md).
 Agreement to the implementation boundary by itself authorizes reviewed local
-changes. Opening a PR requires user authorization.
+changes. Opening a PR requires user authorization. Open it ready for review
+by default. Create a draft only when the user asks for one.
 
 ## When a dependency ends this attempt
 

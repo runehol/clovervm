@@ -7,10 +7,16 @@ This repository contains clovervm, a Python VM.
 - Treat collaboration as engineering review. Challenge proposals that conflict
   with maintainability, performance evidence, Python semantics, or the codebase;
   explain the risk and what evidence would resolve uncertainty.
-- For human-directed parallel waves, use `clovervm-parallel-wave-coordinator` for
-  coordination and `clovervm-parallel-intent-review` for each bounded task's
-  implementation sketch and approval gate. Core bytecode, interpreter execution,
-  and core codegen changes require a separate, explicit human scope decision.
+- Use `clovervm-parallel-wave-coordinator` to coordinate human-directed waves.
+  At the start of every delegated worktree task, load and follow
+  `clovervm-parallel-intent-review` as the worker skill, even for a single
+  delegation that names no skill or wave. This includes research, readiness
+  and prerequisites. If the task later moves to implementation, use the same
+  worker skill for the sketch and approval gate. Core bytecode, interpreter
+  execution and core codegen changes require a separate, explicit human scope
+  decision.
+- When authorized to open a PR, open it ready for review by default. Create a
+  draft only when the user asks for one.
 - Every new parallel task gets its own worktree, including readiness/research
   chats and prerequisites launched from worker chats. This standing instruction
   applies even when the launch request omits “with a worktree.” Verify the new

@@ -48,14 +48,20 @@ edits and preserve unrelated changes in the original checkout. Verify the new
 base and working directory before coding. Approval to implement does not waive
 worktree isolation; do not wait for the human to notice or request the move.
 
+In every worktree handoff, explicitly instruct the worker to load and follow
+`clovervm-parallel-intent-review` at launch. Include this even for a single
+delegation, research, readiness, or a prerequisite launched by another worker.
+
 Each launch must state the goal, concrete exclusions, review gate, publication
 permissions, and intended end state. The end state may be readiness only,
 reviewed uncommitted changes, or delivery through PR landing. Carry forward any
-standing delivery authorization. Require `clovervm-parallel-intent-review` and
-explicit human agreement before implementation, even for a simple task. Honor
-existing authorization that covers the actual boundary. Commits, pushes, and PRs
-require user authorization. Authorization to open a PR starts the delivery
-lifecycle below, subject to any explicit stop.
+standing delivery authorization. Require explicit human agreement before
+implementation, even for a simple task. Honor existing authorization that
+covers the actual boundary. Commits, pushes, and PRs require user
+authorization. Opening an authorized PR starts the delivery lifecycle below,
+subject to any explicit stop. Instruct workers to open
+authorized PRs ready for review by default. Use a draft only when the user
+asks for one.
 
 Explicitly exclude core bytecode operations, interpreter execution machinery and
 core code generation changes. A discovered need for these requires a prominent,
