@@ -2,6 +2,7 @@
 #include "builtin_types/int.h"
 #include "builtin_types/list_iterator.h"
 #include "builtin_types/module_object.h"
+#include "builtin_types/sequence_repeat.h"
 #include "builtin_types/slice.h"
 #include "builtin_types/string_builder.h"
 #include "builtin_types/tuple.h"
@@ -556,6 +557,18 @@ namespace cl
                 resolve_trusted_list_delitem_handler),
             builtin_intrinsic_method(L"__iter__", native_list_iter,
                                      L"Implement iter(self)."),
+            with_trusted_handler_resolver<RepeatResolver<List>>(
+                vm, builtin_intrinsic_method(
+                        L"__mul__",
+                        native_sequence_repeat<
+                            List, L"list.__mul__ expects a list receiver">,
+                        L"Return a repeated list.")),
+            with_trusted_handler_resolver<RepeatResolver<List>>(
+                vm, builtin_intrinsic_method(
+                        L"__rmul__",
+                        native_sequence_repeat<
+                            List, L"list.__rmul__ expects a list receiver">,
+                        L"Return a repeated list.")),
             builtin_intrinsic_method(L"__add__", native_list_add,
                                      L"Return self+value."),
             builtin_intrinsic_method(L"append", native_list_append,
@@ -710,6 +723,27 @@ namespace cl
             return thread->set_pending_builtin_exception_string(
                 L"ValueError", L"list modified during sort");
         return Value::None();
+    }
+
+    Value List::repeat(ThreadState *thread, TValue<List> source, int64_t count)
+    {
+        const size_t length = source.extract()->size();
+        const size_t total =
+            CL_TRY(sequence_repeat_size(thread, length, count));
+        TValue<List> result = thread->make_object_value<List>();
+        if(total == 0)
+            return result.raw_value();
+        // A singleton pattern can fill the backing with one barrier.
+        Value fill = length == 1 ? source.extract()->item_unchecked(0)
+                                 : Value::not_present();
+        result.extract()->items.resize(thread, result.extract(), total, fill);
+        if(length == 1)
+            return result.raw_value();
+        for(size_t offset = 0; offset < total; offset += length)
+            for(size_t i = 0; i < length; ++i)
+                result.extract()->set_item_unchecked(
+                    thread, offset + i, source.extract()->item_unchecked(i));
+        return result.raw_value();
     }
 
     TValue<List> List::concat(ThreadState *thread, const List *other) const

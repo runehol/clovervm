@@ -68,6 +68,8 @@ namespace cl
         // detached backing, mutation state, and unconditional restoration.
         [[nodiscard]] Value sort(ThreadState *thread, Value key,
                                  TValue<Function> sort_items, bool reverse);
+        [[nodiscard]] static Value repeat(ThreadState *thread,
+                                          TValue<List> source, int64_t count);
         [[nodiscard]] TValue<List> concat(ThreadState *thread,
                                           const List *other) const;
 
