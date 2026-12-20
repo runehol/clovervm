@@ -53,6 +53,7 @@
 #include <fmt/xchar.h>
 #include <gtest/gtest.h>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -7338,13 +7339,14 @@ d[key]
 )"));
 }
 
-TEST(Interpreter, dict_literal_retains_builder_across_reclamation_callbacks)
+static void check_dict_literal_retains_builder_across_reclamation_callbacks(
+    test::ReclamationMode mode)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
     // Self-checking callback order and failure semantics also match CPython
     // 3.14.5. Reclamation exercises the unpublished literal's native owner.
-    CodeObject *code = context.compile_file(LR"PY(
+    const auto source = test::reclamation_source(mode, LR"PY(
 events = []
 fail_hash = False
 fail_equal = False
@@ -7354,6 +7356,7 @@ class Key:
         self.name = name
     def __hash__(self):
         events.append("hash " + self.name)
+        if focused_collection: gc.collect()
         garbage = []
         for i in range(12):
             garbage.append([i])
@@ -7362,6 +7365,7 @@ class Key:
         return 37
     def __eq__(self, other):
         events.append("eq " + self.name + " " + other.name)
+        if focused_collection: gc.collect()
         garbage = []
         for i in range(12):
             garbage.append([i])
@@ -7391,10 +7395,30 @@ result = {first: [5], second: [6]}
 assert len(result) == 2
 assert result[first] == [5] and result[second] == [6]
 )PY");
-    context.vm().start_forcing_safepoints(
-        cl::SafepointAction::ExplicitFullCollection);
+    CodeObject *code = context.compile_file(source.c_str());
+    if(mode == test::ReclamationMode::EverySafepoint)
+        context.vm().start_forcing_safepoints(
+            SafepointAction::ExplicitFullCollection);
+    const auto before = context.vm().collection_statistics().full.count;
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
+    if(mode == test::ReclamationMode::Regular)
+    {
+        EXPECT_GE(context.vm().collection_statistics().full.count - before, 3u);
+    }
+}
+
+TEST(Interpreter, dict_literal_retains_builder_across_reclamation_callbacks)
+{
+    check_dict_literal_retains_builder_across_reclamation_callbacks(
+        test::ReclamationMode::Regular);
+}
+
+TEST(HeavyInterpreter,
+     dict_literal_retains_builder_across_reclamation_callbacks)
+{
+    check_dict_literal_retains_builder_across_reclamation_callbacks(
+        test::ReclamationMode::EverySafepoint);
 }
 
 TEST(Interpreter, intrinsic_function_thunk_uses_return_or_raise_adapter)
@@ -12759,6 +12783,7 @@ second = Receiver()
 struct ReturnContinuationSafepointCheck
 {
     BytecodeCompoundRole role;
+    test::ReclamationMode mode;
     size_t observations = 0;
 };
 
@@ -12799,6 +12824,8 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
         });
     EXPECT_TRUE(saw_saved_operand);
     ++check.observations;
+    if(check.mode == test::ReclamationMode::Regular)
+        thread->get_machine()->request_collection(CollectionKind::Full);
 }
 
 TEST(Interpreter, generic_operator_candidate_reports_the_failing_phase)
@@ -13143,7 +13170,8 @@ inputs = (x, y, replacement_x, replacement_y)
     EXPECT_EQ(Value::from_smi(79), result);
 }
 
-TEST(Interpreter, return_safepoints_root_pending_continuation_values)
+static void check_return_safepoints_root_pending_continuation_values(
+    test::ReclamationMode mode)
 {
     struct Case
     {
@@ -13217,19 +13245,40 @@ True
         SCOPED_TRACE(test_case.name);
         test::VmTestContext context;
         ThreadState::ActivationScope activation(context.thread());
-        ReturnContinuationSafepointCheck check{test_case.role};
+        ReturnContinuationSafepointCheck check{test_case.role, mode};
         context.vm().set_safepoint_callback_for_testing(
             check_return_continuation_roots, &check);
         context.vm().start_forcing_safepoints(
-            cl::SafepointAction::ExplicitFullCollection);
+            mode == test::ReclamationMode::Regular
+                ? SafepointAction::TestPoll
+                : SafepointAction::ExplicitFullCollection);
+        const auto before = context.vm().collection_statistics().full.count;
         // No roots or Python globals retain the temporary operands.
         EXPECT_EQ(Value::True(), context.run_file(test_case.source));
         EXPECT_GE(check.observations, 3u);
+        if(mode == test::ReclamationMode::Regular)
+        {
+            EXPECT_GE(context.vm().collection_statistics().full.count - before,
+                      check.observations);
+        }
         context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     }
 }
 
-TEST(Interpreter, managed_call_entry_safepoint_scans_initialized_frame)
+TEST(Interpreter, return_safepoints_root_pending_continuation_values)
+{
+    check_return_safepoints_root_pending_continuation_values(
+        test::ReclamationMode::Regular);
+}
+
+TEST(HeavyInterpreter, return_safepoints_root_pending_continuation_values)
+{
+    check_return_safepoints_root_pending_continuation_values(
+        test::ReclamationMode::EverySafepoint);
+}
+
+static void check_managed_call_entry_safepoint_scans_initialized_frame(
+    test::ReclamationMode mode)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
@@ -13266,9 +13315,10 @@ True
 )");
     struct Observation
     {
+        test::ReclamationMode mode;
         size_t calls = 0;
         size_t no_slot_calls = 0;
-    } observation;
+    } observation{mode};
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *thread, Value accumulator, Value *fp,
            CodeObject *code, uint32_t pc_offset,
@@ -13287,6 +13337,9 @@ True
                 EXPECT_EQ(bytecode_length(Bytecode::Enter), pc_offset);
                 EXPECT_EQ(0u, code->get_interpreter_below_fp_slots());
                 ++observation.no_slot_calls;
+                if(observation.mode == test::ReclamationMode::Regular)
+                    thread->get_machine()->request_collection(
+                        CollectionKind::Full);
                 return;
             }
 
@@ -13298,6 +13351,8 @@ True
                 return;
             }
             ++observation.calls;
+            if(observation.mode == test::ReclamationMode::Regular)
+                thread->get_machine()->request_collection(CollectionKind::Full);
             EXPECT_EQ(fp, record.frame_pointer);
             EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset),
                       record.resume_pc);
@@ -13347,12 +13402,32 @@ True
         },
         &observation);
     context.vm().start_forcing_safepoints(
-        cl::SafepointAction::ExplicitFullCollection);
+        mode == test::ReclamationMode::Regular
+            ? SafepointAction::TestPoll
+            : SafepointAction::ExplicitFullCollection);
+    const auto before = context.vm().collection_statistics().full.count;
     EXPECT_EQ(Value::True(),
               context.thread()->run_clovervm_code_object(module_code));
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_EQ(10u, observation.calls);
     EXPECT_EQ(2u, observation.no_slot_calls);
+    if(mode == test::ReclamationMode::Regular)
+    {
+        EXPECT_GE(context.vm().collection_statistics().full.count - before,
+                  observation.calls + observation.no_slot_calls);
+    }
+}
+
+TEST(Interpreter, managed_call_entry_safepoint_scans_initialized_frame)
+{
+    check_managed_call_entry_safepoint_scans_initialized_frame(
+        test::ReclamationMode::Regular);
+}
+
+TEST(HeavyInterpreter, managed_call_entry_safepoint_scans_initialized_frame)
+{
+    check_managed_call_entry_safepoint_scans_initialized_frame(
+        test::ReclamationMode::EverySafepoint);
 }
 
 TEST(Interpreter, managed_frame_shape_is_stable_at_call_branch_join)
@@ -14129,12 +14204,13 @@ assert obj.__class__ is Valid
     EXPECT_FALSE(runner.return_value.is_exception_marker());
 }
 
-TEST(Interpreter, loop_entry_clears_preserve_bindings_and_control_flow)
+static void check_loop_entry_clears_preserve_bindings_and_control_flow(
+    std::optional<SafepointAction> action)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    context.vm().start_forcing_safepoints(
-        cl::SafepointAction::ExplicitFullCollection);
+    if(action)
+        context.vm().start_forcing_safepoints(*action);
     Value result = context.run_file(LR"(
 def last(items):
     for value in items:
@@ -14217,6 +14293,17 @@ True
 )");
     EXPECT_EQ(Value::True(), result);
     EXPECT_FALSE(context.thread()->has_pending_exception());
+}
+
+TEST(Interpreter, loop_entry_clears_preserve_bindings_and_control_flow)
+{
+    check_loop_entry_clears_preserve_bindings_and_control_flow(std::nullopt);
+}
+
+TEST(HeavyInterpreter, loop_entry_clears_preserve_bindings_and_control_flow)
+{
+    check_loop_entry_clears_preserve_bindings_and_control_flow(
+        SafepointAction::ExplicitFullCollection);
 }
 
 TEST(Interpreter, unreachable_accesses_do_not_destroy_arguments)
@@ -14311,11 +14398,12 @@ True
     EXPECT_FALSE(context.thread()->has_pending_exception());
 }
 
-TEST(Interpreter, functools_reduce_retains_state_across_reclamation_and_reentry)
+static void check_functools_reduce_retains_state_across_reclamation_and_reentry(
+    test::ReclamationMode mode)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    CodeObject *code = context.compile_file(LR"(
+    const auto source = test::reclamation_source(mode, LR"(
 from functools import reduce
 class Source:
     def __init__(self): self.position = 0
@@ -14324,8 +14412,11 @@ class Source:
         if self.position == 12: raise StopIteration
         value = [self.position]
         self.position += 1
+        if focused_collection: gc.collect()
         return value
-def add(a, b): return a + b
+def add(a, b):
+    if focused_collection: gc.collect()
+    return a + b
 def accumulate(acc, item):
     garbage = [[1, 2, 3], [4, 5, 6]]
     acc.append(reduce(add, [item, [99]], []))
@@ -14335,17 +14426,39 @@ assert len(result) == 12
 assert result[0] == [0, 99]
 assert result[11] == [11, 99]
 error = StopIteration('callback')
-def fail(a, b): raise error
+def fail(a, b):
+    if focused_collection: gc.collect()
+    raise error
 try:
     reduce(fail, Source())
     assert False
 except StopIteration as caught:
     assert caught is error
 )");
-    context.vm().start_forcing_safepoints(
-        cl::SafepointAction::ExplicitFullCollection);
+    CodeObject *code = context.compile_file(source.c_str());
+    if(mode == test::ReclamationMode::EverySafepoint)
+        context.vm().start_forcing_safepoints(
+            SafepointAction::ExplicitFullCollection);
+    const auto before = context.vm().collection_statistics().full.count;
     ASSERT_FALSE(
         context.thread()->run_clovervm_code_object(code).is_exception_marker());
+    if(mode == test::ReclamationMode::Regular)
+    {
+        EXPECT_GE(context.vm().collection_statistics().full.count - before, 3u);
+    }
+}
+
+TEST(Interpreter, functools_reduce_retains_state_across_reclamation_and_reentry)
+{
+    check_functools_reduce_retains_state_across_reclamation_and_reentry(
+        test::ReclamationMode::Regular);
+}
+
+TEST(HeavyInterpreter,
+     functools_reduce_retains_state_across_reclamation_and_reentry)
+{
+    check_functools_reduce_retains_state_across_reclamation_and_reentry(
+        test::ReclamationMode::EverySafepoint);
 }
 
 static CodeObjectBuilder make_cell_test_builder(test::VmTestContext &context)
