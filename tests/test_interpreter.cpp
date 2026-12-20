@@ -11477,6 +11477,99 @@ True
     EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
 }
 
+TEST(Interpreter, if_short_circuit_tests_each_operand_once)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class A:
+    def __bool__(self):
+        self.calls += 1
+        return self.calls == 1
+
+def fail():
+    raise AssertionError
+
+a = A()
+a.calls = 0
+if a or fail():
+    pass
+else:
+    assert False
+assert a.calls == 1
+
+a.calls = 0
+x = a or fail()
+if x:
+    assert False
+assert x is a
+assert a.calls == 2
+
+class B:
+    def __len__(self):
+        self.calls += 1
+        return self.calls - 1
+
+b = B()
+b.calls = 0
+if False:
+    assert False
+elif not ((b and fail()) or False):
+    pass
+else:
+    assert False
+assert b.calls == 1
+
+class Bad:
+    def __bool__(self):
+        raise ValueError
+
+try:
+    if Bad() and fail():
+        assert False
+except ValueError:
+    pass
+else:
+    assert False
+True
+)"));
+}
+
+TEST(Interpreter, conditional_expressions_and_assertions_short_circuit)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+class A:
+    def __bool__(self):
+        events.append("test")
+        return True
+
+def message():
+    events.append("message")
+    return "failed"
+
+a = A()
+assert a or False, message()
+assert events == ["test"]
+x = a if a or False else message()
+assert x is a
+assert events == ["test", "test"]
+if ((a or False) if True else message()):
+    events.append("body")
+if (message() if False else (a or False)):
+    events.append("body")
+assert events == ["test", "test", "test", "body", "test", "body"]
+try:
+    assert not (a or False), message()
+except AssertionError:
+    pass
+else:
+    assert False
+assert events == ["test", "test", "test", "body", "test", "body", "test", "message"]
+True
+)"));
+}
+
 TEST(Interpreter, numeric_bool_methods_validate_receivers_and_subclass_payloads)
 {
     test::VmTestContext context;
