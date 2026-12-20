@@ -205,6 +205,7 @@ add_library(libclovervm_objects OBJECT
     jit/block_parameter_join.cpp
     jit/block_parameter_join.h
     jit/cfg_verifier.cpp
+    jit/cfg_materializer.cpp
     jit/cfg_verifier.h
     jit/compilation_storage.cpp
     jit/compilation_storage.h

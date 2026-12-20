@@ -79,6 +79,7 @@ target_sources(test_clovervm PRIVATE
 	test_jit_block_order.cpp
 	test_jit_block_parameter_join.cpp
 	test_jit_cfg.cpp
+	test_jit_cfg_materializer.cpp
 	test_jit_core_bytecode_translator.cpp
 	test_jit_core_ir_optimization.cpp
 	test_jit_constant_folding.cpp

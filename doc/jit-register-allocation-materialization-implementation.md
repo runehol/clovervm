@@ -265,15 +265,20 @@ counts, copy placement and independent helper decisions for each arm.
 
 ### 3.4b CFG projection
 
-- [ ] Adapt the final instruction as the terminator. Emit GPR copies
+- [x] Adapt the final instruction as the terminator. Emit GPR copies
   before SIMD copies at each position.
-- [ ] Implement [fresh CFG projection](jit-register-allocation-materialization.md#assembling-the-emission-cfg)
+- [x] Implement [fresh CFG projection](jit-register-allocation-materialization.md#assembling-the-emission-cfg)
   with the production builder. Reuse originals and side exits, rebuild
   branches with the ID overlay and append helpers in deterministic order.
   Resolve scratch roles at projection. Fixtures supply resolved stack cells.
-- [ ] Check publication, normal and exception entries, parameter IDs,
+- [x] Check publication, normal and exception entries, parameter IDs,
   `bytecode_state_order`, loop depths and overlay lookup. Empty and fully
   cancelled schedules must still yield a fresh CFG.
+
+All 27 focused tests and `ninja -C build-debug all check` passed.
+The [projection tests](../tests/test_jit_cfg_materializer.cpp) exercise
+the [CFG materializer](../src/jit/cfg_materializer.h) with published
+graphs, including equal-target arms and a cancelled backedge.
 
 ## Stage 4. Differential testing
 
