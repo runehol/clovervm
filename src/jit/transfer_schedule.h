@@ -4,6 +4,8 @@
 #include "jit/instruction.h"
 #include "jit/physical_location.h"
 
+#include <absl/container/inlined_vector.h>
+
 #include <concepts>
 #include <span>
 
@@ -23,10 +25,11 @@ namespace cl::jit
     // Destinations are unique within a phase. All uses of one frame offset
     // in an uninterrupted sequence must agree on its register class.
     using ParallelTransfer = std::span<const Transfer>;
-    using TransferSequence = std::span<const ParallelTransfer>;
+    using TransferSequence = absl::InlinedVector<ParallelTransfer, 2>;
 
-    // The provider keeps both levels of borrowed storage alive throughout
-    // materialization. An absent point returns an empty sequence.
+    // Queries return owned phase descriptors. The provider keeps the transfers
+    // they reference alive and stable throughout materialization.
+    // An absent point returns an empty sequence.
     template <typename Schedule>
     concept TransferSchedule =
         requires(const Schedule &schedule, const Block *block, InstructionId id,

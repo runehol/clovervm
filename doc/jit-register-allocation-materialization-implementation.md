@@ -243,10 +243,26 @@ All 97 focused tests and `ninja -C build-debug all check` passed.
 The tests cover identity moves, printed locations and rejection of
 Machine copies in MachineSSA blocks and side-exit regions.
 
-### 3.4 Block lowering and projection
+### 3.3d Transfer sequence ownership
 
-- [ ] Adapt the final instruction as the terminator. Apply the placement
-  table once per block, lower each class and emit GPR before SIMD.
+- [x] Return [transfer sequences](jit-register-allocation-materialization.md#allocator-output)
+  by value with two inline phase descriptors. Keep the transfers borrowed
+  and pass sequences to composition and resolution by const reference.
+- [x] Test that locally assembled descriptors survive a schedule query
+  and that concatenating sequences preserves transfer storage and order.
+
+All 19 focused transfer tests and `ninja -C build-debug all check` passed.
+
+### 3.4a Block-local lowering
+
+- [ ] Implement the templated block algorithm. Apply the placement
+  table once per block and lower each class independently. Check
+  instruction and arm order with a recording output adapter.
+
+### 3.4b CFG projection
+
+- [ ] Adapt the final instruction as the terminator. Emit GPR copies
+  before SIMD copies at each position.
 - [ ] Implement [fresh CFG projection](jit-register-allocation-materialization.md#assembling-the-emission-cfg)
   with the production builder. Reuse originals and side exits, rebuild
   branches with the ID overlay and append helpers in deterministic order.

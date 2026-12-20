@@ -7,7 +7,7 @@ namespace cl::jit
     namespace
     {
         PhysicalLocation scheduled_origin(RegisterClass register_class,
-                                          TransferSequence phases,
+                                          const TransferSequence &phases,
                                           PhysicalLocation location)
         {
             for(auto phase = phases.rbegin(); phase != phases.rend(); ++phase)
@@ -28,7 +28,7 @@ namespace cl::jit
     }  // namespace
 
     std::vector<Transfer> compose_transfers(RegisterClass register_class,
-                                            TransferSequence phases)
+                                            const TransferSequence &phases)
     {
         std::vector<Transfer> result;
         for(ParallelTransfer phase: phases)

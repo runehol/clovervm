@@ -5,7 +5,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <type_traits>
 #include <vector>
 
@@ -107,7 +106,7 @@ namespace cl::jit
             }
         }
 
-        void check(std::initializer_list<ParallelTransfer> phases,
+        void check(const TransferSequence &phases,
                    const std::vector<InsertedCopy> &gpr,
                    const std::vector<InsertedCopy> &simd = {})
         {

@@ -1002,12 +1002,17 @@ struct Transfer
 };
 
 using ParallelTransfer = std::span<const Transfer>;
-using TransferSequence = std::span<const ParallelTransfer>;
+using TransferSequence = absl::InlinedVector<ParallelTransfer, 2>;
 ```
 
-The provider owns the storage behind both spans. Its four queries
-`entry(block)`, `before(id)`, `exit(block)` and `edge(edge)` return
-`TransferSequence` in execution order. An empty view means no transfers.
+The four queries `entry(block)`, `before(id)`, `exit(block)` and `edge(edge)`
+return a `TransferSequence` by value in execution order. Each sequence
+owns its phase descriptors, with room for two inline. Each descriptor
+borrows transfers that the provider keeps alive and stable throughout
+materialization. This lets the caller concatenate phases without copying
+transfers or borrowing a query's local descriptor array. Composition and
+resolution take the sequence by const reference. An empty sequence means
+no transfers.
 Publish the exit sequence once and key edge queries by the actual edge,
 since two arms can share a target.
 
@@ -1055,7 +1060,7 @@ special search for a regular transfer feeding a fixed copy.
 
 Build `ResolvedTransferSchedule` eagerly during publication. Populate
 only points with transfers and finalize the backing storage before
-exposing borrowed spans. Queries return existing views without resolving
+exposing borrowed spans. Queries assemble descriptors without resolving
 bundles or computing frame offsets. This requires neither a second bundle
 assignment table nor a vector per instruction. Release the internal
 bundle schedule once publication and allocator verification are complete.

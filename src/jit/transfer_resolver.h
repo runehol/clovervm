@@ -46,7 +46,7 @@ namespace cl::jit
         bool empty() const { return gpr.empty() && simd.empty(); }
     };
 
-    Copies lower_transfers(TransferSequence phases);
+    Copies lower_transfers(const TransferSequence &phases);
 }  // namespace cl::jit
 
 #endif  // CL_JIT_TRANSFER_RESOLVER_H

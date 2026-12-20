@@ -213,7 +213,7 @@ namespace cl::jit
         }
     }  // namespace
 
-    Copies lower_transfers(TransferSequence phases)
+    Copies lower_transfers(const TransferSequence &phases)
     {
 #ifndef NDEBUG
         for(ParallelTransfer phase: phases)

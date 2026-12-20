@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <array>
-#include <initializer_list>
 #include <vector>
 
 namespace cl::jit
@@ -28,7 +27,7 @@ namespace cl::jit
 
         // Execute forwards from distinct initial values, reading each phase
         // from a snapshot. This also checks locations left untouched.
-        auto effects(RegisterClass cls, TransferSequence phases)
+        auto effects(RegisterClass cls, const TransferSequence &phases)
         {
             const std::array locations{x1, x2, x3, x4, v1, slot, local};
             auto values = locations;
@@ -51,13 +50,12 @@ namespace cl::jit
             return values;
         }
 
-        void check(RegisterClass cls,
-                   std::initializer_list<ParallelTransfer> phases,
+        void check(RegisterClass cls, const TransferSequence &phases,
                    const std::vector<Transfer> &expected)
         {
             const auto result = compose_transfers(cls, phases);
             EXPECT_EQ(expected, result);
-            const std::array composed{ParallelTransfer(result)};
+            const TransferSequence composed{result};
             EXPECT_EQ(effects(cls, phases), effects(cls, composed));
         }
 
@@ -118,23 +116,22 @@ namespace cl::jit
             InstructionId terminator;
             const BlockEdge *taken;
             const BlockEdge *other;
-            std::array<ParallelTransfer, 2> phases{spill, fixed_copy};
 
             TransferSequence entry(const Block *block) const
             {
-                return block == source ? TransferSequence(phases).first(1)
+                return block == source ? TransferSequence{spill}
                                        : TransferSequence{};
             }
 
             TransferSequence before(InstructionId id) const
             {
-                return id == terminator ? TransferSequence(phases)
+                return id == terminator ? TransferSequence{spill, fixed_copy}
                                         : TransferSequence{};
             }
 
             TransferSequence exit(const Block *block) const
             {
-                return block == source ? TransferSequence(phases).last(1)
+                return block == source ? TransferSequence{fixed_copy}
                                        : TransferSequence{};
             }
 
@@ -142,9 +139,9 @@ namespace cl::jit
             {
                 if(arm == taken)
                 {
-                    return TransferSequence(phases).first(1);
+                    return TransferSequence{spill};
                 }
-                return arm == other ? TransferSequence(phases).last(1)
+                return arm == other ? TransferSequence{fixed_copy}
                                     : TransferSequence{};
             }
         };
@@ -152,8 +149,33 @@ namespace cl::jit
         static_assert(TransferSchedule<FixtureSchedule>);
     }  // namespace
 
+    TEST(JitTransferComposition, ReturnedSequencesOwnTheirPhaseDescriptors)
+    {
+        auto query = []() -> TransferSequence {
+            ParallelTransfer regular = spill;
+            ParallelTransfer fixed = fixed_copy;
+            return {regular, fixed};
+        };
+
+        const auto before = query();
+        const std::array forward{Transfer{gpr, x1, x3}};
+        auto combined = before;
+        {
+            const TransferSequence suffix{forward};
+            combined.insert(combined.end(), suffix.begin(), suffix.end());
+        }
+
+        ASSERT_EQ(2u, before.size());
+        ASSERT_EQ(3u, combined.size());
+        EXPECT_EQ(spill.data(), combined[0].data());
+        EXPECT_EQ(fixed_copy.data(), combined[1].data());
+        EXPECT_EQ(forward.data(), combined[2].data());
+        check(gpr, before, {{gpr, x2, slot}, {gpr, x2, x1}});
+        check(gpr, combined, {{gpr, x2, slot}, {gpr, x2, x1}, {gpr, x2, x3}});
+    }
+
     TEST(JitTransferComposition,
-         BorrowsPhasesByPointAndDistinguishesEqualTargets)
+         BorrowsTransfersByPointAndDistinguishesEqualTargets)
     {
         CompilationSession session{test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::Core);
