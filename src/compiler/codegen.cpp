@@ -3007,6 +3007,40 @@ namespace cl
             return Expected<void>::ok();
         }
 
+        // Leave the last comparison result in the accumulator. An earlier
+        // false result skips the remaining operands without being tested again.
+        Expected<void> codegen_comparison(int32_t node_idx,
+                                          JumpDestination skip_target)
+        {
+            AstChildren children = av.children[node_idx];
+            uint32_t source_offset = av.source_offsets[node_idx];
+            ScopedRegister recv_reg =
+                CL_TRY(codegen_node_into_a_register(children[0]));
+            TemporaryReg intermediate_regs(*code_obj,
+                                           children.size() > 3 ? 2 : 1);
+            int32_t first_intermediate_reg = intermediate_regs;
+            int32_t recv = recv_reg.reg;
+            for(size_t i = 1; i < children.size(); ++i)
+            {
+                bool last = i == children.size() - 1;
+                // Only the temporaries are destinations. The
+                // initial receiver may be a borrowed local.
+                int32_t prod =
+                    last ? -1 : first_intermediate_reg + int32_t((i - 1) % 2);
+
+                CL_TRY(codegen_comparison_fragment(children[i], recv, prod));
+
+                if(!last)
+                {
+                    CL_TRY(code_obj->emit_conditional_jump(
+                        source_offset, skip_target.target, JumpOn::False,
+                        skip_target.kind));
+                    recv = prod;
+                }
+            }
+            return Expected<void>::ok();
+        }
+
         Expected<void> codegen_jump_if(int32_t node_idx, JumpDestination dest,
                                        JumpOn when, uint32_t source_offset)
         {
@@ -3048,6 +3082,17 @@ namespace cl
                 CL_TRY(code_obj->emit_jump(av.source_offsets[node_idx], done));
                 CL_TRY(alternative.resolve());
                 CL_TRY(codegen_jump_if(children[2], dest, when, source_offset));
+                return done.resolve();
+            }
+
+            if(kind.node_kind == AstNodeKind::EXPRESSION_COMPARISON)
+            {
+                JumpTarget done(code_obj);
+                CL_TRY(codegen_comparison(
+                    node_idx,
+                    when == JumpOn::False ? dest : JumpDestination{done}));
+                CL_TRY(code_obj->emit_conditional_jump(
+                    source_offset, dest.target, when, dest.kind));
                 return done.resolve();
             }
 
@@ -3454,34 +3499,8 @@ namespace cl
                 case AstNodeKind::EXPRESSION_COMPARISON:
                     {
                         JumpTarget skip_target(code_obj);
-
-                        ScopedRegister recv_reg =
-                            CL_TRY(codegen_node_into_a_register(children[0]));
-                        TemporaryReg intermediate_regs(
-                            *code_obj, children.size() > 3 ? 2 : 1);
-                        int32_t first_intermediate_reg = intermediate_regs;
-                        int32_t recv = recv_reg.reg;
-                        for(size_t i = 1; i < children.size(); ++i)
-                        {
-                            bool last = i == children.size() - 1;
-                            // Only the temporaries are destinations. The
-                            // initial receiver may be a borrowed local.
-                            int32_t prod = last ? -1
-                                                : first_intermediate_reg +
-                                                      int32_t((i - 1) % 2);
-
-                            CL_TRY(codegen_comparison_fragment(children[i],
-                                                               recv, prod));
-
-                            if(!last)
-                            {
-                                CL_TRY(code_obj->emit_jump_if_false(
-                                    source_offset, skip_target));
-                                recv = prod;
-                            }
-                        }
+                        CL_TRY(codegen_comparison(node_idx, {skip_target}));
                         CL_TRY(skip_target.resolve());
-
                         break;
                     }
 

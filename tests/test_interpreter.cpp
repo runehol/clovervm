@@ -11570,6 +11570,63 @@ True
 )"));
 }
 
+TEST(Interpreter, chained_condition_preserves_operands_and_tests_results_once)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+events = []
+class Result:
+    def __bool__(self):
+        events.append("test")
+        return self.truth
+
+class Item:
+    def __lt__(self, other):
+        events.append("compare")
+        return result
+
+def item(n):
+    events.append(n)
+    return Item()
+
+result = Result()
+result.truth = False
+if item(1) < item(2) < item(3):
+    assert False
+assert events == [1, 2, "compare", "test"]
+events = []
+if not (item(1) < item(2) < item(3)):
+    pass
+else:
+    assert False
+assert events == [1, 2, "compare", "test"]
+events = []
+x = item(1) < item(2) < item(3)
+assert x is result
+assert events == [1, 2, "compare", "test"]
+events = []
+result.truth = True
+assert item(1) < item(2) < item(3) < item(4)
+assert events == [1, 2, "compare", "test", 3, "compare", "test", 4, "compare", "test"]
+
+class Bad:
+    def __bool__(self):
+        raise ValueError
+
+result = Bad()
+events = []
+try:
+    if item(1) < item(2) < item(3):
+        assert False
+except ValueError:
+    pass
+else:
+    assert False
+assert events == [1, 2, "compare"]
+True
+)"));
+}
+
 TEST(Interpreter, numeric_bool_methods_validate_receivers_and_subclass_payloads)
 {
     test::VmTestContext context;
