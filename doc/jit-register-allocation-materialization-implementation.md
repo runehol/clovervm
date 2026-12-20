@@ -144,13 +144,18 @@ default audit with only `propext` and `Quot.sound`.
 
 ### 2.4 Scheduling and block lowering
 
-- [ ] Implement the [block types](jit-register-allocation-materialization.md#block-interface),
+- [x] Implement the [block types](jit-register-allocation-materialization.md#block-interface),
   `schedule` and `Block.map`. Prove ordered phase coverage independently
   of effect equality. Include entry before a lone terminator and the
   full exit sequence on both arms before arm-specific transfers.
-- [ ] Prove the map composition law, [block theorem](jit-register-allocation-materialization.md#block-theorem)
+- [x] Prove the map composition law, [block theorem](jit-register-allocation-materialization.md#block-theorem)
   and instruction preservation. Check original copies remain opaque,
   equal targets retain distinct arms and locations stay local to each position.
+
+Verified with a clean `lake build` on Lean 4.35.0, including 18
+[block examples](../proofs/jit/CloverJIT/BlockExamples.lean) and seven
+audited [block claims](../proofs/jit/CloverJIT/BlockProofs.lean).
+The audit found only `propext` and `Quot.sound`.
 
 ### 2.5 Assembly and CFG lookup
 

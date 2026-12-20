@@ -104,3 +104,21 @@ for every uninterrupted transfer sequence in either register class.
 [SequenceExamples.lean](CloverJIT/SequenceExamples.lean) shows why both
 properties matter. Loading an unrelated stack slot into scratch preserves
 the empty schedule's effect while violating the location requirement.
+
+## Block lowering
+
+[Block.lean](CloverJIT/Block.lean) schedules the transfers attached to an
+allocated block, then maps sequence lowering over each position. An edge
+position identifies a terminator arm, so two arms can share a target and
+still carry different transfers.
+
+[BlockProofs.lean](CloverJIT/BlockProofs.lean) checks exact phase coverage
+against the original attachments independently of effect equality.
+`materialize_sound` establishes equal block descriptions and confines each
+copy's program locations to the same position and register class. The
+structural theorems preserve body instruction order, the terminator kind
+and ID, and all targets.
+
+[BlockExamples.lean](CloverJIT/BlockExamples.lean) includes a lone terminal,
+a branch with equal targets, both classes on an unconditional edge and a
+misplaced load from a slot used elsewhere in the block.

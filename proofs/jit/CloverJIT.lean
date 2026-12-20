@@ -11,4 +11,7 @@ import CloverJIT.ResolverProofs
 import CloverJIT.ResolverExamples
 import CloverJIT.SequenceProofs
 import CloverJIT.SequenceExamples
+import CloverJIT.Block
+import CloverJIT.BlockProofs
+import CloverJIT.BlockExamples
 import CloverJIT.Audit

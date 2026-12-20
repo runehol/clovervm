@@ -1,6 +1,7 @@
 import CloverJIT.CompositionProofs
 import CloverJIT.ResolverProofs
 import CloverJIT.SequenceProofs
+import CloverJIT.BlockProofs
 
 /- Guard the transitive axiom dependencies of the public claims in the default build.
    Proof holes and new assumptions must fail the audit. -/
@@ -56,3 +57,31 @@ import CloverJIT.SequenceProofs
 /-- info: 'CloverJIT.lowerSequence_locations' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.lowerSequence_locations
+
+/-- info: 'CloverJIT.schedule_coverage' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.schedule_coverage
+
+/-- info: 'CloverJIT.Terminator.atArm_map' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Terminator.atArm_map
+
+/-- info: 'CloverJIT.Block.atPosition_map' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Block.atPosition_map
+
+/-- info: 'CloverJIT.Block.map_comp' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms CloverJIT.Block.map_comp
+
+/-- info: 'CloverJIT.materialize_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.materialize_sound
+
+/-- info: 'CloverJIT.materialize_preserves_originals' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.materialize_preserves_originals
+
+/-- info: 'CloverJIT.materialize_preserves_terminator' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.materialize_preserves_terminator

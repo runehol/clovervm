@@ -676,7 +676,21 @@ identify a helper. `Block.map` keeps the targets and applies `f` to every
 | Materialized | `TransferBlock Copies` | Sequential copies |
 | Described | `TransferBlock TransferEffect` | Origin of each program destination |
 
-All three keep register classes separate.
+All three keep register classes separate. A [position](../proofs/jit/CloverJIT/Block.lean)
+identifies the same transfer point in each representation.
+
+```lean
+inductive Position where
+  | body (index : Nat)
+  | beforeTerminator
+  | edge (arm : Arm)
+
+def Block.atPosition {T : Type} (b : TransferBlock T) : Position → Option T
+```
+
+Body indices start at zero. Lookup returns `none` for an out-of-range
+index or an absent arm. A present position with no transfers still
+returns `some`.
 
 ## Transfer placement
 
@@ -755,11 +769,12 @@ Compare ordered phase lists per class, including multiplicity.
 Even when `p` and `q` have identical assignments, `[p, q]` differs
 from `[p]`. No phase IDs are needed.
 
-Prove the [placement table](#uninterrupted-transfer-sequences) by cases
-on the body and terminator. Preserve the original instruction IDs and
-order, terminator kind and ID, and each arm's target. Check both arms
-even when their targets coincide. `Block.map` then visits each scheduled
-position exactly once.
+[The coverage proof](../proofs/jit/CloverJIT/BlockProofs.lean) compares
+`(schedule b).atPosition pos` for each class with `b.phasesAt cls pos`,
+which reads the [placement table](#uninterrupted-transfer-sequences)
+directly from the input attachments. The proof covers both arms even
+when their targets coincide. Separate structural theorems preserve
+instruction IDs and order, terminator kind and ID, and each arm's target.
 
 Both descriptions use `schedule`, so their equality alone could mask a
 placement error. Check the table independently with zero, one and many
@@ -782,7 +797,7 @@ def describeCopies (ops : Copies) : TransferEffect :=
 For any `cls`, `lower s cls` is exactly that class's `lowerSequence`
 result. The sequence theorem and function extensionality give the first
 equality below. The second is the usual composition law for `Block.map`,
-proved once by induction on the body and cases on the terminator.
+proved using `List.map_map` for the body and cases on the terminator.
 
 ```lean
 describeCopies ∘ lower = describeSequence
@@ -803,7 +818,13 @@ about what `i7` did to it.
 
 ### Block theorem
 
-Lift the location theorem through the same traversal.
+Position lookup commutes with mapping.
+
+```lean
+(Block.map f b).atPosition pos = (b.atPosition pos).map f
+```
+
+This lifts the location theorem through the same traversal.
 `UsesOnlyScheduledLocations` relates each scheduled position to the
 corresponding copy list, separately for each class. A mention elsewhere
 in the block is insufficient.
