@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Proposed |
-| Implementation | Not started |
+| Implementation | Partial |
 | Scope | Prove the executable Lean algorithm, reproduce it in C++, then switch the VM to the new materializer |
 | Owning layers | Lean owns the model and proofs. The JIT owns allocation, materialization, projection and emission. The differential harness checks correspondence. |
 | Validated against | N/A |
@@ -37,11 +37,14 @@ the default `lake build` from the first slice.
 
 ### 1.1 Locations, phases and copies
 
-- [ ] Pin the toolchain and define the [typed locations and transfers](jit-register-allocation-materialization.md#transfer-model).
+- [x] Pin the toolchain and define the [typed locations and transfers](jit-register-allocation-materialization.md#transfer-model).
   Require unique destinations per phase. Permit fan-out and self-copies.
-- [ ] Exercise both classes, empty phases and repeated destinations across
+- [x] Exercise both classes, empty phases and repeated destinations across
   phases. Check that duplicate destinations within a phase, scratch
   endpoints in a scheduled transfer and cross-class moves are rejected.
+
+Verified with a clean `lake build` in [the JIT Lean project](../proofs/jit/README.md)
+using Lean 4.35.0, including the guarded type errors.
 
 ### 1.2 Independent effect specification
 
