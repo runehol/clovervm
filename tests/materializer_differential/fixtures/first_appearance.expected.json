@@ -1,0 +1,9 @@
+{
+  "blocks": [
+    {
+      "id": 0,
+      "body": [["mov", "x1", "x3"], ["mov", "x2", "x4"]],
+      "terminator": {"kind": "terminal", "id": 0}
+    }
+  ]
+}

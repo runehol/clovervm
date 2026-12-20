@@ -1,0 +1,9 @@
+{
+  "blocks": [
+    {
+      "id": 0,
+      "body": [["store", "xstack0", "x2"], ["original", 4], ["load", "v4", "vstack0"]],
+      "terminator": {"kind": "terminal", "id": 0}
+    }
+  ]
+}

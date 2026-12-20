@@ -337,9 +337,15 @@ and six temporary variants covering cancellation, helper routing and cycles.
 
 ### 4.1c Comparator and directed fixtures
 
-- [ ] Run identical directed fixtures through both runners. Validate and
+- [x] Run identical directed fixtures through both runners. Validate and
   compare [complete symbolic graphs](jit-register-allocation-materialization.md#differential-tests-for-the-materializer)
   before layout and check hand-written expectations.
+
+The [host Python suite](../proofs/jit/materializer-differential-format.md#comparing-both-runners)
+passed all eight tests. Both executables matched each other and the
+hand-written results for all ten [directed fixtures](../tests/materializer_differential/fixtures).
+Failure tests covered malformed output, subprocess failures, replay and
+agreement on an incorrect result. `ninja -C build-debug all check` passed.
 
 ### 4.2 Validate the comparator and run campaigns
 

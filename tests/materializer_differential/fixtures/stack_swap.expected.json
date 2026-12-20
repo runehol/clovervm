@@ -1,0 +1,14 @@
+{
+  "blocks": [
+    {
+      "id": 0,
+      "body": [
+        ["load", "vsaved", "vstack0"],
+        ["load", "vtemporary", "vstack1"],
+        ["store", "vstack0", "vtemporary"],
+        ["store", "vstack1", "vsaved"]
+      ],
+      "terminator": {"kind": "terminal", "id": 0}
+    }
+  ]
+}

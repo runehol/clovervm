@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial |
+| Implementation | Implemented |
 | Scope | Allocated CFG fixtures and symbolic emission CFG results before layout |
 | Owning layers | Lean and C++ validate fixtures and serialize results. C++ checks projection invariants. Python compares the two results. |
 | Validated against | N/A |
@@ -32,7 +32,37 @@ build-debug/tests/materializer_differential/materializer_cpp "$fixture" > cpp.js
 ```
 
 The Debug `check` target includes [CLI checks](../../tests/materializer_differential/check_cli.cmake)
-for the shared example and failure handling. The Python comparator is planned.
+for the shared example and failure handling.
+
+## Comparing both runners
+
+Run the [comparator](../../tests/materializer_differential/compare.py) from
+the repository root with host CPython 3.10 or newer. It uses only the
+standard library. Build both runners first. The defaults use the paths above.
+Use `--cpp` and `--lean` to select other executables.
+
+```sh
+python3 tests/materializer_differential/compare.py \
+    tests/materializer_differential/fixtures/example.json \
+    --expected tests/materializer_differential/fixtures/example.expected.json
+python3 -m unittest discover -s tests/materializer_differential
+```
+
+The first command compares one input. Omit `--expected` to compare just
+the runners. The [test suite](../../tests/materializer_differential/test_compare.py)
+runs every directed fixture with its paired hand-written expectation and
+tests the comparator's failure handling.
+
+Exit 0 means all requested comparisons matched. Exit 1 means valid symbolic
+graphs differed. Exit 2 indicates a runner, output format or invocation
+error. A timeout (15 seconds per runner by default), crash or rejection
+cannot count as a graph mismatch.
+
+Each mismatch or runner failure gets a fresh directory under
+`materializer-differential-failures/` or `--failure-dir`. It contains the
+exact input, both runners' stdout and stderr, and `run.json` with statuses
+and replay commands pointing at the saved input. Mismatches include
+`difference.diff`. A supplied reference is saved as `expected.json`.
 
 ## Input
 
