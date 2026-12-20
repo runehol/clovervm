@@ -228,6 +228,54 @@ namespace cl::jit
         EXPECT_EQ(snapshot.id(), snapshot_reference.instruction_id());
     }
 
+    TEST(JitInstructionSchema, PhysicalRegisterAttributeUsesOneWord)
+    {
+        static_assert(sizeof(InstructionAttributeStorage_PhysicalRegister) ==
+                      sizeof(uint32_t));
+        for(auto cls: {RegisterClass::GPR, RegisterClass::SIMD})
+        {
+            for(uint8_t number = 0;
+                number < PhysicalRegister::MaxRegistersPerClass; ++number)
+            {
+                PhysicalRegister reg(cls, number);
+                uint32_t word = UINT32_MAX;
+                encode_instruction_attribute_PhysicalRegister(nullptr, &word,
+                                                              reg);
+                EXPECT_EQ((cls == RegisterClass::SIMD ? 0x100u : 0u) + number,
+                          word);
+                EXPECT_EQ(reg, decode_instruction_attribute_PhysicalRegister(
+                                   nullptr, &word));
+            }
+        }
+    }
+
+    TEST(JitInstructionSchema,
+         StackLocationAttributePreservesKindAndSignedOffset)
+    {
+        static_assert(sizeof(InstructionAttributeStorage_StackLocation) ==
+                      2 * sizeof(uint32_t));
+        constexpr std::array<int32_t, 5> offsets{INT32_MIN, -17, 0, 23,
+                                                 INT32_MAX};
+        for(auto kind: {StackLocationKind::IncomingParameter,
+                        StackLocationKind::LocalOrTemporary,
+                        StackLocationKind::OutgoingCallArgument,
+                        StackLocationKind::SpillSlot})
+        {
+            for(int32_t offset: offsets)
+            {
+                std::array<uint32_t, 2> words{};
+                encode_instruction_attribute_StackLocation(
+                    nullptr, words.data(), StackLocation(kind, offset));
+                EXPECT_EQ(static_cast<uint32_t>(kind), words[0]);
+                EXPECT_EQ(static_cast<uint32_t>(offset), words[1]);
+                auto decoded = decode_instruction_attribute_StackLocation(
+                    nullptr, words.data());
+                EXPECT_EQ(kind, decoded.kind());
+                EXPECT_EQ(offset, decoded.frame_offset());
+            }
+        }
+    }
+
     TEST(JitInstructionSchema, GeneratesIntrinsicMetadata)
     {
         const InstructionFamilyMetadata &add =

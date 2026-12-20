@@ -221,10 +221,14 @@ All 37 focused CFG and instruction schema tests passed, along with
 
 ### 3.3b Location attributes
 
-- [ ] Add typed [instruction attributes](../src/jit/instruction.h) for
+- [x] Add typed [instruction attributes](../src/jit/instruction.h) for
   `PhysicalRegister` and `StackLocation`. Test one-word register and
   two-word stack encodings in [storage tests](../tests/test_jit_storage.cpp).
   Round-trip both register classes, all stack kinds and signed offsets.
+
+All 22 focused tests and `ninja -C build-debug all check` passed.
+The attribute tests check exact word contents and round trips for all
+128 register combinations and both extremes of the signed offset range.
 
 ### 3.3c Copy instructions and verification
 

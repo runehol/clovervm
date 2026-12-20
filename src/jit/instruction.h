@@ -1,6 +1,7 @@
 #ifndef CL_JIT_INSTRUCTION_H
 #define CL_JIT_INSTRUCTION_H
 
+#include "jit/physical_location.h"
 #include "jit/side_exit_region_id.h"
 #include "jit/tagged_value_facts.h"
 #include "object_model/value.h"
@@ -11,6 +12,7 @@
 #include <span>
 
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -1179,6 +1181,8 @@ namespace cl::jit
     using InstructionAttributeStorage_TaggedValueClass = uint32_t;
     using InstructionAttributeStorage_ValueConstant = uint32_t;
     using InstructionAttributeStorage_F64Bits = uint64_t;
+    using InstructionAttributeStorage_PhysicalRegister = uint32_t;
+    using InstructionAttributeStorage_StackLocation = uint64_t;
     using InstructionAttributeStorage_BytecodePCOffset = uint32_t;
     using InstructionAttributeStorage_SideExitRegionId = uint32_t;
     using InstructionAttributeStorage_BlockEdge = uint32_t;
@@ -1228,6 +1232,22 @@ namespace cl::jit
                                          const uint32_t *words)
     {
         return decode_instruction_attribute_storage<uint64_t>(words);
+    }
+
+    inline PhysicalRegister
+    decode_instruction_attribute_PhysicalRegister(const CompilationStorage *,
+                                                  const uint32_t *words)
+    {
+        return PhysicalRegister(static_cast<RegisterClass>(words[0] >> 8),
+                                static_cast<uint8_t>(words[0]));
+    }
+
+    inline StackLocation
+    decode_instruction_attribute_StackLocation(const CompilationStorage *,
+                                               const uint32_t *words)
+    {
+        return StackLocation(static_cast<StackLocationKind>(words[0]),
+                             std::bit_cast<int32_t>(words[1]));
     }
 
     inline BytecodePCOffset
@@ -1301,6 +1321,20 @@ namespace cl::jit
                                                      uint64_t bits)
     {
         encode_instruction_attribute_storage(words, bits);
+    }
+
+    inline void encode_instruction_attribute_PhysicalRegister(
+        CompilationStorage *, uint32_t *words, PhysicalRegister reg)
+    {
+        words[0] =
+            (static_cast<uint32_t>(reg.register_class()) << 8) | reg.number();
+    }
+
+    inline void encode_instruction_attribute_StackLocation(
+        CompilationStorage *, uint32_t *words, StackLocation location)
+    {
+        words[0] = static_cast<uint32_t>(location.kind());
+        words[1] = std::bit_cast<uint32_t>(location.frame_offset());
     }
 
     inline void encode_instruction_attribute_BytecodePCOffset(
@@ -1379,6 +1413,8 @@ namespace cl::jit
 #define CL_JIT_ATTRIBUTE_TYPE_TaggedValueClass TaggedValueClass
 #define CL_JIT_ATTRIBUTE_TYPE_ValueConstant Value
 #define CL_JIT_ATTRIBUTE_TYPE_F64Bits uint64_t
+#define CL_JIT_ATTRIBUTE_TYPE_PhysicalRegister PhysicalRegister
+#define CL_JIT_ATTRIBUTE_TYPE_StackLocation StackLocation
 #define CL_JIT_ATTRIBUTE_TYPE_BytecodePCOffset BytecodePCOffset
 #define CL_JIT_ATTRIBUTE_TYPE_SideExitRegionId SideExitRegionId
 #define CL_JIT_ATTRIBUTE_TYPE_BlockEdge BlockEdge *
@@ -1869,6 +1905,8 @@ namespace cl::jit
 #undef CL_JIT_ATTRIBUTE_TYPE_TrustedHandlerTarget
 #undef CL_JIT_ATTRIBUTE_TYPE_SideExitRegionId
 #undef CL_JIT_ATTRIBUTE_TYPE_BytecodePCOffset
+#undef CL_JIT_ATTRIBUTE_TYPE_StackLocation
+#undef CL_JIT_ATTRIBUTE_TYPE_PhysicalRegister
 #undef CL_JIT_ATTRIBUTE_TYPE_F64Bits
 #undef CL_JIT_ATTRIBUTE_TYPE_ValueConstant
 #undef CL_JIT_ATTRIBUTE_TYPE_TaggedValueClass
