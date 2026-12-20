@@ -57,6 +57,7 @@ add_executable(bench_clovervm
     pystone.cpp
     pystone_lite.cpp
     recursive_fib.cpp
+    richards.cpp
     str_constructor_int.cpp
     str_constructor_string.cpp
     while_loop.cpp
