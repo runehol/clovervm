@@ -39,6 +39,7 @@ namespace cl
         allocation_offset = std::exchange(other.allocation_offset, 0);
         pressure = std::exchange(other.pressure, nullptr);
         slabs.swap(other.slabs);
+        ordinary_slab_count_ = std::exchange(other.ordinary_slab_count_, 0);
         current_slab = std::exchange(other.current_slab, nullptr);
         bytes_reserved_outside_current_slab =
             std::exchange(other.bytes_reserved_outside_current_slab, 0);
@@ -55,6 +56,7 @@ namespace cl
                 pool->return_empty_slab(slab);
         }
         slabs.clear();
+        ordinary_slab_count_ = 0;
         current_slab = nullptr;
         bytes_reserved_outside_current_slab = 0;
     }
@@ -81,6 +83,8 @@ namespace cl
     {
         slab->initialize(SlabMode::Bump, allocation_offset);
         slabs.push_back(slab);
+        if(pool->is_ordinary_slab_size(slab->size()))
+            ++ordinary_slab_count_;
         if(charge != nullptr)
             charge->account(slab->size());
         return slab;

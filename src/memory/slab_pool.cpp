@@ -9,7 +9,7 @@ namespace cl
     SlabAllocator *SlabPool::acquire_slab(size_t mapping_size)
     {
         const std::lock_guard<std::mutex> lock(pool_mutex);
-        if(mapping_size == slab_size)
+        if(is_ordinary_slab_size(mapping_size))
         {
             if(SlabAllocator *cached_slab = try_take_cached_empty_slab_locked())
             {
@@ -30,12 +30,24 @@ namespace cl
         assert(erased == 1);
     }
 
+    void SlabPool::set_full_collection_cache_target(size_t slab_count)
+    {
+        const std::lock_guard<std::mutex> lock(pool_mutex);
+        cache_capacity = std::max(MinimumCacheCapacity, slab_count);
+        trim_cache_locked();
+    }
+
     void SlabPool::cache_empty_slab_locked(SlabAllocator *slab)
     {
         assert(slab != nullptr);
-        assert(slab->size() == slab_size);
+        assert(is_ordinary_slab_size(slab->size()));
         empty_slab_cache.push_back(slab);
-        if(empty_slab_cache.size() > EmptySlabCacheCapacity)
+        trim_cache_locked();
+    }
+
+    void SlabPool::trim_cache_locked()
+    {
+        while(empty_slab_cache.size() > cache_capacity)
         {
             SlabAllocator *oldest = empty_slab_cache.front();
             empty_slab_cache.pop_front();
@@ -61,7 +73,7 @@ namespace cl
         assert(!slab->is_participating_in_collection());
         assert(!slab->is_initialized());
         const std::lock_guard<std::mutex> lock(pool_mutex);
-        if(slab->size() == slab_size)
+        if(is_ordinary_slab_size(slab->size()))
         {
             cache_empty_slab_locked(slab);
             return;

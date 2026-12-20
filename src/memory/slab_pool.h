@@ -16,6 +16,10 @@ namespace cl
     class SlabPool
     {
     public:
+        static_assert(DefaultAllocationBudget % DefaultSlabSize == 0);
+        static constexpr size_t MinimumCacheCapacity =
+            4 * DefaultAllocationBudget / DefaultSlabSize;
+
         explicit SlabPool(size_t slab_size = DefaultSlabSize)
             : slab_size(slab_size)
         {
@@ -24,8 +28,15 @@ namespace cl
         SlabAllocator *acquire_slab() { return acquire_slab(slab_size); }
         SlabAllocator *acquire_slab(size_t mapping_size);
 
+        bool is_ordinary_slab_size(size_t size) const
+        {
+            return size == slab_size;
+        }
+
         // The caller deinitializes the empty slab before return.
         void return_empty_slab(SlabAllocator *slab);
+
+        void set_full_collection_cache_target(size_t slab_count);
 
         // Call with allocation and reclamation quiescent. pool_mutex protects
         // the mapping list, while slab modes and bitmaps change outside that
@@ -37,11 +48,8 @@ namespace cl
         size_t empty_slab_cache_size_for_testing() const;
 
     private:
-        static_assert(DefaultAllocationBudget % DefaultSlabSize == 0);
-        static constexpr size_t EmptySlabCacheCapacity =
-            4 * DefaultAllocationBudget / DefaultSlabSize;
-
         void erase_slab_locked(SlabAllocator *slab);
+        void trim_cache_locked();
         void cache_empty_slab_locked(SlabAllocator *slab);
         SlabAllocator *try_take_cached_empty_slab_locked();
 
@@ -50,6 +58,7 @@ namespace cl
             slabs;
         std::deque<SlabAllocator *> empty_slab_cache;
         size_t slab_size;
+        size_t cache_capacity = MinimumCacheCapacity;
     };
 }  // namespace cl
 

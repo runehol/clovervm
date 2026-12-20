@@ -841,6 +841,9 @@ namespace cl
         }
 
         // The index and all borrows of the source mappings are gone.
+        // Size the spare destination before returning the source slabs.
+        slab_pool.set_full_collection_cache_target(
+            next_old.ordinary_slab_count());
         old_heap = std::move(next_old);
         reset_young_heaps();
     }
