@@ -3,6 +3,7 @@
 # Havlak retains its Apache 2.0 notice. See Apache-2.0-LICENSE.
 # Bundle the required containers with the workload for both benchmark runners.
 # Use list(repeat(...)) for fixed storage and integer tags for Enum members.
+# Restore the return value discarded by the upstream Set.has_some adapter.
 
 import sys
 from itertools import repeat
@@ -273,7 +274,7 @@ class Set:
         self._items.for_each(block)
 
     def has_some(self, block):
-        self._items.has_some(block)
+        return self._items.has_some(block)
 
     def get_one(self, block):
         self._items.get_one(block)
@@ -936,6 +937,19 @@ class _HavlakLoopFinder:
                 self._type[w] = _BasicBlockClass.BB_SELF
 
         self._back_preds.at(w).for_each(each)
+
+
+def validate_membership():
+    item = object()
+    for items in (Set(), IdentitySet()):
+        assert not items.contains(item)
+        items.add(item)
+        assert items.contains(item)
+        items.add(item)
+        assert items.size() == 1
+
+
+validate_membership()
 
 
 def run(inner_iterations):
