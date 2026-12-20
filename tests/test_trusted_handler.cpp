@@ -190,3 +190,99 @@ exercise
                                      exercise.value(), receiver.value()));
     }
 }
+
+namespace
+{
+    Value check_published_caller(ThreadState *thread, Value)
+    {
+        const auto &frame = thread->published_frame();
+        Value code = frame.active_code_object_or_not_present;
+        if(!has_native_layout<CodeObject>(code))
+        {
+            ADD_FAILURE() << "Missing caller frame";
+            return Value::True();
+        }
+        EXPECT_STREQ(
+            L"exercise",
+            string_as_wchar_t(code.get_ptr<CodeObject>()->name.value()));
+        EXPECT_EQ(nullptr, frame.resume_pc);
+        return Value::True();
+    }
+
+    Value check_published_binary_caller(ThreadState *thread, Value self, Value)
+    {
+        return check_published_caller(thread, self);
+    }
+
+    TrustedResolution resolve_caller_probe(VirtualMachine *, ShapeKey, ShapeKey,
+                                           TrustedHandlerOperandOrder,
+                                           TrustedHandlerArity arity)
+    {
+        if(arity == TrustedHandlerArity::Unary)
+            return TrustedResolution::call_trusted(check_published_caller);
+        if(arity == TrustedHandlerArity::Binary)
+            return TrustedResolution::call_trusted(
+                check_published_binary_caller);
+        return TrustedResolution::no_trusted_handler_call_untrusted();
+    }
+}  // namespace
+
+TEST(TrustedHandler, OperatorWalkAndReplayPublishTheActiveCaller)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    StackRoot<Value> receiver(thread, context.run_file(LR"(
+class Target:
+    def __neg__(self): raise AssertionError
+    def __bool__(self): raise AssertionError
+    def __getitem__(self, key): raise AssertionError
+    def __delitem__(self, key): raise AssertionError
+    def __contains__(self, key): raise AssertionError
+Target()
+)"));
+    ASSERT_FALSE(receiver.value().is_exception_marker());
+    context.vm().register_trusted_handler(check_published_caller,
+                                          TrustedHandlerEffects::CallPython);
+    context.vm().register_trusted_handler(check_published_binary_caller,
+                                          TrustedHandlerEffects::CallPython);
+    for(auto name: {L"__neg__", L"__bool__", L"__getitem__", L"__delitem__",
+                    L"__contains__"})
+    {
+        auto key = context.vm().get_or_create_interned_string_value(name);
+        Value method =
+            thread->class_of_value(receiver.value())->get_own_property(key);
+        ASSERT_TRUE(has_native_layout<Function>(method));
+        method.get_ptr<Function>()
+            ->code_object.extract()
+            ->trusted_handler_resolver = resolve_caller_probe;
+    }
+
+    // Separate native entries prevent a preceding operator from having
+    // already published the right frame on either the cold or warm call.
+    for(auto source: {L"def exercise(x): return -x\nexercise",
+                      L"def exercise(x): return not x\nexercise",
+                      L"def exercise(x): return x[0]\nexercise",
+                      L"def exercise(x): del x[0]\nexercise",
+                      L"def exercise(x): return 0 in x\nexercise"})
+    {
+        SCOPED_TRACE(source);
+        Value function = context.run_file(source);
+        ASSERT_TRUE(has_native_layout<Function>(function));
+        StackRoot<TValue<Function>> exercise(
+            thread, TValue<Function>::from_value_assumed(function));
+        for(int i = 0; i < 2; ++i)
+        {
+            SCOPED_TRACE(i);
+            ASSERT_FALSE(
+                thread
+                    ->call_clovervm_function(exercise.value(), receiver.value())
+                    .is_exception_marker());
+            const auto &caches = exercise.extract()
+                                     ->code_object.extract()
+                                     ->inline_caches.operator_caches;
+            ASSERT_FALSE(caches.empty());
+            ASSERT_FALSE(caches[0].trusted_handler.is_null());
+        }
+    }
+}

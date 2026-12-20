@@ -2359,6 +2359,7 @@ namespace cl
                 {
                     install_operator_cache_if_cacheable(thread, code_object,
                                                         cache, descriptor);
+                    publish_native_frame(thread, fp, code_object);
                     accumulator = descriptor.cache_entry.trusted_handler.unary(
                         thread, operand0);
                     if(unlikely(accumulator.is_exception_marker()))
@@ -2404,6 +2405,7 @@ namespace cl
                 {
                     install_membership_cache_if_cacheable(thread, code_object,
                                                           cache, descriptor);
+                    publish_native_frame(thread, fp, code_object);
                     accumulator = descriptor.cache_entry.trusted_handler.binary(
                         thread, container, needle);
                     if(unlikely(accumulator.is_exception_marker()))
@@ -2560,6 +2562,7 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
+                publish_native_frame(thread, fp, code_object);
                 accumulator =
                     cache.trusted_handler.binary(thread, operand0, operand1);
                 if(unlikely(accumulator.is_exception_marker()))
@@ -2647,6 +2650,7 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
+                publish_native_frame(thread, fp, code_object);
                 accumulator = cache.trusted_handler.unary(thread, operand0);
                 if(unlikely(accumulator.is_exception_marker()))
                 {
@@ -2687,6 +2691,7 @@ namespace cl
         {
             if(!cache.trusted_handler.is_null())
             {
+                publish_native_frame(thread, fp, code_object);
                 accumulator =
                     cache.trusted_handler.binary(thread, container, needle);
                 if(unlikely(accumulator.is_exception_marker()))
@@ -5036,6 +5041,7 @@ namespace cl
         }
         if(!entry.trusted_handler.is_null())
         {
+            publish_native_frame(thread, fp, code_object);
             Value result = entry.trusted_handler.unary(thread, receiver);
             if(unlikely(result.is_exception_marker()))
             {
