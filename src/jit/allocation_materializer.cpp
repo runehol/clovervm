@@ -102,12 +102,12 @@ namespace cl::jit
                     order.n_locals() + order.n_temporaries());
             }
 
-            std::vector<BundleLocation> locations;
+            std::vector<ProgramLocation> locations;
             locations.reserve(allocation.locations().size());
             for(size_t index = 0; index < allocation.locations().size();
                 ++index)
             {
-                BundleLocation location =
+                ProgramLocation location =
                     allocation.locations().location_for(BundleId(index));
                 if(location.is_physical())
                 {
@@ -118,7 +118,7 @@ namespace cl::jit
                 uint32_t slot = location.spill_slot().value();
                 assert(slot < spill_slot_count);
                 int32_t frame_offset = -int32_t(ordinary_extent + slot + 1);
-                locations.push_back(BundleLocation::physical(
+                locations.push_back(ProgramLocation::physical(
                     PhysicalLocation::stack(StackLocation(
                         StackLocationKind::SpillSlot, frame_offset))));
             }

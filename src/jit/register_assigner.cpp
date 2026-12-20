@@ -376,9 +376,9 @@ namespace cl::jit
                 }
 
                 uint32_t spill_slot_count = assign_spill_slots();
-                std::vector<BundleLocation> result;
+                std::vector<ProgramLocation> result;
                 result.reserve(location_by_bundle_.size());
-                for(const std::optional<BundleLocation> &location:
+                for(const std::optional<ProgramLocation> &location:
                     location_by_bundle_)
                 {
                     if(!location.has_value())
@@ -940,7 +940,7 @@ namespace cl::jit
 
             void unplace(BundleId bundle_id)
             {
-                std::optional<BundleLocation> &location =
+                std::optional<ProgramLocation> &location =
                     location_by_bundle_[bundle_id.value()];
                 assert(location.has_value() && location->is_register());
                 RegisterOccupancy &occupancy = occupancy_[location->reg()];
@@ -977,7 +977,7 @@ namespace cl::jit
             {
                 assert(!location_by_bundle_[bundle_id.value()].has_value());
                 location_by_bundle_[bundle_id.value()] =
-                    BundleLocation::physical(location);
+                    ProgramLocation::physical(location);
 
                 RegisterOccupancy &occupancy =
                     location.is_register()
@@ -1051,7 +1051,7 @@ namespace cl::jit
                         free_slots.erase(first);
                     }
                     location_by_bundle_[bundle_id.value()] =
-                        BundleLocation::spill_slot(SpillSlotId(slot));
+                        ProgramLocation::spill_slot(SpillSlotId(slot));
                     active.push({range.end, slot});
                 }
                 return slot_count;
@@ -1061,7 +1061,7 @@ namespace cl::jit
             std::vector<LiveBundle> &bundles_;
             BundleTransferSchedule &transfers_;
             const AllocationConstraints &constraints_;
-            std::vector<std::optional<BundleLocation>> location_by_bundle_;
+            std::vector<std::optional<ProgramLocation>> location_by_bundle_;
             std::vector<bool> spill_candidate_by_bundle_;
             std::vector<BundleId> deferred_spill_bundles_;
             std::vector<SpillBoundary> spill_boundaries_;

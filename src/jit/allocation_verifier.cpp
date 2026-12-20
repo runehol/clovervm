@@ -610,7 +610,7 @@ namespace cl::jit
         {
             BundleId bundle_id(bundle_index);
             const LiveBundle &bundle = bundles[bundle_index];
-            BundleLocation location = assignments.location_for(bundle_id);
+            ProgramLocation location = assignments.location_for(bundle_id);
             if(location.is_register())
             {
                 PhysicalRegister reg = location.reg();
@@ -732,7 +732,7 @@ namespace cl::jit
                                            false);
         for(size_t index = 0; index < allocation.locations().size(); ++index)
         {
-            BundleLocation location =
+            ProgramLocation location =
                 allocation.locations().location_for(BundleId(index));
             if(!location.is_spill_slot())
             {

@@ -25,17 +25,17 @@ namespace cl::jit
         uint32_t value_;
     };
 
-    class BundleLocation
+    class ProgramLocation
     {
     public:
-        static BundleLocation physical(PhysicalLocation location)
+        static ProgramLocation physical(PhysicalLocation location)
         {
-            return BundleLocation(location);
+            return ProgramLocation(location);
         }
 
-        static BundleLocation spill_slot(SpillSlotId slot)
+        static ProgramLocation spill_slot(SpillSlotId slot)
         {
-            return BundleLocation(slot);
+            return ProgramLocation(slot);
         }
 
         bool is_physical() const
@@ -70,7 +70,7 @@ namespace cl::jit
         PhysicalRegister reg() const { return physical().reg(); }
         StackLocation stack() const { return physical().stack(); }
 
-        bool aliases(const BundleLocation &other) const
+        bool aliases(const ProgramLocation &other) const
         {
             if(is_physical() && other.is_physical())
             {
@@ -81,10 +81,10 @@ namespace cl::jit
         }
 
     private:
-        explicit BundleLocation(PhysicalLocation location) : storage_(location)
+        explicit ProgramLocation(PhysicalLocation location) : storage_(location)
         {
         }
-        explicit BundleLocation(SpillSlotId slot) : storage_(slot) {}
+        explicit ProgramLocation(SpillSlotId slot) : storage_(slot) {}
 
         std::variant<PhysicalLocation, SpillSlotId> storage_;
     };
@@ -93,14 +93,14 @@ namespace cl::jit
     {
     public:
         explicit BundleLocationAssignments(
-            std::vector<BundleLocation> locations)
+            std::vector<ProgramLocation> locations)
             : locations_(std::move(locations))
         {
         }
 
         size_t size() const { return locations_.size(); }
 
-        BundleLocation location_for(BundleId bundle) const
+        ProgramLocation location_for(BundleId bundle) const
         {
             assert(bundle.value() < locations_.size());
             return locations_[bundle.value()];
@@ -112,7 +112,7 @@ namespace cl::jit
         }
 
     private:
-        std::vector<BundleLocation> locations_;
+        std::vector<ProgramLocation> locations_;
     };
 
 }  // namespace cl::jit

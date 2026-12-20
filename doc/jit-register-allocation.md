@@ -138,11 +138,11 @@ public:
     uint32_t value() const;
 };
 
-class BundleLocation
+class ProgramLocation
 {
 public:
-    static BundleLocation physical(PhysicalLocation location);
-    static BundleLocation spill_slot(SpillSlotId slot);
+    static ProgramLocation physical(PhysicalLocation location);
+    static ProgramLocation spill_slot(SpillSlotId slot);
 
     bool is_physical() const;
     bool is_spill_slot() const;

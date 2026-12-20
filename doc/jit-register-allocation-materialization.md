@@ -1012,8 +1012,10 @@ This preserves the existing liveness, splitting and assignment algorithms.
 
 - Resolve regular transfers through the final bundle locations and carry
   the register class even for stack-to-stack transfers. Keep spill slots
-  abstract. [`BundleLocation`](../src/jit/bundle_location_assignments.h)
-  may supply the storage for these endpoints.
+  abstract. Each [`ProgramLocation`](../src/jit/bundle_location_assignments.h)
+  names a register, a stack cell with a known frame offset, or a
+  `SpillSlotId` whose offset projection will resolve. Both stack forms
+  are memory operands during transfer lowering.
 - Extend `TransferPhase` with `FixedOperandCopy` after `Regular`. For each
   fixed operand constraint, use the occurrence anchor to find the owning
   instruction and the final covering bundle to find its location after

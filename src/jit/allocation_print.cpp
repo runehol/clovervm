@@ -153,7 +153,7 @@ namespace cl::jit
                                stack.frame_offset());
         }
 
-        std::string format_location(BundleLocation location)
+        std::string format_location(ProgramLocation location)
         {
             if(location.is_spill_slot())
             {

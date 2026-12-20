@@ -1314,7 +1314,7 @@ namespace cl::jit
         size_t spill_bundle_count = 0;
         for(size_t index = 0; index < allocation.bundles().size(); ++index)
         {
-            BundleLocation location =
+            ProgramLocation location =
                 allocation.locations().location_for(BundleId(index));
             if(!location.is_spill_slot())
             {
@@ -1391,7 +1391,7 @@ namespace cl::jit
         bool found_live_through_spill = false;
         for(size_t index = 0; index < allocation.bundles().size(); ++index)
         {
-            BundleLocation location =
+            ProgramLocation location =
                 allocation.locations().location_for(BundleId(index));
             if(!location.is_spill_slot())
             {
@@ -1508,7 +1508,7 @@ namespace cl::jit
         size_t spill_bundle_count = 0;
         for(size_t index = 0; index < allocation.bundles().size(); ++index)
         {
-            BundleLocation location =
+            ProgramLocation location =
                 allocation.locations().location_for(BundleId(index));
             if(location.is_spill_slot())
             {
