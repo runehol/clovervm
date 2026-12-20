@@ -48,12 +48,16 @@ using Lean 4.35.0, including the guarded type errors.
 
 ### 1.2 Independent effect specification
 
-- [ ] Implement [lookup and origin](jit-register-allocation-materialization.md#transfer-semantics)
+- [x] Implement [lookup and origin](jit-register-allocation-materialization.md#transfer-semantics)
   with one backward fold. Interpret each inserted copy as a singleton
   phase. Compare program destinations while retaining scratch origins.
-- [ ] Trace a swap on both sides. Delete the save and show the resulting
+- [x] Trace a swap on both sides. Delete the save and show the resulting
   scratch origin. Also show that an overwritten read with no surviving
   effect is harmless.
+
+Verified with a clean `lake build` on Lean 4.35.0. The
+[effect examples](../proofs/jit/CloverJIT/TransferEffectExamples.lean)
+cover phase order, scratch dependence and stack copies.
 
 ### 1.3 Compose parallel phases
 

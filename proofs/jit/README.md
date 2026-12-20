@@ -1,9 +1,8 @@
 # CloverJIT
 
 This standalone Lean project models [JIT register allocation materialization](../../doc/jit-register-allocation-materialization.md).
-The first [implementation slice](../../doc/jit-register-allocation-materialization-implementation.md#11-locations-phases-and-copies)
-defines the inputs and outputs of transfer lowering. The effect
-specification and lowering algorithm are still ahead.
+The [implementation plan](../../doc/jit-register-allocation-materialization-implementation.md)
+tracks the executable specification, lowering algorithm and proofs.
 
 ## Build
 
@@ -32,3 +31,15 @@ register to one abstract stack slot.
 [TransferExamples.lean](CloverJIT/TransferExamples.lean) constructs legal
 phases and copies, proves that two writes to one destination cannot form
 a phase, and checks the expected Lean diagnostics for ill-typed operands.
+
+## Transfer effects
+
+[TransferEffect.lean](CloverJIT/TransferEffect.lean) traces a program
+destination back to its origin using one lookup per phase in reverse
+execution order. Each inserted copy forms a singleton phase. The result
+can name a scratch register if its initial contents reach a program
+destination.
+
+[TransferEffectExamples.lean](CloverJIT/TransferEffectExamples.lean)
+compares simultaneous and sequential reads, checks a swap with and
+without its save, and follows a stack copy through SIMD scratch.
