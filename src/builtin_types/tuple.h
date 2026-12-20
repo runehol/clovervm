@@ -73,6 +73,8 @@ namespace cl
         [[nodiscard]] TValue<Tuple>
         get_slice(ThreadState *thread,
                   const NormalizedGeneralSlice &slice) const;
+        [[nodiscard]] static Value repeat(ThreadState *thread,
+                                          TValue<Tuple> source, int64_t count);
         [[nodiscard]] TValue<Tuple> concat(ThreadState *thread,
                                            const Tuple *other) const;
 

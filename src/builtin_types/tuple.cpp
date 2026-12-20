@@ -2,6 +2,7 @@
 #include "builtin_types/hash.h"
 #include "builtin_types/int.h"
 #include "builtin_types/module_object.h"
+#include "builtin_types/sequence_repeat.h"
 #include "builtin_types/slice.h"
 #include "builtin_types/string_builder.h"
 #include "builtin_types/tuple_iterator.h"
@@ -450,6 +451,18 @@ namespace cl
                 resolve_trusted_tuple_getitem_handler),
             builtin_intrinsic_method(L"__iter__", native_tuple_iter,
                                      L"Implement iter(self)."),
+            with_trusted_handler_resolver<RepeatResolver<Tuple>>(
+                vm, builtin_intrinsic_method(
+                        L"__mul__",
+                        native_sequence_repeat<
+                            Tuple, L"tuple.__mul__ expects a tuple receiver">,
+                        L"Return a repeated tuple.")),
+            with_trusted_handler_resolver<RepeatResolver<Tuple>>(
+                vm, builtin_intrinsic_method(
+                        L"__rmul__",
+                        native_sequence_repeat<
+                            Tuple, L"tuple.__rmul__ expects a tuple receiver">,
+                        L"Return a repeated tuple.")),
             builtin_intrinsic_method(L"__add__", native_tuple_add,
                                      L"Return self+value."),
         };
@@ -627,6 +640,24 @@ namespace cl
             read_idx += slice.step;
         }
         return result;
+    }
+
+    Value Tuple::repeat(ThreadState *thread, TValue<Tuple> source,
+                        int64_t count)
+    {
+        const size_t length = source.extract()->size();
+        const size_t total =
+            CL_TRY(sequence_repeat_size(thread, length, count));
+        if((count == 1 || length == 0) &&
+           source.extract()->get_shape()->get_class() ==
+               thread->get_machine()->tuple_class())
+            return source.raw_value();
+        TValue<Tuple> result = thread->make_object_value<Tuple>(total);
+        for(size_t offset = 0; offset < total; offset += length)
+            for(size_t i = 0; i < length; ++i)
+                result.extract()->initialize_item_unchecked(
+                    thread, offset + i, source.extract()->item_unchecked(i));
+        return result.raw_value();
     }
 
     TValue<Tuple> Tuple::concat(ThreadState *thread, const Tuple *other) const
