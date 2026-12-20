@@ -712,6 +712,74 @@ namespace
         }
     }
 
+    // Each call completes one workload. Keep batches bounded independently of
+    // the workload's input size and time both VMs through their batch runners.
+    template <typename Program>
+    double measure_workload(const char *path, int64_t n, int64_t expected)
+    {
+        Program program(path, n);
+        verify_benchmark_result(path, n, expected, program.run());
+        double seconds = 0.0;
+        int64_t runs = 0;
+        do
+        {
+            auto [result, elapsed] = program.run_batch(1);
+            verify_benchmark_result(path, n, expected, result);
+            seconds += elapsed;
+            ++runs;
+        }
+        while(seconds < 0.25);
+        return 1e3 * seconds / runs;
+    }
+
+    void run_workload_comparison_case(benchmark::State &state, const char *path,
+                                      int64_t n, int64_t expected,
+                                      int64_t (*cpp_run)(int64_t) = nullptr)
+    {
+        try
+        {
+            CloverProgram program(path, n);
+            verify_benchmark_result(path, n, expected, program.run());
+            for(auto _: state)
+            {
+                benchmark::DoNotOptimize(program.run());
+            }
+            state.SetItemsProcessed(state.iterations());
+            const double clover_ms =
+                measure_workload<CloverProgram>(path, n, expected);
+            const double cpython_ms =
+                measure_workload<PythonSubprocess>(path, n, expected);
+            state.counters["clover_ms"] = clover_ms;
+            state.counters["cpython_ms"] = cpython_ms;
+            state.counters["vs_cpython"] =
+                round_to_n_significant_digits(cpython_ms / clover_ms, 3);
+            if(cpp_run != nullptr)
+            {
+                verify_benchmark_result(path, n, expected, cpp_run(n));
+                const auto start = std::chrono::steady_clock::now();
+                double seconds = 0.0;
+                int64_t runs = 0;
+                do
+                {
+                    benchmark::DoNotOptimize(cpp_run(n));
+                    ++runs;
+                    seconds = std::chrono::duration<double>(
+                                  std::chrono::steady_clock::now() - start)
+                                  .count();
+                }
+                while(seconds < 0.25);
+                const double cpp_ms = 1e3 * seconds / runs;
+                state.counters["cpp_ms"] = cpp_ms;
+                state.counters["vs_cpp"] =
+                    round_to_n_significant_digits(cpp_ms / clover_ms, 3);
+            }
+        }
+        catch(const std::exception &err)
+        {
+            state.SkipWithError(err.what());
+        }
+    }
+
     template <typename Program>
     void run_benchmark_case(benchmark::State &state, const char *relative_path,
                             int64_t n)
@@ -1619,3 +1687,38 @@ int main(int argc, char **argv)
     benchmark::Shutdown();
     return 0;
 }
+
+static void BM_Richards(benchmark::State &state)
+{
+    run_workload_comparison_case(state, "benchmark/workloads/richards.py", 1000,
+                                 0, benchmark_cpp::richards_run);
+}
+BENCHMARK(BM_Richards);
+
+static void BM_Hexiom(benchmark::State &state)
+{
+    run_workload_comparison_case(state, "benchmark/workloads/hexiom.py", 1, 0);
+}
+BENCHMARK(BM_Hexiom);
+
+static void BM_Havlak(benchmark::State &state)
+{
+    run_workload_comparison_case(state, "benchmark/workloads/havlak.py", 1500,
+                                 0);
+}
+BENCHMARK(BM_Havlak);
+
+static void BM_Raytrace(benchmark::State &state)
+{
+    try
+    {
+        benchmark_cpp::validate_raytrace();
+        run_workload_comparison_case(state, "benchmark/workloads/raytrace.py",
+                                     100, 0, benchmark_cpp::raytrace_run);
+    }
+    catch(const std::exception &err)
+    {
+        state.SkipWithError(err.what());
+    }
+}
+BENCHMARK(BM_Raytrace);
