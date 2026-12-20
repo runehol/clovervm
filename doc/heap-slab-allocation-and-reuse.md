@@ -7,7 +7,7 @@
 | Implementation | Implemented |
 | Scope | Heap slab allocation, accounting, reclamation, release, and reuse |
 | Owning layers | Allocator, heap metadata, tracing, and safepoints |
-| Validated against | Slab cache and nursery reset at `b47c67f1` |
+| Validated against | Slab pool and full collection tests |
 | Supersedes | N/A |
 
 The VM shares one [SlabPool](../src/memory/slab_pool.cpp) across allocators.
@@ -23,9 +23,8 @@ evacuation. This contract covers their common storage.
 | `BumpHeap` | `Bump` | The heap records all slabs. Its owner retires their contents before bulk release. |
 | `StableHeap` | `Stable` | Size classes and dedicated slabs. Sweep can reclaim individual slots or return empty slabs. |
 
-The VM uses `StableHeap` for collectible objects and `BumpHeap` for
-immortals. The isolated collector also uses `BumpHeap` for moving storage
-and `StableHeap` for non-moving destinations.
+The VM uses `BumpHeap` for young, old and immortal storage and `StableHeap`
+for collectible objects that must stay in place.
 
 ### Mapping and reuse
 
@@ -40,12 +39,19 @@ until deinitialization. The pool serializes acquisition and return. Ordinary
 allocation within a current slab takes no pool lock.
 
 Before `return_empty_slab`, end collection participation and deinitialize
-the slab. The [pool](../src/memory/slab_pool.h) caches up to
+the slab. The [pool](../src/memory/slab_pool.h) indexes owned mappings by
+slab address for expected constant-time removal. The initial cache limit is
 `4 * DefaultAllocationBudget / DefaultSlabSize` mappings of its configured
-slab size. At 64 KiB per slab, 256 empty slabs cover 16 MiB. Each live
-nursery separately keeps its reset cursor slab. The pool reuses the newest first and
-evicts the oldest on overflow. It releases other
-sizes immediately. A cached mapping can change roles on its next acquisition.
+size (256 slabs or 16 MiB by default). Before retiring the sources of a full
+collection, set the limit to the larger of this floor and the number of
+pool-sized slabs in the new old heap. Each `BumpHeap` tracks that count as
+it acquires and releases slabs, so setting the target needs no heap walk.
+Trim excess cached slabs immediately.
+This lets repeated full collections reuse a destination heap while bounding
+retention by the most recent full collection. Minor collections leave the
+limit unchanged. Each live nursery separately keeps its reset cursor slab.
+The pool reuses the newest first and evicts the oldest on overflow. It
+releases other sizes immediately. A cached mapping can change roles on its next acquisition.
 At shutdown the pool unmaps remaining slabs. It does not run object teardown.
 
 ### Slab lookup

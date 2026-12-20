@@ -155,8 +155,13 @@ namespace cl::gc
 
         void discover_slot(Slot slot)
         {
-            Object *object = slot.load_pointer();
-            if(object == nullptr || !heap_.is_selected(object))
+            if(Object *object = slot.load_pointer())
+                discover_pointer(slot, object);
+        }
+
+        void discover_pointer(Slot slot, Object *object)
+        {
+            if(!heap_.is_selected(object))
             {
                 return;
             }

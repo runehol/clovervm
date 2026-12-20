@@ -155,8 +155,9 @@ overflow chunks. Include the immortal set and sets retained after thread exit.
 Both paths keep source mappings valid through weak repair. After dropping
 all borrows, [reset live heaps](../src/memory/bump_heap.cpp) in place.
 Retain each ordinary cursor slab and release the rest. Retired nurseries
-release every slab. The [slab pool](../src/memory/slab_pool.h) caches up to
-four default allocation budgets of empty slabs. Collector allocation failure
+release every slab. The [slab pool](../src/memory/slab_pool.h) keeps a cache limit
+of four default allocation budgets or the most recent full collection's
+ordinary destination slab count, whichever is larger. Collector allocation failure
 after forwarding starts is fatal. Never resume a partially rewritten heap.
 
 An unswept old owner can retain a young target longer than a full trace

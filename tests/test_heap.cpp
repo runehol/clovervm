@@ -3,6 +3,7 @@
 #include "memory/allocation_pressure.h"
 #include "memory/bump_heap.h"
 #include "memory/heap_constants.h"
+#include "memory/root.h"
 #include "memory/safepoint_requests.h"
 #include "memory/slab_bitmap.h"
 #include "memory/stable_heap.h"
@@ -848,9 +849,9 @@ TEST(SlabPool, ImmortalConstructionCanAllocateAnImmortalObject)
     EXPECT_TRUE(object->nested->is_non_moving());
 }
 
-TEST(SlabPool, CachesFourAllocationBudgetsAndEvictsOldestSlab)
+TEST(SlabPool, InitialCacheUsesMinimumCapacityAndEvictsOldestSlab)
 {
-    constexpr size_t capacity = 4 * DefaultAllocationBudget / DefaultSlabSize;
+    constexpr size_t capacity = SlabPool::MinimumCacheCapacity;
     SlabPool pool;
     std::array<SlabAllocator *, capacity + 1> slabs;
     for(auto &slab: slabs)
@@ -865,6 +866,60 @@ TEST(SlabPool, CachesFourAllocationBudgetsAndEvictsOldestSlab)
     for(size_t i = capacity; i > 0; --i)
         EXPECT_EQ(slabs[i], pool.acquire_slab());
     EXPECT_EQ(0u, pool.empty_slab_cache_size_for_testing());
+}
+
+TEST(SlabPool, LowerTargetImmediatelyEvictsOldestCachedSlabs)
+{
+    constexpr size_t floor = SlabPool::MinimumCacheCapacity;
+    SlabPool pool(SlabLookupGranuleSize);
+    std::array<SlabAllocator *, floor + 3> slabs;
+    pool.set_full_collection_cache_target(slabs.size());
+    for(auto &slab: slabs)
+        slab = pool.acquire_slab();
+    for(auto *slab: slabs)
+        pool.return_empty_slab(slab);
+    ASSERT_EQ(slabs.size(), pool.empty_slab_cache_size_for_testing());
+
+    pool.set_full_collection_cache_target(0);
+    ASSERT_EQ(floor, pool.empty_slab_cache_size_for_testing());
+    for(size_t i = 0; i < floor; ++i)
+        EXPECT_EQ(slabs[slabs.size() - 1 - i], pool.acquire_slab());
+}
+
+TEST(SlabPool, FullCollectionResizesCacheWithLiveOrdinarySlabs)
+{
+    test::VmTestContext context;
+    auto &vm = context.vm();
+    auto *thread = context.thread();
+    ThreadState::ActivationScope activation(thread);
+    vm.set_allocation_budget_for_testing(0);
+    auto &pool = vm.get_slab_pool();
+    constexpr size_t floor = SlabPool::MinimumCacheCapacity;
+    {
+        // Two 24 KiB tuples fit per ordinary slab. Also keep a dedicated
+        // mapping live, which cannot supply an ordinary destination slab.
+        constexpr size_t count = 2 * (floor + 4);
+        StackRoot<TValue<Tuple>> roots(
+            thread, thread->make_object_value<Tuple>(count + 1));
+        for(size_t i = 0; i <= count; ++i)
+        {
+            auto child =
+                thread->make_object_value<Tuple>(i == count ? 9000 : 3072);
+            roots.extract()->initialize_item_unchecked(thread, i,
+                                                       child.raw_value());
+        }
+        ASSERT_TRUE(context.collect_at_safepoint());
+        ASSERT_TRUE(context.collect_at_safepoint());
+        size_t ordinary = 0;
+        vm.old_heap_for_testing().visit_slabs([&](SlabAllocator &slab) {
+            if(slab.size() == DefaultSlabSize)
+                ++ordinary;
+        });
+        ASSERT_GT(ordinary, floor);
+        EXPECT_EQ(ordinary, pool.empty_slab_cache_size_for_testing());
+    }
+    ASSERT_TRUE(context.collect_at_safepoint());
+    EXPECT_EQ(floor, pool.empty_slab_cache_size_for_testing());
 }
 
 TEST(SlabPool, EmptyCustomSizedOrdinarySlabIsCachedAndReused)
@@ -927,7 +982,9 @@ TEST(BumpHeap, ResetRetainsOnlyTheOrdinaryCursorWithoutChargingPressure)
     char *dedicated = heap.allocate(DefaultSlabSize);
     pressure.set_budget(DefaultSlabSize);
 
+    EXPECT_EQ(2u, heap.ordinary_slab_count());
     heap.reset_after_collection();
+    EXPECT_EQ(1u, heap.ordinary_slab_count());
     EXPECT_EQ(0u, heap.bytes_used());
     EXPECT_EQ(1u, pool.empty_slab_cache_size_for_testing());
     EXPECT_FALSE(pool.contains_active_address_for_testing(dedicated));
@@ -1037,6 +1094,7 @@ TEST(BumpHeap, DestructionReturnsDedicatedAndOrdinarySlabs)
         dedicated_slab = find_bump_slab(heap, dedicated);
         ASSERT_NE(nullptr, dedicated_slab);
         ASSERT_NE(ordinary_slab, dedicated_slab);
+        EXPECT_EQ(2u, heap.ordinary_slab_count());
         EXPECT_EQ(dedicated_slab->start() + value_collectible_ptr_tag,
                   dedicated);
     }
@@ -1062,7 +1120,11 @@ TEST(BumpHeap, SlabVisitorFollowsMoveAndRelease)
 
     std::vector<SlabAllocator *> visited;
     auto record = [&](SlabAllocator &slab) { visited.push_back(&slab); };
+    EXPECT_EQ(2u, heap.ordinary_slab_count());
     BumpHeap moved(std::move(heap));
+    EXPECT_EQ(2u, moved.ordinary_slab_count());
+    // NOLINTNEXTLINE(bugprone-use-after-move)
+    EXPECT_EQ(0u, heap.ordinary_slab_count());
     // The moved-from heap has no slabs to visit.
     // NOLINTNEXTLINE(bugprone-use-after-move)
     heap.visit_slabs(record);
@@ -1077,6 +1139,7 @@ TEST(BumpHeap, SlabVisitorFollowsMoveAndRelease)
 
     visited.clear();
     moved.release_slabs();
+    EXPECT_EQ(0u, moved.ordinary_slab_count());
     moved.visit_slabs(record);
     EXPECT_TRUE(visited.empty());
 }
@@ -1142,6 +1205,9 @@ TEST(BumpHeap, MoveAssignmentReturnsTheDestinationsOldSlabs)
         char *original_source = source.allocate(1);
 
         destination = std::move(source);
+        EXPECT_EQ(1u, destination.ordinary_slab_count());
+        // NOLINTNEXTLINE(bugprone-use-after-move)
+        EXPECT_EQ(0u, source.ordinary_slab_count());
         EXPECT_EQ(1u, destination_pool.empty_slab_cache_size_for_testing());
         EXPECT_EQ(old_destination_slab, destination_pool.acquire_slab());
         EXPECT_EQ(0u, source_pool.empty_slab_cache_size_for_testing());

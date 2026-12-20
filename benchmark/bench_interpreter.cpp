@@ -1695,6 +1695,13 @@ static void BM_Richards(benchmark::State &state)
 }
 BENCHMARK(BM_Richards);
 
+static void BM_GCManyObjects(benchmark::State &state)
+{
+    run_workload_comparison_case(state, "benchmark/workloads/gc_many_objs.py",
+                                 100, 1);
+}
+BENCHMARK(BM_GCManyObjects);
+
 static void BM_Hexiom(benchmark::State &state)
 {
     run_workload_comparison_case(state, "benchmark/workloads/hexiom.py", 1, 0);

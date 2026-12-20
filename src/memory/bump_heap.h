@@ -55,6 +55,9 @@ namespace cl
         // during the visit and the mappings alive while using their pointers.
         void visit_slabs(absl::FunctionRef<void(SlabAllocator &)> visitor);
 
+        // Slabs reusable by this pool, including any matching dedicated extent.
+        size_t ordinary_slab_count() const { return ordinary_slab_count_; }
+
         // Includes alignment padding, but excludes unused slab space.
         size_t bytes_used() const
         {
@@ -75,6 +78,8 @@ namespace cl
         size_t allocation_offset = 0;
         AllocationPressure *pressure = nullptr;
         std::vector<SlabAllocator *> slabs;
+        // initialize_slab updates this during current_slab construction.
+        size_t ordinary_slab_count_ = 0;
         SlabAllocator *current_slab = nullptr;
         size_t bytes_reserved_outside_current_slab = 0;
     };
