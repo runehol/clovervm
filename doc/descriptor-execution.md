@@ -102,8 +102,8 @@ repair. Call preparation passes the current receiver and selected values
 through the normal rooted call entry. Reentrant changes affect later lookups
 while the current call keeps its selected hook and arguments.
 
-The [attribute benchmark fixture](../benchmark/descriptor_attributes.py)
-compares slots, built-in properties, and mutable Python descriptors for read,
+The [matched attribute benchmarks](../benchmark/matched_attribute)
+compare slots, built-in properties, and mutable Python descriptors for read,
 write, and reset-and-delete. The last workload includes writing the backing
 slot before each deletion. [Shape transitions](object-model.md#transitions)
 describe how eligible add/delete pairs reuse shapes and keep those cache

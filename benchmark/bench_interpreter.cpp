@@ -4,6 +4,8 @@
 #include "bytecode/code_object.h"
 #include "compiler/parser.h"
 #include "cpp_benchmarks.h"
+#include "memory/root.h"
+#include "object_model/function.h"
 #include "object_model/value.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
@@ -292,61 +294,6 @@ namespace
                            std::istreambuf_iterator<char>());
     }
 
-    std::wstring make_clover_source(const char *relative_path, int64_t n,
-                                    const char *entry)
-    {
-        std::string source = load_program_source(relative_path);
-        source += "\n" + std::string(entry) + "(" + std::to_string(n) + ")\n";
-        return std::wstring(source.begin(), source.end());
-    }
-
-    class CloverProgram
-    {
-    public:
-        CloverProgram(const char *relative_path, int64_t n,
-                      const char *entry = "run")
-            : thread_(vm_.get_default_thread()),
-              context_(std::string(relative_path) + "/" + std::to_string(n))
-        {
-            Expected<CodeObject *> compilation = thread_->compile(
-                make_clover_source(relative_path, n, entry).c_str(),
-                StartRule::File);
-            if(compilation.has_exception())
-            {
-                throw std::runtime_error(
-                    "failed to compile Clover benchmark " + context_ + ": " +
-                    unicode::encode_utf8(
-                        format_pending_python_exception(thread_)));
-            }
-            code_ = compilation.value();
-        }
-
-        int64_t run()
-        {
-            Value actual = thread_->run_clovervm_code_object(code_);
-            if(actual.is_exception_marker())
-            {
-                throw std::runtime_error(
-                    "Clover benchmark " + context_ + " raised " +
-                    unicode::encode_utf8(
-                        format_pending_python_exception(thread_)));
-            }
-            if(!actual.is_smi())
-            {
-                throw std::runtime_error(
-                    "benchmark produced non-integer Clover result for " +
-                    context_);
-            }
-            return actual.get_smi();
-        }
-
-    private:
-        VirtualMachine vm_;
-        ThreadState *thread_;
-        CodeObject *code_ = nullptr;
-        std::string context_;
-    };
-
     class CppProgram
     {
     public:
@@ -360,6 +307,96 @@ namespace
     private:
         int64_t (*fn_)(int64_t);
         int64_t n_;
+    };
+
+    class CloverProgram
+    {
+    public:
+        CloverProgram(const char *relative_path, int64_t n)
+            : thread_(vm_.get_default_thread()), path_(relative_path),
+              argument_(Value::from_smi(n)), entry_(thread_, load_entry())
+        {
+        }
+
+        int64_t run() { return checked_result(call_entry()); }
+
+        std::pair<int64_t, double> run_batch(int64_t batch_size)
+        {
+            Value result = Value::None();
+            auto start = std::chrono::steady_clock::now();
+            for(int64_t i = 0; i < batch_size; ++i)
+            {
+                result = call_entry();
+                if(result.is_exception_marker())
+                {
+                    break;
+                }
+            }
+            double elapsed = std::chrono::duration<double>(
+                                 std::chrono::steady_clock::now() - start)
+                                 .count();
+            return {checked_result(result), elapsed};
+        }
+
+    private:
+        TValue<Function> load_entry()
+        {
+            std::string source = load_program_source(path_);
+            source += "\nrun\n";
+            auto compilation = thread_->compile(
+                std::wstring(source.begin(), source.end()).c_str(),
+                StartRule::File);
+            if(compilation.has_exception())
+            {
+                throw_pending_exception();
+            }
+            Value entry =
+                thread_->run_clovervm_code_object(compilation.value());
+            if(entry.is_exception_marker())
+            {
+                throw_pending_exception();
+            }
+            if(!TValueTraits<Function>::is_instance(entry))
+            {
+                throw std::runtime_error(
+                    std::string(path_) +
+                    " must define a Python function run(n)");
+            }
+            return TValue<Function>::from_value_assumed(entry);
+        }
+
+        [[nodiscard]] Value call_entry()
+        {
+            return thread_->call_clovervm_function(entry_.value(), argument_);
+        }
+
+        int64_t checked_result(Value result)
+        {
+            if(result.is_exception_marker())
+            {
+                throw_pending_exception();
+            }
+            if(!result.is_smi())
+            {
+                throw std::runtime_error(
+                    std::string(path_) +
+                    " produced a non-integer Clover result");
+            }
+            return result.get_smi();
+        }
+
+        [[noreturn]] void throw_pending_exception()
+        {
+            throw std::runtime_error(
+                std::string(path_) + ": " +
+                unicode::encode_utf8(format_pending_python_exception(thread_)));
+        }
+
+        VirtualMachine vm_;
+        ThreadState *thread_;
+        const char *path_;
+        Value argument_;
+        StackRoot<TValue<Function>> entry_;
     };
 
     class PythonSubprocess
@@ -551,9 +588,10 @@ namespace
                                  ", got " + std::to_string(actual));
     }
 
-    double measure_python_items_per_second(const char *relative_path, int64_t n,
-                                           int64_t expected,
-                                           int64_t items_per_iteration)
+    template <typename Program>
+    double measure_batched_items_per_second(const char *relative_path,
+                                            int64_t n, int64_t expected,
+                                            int64_t items_per_iteration)
     {
         static std::unordered_map<std::string, double> cache;
 
@@ -564,7 +602,7 @@ namespace
             return it->second;
         }
 
-        PythonSubprocess program(relative_path, n);
+        Program program(relative_path, n);
         verify_benchmark_result(relative_path, n, expected, program.run());
 
         const int64_t batch_size =
@@ -639,14 +677,39 @@ namespace
                                                     items_per_iteration);
         state.counters["vs_cpython"] = round_to_n_significant_digits(
             clover_items_per_second /
-                measure_python_items_per_second(relative_path, n, expected,
-                                                items_per_iteration),
+                measure_batched_items_per_second<PythonSubprocess>(
+                    relative_path, n, expected, items_per_iteration),
             3);
         state.counters["vs_cpp"] = round_to_n_significant_digits(
             clover_items_per_second /
                 measure_items_per_second<CppProgram>(relative_path, n, expected,
                                                      items_per_iteration),
             3);
+    }
+
+    void run_python_comparison_case(benchmark::State &state, const char *path,
+                                    int64_t n, int64_t expected)
+    {
+        try
+        {
+            CloverProgram program(path, n);
+            verify_benchmark_result(path, n, expected, program.run());
+            for(auto _: state)
+            {
+                benchmark::DoNotOptimize(program.run());
+            }
+            state.SetItemsProcessed(state.iterations() * n);
+            state.counters["vs_cpython"] = round_to_n_significant_digits(
+                measure_batched_items_per_second<CloverProgram>(path, n,
+                                                                expected, n) /
+                    measure_batched_items_per_second<PythonSubprocess>(
+                        path, n, expected, n),
+                3);
+        }
+        catch(const std::exception &err)
+        {
+            state.SkipWithError(err.what());
+        }
     }
 
     template <typename Program>
@@ -1083,80 +1146,46 @@ BENCHMARK_TEMPLATE(BM_InstanceAttributeWrite, CloverProgram)
     ->Name("BM_InstanceAttributeWrite")
     ->Arg(100000);
 
-static void BM_MatchedAttribute(benchmark::State &state, const char *entry)
+static void BM_MatchedAttribute(benchmark::State &state, const char *path)
 {
     const int64_t n = state.range(0);
-    const char *path = "benchmark/descriptor_attributes.py";
-    try
-    {
-        CloverProgram program(path, n, entry);
-        verify_benchmark_result(entry, n, n, program.run());
-        for(auto _: state)
-        {
-            benchmark::DoNotOptimize(program.run());
-        }
-        state.SetItemsProcessed(state.iterations() * n);
-    }
-    catch(const std::exception &err)
-    {
-        state.SkipWithError(err.what());
-    }
+    run_python_comparison_case(state, path, n, n);
 }
-BENCHMARK_CAPTURE(BM_MatchedAttribute, ReadSlot, "read_slot")
+BENCHMARK_CAPTURE(BM_MatchedAttribute, ReadSlot,
+                  "benchmark/matched_attribute/read_slot.py")
     ->Name("BM_MatchedAttributeRead/Slot")
     ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, ReadProperty, "read_property")
+BENCHMARK_CAPTURE(BM_MatchedAttribute, ReadProperty,
+                  "benchmark/matched_attribute/read_property.py")
     ->Name("BM_MatchedAttributeRead/Property")
     ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, ReadDescriptor, "read_descriptor")
+BENCHMARK_CAPTURE(BM_MatchedAttribute, ReadDescriptor,
+                  "benchmark/matched_attribute/read_descriptor.py")
     ->Name("BM_MatchedAttributeRead/PythonDescriptor")
     ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, WriteSlot, "write_slot")
+BENCHMARK_CAPTURE(BM_MatchedAttribute, WriteSlot,
+                  "benchmark/matched_attribute/write_slot.py")
     ->Name("BM_MatchedAttributeWrite/Slot")
     ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, WriteProperty, "write_property")
+BENCHMARK_CAPTURE(BM_MatchedAttribute, WriteProperty,
+                  "benchmark/matched_attribute/write_property.py")
     ->Name("BM_MatchedAttributeWrite/Property")
     ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, WriteDescriptor, "write_descriptor")
+BENCHMARK_CAPTURE(BM_MatchedAttribute, WriteDescriptor,
+                  "benchmark/matched_attribute/write_descriptor.py")
     ->Name("BM_MatchedAttributeWrite/PythonDescriptor")
     ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, DeleteSlot, "reset_and_delete_slot")
+BENCHMARK_CAPTURE(BM_MatchedAttribute, DeleteSlot,
+                  "benchmark/matched_attribute/reset_and_delete_slot.py")
     ->Name("BM_MatchedAttributeResetAndDelete/Slot")
     ->Arg(100000);
 BENCHMARK_CAPTURE(BM_MatchedAttribute, DeleteProperty,
-                  "reset_and_delete_property")
+                  "benchmark/matched_attribute/reset_and_delete_property.py")
     ->Name("BM_MatchedAttributeResetAndDelete/Property")
     ->Arg(100000);
 BENCHMARK_CAPTURE(BM_MatchedAttribute, DeleteDescriptor,
-                  "reset_and_delete_descriptor")
+                  "benchmark/matched_attribute/reset_and_delete_descriptor.py")
     ->Name("BM_MatchedAttributeResetAndDelete/PythonDescriptor")
-    ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, CallDescriptor, "call_descriptor")
-    ->Name("BM_CallableDescriptor")
-    ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, CallableSetter,
-                  "write_callable_descriptor")
-    ->Name("BM_MatchedAttributeWrite/CallableSetter")
-    ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, CallableDeleter,
-                  "reset_and_delete_callable_descriptor")
-    ->Name("BM_MatchedAttributeResetAndDelete/CallableDeleter")
-    ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorUnary, "operator_unary")
-    ->Name("BM_OperatorDescriptorUnary")
-    ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorBinary, "operator_binary")
-    ->Name("BM_OperatorDescriptorBinary")
-    ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorReflected, "operator_reflected")
-    ->Name("BM_OperatorDescriptorReflected")
-    ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorSetItem, "operator_setitem")
-    ->Name("BM_OperatorDescriptorSetItem")
-    ->Arg(100000);
-BENCHMARK_CAPTURE(BM_MatchedAttribute, OperatorMembership,
-                  "operator_membership")
-    ->Name("BM_OperatorDescriptorMembership")
     ->Arg(100000);
 
 template <typename Program>
@@ -1539,21 +1568,7 @@ static void BM_IntBaseFormatting(benchmark::State &state)
     const int64_t lengths[] = {62, 23, 18, 1027, 344, 259};
     const int64_t n = 10000;
     const size_t index = static_cast<size_t>(state.range(0));
-    try
-    {
-        CloverProgram program(paths[index], n);
-        verify_benchmark_result(paths[index], n, n * lengths[index],
-                                program.run());
-        for(auto _: state)
-        {
-            benchmark::DoNotOptimize(program.run());
-        }
-        state.SetItemsProcessed(state.iterations() * n);
-    }
-    catch(const std::exception &err)
-    {
-        state.SkipWithError(err.what());
-    }
+    run_python_comparison_case(state, paths[index], n, n * lengths[index]);
 }
 BENCHMARK(BM_IntBaseFormatting)->DenseRange(0, 5);
 
