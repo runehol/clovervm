@@ -51,6 +51,50 @@ def select (ps : List (PendingAssignment cls)) (h : ps ≠ []) : Fin ps.length :
   | [] => False.elim (h rfl)
   | a :: rest => (best a rest).1
 
+private theorem best_spec (a : PendingAssignment cls) (rest : List (PendingAssignment cls)) :
+    ((a :: rest).get (best a rest).1).priority = (best a rest).2 ∧
+    ∀ b ∈ a :: rest, (best a rest).2 ≤ b.priority := by
+  induction rest generalizing a with
+  | nil => simp [best]
+  | cons b tail ih =>
+    obtain ⟨eq, bound⟩ := ih b
+    rw [best]
+    generalize best b tail = winner at *
+    obtain ⟨i, priority⟩ := winner
+    dsimp only at *
+    split
+    next le =>
+      refine ⟨rfl, ?_⟩
+      intro c hc
+      rcases List.mem_cons.mp hc with rfl | hc
+      · exact Nat.le_refl _
+      · exact Nat.le_trans le (bound c hc)
+    next gt =>
+      refine ⟨?_, ?_⟩
+      · simpa [Fin.succ] using eq
+      · intro c hc
+        rcases List.mem_cons.mp hc with rfl | hc
+        · exact Nat.le_of_not_ge gt
+        · exact bound c hc
+
+/-- A cycle save is selected only when no ready assignment exists. -/
+theorem select_blocked {ps : List (PendingAssignment cls)} (h : ps ≠ [])
+    (blocked : (ps.get (select ps h)).ready = false) :
+    ∀ a ∈ ps, a.ready = false := by
+  cases ps with
+  | nil => contradiction
+  | cons b rest =>
+    obtain ⟨eq, bound⟩ := best_spec b rest
+    change ((b :: rest).get (best b rest).1).ready = false at blocked
+    intro a ha
+    have le := bound a ha
+    rw [← eq] at le
+    simp only [PendingAssignment.priority, blocked, Bool.false_eq_true, ↓reduceIte] at le
+    cases r : a.ready
+    · rfl
+    · simp only [r, ↓reduceIte] at le
+      split at le <;> contradiction
+
 def PendingAssignment.emit (a : PendingAssignment cls) : List (InsertedCopy cls) :=
   match a.dst, a.src with
   | .reg dst, .reg src => [.mov (.inl dst) src]

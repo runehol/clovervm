@@ -111,14 +111,21 @@ All four depend only on `propext` and `Quot.sound`.
 
 ### 2.2 Resolver step
 
-- [ ] Establish the initial invariants and prove their preservation.
+- [x] Establish the initial invariants and prove their preservation.
   Include accurate readiness, unique destinations, no identities and no
   pending read of `temporary`. Prove why only the writer of the consumed
   source can become newly ready.
-- [ ] Prove that a stuck list consists of cycles and leaves `saved` free.
+- [x] Prove that a stuck list consists of cycles and leaves `saved` free.
   Prove the [one-step equality](jit-register-allocation-materialization.md#one-resolver-step)
   for no substitution, load reuse and cycle saving. Include a swap whose
   residual phase still reads `saved`.
+
+Verified with a clean `lake build` on Lean 4.35.0, including the
+intermediate swap in [ResolverExamples.lean](../proofs/jit/CloverJIT/ResolverExamples.lean).
+The seven audited claims for selection, initialization, cycles, readiness,
+[invariants](../proofs/jit/CloverJIT/ResolverInvariants.lean) and
+[step correctness](../proofs/jit/CloverJIT/ResolverProofs.lean) depend
+only on `propext` and `Quot.sound`.
 
 ### 2.3 Whole sequence
 

@@ -1,4 +1,4 @@
-import CloverJIT.Resolver
+import CloverJIT.ResolverProofs
 
 namespace CloverJIT.ResolverExamples
 
@@ -63,6 +63,17 @@ example : check
 
 example : check [swap]
     [.mov saved (r 1), .mov (r 1) (r 2), .mov (r 2) saved] := by decide +kernel
+
+-- Stop halfway through the swap. The residual phase still reads saved,
+-- and the first step's copies trace that read back to the initial x1.
+private def swapStep : StepResult .gpr :=
+  step (initializePending (compose [swap])) (by decide)
+
+example : swapStep.copies = [.mov saved (r 1), .mov (r 1) (r 2)] := by decide
+example : swapStep.remaining = [⟨x 2, .reg saved, true⟩] := by decide
+example : pendingEffect swapStep.remaining (x 2) = .reg saved := by decide
+example : origin (swapStep.copies.map copyPhase ++ [pendingPhase swapStep.remaining])
+    (x 2).embed = (x 1).embed := by decide
 
 -- Finish the first cycle before reusing saved, even with interleaved destinations.
 example : check

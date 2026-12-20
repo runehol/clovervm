@@ -4,7 +4,9 @@ import CloverJIT.TransferEffect
 import CloverJIT.TransferEffectExamples
 import CloverJIT.Composition
 import CloverJIT.CompositionExamples
-import CloverJIT.Resolver
-import CloverJIT.ResolverExamples
 import CloverJIT.CompositionProofs
+import CloverJIT.Resolver
+import CloverJIT.ResolverInvariants
+import CloverJIT.ResolverProofs
+import CloverJIT.ResolverExamples
 import CloverJIT.Audit

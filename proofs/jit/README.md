@@ -73,4 +73,17 @@ the pending list length, including steps that break cycles.
 [ResolverExamples.lean](CloverJIT/ResolverExamples.lean) checks exact
 copy order, compares origins at every input endpoint and recomputes
 readiness throughout each example. These checks cover both register
-classes. The general effect and location proofs belong to Stage 2.
+classes and include the intermediate swap state where the remaining
+assignment reads `saved`.
+
+### One resolver step
+
+[ResolverInvariants.lean](CloverJIT/ResolverInvariants.lean) proves that
+initialization establishes `ValidPending` and every step preserves it.
+When selection finds no ready assignment, the pending sources form a
+permutation of the destinations. This leaves `saved` free to break a cycle.
+
+[ResolverProofs.lean](CloverJIT/ResolverProofs.lean) proves `step_correct`.
+For every program destination, tracing through the remaining parallel
+phase and then the emitted copies recovers the original pending source
+or the untouched location. Slice 2.3 lifts this result to the full sequence.
