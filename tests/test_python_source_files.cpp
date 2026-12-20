@@ -133,7 +133,7 @@ TEST(HeavyPythonSourceFiles,
     }
 }
 
-TEST(PythonSourceFiles, BoundMethodSurvivesEverySafepointReclamation)
+TEST(HeavyPythonSourceFiles, BoundMethodSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/test_bound_method.py");
     cl::test::VmTestContext context;
@@ -176,7 +176,7 @@ TEST(HeavyPythonSourceFiles, ArgumentParsingSurvivesEverySafepointReclamation)
     }
 }
 
-TEST(PythonSourceFiles, CallableDescriptorMutationSurvivesReclamation)
+TEST(HeavyPythonSourceFiles, CallableDescriptorMutationSurvivesReclamation)
 {
     std::wstring source =
         read_source_file("tests/python/callable_descriptor_mutation.py");
@@ -186,7 +186,7 @@ TEST(PythonSourceFiles, CallableDescriptorMutationSurvivesReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
-TEST(PythonSourceFiles, DescriptorCallableCompositionSurvivesReclamation)
+TEST(HeavyPythonSourceFiles, DescriptorCallableCompositionSurvivesReclamation)
 {
     std::wstring source =
         read_source_file("tests/python/descriptor_callable_composition.py");
@@ -196,7 +196,7 @@ TEST(PythonSourceFiles, DescriptorCallableCompositionSurvivesReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
-TEST(PythonSourceFiles, MembershipIteratorFallbackSurvivesReclamation)
+TEST(HeavyPythonSourceFiles, MembershipIteratorFallbackSurvivesReclamation)
 {
     std::wstring source = read_source_file(
         "tests/python/membership_iterator_binding_fallback.py");
@@ -206,7 +206,7 @@ TEST(PythonSourceFiles, MembershipIteratorFallbackSurvivesReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
-TEST(PythonSourceFiles, GenericContainsHooksSurviveReclamation)
+TEST(HeavyPythonSourceFiles, GenericContainsHooksSurviveReclamation)
 {
     std::wstring source =
         read_source_file("tests/python/generic_contains_hooks.py");
@@ -216,7 +216,7 @@ TEST(PythonSourceFiles, GenericContainsHooksSurviveReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
-TEST(PythonSourceFiles, GenericTruthinessHooksSurviveReclamation)
+TEST(HeavyPythonSourceFiles, GenericTruthinessHooksSurviveReclamation)
 {
     std::wstring source =
         read_source_file("tests/python/generic_truthiness_hooks.py");
