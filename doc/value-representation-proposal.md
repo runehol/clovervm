@@ -34,8 +34,8 @@ payload bit. The rows with fixed hexadecimal values specify the entire word.
 | `xxx1` | Heap reference | Aligned object address + 1 |
 | `xx10` | Immediate float (`SmallFloat`) | Biased and rotated binary64 bits |
 | `0000` | SMI | Signed 60-bit integer shifted left four bits |
-| `0100` | Boolean | `False = 0x04`, `True = 0x14` |
-| `1000` | None | `0x08` |
+| `0100` | None | `0x04` |
+| `1000` | Boolean | `False = 0x08`, `True = 0x18` |
 | `1100` | Missing value | `not_present = 0x0C` |
 | `1100` | Ellipsis | `0x1C` |
 | `1100` | NotImplemented | `0x2C` |
@@ -47,7 +47,7 @@ Neither sentinel may reach Python truth conversion.
 
 An SMI ranges from −2⁵⁹ through 2⁵⁹ − 1. Encode with an unsigned shift.
 Signed overflow on addition or subtraction of the tagged words detects
-overflow of the SMI range. Clearing bit 2 of a known boolean yields its SMI.
+overflow of the SMI range. Clearing bit 3 of a known boolean yields its SMI.
 A zero-filled word still denotes integer zero.
 
 ### Classification and truthiness
@@ -59,8 +59,22 @@ For an unsigned 64-bit word `v`, the following tests assume a valid encoding.
 | Heap reference? | `(v & 1) != 0` |
 | Immediate float? | `(v & 3) == 2` |
 | SMI? | `(v & 15) == 0` |
-| Boolean? | `(v & 15) == 4` |
+| Boolean? | `(v & 15) == 8` |
+| SMI or boolean? | `(v & 7) == 0` |
 | Needs float or heap truth conversion? | `(v & 3) != 0` |
+
+Only SMIs and booleans have three low zero bits. When an operation accepts
+both as integers, one test followed by an arithmetic right shift extracts
+the signed payload directly. On AArch64 the mask fits a logical immediate.
+
+```asm
+tst x0, #7
+b.ne slow_path
+asr x0, x0, #4
+```
+
+This yields 0 for `False`, 1 for `True` and the original integer for every
+SMI. Operations that distinguish the two types still check the full tag.
 
 The branch fast path assumes that the caller has excluded VM sentinels.
 
