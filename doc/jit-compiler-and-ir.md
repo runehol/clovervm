@@ -312,14 +312,14 @@ countdown initialized to 100 adapted Python calls. After call adaptation has
 constructed the ordinary callee frame, the shared function-entry path follows
 this order:
 
-1. If JIT code is already published, enter it through the target-specific
-   adapter.
-2. Otherwise decrement the nonzero countdown. A transition from one to zero
-   synchronously invokes compilation exactly once.
-3. Successful compilation publishes the `JitCodeObject` and enters it for the
-   triggering call. Failed compilation leaves the countdown at zero and the
-   call enters the interpreter.
-4. Every other call enters the interpreter normally.
+1. Look for published code, even when automatic tiering is disabled.
+2. If absent and tiering is enabled, decrement the nonzero countdown. A
+   transition from one to zero synchronously invokes compilation exactly
+   once. Success publishes the `JitCodeObject` for use starting with this
+   call. Failure leaves the countdown at zero.
+3. Enter published code only if the arity and spill space satisfy the
+   [entry checks](callee-owned-frame-convention.md#compiled-entry-and-recovery)
+   and no safepoint is pending. Otherwise enter the interpreter.
 
 Positional, keyword, default, variadic, and method adaptation all converge on
 this decision after producing the same canonical callee frame. Tiering

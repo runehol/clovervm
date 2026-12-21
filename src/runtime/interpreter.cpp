@@ -19,6 +19,8 @@
 #include "import_system/module_global.h"
 #include "jit/aarch64_jit_entry.h"
 #include "jit/jit_code_object.h"
+#include "jit/jit_compiler.h"
+#include "jit/jit_config.h"
 #include "memory/root.h"
 #include "object_model/attr.h"
 #include "object_model/cell.h"
@@ -1157,6 +1159,51 @@ namespace cl
         COMPLETE();
     }
 
+#if defined(__aarch64__)
+    static ALWAYSINLINE DispatchTableEntry
+    published_jit_entry(ThreadState *thread, Value *fp, void *&dispatch,
+                        CodeObject *code_object, jit::JitCodeObject *jit_code)
+    {
+        // Spills follow aligned locals and temporaries and may reuse the
+        // callee's continuation slots until recovery clears them. Compilation
+        // can request collection, so test for a pending poll afterwards.
+        if(jit_code != nullptr &&
+           code_object->function_signature.n_parameters <=
+               jit::MaxRegisterEntryParameters &&
+           size_t(code_object->get_padded_n_ordinary_below_frame_slots()) +
+                   jit_code->managed_frame_spill_extent() <=
+               size_t(fp - thread->clover_stack_begin()) &&
+           !thread->safepoint_requested())
+        {
+            dispatch = reinterpret_cast<void *>(
+                jit_code->entry().bits_for_indirect_target());
+            return reinterpret_cast<DispatchTableEntry>(
+                jit_code->interpreter_tail_entry_thunk()
+                    .bits_for_indirect_target());
+        }
+        return nullptr;
+    }
+
+    [[maybe_unused]] NOINLINE static INTERP_CC Value
+    op_compile_and_publish_jit_slow(PARAMS)
+    {
+        {
+            auto compilation = jit::compile_jit_code(*thread, *code_object);
+            if(compilation)
+            {
+                code_object->publish_jit_code(compilation.value());
+            }
+        }
+        if(DispatchTableEntry entry = published_jit_entry(
+               thread, fp, dispatch, code_object, code_object->get_jit_code()))
+        {
+            MUSTTAIL return entry(ARGS);
+        }
+        START(0);
+        COMPLETE();
+    }
+#endif
+
     static ALWAYSINLINE DispatchTableEntry invoke_function_at_new_fp(
         Value &accumulator, ThreadState *thread, Value *&fp, const uint8_t *&pc,
         void *&dispatch, CodeObject *&code_object, TValue<Function> function,
@@ -1175,21 +1222,19 @@ namespace cl
         pc = code_object->code.data();
 
 #if defined(__aarch64__)
-        if(jit::JitCodeObject *jit_code = target_code_object->get_jit_code();
-           jit_code != nullptr &&
-           target_code_object->function_signature.n_parameters <=
-               jit::MaxRegisterEntryParameters &&
-           jit_code->managed_frame_spill_extent() == 0 &&
-           !thread->safepoint_requested())
+        jit::JitCodeObject *jit_code = code_object->get_jit_code();
+        if constexpr(jit::JitTieringEnabled)
         {
-            dispatch = reinterpret_cast<void *>(
-                jit_code->entry().bits_for_indirect_target());
-            return reinterpret_cast<DispatchTableEntry>(
-                jit_code->interpreter_tail_entry_thunk()
-                    .bits_for_indirect_target());
+            if(jit_code == nullptr && code_object->consume_jit_tiering_budget())
+            {
+                return op_compile_and_publish_jit_slow;
+            }
         }
-#endif
+
+        return published_jit_entry(thread, fp, dispatch, code_object, jit_code);
+#else
         return nullptr;
+#endif
     }
 
     static ALWAYSINLINE uint32_t bound_positional_count(uint32_t n_args,

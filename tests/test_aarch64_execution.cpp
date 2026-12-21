@@ -1846,7 +1846,8 @@ def caller(): return target(42) + wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
         // Exercise the entry guard independently of allocator heuristics.
         target->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
             entry->code(), entry->interpreter_tail_entry_thunk(),
-            std::span<std::byte>{}, 0, entry->encoded_code_size(), 1));
+            std::span<std::byte>{}, 0, entry->encoded_code_size(),
+            std::numeric_limits<uint32_t>::max()));
         thread->set_trace_interpreter_instructions(true);
         testing::internal::CaptureStderr();
         Value result = fixture.call(L"caller");
@@ -2472,8 +2473,11 @@ def check_errors():
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
         for(const wchar_t *name: {L"negate", L"positive", L"invert"})
         {
-            EXPECT_FALSE(fixture.is_jit_compiled(name));
-            ASSERT_TRUE(fixture.jit_compile(name));
+            ASSERT_EQ(JitTieringEnabled, fixture.is_jit_compiled(name));
+            if constexpr(!JitTieringEnabled)
+            {
+                ASSERT_TRUE(fixture.jit_compile(name));
+            }
         }
         EXPECT_EQ(Value::from_smi(-23),
                   fixture.call(L"negate", Value::from_smi(23)));
@@ -2512,8 +2516,11 @@ def check_errors():
 )";
         fixture.execute_module(source.c_str());
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
-        ASSERT_FALSE(fixture.is_jit_compiled(L"power"));
-        ASSERT_TRUE(fixture.jit_compile(L"power"));
+        ASSERT_EQ(JitTieringEnabled, fixture.is_jit_compiled(L"power"));
+        if constexpr(!JitTieringEnabled)
+        {
+            ASSERT_TRUE(fixture.jit_compile(L"power"));
+        }
         // The modular branch was not executed before compilation.
         EXPECT_EQ(Value::from_smi(3), fixture.call(L"run"));
         EXPECT_EQ(Value::from_smi(3), fixture.call(L"run"));
@@ -2524,18 +2531,33 @@ def check_errors():
 
     TEST(AArch64Execution, InterpreterCallsPublishedTierAfterArgumentAdaptation)
     {
-
         PythonJitExecutionFixture fixture;
         std::wstring source = L"def collect(*args, **kwargs):\n"
                               L"    return args\n"
+                              L"def invoke(): return collect(42, value=0)\n"
                               L"for index in range(" +
-                              std::to_wstring(InitialJitTieringBudget) +
+                              std::to_wstring(InitialJitTieringBudget - 1) +
                               L"):\n"
                               L"    collect(value=index)\n";
         fixture.execute_module(source.c_str());
         ASSERT_FALSE(fixture.is_jit_compiled(L"collect"));
-        ASSERT_TRUE(fixture.jit_compile(L"collect"));
-        Value result = fixture.call(L"collect", Value::from_smi(42));
+        if constexpr(!JitTieringEnabled)
+        {
+            ASSERT_TRUE(fixture.jit_compile(L"collect"));
+        }
+
+        // With automatic tiering this very call must compile and enter the
+        // body. An explicit publication follows the same entry path.
+        ThreadState *thread = fixture.thread();
+        thread->get_machine()->clear_safepoint_request();
+        thread->set_trace_interpreter_instructions(true);
+        testing::internal::CaptureStderr();
+        Value result = fixture.call(L"invoke");
+        std::string trace = testing::internal::GetCapturedStderr();
+        thread->set_trace_interpreter_instructions(false);
+        EXPECT_NE(std::string::npos, trace.find(">>> enter invoke\n")) << trace;
+        EXPECT_EQ(std::string::npos, trace.find(">>> enter collect\n"))
+            << trace;
         ASSERT_TRUE(has_native_layout<Tuple>(result));
         Tuple *arguments = native_cast<Tuple>(result);
         ASSERT_EQ(1u, arguments->size());
@@ -3838,6 +3860,35 @@ def replace_equal():
                   execute_published_jit(emission.value(), {a, b}));
     }
 
+    TEST(AArch64Execution, UnencodableFloatSpillStaysInterpreted)
+    {
+        PythonJitExecutionFixture fixture;
+        // Force the spill in the branch-helper regression below beyond the
+        // last encodable negative slot, even with an otherwise small body.
+        std::wstring source = L"def calculate(a, b):\n";
+        for(int i = 0; i < 34; ++i)
+        {
+            source += L"    var" + std::to_wstring(i) + L" = a\n";
+        }
+        source += LR"(    difference = a - b
+    total = a + b
+    if total is a:
+        return a
+    return difference
+
+for i in range()" +
+                  std::to_wstring(InitialJitTieringBudget + 1) + LR"():
+    assert calculate(5.0, 2.0) == 3.0
+)";
+        fixture.execute_module(source.c_str());
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_FALSE(fixture.is_jit_compiled(L"calculate"));
+        auto compilation = fixture.jit_compile(L"calculate");
+        ASSERT_FALSE(compilation);
+        EXPECT_EQ(JitCodeError::StackOffsetOutOfRange,
+                  std::get<JitCodeError>(compilation.error()));
+    }
+
     TEST(AArch64Execution, RebuiltBackendReloadsPublishedSpillInBranchHelper)
     {
         class Observer : public JitCompilationObserver
@@ -3917,6 +3968,7 @@ def calculate(a, b):
         return a
     return difference
 
+def invoke(a, b): return calculate(a, b)
 calculate(5.0, 2.0)
 )");
         Observer observer;
@@ -3925,9 +3977,8 @@ calculate(5.0, 2.0)
         ASSERT_TRUE(observer.saw_box);
         ASSERT_TRUE(observer.saw_reload);
         ASSERT_TRUE(fixture.is_jit_compiled(L"calculate"));
-        // Interpreter tail entry requires zero spill slots. Use the
-        // standalone entry with room for the published spill, and exact
-        // floats so the guards succeed without interpreter reentry.
+        // Inspect the raw spill in a standalone frame before exercising the
+        // same body through the interpreter's managed stack.
         ThreadState *thread = fixture.thread();
         StackRoot<TValue<Float>> lhs(thread,
                                      thread->make_object_value<Float>(3.25));
@@ -3949,6 +4000,20 @@ calculate(5.0, 2.0)
         ASSERT_TRUE(has_native_layout<Float>(result.raw_value()));
         EXPECT_DOUBLE_EQ(2.25, result.raw_value().get_ptr<Float>()->value());
         EXPECT_EQ(std::bit_cast<int64_t>(2.25), fp[observer.offset].as.integer);
+
+        thread->get_machine()->clear_safepoint_request();
+        thread->set_trace_interpreter_instructions(true);
+        testing::internal::CaptureStderr();
+        StackRoot<Value> native_result(
+            thread, fixture.call(L"invoke", lhs.raw_value(), rhs.raw_value()));
+        std::string trace = testing::internal::GetCapturedStderr();
+        thread->set_trace_interpreter_instructions(false);
+        EXPECT_NE(std::string::npos, trace.find(">>> enter invoke\n")) << trace;
+        EXPECT_EQ(std::string::npos, trace.find(">>> enter calculate\n"))
+            << trace;
+        ASSERT_TRUE(has_native_layout<Float>(native_result.raw_value()));
+        EXPECT_DOUBLE_EQ(2.25,
+                         native_result.raw_value().get_ptr<Float>()->value());
     }
 
     TEST(AArch64Execution,

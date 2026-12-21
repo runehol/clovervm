@@ -1191,8 +1191,10 @@ the Lean proof.
 
 **AArch64 addressing limit.** The [address encoder](../src/jit/aarch64_assembler.cpp)
 accepts eight-byte slots from `-32` through `4095` relative to the managed
-frame pointer. It aborts outside that range. Slot `-33` already requires
-another addressing sequence. Both scratch registers can be live during
+frame pointer. Before emission the backend checks actual stack accesses
+against the encoder. An unencodable access returns `StackOffsetOutOfRange`
+and automatic tiering leaves the function interpreted. Slot `-33` already
+requires another addressing sequence. Both scratch registers can be live during
 a stack swap, so a future large-frame implementation must preserve both.
 
 ### Allocator verification
@@ -1538,11 +1540,11 @@ producer and consumers on either side of that boundary.
   `ninja -C build-debug all check`. The final emitter change passed 101
   focused AArch64 tests including the encoding-only graph.
 
-**Tiering coverage.** The bisect regression requests compilation explicitly.
-During migration a temporary trigger reproduced the old abort in both
-`bisect._right` and `textwrap._long_word_end`. With the rebuilt backend both
-source tests passed. The latter entered native code. The former published
-with nine spill slots and stayed interpreted. Repeat the source regressions
-when [automatic tiering](callee-owned-frame-convention.md#compiled-entry-and-recovery)
-returns. Passing an ordinary source test alone does not establish native
-execution.
+**Tiering coverage.** With [automatic tiering](callee-owned-frame-convention.md#compiled-entry-and-recovery)
+enabled, the [bisect](../tests/python/test_bisect_module.py) and
+[textwrap](../tests/python/test_textwrap.py) regressions exercise native
+entry. In a Debug run with `--trace-instructions`, both `bisect._right`
+and `textwrap._long_word_end` showed 99 interpreted entries before the
+first native entry. The interpreter resumed at bytecode offset 3 for
+`_right` and 31 or 139 for `_long_word_end`. A passing source test alone
+does not establish native execution.

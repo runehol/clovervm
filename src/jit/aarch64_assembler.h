@@ -482,6 +482,10 @@ namespace cl::jit
             return static_cast<uint32_t>(Width) / 8;
         }
 
+        std::optional<LoadStoreAddressEncoding>
+        try_encode_load_store_address(XRegisterOrSP base, int64_t byte_offset,
+                                      uint32_t access_bytes);
+
         LoadStoreAddressEncoding
         encode_load_store_address(XRegisterOrSP base, int64_t byte_offset,
                                   uint32_t access_bytes);

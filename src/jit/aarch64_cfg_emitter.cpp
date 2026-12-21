@@ -80,6 +80,39 @@ namespace cl::jit
             return static_cast<int64_t>(stack.frame_offset()) * sizeof(Value);
         }
 
+        // Only direct loads and stores need an encodable displacement.
+        // Transition programs access their stack operands through C++.
+        bool stack_access_fits(Instruction instruction,
+                               const EffectiveAssignments &assignments)
+        {
+            auto fits = [](StackLocation slot) {
+                return aarch64_detail::try_encode_load_store_address(
+                           AArch64ManagedFramePointerRegister,
+                           stack_byte_offset(slot), sizeof(Value))
+                    .has_value();
+            };
+            auto input_fits = [&](size_t index) {
+                PhysicalLocation source = assignments.input(instruction, index);
+                return source.is_register() || fits(source.stack());
+            };
+            switch(instruction.kind())
+            {
+                case InstructionKind::RegisterLoadStack:
+                    return fits(instruction.as<RegisterLoadStackInstruction>()
+                                    .source());
+                case InstructionKind::RegisterStoreStack:
+                    return fits(instruction.as<RegisterStoreStackInstruction>()
+                                    .destination());
+                case InstructionKind::BoxF64:
+                    return input_fits(BoxF64Instruction::source_operand_index);
+                case InstructionKind::Return:
+                    return input_fits(ReturnInstruction::
+                                          previous_frame_pointer_operand_index);
+                default:
+                    return true;
+            }
+        }
+
         MachineAddress trusted_handler_address(TrustedHandlerTarget handler)
         {
             assert(handler != nullptr);
@@ -1099,6 +1132,17 @@ namespace cl::jit
     {
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::Machine);
+        for(const Block *block: graph.blocks())
+        {
+            for(Instruction instruction: block->instructions())
+            {
+                if(!stack_access_fits(instruction, assignments))
+                {
+                    return Result<PublishedCode, JitCodeError>::error(
+                        JitCodeError::StackOffsetOutOfRange);
+                }
+            }
+        }
         const SideExitBindings bindings =
             build_aarch64_side_exit_bindings(graph, assignments);
         Result<PublishedCode, JitCodeError> near =

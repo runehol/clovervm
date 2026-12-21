@@ -13,11 +13,11 @@
 
 The implemented boundary enters published AArch64 code from the interpreter
 and supports normal return and side-exit recovery. Entry accepts up to eight
-logical parameters and zero managed spills. A pending safepoint uses
-interpreted `Enter`. Managed spills across this boundary, stack-passed
-parameters, automatic tiering, and direct calls between compiled Python
-functions are future work. The compiled-call transport sections below
-describe that future design.
+logical parameters if the aligned ordinary slots and published spill extent
+fit on the managed stack. A pending safepoint uses interpreted `Enter`.
+Automatic tiering is opt-in. Stack-passed parameters and direct calls
+between compiled Python functions are future work. The compiled-call
+transport sections below describe that future design.
 
 ## Boundary Representation
 

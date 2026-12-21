@@ -1,4 +1,3 @@
-#include "jit/jit_config.h"
 #include "object_model/function.h"
 #include "test_helpers.h"
 #include <algorithm>
@@ -86,15 +85,6 @@ namespace
 
 TEST_P(PythonSourceFileTest, RunsSelfCheckingSource)
 {
-    if constexpr(cl::jit::JitTieringEnabled)
-    {
-        if(GetParam().path.filename() == "float_int_equality.py")
-        {
-            GTEST_SKIP()
-                << "Known JIT emitter failure: AArch64 emitter requires a "
-                   "register-mapped value";
-        }
-    }
     std::wstring source = read_source_file(GetParam().path);
     cl::test::FileRunner runner(source.c_str());
     EXPECT_FALSE(runner.return_value.is_exception_marker())
