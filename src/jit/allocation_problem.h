@@ -251,6 +251,10 @@ namespace cl::jit
             BlockEdge,
         };
 
+        static TransferPoint before_instruction(InstructionId id)
+        {
+            return TransferPoint(id);
+        }
         static TransferPoint before_instruction(Instruction instruction)
         {
             return TransferPoint(instruction.id());
@@ -290,6 +294,13 @@ namespace cl::jit
 
         friend bool operator==(TransferPoint, TransferPoint) = default;
 
+        template <typename H>
+        friend H AbslHashValue(H hash, TransferPoint point)
+        {
+            return H::combine(std::move(hash), point.kind_, point.instruction_,
+                              point.owner_);
+        }
+
     private:
         explicit TransferPoint(InstructionId instruction)
             : kind_(Kind::BeforeInstruction), instruction_(instruction),
@@ -309,6 +320,7 @@ namespace cl::jit
     enum class TransferPhase : uint8_t
     {
         Regular,
+        FixedOperandCopy,
     };
 
     struct BundleTransfer

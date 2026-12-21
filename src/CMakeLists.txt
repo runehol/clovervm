@@ -190,6 +190,7 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_constraints.h
     jit/physical_location.h
     jit/allocation_materializer.cpp
+    jit/allocation_publication.cpp
     jit/allocation_materializer.h
     jit/allocation_problem.cpp
     jit/allocation_problem.h

@@ -1,8 +1,10 @@
 #include "jit/allocation_materializer.h"
 
+#include "jit/allocation_publication.h"
 #include "jit/graph_rewriter.h"
 #include "jit/instruction_reconstruction.h"
 #include "jit/parallel_assignment_resolver.h"
+#include "jit/register_allocator_internal.h"
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -82,22 +84,12 @@ namespace cl::jit
         resolve_bundle_locations(const ControlFlowGraph &graph,
                                  const RegisterAllocationResult &allocation)
         {
-            uint32_t spill_slot_count = allocation.spill_slot_count();
-            uint32_t ordinary_extent = 0;
-            if(spill_slot_count != 0)
+            auto layout = AllocationFrameLayout::create(
+                graph, allocation.spill_slot_count());
+            if(!layout)
             {
-                if(!graph.bytecode_state_order().has_value())
-                {
-                    return Result<ResolvedBundleLocations,
-                                  RegisterAllocationError>::
-                        error(
-                            RegisterAllocationError::MissingBytecodeStateOrder);
-                }
-                const BytecodeStateOrder &order = *graph.bytecode_state_order();
-                ordinary_extent = round_up_to_abi_alignment(
-                    order.n_locals() + order.n_temporaries());
+                return propagate_failure(std::move(layout));
             }
-
             std::vector<ProgramLocation> locations;
             locations.reserve(allocation.locations().size());
             for(size_t index = 0; index < allocation.locations().size();
@@ -105,22 +97,12 @@ namespace cl::jit
             {
                 ProgramLocation location =
                     allocation.locations().location_for(BundleId(index));
-                if(location.is_physical())
-                {
-                    locations.push_back(location);
-                    continue;
-                }
-
-                uint32_t slot = location.spill_slot().value();
-                assert(slot < spill_slot_count);
-                int32_t frame_offset = -int32_t(ordinary_extent + slot + 1);
                 locations.push_back(ProgramLocation::physical(
-                    PhysicalLocation::stack(StackLocation(
-                        StackLocationKind::SpillSlot, frame_offset))));
+                    layout.value().resolve(location)));
             }
             return Result<ResolvedBundleLocations, RegisterAllocationError>::ok(
                 {BundleLocationAssignments(std::move(locations)),
-                 spill_slot_count});
+                 layout.value().managed_frame_spill_extent()});
         }
 
         struct MaterializationPointIndex
@@ -414,47 +396,8 @@ namespace cl::jit
                              CompilationStorage &storage)
         {
             MaterializationPlan result;
-            std::vector<std::vector<std::pair<LivenessRange, BundleId>>>
-                fragments_by_live_range(problem.live_ranges().size());
-            for(size_t index = 0; index < allocation.bundles().size(); ++index)
-            {
-                for(const BundleFragment &fragment:
-                    allocation.bundles()[index].fragments)
-                {
-                    fragments_by_live_range[fragment.source.value()].push_back(
-                        {fragment.range,
-                         BundleId(static_cast<uint32_t>(index))});
-                }
-            }
-            for(auto &fragments: fragments_by_live_range)
-            {
-                std::ranges::sort(fragments, {}, [](const auto &fragment) {
-                    return fragment.first.start;
-                });
-            }
-
-            std::vector<BundleId> bundle_by_occurrence;
-            bundle_by_occurrence.reserve(problem.occurrences().size());
-            for(const Occurrence &occurrence: problem.occurrences())
-            {
-                const auto &fragments =
-                    fragments_by_live_range[occurrence.live_range.value()];
-                auto found = std::ranges::upper_bound(
-                    fragments, occurrence.minimum_coverage.start, {},
-                    [](const auto &fragment) { return fragment.first.start; });
-                if(found == fragments.begin())
-                {
-                    fatal("JIT occurrence is covered by no materialized "
-                          "bundle");
-                }
-                --found;
-                if(!found->first.contains(occurrence.minimum_coverage))
-                {
-                    fatal("JIT occurrence is covered by no materialized "
-                          "bundle");
-                }
-                bundle_by_occurrence.push_back(found->second);
-            }
+            auto bundle_by_occurrence =
+                index_occurrence_bundles(problem, allocation);
             absl::flat_hash_map<const BlockEdge *,
                                 std::vector<const BundleAffinity *>>
                 affinities_by_edge;

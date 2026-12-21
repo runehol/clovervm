@@ -1058,7 +1058,8 @@ Ordinary [composition](#composition) recovers the incoming source. This
 removes the [current materializer's](../src/jit/allocation_materializer.cpp)
 special search for a regular transfer feeding a fixed copy.
 
-Build `ResolvedTransferSchedule` eagerly during publication. Populate
+Build [`ResolvedTransferSchedule`](../src/jit/allocation_publication.h)
+eagerly during [publication](../src/jit/allocation_publication.cpp). Populate
 only points with transfers and finalize the backing storage before
 exposing borrowed spans. Queries assemble descriptors without resolving
 bundles or computing frame offsets. This requires neither a second bundle
@@ -1099,7 +1100,8 @@ The assignments object needs no separate storage pointer.
 
 ### Shared frame layout
 
-The input adapter uses the [current offset calculation](../src/jit/allocation_materializer.cpp).
+The input adapter and legacy materializer share
+[`AllocationFrameLayout`](../src/jit/allocation_publication.cpp).
 Slot `i` maps to `-(ordinary_extent + i + 1)`, where `ordinary_extent` is
 the ABI-aligned size of locals and temporaries in frame slots. The
 [allocator](../src/jit/register_assigner.cpp) can reuse a `SpillSlotId`

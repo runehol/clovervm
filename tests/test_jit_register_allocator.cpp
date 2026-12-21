@@ -2,9 +2,11 @@
 #include "test_helpers.h"
 
 #include "jit/aarch64_allocation_constraints.h"
+#include "jit/allocation_publication.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
 #include "jit/side_exit_lowering.h"
+#include "jit/transfer_composition.h"
 #include "runtime/trusted_handler.h"
 
 #include <gtest/gtest.h>
@@ -1223,10 +1225,125 @@ namespace cl::jit
                           .reg());
     }
 
-    TEST(JitRegisterAllocator, SpillsFixedOperandCopyCarrierAcrossTrustedCall)
+    TEST(JitAllocationPublication, PreservesPointIdentityAndStackClasses)
     {
         CompilationSession session{test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *exit = builder.emplace_block();
+        auto value = emplace_constant(builder, entry, Value::from_smi(7));
+        std::array<ProgramValueRef, 1> arguments = {value};
+        BlockEdge *left = builder.make_block_edge(entry, exit, arguments);
+        BlockEdge *right = builder.make_block_edge(entry, exit, arguments);
+        auto branch = builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, value, left, right);
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(exit);
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            exit, TaggedValueRef(parameter));
+        auto *graph = builder.finalize();
+
+        auto missing = AllocationFrameLayout::create(*graph, 1);
+        ASSERT_FALSE(missing);
+        EXPECT_EQ(RegisterAllocationError::MissingBytecodeStateOrder,
+                  missing.error());
+        auto layout = AllocationFrameLayout::create(*graph, 0);
+        ASSERT_TRUE(layout);
+        const auto incoming =
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 8});
+        const auto local =
+            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -1});
+        const auto reg = PhysicalLocation::reg(v0);
+        auto schedule = [&] {
+            PreparedAllocationProblem problem({}, {}, {}, {}, {}, {}, {}, {});
+            BundleTransferSchedule native;
+            auto add = [&](TransferPoint point, uint32_t src, uint32_t dst) {
+                native.add(point, TransferPhase::Regular,
+                           {BundleId(src), BundleId(dst)});
+            };
+            add(TransferPoint::block_entry(entry), 0, 1);
+            add(TransferPoint::before_instruction(branch), 1, 2);
+            add(TransferPoint::block_exit(entry), 2, 1);
+            add(TransferPoint::block_edge(left), 1, 2);
+            add(TransferPoint::block_edge(right), 0, 2);
+            RegisterAllocationResult allocation(
+                std::vector<LiveBundle>(
+                    3, LiveBundle{RegisterClass::SIMD, {}, {}, 0, 0}),
+                BundleLocationAssignments({ProgramLocation::physical(incoming),
+                                           ProgramLocation::physical(local),
+                                           ProgramLocation::physical(reg)}),
+                std::move(native), {}, 0);
+            return publish_transfers(problem, allocation, layout.value());
+        }();
+
+        auto check = [](TransferSequence sequence, PhysicalLocation source,
+                        PhysicalLocation destination) {
+            ASSERT_EQ(1u, sequence.size());
+            ASSERT_EQ(1u, sequence.front().size());
+            EXPECT_EQ((Transfer{RegisterClass::SIMD, source, destination}),
+                      sequence.front().front());
+        };
+        auto start = schedule.entry(entry);
+        check(schedule.before(branch.id()), local, reg);
+        check(schedule.exit(entry), reg, local);
+        check(schedule.edge(left), local, reg);
+        check(schedule.edge(right), incoming, reg);
+        check(start, incoming, local);
+        ASSERT_FALSE(start.empty());
+        ASSERT_FALSE(start.front().empty());
+        EXPECT_EQ(StackLocationKind::IncomingParameter,
+                  start.front().front().source.stack().kind());
+        EXPECT_EQ(start.front().data(), schedule.entry(entry).front().data());
+        EXPECT_TRUE(schedule.entry(exit).empty());
+        EXPECT_TRUE(schedule.before(ret.id()).empty());
+        EXPECT_TRUE(schedule.exit(exit).empty());
+    }
+
+    TEST(JitAllocationPublication, FixedCopyWithoutRegularTransfers)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array<TaggedValueRef, 1> arguments = {TaggedValueRef(parameter)};
+        auto call = builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            entry, arguments, allocator_test_trusted_target());
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+
+        auto constraints = gpr_constraints(
+            default_gprs, {InstructionAllocationConstraints(
+                               parameter, {},
+                               ResultConstraint{AccessTiming::Late, fixed(x2)}),
+                           trusted_call_constraints(call),
+                           InstructionAllocationConstraints(
+                               ret, {{0, AccessTiming::Early, fixed(x0)}})});
+        auto problem = prepare_register_allocation(*graph, constraints);
+        ASSERT_TRUE(problem);
+        auto allocation = assign_bundles(problem.value(), constraints);
+        ASSERT_TRUE(allocation);
+        auto layout = AllocationFrameLayout::create(
+            *graph, allocation.value().spill_slot_count());
+        ASSERT_TRUE(layout);
+        auto schedule = publish_transfers(problem.value(), allocation.value(),
+                                          layout.value());
+        auto phases = schedule.before(call.id());
+        ASSERT_EQ(1u, phases.size());
+        ASSERT_EQ(1u, phases[0].size());
+        EXPECT_EQ((Transfer{RegisterClass::GPR, PhysicalLocation::reg(x2),
+                            PhysicalLocation::reg(x1)}),
+                  phases[0][0]);
+    }
+
+    TEST(JitRegisterAllocator, SpillsFixedOperandCopyCarrierAcrossTrustedCall)
+    {
+        test::VmTestContext context;
+        CodeObject *code = context.compile_file(L"pass");
+        code->n_locals = 2;
+        code->n_temporaries = 1;
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        builder.set_bytecode_state_order(BytecodeStateOrder(*code));
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1277,6 +1394,38 @@ namespace cl::jit
                   allocation.transfers().sets()[0].point);
         EXPECT_EQ(TransferPoint::before_instruction(return_instruction),
                   allocation.transfers().sets()[1].point);
+
+        auto layout = AllocationFrameLayout::create(
+            *graph, allocation.spill_slot_count());
+        ASSERT_TRUE(layout);
+        EXPECT_EQ(1u, layout.value().managed_frame_spill_extent());
+        auto schedule = publish_transfers(prepared, allocation, layout.value());
+        auto phases = schedule.before(call.id());
+        ASSERT_EQ(2u, phases.size());
+        ASSERT_EQ(1u, phases[0].size());
+        ASSERT_EQ(1u, phases[1].size());
+        auto spill =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -5});
+        auto source = allocation.locations().physical_location_for(BundleId(0));
+        EXPECT_EQ((Transfer{RegisterClass::GPR, source, spill}), phases[0][0]);
+        ASSERT_TRUE(phases[0][0].destination.is_stack());
+        EXPECT_EQ(StackLocationKind::SpillSlot,
+                  phases[0][0].destination.stack().kind());
+        EXPECT_EQ(
+            (Transfer{RegisterClass::GPR, spill, PhysicalLocation::reg(x1)}),
+            phases[1][0]);
+        auto composed = compose_transfers(RegisterClass::GPR, phases);
+        ASSERT_FALSE(composed.empty());
+        for(const Transfer &transfer: composed)
+        {
+            EXPECT_EQ(source, transfer.source);
+        }
+        auto reload = schedule.before(return_instruction.id());
+        ASSERT_EQ(1u, reload.size());
+        ASSERT_EQ(1u, reload[0].size());
+        EXPECT_EQ(
+            (Transfer{RegisterClass::GPR, spill, PhysicalLocation::reg(x0)}),
+            reload[0][0]);
     }
 
     TEST(JitRegisterAllocator, SpillsUnrelatedValueAcrossTrustedCall)

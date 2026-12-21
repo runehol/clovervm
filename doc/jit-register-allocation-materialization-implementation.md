@@ -391,10 +391,15 @@ All 91 focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.1b Publish resolved transfer schedules
 
-- [ ] Publish [resolved transfers](jit-register-allocation-materialization.md#publishing-transfers-after-assignment)
+- [x] Publish [resolved transfers](jit-register-allocation-materialization.md#publishing-transfers-after-assignment)
   after final assignment and edge reconciliation. Resolve spill slots in
   the input adapter using the shared frame layout. Expose fixed operand
   copies after regular transfers.
+
+The [publication tests](../tests/test_jit_register_allocator.cpp) exercise
+the standalone adapter after assignment, including a spill followed by a
+fixed copy. Production compilation still uses the legacy materializer.
+All 93 focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.1c Publish occurrence assignments
 

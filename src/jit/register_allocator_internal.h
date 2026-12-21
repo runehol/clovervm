@@ -55,6 +55,10 @@ namespace cl::jit
                                 const BundleLocationAssignments &assignments,
                                 BundleTransferSchedule &transfers);
 
+    std::vector<BundleId>
+    index_occurrence_bundles(const PreparedAllocationProblem &problem,
+                             const RegisterAllocationResult &allocation);
+
     void recompute_bundle_properties(
         LiveBundle &bundle, const std::vector<Occurrence> &occurrences,
         const std::vector<FixedLocationConstraint> &fixed_constraints,
