@@ -78,17 +78,11 @@ namespace
                             UnsupportedSameAsInput:
                             return "UnsupportedSameAsInput";
                         case cl::jit::RegisterAllocationError::
-                            UnsupportedTransferPoint:
-                            return "UnsupportedTransferPoint";
-                        case cl::jit::RegisterAllocationError::
                             RequiresConstraintFixup:
                             return "RequiresConstraintFixup";
                         case cl::jit::RegisterAllocationError::
                             RequiresSplittingOrSpilling:
                             return "RequiresSplittingOrSpilling";
-                        case cl::jit::RegisterAllocationError::
-                            InsufficientTransferScratchRegisters:
-                            return "InsufficientTransferScratchRegisters";
                         case cl::jit::RegisterAllocationError::
                             MissingBytecodeStateOrder:
                             return "MissingBytecodeStateOrder";

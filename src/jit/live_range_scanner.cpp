@@ -1,5 +1,6 @@
 #include "jit/register_allocator_internal.h"
 
+#include "jit/compilation_storage.h"
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>

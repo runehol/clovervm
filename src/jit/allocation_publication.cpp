@@ -1,6 +1,7 @@
 #include "jit/allocation_publication.h"
 
 #include "bytecode/code_object.h"
+#include "jit/compilation_storage.h"
 #include "jit/register_allocator_internal.h"
 #include "runtime/fatal.h"
 

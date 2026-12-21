@@ -1,7 +1,7 @@
 #ifndef CL_JIT_LOCATION_ASSIGNMENTS_H
 #define CL_JIT_LOCATION_ASSIGNMENTS_H
 
-#include "jit/graph_rewriter.h"
+#include "jit/instruction.h"
 #include "jit/physical_location.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -98,8 +98,6 @@ namespace cl::jit
             return LocationAssignments(std::move(program_values_),
                                        std::move(temporaries_));
         }
-        LocationAssignments
-        finalize(const NormalizationRemapping &normalization) &&;
 
     private:
         LocationAssignments::ProgramValueMap program_values_;

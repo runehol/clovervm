@@ -733,8 +733,8 @@ exit and true-edge writes in one parallel phase would give `x2` the old
 own transfers.
 
 The [October script plan](jit-allocation-materialization-script.md#block-exit-and-edge-transfer-placement)
-and the [current materializer](../src/jit/allocation_materializer.cpp)
-select exit transfers according to the arguments needed on each edge.
+and the retired materializer selected exit transfers according to the
+arguments needed on each edge.
 Dropping a write would require a separate argument that it cannot be observed.
 The model makes no such liveness assumption.
 
@@ -1057,8 +1057,8 @@ Composed           { stack[0] ← x2, x1 ← x2 }
 ```
 
 Ordinary [composition](#composition) recovers the incoming source. This
-removes the [current materializer's](../src/jit/allocation_materializer.cpp)
-special search for a regular transfer feeding a fixed copy.
+eliminates the legacy materializer's special search for a regular transfer
+feeding a fixed copy.
 
 Build [`ResolvedTransferSchedule`](../src/jit/allocation_publication.h)
 eagerly during [publication](../src/jit/allocation_publication.cpp). Populate
@@ -1527,7 +1527,7 @@ remaining boundaries with real allocations and the production emitter.
 - Exercise an empty override table, a fallback with unrelated overrides,
   and two uses of one value at distinct operand indices with different
   effective registers. Cover both inline and indirect operands.
-- Inspect both phases of a [spill at a call](../tests/test_jit_allocation_materializer.cpp).
+- Inspect both phases of a [spill at a call](../tests/test_jit_register_allocator.cpp).
   Check the spill slot, the fixed copy's source and the call operand's
   effective register. Verify that composition forwards the incoming
   register and preserves later assignments.

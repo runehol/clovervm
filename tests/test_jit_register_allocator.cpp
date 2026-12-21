@@ -1656,6 +1656,75 @@ namespace cl::jit
         EXPECT_DEATH(verify(missing, empty), "orphaned JIT transfer point");
     }
 
+    TEST(JitAllocationIntegration, LoadsBothPointerArgumentsBeforeReturn)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        auto pc = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        auto ret = builder.emplace_instruction<ReturnInstruction>(
+            entry, TaggedValueRef(value), PointerRef(fp), TaggedValueRef(value),
+            PointerRef(pc));
+        ControlFlowGraph *graph = builder.finalize();
+
+        constexpr StackLocation fp_slot(StackLocationKind::IncomingParameter,
+                                        4);
+        constexpr StackLocation pc_slot(StackLocationKind::IncomingParameter,
+                                        5);
+        auto from_stack = [](Instruction parameter, StackLocation slot) {
+            return InstructionAllocationConstraints(
+                parameter, {},
+                ResultConstraint{
+                    AccessTiming::Late,
+                    LocationRequirement::fixed(PhysicalLocation::stack(slot))});
+        };
+        AllocationConstraints constraints = gpr_constraints(
+            default_gprs,
+            {fixed_result(value, x0), from_stack(fp, fp_slot),
+             from_stack(pc, pc_slot),
+             InstructionAllocationConstraints(
+                 ret, {{ReturnInstruction::previous_frame_pointer_operand_index,
+                        AccessTiming::Early, fixed(x1)},
+                       {ReturnInstruction::return_pc_operand_index,
+                        AccessTiming::Early, fixed(x2)}})});
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const Block *rebuilt = output.graph->normal_entry_block();
+        ASSERT_EQ(3u, rebuilt->instructions().size());
+        EXPECT_EQ(ret.id(), rebuilt->instruction_at(2).id());
+        const OccurrenceAssignments &assignments = published.assignments();
+        EXPECT_EQ(
+            PhysicalLocation::reg(x1),
+            assignments.input(
+                ret, ReturnInstruction::previous_frame_pointer_operand_index));
+        EXPECT_EQ(
+            PhysicalLocation::reg(x2),
+            assignments.input(ret, ReturnInstruction::return_pc_operand_index));
+        bool loaded_fp = false;
+        bool loaded_pc = false;
+        for(size_t i = 0; i < 2; ++i)
+        {
+            Instruction instruction = rebuilt->instruction_at(i);
+            ASSERT_EQ(InstructionKind::RegisterLoadStack, instruction.kind());
+            RegisterLoadStackInstruction load =
+                instruction.as<RegisterLoadStackInstruction>();
+            EXPECT_EQ(StackLocationKind::IncomingParameter,
+                      load.source().kind());
+            loaded_fp |=
+                load.source().frame_offset() == fp_slot.frame_offset() &&
+                load.destination() == x1;
+            loaded_pc |=
+                load.source().frame_offset() == pc_slot.frame_offset() &&
+                load.destination() == x2;
+        }
+        EXPECT_TRUE(loaded_fp);
+        EXPECT_TRUE(loaded_pc);
+    }
+
     TEST(JitAllocationIntegration,
          DuplicateEdgeArgumentMovesOnceAndPreservesSource)
     {

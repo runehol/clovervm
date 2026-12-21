@@ -189,9 +189,7 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_constraints.cpp
     jit/allocation_constraints.h
     jit/physical_location.h
-    jit/allocation_materializer.cpp
     jit/allocation_publication.cpp
-    jit/allocation_materializer.h
     jit/allocation_problem.cpp
     jit/allocation_problem.h
     jit/allocation_bundles.cpp
@@ -255,7 +253,6 @@ add_library(libclovervm_objects OBJECT
     jit/jit_code_object.cpp
     jit/jit_code_object.h
     jit/live_range_scanner.cpp
-    jit/location_assignments.cpp
     jit/location_assignments.h
     jit/location_constraint_splitter.cpp
     jit/code_cache_types.h

@@ -1,5 +1,7 @@
 #include "jit/register_allocator_internal.h"
 
+#include "jit/compilation_storage.h"
+
 #include <cassert>
 #include <optional>
 #include <utility>

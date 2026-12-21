@@ -9,7 +9,6 @@
 #include "jit/control_flow_graph.h"
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
-#include "jit/location_assignments.h"
 #include "jit/machine_address_internal.h"
 #include "jit/transition_program_emitter.h"
 #include "object_model/object.h"
@@ -1209,17 +1208,6 @@ namespace cl::jit
                                  side_exit_thunk);
         }
     }  // namespace
-
-    Result<PublishedCode, JitCodeError>
-    emit_aarch64_from_cfg(const ControlFlowGraph &graph,
-                          const LocationAssignments &locations,
-                          CodeCache &cache, MachineAddress side_exit_thunk)
-    {
-        assert(graph.is_published());
-        assert(graph.ir_level() == IRLevel::MachineSSA);
-        const LegacyAssignments assignments(locations);
-        return emit_with_pool_retry(graph, assignments, cache, side_exit_thunk);
-    }
 
     Result<PublishedCode, JitCodeError>
     emit_aarch64_from_cfg(const ControlFlowGraph &graph,

@@ -1,6 +1,7 @@
 #ifndef CL_JIT_ALLOCATION_PUBLICATION_H
 #define CL_JIT_ALLOCATION_PUBLICATION_H
 
+#include "jit/location_assignments.h"
 #include "jit/register_allocator.h"
 #include "jit/transfer_schedule.h"
 

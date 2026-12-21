@@ -4,7 +4,6 @@
 #include "jit/allocation_constraints.h"
 #include "jit/allocation_problem.h"
 #include "jit/bundle_location_assignments.h"
-#include "jit/location_assignments.h"
 #include "util/result.h"
 
 #include <cstdint>
@@ -15,16 +14,12 @@
 
 namespace cl::jit
 {
-    class CompilationSession;
-
     enum class RegisterAllocationError : uint8_t
     {
         UnsupportedSnapshotConsumer,
         UnsupportedSameAsInput,
-        UnsupportedTransferPoint,
         RequiresConstraintFixup,
         RequiresSplittingOrSpilling,
-        InsufficientTransferScratchRegisters,
         MissingBytecodeStateOrder,
         UnsupportedEntryArity,
     };
@@ -71,31 +66,6 @@ namespace cl::jit
         uint32_t spill_slot_count_;
     };
 
-    class MaterializedAllocation
-    {
-    public:
-        MaterializedAllocation(LocationAssignments locations,
-                               uint32_t managed_frame_spill_extent)
-            : locations_(std::move(locations)),
-              managed_frame_spill_extent_(managed_frame_spill_extent)
-        {
-        }
-
-        const LocationAssignments &locations() const { return locations_; }
-        LocationAssignments take_locations() &&
-        {
-            return std::move(locations_);
-        }
-        uint32_t managed_frame_spill_extent() const
-        {
-            return managed_frame_spill_extent_;
-        }
-
-    private:
-        LocationAssignments locations_;
-        uint32_t managed_frame_spill_extent_;
-    };
-
     Result<PreparedAllocationProblem, RegisterAllocationError>
     prepare_register_allocation(const ControlFlowGraph &graph,
                                 const AllocationConstraints &constraints);
@@ -103,10 +73,6 @@ namespace cl::jit
     Result<RegisterAllocationResult, RegisterAllocationError>
     assign_bundles(const PreparedAllocationProblem &problem,
                    const AllocationConstraints &constraints);
-
-    Result<MaterializedAllocation, RegisterAllocationError>
-    allocate_registers(CompilationSession &session, ControlFlowGraph &graph,
-                       const AllocationConstraints &constraints);
 
     void verify_prepared_allocation(const PreparedAllocationProblem &problem);
     void

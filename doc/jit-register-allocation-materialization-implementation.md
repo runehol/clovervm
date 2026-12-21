@@ -829,12 +829,22 @@ locations and an empty instruction ID overlay for hand-built Machine graphs.
 The former adapter test now checks input, result and temporary lookups through
 this helper. All 129 focused tests and `ninja -C build-debug all check` passed.
 
-#### 5.3c Remove the legacy materializer
+#### 5.3c.1 Remove the legacy materializer
 
-- [ ] Delete the legacy adapter, migration-only emitter templates,
-  obsolete materializer rewrites, fixups and lookup plumbing.
+- [x] Delete the legacy adapter, obsolete materializer rewrites, fixups
+  and location remapping. Keep the emitter templates for the next slice.
   Preserve the [transition emitter's](../src/jit/transition_program_emitter.cpp)
   use of the shared parallel assignment resolver.
+
+The [allocator integration tests](../tests/test_jit_register_allocator.cpp)
+now check both pointer loads on return. All 179 focused C++ tests, 26
+differential harness tests and `ninja -C build-debug all check` passed.
+The 100-example campaign with seed 4200 matched Lean exactly.
+
+#### 5.3c.2 Simplify emitter signatures
+
+- [ ] Replace the migration-only assignment templates in the AArch64 emitter
+  and side-exit binding construction with `EffectiveAssignments`.
 
 #### 5.3d Retire SSA copies
 

@@ -3,43 +3,11 @@
 
 #include "jit/allocation_publication.h"
 #include "jit/cfg_materializer.h"
-#include "jit/location_assignments.h"
 
 #include <cstddef>
 
 namespace cl::jit
 {
-    // The legacy materializer rewrites each use to name the definition
-    // holding its value at that instruction.
-    class LegacyAssignments
-    {
-    public:
-        explicit LegacyAssignments(const LocationAssignments &locations)
-            : locations_(locations)
-        {
-        }
-
-        PhysicalLocation input(Instruction instruction,
-                               size_t operand_index) const
-        {
-            return result(
-                InstructionId(instruction.operand_word(operand_index)));
-        }
-
-        PhysicalLocation result(InstructionId id) const
-        {
-            return locations_.location_for(id);
-        }
-
-        PhysicalLocation temporary(InstructionId id, size_t index) const
-        {
-            return locations_.location_for(id, index);
-        }
-
-    private:
-        const LocationAssignments &locations_;
-    };
-
     // Borrow both tables from the backend's AllocationAndCFG.
     class EffectiveAssignments
     {

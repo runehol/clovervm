@@ -122,9 +122,6 @@ namespace cl::jit
 
     template SideExitBindings
     build_aarch64_side_exit_bindings(const ControlFlowGraph &,
-                                     const LegacyAssignments &);
-    template SideExitBindings
-    build_aarch64_side_exit_bindings(const ControlFlowGraph &,
                                      const EffectiveAssignments &);
 
 }  // namespace cl::jit
