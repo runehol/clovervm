@@ -1,5 +1,6 @@
 #include "jit/aarch64_transition.h"
 
+#include "builtin_types/float.h"
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/aarch64_backend.h"
 #include "jit/aarch64_cfg_emitter.h"
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -411,6 +413,95 @@ namespace cl::jit
         const InterpreterResumeState *resume = cl_execute_transition_program(
             vm.thread(), program, stack.data() + 32);
         EXPECT_EQ(Value::from_smi(73), resume->accumulator);
+    }
+
+    TEST(AArch64Transition, MachineRecoveryBoxesSpilledF64)
+    {
+        test::VmTestContext vm;
+        CodeObject *code_object = vm.compile_file(L"pass\n");
+        BytecodeStateOrder state_order(*code_object);
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        builder.set_bytecode_state_order(state_order);
+        Block *entry = builder.emplace_block();
+        constexpr double expected = 3.25;
+        auto value = builder.emplace_instruction<ConstF64Instruction>(
+            entry, std::bit_cast<uint64_t>(expected));
+
+        auto parameter = builder.make_instruction<ParameterF64Instruction>();
+        auto box =
+            builder.make_instruction<BoxF64Instruction>(F64Ref(parameter));
+        std::vector<ProgramValueRef> captured(state_order.size(),
+                                              ProgramValueRef(box));
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            captured, BytecodePCOffset{0});
+        std::array params{parameter.id()};
+        std::array body{box.id(), exit.id()};
+        SideExitRegionId region =
+            builder.make_side_exit_region(params, body)->id();
+        std::array args{ProgramValueRef(value)};
+        auto owner = builder.emplace_instruction<
+            ResumeInInterpreterWithSideExitInstruction>(entry, args, region);
+        ControlFlowGraph *graph = builder.finalize();
+
+        // A call-local spill normally reloads before the exit. Pin just
+        // this use so recovery must read the spill instead of the definition.
+        constexpr int16_t spill_offset = -7;
+        const PhysicalLocation spill = PhysicalLocation::stack(
+            {StackLocationKind::SpillSlot, spill_offset});
+        AllocationConstraints constraints(
+            make_aarch64_allocation_constraints(*graph).register_classes(),
+            {{owner,
+              {{owner.side_exit_arguments_operand_index, AccessTiming::Late,
+                LocationRequirement::fixed(spill)}}}});
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        PhysicalLocation definition = assignments.result(value.id());
+        PhysicalLocation source =
+            assignments.input(owner, owner.side_exit_arguments_operand_index);
+        ASSERT_TRUE(definition.is_register());
+        ASSERT_EQ(RegisterClass::SIMD, definition.reg().register_class());
+        ASSERT_TRUE(source.exactly_matches(spill));
+        const Block *rebuilt = output.graph->normal_entry_block();
+        ASSERT_EQ(3u, rebuilt->instructions().size());
+        ASSERT_EQ(InstructionKind::RegisterStoreStack,
+                  rebuilt->instruction_at(1).kind());
+        RegisterStoreStackInstruction store =
+            rebuilt->instruction_at(1).as<RegisterStoreStackInstruction>();
+        EXPECT_EQ(definition.reg(), store.source());
+        EXPECT_EQ(spill_offset, store.destination().frame_offset());
+
+        const SideExitBindings bindings =
+            build_aarch64_side_exit_bindings(*output.graph, assignments);
+        const SideExitBinding &binding =
+            bindings[bindings.binding_for(owner.id())];
+        std::vector<TransitionInstruction> program =
+            emit_side_exit_transition_program(*output.graph->storage(),
+                                              state_order, binding);
+        ASSERT_GE(program.size(), 3u);
+        ASSERT_EQ(TransitionInstructionKind::BoxF64, program[1].kind());
+        ASSERT_EQ(TransitionLocation::stack(spill_offset),
+                  program[1].box_f64_source());
+
+        TransitionExecutionContext &execution =
+            vm.thread()->transition_execution_context();
+        std::array<Value, 64> stack{};
+        Value *fp = stack.data() + 32;
+        write_transition_input(aarch64_transition_location(definition),
+                               std::bit_cast<uint64_t>(99.0),
+                               execution.register_file(), fp);
+        write_transition_input(TransitionLocation::stack(spill_offset),
+                               std::bit_cast<uint64_t>(expected),
+                               execution.register_file(), fp);
+        const InterpreterResumeState *resume =
+            cl_execute_transition_program(vm.thread(), program.data(), fp);
+        ASSERT_TRUE(has_native_layout<Float>(resume->accumulator));
+        EXPECT_DOUBLE_EQ(expected,
+                         native_cast<Float>(resume->accumulator)->value());
     }
 
     TEST(AArch64Transition,

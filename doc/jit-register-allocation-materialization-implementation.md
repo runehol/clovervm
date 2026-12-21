@@ -720,11 +720,18 @@ passed.
 
 ### 5.2f Execute spilled F64 recovery
 
-- [ ] Exercise [side-exit transition emission](../src/jit/aarch64_transition.cpp)
+- [x] Exercise [side-exit transition emission](../src/jit/aarch64_transition.cpp)
   with an F64 defined in a register and spilled at the exit. Resolve the
   source through occurrence lookup, check that `BoxF64` reads the spill
   offset, then execute the transition and verify the boxed value reaches
   the intended interpreter slot. Give the old register a different value.
+
+The [recovery test](../tests/test_aarch64_transition.cpp) fixes the exit
+use to a spill slot because the call-clobber fixture reloaded the value
+before the exit. It checks the materialized store and executes the emitted
+transition with `3.25` at frame offset `-7` and `99.0` in the saved SIMD
+register. The interpreter accumulator receives a boxed `3.25`. All 24
+focused tests and `ninja -C build-debug all check` passed.
 
 ### 5.2g Observe both graphs
 
