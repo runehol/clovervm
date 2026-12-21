@@ -820,9 +820,14 @@ All 129 focused tests and `ninja -C build-debug all check` passed.
 
 #### 5.3b.2 Migrate hand-assigned fixtures
 
-- [ ] Move the remaining emitter and transition tests with explicit locations
+- [x] Move the remaining emitter and transition tests with explicit locations
   to effective assignments. Preserve control over register and stack locations
   without running allocation. Retire tests specific to the legacy adapter.
+
+The [test helper](../tests/jit_assignment_test_support.h) owns the default
+locations and an empty instruction ID overlay for hand-built Machine graphs.
+The former adapter test now checks input, result and temporary lookups through
+this helper. All 129 focused tests and `ninja -C build-debug all check` passed.
 
 #### 5.3c Remove the legacy materializer
 

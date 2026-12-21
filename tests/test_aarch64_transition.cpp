@@ -13,6 +13,7 @@
 #include "jit/side_exit_lowering.h"
 #include "jit/transition_executor.h"
 #include "jit/transition_program_emitter.h"
+#include "jit_assignment_test_support.h"
 #include "jit_code_cache_test_support.h"
 #include "object_model/validity_cell.h"
 #include "test_helpers.h"
@@ -33,6 +34,7 @@ namespace cl::jit
     namespace
     {
         using test_support::CacheAndPlatform;
+        using test_support::HandAssignedLocations;
 
         constexpr PhysicalRegister x(uint8_t number)
         {
@@ -98,18 +100,19 @@ namespace cl::jit
     TEST(AArch64Transition, DistinguishesNoExitsFromAnExitWithoutArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        auto locations = LocationAssignmentsBuilder{}.finalize();
-        LegacyAssignments assignments(locations);
-        GraphBuilder plain(session, IRLevel::MachineSSA);
+        const HandAssignedLocations locations(
+            LocationAssignmentsBuilder{}.finalize());
+        const EffectiveAssignments assignments = locations.effective();
+        GraphBuilder plain(session, IRLevel::Machine);
         auto *entry = plain.emplace_block();
         auto value = plain.emplace_parameter<ParameterInstruction>(entry);
         plain.emplace_instruction<BareReturnInstruction>(entry,
                                                          TaggedValueRef(value));
-        auto empty =
+        const SideExitBindings empty =
             build_aarch64_side_exit_bindings(*plain.finalize(), assignments);
         EXPECT_TRUE(empty.bindings().empty());
 
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         std::span<const ProgramValueRef> none;
         auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
             none, BytecodePCOffset{0});
@@ -121,7 +124,7 @@ namespace cl::jit
             source, builder.make_block_edge(source, target));
         auto resume = builder.emplace_instruction<
             ResumeInInterpreterWithSideExitInstruction>(target, none, region);
-        auto table =
+        const SideExitBindings table =
             build_aarch64_side_exit_bindings(*builder.finalize(), assignments);
         ASSERT_EQ(1u, table.bindings().size());
         EXPECT_EQ((SideExitBinding{region, {}}),
@@ -135,7 +138,7 @@ namespace cl::jit
         auto *validity = vm.thread()->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         auto *entry = builder.emplace_block();
         auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         auto b = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -187,9 +190,9 @@ namespace cl::jit
         locations.assign(tag.id(), PhysicalLocation::reg(x(3)));
         locations.assign(b.id(), PhysicalLocation::stack(
                                      {StackLocationKind::SpillSlot, -7}));
-        auto legacy = std::move(locations).finalize();
-        auto table =
-            build_aarch64_side_exit_bindings(*graph, LegacyAssignments(legacy));
+        const HandAssignedLocations assigned(std::move(locations).finalize());
+        const SideExitBindings table =
+            build_aarch64_side_exit_bindings(*graph, assigned.effective());
         const auto reg = TransitionLocation::register_file(3);
         const auto slot = TransitionLocation::stack(-7);
         ASSERT_EQ(4u, table.bindings().size());
@@ -229,7 +232,7 @@ namespace cl::jit
             SCOPED_TRACE(static_cast<int>(change));
             SCOPED_TRACE(slab_size);
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            GraphBuilder builder(session, IRLevel::Machine);
             builder.set_bytecode_state_order(state_order);
             Block *entry = builder.emplace_block();
             auto lhs = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -278,14 +281,15 @@ namespace cl::jit
             assignment_builder.assign(first.id(), PhysicalLocation::reg(x(0)));
             assignment_builder.assign(rhs.id(), PhysicalLocation::reg(x(1)));
             assignment_builder.assign(second.id(), PhysicalLocation::reg(x(1)));
-            LocationAssignments locations =
-                std::move(assignment_builder).finalize();
+            const HandAssignedLocations locations(
+                std::move(assignment_builder).finalize());
 
             CacheAndPlatform fixture(16, slab_size);
             MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&unused_side_exit_thunk));
             Result<PublishedCode, JitCodeError> emission =
-                emit_aarch64_from_cfg(*graph, locations, *fixture.cache, thunk);
+                emit_aarch64_from_cfg(*graph, locations.effective(),
+                                      *fixture.cache, thunk);
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
 

@@ -1155,13 +1155,12 @@ namespace cl::jit
     }
 
     void generate_aarch64_assembly(const ControlFlowGraph &graph,
-                                   const LocationAssignments &locations,
+                                   const EffectiveAssignments &assignments,
                                    AArch64MacroAssembler &assembler,
                                    MachineAddress side_exit_thunk)
     {
         assert(graph.is_published());
-        assert(graph.ir_level() == IRLevel::MachineSSA);
-        const LegacyAssignments assignments(locations);
+        assert(graph.ir_level() == IRLevel::Machine);
         const SideExitBindings bindings =
             build_aarch64_side_exit_bindings(graph, assignments);
         generate_assembly(graph, assignments, bindings, assembler,

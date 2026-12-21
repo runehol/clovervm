@@ -80,6 +80,11 @@ namespace cl::jit
     class OccurrenceAssignments
     {
     public:
+        explicit OccurrenceAssignments(LocationAssignments defaults)
+            : defaults_(std::move(defaults))
+        {
+        }
+
         // Only program-value inputs of original instructions have locations.
         PhysicalLocation input(Instruction instruction,
                                size_t operand_index) const
@@ -103,11 +108,6 @@ namespace cl::jit
         publish_allocation(const PreparedAllocationProblem &,
                            const RegisterAllocationResult &,
                            const AllocationFrameLayout &);
-
-        explicit OccurrenceAssignments(LocationAssignments defaults)
-            : defaults_(std::move(defaults))
-        {
-        }
 
         PhysicalLocation input_at(InstructionId original_id,
                                   Instruction instruction,

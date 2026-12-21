@@ -21,7 +21,7 @@ namespace cl::jit
                            RegisterStoreStackInstruction store);
 
     void generate_aarch64_assembly(const ControlFlowGraph &graph,
-                                   const LocationAssignments &locations,
+                                   const EffectiveAssignments &assignments,
                                    AArch64MacroAssembler &assembler,
                                    MachineAddress side_exit_thunk);
 

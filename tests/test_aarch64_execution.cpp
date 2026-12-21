@@ -21,6 +21,7 @@
 #include "jit/location_assignments.h"
 #include "jit/machine_address_internal.h"
 #include "jit/register_allocator.h"
+#include "jit_assignment_test_support.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
 #include "object_model/cell.h"
@@ -50,6 +51,8 @@ namespace cl::jit
 {
     namespace
     {
+        using test_support::HandAssignedLocations;
+
         constexpr PhysicalRegister x0(RegisterClass::GPR, 0);
         constexpr PhysicalRegister x1(RegisterClass::GPR, 1);
         constexpr PhysicalRegister x2(RegisterClass::GPR, 2);
@@ -387,7 +390,7 @@ def delete_equality():
     TEST(AArch64Execution, OmitsUnconditionalBranchToFallthroughBlock)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         ParameterInstruction input =
@@ -401,11 +404,12 @@ def delete_equality():
         builder.emplace_instruction<BareReturnInstruction>(
             target, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
-        LocationAssignments locations = assign_program_values_to_x0(*graph);
+        const HandAssignedLocations locations(
+            assign_program_values_to_x0(*graph));
 
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                              cache, no_side_exit_thunk());
 
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
@@ -417,17 +421,18 @@ def delete_equality():
     TEST(AArch64Execution, MaterializesUninitializedAsNotPresent)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         UninitializedInstruction value =
             builder.emplace_instruction<UninitializedInstruction>(entry);
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         ControlFlowGraph *graph = builder.finalize();
-        LocationAssignments locations = assign_program_values_to_x0(*graph);
+        const HandAssignedLocations locations(
+            assign_program_values_to_x0(*graph));
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                              cache, no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -441,7 +446,7 @@ def delete_equality():
     {
         auto execute = []<typename Operation>(Value lhs, Value rhs) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            GraphBuilder builder(session, IRLevel::Machine);
             Block *entry = builder.emplace_block();
             ParameterInstruction lhs_parameter =
                 builder.emplace_parameter<ParameterInstruction>(entry);
@@ -461,12 +466,12 @@ def delete_equality():
                                     PhysicalLocation::reg(x1));
             location_builder.assign(ProgramValueRef(result),
                                     PhysicalLocation::reg(x0));
-            LocationAssignments locations =
-                std::move(location_builder).finalize();
+            const HandAssignedLocations locations(
+                std::move(location_builder).finalize());
 
             CodeCache cache;
-            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  no_side_exit_thunk());
+            auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                                  cache, no_side_exit_thunk());
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             return execute_published_jit(
@@ -488,7 +493,7 @@ def delete_equality():
     {
         auto execute = []<typename Comparison>(double lhs, double rhs) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            GraphBuilder builder(session, IRLevel::Machine);
             Block *entry = builder.emplace_block();
             ParameterF64Instruction lhs_parameter =
                 builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -508,12 +513,12 @@ def delete_equality():
             location_builder.assign(ProgramValueRef(result),
                                     PhysicalLocation::reg(x0));
             location_builder.assign(result, 0, PhysicalLocation::reg(x1));
-            LocationAssignments locations =
-                std::move(location_builder).finalize();
+            const HandAssignedLocations locations(
+                std::move(location_builder).finalize());
 
             CodeCache cache;
-            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  no_side_exit_thunk());
+            auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                                  cache, no_side_exit_thunk());
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             using Function = uint64_t (*)(double, double);
@@ -566,7 +571,7 @@ def delete_equality():
             context.thread(), context.thread()->make_object_value<Float>(3.5));
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs_parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -597,11 +602,12 @@ def delete_equality():
         location_builder.assign(ProgramValueRef(result),
                                 PhysicalLocation::reg(x0));
         location_builder.assign(result, 0, PhysicalLocation::reg(x2));
-        LocationAssignments locations = std::move(location_builder).finalize();
+        const HandAssignedLocations locations(
+            std::move(location_builder).finalize());
 
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                              cache, no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         const void *instructions = reinterpret_cast<const void *>(
@@ -632,7 +638,7 @@ def delete_equality():
     TEST(AArch64Execution, LoadsStackMappedBoxF64ArgumentIntoD0)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction parameter =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -649,11 +655,12 @@ def delete_equality():
                                     StackLocationKind::SpillSlot, -1)));
         location_builder.assign(ProgramValueRef(boxed),
                                 PhysicalLocation::reg(x0));
-        LocationAssignments locations = std::move(location_builder).finalize();
+        const HandAssignedLocations locations(
+            std::move(location_builder).finalize());
 
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                              cache, no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         const void *instructions = reinterpret_cast<const void *>(
@@ -741,7 +748,7 @@ def delete_equality():
     TEST(AArch64Execution, FusesF64ComparisonWithBranch)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         Block *if_true = builder.emplace_block();
         Block *if_false = builder.emplace_block();
@@ -777,11 +784,12 @@ def delete_equality():
                                 PhysicalLocation::reg(x0));
         location_builder.assign(ProgramValueRef(false_result),
                                 PhysicalLocation::reg(x0));
-        LocationAssignments locations = std::move(location_builder).finalize();
+        const HandAssignedLocations locations(
+            std::move(location_builder).finalize());
 
         CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                              no_side_exit_thunk());
+        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                              cache, no_side_exit_thunk());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         using Function = uint64_t (*)(double, double);
@@ -806,7 +814,7 @@ def delete_equality():
         {
             SCOPED_TRACE(static_cast<int>(fallthrough));
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            GraphBuilder builder(session, IRLevel::Machine);
             Block *entry = builder.emplace_block();
             Block *if_true = builder.emplace_block();
             Block *if_false = builder.emplace_block();
@@ -865,10 +873,12 @@ def delete_equality():
             locations.assign(true_result.id(), PhysicalLocation::reg(x0));
             locations.assign(false_result.id(), PhysicalLocation::reg(x0));
 
+            const HandAssignedLocations assigned(
+                std::move(locations).finalize());
             CodeCache cache;
             Result<PublishedCode, JitCodeError> emission =
-                emit_aarch64_from_cfg(*graph, std::move(locations).finalize(),
-                                      cache, no_side_exit_thunk());
+                emit_aarch64_from_cfg(*graph, assigned.effective(), cache,
+                                      no_side_exit_thunk());
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
             EXPECT_EQ(fallthrough == Fallthrough::Neither ? 1u : 0u,
@@ -944,7 +954,7 @@ def delete_equality():
     TEST(AArch64Execution, PreservesLoopBackedgeAndExceptionEntryInLayout)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         Block *handler = builder.emplace_block();
         Block *body = builder.emplace_block();
@@ -976,10 +986,11 @@ def delete_equality():
         ASSERT_EQ(
             (std::vector<const Block *>{entry, header, exit, body, handler}),
             ordered_blocks(*graph, BlockOrder::Forward));
-        LocationAssignments locations = assign_program_values_to_x0(*graph);
+        const HandAssignedLocations locations(
+            assign_program_values_to_x0(*graph));
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *graph, locations, cache, no_side_exit_thunk());
+            *graph, locations.effective(), cache, no_side_exit_thunk());
         ASSERT_TRUE(emission);
         const PublishedCode &code = emission.value();
         // Both the loop body and the exception entry jump backwards.
@@ -1087,7 +1098,7 @@ def delete_equality():
 
         auto execute_guard = [&](TaggedValueClass expected_class, Value input) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            GraphBuilder builder(session, IRLevel::Machine);
             builder.set_bytecode_state_order(state_order);
             Block *entry = builder.emplace_block();
             ParameterInstruction parameter =
@@ -1125,16 +1136,16 @@ def delete_equality():
                                       PhysicalLocation::reg(x0));
             assignment_builder.assign(ProgramValueRef(move),
                                       PhysicalLocation::reg(x0));
-            LocationAssignments locations =
-                std::move(assignment_builder).finalize();
+            const HandAssignedLocations locations(
+                std::move(assignment_builder).finalize());
 
             CodeCache cache;
             MachineAddress side_exit_thunk =
                 detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(
                         &inline_tag_guard_side_exit));
-            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  side_exit_thunk);
+            auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                                  cache, side_exit_thunk);
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
 
@@ -1185,7 +1196,7 @@ def delete_equality():
         auto execute_guard = [&](ShapeGuardWithSideExitSubkind subkind,
                                  Value input) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            GraphBuilder builder(session, IRLevel::Machine);
             builder.set_bytecode_state_order(state_order);
             Block *entry = builder.emplace_block();
             ParameterInstruction parameter =
@@ -1222,16 +1233,16 @@ def delete_equality():
                                       PhysicalLocation::reg(x0));
             assignment_builder.assign(ProgramValueRef(move),
                                       PhysicalLocation::reg(x0));
-            LocationAssignments locations =
-                std::move(assignment_builder).finalize();
+            const HandAssignedLocations locations(
+                std::move(assignment_builder).finalize());
 
             CodeCache cache;
             MachineAddress side_exit_thunk =
                 detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(
                         &inline_tag_guard_side_exit));
-            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  side_exit_thunk);
+            auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                                  cache, side_exit_thunk);
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             return execute_published_jit(
@@ -1274,7 +1285,7 @@ def delete_equality():
             ValidityCellDependencyMutability::Mutable);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
@@ -1309,15 +1320,15 @@ def delete_equality():
                                   PhysicalLocation::reg(x0));
         assignment_builder.assign(ProgramValueRef(move),
                                   PhysicalLocation::reg(x0));
-        LocationAssignments locations =
-            std::move(assignment_builder).finalize();
+        const HandAssignedLocations locations(
+            std::move(assignment_builder).finalize());
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission =
-            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
+        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                              cache, side_exit_thunk);
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         Value input = Value::from_smi(42);
@@ -1342,7 +1353,7 @@ def delete_equality():
 
         auto make_guarded_function = [&](TaggedValueClass expected_class) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            GraphBuilder builder(session, IRLevel::Machine);
             builder.set_bytecode_state_order(state_order);
             Block *entry = builder.emplace_block();
             ParameterInstruction lhs =
@@ -1387,15 +1398,15 @@ def delete_equality():
                                       PhysicalLocation::reg(x0));
             assignment_builder.assign(ProgramValueRef(rhs_guard),
                                       PhysicalLocation::reg(x1));
-            LocationAssignments locations =
-                std::move(assignment_builder).finalize();
+            const HandAssignedLocations locations(
+                std::move(assignment_builder).finalize());
 
             MachineAddress side_exit_thunk =
                 detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(
                         &inline_tag_guard_side_exit));
-            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
-                                                  side_exit_thunk);
+            auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                                  cache, side_exit_thunk);
             EXPECT_TRUE(emission);
             return std::move(emission).value();
         };
@@ -1469,7 +1480,7 @@ def delete_equality():
         BytecodeStateOrder state_order(*code_object);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
@@ -1507,15 +1518,15 @@ def delete_equality():
                                   PhysicalLocation::reg(x2));
         assignment_builder.assign(ProgramValueRef(move),
                                   PhysicalLocation::reg(x0));
-        LocationAssignments locations =
-            std::move(assignment_builder).finalize();
+        const HandAssignedLocations locations(
+            std::move(assignment_builder).finalize());
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission =
-            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
+        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                              cache, side_exit_thunk);
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -1541,7 +1552,7 @@ def delete_equality():
         BytecodeStateOrder state_order(*code_object);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
@@ -1579,15 +1590,15 @@ def delete_equality():
                                   PhysicalLocation::reg(x2));
         assignment_builder.assign(ProgramValueRef(move),
                                   PhysicalLocation::reg(x0));
-        LocationAssignments locations =
-            std::move(assignment_builder).finalize();
+        const HandAssignedLocations locations(
+            std::move(assignment_builder).finalize());
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission =
-            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
+        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                              cache, side_exit_thunk);
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -1613,7 +1624,7 @@ def delete_equality():
         BytecodeStateOrder state_order(*code_object);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
@@ -1652,15 +1663,15 @@ def delete_equality():
         assignment_builder.assign(multiply, 0, PhysicalLocation::reg(x3));
         assignment_builder.assign(ProgramValueRef(move),
                                   PhysicalLocation::reg(x0));
-        LocationAssignments locations =
-            std::move(assignment_builder).finalize();
+        const HandAssignedLocations locations(
+            std::move(assignment_builder).finalize());
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
             detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
-        auto emission =
-            emit_aarch64_from_cfg(*graph, locations, cache, side_exit_thunk);
+        auto emission = emit_aarch64_from_cfg(*graph, locations.effective(),
+                                              cache, side_exit_thunk);
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -3267,7 +3278,7 @@ def replace_equal():
     TEST(AArch64Execution, EmitsManagedFrameRelativeStackTransfers)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -3295,10 +3306,11 @@ def replace_equal():
                                     StackLocationKind::LocalOrTemporary, -1)));
         location_builder.assign(ProgramValueRef(reload),
                                 PhysicalLocation::reg(x0));
-        LocationAssignments locations = std::move(location_builder).finalize();
+        const HandAssignedLocations locations(
+            std::move(location_builder).finalize());
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
-        generate_aarch64_assembly(*graph, locations, assembler,
+        generate_aarch64_assembly(*graph, locations.effective(), assembler,
                                   no_side_exit_thunk());
         CodeCache cache;
         Result<CodeAllocation, JitCodeError> finalization =
@@ -3315,7 +3327,7 @@ def replace_equal():
     TEST(AArch64Execution, EmitsF64ArithmeticAndStackTransfers)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         ParameterInstruction return_value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -3370,10 +3382,11 @@ def replace_equal():
                                     StackLocationKind::LocalOrTemporary, -1)));
         location_builder.assign(ProgramValueRef(reload),
                                 PhysicalLocation::reg(v0));
-        LocationAssignments locations = std::move(location_builder).finalize();
+        const HandAssignedLocations locations(
+            std::move(location_builder).finalize());
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
-        generate_aarch64_assembly(*graph, locations, assembler,
+        generate_aarch64_assembly(*graph, locations.effective(), assembler,
                                   no_side_exit_thunk());
         CodeCache cache;
         Result<CodeAllocation, JitCodeError> finalization =
@@ -3395,7 +3408,7 @@ def replace_equal():
     TEST(AArch64Execution, EmitsManagedFrameLinkRegisterPreservation)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         Block *entry = builder.emplace_block();
         ParameterInstruction result =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -3405,10 +3418,11 @@ def replace_equal():
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
-        LocationAssignments locations = assign_program_values_to_x0(*graph);
+        const HandAssignedLocations locations(
+            assign_program_values_to_x0(*graph));
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
 
-        generate_aarch64_assembly(*graph, locations, assembler,
+        generate_aarch64_assembly(*graph, locations.effective(), assembler,
                                   no_side_exit_thunk());
         CodeCache cache;
         Result<CodeAllocation, JitCodeError> finalization =

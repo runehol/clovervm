@@ -1,4 +1,5 @@
 #include "jit/register_allocator.h"
+#include "jit_assignment_test_support.h"
 #include "test_helpers.h"
 
 #include "jit/aarch64_allocation_constraints.h"
@@ -27,6 +28,8 @@ namespace cl::jit
 {
     namespace
     {
+        using test_support::HandAssignedLocations;
+
         constexpr PhysicalRegister x0(RegisterClass::GPR, 0);
         constexpr PhysicalRegister x1(RegisterClass::GPR, 1);
         constexpr PhysicalRegister x2(RegisterClass::GPR, 2);
@@ -1715,10 +1718,11 @@ namespace cl::jit
         EXPECT_EQ(use.id(), blocks[1]->instruction_ids().front());
     }
 
-    TEST(JitAllocationIntegration, LegacyAssignmentsFollowOperandDefinitions)
+    TEST(JitAllocationIntegration,
+         HandAssignedLocationsFollowOperandDefinitions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        GraphBuilder builder(session, IRLevel::Machine);
         auto *entry = builder.emplace_block();
         auto left = builder.emplace_parameter<ParameterInstruction>(entry);
         auto right = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1733,13 +1737,12 @@ namespace cl::jit
         locations.assign(right.id(), PhysicalLocation::reg(x1));
         locations.assign(op.id(), PhysicalLocation::reg(x2));
         locations.assign(op.id(), 0, PhysicalLocation::reg(x1));
-        auto table = std::move(locations).finalize();
-        LegacyAssignments assignments(table);
-        EXPECT_EQ(table.location_for(left.id()), assignments.input(op, 0));
-        EXPECT_EQ(table.location_for(right.id()), assignments.input(op, 1));
-        EXPECT_EQ(table.location_for(op.id()), assignments.result(op.id()));
-        EXPECT_EQ(table.location_for(op.id(), 0),
-                  assignments.temporary(op.id(), 0));
+        const HandAssignedLocations assigned(std::move(locations).finalize());
+        const EffectiveAssignments assignments = assigned.effective();
+        EXPECT_EQ(PhysicalLocation::reg(x0), assignments.input(op, 0));
+        EXPECT_EQ(PhysicalLocation::reg(x1), assignments.input(op, 1));
+        EXPECT_EQ(PhysicalLocation::reg(x2), assignments.result(op.id()));
+        EXPECT_EQ(PhysicalLocation::reg(x1), assignments.temporary(op.id(), 0));
     }
 
     TEST(JitAllocationIntegration,
