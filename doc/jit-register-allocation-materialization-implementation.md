@@ -771,11 +771,20 @@ tests and `ninja -C build-debug all check` passed.
 
 ### 5.2h Exercise the complete backend
 
-- [ ] Run focused compilation and execution tests through the new backend
+- [x] Run focused compilation and execution tests through the new backend
   path from lowering through code publication. Cover real allocation,
   helper routing, spills, recovery and observation together. Check the
   published spill extent and run the legacy backend tests before switching
   normal compilation in 5.3.
+
+The [execution tests](../tests/test_aarch64_execution.cpp) use two entry
+paths because interpreter tail entry requires zero spill slots. One test
+observes a SIMD spill before boxing and a reload in the false-arm helper,
+then runs the published code through standalone native entry and checks
+both the result and the single spill slot. The zero-spill test traces an
+interpreted caller to confirm native execution for floats and recovery at
+`Sub` for integers. All 122 focused tests, including legacy coverage, and
+`ninja -C build-debug all check` passed.
 
 ### 5.3 Switch compilation and retire the old path
 

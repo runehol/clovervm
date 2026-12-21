@@ -3631,6 +3631,175 @@ def replace_equal():
                   execute_published_jit(emission.value(), {a, b}));
     }
 
+    TEST(AArch64Execution, RebuiltBackendReloadsPublishedSpillInBranchHelper)
+    {
+        class Observer : public JitCompilationObserver
+        {
+        public:
+            void on_machine_ir(const ControlFlowGraph &graph,
+                               const EffectiveAssignments &) override
+            {
+                const Block *entry = graph.normal_entry_block();
+                // The difference must survive boxing the sum. The first
+                // spill slot is below the aligned locals and temporaries.
+                const BytecodeStateOrder &order = *graph.bytecode_state_order();
+                offset = -static_cast<int32_t>(round_up_to_abi_alignment(
+                             order.n_locals() + order.n_temporaries())) -
+                         1;
+                bool stored = false;
+                for(Instruction instruction: entry->instructions())
+                {
+                    if(instruction.kind() ==
+                       InstructionKind::RegisterStoreStack)
+                    {
+                        auto store =
+                            instruction.as<RegisterStoreStackInstruction>();
+                        if(store.destination().kind() ==
+                           StackLocationKind::SpillSlot)
+                        {
+                            EXPECT_EQ(RegisterClass::SIMD,
+                                      store.source().register_class());
+                            EXPECT_EQ(offset,
+                                      store.destination().frame_offset());
+                            stored = true;
+                        }
+                    }
+                    if(instruction.kind() == InstructionKind::BoxF64)
+                    {
+                        EXPECT_TRUE(stored);
+                        saw_box = true;
+                    }
+                }
+                // The new float cannot be identical to the input, so the
+                // compiled path takes the false arm and reloads the difference.
+                ASSERT_FALSE(entry->instructions().empty());
+                Instruction terminal =
+                    entry->instruction_at(entry->instructions().size() - 1);
+                ASSERT_EQ(InstructionKind::ConditionalBranch, terminal.kind());
+                auto branch = terminal.as<ConditionalBranchInstruction>();
+                const Block *helper = branch.false_edge()->target();
+                ASSERT_EQ(1u, helper->block_successor_edges().size());
+                for(Instruction instruction: helper->instructions())
+                {
+                    if(instruction.kind() == InstructionKind::RegisterLoadStack)
+                    {
+                        auto load =
+                            instruction.as<RegisterLoadStackInstruction>();
+                        if(load.source().kind() == StackLocationKind::SpillSlot)
+                        {
+                            EXPECT_EQ(offset, load.source().frame_offset());
+                            EXPECT_EQ(RegisterClass::SIMD,
+                                      load.destination().register_class());
+                            saw_reload = true;
+                        }
+                    }
+                }
+            }
+
+            int32_t offset = 0;
+            bool saw_box = false;
+            bool saw_reload = false;
+        };
+
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def calculate(a, b):
+    difference = a - b
+    total = a + b
+    if total is a:
+        return a
+    return difference
+
+calculate(5.0, 2.0)
+)");
+        Observer observer;
+        ASSERT_TRUE(fixture.jit_compile(
+            L"calculate",
+            JitCompilerOptions{&observer, Materializer::Rebuilt}));
+        ASSERT_TRUE(observer.saw_box);
+        ASSERT_TRUE(observer.saw_reload);
+        ASSERT_TRUE(fixture.is_jit_compiled(L"calculate"));
+        // Interpreter tail entry requires zero spill slots. Use the
+        // standalone entry with room for the published spill, and exact
+        // floats so the guards succeed without interpreter reentry.
+        ThreadState *thread = fixture.thread();
+        StackRoot<TValue<Float>> lhs(thread,
+                                     thread->make_object_value<Float>(3.25));
+        StackRoot<TValue<Float>> rhs(thread,
+                                     thread->make_object_value<Float>(1.0));
+        CodeObject *code = fixture.code_object(L"calculate");
+        JitCodeObject *compiled = code->get_jit_code();
+        ASSERT_EQ(1u, compiled->managed_frame_spill_extent());
+        alignas(16) std::array<Value, 64> frame;
+        frame.fill(Value::not_present());
+        Value *fp = frame.data() + 32;
+        ASSERT_GE(observer.offset, -32);
+        fp[FrameHeaderPreviousFpOffset] =
+            encode_frame_payload_ptr(static_cast<Value *>(nullptr));
+        fp[code->encode_reg(0)] = lhs.raw_value();
+        fp[code->encode_reg(1)] = rhs.raw_value();
+        StackRoot<Value> result(thread, enter_aarch64_jit_from_native(
+                                            *thread, fp, *code, *compiled));
+        ASSERT_TRUE(has_native_layout<Float>(result.raw_value()));
+        EXPECT_DOUBLE_EQ(2.25, result.raw_value().get_ptr<Float>()->value());
+        EXPECT_EQ(std::bit_cast<int64_t>(2.25), fp[observer.offset].as.integer);
+    }
+
+    TEST(AArch64Execution,
+         RebuiltBackendEntersNativeCodeAndResumesAtSubtraction)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def subtract(a, b):
+    return a - b
+
+def invoke(a, b):
+    return subtract(a, b)
+
+subtract(5.0, 2.0)
+)");
+        ASSERT_TRUE(fixture.jit_compile(
+            L"subtract", JitCompilerOptions{nullptr, Materializer::Rebuilt}));
+        ASSERT_TRUE(fixture.is_jit_compiled(L"subtract"));
+        ASSERT_EQ(0u, fixture.code_object(L"subtract")
+                          ->get_jit_code()
+                          ->managed_frame_spill_extent());
+        ThreadState *thread = fixture.thread();
+        std::string trace;
+        auto invoke = [&](Value a, Value b) {
+            thread->get_machine()->clear_safepoint_request();
+            thread->set_trace_interpreter_instructions(true);
+            testing::internal::CaptureStderr();
+            Value result = fixture.call(L"invoke", a, b);
+            trace = testing::internal::GetCapturedStderr();
+            thread->set_trace_interpreter_instructions(false);
+            EXPECT_NE(std::string::npos, trace.find(">>> enter invoke\n"))
+                << trace;
+            EXPECT_FALSE(thread->has_pending_exception());
+            return result;
+        };
+
+        StackRoot<TValue<Float>> lhs(thread,
+                                     thread->make_object_value<Float>(3.25));
+        StackRoot<TValue<Float>> rhs(thread,
+                                     thread->make_object_value<Float>(1.0));
+        StackRoot<Value> difference(thread,
+                                    invoke(lhs.raw_value(), rhs.raw_value()));
+        EXPECT_EQ(std::string::npos, trace.find(">>> enter subtract\n"))
+            << trace;
+        ASSERT_TRUE(has_native_layout<Float>(difference.raw_value()));
+        EXPECT_DOUBLE_EQ(2.25,
+                         difference.raw_value().get_ptr<Float>()->value());
+
+        // An integer fails the float guard. Resume at the subtraction,
+        // bypassing the bytecode entry and its initial accumulator load.
+        EXPECT_EQ(Value::from_smi(15),
+                  invoke(Value::from_smi(19), Value::from_smi(4)));
+        EXPECT_NE(std::string::npos,
+                  trace.find(">>> enter subtract\n    5 Sub "))
+            << trace;
+    }
+
     TEST(AArch64Execution, MachineSpillsF64AcrossNativeCall)
     {
         test::VmTestContext context;
