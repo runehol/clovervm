@@ -1359,18 +1359,60 @@ assignments supply operand and result registers. An intervening copy
 prevents fusion. If either arm needs the boolean, the emitter must still
 produce it, including when a helper copies it to another register.
 
-> **Emitter note on side-exit sharing.** The allocator makes recovery
-> arguments available at each exit. For [binding comparison](../src/jit/side_exit_binding.h)
-> and hashing, use the region ID and ordered argument locations resolved
-> at that occurrence, preserving duplicates. Use those same locations for
-> [transition program generation](../src/jit/aarch64_transition.cpp).
+### Prepare side-exit bindings before emission
 
-The [combined inline tag check](../src/jit/aarch64_cfg_emitter.cpp)
-branches to one shared exit. In addition to adjacency and matching
-`MaskedEqual` class checks, require the same resolved binding equality
-used for side-exit deduplication. The two values being checked may occupy
-different registers. Identical SSA recovery arguments alone cannot justify
-fusion if their locations differ between the guards.
+A region describes the recovery computation. A binding identifies one
+concrete way to supply its inputs. Two uses of the same SSA definition
+can reach different locations after a split. Conversely, different
+definitions can supply identical locations at their respective exits.
+Resolve locations **before** deciding which exits can share code.
+
+```cpp
+struct SideExitBinding
+{
+    SideExitRegionId region;
+    std::vector<TransitionLocation> arguments;
+};
+
+using SideExitBindingId = DenseId<SideExitBinding>;
+
+class SideExitBindings
+{
+public:
+    SideExitBindingId binding_for(InstructionId owner) const;
+    const SideExitBinding &operator[](SideExitBindingId id) const;
+    std::span<const SideExitBinding> bindings() const;
+
+private:
+    std::vector<SideExitBinding> bindings_;
+    absl::flat_hash_map<InstructionId, SideExitBindingId> owners_;
+};
+```
+
+Once the assignment adapter is available, walk the emission CFG once in
+block storage and instruction order. For every side-exit owner, including
+a terminal, resolve each recovery operand by its index on that instruction.
+Convert it to the [AArch64 saved-state location](../src/jit/aarch64_transition.cpp).
+Preserve argument order and duplicates. Intern by region ID and the entire
+location sequence, assigning dense IDs in first-occurrence order. Record
+one mapping per owner, including owners with zero recovery arguments.
+Discard the interning index after construction.
+
+Build the immutable table once before the [emitter](../src/jit/aarch64_cfg_emitter.cpp)
+tries near literal pools. Reuse it if emission retries with far addressing.
+Each assembly attempt allocates its own label per binding ID. Use those
+IDs for three decisions:
+
+- Branch to the label for the owning instruction's binding.
+- Combine adjacent inline tag guards only when their `MaskedEqual` class
+  checks match and their binding IDs agree. The checked values may
+  occupy different registers.
+- Emit one [transition program](../src/jit/transition_program_emitter.cpp)
+  per binding in ID order. Check the argument count against the region
+  parameters and use the binding's locations directly.
+
+This keeps label lifetimes local to the assembler and gives sharing, guard
+fusion and recovery a single source of truth.
 
 ## Compilation observer
 

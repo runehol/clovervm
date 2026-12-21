@@ -515,6 +515,7 @@ template <typename Assignments>
 void generate_aarch64_assembly(const ControlFlowGraph &original,
                                const ControlFlowGraph &graph,
                                const Assignments &assignments,
+                               const SideExitBindings &bindings,
                                AArch64MacroAssembler &assembler,
                                MachineAddress side_exit_thunk);
 ```
@@ -585,28 +586,44 @@ offset boundaries when adding large-frame support.
   by index. Keep fixed clobbers explicit. Convert resolved locations to
   registers or stack slots independently of lookup.
 - [x] Run existing emission and execution tests with the legacy entry point.
-  Keep side-exit recovery on the existing lookup until 5.2d.2.
+  Keep the legacy CFG caller on the existing lookup until 5.2d.2c.
 
 All 72 focused AArch64 execution, transition and allocation integration
 tests and `ninja -C build-debug all check` passed.
 
-### 5.2d.2 Resolve side-exit bindings at construction
+### 5.2d.2a Build the side-exit binding table
 
-- [ ] Template binding construction over the assignment adapter. Resolve
-  each recovery operand at its owning instruction and store the region ID
-  and ordered `TransitionLocation` values in the binding. Remove the separate
-  assignment lookup from [transition emission](../src/jit/aarch64_transition.cpp).
-  Keep the [transition program emitter](../src/jit/transition_program_emitter.cpp)
-  independent of assignment adapters and check region arity.
-- [ ] Use the same [binding equality](../src/jit/side_exit_binding.h) for
-  side-exit deduplication and adjacent inline tag guard fusion. Compare the
-  region ID and ordered recovery locations resolved at each occurrence,
-  preserving duplicates. Test fusion of otherwise compatible guards whose
-  checked values occupy different registers. Changing the region or one
-  recovery location must prevent both fusion and exit sharing.
-- [ ] Pass those same ordered locations to transition generation. Check
-  repeated arguments and two exits with identical SSA arguments but
-  different recovery locations.
+- [ ] Add [resolved bindings and dense IDs](jit-register-allocation-materialization.md#prepare-side-exit-bindings-before-emission).
+  Template construction over the assignment adapter. Walk the emission CFG
+  once, resolving recovery operands at each owner into ordered
+  `TransitionLocation` values. Intern by region and locations in first-use
+  order. Retain the owner lookup and unique bindings only.
+- [ ] Test both adapters, empty tables, all owner kinds, zero arguments,
+  repeated and reordered locations, and different regions. Check that
+  identical SSA arguments can have different IDs across occurrences and
+  distinct SSA arguments with equal locations share an ID in one region.
+
+### 5.2d.2b Generate transitions from resolved bindings
+
+- [ ] Make the [transition program emitter](../src/jit/transition_program_emitter.cpp)
+  consume a resolved binding directly. Check region arity and preserve
+  parameter order. Remove the separate argument-location span and keep
+  assignment lookup outside transition generation.
+- [ ] Migrate transition fixtures and verify execution, repeated arguments
+  and rejection of mismatched arity. Keep the legacy CFG caller working
+  until 5.2d.2c.
+
+### 5.2d.2c Use binding IDs throughout emission
+
+- [ ] Prepare the table once before [AArch64 emission](../src/jit/aarch64_cfg_emitter.cpp).
+  Reuse it for a far-pool retry with fresh labels per attempt. Replace
+  pending exits and the deduplication map with label lookup by binding ID.
+  Emit transitions in binding order. Remove the old SSA binding and
+  [late assignment lookup](../src/jit/aarch64_transition.cpp).
+- [ ] Use binding ID equality for exit sharing and adjacent inline tag
+  guard fusion. Check compatible guards with different checked registers.
+  Changing the region or one recovery location must prevent both fusion
+  and sharing. Test deterministic ordering and the pool retry path.
 
 ### 5.2d.3 Instantiate the shared emitter
 
