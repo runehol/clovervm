@@ -7,19 +7,54 @@
 | Implementation | The Lean algorithm and proofs, C++ materializer and AArch64 backend integration are complete. |
 | Scope | Lowering allocated blocks and assembling the emission CFG from lowered arms |
 | Owning layers | Allocation supplies transfers and occurrence assignments. Materialization lowers transfers. Projection builds helpers and binds scratch registers. The emitter looks up original operands and chooses layout. |
-| Validated against | [Final verification and proof scope](jit-register-allocation-materialization-implementation.md#53e-verify-the-final-implementation) |
-| Supersedes | N/A |
+| Validated against | [Proof audit, differential comparisons and integration tests](#verification-record) |
+| Supersedes | [Allocation materialization script](jit-allocation-materialization-script.md) and the post-allocation rewrite in [JIT register allocation](jit-register-allocation.md) |
+
+## Production path
+
+The [AArch64 backend](../src/jit/aarch64_backend.cpp) uses one path for every
+compilation. A split changes where an operand is read. It does not require
+a new SSA definition for each move.
+
+```text
+Core CFG
+  lower side exits and preserve the link register
+MachineSSA CFG
+  allocate_registers → PublishedAllocation
+    transfers   → materialize_cfg → Machine CFG + branch ID overlay
+    assignments + branch ID overlay → EffectiveAssignments
+  emit_aarch64_from_cfg(Machine CFG, EffectiveAssignments, …)
+Published code + managed frame spill extent
+```
+
+For example, a call can pass one value twice. The [Machine dump](../tests/test_jit_ir_print.cpp)
+shows the same definition in two argument registers and the call result
+reusing the input definition's register.
+
+```text
+bb0(%0@x0):
+  x1 = mov x0
+  x2 = mov x0
+  %1@x0 = trusted_handler_call [%0@x1, %0@x2] {handler = <trusted_handler>}
+  bare_return %1@x0
+```
+
+The copies name registers directly. The call retains both references to
+`%0`. Its operand indices distinguish the two [occurrence assignments](#occurrence-assignments).
+The emitter consumes the rebuilt graph immediately after observation.
 
 ## Materialization contract
 
-The allocator publishes two views of the same `MachineSSA` CFG. Materialization
-reads the **transfer schedule**. The emitter uses **occurrence assignments**
-to locate each original operand, result and temporary. A split live range
-can change locations without changing an instruction or its SSA references.
+Allocation publishes two views of the same `MachineSSA` CFG. Materialization
+reads only the **transfer schedule**. Emission uses **occurrence assignments**
+to locate original inputs, results and temporaries.
 
-The allocator must prove that both views implement SSA dataflow and recovery.
-The materializer must reproduce the schedule for **any incoming contents**,
-even if the allocator overwrites a needed value.
+The [Lean proofs](../proofs/jit/README.md) start at a well-formed schedule.
+They establish its effect for **any incoming contents**, even if allocation
+overwrites a needed value. Whether the assignments and schedule implement
+SSA dataflow, instruction timing and recovery is a separate allocator
+obligation. The proof does not interpret AArch64 instructions or prove
+the C++ implementation.
 
 | Stage | Lean operation | What must be preserved |
 |---|---|---|
@@ -35,6 +70,7 @@ compare the two implementations at that boundary.
 
 The proof starts with [one transfer sequence](#transfer-model), lifts its
 guarantees to [one block](#block-interface) and then [maps over the CFG](#mapping-over-the-cfg).
+Lean snippets below omit some bodies, proofs and deriving clauses.
 The [C++ allocation contract](#c-allocation-contract) and
 [projection](#c-projection) describe how the backend uses that result.
 
@@ -86,6 +122,8 @@ location. It may use two reserved scratch registers. Original instructions
 are opaque and separate adjacent sequences.
 
 ### Registers and locations
+
+[Transfer.lean](../proofs/jit/CloverJIT/Transfer.lean) indexes registers, slots and copies by class.
 
 ```lean
 inductive RegisterClass where
@@ -165,11 +203,14 @@ class even for stack-to-stack transfers. Within a phase, `unique`
 requires distinct destinations, including self-copies. Lean erases
 this proof at runtime.
 
-| Requests in one phase | Allocator action |
+| Requests in one phase | Validity |
 |---|---|
-| `{ x2 ← x1, x3 ← x1 }` | Keep both reads |
-| `{ x2 ← x1, x2 ← x1 }` | Collapse identical requests |
-| `{ x2 ← x1, x2 ← x3 }` or `{ x2 ← x2, x2 ← x1 }` | Resolve the conflict or reject it |
+| `{ x2 ← x1, x3 ← x1 }` | Valid fan-out |
+| `{ x2 ← x1, x2 ← x1 }` | Invalid even with identical sources |
+| `{ x2 ← x1, x2 ← x3 }` or `{ x2 ← x2, x2 ← x1 }` | Invalid duplicate destination |
+
+The [publication verifier](../src/jit/allocation_verifier.cpp) rejects
+duplicates before composition. A later phase may write the same location.
 
 ### Inserted copies
 
@@ -204,7 +245,7 @@ def origin {L : Type} [DecidableEq L]
   phases.foldr lookup dst
 ```
 
-This right fold is the specification for both parallel phases and inserted
+This [right fold](../proofs/jit/CloverJIT/TransferEffect.lean) is the specification for both parallel phases and inserted
 copies. For `[p, q]` in execution order, it computes `lookup p (lookup q dst)`.
 The empty list gives identity. The specification never builds a combined
 map.
@@ -262,16 +303,15 @@ abbrev TransferEffect :=
 ```
 
 Each fold covers one uninterrupted sequence. Stop at every original
-instruction, including an original move, load or store. Never trace an
-origin across a control-flow transition. Even a helper branch can use
-scratch for [long branches](jit-register-allocation.md).
+instruction, including an original SSA move. No origin crosses a control-flow transition.
+A helper starts its own sequence with arbitrary scratch contents.
 
 ## Lowering transfers
 
 ### Composition
 
-Use the [same right fold](#tracing-a-destination-back-to-its-origin)
-to build the sparse parallel transfer consumed by the resolver. Scan
+[Composition](../proofs/jit/CloverJIT/Composition.lean) uses the
+[same right fold](#tracing-a-destination-back-to-its-origin) to build the sparse parallel transfer consumed by the resolver. Scan
 phases in execution order and assignments in their published order.
 Collect each destination once, at its first appearance. For each one,
 trace its origin backwards through the entire sequence and omit the
@@ -291,7 +331,7 @@ def composedAssignments (phases : TransferSequence cls) :
 
 def compose (phases : TransferSequence cls) : NormalizedTransfer cls
 
-def resolve (pending : NormalizedTransfer cls) : List (InsertedCopy cls)
+def resolve (transfer : NormalizedTransfer cls) : List (InsertedCopy cls)
 
 def lowerSequence (phases : TransferSequence cls) : List (InsertedCopy cls) :=
   resolve (compose phases)
@@ -369,7 +409,10 @@ redirect an existing scratch read.
 Remove the chosen assignment, redirect surviving sources in order and
 [update readiness](#cached-readiness). Repeat until empty. First appearance
 during composition and stable removal determine all ties and cycle starts.
-Lean and C++ must agree on this order even for commuting copies.
+[Lean](../proofs/jit/CloverJIT/Resolver.lean) selects a bounded index
+(`Fin ps.length`) using a private minimum search. [C++](../src/jit/transfer_resolver.cpp)
+uses `std::ranges::min_element` and stable vector erasure. Both select the
+first minimum, even for commuting copies.
 
 ### Breaking cycles and reusing loads
 
@@ -435,10 +478,11 @@ The new source is either `saved` or a register whose write is complete.
 For `[x1 ← x2, x2 ← x3, x4 ← x2]`, removing `x1 ← x2` leaves `x2`
 blocked because `x4` still reads it. Removing `x4 ← x2` releases `x2`.
 
-In C++, scan the survivors once. Apply the optional substitution before
-testing each source. Remember the unique assignment writing `s`, if present, and
-whether anyone still reads `s`. Mark that candidate ready at the end
-if no reader remains. Lean can use separate linear traversals.
+Both implementations redirect surviving reads before checking readiness.
+Lean's `updateReady` tests for remaining readers and maps over the survivors
+if there are none. C++ skips the check for a consumed scratch source.
+For a program source, it calls `has_reader` and, if no reader remains,
+finds the unique pending writer, if any, and sets its flag.
 
 ### Termination and cost
 
@@ -455,10 +499,13 @@ For `n` entries after composition, initialize readiness in O(n²) time
 with linear searches. Each step can select a ready assignment, redirect
 sources, remove one assignment and update readiness in O(n) time.
 Resolution remains **O(n²)** without a separate ready list or reader counts.
+In Debug builds an additional assertion recomputes readiness for every
+survivor after each step. This independent check takes O(n³) overall.
 
 ## Proof of transfer lowering
 
-Prove two properties independently. The [effect](#common-comparison-type)
+The [sequence proof](../proofs/jit/CloverJIT/SequenceProofs.lean) establishes
+two properties. The [effect](#common-comparison-type)
 of the emitted copies must equal that of the parallel phases, and every
 program location used by a copy must occur in the input sequence.
 
@@ -507,8 +554,8 @@ def pendingEffect (ps : List (PendingAssignment cls)) : ClassEffect cls :=
 ```
 
 For every nonempty pending list `ps` satisfying the resolver invariants,
-let `r` be the result of one step. Prove for every program destination
-`dst` that
+let `r` be the result of one step. [`step_correct`](../proofs/jit/CloverJIT/ResolverProofs.lean)
+establishes the following for every program destination `dst`.
 
 ```lean
 pendingEffect ps dst =
@@ -522,7 +569,7 @@ finds `saved` in this remaining phase. The write to `x1` leaves the query
 unchanged. The save takes it back to `x1`, exactly as in the
 [sequential trace](#interpreting-inserted-copies).
 
-Prove the step equality by cases on the [substitution rule](#resolution).
+The step proof splits on the [substitution rule](#resolution).
 
 - With `none`, the ready write destroys no pending source.
 - For `reuseLoad slot dst`, show that the emitted load into `dst` gives
@@ -532,13 +579,14 @@ Prove the step equality by cases on the [substitution rule](#resolution).
   `saved` and rules out a second substitution. The chosen assignment
   cannot read its own destination because identities are absent.
 
-Reestablish distinct destinations, no identities, accurate
+The [invariant proof](../proofs/jit/CloverJIT/ResolverInvariants.lean) reestablishes
+distinct destinations, no identities, accurate
 [ready flags](#cached-readiness) and absence of `temporary` as a source.
 Each substitution introduces a register outside the remaining destinations.
 
 ### Full resolution
 
-Induct on the length of `ps`. The empty list has
+The proof proceeds by induction on the length of `ps`. The empty list has
 identity effect. For the recursive case, split the fold using
 
 ```lean
@@ -576,7 +624,7 @@ theorem lowerSequence_locations {cls : RegisterClass}
       MentionsLocation phases loc
 ```
 
-Prove this in two steps. Composition selects destinations and origins
+The proof has two steps. Composition selects destinations and origins
 from the input phases. Resolution uses only those endpoints and the
 two scratch roles. This rules out extra frame slots and preserves
 the allocator's [slot class guarantee](#uninterrupted-transfer-sequences).
@@ -627,11 +675,12 @@ and no graph lookup. Every logical terminator keeps its source `InstructionId`,
 including an unconditional branch. The true and false edges are distinct
 even when their targets coincide. Fallthrough depends on emission layout.
 
-`terminal` abstracts the [zero-successor instructions](../src/jit/cfg_verifier.cpp)
-across IR levels. These are `Return`, `BareReturn`, `ResumeInInterpreter` and
-`ResumeInInterpreterWithSideExit`. The ID identifies the original operation.
-Each can have a `beforeTerminator` sequence and has no exit or edge transfers.
-Projection only encounters the kinds admitted by `MachineSSA`.
+`terminal` represents an original instruction with no outgoing block edges.
+In the [Machine emitter](../src/jit/aarch64_cfg_emitter.cpp) these are
+`Return`, `BareReturn` and `ResumeInInterpreterWithSideExit`.
+A terminal can have a `beforeTerminator` sequence and has no exit or edge
+transfers. The separate `ExitToInterpreter` ending a side-exit region
+is outside the block traversal.
 
 ### One block shape after scheduling
 
@@ -744,7 +793,10 @@ In the [duplicate-argument failure](jit-allocation-materialization-script.md#req
 two argument positions carry the same value in `x6`. The destination needs
 it in both `x13` and `x6`. The edge requires just `Mov x13 ← x6`.
 The unchanged `x6` needs no copy, alias substitution or new definition.
-The provenance comparison checks both locations.
+The provenance comparison checks both locations. The [allocator regression](../tests/test_jit_register_allocator.cpp)
+checks that single move. The [bisect execution test](../tests/test_aarch64_execution.cpp)
+explicitly compiles the loop where `hi = mid` keeps `mid` live in two
+argument positions, then checks results on both paths.
 
 ### Lowering a scheduled block
 
@@ -895,15 +947,16 @@ def LoweredArm.helper : LoweredArm → Option HelperBlock
 
 A helper executes its copies and branches unconditionally to
 `.original target`. Its target type excludes a second helper hop.
-The pair `(source, arm)` identifies both the helper and its fresh branch
-in their respective ID spaces, disjoint from originals. Equal targets
+The pair `(source, arm)` identifies the helper in Lean. Its unconditional
+jump is implicit in `HelperBlock.target`. C++ allocates a fresh block and
+branch instruction for it. Equal targets
 and self-edges require no special handling.
 
 ### Arm routing theorem
 
-Prove that `assembleBlock` preserves the body, copies before the terminator,
-terminator kind and original instruction ID. Inspect the terminator and
-the two copy lists to establish these cases for every arm.
+The [assembly proof](../proofs/jit/CloverJIT/AssemblyProofs.lean) preserves
+the body, copies before the terminator, terminator kind and original
+instruction ID. It establishes these cases for every arm.
 
 | Arm in the materialized block | Next block | Helper lookup |
 |---|---|---|
@@ -945,7 +998,7 @@ is needed.
 `transformCFG_sound` compares the copies reached through the projected
 terminator and helper lookups with the original attachments at each
 position. The Lean proof ends here. The [differential tests](#differential-tests-for-the-materializer)
-will check the C++ builder against these projected results.
+check the C++ builder against these projected results.
 
 ## C++ allocation contract
 
@@ -964,12 +1017,17 @@ pair, the resolver is total even for an all-stack cycle.
 
 ### Allocator output
 
-Today [`allocate_registers`](../src/jit/register_allocator.cpp) calls
-materialization internally. Move materialization to the
-[backend](../src/jit/aarch64_backend.cpp). The final step **inside**
-`allocate_registers` publishes the allocation after `assign_bundles`
-succeeds. The backend receives a `PublishedAllocation` on success and
-owns it through emission.
+[`allocate_registers`](../src/jit/register_allocator.cpp) prepares the problem,
+assigns bundles, creates the frame layout, publishes the allocation and
+verifies it against the original CFG. It returns a `PublishedAllocation`
+or a `RegisterAllocationError`.
+
+The [backend](../src/jit/aarch64_backend.cpp) calls `allocate_and_materialize`.
+After successful allocation it passes the original graph, published schedule
+and target scratch pairs to `materialize_cfg`. The resulting
+[`AllocationAndCFG`](../src/jit/aarch64_backend.h) owns the publication and
+the branch overlay through observation and emission. Both graphs live in
+the same compilation session.
 
 ```cpp
 class PublishedAllocation
@@ -1015,8 +1073,8 @@ materialization. This lets the caller concatenate phases without copying
 transfers or borrowing a query's local descriptor array. Composition and
 resolution take the sequence by const reference. An empty sequence means
 no transfers.
-Publish the exit sequence once and key edge queries by the actual edge,
-since two arms can share a target.
+The builder queries exit once per branch. Each edge query uses the
+original `BlockEdge *`, so arms sharing a target remain distinct.
 
 [`compose_transfers`](../src/jit/transfer_composition.cpp) takes a register
 class and a sequence. It returns one owning vector in the same
@@ -1024,13 +1082,11 @@ class and a sequence. It returns one owning vector in the same
 
 ### Publishing transfers after assignment
 
-Keep `BundleTransferSchedule` internal while [splitting](../src/jit/bundle_splitter.cpp)
-can still remap bundle IDs. Publish the schedule once
-[`assign_bundles`](../src/jit/register_assigner.cpp) completes assignment,
-spilling and [edge reconciliation](../src/jit/allocation_bundles.cpp).
-The [caller](../src/jit/register_allocator.cpp) has both the final
-assignments and the CFG metadata needed for frame layout.
-This preserves the existing liveness, splitting and assignment algorithms.
+[`assign_bundles`](../src/jit/register_assigner.cpp) keeps the
+`BundleTransferSchedule` internal while [splitting](../src/jit/bundle_splitter.cpp)
+can remap bundle IDs. After assignment, spilling and
+[edge reconciliation](../src/jit/allocation_bundles.cpp), publication has
+the final bundle partition and the CFG metadata needed for frame layout.
 
 - The input adapter translates each final
   [`ProgramLocation`](../src/jit/bundle_location_assignments.h) to a
@@ -1064,13 +1120,11 @@ Ordinary [composition](#composition) recovers the incoming source. This
 eliminates the legacy materializer's special search for a regular transfer
 feeding a fixed copy.
 
-Build [`ResolvedTransferSchedule`](../src/jit/allocation_publication.h)
-eagerly during [publication](../src/jit/allocation_publication.cpp). Populate
-only points with transfers and finalize the backing storage before
-exposing borrowed spans. Queries assemble descriptors without resolving
-bundles or computing frame offsets. This requires neither a second bundle
-assignment table nor a vector per instruction. Release the internal
-bundle schedule once publication and allocator verification are complete.
+[Publication](../src/jit/allocation_publication.cpp) builds
+[`ResolvedTransferSchedule`](../src/jit/allocation_publication.h) eagerly.
+Only points with transfers occupy the map. Lookup returns spans into its
+immutable vectors without resolving bundles or recomputing frame offsets.
+The prepared problem and native bundle schedule expire after verification.
 
 ### Occurrence assignments
 
@@ -1123,8 +1177,11 @@ The allocator resolves transfers and occurrence assignments using one
 [`AllocationFrameLayout`](../src/jit/allocation_publication.cpp).
 Slot `i` maps to `-(ordinary_extent + i + 1)`, where `ordinary_extent` is
 the ABI-aligned size of locals and temporaries in frame slots. The
-[allocator](../src/jit/register_assigner.cpp) can reuse a `SpillSlotId`
-across disjoint live ranges. Occurrence lookup and the
+[allocator](../src/jit/register_assigner.cpp) reuses a `SpillSlotId` only
+when `previous.end < next.start`. Liveness is half-open, but touching
+intervals can put a reload and a store at the same transfer point.
+Even spills of the same class need distinct slots at that boundary.
+Occurrence lookup and the
 [backend's](../src/jit/aarch64_backend.cpp) managed frame spill extent
 use the same layout.
 
@@ -1134,31 +1191,34 @@ before checking destination uniqueness and class consistency. Distinct
 cells in one sequence must have distinct offsets. Frame layout is outside
 the Lean proof.
 
+**AArch64 addressing limit.** The [address encoder](../src/jit/aarch64_assembler.cpp)
+accepts eight-byte slots from `-32` through `4095` relative to the managed
+frame pointer. It aborts outside that range. Slot `-33` already requires
+another addressing sequence. Both scratch registers can be live during
+a stack swap, so a future large-frame implementation must preserve both.
+
 ### Allocator verification
 
-Extend the [allocator verifier](../src/jit/allocation_verifier.cpp) to
-check the same published views consumed by materialization and emission.
-Retain the internal bundle and fragment checks. Verify publication
-independently by walking from each final fragment to the occurrences it
-covers. Derive spill offsets from the original CFG's frame metadata and
-fixed input locations from the instruction constraints. Compare the
-published queries at every legal CFG point and account for every stored
-point, including those the builder would never query.
+The [allocator verifier](../src/jit/allocation_verifier.cpp) checks the
+publication independently of the code that constructs it. It walks from
+final fragments to covered occurrences, derives spill offsets from the
+original CFG's frame metadata and reads fixed input requirements from
+instruction constraints. It checks the following invariants.
 
-- Account for every native transfer and fixed operand constraint at its
-  owning point. Reject orphaned entries, including transfers before
-  missing instructions and exits on `terminal` instructions. Check
-  resolved endpoints against the final assignments and each fixed
-  operand's effective location against its required register.
-- Require unique destinations within each published phase after resolving
-  aliases. Check class agreement and exclude reserved scratch registers
-  from program assignments and transfer endpoints.
-- Compare the published lookup with the effective assignment of every
-  instruction occurrence, including inputs that use the definition fallback.
-- Check stack slot classes before composition using the same
-  [sequence boundaries](#uninterrupted-transfer-sequences) as the
-  materializer. Check entry together with the first instruction or lone
-  terminator, and exit together with each outgoing arm separately.
+- Each transfer and fixed operand constraint appears at its owning point
+  with the expected endpoints. The verifier compares regular and fixed
+  phases in order and accounts for every stored point. This catches
+  orphaned entries, including transfers before missing instructions and
+  exits on terminals.
+- Destinations are unique within each phase after resolving aliases.
+  Register classes agree and reserved scratch registers stay out of
+  program assignments and transfer endpoints.
+- Published results, temporaries and effective inputs agree with the
+  verified allocation, including forwarded definitions and fixed copies.
+- A stack cell has one class throughout each [uninterrupted sequence](#uninterrupted-transfer-sequences).
+  The verifier checks entry with the first instruction and exit separately
+  with each arm. Mutually exclusive arms may use different classes for
+  a cell untouched by their common exit.
 
 ## C++ projection
 
@@ -1173,32 +1233,32 @@ void MaterializedBlockBuilder::materialize_block(
     const Block &original, const Schedule &schedule);
 ```
 
-Allocate all rebuilt original blocks first. Visit each source block in
-order and query only original identities. Combine entry with the first
-`before`, querying each instruction once, including the terminator.
-Emit the lowered copies before the instruction. Reuse every original
-instruction except branches, including terminals with no successors.
+The [builder](../src/jit/cfg_materializer.cpp) allocates all original
+blocks before resolving targets, including backedges. Its block method
+visits the source instructions once. It combines entry with the first
+`before`, which can belong to the terminator. It emits each lowered
+sequence before the instruction, then appends the original instruction
+unless it is a branch.
 
-For a branch, query exit once and combine it separately with each
-original edge's transfers, true before false. Use that same edge for
-the rebuilt target lookup and the source arguments. This keeps arms
-distinct even when they share a target. Route through a helper exactly
-when either class has surviving copies. Record the rebuilt branch in
-the [overlay](#instruction-id-overlay). No intermediate CFG is needed.
+For a branch, the builder combines the exit sequence separately with
+each arm's transfers, true before false. `make_edge` uses the same original
+edge for the target and outgoing arguments. A helper is needed exactly
+when either class has surviving copies. The builder records each rebuilt
+branch in the [overlay](#instruction-id-overlay). These operations implement
+Lean's scheduling, lowering and assembly without allocating intermediate
+graphs.
 
 ### Assembling the emission CFG
 
-Always build a fresh [`ControlFlowGraph`](../src/jit/control_flow_graph.h)
-at `IRLevel::Machine`. Empty schedules and fully cancelled transfers
-still yield a new CFG, with no inserted copies or helpers. Keep the
-`MachineSSA` graph intact. Both graphs share the session's
+Even an empty or fully cancelled schedule yields a fresh
+[`ControlFlowGraph`](../src/jit/control_flow_graph.h) at `IRLevel::Machine`.
+The original `MachineSSA` graph remains intact. Both graphs share
 [`CompilationStorage`](../src/jit/compilation_storage.h).
 
-Preserve source order and map normal and exception entries to the
-rebuilt blocks. Apply the [arm routing rules](#arm-routing-theorem), appending
-helpers in source order, true arm before false. At each position emit
-GPR copies then SIMD copies. The [slot class guarantee](#uninterrupted-transfer-sequences)
-keeps the lists disjoint.
+Rebuilt originals retain source order, including the mapping of normal
+and exception entries. Helpers follow in source and arm order. At each
+position the builder emits GPR copies then SIMD copies. The
+[slot class guarantee](#uninterrupted-transfer-sequences) keeps them disjoint.
 
 | Construct | Projection |
 |---|---|
@@ -1215,7 +1275,7 @@ passing. When an arm routes through a helper, the source → helper edge
 carries the original arguments and the helper → target edge carries none.
 The helper has no local definitions for the original values.
 
-Use the [graph builder](../src/jit/graph_builder.cpp) to copy the optional
+The [graph builder](../src/jit/graph_builder.cpp) copies the optional
 `bytecode_state_order` once per CFG, preserving absence. All blocks share
 that mapping for [side-exit emission](../src/jit/aarch64_cfg_emitter.cpp).
 
@@ -1241,9 +1301,9 @@ when computing an address.
 
 ### Machine instructions and verification
 
-Extend the [IR level masks](../src/jit/instruction.h) to admit the reused
-instructions and side-exit regions at `Machine`. Add three
-`Machine`-only instructions corresponding to `InsertedCopy`.
+The [instruction definitions](../src/jit/instruction.def) admit the reused
+`MachineSSA` instructions at `Machine`. Three `Machine`-only instructions
+correspond to the alternatives of [`InsertedCopy`](../src/jit/transfer_resolver.h).
 
 | Instruction | Destination attribute | Source attribute |
 |---|---|---|
@@ -1251,11 +1311,10 @@ instructions and side-exit regions at `Machine`. Add three
 | `RegisterLoadStack` | `PhysicalRegister` | `StackLocation` |
 | `RegisterStoreStack` | `StackLocation` | `PhysicalRegister` |
 
-Use [typed instruction attributes](../src/jit/instruction.h) for both
-endpoints. Encode register class and number in one 32-bit word and stack
-kind and signed frame offset in two words. Declare the two-word stack
-attribute **first** for both loads and stores to meet the eight-byte
-alignment check. Both forms then fit in three inline slots. The table
+Both endpoints use [typed instruction attributes](../src/jit/instruction.h).
+Register class and number occupy one 32-bit word. Stack kind and signed
+frame offset occupy two words. Loads and stores place the stack attribute
+**first** for eight-byte alignment. Both fit in three inline slots. The table
 shows dataflow direction independently of storage order.
 
 The [AArch64 instruction switch](../src/jit/aarch64_cfg_emitter.cpp)
@@ -1268,30 +1327,27 @@ resolver eliminates identities. The [SSA moves](../src/jit/instruction.def)
 them as opaque original instructions and the emitter looks up their operands
 and results. Only the explicit Machine copies perform stack transfers.
 
-[Graph publication](../src/jit/graph_builder.cpp) runs the
-[CFG verifier](../src/jit/cfg_verifier.cpp). Preserve structural checks,
-block-local definition availability, operand representation checks and
-side-exit verification. In a `Machine` CFG, check reused side-exit
-parameters and instructions against `MachineSSA` legality. The three new
+[Graph publication](../src/jit/graph_builder.cpp) rebuilds predecessor
+edges and runs the [CFG verifier](../src/jit/cfg_verifier.cpp). It checks
+copy attributes, operand representations and local definition availability,
+including outgoing arguments. Only `Machine` skips argument count and
+representation matching against target parameters. The [projection tests](../tests/test_jit_cfg_materializer.cpp)
+check exact preservation against the source CFG.
+
+Reused side-exit regions retain `MachineSSA` legality. The three explicit
 copy kinds belong only in block bodies. Recovery reads the location
 bound at the exit and performs conversions such as `BoxF64` in the
 [transition program](../src/jit/transition_program_emitter.cpp).
 
-Verify the new copy attributes. Check that each edge argument names an
-available definition in its source block. Only `Machine` skips argument
-count and representation matching against target parameters.
-The projection tests check exact preservation against the source CFG.
-Update [emitter dispatch](../src/jit/aarch64_cfg_emitter.cpp) for the
-new level and copy kinds.
-
 ## Emitter responsibilities
 
-Pass the instruction being emitted and the operand index to the effective
-[occurrence lookup](#occurrence-assignments). For rebuilt branches the
-[ID overlay](#instruction-id-overlay) supplies the original ID for the
-override key. The fallback can read the condition directly from the rebuilt
-instruction because its operand and index are unchanged. Inserted copies
-carry their own locations.
+[`EffectiveAssignments`](../src/jit/emission_assignments.h) borrows
+the occurrence tables and [branch ID overlay](#instruction-id-overlay).
+Only a rebuilt conditional branch has both a new ID and a program input.
+Its override key uses the original ID, while the fallback reads the
+unchanged operand on the rebuilt instruction. Other inputs and all
+results use their own IDs. Temporary lookup translates the ID through
+the overlay. Inserted copies carry their own locations.
 
 | Emitter request | Lookup key |
 |---|---|
@@ -1300,12 +1356,14 @@ carry their own locations.
 | Temporary | Original instruction ID and temporary index |
 | Fixed clobber | Register named directly by the backend |
 
-Resolve each temporary before treating its assigned location as clobbered.
+A temporary requires a lookup before its assigned location can be treated as clobbered.
 
 ### Comparison and branch fusion
 
-The emitter chooses layout independently of storage order and block IDs.
-It can omit an unconditional branch to the next block, including a helper.
+The emitter uses [`BlockOrder::Forward`](../src/jit/block_order.cpp),
+reverse postorder per component starting with the entry blocks and then
+covering any unvisited blocks. An unconditional branch to the next block
+falls through, including a jump into or out of a helper.
 
 For comparison and branch fusion, the [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
 uses the emission CFG alone. Check adjacency, the condition and both
@@ -1344,59 +1402,53 @@ private:
 };
 ```
 
-Once the assignment adapter is available, walk the emission CFG once in
-block storage and instruction order. For every side-exit owner, including
-a terminal, resolve each recovery operand by its index on that instruction.
-Convert it to the [AArch64 saved-state location](../src/jit/aarch64_transition.cpp).
-Preserve argument order and duplicates. Intern by region ID and the entire
-location sequence, assigning dense IDs in first-occurrence order. Record
-one mapping per owner, including owners with zero recovery arguments.
-Discard the interning index after construction.
+[`build_aarch64_side_exit_bindings`](../src/jit/aarch64_transition.cpp)
+walks blocks in storage order and instructions in program order. For
+each side-exit owner, including a terminal, it resolves the trailing
+recovery operands by index and converts them to saved-state locations.
+The key includes the region ID and all locations in order, including
+duplicates. Owners with zero arguments also receive a binding. IDs follow
+first occurrence. Only the binding vector and owner map survive construction.
 
-Build the immutable table once before the [emitter](../src/jit/aarch64_cfg_emitter.cpp)
-tries near literal pools. Reuse it if emission retries with far addressing.
-Each assembly attempt allocates its own label per binding ID. Use those
-IDs for three decisions:
+The [emitter](../src/jit/aarch64_cfg_emitter.cpp) builds this table before
+trying near literal pools and reuses it on a far-addressing retry.
+Each assembly attempt creates its own label per binding ID.
 
-- Branch to the label for the owning instruction's binding.
-- Combine adjacent inline tag guards only when their `MaskedEqual` class
+- Each exit branches to the label for its owner's binding.
+- Adjacent inline tag guards can fuse only when their `MaskedEqual`
   checks match and their binding IDs agree. The checked values may
   occupy different registers.
-- Emit one [transition program](../src/jit/transition_program_emitter.cpp)
-  per binding in ID order. Check the argument count against the region
-  parameters and use the binding's locations directly.
-
-This keeps label lifetimes local to the assembler and gives sharing, guard
-fusion and recovery a single source of truth.
+- The emitter generates one [transition program](../src/jit/transition_program_emitter.cpp)
+  per binding in ID order, using the binding's locations directly.
 
 ## Compilation observer
 
 The [backend](../src/jit/aarch64_backend.cpp) exposes both stages through
 the optional [`JitCompilationObserver`](../src/jit/jit_compiler.h).
-During migration, both paths report MachineSSA before allocation. Only
-the rebuilt path produces Machine IR. Selecting an observer leaves the
-choice of materializer unchanged.
+The observer is the only option in `JitCompilerOptions`. The two callbacks
+around allocation and materialization see the same graphs as the backend.
 
 | Callback | When | Read-only inputs |
 |---|---|---|
 | `on_machine_ssa_ir` | After MachineSSA lowering and link register preservation, before allocation | Original `MachineSSA` CFG |
 | `on_machine_ir` | After projection and verification, before emission | Published `Machine` CFG and effective occurrence assignments |
 
-Pass the same occurrence lookup view used by the emitter, including
-[branch ID translation](#instruction-id-overlay). The observer can query
-a condition using its rebuilt branch ID. Both inputs are borrowed for
-the duration of the callback.
+The observer borrows the graph and the emitter's occurrence lookup view
+for the duration of `on_machine_ir`. It can query a condition directly on
+the rebuilt branch because the view handles [ID translation](#instruction-id-overlay).
 
-Show both stages in [`clovervm-jit-dump`](../src/cli/jit_dump.cpp).
-Annotate original operands in the materialized dump with their assigned
-locations. Read inserted copies directly from their location attributes.
+[`clovervm-jit-dump`](../src/cli/jit_dump.cpp) shows both stages.
+The [IR printer](../src/jit/ir_print.cpp) annotates original operands
+with the location for that occurrence. It prints explicit copies as
+`mov`, `load` or `store` using their attributes, as in the [call example](#production-path).
 
 ## Checking Lean and C++ correspondence
 
 ### Differential tests for the materializer
 
-Follow the [GC verification approach](../proofs/gc/README.md). Both
-runners read the same [allocated CFG fixture](../proofs/jit/materializer-differential-format.md#input)
+Following the [GC verification approach](../proofs/gc/README.md), the
+[Lean](../proofs/jit/CloverJIT/MaterializerDifferential/Runner.lean) and
+[C++](../tests/materializer_differential/runner.cpp) runners read the same [allocated CFG fixture](../proofs/jit/materializer-differential-format.md#input)
 and emit the same [symbolic result](../proofs/jit/materializer-differential-format.md#output)
 for the complete assembled CFG before layout or fallthrough elimination.
 
@@ -1410,9 +1462,9 @@ Python checks exact structural equality, including instruction order.
 
 ### Differential cases
 
-Use [Hypothesis campaigns](../tests/gc_differential/campaign.py) alongside
-fixed regressions. Vary the phase count independently at all four points.
-Retain the input and both runner results on a mismatch or runner failure.
+The [Hypothesis campaigns](../tests/materializer_differential/campaign.py)
+vary phase counts at all four points. The [comparator](../tests/materializer_differential/compare.py)
+retains the input and runner diagnostics on failure.
 
 | Case | What to exercise |
 |---|---|
@@ -1422,7 +1474,7 @@ Retain the input and both runner results on a mismatch or runner failure.
 | Scratch | Disjoint cycles, a stack source shared with a cycle and a stack swap using both scratch roles |
 | Classes | Both classes on one edge, consistent slot classes within each sequence and reuse after an opaque instruction |
 
-Pin these output choices with hand-written examples.
+The [resolver tests](../tests/test_jit_transfer_resolver.cpp) pin these output choices.
 
 - For `[{x0 ← stack[0], stack[0] ← x0}]`, expect a save of `x0`, a
   load into `x0` and a store from `saved`. The selected assignment is a load
@@ -1438,9 +1490,9 @@ Pin these output choices with hand-written examples.
 
 ### Negative tests for the differential comparator
 
-For each row, mutate one field or sequence in an otherwise matching
-symbolic C++ result. Keep the fixture and Lean result fixed. Require the comparator
-itself to reject the mutation. A runner failure is insufficient.
+The [mutation tests](../tests/materializer_differential/test_mutations.py)
+change one part of a matching symbolic result. The comparator must detect
+the mismatch. A runner failure is insufficient.
 
 | Check | Mutation |
 |---|---|
@@ -1455,73 +1507,44 @@ itself to reject the mutation. A runner failure is insufficient.
 | Class coverage | Remove all copies of one class from a helper containing both classes. |
 | Branch identity | Change a branch's symbolic instruction ID to another original branch of the same kind. Keep its targets unchanged. |
 
-Separately test the C++ projection before serialization. Corrupt a branch
-overlay entry, change a condition, add an edge argument or alter a retained
-parameter ID and require rejection. Change a concrete stack kind or signed
-offset and require rejection for an unmapped pair or a different symbolic
-slot for another valid pair. Exercise both scratch roles in each class.
+The [C++ runner tests](../tests/materializer_differential/test_runner.cpp)
+also exercise the projection before serialization. They check scratch and
+stack decoding, detect incorrect arguments, parameters, conditions and
+overlay entries, and ensure incorrect routing survives serialization so
+the comparator can see it.
 
 ### Integration tests for production adapters
 
-The differential harness starts at the published schedule. Exercise the
-remaining boundaries with real allocations and the production emitter.
+The differential harness supplies a schedule. These tests cover the real
+producer and consumers on either side of that boundary.
 
-#### Allocation
+| Boundary | Evidence |
+|---|---|
+| Allocation | [Constraint tests](../tests/test_jit_allocation_constraints.cpp) check scratch pairs. [Allocator tests](../tests/test_jit_register_allocator.cpp) cover touching spill intervals, stack kinds, fixed operands, forwarding across splits and duplicate arguments. |
+| Projection | [CFG materializer tests](../tests/test_jit_cfg_materializer.cpp) exercise entry and terminal composition, arm order, cancellation on one arm, backedges, scratch bindings, exception entries and copied metadata. [CFG tests](../tests/test_jit_cfg.cpp) check IR legality. |
+| Emission | [AArch64 execution tests](../tests/test_aarch64_execution.cpp) cover the bisect regression, branch fusion, fallthrough and spill reuse. An encoding-only graph checks eight exact move, load and store words with empty assignments. |
+| Recovery | The [transition tests](../tests/test_aarch64_transition.cpp) place `3.25` in spill slot `-7` and `99.0` in the saved SIMD register. The emitted transition delivers a boxed `3.25` to the interpreter accumulator. |
+| Observation | [Observer tests](../tests/test_aarch64_execution.cpp) cover an empty schedule and repeated call arguments. [Printing tests](../tests/test_jit_ir_print.cpp) distinguish a definition's original register from each use's location. |
 
-- Check [scratch pair construction](../tests/test_jit_allocation_constraints.cpp)
-  and missing class definitions before allocation. Keep the successful
-  [all-stack cycle](../tests/test_jit_transfer_resolver.cpp) as a resolver test.
-- Reject cross-class reuse of a slot between exit and edge. Accept reuse
-  after an opaque instruction and on mutually exclusive arms compatible
-  with the common exit sequence.
-- Exercise an empty override table, a fallback with unrelated overrides,
-  and two uses of one value at distinct operand indices with different
-  effective registers. Cover both inline and indirect operands.
-- Inspect both phases of a [spill at a call](../tests/test_jit_register_allocator.cpp).
-  Check the spill slot, the fixed copy's source and the call operand's
-  effective register. Verify that composition forwards the incoming
-  register and preserves later assignments.
+### Verification record
 
-#### Projection
+- The clean [Lean 4.35.0 build and runner tests](../proofs/jit/README.md#build)
+  passed. The [audit](../proofs/jit/CloverJIT/Audit.lean) guards 29 claims.
+  All use `propext` and 25 also use `Quot.sound`.
+- The directed comparison, 26 Python harness tests and all 1,100 exact
+  comparisons across [seeds 4200–4204](../proofs/jit/materializer-differential-format.md#recorded-campaign-results)
+  passed. Repeating the campaigns after switching to direct CFG block
+  traversal reproduced the coverage counts. These are comparisons,
+  including the smoke seed. Inputs can repeat.
+- Each subsequent C++ simplification passed its focused tests and
+  `ninja -C build-debug all check`. The final emitter change passed 101
+  focused AArch64 tests including the encoding-only graph.
 
-- Reapply the differential routing and copy checks to real allocations.
-  Cover unconditional branches, self-edges, equal targets with distinct
-  edge queries and cancellation on one arm. Preserve block order and map
-  normal and exception entries to their rebuilt counterparts.
-- Check both present and absent `bytecode_state_order`. Exercise side-exit
-  emission using the copied order. Use an edge whose source and target
-  have different loop depths and check that both rebuilt blocks retain
-  their own depths while the helper inherits the source depth.
-- For empty and fully cancelling schedules, require a fresh `Machine`
-  CFG with rebuilt branches, no helpers and no inserted copies. Preserve
-  original copy instructions.
-- Check that entry and terminator sequences run once in order in a
-  terminator-only block. Check ID preservation and absence of helpers
-  for `terminal`. Keep the four zero-successor cases in the logical tests.
-- Verify `MachineSSA` still enforces SSA and rejects explicit location copies.
-  Check original parameter IDs and order, preserved outgoing arguments
-  and parameterless helpers with empty outgoing argument lists. Exercise
-  direct and helper edges into parameterized blocks. Verify `Machine`
-  rejects missing local definitions, incompatible instruction operands
-  and malformed copy attributes.
-  Check scratch bindings, attribute round trips and inline storage.
-
-#### Emission
-
-- Check the rebuilt condition's location against its original occurrence.
-  Check identity lookup for reused instructions, including returns.
-  Follow only rebuilt edges while preserving the original SSA arguments
-  and shared side-exit regions.
-- Exercise duplicate arguments and spill splitting through emission.
-  Check each occurrence's location, the destinations reached on each
-  arm and agreement on frame offsets after slot reuse.
-
-#### Observation
-
-- Check callback order and graph levels, including an empty schedule.
-  Verify that the materialized observer resolves a rebuilt branch's
-  condition and distinguishes two uses of one value in different locations.
-- Move [execution tests](../tests/test_aarch64_execution.cpp) that inspect
-  inserted moves or helpers to `on_machine_ir`. Count `RegisterMove`
-  separately from original SSA moves. Keep checks of pre-allocation
-  instruction selection on `on_machine_ssa_ir`.
+**Tiering coverage.** The bisect regression requests compilation explicitly.
+During migration a temporary trigger reproduced the old abort in both
+`bisect._right` and `textwrap._long_word_end`. With the rebuilt backend both
+source tests passed. The latter entered native code. The former published
+with nine spill slots and stayed interpreted. Repeat the source regressions
+when [automatic tiering](callee-owned-frame-convention.md#compiled-entry-and-recovery)
+returns. Passing an ordinary source test alone does not establish native
+execution.

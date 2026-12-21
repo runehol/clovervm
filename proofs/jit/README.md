@@ -1,8 +1,8 @@
 # CloverJIT
 
 This standalone Lean project models [JIT register allocation materialization](../../doc/jit-register-allocation-materialization.md).
-The [implementation plan](../../doc/jit-register-allocation-materialization-implementation.md)
-tracks the executable specification, lowering algorithm and proofs.
+The [verification record](../../doc/jit-register-allocation-materialization.md#verification-record)
+summarizes the proof audit, differential comparisons and production checks.
 
 The [materializer differential format](materializer-differential-format.md)
 specifies the shared JSON fixtures and symbolic output for Lean and C++.

@@ -3,8 +3,8 @@
 | Field | Value |
 |---|---|
 | Document type | Implementation plan |
-| Status | Accepted |
-| Implementation | Not started |
+| Status | Superseded by [JIT Register Allocation Materialization](jit-register-allocation-materialization.md) |
+| Implementation | Historical proposal. Retained for the failure cases and the rationale for replacing the old materializer. |
 | Scope | Replacement of the post-allocation CFG materializer and extraction of shared structural mutation machinery |
 | Owning layers | Generic register allocation owns carrier planning; JIT graph infrastructure owns structural mutation and commit |
 | Validated against | `cca2079b6fd3e48d00456a7845b133b5bba8faf4`, 2026-10-25 |

@@ -6,20 +6,19 @@
 | Status | Accepted |
 | Implementation | Prepared allocation, forwarding definitions, block-edge and same-as-input affinities, bundle coalescing, deterministic constraint splitting, transfer scheduling including block-exit distribution, conflict-free register/canonical-stack assignment, call-local spill carriers with concrete managed-frame materialization, fixed operand copies, parallel-transfer and edge-transfer-block materialization, managed spill extent publication, and the AArch64 fixed-`x21`/`x25` context convention are implemented; general safepoint-visible spills and remaining destructive-input fixups remain open |
 | Scope | Allocation constraints, allocator-local numbering, liveness, bundles, backtracking allocation, live-range splitting, block-edge transfers, clobbers, spills, and post-allocation materialization |
-| Owning layers | Target preparation owns occurrence constraints and physical-transfer capabilities; the generic register allocator owns numbering, liveness, bundles, splitting, allocation, spill decisions, and bundle transfers; generic allocation materialization resolves transfers, rewrites the Core CFG, and publishes occurrence locations; publication and transition planners own canonical-state synchronization; machine-code emission only encodes the materialized graph |
-| Validated against | `tests/test_jit_allocation_constraints.cpp`, `tests/test_aarch64_allocation_constraints.cpp`, `tests/test_jit_register_allocator.cpp`, `tests/test_jit_parallel_assignment_resolver.cpp`, `tests/test_jit_allocation_materializer.cpp`, and `tests/test_aarch64_execution.cpp` |
+| Owning layers | Target preparation supplies constraints. Allocation publishes locations and transfers. Materialization rebuilds the Machine CFG. The backend owns emission and recovery. |
+| Validated against | [Allocator tests](../tests/test_jit_register_allocator.cpp) and [materialization verification](jit-register-allocation-materialization.md#verification-record) |
 | Supersedes | The open register-allocation direction in [JIT Compiler and IR](jit-compiler-and-ir.md) |
 
 This document defines the register-allocation contract for the clovervm JIT. It
 fits the Core IR and CFG contracts in [JIT Compiler and IR](jit-compiler-and-ir.md)
 and [JIT Control-Flow Graph](jit-control-flow-graph.md). Core IR remains a
-target-independent SSA CFG with block parameters and edge arguments. Target
-backends describe physical requirements through `AllocationConstraints`; the
-generic allocator computes liveness, splits ranges, assigns locations, and
-produces a `RegisterAllocationResult`. Generic allocation materialization then
-resolves its bundle transfers in parallel, inserts the resulting transfer
-instructions into Core IR, rewrites the affected uses, and publishes physical
-locations for the resulting instruction occurrences.
+target-independent SSA CFG with block parameters and edge arguments.
+The backend supplies `AllocationConstraints` on the lowered `MachineSSA` graph.
+The generic allocator computes liveness, splits ranges, assigns locations
+and publishes the result. [JIT Register Allocation Materialization](jit-register-allocation-materialization.md)
+defines the downstream contract, including the rebuilt `Machine` graph
+and occurrence lookups during emission.
 
 Finite implementation work is tracked separately in
 [JIT Register Allocation Open Work](jit-register-allocation-progress.md).
@@ -34,27 +33,18 @@ occurrence anchors are part of the common compiler contract.
 
 ## Phase Products
 
-The allocation and emission boundary has four products:
+The internal bundle result and the published backend inputs have different
+lifetimes.
 
 ```text
-BackendPreparation
-    selected lowerings
-    AllocationConstraints
-    physical-transfer capabilities
-
-RegisterAllocationResult
-    final LiveBundles
-    BundleLocationAssignments
-    BundleTransferSchedule
-    FixedOperandCopyFixups
-    spill slot count
-
-MaterializedAllocation
-    rewritten Core CFG
-    LocationAssignments
-    managed-frame spill extent
-
-machine code
+MachineSSA CFG + AllocationConstraints
+    prepare_register_allocation → PreparedAllocationProblem
+    assign_bundles              → RegisterAllocationResult
+    publish_allocation          → PublishedAllocation
+MachineSSA CFG + resolved transfer schedule + scratch pairs
+    materialize_cfg             → MaterializedCFG
+Machine CFG + effective assignments
+    emit_aarch64_from_cfg       → PublishedCode
 ```
 
 `AllocationConstraints` describe legal locations and timing at structurally
@@ -73,10 +63,9 @@ occurrences, and their provenance.
 `BundleLocationAssignments` are allocator-local facts. They map each bundle in
 the final partition to the register, abstract allocator spill slot, canonical
 frame slot, or other explicitly supported location selected for all of its
-fragments. An abstract `SpillSlotId` is not a frame offset. Generic
-materialization assigns abstract spill slots concrete managed-frame locations
-after allocation and reports the additional frame extent needed by generated
-code.
+fragments. An abstract `SpillSlotId` is not a frame offset.
+[Publication](../src/jit/allocation_publication.cpp)
+resolves abstract slots and reports the extra managed-frame extent.
 
 `BundleTransferSchedule` records value flow introduced by allocation:
 
@@ -95,116 +84,15 @@ covering bundle's location after the regular transfers and writes the register
 required by one operand. Publication groups those copies into a second
 parallel phase and records the register for the selected occurrence.
 The [materialization design](jit-register-allocation-materialization.md#allocator-output)
-defines the current publication and emission interfaces and supersedes the
-earlier Core rewriting design described below.
+defines the published interfaces.
 
-The generic materializer combines the published Core CFG, prepared allocation
-problem, bundle locations, bundle transfers, and target-provided
-physical-transfer capabilities. It resolves every transfer set in parallel,
-inserts ordinary Core transfer instructions wherever the transfer point has a
-legal CFG sequence position, and rewrites precisely the occurrences covered by
-each destination bundle to the newly created definition. The rewrite publishes
-a new CFG generation; the prepared problem, bundle IDs, liveness positions,
-and transfer schedule are then discarded.
-
-The materializer also produces `LocationAssignments` for physical program
-values and instruction temporaries, including the transfer instructions it
-creates. An operand reads the location assigned to its `ProgramValueRef`; a
-result establishes the location assigned to its own `ProgramValueRef`. These
-are post-materialization facts; they contain no unresolved split actions or
-parallel-copy policy. A transfer from register to register later encodes as a
-move; stack to register encodes as a load; register to stack encodes as a
-store. Memory-to-memory transfers are resolved through a target-legal scratch
-location before the CFG rewrite is committed. The target emitter chooses the
-actual instruction encoding and addressing mode but makes no allocation,
-splitting, or move-order decision.
-
-The intended type boundary is:
-
-```cpp
-struct BundleTransfer
-{
-    BundleId source;
-    BundleId destination;
-};
-
-class SpillSlotId
-{
-public:
-    explicit SpillSlotId(uint32_t value);
-    uint32_t value() const;
-};
-
-class ProgramLocation
-{
-public:
-    static ProgramLocation physical(PhysicalLocation location);
-    static ProgramLocation spill_slot(SpillSlotId slot);
-
-    bool is_physical() const;
-    bool is_spill_slot() const;
-};
-
-struct FixedOperandCopyFixup
-{
-    OccurrenceId source;
-    PhysicalRegister destination;
-};
-
-struct BundleTransferSet
-{
-    TransferPoint point;
-    std::vector<BundleTransfer> transfers;
-};
-
-struct RegisterAllocationResult
-{
-    std::vector<LiveBundle> bundles;
-    BundleLocationAssignments locations;
-    std::vector<BundleTransferSet> transfers;
-    std::vector<FixedOperandCopyFixup> fixed_operand_copies;
-    uint32_t spill_slot_count;
-};
-
-struct MaterializedAllocation
-{
-    LocationAssignments locations;
-    uint32_t managed_frame_spill_extent;
-};
-
-Result<MaterializedAllocation, RegisterAllocationError> materialize_allocation(
-    CompilationSession &session,
-    ControlFlowGraph &graph,
-    const PreparedAllocationProblem &problem,
-    const AllocationConstraints &constraints,
-    const RegisterAllocationResult &allocation);
-
-Result<MaterializedAllocation, RegisterAllocationError> allocate_registers(
-    CompilationSession &session,
-    ControlFlowGraph &graph,
-    const AllocationConstraints &constraints);
-```
-
-`RegisterAllocationResult` owns the final compiler-lifetime bundle partition,
-location table, transfer schedule, fixed-operand-copy fixups, and abstract spill-slot
-count. Its fragments borrow the prepared
-problem's live-range identities, so materialization consumes both products
-before either is discarded. `LocationAssignments` refer to the newly published
-graph generation. Transition planning and machine-code emission consume that
-graph and its `LocationAssignments`.
-
-`allocate_registers()` is the common public orchestration verb. It prepares the
-problem, assigns final bundle locations, and materializes the resulting
-transfers and fixed operand copies. Backends provide constraints and consume only the
-rewritten graph plus the returned concrete `LocationAssignments` and managed
-spill extent.
-
-The materializer accepts block-entry, before-instruction, and block-edge
-transfer points. It resolves register, mixed register/stack, and all-stack
-parallel cycles with the ordered scratch registers declared by the bundle's
-register class. Acyclic memory-to-memory transfers pass through the first
-available scratch. Block-exit placement remains a separate implementation
-slice.
+[`allocate_registers`](../src/jit/register_allocator.cpp) owns preparation,
+assignment, frame layout, publication and verification. After verification
+the native bundle identities can be discarded. The backend keeps the
+published transfer schedule, occurrence assignments and managed-frame
+spill extent through emission. Materialization consumes the schedule and
+preserves the original instruction operands. The emitter resolves each use
+by instruction and operand index.
 
 The Snapshot and `BytecodeStateOrder` define the accumulator and canonical VM
 homes. The active thread is reserved target machine context outside allocation.
@@ -407,13 +295,12 @@ The semantic kinds are:
 The first three kinds are interpreter-visible canonical homes and participate
 as appropriate in publication, recovery, and stack scanning. `SpillSlot` is
 not automatically an interpreter home. Its finalized frame offset extends the
-compiled frame below all ordinary local and temporary slots, so allocator
-spills and an emergency parallel-transfer temporary cannot collide with a
-managed call argument window. Generated frame setup must claim that extended
+compiled frame below all ordinary local and temporary slots. Materialization
+uses reserved registers for cycle saves and memory-to-memory copies. Generated frame setup must claim that extended
 extent, and safepoint scanning must either describe live spill slots precisely
 or ensure every scanned spill cell contains a safe tagged value.
 
-Materialization first rounds the ordinary local and temporary count to the
+Allocation frame layout rounds the ordinary local and temporary count to the
 managed-frame ABI alignment. Abstract spill slot `i` then receives frame offset
 `-(ordinary_extent + i + 1)`. The published managed-frame spill extent is the
 exact spill-slot count; the spill area itself requires no additional alignment.
@@ -427,8 +314,8 @@ the caller's outgoing cells as the callee's `IncomingParameter` slots. Native
 stack arguments, when supported, belong to platform-call lowering and are not
 represented by managed `StackLocation`s.
 
-The value representation attached to the occurrence or transfer determines
-the width, register class, and stack access required for every kind.
+Published transfers carry a register class even for stack-to-stack copies.
+The current AArch64 emitter uses eight-byte loads and stores for both classes.
 
 A fixed location requirement applies only at its exact occurrence point. It
 does not pin the original live range to that location. The allocator may split
@@ -1019,11 +906,10 @@ forwarding result. Both references resolve through the shared range at their
 allocation positions, but semantic refinement never changes the recovery
 value's identity.
 
-Materialization publishes a location for every semantic ProgramValue result
-occurrence, including each forwarding result, rather than treating the live
-range origin as its only definition. Allocator-created transfer source recovery
-may remain origin-based because that origin is the block-local value that first
-materialized the unchanged bits.
+Publication records every allocated result, including each forwarding
+definition. The default input location comes from the definition named by
+the operand. When that differs from the effective location at the use,
+publication records an [override](jit-register-allocation-materialization.md#occurrence-assignments).
 
 A bundle is the allocator's unit of assignment: a set of non-overlapping
 fragments that should receive one location. A bundle does not merely contain
@@ -1117,20 +1003,19 @@ otherwise mutating its fragments.
 
 Location-constraint splitting produces the final bundle vector. The forward
 table is a `BundleLocationAssignments`, whose entries are
-`PhysicalLocation`s. Fixed stack bundles are assigned directly; register
+`ProgramLocation`s. Fixed stack bundles are assigned directly; register
 bundles continue to use the same register worklist and occupancy indexes.
 Stack occupancy is keyed by frame offset because that identifies the physical
 cell within one allocation problem. The exact `StackLocationKind` on each
-fixed occurrence is nevertheless retained for final `LocationAssignments`,
+fixed occurrence is nevertheless retained in published occurrence assignments,
 because it selects addressing and instruction-generation policy even when two
 semantic stack locations alias the same cell.
 
 Clobber ranges remain separate because they are immutable reservations rather
 than allocatable bundles. They are sorted and coalesced once, then queried by
 the same predecessor-and-successor rule.
-Later allocation materialization combines the bundle result with bundle
-transfers, rewrites the CFG, and produces program-value and
-instruction-temporary `LocationAssignments` for the new graph generation.
+Publication uses the same frame layout for transfers, instruction
+results, input overrides and temporaries.
 
 The corresponding prepared bundle is conceptually:
 
@@ -1294,9 +1179,8 @@ trim eligible spill carriers when trusted-call clobbers require preservation
 give each carrier a final register probe, then assign reusable spill slots
 collect split, fixup, explicit, and block-edge bundle transfers
 produce RegisterAllocationResult
-resolve abstract spill slots and parallel bundle transfers
-materialize fixed operand copies and rewrite their selected operands
-publish LocationAssignments and managed-frame spill extent
+resolve abstract spill slots and order regular transfers before fixed copies
+publish and verify transfers, occurrence assignments and managed-frame spill extent
 ```
 
 Backtracking alone does not guarantee forward progress. The allocator relies on
@@ -1475,26 +1359,16 @@ Fixed constraints, clobbers, and real overlap override merging. A failed merge
 does not constrain later location assignment; it merely leaves an edge
 transfer if the separately allocated locations differ.
 
-Several canonical interpreter homes may name the same machine value. In that
-case the edge argument list references the same `ProgramValueRef` at each
-corresponding logical position, and the successor interpreter-location map
-associates those homes with one block parameter. The allocator therefore sees
-one predecessor range and one successor range, not overlapping duplicate SSA
-definitions. Repeating the same edge transfer or proposed bundle merge is
-idempotent.
+An edge may pass the same value to multiple parameters. Preserve every
+argument position. Different destinations can read the same source in a
+parallel transfer. An unchanged destination needs no copy.
 
-Every non-empty edge transfer set is materialized as a dedicated MachineSSA IR
-transfer block. Its parameters receive the predecessor-side locations, its
-parallel transfers establish the successor parameter locations, and its
-outgoing edge targets the original successor. Using one representation for
-ordinary and critical edges keeps conditional-edge transfers out of the
-predecessor's unconditional instruction stream. MachineSSA block layout may place
-the transfer block immediately after an unconditional predecessor or
-immediately before a conditionally reached successor and omit one branch
-through fallthrough, so the dedicated CFG block does not inherently add a
-runtime jump. Splits targeting the entry block are placed after their source so
-the entry remains first. The semantic CFG retains first-class `BlockEdge`
-objects and ordered edge arguments until this post-allocation rewrite.
+The [materializer](jit-register-allocation-materialization.md#assembling-the-emission-cfg)
+combines the entire block exit with each arm separately. Surviving copies
+run in a parameterless `Machine` helper. The edge leaving the rebuilt source
+retains the original arguments even when it targets a helper. The helper
+jumps to the rebuilt successor without arguments. An arm with no surviving
+copies goes directly to that successor.
 
 ## Calls, Clobbers, and Temporaries
 
@@ -1547,17 +1421,16 @@ result                -> Def Late, FixedLocation(x0)
 clobbers              -> caller-saved registers except x0
 ```
 
-The `FixedOperandCopy` results are ephemeral ABI values. The argument's source bundle may
-remain in a callee-preserved register or in a temporary spill slot across the
-call; only the call operand is rewritten to the copied value in `x1` through
-`x3`. Materialization must not update the source bundle's current-value mapping
-or redirect later uses to that copy.
+The argument's source bundle may remain in a callee-preserved register
+or a temporary spill slot across the call. Only the selected occurrence
+reads the ABI copy in `x1` through `x3`. Later uses retain their own
+assignments.
 
 The immovable Late reservation for the `x2` clobber may follow the early fixed
 use. For the initial trusted-handler shape, every fixed-operand-copy target is then
 clobbered by the same call, so no unrelated value may remain live in it. The
 initial AArch64 call constraints pair every fixed-operand-copy target with such a
-clobber. The remaining verifier work will pin down this narrow contract. A
+clobber. A
 future general fixed-operand-copy facility may need explicit short reservations when
 its target is not already made unavailable by the instruction.
 
@@ -1596,79 +1469,11 @@ argument-register permutations.
 A transfer contains only source and destination `BundleId`s. After bundle
 assignment, publication maps those endpoints to locations. Materialization
 composes the ordered phases, removes identities and resolves the result.
-This avoids move chains created when block arguments, spills, and instruction
-fixups are lowered independently. The resolver handles register, mixed register/stack, and
-all-stack cycles with the ordered non-allocatable scratch registers declared by
-the target register class. Acyclic memory-to-memory transfers pass through the
-first available scratch.
-
-After regular transfers have established the authoritative locations at an
-instruction, materialization resolves that instruction's `FixedOperandCopyFixup`s from
-those locations to their required ABI registers. Each produced move or reload
-defines a new program value assigned to the target register, and only the named
-operand is rewritten to it. The source bundle and every later occurrence keep
-their existing identity and location.
-
-The reusable ordering engine has no register-allocator dependency in its
-location vocabulary:
-
-```cpp
-template<typename Location>
-struct ParallelAssignment
-{
-    Location source;
-    Location destination;
-    RegisterClass register_class;
-};
-
-order_parallel_assignments<Location>(assignments, make_cycle_scratch);
-```
-
-`order_parallel_assignments<Location>()` uses a worklist to order assignments
-and breaks cycles with one caller-provided scratch location. Its ordered moves
-refer either to one original assignment or to the output of an earlier move.
-Identity assignments are reported separately so a caller can propagate value
-identity without emitting an instruction.
-
-Register-allocation materialization instantiates the engine with
-`PhysicalLocation`. It then performs the physical-only legalization step:
-each ordered stack-to-stack move passes through a scratch register that is not
-a future move source. This is why an all-stack cycle uses one register for the
-generic preservation move and another for the physical memory-to-memory move.
-That policy lives beside physical move emission rather than in another public
-resolver layer.
-
-Materialization then inserts the resolved sequential transfers into Core IR and
-rewrites the destination-bundle occurrences to the definitions produced by
-those instructions. It must therefore support occurrence-selective operand
-rewriting: replacing one original definition globally is insufficient when
-different fragments of that definition belong to different bundles.
-
-Canonical-state synchronization may contribute additional transfers at the same
-structural point and phase, but the allocator does not decide which VM homes
-require publication.
-The Snapshot and transition planning own that semantic decision. A shared
-physical-transfer resolver may combine its transfers with the
-allocator-produced set once both are known.
-
-Generic allocation materialization exposes physical-transfer scheduling rather
-than hiding it inside one emitter. Canonical synchronization may reuse the
-location representation and the dependency, identity, and cycle-resolution
-parts of that machinery, but it is not required to reuse the allocator's exact
-lowering policy. Side-exit registers are already saved in memory, and a
-transition also needs constants, boxing, and other reification producers. Its
-transfer lowering may therefore use saved-register memory or another internal
-temporary where allocation materialization uses a target-declared scratch
-register.
-Transition planning chooses the transfers from the Snapshot; the allocator does
-not infer which canonical homes need publication.
-
-Redundant Move Elimination is a possible later quality pass, not part of the
-initial allocator. It would symbolically track which value each physical
-location already contains and remove a move or canonical-home store whose
-destination is already current. The first implementation should emit the
-straightforward resolved move sequence, inspect generated-code quality, and add
-this analysis only if redundant transfers are material in practice.
+The [resolver](../src/jit/transfer_resolver.cpp) emits sequential moves,
+loads and stores for each class. These instructions carry explicit locations.
+No new SSA definition is needed for a copy. The [transition program emitter](../src/jit/transition_program_emitter.cpp)
+uses its own ordering of saved-state assignments for recovery, which can
+also involve constants, boxing and other reification operations.
 
 ### All-Stack Transfer Cycles
 
@@ -1737,7 +1542,7 @@ SideExitRegion ending in ExitToInterpreter
     -> TransitionProgram
 ```
 
-`LocationAssignments` identify where each non-sunk physical frontier value
+Effective occurrence assignments identify where each non-sunk frontier value
 lives at the exit position. Owner arguments bind those physical values to
 region parameters. The final `ExitToInterpreter` identifies the required
 interpreter-visible values, and `BytecodeStateOrder` identifies the accumulator
@@ -1772,8 +1577,8 @@ levels:
   occurrence position, including fixed locations, clobbers, reuse constraints,
   split transfers, and block-edge parallel-transfer sets;
 - every `FixedOperandCopy` names an input and a register clobbered after that use by the
-  initial trusted-handler call shape, and materialization rewrites only that
-  operand rather than the source bundle's later occurrences;
+  initial trusted-handler call shape, and publication applies the fixed
+  register to that operand alone;
 - every temporary spill carrier excludes defs, forwarding defs, Snapshots,
   side-exit arguments, safepoints, Python calls, and Python reentry, and its
   split boundaries cover every retained occurrence's `minimum_coverage`;
@@ -1818,27 +1623,11 @@ may use registers or a derived canonical home when one is
 proven legal; otherwise excessive pressure aborts compilation and execution
 remains interpreted.
 
-The AArch64 emitter consumes the materialized graph and its
-`LocationAssignments`; the former hardcoded `x0` path has been removed.
-Executable emission accepts complete multi-block graphs, binds one label per
-block, emits allocation-created edge-transfer blocks in layout order, and
-removes an unconditional branch whose target is the next block. Bring-up work
-must not introduce a target-specific allocator or temporary fixed-first queue
-policy that will be discarded by the accepted allocator.
-
-Target code defines location vocabulary, register availability, allocation
-order, instruction constraints, and legal physical-transfer capabilities. The
-generic allocator owns liveness, bundle policy, priority, spill weight,
-probing, eviction, splitting, assignment, and parallel transfer scheduling.
-Generic materialization resolves those transfers and physicalizes instruction
-occurrences before target emission.
-
-Allocator-local positions, ranges, bundles, allocation maps, and heuristic
-state remain ephemeral. `RegisterAllocationResult` is the boundary between
-allocation and generic materialization, but its bundle IDs are not durable past
-that rewrite. Materialization publishes `LocationAssignments` for the new CFG
-generation; recovery and emission consume those assignments together with the
-rewritten graph.
+The [AArch64 emitter](jit-register-allocation-materialization.md#emitter-responsibilities)
+consumes the rebuilt `Machine` graph and `EffectiveAssignments`. It chooses
+reverse postorder per component, binds a label per block and omits jumps
+to the next block. Only allocation uses bundle IDs, liveness positions,
+spill weights and the worklist.
 
 ## External Model
 
