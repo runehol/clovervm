@@ -788,19 +788,49 @@ interpreted caller to confirm native execution for floats and recovery at
 
 ### 5.3 Switch compilation and retire the old path
 
-- [ ] Switch normal compilation and migrate all in-repo callers and tests.
-  Run the [duplicate-edge regression](jit-allocation-materialization-script.md#required-duplicate-edge-alias-regressions)
-  through direct JIT compilation and actual tiered execution. Confirm
-  `x13 ← x6` preserves `x6` in the focused fixture. An interpreter-only
-  result does not cover the original abort.
-- [ ] Remove the temporary materializer selector, legacy adapter and
-  migration-only emitter template.
-  Remove obsolete materializer rewrites, fixups and lookup plumbing.
+#### 5.3a Switch normal compilation
+
+- [x] Remove the temporary selector and use the rebuilt CFG for every
+  backend compilation. Require the Machine observer callback. Remove the
+  two materializer skips from the Python source tests.
+- [x] Compile and publish the reduced [duplicate-edge regression](jit-allocation-materialization-script.md#required-duplicate-edge-alias-regressions)
+  directly and check its result. Confirm the focused fixture emits only
+  `x13 ← x6` and preserves `x6`.
+
+The [execution test](../tests/test_aarch64_execution.cpp) checks publication
+and results for the original input and a second input that takes the
+`hi = mid` edge. The JIT dump produced both IR stages and disassembly.
+All 125 focused tests and `ninja -C build-debug all check` passed.
+
+[Automatic tiering](callee-owned-frame-convention.md#compiled-entry-and-recovery)
+remains separate work. Repeat the tiered regression when it returns.
+A temporary 100-call trigger reproduced the legacy abort in both
+`bisect._right` and `textwrap._long_word_end`. Both source tests passed
+with the rebuilt backend. The latter function entered native code 118
+times. The former published with nine spill slots and stayed interpreted.
+The ordinary source tests alone cannot establish compilation.
+
+#### 5.3b Migrate remaining callers
+
+- [ ] Migrate direct legacy allocator and emitter callers and tests to
+  published assignments and rebuilt graphs. Preserve coverage of allocation,
+  transition programs and hand-built emission cases.
+
+#### 5.3c Remove the legacy materializer
+
+- [ ] Delete the legacy adapter, migration-only emitter templates,
+  obsolete materializer rewrites, fixups and lookup plumbing.
   Preserve the [transition emitter's](../src/jit/transition_program_emitter.cpp)
   use of the shared parallel assignment resolver.
+
+#### 5.3d Retire SSA copies
+
 - [ ] Retire the nine SSA copy instructions (`Mov`, `LoadStack` and
-  `StoreStack` and their F64 and Pointer variants) with the old materializer.
+  `StoreStack` and their F64 and Pointer variants).
   Migrate remaining test uses and remove obsolete emitter cases.
+
+#### 5.3e Verify the final implementation
+
 - [ ] Repeat the Lake build and axiom audits, differential campaigns,
   [production integration cases](jit-register-allocation-materialization.md#integration-tests-for-production-adapters)
   and full Debug checks on the final tree. Record results and update

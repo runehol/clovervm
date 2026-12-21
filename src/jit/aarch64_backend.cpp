@@ -47,49 +47,30 @@ namespace cl::jit
         }
         AllocationConstraints constraints =
             make_aarch64_allocation_constraints(graph);
-        auto finish = [](Result<PublishedCode, JitCodeError> emission,
-                         uint32_t spill_extent) {
-            if(!emission)
-            {
-                return Result<AArch64CompiledCode, AArch64CompilationError>::
-                    error(std::move(emission).error());
-            }
-            return Result<AArch64CompiledCode, AArch64CompilationError>::ok(
-                {std::move(emission).value(), spill_extent});
-        };
-
-        if(options.materializer == Materializer::Rebuilt)
-        {
-            Result<AllocationAndCFG, RegisterAllocationError> allocation =
-                allocate_and_materialize(session, graph, constraints);
-            if(!allocation)
-            {
-                return Result<AArch64CompiledCode, AArch64CompilationError>::
-                    error(std::move(allocation).error());
-            }
-            const auto &[published, output] = allocation.value();
-            const EffectiveAssignments assignments(published.assignments(),
-                                                   output.overlay);
-            if(options.observer != nullptr)
-            {
-                options.observer->on_machine_ir(*output.graph, assignments);
-            }
-            return finish(emit_aarch64_from_cfg(*output.graph, assignments,
-                                                cache, side_exit_thunk),
-                          published.managed_frame_spill_extent());
-        }
-
-        Result<MaterializedAllocation, RegisterAllocationError> allocation =
-            allocate_registers(session, graph, constraints);
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, graph, constraints);
         if(!allocation)
         {
             return Result<AArch64CompiledCode, AArch64CompilationError>::error(
                 std::move(allocation).error());
         }
-        const MaterializedAllocation &materialized = allocation.value();
-        return finish(emit_aarch64_from_cfg(graph, materialized.locations(),
-                                            cache, side_exit_thunk),
-                      materialized.managed_frame_spill_extent());
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        if(options.observer != nullptr)
+        {
+            options.observer->on_machine_ir(*output.graph, assignments);
+        }
+        Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
+            *output.graph, assignments, cache, side_exit_thunk);
+        if(!emission)
+        {
+            return Result<AArch64CompiledCode, AArch64CompilationError>::error(
+                std::move(emission).error());
+        }
+        return Result<AArch64CompiledCode, AArch64CompilationError>::ok(
+            {std::move(emission).value(),
+             published.managed_frame_spill_extent()});
     }
 
 }  // namespace cl::jit

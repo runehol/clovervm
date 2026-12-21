@@ -2519,20 +2519,23 @@ def check_errors():
                 saw_machine_ssa = true;
             }
 
-            void on_machine_ir(const ControlFlowGraph &,
+            void on_machine_ir(const ControlFlowGraph &graph,
                                const EffectiveAssignments &) override
             {
-                FAIL() << "The default legacy path does not rebuild the CFG";
+                EXPECT_TRUE(saw_machine_ssa);
+                EXPECT_EQ(IRLevel::Machine, graph.ir_level());
+                saw_machine = true;
             }
 
             void on_machine_code(const PublishedCode &) override
             {
-                EXPECT_TRUE(saw_machine_ssa);
+                EXPECT_TRUE(saw_machine);
                 saw_machine_code = true;
             }
 
             bool saw_bytecode = false;
             bool saw_machine_ssa = false;
+            bool saw_machine = false;
             bool saw_machine_code = false;
             size_t translated_instruction_count = 0;
             size_t optimized_instruction_count = 0;
@@ -2553,6 +2556,37 @@ def check_errors():
 
         Value input = Value::from_smi(42);
         EXPECT_EQ(input, fixture.call(L"identity", input));
+    }
+
+    TEST(AArch64Execution, CompilesDuplicateEdgeArgumentsInBisectLoop)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def f(x, lo, hi):
+    while lo < hi:
+        mid = lo + hi
+        if x < mid:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+def invoke(x, lo):
+    return f(x, lo, 2)
+
+invoke(100, 0)
+)");
+        // On the hi = mid edge, mid is both the new bound and a live
+        // temporary. The old materializer aborted before code publication.
+        ASSERT_TRUE(fixture.jit_compile(L"f"));
+        ASSERT_TRUE(fixture.is_jit_compiled(L"f"));
+        EXPECT_EQ(
+            Value::from_smi(3),
+            fixture.call(L"invoke", Value::from_smi(100), Value::from_smi(0)));
+        // A negative lower bound makes hi = mid shrink the interval.
+        EXPECT_EQ(
+            Value::from_smi(1),
+            fixture.call(L"invoke", Value::from_smi(0), Value::from_smi(-1)));
     }
 
     TEST(AArch64Execution, CompilesPythonConstantFunction)
@@ -2778,8 +2812,7 @@ def replace_equal():
         fixture.execute_module(L"def add(lhs, rhs):\n"
                                L"    return lhs + rhs\n");
         Observer observer;
-        ASSERT_TRUE(fixture.jit_compile(
-            L"add", JitCompilerOptions{&observer, Materializer::Rebuilt}));
+        ASSERT_TRUE(fixture.jit_compile(L"add", JitCompilerOptions{&observer}));
         EXPECT_EQ(2u, observer.inline_tag_guard_count);
         EXPECT_EQ(1u, observer.move_count);
 
@@ -3076,8 +3109,8 @@ def replace_equal():
                                L"        return c\n"
                                L"    return d\n");
         Observer observer;
-        ASSERT_TRUE(fixture.jit_compile(
-            L"choose", JitCompilerOptions{&observer, Materializer::Rebuilt}));
+        ASSERT_TRUE(
+            fixture.jit_compile(L"choose", JitCompilerOptions{&observer}));
         EXPECT_EQ(std::string::npos, observer.machine_ssa.find('@'));
         EXPECT_NE(std::string::npos, observer.machine_ssa.find("cond_br %"));
         EXPECT_NE(std::string::npos, observer.machine.find(" = mov x"));
@@ -3713,9 +3746,8 @@ def calculate(a, b):
 calculate(5.0, 2.0)
 )");
         Observer observer;
-        ASSERT_TRUE(fixture.jit_compile(
-            L"calculate",
-            JitCompilerOptions{&observer, Materializer::Rebuilt}));
+        ASSERT_TRUE(
+            fixture.jit_compile(L"calculate", JitCompilerOptions{&observer}));
         ASSERT_TRUE(observer.saw_box);
         ASSERT_TRUE(observer.saw_reload);
         ASSERT_TRUE(fixture.is_jit_compiled(L"calculate"));
@@ -3758,8 +3790,7 @@ def invoke(a, b):
 
 subtract(5.0, 2.0)
 )");
-        ASSERT_TRUE(fixture.jit_compile(
-            L"subtract", JitCompilerOptions{nullptr, Materializer::Rebuilt}));
+        ASSERT_TRUE(fixture.jit_compile(L"subtract"));
         ASSERT_TRUE(fixture.is_jit_compiled(L"subtract"));
         ASSERT_EQ(0u, fixture.code_object(L"subtract")
                           ->get_jit_code()

@@ -88,14 +88,6 @@ TEST_P(PythonSourceFileTest, RunsSelfCheckingSource)
 {
     if constexpr(cl::jit::JitTieringEnabled)
     {
-        if(GetParam().path.filename() == "test_bisect_module.py" ||
-           GetParam().path.filename() == "test_textwrap.py")
-        {
-            GTEST_SKIP()
-                << "Known JIT allocation materializer failure: rewrite "
-                   "insertion transfer output must be emitted by that "
-                   "insertion";
-        }
         if(GetParam().path.filename() == "float_int_equality.py")
         {
             GTEST_SKIP()

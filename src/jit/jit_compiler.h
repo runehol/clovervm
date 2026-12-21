@@ -33,17 +33,9 @@ namespace cl
             virtual void on_machine_code(const PublishedCode &) {}
         };
 
-        // Temporary selection while both materializers are in use.
-        enum class Materializer
-        {
-            Legacy,
-            Rebuilt
-        };
-
         struct JitCompilerOptions
         {
             JitCompilationObserver *observer = nullptr;
-            Materializer materializer = Materializer::Legacy;
         };
 
         [[nodiscard]] Result<JitCodeObject *, JitCompilationError>

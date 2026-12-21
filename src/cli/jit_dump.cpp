@@ -500,8 +500,7 @@ int main(int argc, const char *argv[])
     }
 
     DumpObserver observer(command_line);
-    cl::jit::JitCompilerOptions compiler_options{
-        &observer, cl::jit::Materializer::Rebuilt};
+    cl::jit::JitCompilerOptions compiler_options{&observer};
     auto code_result =
         cl::jit::compile_jit_code(*thread, *function, compiler_options);
     if(!code_result)
