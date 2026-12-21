@@ -311,12 +311,11 @@ namespace cl::jit
                     {
                         continue;
                     }
-                    fmt::format_to(
-                        std::back_inserter(out), "      {} {}{} {}\n",
-                        format_range(clobber.range),
-                        register_class_name(clobber.reg.register_class()),
-                        clobber.reg.number(),
-                        names.instruction(clobber.instruction));
+                    fmt::format_to(std::back_inserter(out), "      {} {} {}\n",
+                                   format_range(clobber.range),
+                                   format_physical_location(
+                                       PhysicalLocation::reg(clobber.reg)),
+                                   names.instruction(clobber.instruction));
                 }
                 append("    }\n");
             }

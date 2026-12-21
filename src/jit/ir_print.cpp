@@ -2,6 +2,7 @@
 
 #include "jit/compilation_storage.h"
 #include "jit/control_flow_graph.h"
+#include "jit/emission_assignments.h"
 #include "jit/instruction.h"
 #include "runtime/fatal.h"
 
@@ -59,9 +60,16 @@ namespace cl::jit
         if(location.is_register())
         {
             PhysicalRegister reg = location.reg();
-            return fmt::format("{}{}",
-                               register_class_name(reg.register_class()),
-                               reg.number());
+            switch(reg.register_class())
+            {
+                case RegisterClass::GPR:
+                    return fmt::format("x{}", reg.number());
+                case RegisterClass::SIMD:
+                    return fmt::format("v{}", reg.number());
+                case RegisterClass::Count:
+                    break;
+            }
+            fatal("invalid register class in JIT dump");
         }
         StackLocation stack = location.stack();
         return fmt::format("{}({})", stack_location_kind_name(stack.kind()),
@@ -73,7 +81,10 @@ namespace cl::jit
         class IRPrintState
         {
         public:
-            explicit IRPrintState(const ControlFlowGraph &graph)
+            explicit IRPrintState(
+                const ControlFlowGraph &graph,
+                const EffectiveAssignments *assignments = nullptr)
+                : assignments_(assignments)
             {
                 assert(graph.is_published());
                 for(size_t index = 0; index < graph.blocks().size(); ++index)
@@ -104,6 +115,23 @@ namespace cl::jit
                 auto found = results_.find(instruction.value());
                 assert(found != results_.end());
                 return found->second;
+            }
+
+            void print_definition(fmt::memory_buffer &out,
+                                  InstructionId id) const
+            {
+                fmt::format_to(std::back_inserter(out), "%{}", result_id(id));
+                if(assignments_)
+                {
+                    fmt::format_to(
+                        std::back_inserter(out), "@{}",
+                        format_physical_location(assignments_->result(id)));
+                }
+            }
+
+            const EffectiveAssignments *assignments() const
+            {
+                return assignments_;
             }
 
             size_t heap_value_id(Value value)
@@ -140,6 +168,7 @@ namespace cl::jit
                 return position->second;
             }
 
+            const EffectiveAssignments *assignments_;
             std::unordered_map<const Block *, size_t> blocks_;
             std::unordered_map<uint32_t, size_t> results_;
             std::unordered_map<uintptr_t, size_t> heap_values_;
@@ -191,23 +220,25 @@ namespace cl::jit
             OperationPrinter(fmt::memory_buffer &out, IRPrintState &state,
                              const Instruction &instruction,
                              std::string_view class_name)
-                : out_(out), state_(state)
+                : out_(out), state_(state), instruction_(instruction)
             {
                 if(instruction.result_class() != ResultClass::None)
                 {
-                    print_result_reference(instruction);
+                    state_.print_definition(out_, instruction.id());
                     write(" = ");
                 }
                 write(instruction_mnemonic(class_name));
             }
 
-            template <typename Ref> void fixed_operand(Ref reference)
+            template <typename Ref>
+            void fixed_operand(Ref reference, size_t index)
             {
                 operand_separator();
-                print_result_reference(reference.instruction_id());
+                print_input(reference.instruction_id(), index);
             }
 
-            template <typename Range> void variadic_operand(const Range &range)
+            template <typename Range>
+            void variadic_operand(const Range &range, size_t first)
             {
                 operand_separator();
                 write("[");
@@ -217,7 +248,7 @@ namespace cl::jit
                     {
                         write(", ");
                     }
-                    print_result_reference(range[index].instruction_id());
+                    print_input(range[index].instruction_id(), first + index);
                 }
                 write("]");
             }
@@ -377,9 +408,16 @@ namespace cl::jit
                 write(" = ");
             }
 
-            void print_result_reference(Instruction instruction)
+            void print_input(InstructionId id, size_t index)
             {
-                print_result_reference(instruction.id());
+                print_result_reference(id);
+                if(const EffectiveAssignments *assignments =
+                       state_.assignments())
+                {
+                    write("@");
+                    write(format_physical_location(
+                        assignments->input(instruction_, index)));
+                }
             }
 
             void print_result_reference(InstructionId instruction)
@@ -441,6 +479,7 @@ namespace cl::jit
 
             fmt::memory_buffer &out_;
             IRPrintState &state_;
+            const Instruction &instruction_;
             bool has_operands_ = false;
             bool has_attributes_ = false;
         };
@@ -448,13 +487,49 @@ namespace cl::jit
         void print_instruction(fmt::memory_buffer &out, IRPrintState &state,
                                const Instruction &instruction)
         {
+            // Explicit copies have locations in attributes and no SSA result.
+            auto copy = [&](PhysicalLocation destination, std::string_view name,
+                            PhysicalLocation source) {
+                fmt::format_to(std::back_inserter(out), "{} = {} {}",
+                               format_physical_location(destination), name,
+                               format_physical_location(source));
+            };
             switch(instruction.kind())
             {
-#define CL_IR_PRINT_FIXED(name, ...) printer.fixed_operand(concrete.name());
+                case InstructionKind::RegisterMove:
+                    {
+                        auto move = instruction.as<RegisterMoveInstruction>();
+                        return copy(PhysicalLocation::reg(move.destination()),
+                                    "mov",
+                                    PhysicalLocation::reg(move.source()));
+                    }
+                case InstructionKind::RegisterLoadStack:
+                    {
+                        auto load =
+                            instruction.as<RegisterLoadStackInstruction>();
+                        return copy(PhysicalLocation::reg(load.destination()),
+                                    "load",
+                                    PhysicalLocation::stack(load.source()));
+                    }
+                case InstructionKind::RegisterStoreStack:
+                    {
+                        auto store =
+                            instruction.as<RegisterStoreStackInstruction>();
+                        return copy(
+                            PhysicalLocation::stack(store.destination()),
+                            "store", PhysicalLocation::reg(store.source()));
+                    }
+                default:
+                    break;
+            }
+            switch(instruction.kind())
+            {
+#define CL_IR_PRINT_FIXED(name, ...)                                           \
+    printer.fixed_operand(concrete.name(), concrete.name##_operand_index);
 #define CL_IR_PRINT_VARIADIC(name, ...)                                        \
-    printer.variadic_operand(concrete.name());
+    printer.variadic_operand(concrete.name(), concrete.name##_operand_index);
 #define CL_IR_PRINT_PROGRAM_VALUES(name, role)                                 \
-    printer.variadic_operand(concrete.name());
+    printer.variadic_operand(concrete.name(), concrete.name##_operand_index);
 #define CL_IR_PRINT_ATTRIBUTE(name, attribute_class)                           \
     printer.attribute_##attribute_class(#name, concrete.name());
 #define CL_IR_PRINT_SUBKIND(subkind, family, operands, attributes)             \
@@ -490,8 +565,7 @@ namespace cl::jit
         void print_parameter(fmt::memory_buffer &out, IRPrintState &state,
                              const Instruction &parameter)
         {
-            fmt::format_to(std::back_inserter(out), "%{}",
-                           state.result_id(parameter.id()));
+            state.print_definition(out, parameter.id());
             switch(parameter.value_representation())
             {
                 case ValueRepresentation::TaggedValue:
@@ -515,9 +589,10 @@ namespace cl::jit
         }
     }  // namespace
 
-    std::string format_ir(const ControlFlowGraph &graph)
+    static std::string format_graph(const ControlFlowGraph &graph,
+                                    const EffectiveAssignments *assignments)
     {
-        IRPrintState state(graph);
+        IRPrintState state(graph, assignments);
         fmt::memory_buffer out;
         fmt::format_to(std::back_inserter(out), "graph");
         if(graph.bytecode_state_order().has_value())
@@ -569,6 +644,18 @@ namespace cl::jit
         }
         fmt::format_to(std::back_inserter(out), "}}\n");
         return buffer_string(out);
+    }
+
+    std::string format_ir(const ControlFlowGraph &graph)
+    {
+        return format_graph(graph, nullptr);
+    }
+
+    std::string format_ir(const ControlFlowGraph &graph,
+                          const EffectiveAssignments &assignments)
+    {
+        assert(graph.ir_level() == IRLevel::Machine);
+        return format_graph(graph, &assignments);
     }
 
     std::string format_instruction(const ControlFlowGraph &graph,

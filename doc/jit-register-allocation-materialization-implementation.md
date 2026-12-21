@@ -733,19 +733,36 @@ transition with `3.25` at frame offset `-7` and `99.0` in the saved SIMD
 register. The interpreter accumulator receives a boxed `3.25`. All 24
 focused tests and `ninja -C build-debug all check` passed.
 
-### 5.2g Observe both graphs
+### 5.2g.1 Print assigned Machine operands
+
+- [x] Add an [IR printer](../src/jit/ir_print.cpp) overload taking
+  `EffectiveAssignments`. Annotate parameters and results by definition,
+  and each input by instruction and operand index. Leave edge arguments
+  symbolic. Keep the ordinary formatter available without annotations.
+- [x] Print explicit Machine copies as `x2 = mov x0`,
+  `v3 = load spill_slot(-7)` and `spill_slot(-7) = store v3` in both
+  modes. Check repeated variadic arguments, split locations, a rebuilt
+  conditional branch and explicit copies.
+
+The [printer tests](../tests/test_jit_ir_print.cpp) show one value in
+two call argument registers and trace a saved value through a spill at
+a guard and a reload before return. Both IR and allocation dumps use
+`x0` and `v0` for registers and `gpr` and `simd` for classes. All 64 focused
+tests and `ninja -C build-debug all check` passed.
+
+### 5.2g.2 Observe both graphs
 
 - [ ] Wire [both observer callbacks](jit-register-allocation-materialization.md#compilation-observer)
   and the [dump tool](../src/cli/jit_dump.cpp). Observe MachineSSA before
   allocation and verified Machine before emission. Pass the emitter's
   effective lookup to `on_machine_ir`.
-- [ ] Check callback order, rebuilt branch lookup, explicit copy attributes
-  and dump annotations for two uses of one value in different locations.
+- [ ] Orchestrate the new backend path through emission, retaining
+  `AllocationAndCFG` while both consumers borrow the publication and overlay.
+  Check callback order and both dumps through a real compilation. Keep
+  normal compilation on the legacy path until 5.3.
 
 ### 5.2h Exercise the complete backend
 
-- [ ] Keep `AllocationAndCFG` alive in the backend through observation and
-  emission so both consumers can borrow the publication and overlay.
 - [ ] Run focused compilation and execution tests through the new backend
   path from lowering through code publication. Cover real allocation,
   helper routing, spills, recovery and observation together. Check the

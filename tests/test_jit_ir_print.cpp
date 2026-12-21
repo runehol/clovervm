@@ -1,6 +1,9 @@
 #include "jit/ir_print.h"
 
+#include "jit/aarch64_allocation_constraints.h"
+#include "jit/aarch64_backend.h"
 #include "jit/compilation_session.h"
+#include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
 #include "jit/instruction.h"
 #include "test_helpers.h"
@@ -10,11 +13,18 @@
 #include <array>
 #include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace cl::jit
 {
     namespace
     {
+        Value test_trusted_binary_handler(ThreadState *, Value lhs, Value)
+        {
+            return lhs;
+        }
+
         Value test_trusted_unary_handler(ThreadState *, Value value)
         {
             return value;
@@ -68,14 +78,157 @@ namespace cl::jit
 
         EXPECT_EQ("graph {\n"
                   "bb0(%0):\n"
-                  "  register_move {destination = gpr2, source = gpr1}\n"
-                  "  register_load_stack {source = spill_slot(-17), "
-                  "destination = simd3}\n"
-                  "  register_store_stack {destination = spill_slot(-17), "
-                  "source = simd3}\n"
+                  "  x2 = mov x1\n"
+                  "  v3 = load spill_slot(-17)\n"
+                  "  spill_slot(-17) = store v3\n"
                   "  bare_return %0\n"
                   "}\n",
                   format_ir(*builder.finalize()));
+    }
+
+    TEST(JitIRPrint, AnnotatesRepeatedCallArgumentByOccurrence)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array args{TaggedValueRef(value), TaggedValueRef(value)};
+        auto call = builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            entry, args,
+            erase_trusted_handler_target(test_trusted_binary_handler));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        ControlFlowGraph *graph = builder.finalize();
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(
+                session, *graph, make_aarch64_allocation_constraints(*graph));
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        EXPECT_EQ("graph {\n"
+                  "bb0(%0@x0):\n"
+                  "  x1 = mov x0\n"
+                  "  x2 = mov x0\n"
+                  "  %1@x0 = trusted_handler_call [%0@x1, %0@x2] "
+                  "{handler = <trusted_handler>}\n"
+                  "  bare_return %1@x0\n"
+                  "}\n",
+                  format_ir(*output.graph, assignments));
+    }
+
+    TEST(JitIRPrint, AnnotatesRebuiltConditionButKeepsEdgeArgumentsSymbolic)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        Block *target = builder.emplace_block();
+        auto input = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array args{ProgramValueRef(input)};
+        BlockEdge *yes = builder.make_block_edge(entry, target, args);
+        BlockEdge *no = builder.make_block_edge(entry, target, args);
+        auto branch = builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, TaggedValueRef(input), yes, no);
+        auto result = builder.emplace_parameter<ParameterInstruction>(target);
+        builder.emplace_instruction<BareReturnInstruction>(
+            target, TaggedValueRef(result));
+        ControlFlowGraph *graph = builder.finalize();
+        AllocationConstraints platform =
+            make_aarch64_allocation_constraints(*graph);
+        std::vector<InstructionAllocationConstraints> overrides =
+            platform.instruction_overrides();
+        overrides.emplace_back(
+            branch, std::vector<ProgramValueUseConstraint>{
+                        {branch.condition_operand_index, AccessTiming::Early,
+                         LocationRequirement::fixed(
+                             PhysicalLocation::reg({RegisterClass::GPR, 1}))}});
+        AllocationConstraints constraints(platform.register_classes(),
+                                          std::move(overrides));
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        EXPECT_EQ(
+            "graph {\n"
+            "bb0(%0@x0):\n"
+            "  x1 = mov x0\n"
+            "  cond_br %0@x1 {true_edge = bb2(%0), false_edge = bb3(%0)}\n"
+            "\n"
+            "bb1(%1@x0):\n"
+            "  bare_return %1@x0\n"
+            "\n"
+            "bb2:\n"
+            "  x0 = mov x1\n"
+            "  br {edge = bb1}\n"
+            "\n"
+            "bb3:\n"
+            "  x0 = mov x1\n"
+            "  br {edge = bb1}\n"
+            "}\n",
+            format_ir(*output.graph, assignments));
+    }
+
+    TEST(JitIRPrint, AnnotatesSpilledExitInputAfterFixedGuardOperand)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        auto checked = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto saved = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto parameter = builder.make_instruction<ParameterInstruction>();
+        std::array captured{ProgramValueRef(parameter)};
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            captured, BytecodePCOffset{0});
+        std::array params{parameter.id()};
+        std::array body{exit.id()};
+        SideExitRegionId region =
+            builder.make_side_exit_region(params, body)->id();
+        std::array args{ProgramValueRef(saved)};
+        auto guard =
+            builder.emplace_instruction<InlineTagGuardWithSideExitInstruction>(
+                entry, TaggedValueRef(checked), args, TaggedValueClass::smi(),
+                region);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(saved));
+        ControlFlowGraph *graph = builder.finalize();
+
+        // The exit arguments start after the checked value. The saved
+        // definition has a different location at each of its two uses.
+        AllocationConstraints platform =
+            make_aarch64_allocation_constraints(*graph);
+        std::vector<InstructionAllocationConstraints> overrides =
+            platform.instruction_overrides();
+        for(InstructionAllocationConstraints &constraint: overrides)
+        {
+            if(constraint.instruction_id() == guard.id())
+            {
+                constraint = InstructionAllocationConstraints(
+                    guard, {{guard.side_exit_arguments_operand_index,
+                             AccessTiming::Late,
+                             LocationRequirement::fixed(PhysicalLocation::stack(
+                                 {StackLocationKind::SpillSlot, -7}))}});
+            }
+        }
+        AllocationConstraints constraints(platform.register_classes(),
+                                          std::move(overrides));
+        Result<AllocationAndCFG, RegisterAllocationError> allocation =
+            allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &[published, output] = allocation.value();
+        const EffectiveAssignments assignments(published.assignments(),
+                                               output.overlay);
+        EXPECT_EQ("graph {\n"
+                  "bb0(%0@x0, %1@x1):\n"
+                  "  spill_slot(-7) = store x1\n"
+                  "  %2@x0 = inline_tag_guard_with_side_exit %0@x0, "
+                  "[%1@spill_slot(-7)] "
+                  "{expected_class = smi, side_exit_region = sr0}\n"
+                  "  x0 = load spill_slot(-7)\n"
+                  "  bare_return %1@x0\n"
+                  "}\n",
+                  format_ir(*output.graph, assignments));
     }
 
     TEST(JitIRPrint, PrintsTaggedValueClassBySemanticName)
