@@ -16,6 +16,7 @@
 namespace cl::jit
 {
     class ControlFlowGraph;
+    class EffectiveAssignments;
 
     struct SideExitBinding
     {
@@ -51,10 +52,9 @@ namespace cl::jit
         std::span<const SideExitBinding> bindings() const { return bindings_; }
 
     private:
-        template <typename Assignments>
         friend SideExitBindings
         build_aarch64_side_exit_bindings(const ControlFlowGraph &,
-                                         const Assignments &);
+                                         const EffectiveAssignments &);
 
         std::vector<SideExitBinding> bindings_;
         absl::flat_hash_map<InstructionId, SideExitBindingId> owners_;

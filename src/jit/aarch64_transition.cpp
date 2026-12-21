@@ -76,10 +76,9 @@ namespace cl::jit
         }
     }  // namespace
 
-    template <typename Assignments>
     SideExitBindings
     build_aarch64_side_exit_bindings(const ControlFlowGraph &graph,
-                                     const Assignments &assignments)
+                                     const EffectiveAssignments &assignments)
     {
         assert(graph.is_published());
         SideExitBindings result;
@@ -119,9 +118,5 @@ namespace cl::jit
         }
         return result;
     }
-
-    template SideExitBindings
-    build_aarch64_side_exit_bindings(const ControlFlowGraph &,
-                                     const EffectiveAssignments &);
 
 }  // namespace cl::jit

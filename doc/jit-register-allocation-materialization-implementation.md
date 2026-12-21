@@ -843,8 +843,12 @@ The 100-example campaign with seed 4200 matched Lean exactly.
 
 #### 5.3c.2 Simplify emitter signatures
 
-- [ ] Replace the migration-only assignment templates in the AArch64 emitter
-  and side-exit binding construction with `EffectiveAssignments`.
+- [x] Replace the migration-only assignment templates in the AArch64 emitter
+  and side-exit binding construction with `EffectiveAssignments`. Fold the
+  pool retry into `emit_aarch64_from_cfg` and reuse the side-exit bindings
+  across both emission attempts.
+
+All 130 focused tests and `ninja -C build-debug all check` passed.
 
 #### 5.3d Retire SSA copies
 

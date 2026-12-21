@@ -19,10 +19,9 @@ namespace cl::jit
 
     TransitionLocation aarch64_transition_location(PhysicalLocation location);
 
-    template <typename Assignments>
     SideExitBindings
     build_aarch64_side_exit_bindings(const ControlFlowGraph &graph,
-                                     const Assignments &assignments);
+                                     const EffectiveAssignments &assignments);
 
 }  // namespace cl::jit
 

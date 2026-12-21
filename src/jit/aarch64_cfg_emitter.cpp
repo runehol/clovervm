@@ -102,9 +102,8 @@ namespace cl::jit
                 reinterpret_cast<const void *>(&box_float));
         }
 
-        template <typename Assignments>
         void emit_binary_logical_smi(AArch64MacroAssembler &assembler,
-                                     const Assignments &assignments,
+                                     const EffectiveAssignments &assignments,
                                      BinaryLogicalSMIInstruction logical)
         {
             LogicalOp operation = [&] {
@@ -125,9 +124,8 @@ namespace cl::jit
                 gpr(assignments.input(logical, logical.rhs_operand_index)));
         }
 
-        template <typename Assignments>
         void emit_unary_arithmetic_f64(AArch64MacroAssembler &assembler,
-                                       const Assignments &assignments,
+                                       const EffectiveAssignments &assignments,
                                        UnaryArithmeticF64Instruction arithmetic)
         {
             FPUnaryOp operation = [&] {
@@ -144,10 +142,9 @@ namespace cl::jit
                                       arithmetic.source_operand_index)));
         }
 
-        template <typename Assignments>
         void
         emit_binary_arithmetic_f64(AArch64MacroAssembler &assembler,
-                                   const Assignments &assignments,
+                                   const EffectiveAssignments &assignments,
                                    BinaryArithmeticF64Instruction arithmetic)
         {
             FPBinaryOp operation = [&] {
@@ -172,10 +169,10 @@ namespace cl::jit
                                       arithmetic.rhs_operand_index)));
         }
 
-        template <typename Assignments>
-        AArch64Condition emit_is_comparison(AArch64MacroAssembler &assembler,
-                                            const Assignments &assignments,
-                                            IsComparisonInstruction comparison)
+        AArch64Condition
+        emit_is_comparison(AArch64MacroAssembler &assembler,
+                           const EffectiveAssignments &assignments,
+                           IsComparisonInstruction comparison)
         {
             assembler.cmp(gpr(assignments.input(comparison,
                                                 comparison.lhs_operand_index)),
@@ -191,10 +188,9 @@ namespace cl::jit
             __builtin_unreachable();
         }
 
-        template <typename Assignments>
         AArch64Condition
         emit_binary_comparison_smi(AArch64MacroAssembler &assembler,
-                                   const Assignments &assignments,
+                                   const EffectiveAssignments &assignments,
                                    BinaryComparisonSMIInstruction comparison)
         {
             assembler.cmp(gpr(assignments.input(comparison,
@@ -219,10 +215,9 @@ namespace cl::jit
             __builtin_unreachable();
         }
 
-        template <typename Assignments>
         AArch64Condition
         emit_binary_comparison_f64(AArch64MacroAssembler &assembler,
-                                   const Assignments &assignments,
+                                   const EffectiveAssignments &assignments,
                                    BinaryComparisonF64Instruction comparison)
         {
             assembler.emit_fp_compare(
@@ -248,11 +243,11 @@ namespace cl::jit
             __builtin_unreachable();
         }
 
-        template <typename Assignments>
-        void emit_tagged_boolean_from_flags(AArch64MacroAssembler &assembler,
-                                            const Assignments &assignments,
-                                            AArch64Condition true_condition,
-                                            Instruction instruction)
+        void
+        emit_tagged_boolean_from_flags(AArch64MacroAssembler &assembler,
+                                       const EffectiveAssignments &assignments,
+                                       AArch64Condition true_condition,
+                                       Instruction instruction)
         {
             XRegister result = gpr(assignments.result(instruction.id()));
             XRegister temporary =
@@ -470,9 +465,8 @@ namespace cl::jit
         fatal("invalid AArch64 store register class");
     }
 
-    template <typename Assignments>
     static void generate_assembly(const ControlFlowGraph &graph,
-                                  const Assignments &assignments,
+                                  const EffectiveAssignments &assignments,
                                   const SideExitBindings &bindings,
                                   AArch64MacroAssembler &assembler,
                                   MachineAddress side_exit_thunk)
@@ -1168,11 +1162,12 @@ namespace cl::jit
 
     namespace
     {
-        template <typename Assignments>
-        Result<PublishedCode, JitCodeError> generate_code(
-            const ControlFlowGraph &graph, CodeCache &cache,
-            const Assignments &assignments, const SideExitBindings &bindings,
-            AArch64ValuePoolMode pool_mode, MachineAddress side_exit_thunk)
+        Result<PublishedCode, JitCodeError>
+        generate_code(const ControlFlowGraph &graph, CodeCache &cache,
+                      const EffectiveAssignments &assignments,
+                      const SideExitBindings &bindings,
+                      AArch64ValuePoolMode pool_mode,
+                      MachineAddress side_exit_thunk)
         {
             AArch64MacroAssembler assembler(pool_mode);
             generate_assembly(graph, assignments, bindings, assembler,
@@ -1187,26 +1182,6 @@ namespace cl::jit
                 allocation.constant_pool_address(), tagged_value_count,
                 allocation.encoded_code_size()));
         }
-
-        template <typename Assignments>
-        Result<PublishedCode, JitCodeError>
-        emit_with_pool_retry(const ControlFlowGraph &graph,
-                             const Assignments &assignments, CodeCache &cache,
-                             MachineAddress side_exit_thunk)
-        {
-            const SideExitBindings bindings =
-                build_aarch64_side_exit_bindings(graph, assignments);
-            Result<PublishedCode, JitCodeError> near = generate_code(
-                graph, cache, assignments, bindings,
-                AArch64ValuePoolMode::NearLiteral, side_exit_thunk);
-            if(near || near.error() != JitCodeError::PoolOutOfRange)
-            {
-                return near;
-            }
-            return generate_code(graph, cache, assignments, bindings,
-                                 AArch64ValuePoolMode::FarPageRelative,
-                                 side_exit_thunk);
-        }
     }  // namespace
 
     Result<PublishedCode, JitCodeError>
@@ -1216,7 +1191,18 @@ namespace cl::jit
     {
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::Machine);
-        return emit_with_pool_retry(graph, assignments, cache, side_exit_thunk);
+        const SideExitBindings bindings =
+            build_aarch64_side_exit_bindings(graph, assignments);
+        Result<PublishedCode, JitCodeError> near =
+            generate_code(graph, cache, assignments, bindings,
+                          AArch64ValuePoolMode::NearLiteral, side_exit_thunk);
+        if(near || near.error() != JitCodeError::PoolOutOfRange)
+        {
+            return near;
+        }
+        return generate_code(graph, cache, assignments, bindings,
+                             AArch64ValuePoolMode::FarPageRelative,
+                             side_exit_thunk);
     }
 
 }  // namespace cl::jit
