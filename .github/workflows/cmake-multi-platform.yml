@@ -10,6 +10,7 @@ on:
 
 jobs:
   build:
+    if: github.head_ref != 'codex/ci-build-parallelism'
     runs-on: ${{ matrix.os }}
     name: clang ${{ matrix.build_type }} on ${{ matrix.os }}
     env:
@@ -100,6 +101,7 @@ jobs:
           "${{ steps.strings.outputs.build-output-dir }}"
 
   gcc:
+    if: github.head_ref != 'codex/ci-build-parallelism'
     runs-on: ubuntu-latest
     name: GCC 16 ${{ matrix.build_type }} on Fedora 44
     container: fedora:44

@@ -1,0 +1,32 @@
+name: Clang build parallelism experiment
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  measure:
+    if: github.head_ref == 'codex/ci-build-parallelism'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    name: Clang ${{ matrix.build_type }} (${{ matrix.order }})
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: [Debug, Release]
+        order: ['2 4', '4 2']
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+
+      - name: Measure clean builds
+        env:
+          BUILD_TYPE: ${{ matrix.build_type }}
+          BUILD_ORDER: ${{ matrix.order }}
+        run: python3 .github/experiments/measure-build-parallelism.py
